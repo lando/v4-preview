@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { appendFile } from "node:fs/promises";
-import { addedLines, onChangedLines } from "./ci-skip-report-changes.ts";
+import { changedLinesSince, onChangedLines } from "./ci-skip-report-changes.ts";
 import { DEFAULT_WINDOW_DAYS, type ReportScope, skipReportHasFindings } from "./ci-skip-report-data.ts";
 import { GITHUB_ISSUE_BODY_LIMIT, renderSkipReport, skipAnnotations } from "./ci-skip-report-render.ts";
 import { type CiSkipReport, buildCiSkipReport } from "./ci-skip-report-source.ts";
@@ -52,17 +52,6 @@ const optionsFrom = (args: readonly string[]) => {
   };
 };
 
-const git = (args: readonly string[]): string => {
-  const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
-  if (result.exitCode !== 0)
-    throw new CiTimingReportError(`git ${args.join(" ")} failed: ${result.stderr.toString().trim()}`);
-  return result.stdout.toString();
-};
-
-/** The working tree's changes since `rev`'s merge base, as `git diff --unified=0` prints them. */
-const diffSince = (rev: string): string =>
-  git(["diff", "--unified=0", "--no-color", "--no-ext-diff", git(["merge-base", rev, "HEAD"]).trim()]);
-
 const publishCiSkipReport = async (
   repo: string,
   summary: string,
@@ -109,7 +98,7 @@ if (import.meta.main) {
   const model =
     changedSince === undefined
       ? built.model
-      : onChangedLines(built.model, addedLines(diffSince(changedSince)));
+      : onChangedLines(built.model, await changedLinesSince(changedSince));
   const render = (mode: "summary" | "issue" | "counts") =>
     renderSkipReport(model, mode, { repo, asOfMs, scope, notes: built.notes, changedSince });
   if (json !== undefined)
