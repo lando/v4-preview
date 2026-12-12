@@ -177,6 +177,68 @@ test("preserves distinct executions, strips ANSI and resets attribution at job s
   ]);
 });
 
+test("a skip recap after the last file group keeps the log complete", () => {
+  const recap = [
+    "bun test v1.4.3",
+    `::group::${file}:`,
+    "(pass) ran [1ms]",
+    "(skip) gated",
+    "::endgroup::",
+    "1 tests skipped:",
+    "(skip) gated",
+    " 1 pass",
+    " 1 skip",
+    "Ran 2 tests across 1 file. [2ms]",
+  ].join("\n");
+  expect(parseBunTestLog(recap)).toEqual({
+    tests: [
+      { file, name: "ran", status: "pass", durationMs: 1 },
+      { file, name: "gated", status: "skip", durationMs: undefined },
+    ],
+    incomplete: false,
+    recognized: 2,
+  });
+});
+
+test("attributes results when Bun flushes the file group before its version header", () => {
+  // Captured from a build-linux-x64 job log (run 46987808399).
+  const log = [
+    "2026-12-02T23:41:26.5397152Z $ bun run scripts/run-test-selection.ts compiled-template-rendering",
+    "2026-12-02T23:41:26.8750109Z [test:selection] compiled-template-rendering: 1 files",
+    "2026-12-02T23:41:26.8790191Z ",
+    "2026-12-02T23:41:26.8791047Z ##[group]core/test/build/template-rendering-compiled.integration.test.ts:",
+    "2026-12-02T23:41:26.8792257Z bun test v1.4.3 (c6da4a4d3)",
+    "2026-12-02T23:41:27.5750085Z (pass) Landofile templates in the compiled CLI > does not reparse rendered Landofile data as value expressions [222.62ms]",
+    "2026-12-02T23:41:27.9832346Z (pass) Landofile templates in the compiled CLI > renders Mustache and explains the retired bundled engine [408.24ms]",
+    "2026-12-02T23:41:27.9832824Z ",
+    "2026-12-02T23:41:27.9833239Z ##[endgroup]",
+    "2026-12-02T23:41:27.9833369Z ",
+    "2026-12-02T23:41:27.9833456Z  2 pass",
+    "2026-12-02T23:41:27.9833645Z  0 fail",
+    "2026-12-02T23:41:27.9833805Z  12 expect() calls",
+    "2026-12-02T23:41:27.9834033Z Ran 2 tests across 1 file. [1106.00ms]",
+  ].join("\n");
+  const compiled = "core/test/build/template-rendering-compiled.integration.test.ts";
+  expect(parseBunTestLog(log)).toEqual({
+    tests: [
+      {
+        file: compiled,
+        name: "Landofile templates in the compiled CLI > does not reparse rendered Landofile data as value expressions",
+        status: "pass",
+        durationMs: 222.62,
+      },
+      {
+        file: compiled,
+        name: "Landofile templates in the compiled CLI > renders Mustache and explains the retired bundled engine",
+        status: "pass",
+        durationMs: 408.24,
+      },
+    ],
+    incomplete: false,
+    recognized: 2,
+  });
+});
+
 test("does not count nested Bun fixture results or lose outer file attribution", () => {
   const nested = [
     "bun test v1.4.3",
