@@ -59,6 +59,14 @@ export type LoggedTest = {
   readonly name: string;
   readonly status: TestStatus;
   readonly durationMs: number | undefined;
+  readonly skipReason?: string;
+};
+
+export type ParsedBunTestLog = {
+  readonly tests: readonly LoggedTest[];
+  readonly incomplete: boolean;
+  readonly recognized: number;
+  readonly capped: boolean;
 };
 
 const Timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z(?:\s|$)/;
@@ -92,9 +100,14 @@ export const historyFileQuery = (query: string): string | undefined => queryMatc
 
 export const parseBunTestLog = (
   log: string,
-  options: { readonly expectedJob?: string; readonly query?: string; readonly maxMatches?: number } = {},
-): { readonly tests: readonly LoggedTest[]; readonly incomplete: boolean; readonly recognized: number } => {
-  const { expectedJob, query, maxMatches = MAX_MATCHES } = options;
+  options: {
+    readonly expectedJob?: string;
+    readonly query?: string;
+    readonly maxMatches?: number;
+    readonly onOverflow?: "throw" | "stop";
+  } = {},
+): ParsedBunTestLog => {
+  const { expectedJob, query, maxMatches = MAX_MATCHES, onOverflow = "throw" } = options;
   const matches = query === undefined ? () => true : queryMatcher(query).matches;
   const tests: LoggedTest[] = [];
   // A unit test can print a child Bun run. Keep the outer file attribution,
@@ -103,6 +116,7 @@ export const parseBunTestLog = (
   let previousStep: string | undefined;
   let incomplete = false;
   let recognized = 0;
+  let capped = false;
   let observedJob: string | undefined;
   for (const raw of log.split("\n")) {
     const { line, step, job } = payload(raw);
@@ -133,7 +147,7 @@ export const parseBunTestLog = (
       sessions.pop();
       continue;
     }
-    if (/^\s*\d+ tests? failed:|^\s*\d+ (?:pass|fail|skip|todo)\s*$/.test(line)) {
+    if (/^\s*\d+ tests? (?:failed|skipped|todo):|^\s*\d+ (?:pass|fail|skip|todo)\s*$/.test(line)) {
       session.recap = true;
       continue;
     }
@@ -167,20 +181,32 @@ export const parseBunTestLog = (
       timing?.[2] === undefined
         ? undefined
         : Number(timing[2].replaceAll(",", "")) * (timing[3] === "s" ? 1000 : 1);
-    const name = timing?.[1] ?? result[2];
+    const printed = timing?.[1] ?? result[2];
+    const reason = status === "skip" ? /^(.*) # (.+)$/.exec(printed) : null;
+    const name = reason?.[1] ?? printed;
+    const skipReason = reason?.[2];
     recognized++;
     if (!matches({ file, name })) continue;
-    if (name.length > 2048) throw new Error("Bun test name exceeds the reporting limit.");
-    if (tests.length >= maxMatches)
-      throw new Error(`More than ${MAX_MATCHES} matches; narrow the query or run limit.`);
+    if (name.length > 2048) {
+      if (onOverflow === "stop") continue;
+      throw new Error("Bun test name exceeds the reporting limit.");
+    }
+    if (tests.length >= maxMatches) {
+      if (onOverflow === "stop") {
+        capped = true;
+        break;
+      }
+      throw new Error(`More than ${maxMatches} matches; narrow the query or run limit.`);
+    }
     tests.push({
       file,
       name,
       status,
       durationMs: duration !== undefined && Number.isFinite(duration) ? duration : undefined,
+      ...(skipReason === undefined ? {} : { skipReason }),
     });
   }
-  return { tests, incomplete: incomplete || sessions.length > 0, recognized };
+  return { tests, incomplete: incomplete || sessions.length > 0, recognized, capped };
 };
 
 export const parseHistoryTimings = (input: unknown, job: HistoryJob): ReadonlyMap<string, number> => {

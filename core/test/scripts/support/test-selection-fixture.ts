@@ -50,6 +50,7 @@ export const createTestSelectionFixture = async () => {
     presets: [],
     planChecks: [],
     manual: {},
+    expectedSkips: [],
     workflowRoot: join(root, ".github/workflows"),
   };
   return {

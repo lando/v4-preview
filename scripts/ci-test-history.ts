@@ -16,8 +16,8 @@ import {
 import { parseTestTimings } from "./test-timing-data.ts";
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+export const MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const usage =
   "Usage: bun run scripts/ci-test-history.ts <test file or name> --input <manifest.json> [--runs <1-100>] [--baseline <timings.json>]";
 

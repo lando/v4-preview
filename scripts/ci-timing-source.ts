@@ -10,6 +10,7 @@ const Run = Schema.Struct({
   created_at: Instant,
   run_attempt: PositiveInt,
   conclusion: Conclusion,
+  head_branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 const Job = Schema.Struct({
   id: PositiveInt,
@@ -58,7 +59,10 @@ type Attempt = {
 };
 
 export type CiRun = {
+  readonly id: number;
   readonly createdAtMs: number;
+  readonly headBranch: string | undefined;
+  readonly conclusion: string | null;
   readonly attempts: readonly Attempt[];
 };
 
@@ -77,7 +81,15 @@ export class GitHubUnavailableError extends Error {
 const MAX_UNREADABLE_SHARE = 0.1;
 export const REPORT_WINDOW_DAYS = [1, 7] as const;
 
-type GitHubGet = (args: readonly string[]) => Promise<string>;
+export type GitHubGet = (args: readonly string[]) => Promise<string>;
+
+export type CollectCiRunsOptions = {
+  readonly workflow?: string;
+  readonly windowDays?: number;
+  readonly branch?: string;
+  readonly status?: string;
+  readonly unreadableWindows?: readonly number[];
+};
 
 const mapBounded = async <A, B>(
   items: readonly A[],
@@ -139,14 +151,23 @@ function requireCompletePages(
   }
 }
 
-export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<CiRunCollection> {
+export async function collectCiRuns(
+  get: GitHubGet,
+  repo: string,
+  asOfMs: number,
+  options: CollectCiRunsOptions = {},
+): Promise<CiRunCollection> {
+  const workflow = options.workflow ?? "ci.yml";
+  const windowDays = options.windowDays ?? 7;
   const base = `repos/${repo}/actions`;
   const created =
-    `${new Date(asOfMs - 7 * DAY_MS).toISOString()}..${new Date(asOfMs).toISOString()}`.replaceAll(
+    `${new Date(asOfMs - windowDays * DAY_MS).toISOString()}..${new Date(asOfMs).toISOString()}`.replaceAll(
       ".000Z",
       "Z",
     );
-  const runsPath = `${base}/workflows/ci.yml/runs?per_page=100&created=${encodeURIComponent(created)}`;
+  let runsPath = `${base}/workflows/${workflow}/runs?per_page=100&created=${encodeURIComponent(created)}`;
+  if (options.branch !== undefined) runsPath += `&branch=${encodeURIComponent(options.branch)}`;
+  if (options.status !== undefined) runsPath += `&status=${encodeURIComponent(options.status)}`;
   const runsPages = Schema.decodeUnknownSync(RunPages)(
     JSON.parse(await get(["api", "--paginate", "--slurp", runsPath])),
   );
@@ -156,7 +177,7 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
     runsPages.some((page) => page.total_count >= CREATED_FILTER_LIMIT)
   ) {
     throw new CiTimingReportError(
-      "The 7-day CI search reached GitHub's 1,000-run limit; report not published.",
+      `The ${windowDays}-day ${workflow} search reached GitHub's 1,000-run limit; report not published.`,
     );
   }
   requireCompletePages(runsPath, runsPages, runs);
@@ -182,7 +203,13 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
           jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
         });
       }
-      return { createdAtMs, attempts };
+      return {
+        id: run.id,
+        createdAtMs,
+        headBranch: run.head_branch ?? undefined,
+        conclusion: run.conclusion,
+        attempts,
+      };
     } catch (error) {
       if (!(error instanceof GitHubUnavailableError)) throw error;
       console.error(`Skipping run ${run.id}: ${error.message}`);
@@ -191,7 +218,8 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
   });
   const collected = read.filter((entry): entry is CiRun => typeof entry !== "number");
   const unreadable = read.filter((entry): entry is number => typeof entry === "number");
-  for (const days of REPORT_WINDOW_DAYS) {
+  const unreadableWindows = options.unreadableWindows ?? REPORT_WINDOW_DAYS;
+  for (const days of unreadableWindows) {
     const start = asOfMs - days * DAY_MS;
     const inWindow = (createdAtMs: number) => createdAtMs >= start && createdAtMs <= asOfMs;
     const listed = runs.filter((run) => inWindow(run.created_at.epochMilliseconds)).length;

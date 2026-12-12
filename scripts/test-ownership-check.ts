@@ -1,4 +1,4 @@
-import type { TestInventoryEntry, TestOwnershipIssue } from "./test-ownership.ts";
+import type { ExpectedSkip, TestInventoryEntry, TestOwnershipIssue } from "./test-ownership.ts";
 import { isIntegrationTest, resolveTestSelection } from "./test-selection-files.ts";
 import type { ContributorTestPreset, TestSelection } from "./test-selections.ts";
 import { checkWorkflowBindings } from "./test-workflow-bindings.ts";
@@ -10,6 +10,7 @@ export const checkInventoryOwnership = async (input: {
   readonly selections: readonly TestSelection[];
   readonly presets: readonly ContributorTestPreset[];
   readonly manual: Readonly<Record<string, string>>;
+  readonly expectedSkips: readonly ExpectedSkip[];
   readonly workflowRoot: string;
 }): Promise<readonly TestOwnershipIssue[]> => {
   const issues: TestOwnershipIssue[] = [];
@@ -79,6 +80,16 @@ export const checkInventoryOwnership = async (input: {
         paths: [path],
         remediation: "Remove the missing test from MANUAL_TESTS in scripts/test-ownership.ts.",
       });
+  }
+  const expectedSkipFiles = new Set<string>();
+  for (const entry of input.expectedSkips) {
+    if (files.has(entry.file) || expectedSkipFiles.has(entry.file)) continue;
+    expectedSkipFiles.add(entry.file);
+    issues.push({
+      code: "EXPECTED_SKIPS_STALE",
+      paths: [entry.file],
+      remediation: "Remove the missing test from EXPECTED_SKIPS in scripts/test-ownership.ts.",
+    });
   }
   issues.push(...(await checkWorkflowBindings(input.workflowRoot, input)));
   return issues.sort(

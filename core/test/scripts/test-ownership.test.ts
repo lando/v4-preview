@@ -217,8 +217,13 @@ test("reports unknown test locations and stale or selected manual gaps together"
       "pkg/test/live.integration.test.ts": "Fixture socket",
       "pkg/test/missing.integration.test.ts": "Missing fixture socket",
     },
+    expectedSkips: [
+      { file: "pkg/test/unit.test.ts", reason: "present" },
+      { file: "pkg/test/missing-skip.test.ts", reason: "gone" },
+    ],
   });
   expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
+    ["EXPECTED_SKIPS_STALE", ["pkg/test/missing-skip.test.ts"]],
     ["MANUAL_SELECTED", ["pkg/test/live.integration.test.ts"]],
     ["MANUAL_STALE", ["pkg/test/missing.integration.test.ts"]],
     ["UNKNOWN_LOCATION", ["forgotten/test/lost.test.ts"]],
