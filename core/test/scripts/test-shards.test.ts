@@ -97,7 +97,7 @@ test("each Windows batch writes its own report when a results directory is set",
     ]);
     expect(new Set(outfiles).size).toBe(outfiles.length);
   } finally {
-    process.env.LANDO_TEST_RESULTS_DIR = undefined;
+    delete process.env.LANDO_TEST_RESULTS_DIR;
     await rm(results, { recursive: true, force: true });
   }
 });
