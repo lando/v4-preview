@@ -10,10 +10,14 @@ import {
   withGlobalActivationPolicyGate,
   withGlobalPolicyChange,
 } from "../global-app/activation-scope.ts";
+import { GlobalDistResultSchema } from "../global-app/catalog.ts";
 import { commitGlobalPolicy, prepareGlobalPolicy } from "../global-app/enablement.ts";
 import { GlobalPolicyReconciliationError } from "../global-app/errors.ts";
-import { withGlobalMutation } from "../global-app/mutation.ts";
-import { resolveGlobalPlacement, selectGlobalCreateProvider } from "../global-app/placement.ts";
+import {
+  resolveGlobalPlacement,
+  selectGlobalCreateProvider,
+  withGlobalMutation,
+} from "../global-app/placement.ts";
 import { prepareGlobalConfiguration } from "../global-app/preparation.ts";
 import {
   GlobalReconciliationPending,
@@ -40,7 +44,6 @@ import {
   GlobalConsumerSchema,
   readGlobalConsumerImpact,
 } from "./global-consumers.ts";
-import { GlobalDistResultSchema } from "./global-install.ts";
 import { cleanupDisabledGlobalResources } from "./global-policy-cleanup.ts";
 import { dependencyError } from "./global-policy-cleanup-evidence.ts";
 

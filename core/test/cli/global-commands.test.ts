@@ -55,20 +55,20 @@ import {
 } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import * as AppCacheService from "@lando/engine/cache/service";
+import { loadGlobalPlan } from "@lando/engine/global-app/catalog";
 import { readGlobalPolicy } from "@lando/engine/global-app/enablement";
-import { withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { withGlobalMutation } from "@lando/engine/global-app/placement";
 import {
   readGlobalReconciliation,
   recordGlobalReconciliation,
 } from "@lando/engine/global-app/reconciliation";
+import { publishGlobalRoutes } from "@lando/engine/global-app/routing";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import { globalDestroy } from "@lando/engine/operations/global-destroy";
 import { globalList } from "@lando/engine/operations/global-list";
-import { loadGlobalPlan } from "@lando/engine/operations/global-plan";
 import { globalDisable, globalEnable, globalReconcile } from "@lando/engine/operations/global-policy";
 import { GlobalRebuildResultSchema, globalRebuild } from "@lando/engine/operations/global-rebuild";
 import { globalRestart } from "@lando/engine/operations/global-restart";
-import { publishGlobalRoutes } from "@lando/engine/operations/global-routes";
 import { GlobalStartResultSchema, globalStart } from "@lando/engine/operations/global-start";
 import { globalStop } from "@lando/engine/operations/global-stop";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";

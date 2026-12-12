@@ -18,7 +18,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect, Result, Stream } from "effect";
-import { installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
+import { installAndLoadGlobalPlan } from "../../src/global-app/catalog.ts";
 import { globalRebuild } from "../../src/operations/global-rebuild.ts";
 import { globalStart } from "../../src/operations/global-start.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";

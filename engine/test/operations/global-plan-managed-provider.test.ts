@@ -7,7 +7,7 @@ import { AppPlanner, FileSystem, GlobalAppService, RuntimeProviderRegistry } fro
 import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
-import { loadGlobalPlan } from "../../src/operations/global-plan.ts";
+import { loadGlobalPlan } from "../../src/global-app/catalog.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { globalPolicyFixture } from "./global-policy-fixture.ts";

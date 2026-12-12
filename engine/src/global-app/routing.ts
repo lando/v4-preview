@@ -1,14 +1,67 @@
 import { ownsAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type GlobalAppError, ProxyApplyError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RoutePlan, isActiveRunStatus } from "@lando/sdk/schema";
-import type { ProviderError, RouterServiceShape, RuntimeProviderShape } from "@lando/sdk/services";
+import { type AppPlanBase, type RoutePlan, type ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import {
+  type ProviderError,
+  RouterService,
+  type RouterServiceShape,
+  type RuntimeProviderShape,
+} from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 
 import { routerEnabled } from "../config/router-config.ts";
-import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
+import { withGlobalRoutePublication } from "./activation-scope.ts";
+
+export type GlobalRouterStartupPlan = Pick<AppPlanBase, "services" | "router" | "requires">;
+
+export const appliedGlobalRouterStartupPlan = (
+  plan: Pick<AppPlanBase, "router" | "requires">,
+  services: ReadonlyArray<ServicePlan>,
+): GlobalRouterStartupPlan => ({
+  services: Object.fromEntries(services.map((service) => [service.name, service])),
+  ...(plan.router === undefined ? {} : { router: plan.router }),
+  ...(plan.requires === undefined ? {} : { requires: plan.requires }),
+});
+
+/**
+ * Global services that back the active router. A plan that recorded its router carries the
+ * router's declared services in `requires`; an older plan only knew the router by its id.
+ */
+export const routerBackingServices = (
+  plan: Pick<AppPlanBase, "router" | "requires">,
+  routerId: string,
+): ReadonlyArray<string> =>
+  plan.router?.id === undefined ? [routerId] : (plan.requires?.globalServices ?? []);
+
+const GlobalRouterStartupPlanObserver = Context.Reference<
+  ((plan: GlobalRouterStartupPlan) => Effect.Effect<void>) | undefined
+>("@lando/engine/GlobalRouterStartupPlanObserver", { defaultValue: () => undefined });
+
+/** Record applied services before readiness or route publication can fail. */
+export const recordGlobalRouterStartupPlan = Effect.fn("GlobalApp.recordRouterStartupPlan")(function* (
+  plan: GlobalRouterStartupPlan,
+) {
+  const observer = yield* GlobalRouterStartupPlanObserver;
+  if (observer !== undefined) yield* observer(plan);
+});
+
+export const withGlobalRouterStartupPlanObserver = <A, E, R>(
+  body: Effect.Effect<A, E, R>,
+  observer: (plan: GlobalRouterStartupPlan) => Effect.Effect<void>,
+): Effect.Effect<A, E, R> => body.pipe(Effect.provideService(GlobalRouterStartupPlanObserver, observer));
+
+/** Revalidate only the router actually admitted and applied by this operation. */
+export const revalidateAppliedGlobalRouterStartup = Effect.fn("GlobalApp.revalidateAppliedRouter")(function* (
+  plan: GlobalRouterStartupPlan | undefined,
+) {
+  const router = yield* RouterService;
+  const backing = plan === undefined ? [] : routerBackingServices(plan, router.id);
+  if (Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name)))
+    yield* router.revalidateStartup;
+});
 
 type GlobalRouteWithdrawal = { readonly kind: "withdrawn" } | { readonly kind: "no-router" };
 export type GlobalRoutePublication =
