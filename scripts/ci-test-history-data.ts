@@ -59,7 +59,6 @@ export type LoggedTest = {
   readonly name: string;
   readonly status: TestStatus;
   readonly durationMs: number | undefined;
-  readonly skipReason?: string;
 };
 
 export type ParsedBunTestLog = {
@@ -181,10 +180,7 @@ export const parseBunTestLog = (
       timing?.[2] === undefined
         ? undefined
         : Number(timing[2].replaceAll(",", "")) * (timing[3] === "s" ? 1000 : 1);
-    const printed = timing?.[1] ?? result[2];
-    const reason = status === "skip" ? /^(.*) # (.+)$/.exec(printed) : null;
-    const name = reason?.[1] ?? printed;
-    const skipReason = reason?.[2];
+    const name = timing?.[1] ?? result[2];
     recognized++;
     if (!matches({ file, name })) continue;
     if (name.length > 2048) {
@@ -203,7 +199,6 @@ export const parseBunTestLog = (
       name,
       status,
       durationMs: duration !== undefined && Number.isFinite(duration) ? duration : undefined,
-      ...(skipReason === undefined ? {} : { skipReason }),
     });
   }
   return { tests, incomplete: incomplete || sessions.length > 0, recognized, capped };

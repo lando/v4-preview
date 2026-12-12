@@ -1,414 +1,348 @@
 import { expect, test } from "bun:test";
-import { jobLogApiArgs } from "../../../scripts/../../scripts/ci-skip-report.ts";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
+  type CollectedJob,
   type ExpectedSkip,
   type JobBinding,
-  type SkipReportJobResult,
-  bunTestBindings,
+  type RunCandidate,
+  boundJobs,
   classifySkippedTests,
+  emptySkipLedger,
   fitSkipReportIssue,
-  jobNameMatches,
-  parseSkipJobLog,
+  ownerBindings,
+  recordJobLog,
   renderSkipReport,
-  scheduleCrons,
-  selectDailySuccessfulMainRuns,
-  takeRunsWithinBudget,
-  windowDaysFromCron,
-  yamlJobIdForName,
-} from "../../../scripts/../../scripts/ci-skip-report-data.ts";
-import { DAY_MS } from "../../../scripts/ci-timing-source.ts";
+  selectDailyRuns,
+} from "../../../scripts/ci-skip-report-data.ts";
+import type { CiRun, JobTiming } from "../../../scripts/ci-timing-source.ts";
 
 const file = "core/test/demo.test.ts";
 const other = "core/test/other.test.ts";
+const unit: JobBinding = { workflow: "ci.yml", job: "unit-tests-linux-x64-shard" };
 const owners = new Map<string, readonly JobBinding[]>([
-  [file, [{ workflow: "ci.yml", job: "unit-tests-linux-x64-shard" }]],
-  [other, [{ workflow: "ci.yml", job: "unit-tests-linux-x64-shard" }]],
+  [file, [unit]],
+  [other, [unit]],
 ]);
 
-const job = (
-  tests: SkipReportJobResult["tests"],
-  overrides: Partial<SkipReportJobResult> = {},
-): SkipReportJobResult => ({
+const bunLog = (groups: Readonly<Record<string, readonly string[]>>): string =>
+  [
+    "bun test v1.4.5",
+    ...Object.entries(groups).flatMap(([path, results]) => [`::group::${path}:`, ...results, "::endgroup::"]),
+    "Ran 1 tests across 1 file. [1ms]",
+  ].join("\n");
+
+const unitJob = (
+  runId: number,
+  overrides: Partial<Omit<CollectedJob, "incomplete" | "capped">> = {},
+): Omit<CollectedJob, "incomplete" | "capped"> => ({
   workflow: "ci.yml",
   jobId: "unit-tests-linux-x64-shard",
-  jobName: "unit-tests-linux-x64-shard (1)",
-  runId: 10,
-  createdAtMs: 1_000,
-  incomplete: false,
-  capped: false,
-  tests,
+  jobName: "unit-tests-linux-x64-shard (1, ubuntu-26.04)",
+  runId,
+  createdAtMs: runId * 1_000,
   ...overrides,
 });
 
-const skipped = (name: string, skipReason?: string, path = file) => ({
-  file: path,
-  name,
-  status: "skip" as const,
-  durationMs: undefined,
-  ...(skipReason === undefined ? {} : { skipReason }),
-});
+const classify = (
+  jobs: readonly (readonly [Omit<CollectedJob, "incomplete" | "capped">, string | undefined])[],
+  expectedSkips: readonly ExpectedSkip[] = [],
+) => {
+  const ledger = emptySkipLedger();
+  for (const [job, log] of jobs) recordJobLog(ledger, job, log);
+  return classifySkippedTests({ ledger, owners, expectedSkips });
+};
 
-const passed = (name: string, path = file) => ({
-  file: path,
-  name,
-  status: "pass" as const,
-  durationMs: 1,
-});
-
-test("job log fetches allow terminal escape sequences from bun output", () => {
-  expect(jobLogApiArgs("lando/v4-preview", 1)).toContain("--allow-escape-sequences");
-});
-
-test("never-ran requires a skip, no pass or fail, and complete owning jobs", () => {
-  const neverRan = classifySkippedTests({
-    jobs: [job([skipped("always skipped", "env gate")])],
-    owners,
-  });
-  expect(neverRan.neverRan).toEqual([
-    {
-      file,
-      name: "always skipped",
-      reason: "env gate",
-      lastJobName: "unit-tests-linux-x64-shard (1)",
-      lastRunId: 10,
-      lastCreatedAtMs: 1_000,
-    },
+test("a test skipped in every collected job is never-ran; a pass anywhere clears it", () => {
+  const result = classify([
+    [unitJob(1), bunLog({ [file]: ["(skip) windows only", "(skip) gated", "(pass) ran [1ms]"] })],
+    [unitJob(2), bunLog({ [file]: ["(skip) windows only", "(pass) gated [1ms]"] })],
   ]);
-  expect(neverRan.unknown).toEqual([]);
-
-  const ranElsewhere = classifySkippedTests({
-    jobs: [
-      job([skipped("platform > windows only")]),
-      job([passed("platform > windows only")], {
-        jobId: "unit-tests-linux-x64-shard",
-        jobName: "unit-tests-linux-x64-shard (2)",
-        runId: 11,
-        createdAtMs: 2_000,
-      }),
+  expect(result).toEqual({
+    neverRan: [
+      {
+        file,
+        name: "windows only",
+        lastJobName: "unit-tests-linux-x64-shard (1, ubuntu-26.04)",
+        lastRunId: 2,
+      },
     ],
-    owners,
-  });
-  expect(ranElsewhere.neverRan).toEqual([]);
-  expect(ranElsewhere.unknown).toEqual([]);
-});
-
-test("tests that never appear stay out of the skip report", () => {
-  const result = classifySkippedTests({
-    jobs: [job([passed("ran")])],
-    owners,
-  });
-  expect(result).toEqual({ neverRan: [], unknown: [], staleAllowlist: [] });
-});
-
-test("unknown when an owning job parse is incomplete or capped", () => {
-  const incomplete = classifySkippedTests({
-    jobs: [
-      job([skipped("maybe skipped")]),
-      job([], { jobName: "unit-tests-linux-x64-shard (2)", runId: 11, incomplete: true }),
-    ],
-    owners,
-  });
-  expect(incomplete.neverRan).toEqual([]);
-  expect(incomplete.unknown.map(({ name }) => name)).toEqual(["maybe skipped"]);
-
-  const capped = classifySkippedTests({
-    jobs: [job([skipped("capped skip")], { capped: true })],
-    owners,
-  });
-  expect(capped.neverRan).toEqual([]);
-  expect(capped.unknown.map(({ name }) => name)).toEqual(["capped skip"]);
-
-  const missingOwner = classifySkippedTests({
-    jobs: [job([skipped("uncovered")], { workflow: "nightly.yml", jobId: "other" })],
-    owners,
-  });
-  expect(missingOwner.neverRan).toEqual([]);
-  expect(missingOwner.unknown.map(({ name }) => name)).toEqual(["uncovered"]);
-});
-
-test("duplicate leaf names in one file are distinct by full printed name", () => {
-  const result = classifySkippedTests({
-    jobs: [job([skipped("group a > leaf"), skipped("group b > leaf"), passed("group b > leaf")])],
-    owners,
-  });
-  expect(result.neverRan.map(({ name }) => name)).toEqual(["group a > leaf"]);
-  expect(result.unknown).toEqual([]);
-
-  const both = classifySkippedTests({
-    jobs: [job([skipped("group a > leaf"), skipped("group b > leaf")])],
-    owners,
-  });
-  expect(both.neverRan.map(({ name }) => name)).toEqual(["group a > leaf", "group b > leaf"]);
-});
-
-test("file-level allowlist suppresses every never-ran test in that file", () => {
-  const expectedSkips: readonly ExpectedSkip[] = [{ file, reason: "whole file is opt-in" }];
-  const result = classifySkippedTests({
-    jobs: [job([skipped("one"), skipped("two"), skipped("other file", undefined, other)])],
-    owners,
-    expectedSkips,
-  });
-  expect(result.neverRan.map(({ file: path, name }) => [path, name])).toEqual([[other, "other file"]]);
-  expect(result.staleAllowlist).toEqual([]);
-});
-
-test("stale allowlist flags entries that ran or did not appear", () => {
-  const expectedSkips: readonly ExpectedSkip[] = [
-    { file, name: "still skipped", reason: "ok" },
-    { file, name: "now runs", reason: "stale ran" },
-    { file, name: "gone", reason: "stale absent" },
-    { file: other, reason: "file-level ran" },
-  ];
-  const result = classifySkippedTests({
-    jobs: [
-      job([
-        skipped("still skipped"),
-        passed("now runs"),
-        skipped("other skip", undefined, other),
-        passed("other pass", other),
-      ]),
-    ],
-    owners,
-    expectedSkips,
-  });
-  expect(result.neverRan.map(({ name }) => name)).toEqual([]);
-  expect(result.staleAllowlist).toEqual([
-    { file, name: "gone", reason: "stale absent", kind: "absent" },
-    { file, name: "now runs", reason: "stale ran", kind: "ran" },
-    { file: other, name: undefined, reason: "file-level ran", kind: "ran" },
-  ]);
-});
-
-test("budget fallback keeps newest runs that fit and notes the rest", () => {
-  const runs = [
-    { createdAtMs: 3_000, bytes: 40 },
-    { createdAtMs: 2_000, bytes: 40 },
-    { createdAtMs: 1_000, bytes: 40 },
-  ];
-  expect(takeRunsWithinBudget(runs, 80)).toEqual({
-    kept: [
-      { createdAtMs: 3_000, bytes: 40 },
-      { createdAtMs: 2_000, bytes: 40 },
-    ],
-    omitted: true,
-  });
-  expect(takeRunsWithinBudget(runs, 120)).toEqual({ kept: runs, omitted: false });
-  expect(takeRunsWithinBudget(runs, 30)).toEqual({ kept: [], omitted: true });
-});
-
-test("parseSkipJobLog treats skip recap as complete and skips oversized names", () => {
-  const recap = [
-    "bun test v1.4.3",
-    `::group::${file}:`,
-    "(skip) gated # env gate",
-    "::endgroup::",
-    "1 tests skipped:",
-    "(skip) gated",
-    " 1 skip",
-    "Ran 1 test across 1 file. [1ms]",
-  ].join("\n");
-  expect(parseSkipJobLog(recap)).toEqual({
-    tests: [{ file, name: "gated", status: "skip", durationMs: undefined, skipReason: "env gate" }],
-    incomplete: false,
-    capped: false,
-  });
-  const huge = "x".repeat(3000);
-  expect(
-    parseSkipJobLog(
-      [
-        "bun test v1.4.3",
-        `${file}:`,
-        `(pass) ${huge} [1ms]`,
-        "(skip) gated",
-        "Ran 2 tests across 1 file. [1ms]",
-      ].join("\n"),
-    ),
-  ).toEqual({
-    tests: [{ file, name: "gated", status: "skip", durationMs: undefined }],
-    incomplete: false,
-    capped: false,
+    unknown: [],
+    staleAllowlist: [],
   });
 });
 
-test("parseSkipJobLog keeps skip reasons and stops at the match cap", () => {
-  const log = [
-    "bun test v1.4.3",
-    `${file}:`,
-    "(skip) group a > leaf # win32 only",
-    "(skip) group b > leaf",
-    "(pass) ran [1ms]",
-    "Ran 3 tests across 1 file. [1ms]",
-  ].join("\n");
-  expect(parseSkipJobLog(log)).toEqual({
-    tests: [
-      { file, name: "group a > leaf", status: "skip", durationMs: undefined, skipReason: "win32 only" },
-      { file, name: "group b > leaf", status: "skip", durationMs: undefined },
-      { file, name: "ran", status: "pass", durationMs: 1 },
-    ],
-    incomplete: false,
-    capped: false,
-  });
-  const dense = [
-    "bun test v1.4.3",
-    `${file}:`,
-    "(skip) first",
-    "(skip) second",
-    "Ran 2 tests across 1 file. [1ms]",
-  ].join("\n");
-  expect(parseSkipJobLog(dense, 1)).toEqual({
-    tests: [{ file, name: "first", status: "skip", durationMs: undefined }],
-    incomplete: true,
-    capped: true,
-  });
-});
-
-test("selects one successful main run per UTC day", () => {
-  const asOfMs = Date.parse("2026-12-07T12:00:00Z");
-  const run = (
-    id: number,
-    createdAt: string,
-    overrides: { readonly conclusion?: string | null; readonly headBranch?: string } = {},
-  ) => ({
-    id,
-    createdAtMs: Date.parse(createdAt),
-    headBranch: "main",
-    conclusion: "success" as const,
-    attempts: [],
-    ...overrides,
-  });
-  const selected = selectDailySuccessfulMainRuns(
+test("full printed names keep same-named leaves in different describe blocks apart", () => {
+  const result = classify([
     [
-      run(1, "2026-12-07T11:00:00Z"),
-      run(2, "2026-12-07T08:00:00Z"),
-      run(3, "2026-12-06T09:00:00Z"),
-      run(4, "2026-12-06T09:00:00Z", { conclusion: "failure" }),
-      run(5, "2026-12-05T09:00:00Z", { headBranch: "pr" }),
-      run(6, "2026-11-20T09:00:00Z"),
+      unitJob(1),
+      bunLog({ [file]: ["(skip) group a > leaf", "(skip) group b > leaf", "(pass) group b > leaf"] }),
     ],
-    { asOfMs, windowDays: 14 },
-  );
-  expect(selected.map(({ id }) => id)).toEqual([1, 3]);
+  ]);
+  expect(result.neverRan.map(({ name }) => name)).toEqual(["group a > leaf"]);
 });
 
-test("weekly cron legs use a longer window than the default", () => {
-  expect(windowDaysFromCron("41 5 * * *")).toBe(14);
-  expect(windowDaysFromCron("0 8 * * 1")).toBe(21);
-  expect(windowDaysFromCron("0 8 1 * *")).toBe(62);
-  expect(scheduleCrons("on:\n  schedule:\n    - cron: '0 8 * * 1'\n")).toEqual(["0 8 * * 1"]);
-});
-
-test("job names match workflow ids without treating a longer id as a prefix", () => {
-  expect(jobNameMatches("unit-tests-linux-x64-shard (1, ubuntu-26.04)", "unit-tests-linux-x64-shard")).toBe(
-    true,
+test("a skip is unknown when an owning job is missing, unreadable, or its log is incomplete", () => {
+  const skipped = bunLog({ [file]: ["(skip) maybe"] });
+  expect(classify([[unitJob(1, { workflow: "nightly.yml", jobId: "other" }), skipped]]).unknown).toHaveLength(
+    1,
   );
-  expect(jobNameMatches("static-checks-platform", "static-checks-platform")).toBe(true);
-  expect(jobNameMatches("build-linux-x64-extra", "build-linux-x64")).toBe(false);
   expect(
-    yamlJobIdForName(
-      "unit-tests-linux-x64-shard (1)",
-      bunTestBindings([{ jobs: [{ workflow: "ci.yml", job: "library-and-recipe-tests" }] }]),
-      "ci.yml",
-    ),
-  ).toBe("unit-tests-linux-x64-shard");
+    classify([
+      [unitJob(1), skipped],
+      [unitJob(2), undefined],
+    ]).unknown,
+  ).toHaveLength(1);
+  const truncated = ["bun test v1.4.5", `::group::${file}:`, "(pass) cut off [1ms]"].join("\n");
+  const result = classify([
+    [unitJob(1), skipped],
+    [unitJob(2), truncated],
+  ]);
+  expect(result.neverRan).toEqual([]);
+  expect(result.unknown.map(({ name }) => name)).toEqual(["maybe"]);
 });
 
-test("stale ran uses the allowlist entry window, not the collection window", () => {
-  const asOfMs = 14 * DAY_MS;
+test("allowlisted skips leave the report, and entries that ran or vanished are stale", () => {
   const expectedSkips: readonly ExpectedSkip[] = [
-    { file, name: "recently skipped", reason: "platform", windowDays: 7 },
+    { file, name: "still skipped", reason: "needs a Windows host" },
+    { file, name: "now runs", reason: "fixed" },
+    { file, name: "renamed", reason: "gone" },
+    { file: other, reason: "whole file is opt-in" },
   ];
-  const olderPass = classifySkippedTests({
-    jobs: [
-      job([passed("recently skipped")], { createdAtMs: asOfMs - 10 * DAY_MS, runId: 1 }),
-      job([skipped("recently skipped")], { createdAtMs: asOfMs - 2 * DAY_MS, runId: 2 }),
+  const result = classify(
+    [
+      [
+        unitJob(1),
+        bunLog({
+          [file]: ["(skip) still skipped", "(pass) now runs [1ms]"],
+          [other]: ["(skip) opt-in one", "(skip) opt-in two"],
+        }),
+      ],
     ],
-    owners,
     expectedSkips,
-    asOfMs,
-  });
-  expect(olderPass.staleAllowlist).toEqual([]);
-  expect(olderPass.neverRan.map(({ name }) => name)).toEqual([]);
-
-  const ranInWindow = classifySkippedTests({
-    jobs: [job([passed("recently skipped")], { createdAtMs: asOfMs - 2 * DAY_MS, runId: 2 })],
-    owners,
-    expectedSkips,
-    asOfMs,
-  });
-  expect(ranInWindow.staleAllowlist).toEqual([
-    { file, name: "recently skipped", reason: "platform", kind: "ran" },
-  ]);
-
-  const absentInWindow = classifySkippedTests({
-    jobs: [job([skipped("recently skipped")], { createdAtMs: asOfMs - 10 * DAY_MS, runId: 1 })],
-    owners,
-    expectedSkips,
-    asOfMs,
-  });
-  expect(absentInWindow.staleAllowlist).toEqual([
-    { file, name: "recently skipped", reason: "platform", kind: "absent" },
+  );
+  expect(result.neverRan).toEqual([]);
+  expect(result.staleAllowlist).toEqual([
+    { file, name: "now runs", kind: "ran" },
+    { file, name: "renamed", kind: "absent" },
   ]);
 });
 
-test("empty findings render a cleared report body", () => {
-  const asOfMs = Date.parse("2026-12-07T00:00:00Z");
-  expect(
-    renderSkipReport({ neverRan: [], unknown: [], staleAllowlist: [] }, { asOfMs, windowDays: 14 }),
-  ).toContain("No tests were skipped in every collected job that reached them.");
-  const populated = classifySkippedTests({
-    jobs: [job([skipped("always skipped", "env gate")])],
-    owners,
-  });
-  const rendered = renderSkipReport(populated, {
-    asOfMs,
-    windowDays: 14,
-    notes: [`Log budget reached; omitted runs on or before ${new Date(asOfMs - DAY_MS).toISOString()}.`],
-  });
-  expect(rendered).toContain("## Never ran (1)");
-  expect(rendered).toContain("### `core/test/demo.test.ts`");
-  expect(rendered).toContain("`always skipped`");
-  expect(rendered).toContain("skipped (`env gate`)");
-  expect(rendered).toContain("## Notes");
+const timing = (id: number, name: string, conclusion = "success"): JobTiming => ({
+  id,
+  name,
+  conclusion,
+  queueMs: undefined,
+  runMs: 1,
 });
 
-test("issue shrinking keeps the full never-ran list for the step summary", () => {
+test("only successful bound jobs count, the latest attempt of each job wins, and called workflows match", () => {
+  const bindings: readonly JobBinding[] = [
+    unit,
+    { workflow: "ci.yml", job: "build-linux-x64" },
+    { workflow: "xdebug-bump.yml", job: "bump" },
+  ];
+  const run: CiRun = {
+    id: 1,
+    createdAtMs: 0,
+    attempts: [
+      { cancelled: false, jobs: [timing(1, "unit-tests-linux-x64-shard (1, ubuntu-26.04)", "failure")] },
+      {
+        cancelled: false,
+        jobs: [
+          timing(2, "unit-tests-linux-x64-shard (1, ubuntu-26.04)"),
+          timing(3, "unit-tests-linux-x64-shard (2, ubuntu-26.04)", "failure"),
+          timing(4, "build-linux-x64-extra"),
+          timing(5, "build-linux-x64"),
+        ],
+      },
+    ],
+  };
+  expect(boundJobs(run, "ci.yml", bindings).map(({ githubJobId }) => githubJobId)).toEqual([2, 5]);
+  const called: CiRun = {
+    id: 2,
+    createdAtMs: 0,
+    attempts: [{ cancelled: false, jobs: [timing(6, "bump / bump")] }],
+  };
+  expect(boundJobs(called, "xdebug-bump.yml", bindings)).toEqual([
+    { githubJobId: 6, jobId: "bump", jobName: "bump / bump" },
+  ]);
+});
+
+test("each UTC day keeps the run with the most bound jobs, newest on a tie", () => {
+  const candidate = (id: number, createdAt: string, jobs: number): RunCandidate => ({
+    workflow: "ci.yml",
+    run: { id, createdAtMs: Date.parse(createdAt), attempts: [] },
+    jobs: Array.from({ length: jobs }, (_, index) => ({ githubJobId: index, jobId: "job", jobName: "job" })),
+  });
+  const selected = selectDailyRuns([
+    candidate(1, "2026-12-07T23:00:00Z", 2),
+    candidate(2, "2026-12-07T08:00:00Z", 5),
+    candidate(3, "2026-12-06T09:00:00Z", 3),
+    candidate(4, "2026-12-06T10:00:00Z", 3),
+    candidate(5, "2026-12-05T10:00:00Z", 0),
+  ]);
+  expect(selected.map(({ run }) => run.id)).toEqual([2, 4]);
+});
+
+test("files map to the jobs of their owning selections", () => {
+  const owned = ownerBindings(
+    [
+      { path: "a.test.ts", owners: ["unit", "live"] },
+      { path: "b.go", owners: ["helper"] },
+      { path: "c.integration.test.ts", owners: ["manual"] },
+    ],
+    [
+      { id: "live", jobs: [{ workflow: "nightly.yml", job: "live" }, unit] },
+      { id: "helper", runner: "go", jobs: [{ workflow: "ci.yml", job: "container-helper" }] },
+    ],
+  );
+  expect([...owned]).toEqual([["a.test.ts", [unit, { workflow: "nightly.yml", job: "live" }]]]);
+});
+
+test("the issue body drops never-ran tests to fit while the summary keeps them all", () => {
   const asOfMs = Date.parse("2026-12-07T00:00:00Z");
   const marker = "<!-- lando-ci-skip-report:v1 -->";
-  const jobs = [
-    job(
-      Array.from({ length: 40 }, (_, index) => skipped(`always skipped ${String(index).padStart(2, "0")}`)),
-    ),
-  ];
-  const model = classifySkippedTests({ jobs, owners });
+  const ledger = emptySkipLedger();
+  const names = Array.from({ length: 40 }, (_, index) => `skipped ${String(index).padStart(2, "0")}`);
+  recordJobLog(ledger, unitJob(1), bunLog({ [file]: names.map((name) => `(skip) ${name}`) }));
+  const model = classifySkippedTests({ ledger, owners, expectedSkips: [] });
   const { report, body } = fitSkipReportIssue(model, {
     asOfMs,
     windowDays: 14,
+    notes: [],
     marker,
     limit: 1_200,
   });
-  expect(report).toContain("`always skipped 39`");
-  expect(report).not.toContain("are in the step summary");
+  expect(report).toContain("`skipped 39`");
   expect(body.startsWith(`${marker}\n`)).toBe(true);
   expect(body.length).toBeLessThanOrEqual(1_200);
-  expect(body).toContain("are in the step summary");
-  expect(body).not.toContain("`always skipped 39`");
+  expect(body).toContain("## Never ran (40)");
+  expect(body).not.toContain("`skipped 39`");
 });
 
-test("rendered report contains no em dash", () => {
-  const asOfMs = Date.parse("2026-12-07T00:00:00Z");
-  const model = classifySkippedTests({
-    jobs: [
-      job([skipped("always skipped", "env gate"), skipped("no reason")]),
-      job([passed("now runs")], { runId: 11, createdAtMs: 2_000 }),
-    ],
-    owners,
-    expectedSkips: [
-      { file, name: "now runs", reason: "stale ran" },
-      { file, name: "gone", reason: "stale absent" },
+test("a report with no findings says so", () => {
+  expect(
+    renderSkipReport(
+      { neverRan: [], unknown: [], staleAllowlist: [] },
+      { asOfMs: Date.parse("2026-12-07T00:00:00Z"), windowDays: 14, notes: [] },
+    ),
+  ).toContain("No test was skipped in every collected job that reached it.");
+});
+
+const issueMarker = "<!-- lando-ci-skip-report:v1 -->";
+const ownedFile = "core/test/scripts/ci-skip-report.test.ts";
+
+async function runSkipReport(input: { readonly log: string; readonly issues: readonly object[] }) {
+  const root = await mkdtemp(join(tmpdir(), "ci-skip-report-"));
+  try {
+    const now = new Date().toISOString();
+    const routes = {
+      "repos/owner/repo/actions/workflows/ci.yml/runs": [
+        {
+          total_count: 1,
+          workflow_runs: [{ id: 7, created_at: now, run_attempt: 1, conclusion: "failure" }],
+        },
+      ],
+      "repos/owner/repo/actions/runs/7/attempts/1/jobs": [
+        {
+          total_count: 1,
+          jobs: [
+            {
+              id: 70,
+              name: "unit-tests-linux-x64-shard (1, ubuntu-26.04)",
+              conclusion: "success",
+              started_at: now,
+              completed_at: now,
+              runner_id: 1,
+            },
+          ],
+        },
+      ],
+      "repos/owner/repo/actions/jobs/70/logs": input.log,
+      "repos/owner/repo/issues": [input.issues],
+    };
+    const gh = join(root, "gh");
+    await Bun.write(
+      gh,
+      `#!${process.execPath}
+const { appendFileSync } = await import("node:fs");
+const args = process.argv.slice(2);
+const input = await new Response(Bun.stdin.stream()).text();
+appendFileSync("calls.jsonl", JSON.stringify({ args, input }) + "\\n");
+if (args[0] === "issue") process.exit(0);
+const key = args.at(-1).split("?")[0];
+const routes = await Bun.file("routes.json").json();
+const reply = routes[key] ?? (key.endsWith("/runs") ? [{ total_count: 0, workflow_runs: [] }] : undefined);
+if (reply === undefined) {
+  process.stderr.write("gh: Not Found (HTTP 404)\\n");
+  process.exit(1);
+}
+process.stdout.write(typeof reply === "string" ? reply : JSON.stringify(reply));
+`,
+    );
+    await chmod(gh, 0o755);
+    await Bun.write(join(root, "routes.json"), JSON.stringify(routes));
+    await Bun.write(join(root, "calls.jsonl"), "");
+    const summary = join(root, "summary.md");
+    const child = Bun.spawn(
+      [process.execPath, resolve(import.meta.dirname, "../../../scripts/ci-skip-report.ts")],
+      {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          PATH: `${root}:${process.env.PATH}`,
+          GH_REPO: "owner/repo",
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      },
+    );
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    const calls = (await Bun.file(join(root, "calls.jsonl")).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { readonly args: readonly string[]; readonly input: string });
+    return {
+      code,
+      stderr,
+      summary: await Bun.file(summary).text(),
+      writes: calls
+        .filter(({ args }) => args[0] === "issue")
+        .map(({ args, input }) => ({ verb: args[1], input })),
+    };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("publishing opens the managed issue for a never-ran test from a failed run's successful job", async () => {
+  const result = await runSkipReport({
+    log: bunLog({ [ownedFile]: ["(pass) runs [1ms]", "(skip) needs a Windows host"] }),
+    issues: [],
+  });
+  expect(result.stderr).toBe("");
+  expect(result.code).toBe(0);
+  expect(result.summary).toContain("`needs a Windows host`");
+  expect(result.writes).toEqual([{ verb: "create", input: expect.stringContaining("## Never ran (1)") }]);
+  expect(result.writes[0]?.input.startsWith(`${issueMarker}\n`)).toBe(true);
+});
+
+test("publishing a clean report updates and closes the open managed issue", async () => {
+  const result = await runSkipReport({
+    log: bunLog({ [ownedFile]: ["(pass) runs [1ms]"] }),
+    issues: [
+      {
+        number: 5,
+        title: "CI skip report",
+        body: `${issueMarker}\nold findings`,
+        state: "open",
+        user: { login: "github-actions[bot]" },
+      },
     ],
   });
-  const rendered = renderSkipReport(model, { asOfMs, windowDays: 14 });
-  expect(rendered).toContain("## Never ran (2)");
-  expect(rendered).toContain("## Stale allowlist (2)");
-  expect(rendered).not.toContain("\u2014");
+  expect(result.code).toBe(0);
+  expect(result.writes.map(({ verb }) => verb)).toEqual(["edit", "close"]);
 });

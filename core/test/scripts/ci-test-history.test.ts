@@ -191,23 +191,23 @@ test("preserves distinct executions, strips ANSI and resets attribution at job s
   ]);
 });
 
-test("skip recap after the last file group does not mark the log incomplete", () => {
+test("a skip recap after the last file group keeps the log complete and names intact", () => {
   const recap = [
     "bun test v1.4.3",
     `::group::${file}:`,
-    "(pass) one [1ms]",
-    "(skip) gated # env gate",
+    "(pass) preserves # inside a quoted value [1ms]",
+    "(skip) strips a # comment",
     "::endgroup::",
     "1 tests skipped:",
-    "(skip) gated",
+    "(skip) strips a # comment",
     " 1 pass",
     " 1 skip",
     "Ran 2 tests across 1 file. [2ms]",
   ].join("\n");
   expect(parseBunTestLog(recap)).toEqual({
     tests: [
-      { file, name: "one", status: "pass", durationMs: 1 },
-      { file, name: "gated", status: "skip", durationMs: undefined, skipReason: "env gate" },
+      { file, name: "preserves # inside a quoted value", status: "pass", durationMs: 1 },
+      { file, name: "strips a # comment", status: "skip", durationMs: undefined },
     ],
     incomplete: false,
     recognized: 2,

@@ -21,8 +21,6 @@ import {
   selectionMatches,
 } from "./test-selections.ts";
 
-export type { ExpectedSkip };
-
 export const MANUAL_TESTS: Readonly<Record<string, string>> = {
   "core/test/cli/shell-tty.integration.test.ts": "LANDO_TEST_SHELL_TTY=1 and a real terminal",
   "docs/test/rendered-guide.integration.test.ts": "Astro build and generated transcript mutation",

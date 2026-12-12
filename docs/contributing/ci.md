@@ -173,8 +173,9 @@ bun run scripts/test-shards.ts --list
 | `RAW_BUN_TEST` | A workflow step runs `bun test` directly |
 | `UNKNOWN_LOCATION` | A test file sits outside workspace `test/` trees and `scripts/` |
 | `MANUAL_SELECTED`, `MANUAL_STALE` | A `MANUAL_TESTS` entry is also selected, or no longer exists |
+| `EXPECTED_SKIPS_STALE` | An `EXPECTED_SKIPS` entry names a test file that no longer exists |
 
-`MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage.
+`MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage. The [CI skip report](#find-tests-that-never-run-in-ci) lists the cases every job skips.
 
 Bun 1.4 `--parallel --no-isolate` was tried on the shard runtime and rejected because compiled-binary tests race on a shared outfile. The static matrix emits a `static-checks-scope` notice instead of pretending path-sensitive test layers ran on every platform. Full cross-platform static test portability is outside this matrix.
 
@@ -356,6 +357,38 @@ For a stock image bump, confirm the new reference exists for each supported cont
 Open the `CI timing report` issue or the latest `ci-timing-report` workflow summary for the last 24 hours and seven days of `ci.yml` runs. Both show per-job queue and run p50/p90, the share of workflow runs retried, runner-job minutes spent on cancelled attempts, and the slowest job executions. Queue time is measured from job creation to start, not necessarily time spent waiting solely for a runner.
 
 The report runs daily on the default branch and can be dispatched there from Actions. It counts previous attempts of rerun workflows and updates the same bot-owned issue body without posting comments. If GitHub's API cannot supply complete data after retries, the workflow fails without replacing the issue with partial numbers.
+
+## Find tests that never run in CI
+
+Open the `CI skip report` issue or the latest `ci-skip-report` workflow summary to see the tests that every CI job skips. Test ownership proves a job selects each test file, but it cannot see a case that `test.skipIf`, a platform guard, or a missing opt-in variable skips in every job that reaches it. This report finds those cases.
+
+The workflow reads the last 14 days of `main`. For each workflow that runs Bun tests, it takes one run per day, the one in which the most of those jobs succeeded, and parses the logs of its successful jobs. A run that failed elsewhere still counts, so nightly jobs are covered on nights when another nightly job fails. A test is identified by its file and its full printed name, including `describe` blocks.
+
+| Section | Meaning |
+| --- | --- |
+| Never ran | Skipped in every collected job that reached it, with no pass or fail. Every job that owns its file was collected with a complete log. |
+| Unknown | Skipped and never ran, but a job that owns the file had no successful run in the window, or its log was missing or incomplete. |
+| Stale allowlist | An `EXPECTED_SKIPS` entry whose test ran, or that no collected job reported. |
+
+For each never-ran test, make a job run it: supply the prerequisite, move the file to a selection whose job has it, or delete a case no host can run. If the skip is intended, add an entry to `EXPECTED_SKIPS` in `scripts/test-ownership.ts`:
+
+```ts
+export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [
+  { file: "<test file>", name: "<describe> > <test>", reason: "<why no CI job runs it>" },
+];
+```
+
+Omit `name` to cover every test in the file. `check:test-ownership` reports `EXPECTED_SKIPS_STALE` when an entry's file is gone, and the report lists entries whose test ran or disappeared.
+
+The report runs daily on the default branch and can be dispatched there from Actions. It opens the bot-owned issue when there are findings, updates it in place, closes it when a run finds nothing, and reopens it when findings return. When the never-ran list is too long for an issue body, the issue keeps the first part and the workflow summary keeps the full list.
+
+To preview the report without touching the issue, run it with GitHub CLI 2.97 or later. Earlier releases lack the `--allow-escape-sequences` flag that downloading colored job logs needs.
+
+```bash
+GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --print
+```
+
+The report goes to stdout. Counts, and each job whose log was unreadable or incomplete, go to stderr. Add `--window-days <n>` to read a different number of days.
 
 ## Tell a skipped gate from a failed one
 

@@ -10,7 +10,6 @@ const Run = Schema.Struct({
   created_at: Instant,
   run_attempt: PositiveInt,
   conclusion: Conclusion,
-  head_branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 const Job = Schema.Struct({
   id: PositiveInt,
@@ -49,6 +48,7 @@ export class CiTimingReportError extends Error {
 export type JobTiming = {
   readonly id: number;
   readonly name: string;
+  readonly conclusion: string;
   readonly queueMs: number | undefined;
   readonly runMs: number;
 };
@@ -61,8 +61,6 @@ type Attempt = {
 export type CiRun = {
   readonly id: number;
   readonly createdAtMs: number;
-  readonly headBranch: string | undefined;
-  readonly conclusion: string | null;
   readonly attempts: readonly Attempt[];
 };
 
@@ -91,7 +89,7 @@ export type CollectCiRunsOptions = {
   readonly unreadableWindows?: readonly number[];
 };
 
-const mapBounded = async <A, B>(
+export const mapBounded = async <A, B>(
   items: readonly A[],
   limit: number,
   run: (item: A) => Promise<B>,
@@ -133,6 +131,7 @@ const jobTiming = (job: typeof Job.Type): JobTiming | undefined => {
   return {
     id: job.id,
     name: job.name,
+    conclusion: job.conclusion,
     queueMs: created !== undefined && created <= started ? started - created : undefined,
     runMs: completed - started,
   };
@@ -203,13 +202,7 @@ export async function collectCiRuns(
           jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
         });
       }
-      return {
-        id: run.id,
-        createdAtMs,
-        headBranch: run.head_branch ?? undefined,
-        conclusion: run.conclusion,
-        attempts,
-      };
+      return { id: run.id, createdAtMs, attempts };
     } catch (error) {
       if (!(error instanceof GitHubUnavailableError)) throw error;
       console.error(`Skipping run ${run.id}: ${error.message}`);

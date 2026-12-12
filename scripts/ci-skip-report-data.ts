@@ -1,16 +1,11 @@
 import { type LoggedTest, parseBunTestLog } from "./ci-test-history-data.ts";
-import { type CiRun, DAY_MS } from "./ci-timing-source.ts";
+import { type CiRun, DAY_MS, type JobTiming } from "./ci-timing-source.ts";
 import { reportCode } from "./managed-report-issue.ts";
 
 export const DEFAULT_WINDOW_DAYS = 14;
-export const WEEKLY_WINDOW_DAYS = 21;
-export const MONTHLY_WINDOW_DAYS = 62;
-export const SKIP_REPORT_MAX_MATCHES = 50_000;
 export const MAIN_BRANCH = "main";
-export const UNIT_JOB_BINDING = {
-  workflow: "ci.yml",
-  job: "unit-tests-linux-x64-shard",
-} as const;
+const MAX_TESTS_PER_JOB = 50_000;
+const UNIT_JOB_BINDING = { workflow: "ci.yml", job: "unit-tests-linux-x64-shard" } as const;
 
 export type JobBinding = {
   readonly workflow: string;
@@ -19,35 +14,45 @@ export type JobBinding = {
 
 export type ExpectedSkip = {
   readonly file: string;
+  /** Full printed test name, including describe blocks; omit to cover the whole file. */
   readonly name?: string;
   readonly reason: string;
-  readonly windowDays?: number;
 };
 
-export type SkipReportJobResult = {
+export type CollectedJob = {
   readonly workflow: string;
   readonly jobId: string;
   readonly jobName: string;
   readonly runId: number;
   readonly createdAtMs: number;
-  readonly tests: readonly LoggedTest[];
   readonly incomplete: boolean;
   readonly capped: boolean;
+};
+
+type TestRecord = {
+  readonly file: string;
+  readonly name: string;
+  seen: boolean;
+  ran: boolean;
+  lastSkip: CollectedJob | undefined;
+};
+
+/** Per-test outcomes folded from every collected job, so job logs can be dropped once parsed. */
+export type SkipLedger = {
+  readonly jobs: CollectedJob[];
+  readonly tests: Map<string, TestRecord>;
 };
 
 export type ReportedSkip = {
   readonly file: string;
   readonly name: string;
-  readonly reason: string | undefined;
   readonly lastJobName: string;
   readonly lastRunId: number;
-  readonly lastCreatedAtMs: number;
 };
 
 export type StaleAllowlist = {
   readonly file: string;
   readonly name: string | undefined;
-  readonly reason: string;
   readonly kind: "ran" | "absent";
 };
 
@@ -57,314 +62,226 @@ export type SkipReportModel = {
   readonly staleAllowlist: readonly StaleAllowlist[];
 };
 
-export type SizedRun = {
-  readonly createdAtMs: number;
-  readonly bytes: number;
+export type BoundJob = {
+  readonly githubJobId: number;
+  readonly jobId: string;
+  readonly jobName: string;
 };
 
-const testKey = (file: string, name: string): string => `${file}\0${name}`;
-
-const restrictedCronField = (field: string | undefined): boolean =>
-  field !== undefined && field !== "*" && !field.startsWith("*/");
-
-export const windowDaysFromCron = (cron: string, fallback = DEFAULT_WINDOW_DAYS): number => {
-  const fields = cron.trim().split(/\s+/);
-  const dayOfMonth = fields.length === 6 ? fields[3] : fields[2];
-  const weekday = fields.length === 6 ? fields[5] : fields[4];
-  if (restrictedCronField(weekday)) return Math.max(fallback, WEEKLY_WINDOW_DAYS);
-  if (restrictedCronField(dayOfMonth)) return Math.max(fallback, MONTHLY_WINDOW_DAYS);
-  return fallback;
+export type RunCandidate = {
+  readonly workflow: string;
+  readonly run: CiRun;
+  readonly jobs: readonly BoundJob[];
 };
 
-export const windowDaysFromCrons = (crons: readonly string[], fallback = DEFAULT_WINDOW_DAYS): number =>
-  crons.length === 0
-    ? fallback
-    : Math.max(fallback, ...crons.map((cron) => windowDaysFromCron(cron, fallback)));
+const bindingKey = (binding: JobBinding): string => `${binding.workflow}\0${binding.job}`;
 
-export const scheduleCrons = (workflowYaml: string): readonly string[] => {
-  const parsed: unknown = Bun.YAML.parse(workflowYaml);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
-  const on = (parsed as Record<string, unknown>).on;
-  if (typeof on !== "object" || on === null || Array.isArray(on)) return [];
-  const schedule = (on as Record<string, unknown>).schedule;
-  if (!Array.isArray(schedule)) return [];
-  return schedule.flatMap((entry) => {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
-    const cron = (entry as Record<string, unknown>).cron;
-    return typeof cron === "string" && cron.trim() !== "" ? [cron] : [];
+export const ownerBindings = (
+  inventory: readonly { readonly path: string; readonly owners: readonly string[] }[],
+  selections: readonly {
+    readonly id: string;
+    readonly runner?: string;
+    readonly jobs: readonly JobBinding[];
+  }[],
+): ReadonlyMap<string, readonly JobBinding[]> => {
+  const byId = new Map(selections.map((selection) => [selection.id, selection]));
+  const owners = new Map<string, readonly JobBinding[]>();
+  for (const entry of inventory) {
+    const bindings = new Map<string, JobBinding>();
+    for (const owner of entry.owners) {
+      const selection = byId.get(owner);
+      const jobs =
+        owner === "unit" ? [UNIT_JOB_BINDING] : selection?.runner === "go" ? [] : (selection?.jobs ?? []);
+      for (const job of jobs) bindings.set(bindingKey(job), job);
+    }
+    if (bindings.size > 0) owners.set(entry.path, [...bindings.values()]);
+  }
+  return owners;
+};
+
+// GitHub names matrix jobs `<id> (<values>)` and reusable-workflow jobs `<caller id> / <called name>`.
+export const jobNameMatches = (jobName: string, jobId: string): boolean =>
+  jobName === jobId || jobName.startsWith(`${jobId} (`) || jobName.startsWith(`${jobId} / `);
+
+export const boundJobs = (
+  run: CiRun,
+  workflow: string,
+  bindings: readonly JobBinding[],
+): readonly BoundJob[] => {
+  // A rerun attempt repeats only some jobs, so the latest attempt of each job wins.
+  const latest = new Map<string, JobTiming>();
+  for (const attempt of run.attempts) for (const job of attempt.jobs) latest.set(job.name, job);
+  return [...latest.values()].flatMap((job) => {
+    if (job.conclusion !== "success") return [];
+    const binding = bindings.find(
+      (candidate) => candidate.workflow === workflow && jobNameMatches(job.name, candidate.job),
+    );
+    return binding === undefined ? [] : [{ githubJobId: job.id, jobId: binding.job, jobName: job.name }];
   });
 };
 
-export const bunTestBindings = (
-  selections: readonly { readonly runner?: string; readonly jobs: readonly JobBinding[] }[],
-): readonly JobBinding[] => {
-  const unique = new Map<string, JobBinding>();
-  const add = (binding: JobBinding) => unique.set(`${binding.workflow}\0${binding.job}`, binding);
-  add(UNIT_JOB_BINDING);
-  for (const selection of selections) {
-    if (selection.runner === "go") continue;
-    for (const job of selection.jobs) add(job);
-  }
-  return [...unique.values()];
-};
-
-export const jobNameMatches = (jobName: string, jobId: string): boolean =>
-  jobName === jobId || jobName.startsWith(`${jobId} (`);
-
-export const yamlJobIdForName = (
-  jobName: string,
-  bindings: readonly JobBinding[],
-  workflow: string,
-): string | undefined => {
-  const matches = bindings
-    .filter((binding) => binding.workflow === workflow && jobNameMatches(jobName, binding.job))
-    .toSorted((a, b) => b.job.length - a.job.length);
-  return matches[0]?.job;
-};
-
-export const selectDailySuccessfulMainRuns = (
-  runs: readonly CiRun[],
-  options: { readonly asOfMs: number; readonly windowDays: number; readonly branch?: string },
-): readonly CiRun[] => {
-  const start = options.asOfMs - options.windowDays * DAY_MS;
-  const branch = options.branch ?? MAIN_BRANCH;
-  const byDay = new Map<string, CiRun>();
-  for (const run of runs) {
+/** One run per UTC day: the one with the most successful bound jobs, then the newest. */
+export const selectDailyRuns = (candidates: readonly RunCandidate[]): readonly RunCandidate[] => {
+  const byDay = new Map<string, RunCandidate>();
+  for (const candidate of candidates) {
+    if (candidate.jobs.length === 0) continue;
+    const day = new Date(candidate.run.createdAtMs).toISOString().slice(0, 10);
+    const best = byDay.get(day);
     if (
-      run.createdAtMs < start ||
-      run.createdAtMs > options.asOfMs ||
-      run.conclusion !== "success" ||
-      (run.headBranch !== undefined && run.headBranch !== branch)
-    ) {
-      continue;
-    }
-    const day = new Date(run.createdAtMs).toISOString().slice(0, 10);
-    const previous = byDay.get(day);
-    if (previous === undefined || run.createdAtMs > previous.createdAtMs) byDay.set(day, run);
+      best === undefined ||
+      candidate.jobs.length > best.jobs.length ||
+      (candidate.jobs.length === best.jobs.length && candidate.run.createdAtMs > best.run.createdAtMs)
+    )
+      byDay.set(day, candidate);
   }
-  return [...byDay.values()].toSorted((a, b) => b.createdAtMs - a.createdAtMs);
+  return [...byDay.values()].toSorted((a, b) => b.run.createdAtMs - a.run.createdAtMs);
 };
 
-export const takeRunsWithinBudget = (
-  runs: readonly SizedRun[],
-  budget: number,
-): { readonly kept: readonly SizedRun[]; readonly omitted: boolean } => {
-  const kept: SizedRun[] = [];
-  let used = 0;
-  for (const run of runs) {
-    if (used + run.bytes > budget) return { kept, omitted: true };
-    kept.push(run);
-    used += run.bytes;
+export const emptySkipLedger = (): SkipLedger => ({ jobs: [], tests: new Map() });
+
+const record = (ledger: SkipLedger, job: CollectedJob, tests: readonly LoggedTest[]): void => {
+  ledger.jobs.push(job);
+  for (const test of tests) {
+    const key = `${test.file}\0${test.name}`;
+    const entry = ledger.tests.get(key) ?? {
+      file: test.file,
+      name: test.name,
+      seen: false,
+      ran: false,
+      lastSkip: undefined,
+    };
+    entry.seen = true;
+    if (test.status === "pass" || test.status === "fail") entry.ran = true;
+    // Jobs arrive in fetch order; pick the newest skip, then the first job name, so reports are stable.
+    const last = entry.lastSkip;
+    if (
+      test.status === "skip" &&
+      (last === undefined ||
+        job.createdAtMs > last.createdAtMs ||
+        (job.createdAtMs === last.createdAtMs && job.jobName < last.jobName))
+    )
+      entry.lastSkip = job;
+    ledger.tests.set(key, entry);
   }
-  return { kept, omitted: false };
 };
 
-export const parseSkipJobLog = (
-  log: string,
-  maxMatches = SKIP_REPORT_MAX_MATCHES,
-): { readonly tests: readonly LoggedTest[]; readonly incomplete: boolean; readonly capped: boolean } => {
-  const parsed = parseBunTestLog(log, { maxMatches, onOverflow: "stop" });
-  return { tests: parsed.tests, incomplete: parsed.incomplete, capped: parsed.capped };
+/** Folds one job into the ledger; an unreadable log (`undefined`) leaves its owners unproven. */
+export const recordJobLog = (
+  ledger: SkipLedger,
+  job: Omit<CollectedJob, "incomplete" | "capped">,
+  log: string | undefined,
+): void => {
+  if (log === undefined) {
+    record(ledger, { ...job, incomplete: true, capped: false }, []);
+    return;
+  }
+  const parsed = parseBunTestLog(log, { maxMatches: MAX_TESTS_PER_JOB, onOverflow: "stop" });
+  record(ledger, { ...job, incomplete: parsed.incomplete, capped: parsed.capped }, parsed.tests);
 };
 
 const matchesAllowlist = (entry: ExpectedSkip, file: string, name: string): boolean =>
   entry.file === file && (entry.name === undefined || entry.name === name);
 
-const lastSkip = (
-  jobs: readonly SkipReportJobResult[],
-  file: string,
-  name: string,
-): { readonly job: SkipReportJobResult; readonly reason: string | undefined } | undefined => {
-  let latest: { readonly job: SkipReportJobResult; readonly reason: string | undefined } | undefined;
-  for (const job of jobs) {
-    for (const test of job.tests) {
-      if (test.file !== file || test.name !== name || test.status !== "skip") continue;
-      if (latest === undefined || job.createdAtMs > latest.job.createdAtMs)
-        latest = { job, reason: test.skipReason };
-    }
-  }
-  return latest;
-};
-
-const reported = (
-  file: string,
-  name: string,
-  jobs: readonly SkipReportJobResult[],
-): ReportedSkip | undefined => {
-  const skip = lastSkip(jobs, file, name);
-  if (skip === undefined) return undefined;
-  return {
-    file,
-    name,
-    reason: skip.reason,
-    lastJobName: skip.job.jobName,
-    lastRunId: skip.job.runId,
-    lastCreatedAtMs: skip.job.createdAtMs,
-  };
-};
-
 const compareReported = (a: ReportedSkip, b: ReportedSkip): number =>
   a.file.localeCompare(b.file) || a.name.localeCompare(b.name);
 
-const compareStale = (a: StaleAllowlist, b: StaleAllowlist): number =>
-  a.file.localeCompare(b.file) || (a.name ?? "").localeCompare(b.name ?? "") || a.kind.localeCompare(b.kind);
-
 export const classifySkippedTests = (input: {
-  readonly jobs: readonly SkipReportJobResult[];
+  readonly ledger: SkipLedger;
   readonly owners: ReadonlyMap<string, readonly JobBinding[]>;
-  readonly expectedSkips?: readonly ExpectedSkip[];
-  readonly asOfMs?: number;
+  readonly expectedSkips: readonly ExpectedSkip[];
 }): SkipReportModel => {
-  const expectedSkips = input.expectedSkips ?? [];
-  const appeared = new Map<
-    string,
-    { readonly file: string; readonly name: string; passFail: boolean; skip: boolean }
-  >();
-  for (const job of input.jobs) {
-    for (const test of job.tests) {
-      const key = testKey(test.file, test.name);
-      const current = appeared.get(key) ?? {
-        file: test.file,
-        name: test.name,
-        passFail: false,
-        skip: false,
-      };
-      appeared.set(key, {
-        ...current,
-        passFail: current.passFail || test.status === "pass" || test.status === "fail",
-        skip: current.skip || test.status === "skip",
-      });
-    }
-  }
-
-  const ownersComplete = (file: string): boolean => {
-    const owners = input.owners.get(file) ?? [];
-    if (owners.length === 0) return false;
-    return owners.every((owner) =>
-      input.jobs.some(
-        (job) => job.workflow === owner.workflow && job.jobId === owner.job && !job.incomplete && !job.capped,
-      ),
+  const { ledger, owners, expectedSkips } = input;
+  // A skip proves the test never ran only when every job that owns its file was collected cleanly.
+  const provable = (file: string): boolean => {
+    const bindings = owners.get(file) ?? [];
+    return (
+      bindings.length > 0 &&
+      bindings.every((binding) => {
+        const jobs = ledger.jobs.filter(
+          (job) => job.workflow === binding.workflow && job.jobId === binding.job,
+        );
+        return jobs.length > 0 && jobs.every((job) => !job.incomplete && !job.capped);
+      })
     );
   };
-  const owningJobsClean = (file: string): boolean => {
-    const owners = input.owners.get(file) ?? [];
-    return input.jobs
-      .filter((job) => owners.some((owner) => owner.workflow === job.workflow && owner.job === job.jobId))
-      .every((job) => !job.incomplete && !job.capped);
-  };
-
   const neverRan: ReportedSkip[] = [];
   const unknown: ReportedSkip[] = [];
-  for (const test of appeared.values()) {
-    if (!test.skip || test.passFail) continue;
-    const item = reported(test.file, test.name, input.jobs);
-    if (item === undefined) continue;
-    if (ownersComplete(test.file) && owningJobsClean(test.file)) neverRan.push(item);
-    else unknown.push(item);
+  for (const test of ledger.tests.values()) {
+    if (test.lastSkip === undefined || test.ran) continue;
+    if (expectedSkips.some((entry) => matchesAllowlist(entry, test.file, test.name))) continue;
+    const item = {
+      file: test.file,
+      name: test.name,
+      lastJobName: test.lastSkip.jobName,
+      lastRunId: test.lastSkip.runId,
+    };
+    (provable(test.file) ? neverRan : unknown).push(item);
   }
-
-  const allowlisted = neverRan.filter(
-    (item) => !expectedSkips.some((entry) => matchesAllowlist(entry, item.file, item.name)),
-  );
-
-  const staleAllowlist: StaleAllowlist[] = [];
-  for (const entry of expectedSkips) {
-    const start =
-      entry.windowDays === undefined || input.asOfMs === undefined
-        ? undefined
-        : input.asOfMs - entry.windowDays * DAY_MS;
-    const inWindow = (job: SkipReportJobResult) => start === undefined || job.createdAtMs >= start;
-    const windowJobs = start === undefined ? input.jobs : input.jobs.filter(inWindow);
-    let appearedInWindow = false;
-    let passFailInWindow = false;
-    for (const job of windowJobs) {
-      for (const logged of job.tests) {
-        if (!matchesAllowlist(entry, logged.file, logged.name)) continue;
-        appearedInWindow = true;
-        if (logged.status === "pass" || logged.status === "fail") passFailInWindow = true;
-      }
-    }
-    if (passFailInWindow) {
-      staleAllowlist.push({ file: entry.file, name: entry.name, reason: entry.reason, kind: "ran" });
-    } else if (!appearedInWindow) {
-      staleAllowlist.push({ file: entry.file, name: entry.name, reason: entry.reason, kind: "absent" });
-    }
-  }
-
+  const tests = [...ledger.tests.values()];
+  const staleAllowlist = expectedSkips.flatMap((entry): StaleAllowlist[] => {
+    const matching = tests.filter((test) => matchesAllowlist(entry, test.file, test.name));
+    if (matching.some((test) => test.ran)) return [{ file: entry.file, name: entry.name, kind: "ran" }];
+    return matching.length === 0 ? [{ file: entry.file, name: entry.name, kind: "absent" }] : [];
+  });
   return {
-    neverRan: allowlisted.toSorted(compareReported),
+    neverRan: neverRan.toSorted(compareReported),
     unknown: unknown.toSorted(compareReported),
-    staleAllowlist: staleAllowlist.toSorted(compareStale),
+    staleAllowlist: staleAllowlist.toSorted(
+      (a, b) => a.file.localeCompare(b.file) || (a.name ?? "").localeCompare(b.name ?? ""),
+    ),
   };
 };
 
-const skipLine = (item: ReportedSkip): string => {
-  const name = reportCode(item.name);
-  const last = `last skipped by ${reportCode(item.lastJobName)} in run ${item.lastRunId}`;
-  return item.reason === undefined
-    ? `- ${name}; ${last}`
-    : `- ${name}; skipped (${reportCode(item.reason)}); ${last}`;
-};
+const skipLine = (item: ReportedSkip): string =>
+  `- ${reportCode(item.name)}; last skipped by ${reportCode(item.lastJobName)} in run ${item.lastRunId}`;
 
-const groupByFile = (
-  items: readonly ReportedSkip[],
-): readonly (readonly [string, readonly ReportedSkip[]])[] => {
+const renderGroups = (items: readonly ReportedSkip[]): readonly string[] => {
   const groups = new Map<string, ReportedSkip[]>();
-  for (const item of items) {
-    const group = groups.get(item.file) ?? [];
-    group.push(item);
-    groups.set(item.file, group);
-  }
-  return [...groups.entries()].toSorted(([a], [b]) => a.localeCompare(b));
+  for (const item of items) groups.set(item.file, [...(groups.get(item.file) ?? []), item]);
+  return [...groups].flatMap(([file, tests]) => [`### ${reportCode(file)}`, "", ...tests.map(skipLine), ""]);
 };
-
-const renderGroups = (items: readonly ReportedSkip[]): readonly string[] =>
-  groupByFile(items).flatMap(([file, tests]) => [`### ${reportCode(file)}`, "", ...tests.map(skipLine), ""]);
 
 const staleLine = (entry: StaleAllowlist): string => {
   const target =
     entry.name === undefined
       ? reportCode(entry.file)
       : `${reportCode(entry.file)} (${reportCode(entry.name)})`;
-  const detail =
-    entry.kind === "ran"
-      ? "allowlisted as skipped but the test ran"
-      : "allowlisted as skipped but did not appear";
-  return `- ${target}; ${detail}`;
+  return entry.kind === "ran"
+    ? `- ${target}; allowlisted as skipped, but it ran`
+    : `- ${target}; allowlisted as skipped, but no collected job reported it`;
 };
+
+export const skipReportHasFindings = (model: SkipReportModel): boolean =>
+  model.neverRan.length > 0 || model.unknown.length > 0 || model.staleAllowlist.length > 0;
 
 export const renderSkipReport = (
   model: SkipReportModel,
   options: {
     readonly asOfMs: number;
     readonly windowDays: number;
-    readonly notes?: readonly string[];
+    readonly notes: readonly string[];
     readonly maxNeverRan?: number;
   },
 ): string => {
   const end = new Date(options.asOfMs).toISOString().slice(0, 10);
   const start = new Date(options.asOfMs - options.windowDays * DAY_MS).toISOString().slice(0, 10);
-  const omitted =
-    options.maxNeverRan !== undefined && model.neverRan.length > options.maxNeverRan
-      ? model.neverRan.length - options.maxNeverRan
-      : 0;
-  const neverRan = omitted > 0 ? model.neverRan.slice(0, options.maxNeverRan) : model.neverRan;
+  const neverRan = model.neverRan.slice(0, options.maxNeverRan);
+  const omitted = model.neverRan.length - neverRan.length;
   const notes = [
-    ...(options.notes ?? []),
+    ...options.notes,
     ...(omitted > 0
-      ? [`Issue body truncated; ${omitted} additional never-ran tests are in the step summary.`]
+      ? [`Issue body truncated; the workflow summary lists ${omitted} more never-ran tests.`]
       : []),
   ];
-  const sections: string[] = [
+  const sections = [
     "# CI skip report",
     "",
-    `One successful \`${MAIN_BRANCH}\` run per day per workflow from ${start} to ${end} (default ${options.windowDays} days).`,
+    `Bun test results from the successful jobs of one \`${MAIN_BRANCH}\` run per day per workflow, ${start} to ${end}.`,
     "",
   ];
-  if (neverRan.length === 0 && model.unknown.length === 0 && model.staleAllowlist.length === 0) {
-    sections.push("No tests were skipped in every collected job that reached them.", "");
-  }
-  if (neverRan.length > 0) {
+  if (!skipReportHasFindings(model))
+    sections.push("No test was skipped in every collected job that reached it.", "");
+  if (model.neverRan.length > 0) {
     sections.push(
       `## Never ran (${model.neverRan.length})`,
       "",
@@ -377,7 +294,7 @@ export const renderSkipReport = (
     sections.push(
       `## Unknown (${model.unknown.length})`,
       "",
-      "Appeared as skipped, but an owning job log was incomplete or hit the parse cap.",
+      "Skipped and never ran, but a job that owns the file was not collected, or its log was unreadable or incomplete.",
       "",
       ...renderGroups(model.unknown),
     );
@@ -390,38 +307,29 @@ export const renderSkipReport = (
       "",
     );
   }
-  if (notes.length > 0) {
-    sections.push("## Notes", "", ...notes.map((note) => `- ${note}`), "");
-  }
+  if (notes.length > 0) sections.push("## Notes", "", ...notes.map((note) => `- ${note}`), "");
   return sections.join("\n");
 };
 
 export const GITHUB_ISSUE_BODY_LIMIT = 65_536;
 
+/** Renders the full report for the workflow summary and a never-ran-truncated copy that fits an issue body. */
 export const fitSkipReportIssue = (
   model: SkipReportModel,
   options: {
     readonly asOfMs: number;
     readonly windowDays: number;
-    readonly notes?: readonly string[];
+    readonly notes: readonly string[];
     readonly marker: string;
     readonly limit?: number;
   },
 ): { readonly report: string; readonly body: string } => {
-  const render = (maxNeverRan?: number) =>
-    renderSkipReport(model, {
-      asOfMs: options.asOfMs,
-      windowDays: options.windowDays,
-      ...(options.notes === undefined ? {} : { notes: options.notes }),
-      ...(maxNeverRan === undefined ? {} : { maxNeverRan }),
-    });
-  const report = render();
   const limit = options.limit ?? GITHUB_ISSUE_BODY_LIMIT;
-  let maxNeverRan = model.neverRan.length;
-  let issueReport = report;
-  while (`${options.marker}\n${issueReport}`.length > limit && maxNeverRan > 0) {
-    maxNeverRan = Math.max(0, Math.floor(maxNeverRan / 2));
-    issueReport = render(maxNeverRan);
+  const report = renderSkipReport(model, options);
+  let body = `${options.marker}\n${report}`;
+  for (let maxNeverRan = model.neverRan.length; body.length > limit && maxNeverRan > 0; ) {
+    maxNeverRan = Math.floor(maxNeverRan / 2);
+    body = `${options.marker}\n${renderSkipReport(model, { ...options, maxNeverRan })}`;
   }
-  return { report, body: `${options.marker}\n${issueReport}` };
+  return { report, body };
 };

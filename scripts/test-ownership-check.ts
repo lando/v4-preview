@@ -1,4 +1,5 @@
-import type { ExpectedSkip, TestInventoryEntry, TestOwnershipIssue } from "./test-ownership.ts";
+import type { ExpectedSkip } from "./ci-skip-report-data.ts";
+import type { TestInventoryEntry, TestOwnershipIssue } from "./test-ownership.ts";
 import { isIntegrationTest, resolveTestSelection } from "./test-selection-files.ts";
 import type { ContributorTestPreset, TestSelection } from "./test-selections.ts";
 import { checkWorkflowBindings } from "./test-workflow-bindings.ts";
