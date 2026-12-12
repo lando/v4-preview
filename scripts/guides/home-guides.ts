@@ -326,6 +326,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/config-write/yaml-fragment.ts",
       "engine/src/config-write/yaml-locate.ts",
       "engine/src/config-write/yaml-reference.ts",
+      "engine/src/config-write/yaml-value-header.ts",
     ],
   },
   {

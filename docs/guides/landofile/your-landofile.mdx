@@ -1562,6 +1562,22 @@ for (const first of ["*word","one"]) {
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="null-parent-edits" render={false} reason="Setting children of null values preserves their inline comments">
+    <Step name="set-nested-values">
+      <Run runtime="library" displayCode="lando app:config set x-options.mode demo --format=json" code={`const file = Bun.file(join(context.testDir, ".lando.yml"));
+const header = "name: null-parent-edits\n";
+yield* Effect.promise(() => Bun.write(file, header + "x-options: null # options\nx-items:\n  - null # first item\n"));
+for (const path of ["x-options.mode", "x-items[0].mode"]) {
+  const result = yield* context.runCli(["lando", "app:config", "set", path, "demo", "--format=json"]);
+  expect(result.exitCode, result.stdout).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ok:true,result:{changed:true}});
+}
+expect(yield* Effect.promise(() => file.text())).toBe(
+  header + "x-options: # options\n  mode: demo\nx-items:\n  - mode: demo # first item\n",
+);
+`} />
+    </Step>
+  </Scenario>
   <Scenario id="config-unset-block-scalar" render={false} reason="Regression for #3060: an indented comment inside a block scalar belongs to its value">
     <Step name="scaffold-block-scalars">
       <UseFixture name="config-unset-block-scalar" />
