@@ -59,6 +59,7 @@ export const sidebar = [
           { label: "Run the LEMP recipe", slug: "guides/recipes/lemp-workflow" },
           { label: "Run the Rails recipe", slug: "guides/recipes/rails-workflow" },
           { label: "Run Rails tests", slug: "guides/recipes/rails-testing" },
+          { label: "Run Rails background jobs with Solid Queue", slug: "guides/recipes/rails-solid-queue" },
           { label: "Run the Astro recipe", slug: "guides/recipes/astro-workflow" },
           { label: "Run the Django recipe", slug: "guides/recipes/django-workflow" },
           { label: "Run the FastAPI recipe", slug: "guides/recipes/fastapi-workflow" },

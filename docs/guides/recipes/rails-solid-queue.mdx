@@ -1,0 +1,188 @@
+---
+id: rails-solid-queue
+provider: test
+timeout: 120000
+tags: [docs, recipes, rails, ruby, postgres, solid-queue, jobs]
+---
+
+# Run Rails background jobs with Solid Queue
+
+Add a `worker` service that runs `bin/jobs`, and set the development Active Job adapter to Solid Queue. Jobs then run in their own container instead of inside the web process.
+
+This page starts from a Rails 8 app on the Rails recipe with PostgreSQL, generated with `lando rails new . --database=postgresql --force` and prepared with `lando rails db:prepare`, as [Run the Rails recipe](./rails-workflow.mdx) shows. Run the commands from the app directory on your host.
+
+## Point development at Solid Queue
+
+Rails 8 adds the `solid_queue` gem and `bin/jobs`. It sets `config.active_job.queue_adapter = :solid_queue` in `config/environments/production.rb` only. Development keeps the in-process adapter, so a job you enqueue there runs in the web process.
+
+Add the `queue_adapter` line under `config.active_job.verbose_enqueue_logs = true` in `config/environments/development.rb`:
+
+```ruby fixture="rails-jobs/config/environments/development.rb.txt"
+  config.active_job.verbose_enqueue_logs = true
+  config.active_job.queue_adapter = :solid_queue
+```
+
+Production sets `config.solid_queue.connects_to` to a separate `queue` database. Development's `config/database.yml` has no `queue` entry, so Solid Queue uses `app_development`.
+
+Load the Solid Queue tables into that database:
+
+```sh
+lando rails db:schema:load SCHEMA=db/queue_schema.rb
+```
+
+`db/queue_schema.rb` creates the `solid_queue_*` tables. It leaves other tables in `app_development` alone.
+
+## Add a worker that runs bin/jobs
+
+Ruby's `.bundle` and `vendor/bundle` directories are volumes that belong to one service. A second Ruby service does not see gems installed on `web`. Share those two paths across the app with `storage:` and `scope: app`, then add the worker.
+
+Add the `storage` lists and the `worker` service with `lando app:config:set`. The snippet shows the keys to set:
+
+```yaml
+services:
+  web:
+    storage:
+      - store: bundle
+        target: /app/vendor/bundle
+        scope: app
+      - store: bundle-config
+        target: /app/.bundle
+        scope: app
+  worker:
+    type: ruby:3.3
+    framework: rails
+    command: bin/jobs
+    restart: unless-stopped
+    endpoints: []
+    environment:
+      PGHOST: database
+      PGPORT: "{{ services.database.port }}"
+      PGUSER: "{{ services.database.creds.user }}"
+      PGPASSWORD: "{{ services.database.creds.password }}"
+    depends_on:
+      database:
+        condition: service_healthy
+    storage:
+      - store: bundle
+        target: /app/vendor/bundle
+        scope: app
+      - store: bundle-config
+        target: /app/.bundle
+        scope: app
+```
+
+Keep the rest of the Landofile, including the `recipe:` block. `endpoints: []` keeps the worker off the router. `restart: unless-stopped` starts `bin/jobs` again if it exits. The worker uses the same libpq variables as `web`, so it reaches `database`.
+
+The shared bundle volume starts empty if those gems lived in the old per-service overlay. Install them once from `web`, which already has the build tools from the recipe:
+
+```sh
+lando start
+lando bundle install
+lando restart -s worker
+```
+
+## Enqueue a job and check that the worker finished it
+
+Generate a job and make it write a log line:
+
+```sh
+lando rails generate job heartbeat
+```
+
+Save this as `app/jobs/heartbeat_job.rb`:
+
+```ruby fixture="rails-jobs/app/jobs/heartbeat_job.rb.txt"
+class HeartbeatJob < ApplicationJob
+  queue_as :default
+
+  def perform
+    Rails.logger.info("heartbeat job ran")
+  end
+end
+```
+
+Enqueue it, then read the queue table:
+
+```sh
+lando rails runner 'HeartbeatJob.perform_later'
+lando psql -c 'SELECT id, class_name, finished_at IS NOT NULL AS finished FROM solid_queue_jobs ORDER BY id'
+```
+
+A finished row has `finished` set to `t`. The worker writes `heartbeat job ran` to `log/development.log`. If `finished` stays `f`, check that `worker` is running and that development uses the Solid Queue adapter.
+
+## Destroy the app
+
+This removes containers and networks. Volumes, including the shared bundle volume and the database, stay unless you pass `--volumes` or `--purge`. Those flags delete data. The project files stay on your host.
+
+```sh
+lando destroy -y
+```
+
+## Check the config
+
+These checks load the Landofile and inspect the worker and the shared bundle storage. They do not start Solid Queue or run a job.
+
+<Guide>
+  <Scenario id="worker-config" render>
+    <Step name="scaffold">
+      <UseFixture name="rails-jobs" />
+    </Step>
+    <Step name="check-config">
+      <Run command="lando app:config:lint" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"bin/jobs\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"restart\":\\s*\"unless-stopped\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"bundle\"[^}]*\"scope\":\\s*\"app\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="solid-queue-worker" layer="e2e" timeout={900000} render={false} reason="Generate a Rails 8 app on the fixture Landofile, point development at Solid Queue, share the bundle with the worker, and check that the worker finishes an enqueued job">
+    <Step name="app">
+      <UseFixture name="rails-jobs" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Generate Rails with PostgreSQL the way the Rails recipe guide does">
+      <Step name="rails-new">
+        <Run command="lando rails new . --database=postgresql --force" />
+        <Run command="lando rails db:prepare" />
+      </Step>
+    </Hidden>
+    <Hidden reason="Set the development Active Job adapter to Solid Queue and install the page job">
+      <Step name="adapter-and-job">
+        <Run command="lando exec web -- sed -i '/config.active_job.verbose_enqueue_logs = true/a\  config.active_job.queue_adapter = :solid_queue' config/environments/development.rb" />
+        <Run command="lando rails db:schema:load SCHEMA=db/queue_schema.rb" />
+        <Run command="lando rails generate job heartbeat" />
+        <Run command="lando exec web -- cp app/jobs/heartbeat_job.rb.txt app/jobs/heartbeat_job.rb" />
+      </Step>
+    </Hidden>
+    <Step name="bundle">
+      <Run command="lando bundle install" />
+      <Run command="lando restart -s worker" />
+    </Step>
+    <Step name="enqueue">
+      <Run command="lando rails runner 'HeartbeatJob.perform_later'" />
+    </Step>
+    <Hidden reason="Wait until the worker marks the job finished">
+      <Step name="wait-for-worker">
+        <Run command="lando exec database -- bash -lc 'for i in $(seq 1 30); do psql -U lando -d app_development -tAc &quot;SELECT finished_at IS NOT NULL FROM solid_queue_jobs ORDER BY id DESC LIMIT 1&quot; | grep -q t && exit 0; sleep 2; done; exit 1'" />
+      </Step>
+    </Hidden>
+    <Step name="check-finished">
+      <Verify command="lando psql -c 'SELECT id, class_name, finished_at IS NOT NULL AS finished FROM solid_queue_jobs ORDER BY id'" expect={{ stdout: { regex: "HeartbeatJob\s*\|\s*t" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+</Guide>
+
+## Next
+
+- [Run the Rails recipe](./rails-workflow.mdx)
+- [Run Rails tests](./rails-testing.mdx)
+- [Add Ruby](../services/ruby.mdx)
+- [Inspect, reset, and prune storage](../cli/storage.mdx)
