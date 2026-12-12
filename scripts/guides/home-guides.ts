@@ -19,7 +19,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  *
  * Shared sources without a single home:
- * scratch start, stop, destroy, and logs command specs; core/src/cli/commands/scratch.ts;
+ * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
+ * app-storage, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
@@ -51,62 +52,62 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-cache-refresh",
     guide: "docs/guides/cli/cache-refresh.mdx",
-    sources: ["core/src/cli/command-specs/app/cache/refresh.ts"],
+    sources: ["core/src/cli/commands/app-cache-refresh.ts"],
   },
   {
     feature: "cli-config-explain",
     guide: "docs/guides/landofile/config-explain.mdx",
-    sources: ["core/src/cli/command-specs/app/config/explain.ts"],
+    sources: ["core/src/cli/commands/app-config-explain.ts"],
   },
   {
     feature: "cli-config-lint",
     guide: "docs/guides/landofile/config-lint.mdx",
-    sources: ["core/src/cli/command-specs/app/config/lint.ts"],
+    sources: ["core/src/cli/commands/app-config-lint.ts"],
   },
   {
     feature: "cli-config-migrate",
     guide: "docs/guides/recipes/migrating-recipes.mdx",
-    sources: ["core/src/cli/command-specs/app/config/migrate.ts"],
+    sources: ["core/src/cli/commands/app-config-migrate.ts"],
   },
   {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
-    sources: ["core/src/cli/command-specs/app/config/translate.ts"],
+    sources: ["core/src/cli/commands/app-config-translate.ts"],
   },
   {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
-    sources: ["core/src/cli/command-specs/app/exec.ts"],
+    sources: ["core/src/cli/commands/exec.ts"],
   },
   {
     feature: "cli-logs",
     guide: "docs/guides/cli/service-logs.mdx",
-    sources: ["core/src/cli/command-specs/app/logs.ts"],
+    sources: ["core/src/cli/commands/logs.ts"],
   },
   {
     feature: "cli-mcp",
     guide: "docs/guides/agent-native/mcp.mdx",
-    sources: ["core/src/cli/command-specs/meta/mcp.ts"],
+    sources: ["core/src/cli/command-specs/meta-mcp.ts"],
   },
   {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
-    sources: ["core/src/cli/command-specs/apps/poweroff.ts"],
+    sources: ["core/src/cli/command-specs/apps.ts"],
   },
   {
     feature: "cli-shellenv",
     guide: "docs/guides/install/path-and-setup.mdx",
-    sources: ["core/src/cli/command-specs/meta/shellenv.ts", "core/src/cli/commands/shellenv.ts"],
+    sources: ["core/src/cli/commands/shellenv.ts"],
   },
   {
     feature: "cli-sources-gc",
     guide: "docs/guides/cli/sources-gc.mdx",
-    sources: ["core/src/cli/command-specs/meta/sources/gc.ts"],
+    sources: ["core/src/cli/commands/sources-gc.ts"],
   },
   {
     feature: "cli-ssh",
     guide: "docs/guides/cli/ssh.mdx",
-    sources: ["core/src/cli/command-specs/app/ssh.ts"],
+    sources: ["core/src/cli/service-login-shell.ts"],
   },
   {
     feature: "color-selection",
@@ -146,7 +147,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/commands/restore.ts",
       "plugins/sql/src/commands/snapshot.ts",
       "plugins/sql/src/commands/snapshots.ts",
-      "core/src/cli/command-specs/meta/snapshots/gc.ts",
+      "core/src/cli/commands/snapshots-gc.ts",
       "plugins/sql/src/recovery.ts",
       "plugins/sql/src/recovery-target.ts",
       "plugins/sql/src/recovery-adoption.ts",
@@ -326,6 +327,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/config-write/yaml-fragment.ts",
       "engine/src/config-write/yaml-locate.ts",
       "engine/src/config-write/yaml-reference.ts",
+      "engine/src/config-write/yaml-value-header.ts",
     ],
   },
   {
@@ -406,7 +408,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "plugin-add-trust",
     guide: "docs/guides/plugins/install-from-npm.mdx",
-    sources: ["core/src/cli/command-specs/meta/plugin/add.ts", "core/src/cli/commands/plugin-add-trust.ts"],
+    sources: ["core/src/cli/command-specs/meta-plugin.ts", "core/src/cli/commands/plugin-add-trust.ts"],
   },
   {
     feature: "plugin-authoring",
@@ -446,7 +448,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/services/router-and-scanner.mdx",
     sources: [
       "engine/src/operations/check.ts",
-      "core/src/cli/command-specs/app/check.ts",
       "core/src/cli/commands/check.ts",
       "engine/src/operations/post-start-scan.ts",
       "engine/src/operations/post-start-scan-outcome.ts",
@@ -462,7 +463,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "project-agent-skills",
     guide: "docs/guides/agent-native/project-skills.mdx",
     sources: [
-      "core/src/cli/command-specs/app/agent/skills/*.ts",
+      "core/src/cli/command-specs/app-extensions.ts",
       "core/src/cli/commands/agent-skills.ts",
       "engine/src/operations/agent-skills.ts",
       "engine/src/operations/agent-skills-pack.ts",
@@ -547,26 +548,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-gc",
     guide: "docs/guides/scratch/scratch-gc.mdx",
-    sources: [
-      "engine/src/scratch-app/gc.ts",
-      "engine/src/scratch-app/gc-candidates.ts",
-      "core/src/cli/command-specs/apps/scratch/gc.ts",
-    ],
+    sources: ["engine/src/scratch-app/gc.ts", "engine/src/scratch-app/gc-candidates.ts"],
   },
   {
     feature: "scratch-list-info",
     guide: "docs/guides/scratch/list-and-info.mdx",
-    sources: [
-      "core/src/cli/command-specs/apps/scratch/list.ts",
-      "core/src/cli/command-specs/apps/scratch/info.ts",
-      "engine/src/scratch-app/reference.ts",
-    ],
+    sources: ["engine/src/scratch-app/reference.ts"],
   },
   {
     feature: "scratch-mounts-hostnames",
     guide: "docs/guides/scratch/mount-and-share-flags.mdx",
     sources: [
-      "core/src/cli/command-specs/apps/scratch/start.ts",
       "engine/src/scratch-app/hostnames.ts",
       "engine/src/scratch-app/isolation-options.ts",
       "engine/src/scratch-app/mount-isolation.ts",
@@ -575,7 +567,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-run",
     guide: "docs/guides/scratch/disposable-tool-runner.mdx",
-    sources: ["core/src/cli/command-specs/apps/scratch/run.ts"],
+    sources: ["core/src/cli/commands/scratch-run.ts", "core/src/cli/commands/scratch-run-input.ts"],
   },
   {
     feature: "sdk-app-feature-contract",
@@ -809,7 +801,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "engine/src/operations/storage-list.ts",
       "core/src/cli/commands/storage.ts",
-      "core/src/cli/command-specs/app/storage/list.ts",
       "container-runtime/src/planned-volume-proof.ts",
     ],
   },
@@ -824,7 +815,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/storage-holders.ts",
       "engine/src/lifecycle/volume-delete-refusal.ts",
       "core/src/cli/commands/storage-prune.ts",
-      "core/src/cli/command-specs/app/storage/prune.ts",
     ],
   },
   {
@@ -839,7 +829,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/storage-reset-planned.ts",
       "engine/src/operations/storage-reset-refusals.ts",
       "engine/src/operations/storage-reset-selection.ts",
-      "core/src/cli/command-specs/app/storage/reset.ts",
     ],
   },
   {

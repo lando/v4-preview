@@ -18,11 +18,9 @@ import {
   commandFailureOutcome,
   commandInterruptionExitCode,
 } from "../../src/cli/command-interruption";
-import { execSpec } from "../../src/cli/command-specs/app/exec";
-import { appShellSpec } from "../../src/cli/command-specs/app/shell";
-import { sshSpec } from "../../src/cli/command-specs/app/ssh";
-import { startSpec } from "../../src/cli/command-specs/app/start";
-import { appsScratchRunSpec } from "../../src/cli/command-specs/apps/scratch/run";
+import { appShellSpec, execSpec, sshSpec } from "../../src/cli/command-specs/app-exec";
+import { startSpec } from "../../src/cli/command-specs/app-lifecycle";
+import { appsScratchRunSpec } from "../../src/cli/command-specs/apps-scratch";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command";
 import { commitTerminalFailure } from "./terminal-failure-fixture";

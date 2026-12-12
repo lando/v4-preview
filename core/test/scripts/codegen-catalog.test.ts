@@ -127,29 +127,9 @@ const expectedCatalogRows = [
     "repo",
     ["setup-plugin-flags", "bundled-command-descriptors"],
   ],
-  [
-    "host-proxy-allowlist",
-    "derived",
-    "build-host-proxy-allowlist.ts",
-    "repo",
-    ["setup-plugin-flags", "mcp-allowlist"],
-  ],
   ["core-service-env-catalog", "derived", "build-core-service-env-catalog.ts", "repo"],
   ["sdk-declarations", "derived", "build-sdk-declarations.ts", "repo"],
   ["schema-deprecations", "derived", "build-schema-deprecations.ts", "repo", ["author-dependency-worker"]],
-  [
-    "command-registry-manifest",
-    "derived",
-    "build-command-registry-manifest.ts",
-    "core",
-    [
-      "setup-plugin-flags",
-      "mcp-allowlist",
-      "schema-deprecations",
-      "bundled-command-descriptors",
-      "host-proxy-allowlist",
-    ],
-  ],
   ["compiled-decoders", "derived", "build-compiled-decoders.ts", "repo"],
   [
     "schema-snapshot",
@@ -162,8 +142,7 @@ const expectedCatalogRows = [
       "bundled-recipes",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
-      "command-registry-manifest",
+      "schema-deprecations",
     ],
   ],
   ["persisted-schema-snapshot", "derived", "build-persisted-schema-snapshot.ts", "repo", ["provider-images"]],
@@ -172,7 +151,7 @@ const expectedCatalogRows = [
     "derived",
     "build-command-reference.ts",
     "repo",
-    ["command-registry-manifest", "bundled-plugins", "bundled-command-descriptors"],
+    ["setup-plugin-flags", "bundled-plugins", "bundled-command-descriptors"],
   ],
   ["compose-key-matrix", "derived", "build-compose-key-matrix.ts", "repo"],
   [
@@ -316,9 +295,8 @@ describe("codegen catalog", () => {
       "bundled-recipes",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
       "core-service-env-catalog",
-      "command-registry-manifest",
+      "schema-deprecations",
     ] as const;
 
     // When: generator positions are compared with the schema generator.
@@ -353,9 +331,7 @@ describe("codegen catalog", () => {
     expect(catalog.filter((entry) => entry.ownership === "committed-pin").map((entry) => entry.id)).toEqual(
       expectedCommittedPins,
     );
-    expect(catalog.filter((entry) => entry.workspace === "core").map((entry) => entry.id)).toEqual([
-      "command-registry-manifest",
-    ]);
+    expect(catalog.filter((entry) => entry.workspace === "core").map((entry) => entry.id)).toEqual([]);
   });
 
   test("runs independent generators together and waits for explicit dependencies", () => {
@@ -370,19 +346,15 @@ describe("codegen catalog", () => {
     // Then: later consumers wait for their inputs, and independent derived work shares a wave.
     expect(waveOf("php-msmtp-pins")).toBeLessThan(waveOf("service-type-reference"));
     expect(waveOf("tomcat-catalog")).toBeLessThan(waveOf("service-type-reference"));
-    expect(waveOf("command-registry-manifest")).toBeLessThan(waveOf("command-reference"));
-    expect(waveOf("command-registry-manifest")).toBeLessThan(waveOf("schema-snapshot"));
+    expect(waveOf("bundled-command-descriptors")).toBeLessThan(waveOf("command-reference"));
+    expect(waveOf("bundled-command-descriptors")).toBeLessThan(waveOf("schema-snapshot"));
     expect(waveOf("bundled-plugins")).toBeLessThan(waveOf("schema-snapshot"));
     expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("mcp-allowlist"));
-    expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("host-proxy-allowlist"));
-    expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("command-registry-manifest"));
-    expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("host-proxy-allowlist"));
-    expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("command-registry-manifest"));
+    expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("command-reference"));
+    expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("schema-snapshot"));
     expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("build-guide-scenarios"));
     expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("mutagen-versions"));
-    expect(waveOf("schema-deprecations")).toBeLessThan(waveOf("command-registry-manifest"));
-    // The manifest builder imports the command graph, which reads the generated host-proxy allowlist.
-    expect(waveOf("host-proxy-allowlist")).toBeLessThan(waveOf("command-registry-manifest"));
+    expect(waveOf("schema-deprecations")).toBeLessThan(waveOf("schema-snapshot"));
     // Dependency-free entries join the wave after the foundation instead of sharing wave 0.
     expect(new Set(waves[1]?.map((entry) => entry.id))).toEqual(
       new Set(

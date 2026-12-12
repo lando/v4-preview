@@ -8,9 +8,9 @@ import { AppIncludesUpdateResultSchema, renderIncludesUpdateResult } from "@land
 import { LandofileFormConflictError } from "@lando/core/errors";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Cause, Effect, Exit, Schema } from "effect";
-import { appIncludesUpdateSpec } from "../../src/cli/command-specs/app/includes/update.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appIncludesUpdateSpec } from "../../src/cli/command-specs/app-extensions.ts";
 import { appIncludesUpdate } from "../../src/cli/commands/app-includes-update.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 

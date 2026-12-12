@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { providerCapabilities } from "@lando/engine/planner/capability-source";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { resolveSshAgentIntent } from "@lando/engine/subsystems/ssh/intent";
@@ -26,7 +27,6 @@ import {
 } from "@lando/sdk/services";
 import { type Context, Effect, Option, Result } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { loadUserLandofile } from "../app-resolution";
 import type { DoctorFinding, SshAgentPostureDetails } from "./doctor-contract";
 import { gpgAgentPostureDetail } from "./doctor-gpg-agent";
 import { SSH_SPEC } from "./doctor-subsystem-checks";

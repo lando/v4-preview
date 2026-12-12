@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
 import { NotImplementedError, RendererSelectionError } from "@lando/sdk/errors";
-
 import {
   DEFERRED_RENDERER_FLAGS,
   DEFERRED_RENDERER_MODES,
   deferredRendererFlagError,
   deferredRendererModeError,
+  extractRendererFlag,
   findDeferredRendererFlag,
   isDeferredRendererMode,
-} from "../../src/cli/renderer-deferred.ts";
-import { extractRendererFlag, resolveRendererMode } from "../../src/cli/renderer-selection.ts";
+  resolveRendererMode,
+} from "../../src/cli/renderer-selection.ts";
 
 describe("DEFERRED_RENDERER_MODES", () => {
   test("no renderer mode is currently deferred (verbose has shipped)", () => {

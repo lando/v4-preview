@@ -48,6 +48,25 @@ const fixtures = [
   // An empty `{}` left by unsetting the last child becomes a block mapping again.
   { source: "# c\na: {} # keep\nc: 2\n", key: "a.b", value: 3, expected: "# c\na: # keep\n  b: 3\nc: 2\n" },
   { source: "a: {}", key: "a.b.c", value: 3, expected: "a:\n  b:\n    c: 3" },
+  {
+    source: "a: null  # mapping\r\n  # keep these notes\r\nb: [ one,  two, ]\r\n",
+    key: "a.child",
+    value: 2,
+    expected: "a:  # mapping\r\n  child: 2\r\n  # keep these notes\r\nb: [ one,  two, ]\r\n",
+  },
+  { source: "a: # implicit\n", key: "a.child", value: 2, expected: "a: # implicit\n  child: 2\n" },
+  {
+    source: "a:\n  - null  # item\n  - next",
+    key: "a[0].child",
+    value: 2,
+    expected: "a:\n  - child: 2  # item\n  - next",
+  },
+  {
+    source: "a: null  # list\n",
+    key: "a[+]",
+    value: 2,
+    expected: "a:  # list\n  - 2\n",
+  },
   { source: "# only\n", key: "a", value: 2, expected: "# only\na: 2\n" },
   {
     source: "a:\n  - one # keep\n  - two\n",

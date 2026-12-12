@@ -37,7 +37,7 @@ import {
 } from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { EmptyResultSchema } from "../../src/cli/spec/command-base.ts";
+import { EmptyResultSchema } from "../../src/cli/spec/command-spec.ts";
 import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 

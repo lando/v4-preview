@@ -593,7 +593,6 @@ jobs:
         with:
           codegen: 'true'
           container-helper: 'true'
-          build-manifest: 'true'
       - name: Compile all platform binaries
         run: |
           mkdir -p dist/bundle

@@ -14,9 +14,9 @@ export const eventCommandOwner = (
 ): CommandOwnerSource | undefined => {
   const ownership = resolveCommandNamespace({
     builtIns: {
-      ids: claims.builtIns.map((entry) => entry.spec.id),
+      ids: claims.builtIns.map((entry) => entry.id),
       aliases: claims.builtIns.flatMap((entry) =>
-        resolveTopLevelAliases(entry.spec).map((alias) => [alias, entry.spec.id] as const),
+        resolveTopLevelAliases(entry.meta).map((alias) => [alias, entry.id] as const),
       ),
       topics: [],
     },

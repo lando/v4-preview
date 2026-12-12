@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { formatBugReport } from "../../src/cli/bug-report";
-import { dimBugReportDetails } from "../../src/cli/diagnostic-text";
+import { dimBugReportDetails } from "../../src/cli/diagnostic-report";
 
 const context = { commandId: "app:start", cacheRoot: "/cache" };
 const error = {

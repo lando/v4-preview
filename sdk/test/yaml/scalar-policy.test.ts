@@ -1,7 +1,18 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus } from "@lando/sdk/test";
-import { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
+import {
+  PLAIN_YAML_POLICY,
+  isYamlPlainSafe,
+  quoteYamlScalar,
+  readYamlDocument,
+  yamlDocumentValue,
+  yamlMappingKeyText,
+  yamlScalarText,
+} from "@lando/sdk/yaml";
+import { Arbitrary } from "effect";
 import { parse } from "yaml";
+import { checkProperty } from "../../../test/property.ts";
+import { yamlKey, yamlText } from "./property-inputs.ts";
 
 test("quoteYamlScalar always double-quotes with JSON escapes", () => {
   // Given: strings with quotes, whitespace, backslashes, and a control character.
@@ -124,4 +135,47 @@ test("yamlMappingKeyText quotes ambiguous and non-allowlisted keys", () => {
   // When / Then: keys use their stricter ambiguity policy.
   for (const key of quoted) expect(yamlMappingKeyText(key, "")).toBe(JSON.stringify(key));
   for (const key of plain) expect(yamlMappingKeyText(key, "")).toBe(key);
+});
+
+test("generated well-formed YAML keys and scalar values round-trip across readers", () => {
+  const readers = [
+    { name: "YAML 1.2", read: (doc: string): unknown => parse(doc, { version: "1.2", uniqueKeys: false }) },
+    { name: "YAML 1.1", read: (doc: string): unknown => parse(doc, { version: "1.1", uniqueKeys: false }) },
+    { name: "Bun.YAML", read: (doc: string): unknown => Bun.YAML.parse(doc) },
+    { name: "Lando", read: (doc: string) => yamlDocumentValue(readYamlDocument(doc, PLAIN_YAML_POLICY)) },
+  ];
+  return checkProperty(
+    Arbitrary.all([yamlKey, yamlText]),
+    { seed: 2601, runs: 3000 },
+    ([{ key, boundary }, value]) => {
+      const text = yamlScalarText(value);
+      const record = { [key]: value };
+      const blockKey = yamlMappingKeyText(key, "");
+      const flowKey = yamlMappingKeyText(key, "", "flow");
+      if (boundary !== undefined) {
+        expect(blockKey.startsWith("? "), "explicit block key").toBe(boundary.block > 1024);
+        expect(flowKey.startsWith("? "), "explicit flow key").toBe(boundary.flow > 1024);
+      }
+      for (const { name, read } of readers) {
+        expect(read(`k: ${text}\n`), `${name}: mapping value`).toStrictEqual({ k: value });
+        if (name === "Lando") {
+          expect(read(`k:\n  - ${text}\n`), `${name}: sequence under mapping`).toStrictEqual({ k: [value] });
+        } else {
+          expect(read(`- ${text}\n`), `${name}: sequence root`).toStrictEqual([value]);
+        }
+        // Bun.YAML has a known quoted merge-key limitation (#3286).
+        if (name === "Bun.YAML" && key === "<<") continue;
+        expect(read(`${blockKey}: ${text}\n`), `${name}: block key`).toStrictEqual(record);
+        if (name !== "Lando") {
+          expect(read(`{${flowKey}: ${text}}`), `${name}: flow key`).toStrictEqual(record);
+        }
+        if (boundary !== undefined) {
+          expect(
+            read(`items:\n  - ${yamlMappingKeyText(key, "    ")}: ${text}\n    other: true\n`),
+            `${name}: sequence-item key`,
+          ).toStrictEqual({ items: [{ ...record, other: true }] });
+        }
+      }
+    },
+  );
 });

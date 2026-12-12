@@ -23,7 +23,7 @@ import {
 import type { NpmPackument, NpmRegistryTransport } from "@lando/source-acquisition";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, type Exit, Layer, Queue, Stream } from "effect";
-import { pluginAddSpec } from "../../src/cli/command-specs/meta/plugin/add.ts";
+import { pluginAddSpec } from "../../src/cli/command-specs/meta-plugin.ts";
 import { pluginAdd } from "../../src/cli/commands/plugin-add.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import type { InteractionPrompter } from "../../src/interaction/prompter.ts";

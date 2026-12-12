@@ -5,9 +5,13 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Result } from "effect";
-import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app/destroy";
-import { rebuildSpec, runRebuildCommand } from "../../src/cli/command-specs/app/rebuild";
-import { metaGlobalDestroySpec } from "../../src/cli/command-specs/meta/global/destroy";
+import {
+  destroySpec,
+  rebuildSpec,
+  runDestroyCommand,
+  runRebuildCommand,
+} from "../../src/cli/command-specs/app-lifecycle";
+import { metaGlobalDestroySpec } from "../../src/cli/command-specs/meta-global";
 import { commandErrorMessage } from "../../src/cli/compiled-runtime";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { type AppRuntimeServices, makeLandoRuntime } from "../../src/runtime/layer";

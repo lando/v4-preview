@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { type Context, Effect, Layer, Schema } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import type { DoctorSectionResult } from "../../src/cli/commands/doctor.ts";
 import { type DoctorOptions, doctor } from "../../src/cli/commands/doctor.ts";
 import { type DoctorCheck, DoctorNdjsonResultSchema } from "../../src/cli/commands/doctor-contract.ts";

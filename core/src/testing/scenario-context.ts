@@ -39,12 +39,10 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { initSpec } from "../cli/command-specs/apps/init.ts";
-import { splitCommandTokens } from "../cli/command-tokens";
+import { initSpec } from "../cli/command-specs/apps-init.ts";
 import { resolveInitDestination } from "../cli/commands/init-destination";
-import { specOwnerPolicy } from "../cli/flag-claims";
-import { flagDefinitionsByToken } from "../cli/flag-tokens";
-import { formatFlagDefsForCommand } from "../cli/format-flag-metadata";
+import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
+import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
 import { makeTestInteractionService } from "./interaction";

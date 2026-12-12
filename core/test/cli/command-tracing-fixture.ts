@@ -1,7 +1,7 @@
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
-import { resolveTrace } from "../../src/cli/trace-selection";
+import { resolveTrace } from "../../src/cli/renderer-selection";
 
 export const runTracingCommand = async (options: {
   readonly format?: "text" | "json" | "yaml";

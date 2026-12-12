@@ -23,9 +23,6 @@ inputs:
   container-helper:
     description: Download container-helper artifact and restore executable bits
     default: 'false'
-  build-manifest:
-    description: Build @lando/core command registry manifest
-    default: 'false'
   compile-target:
     description: Bun compile target (e.g. bun-linux-x64) to build compiled binary
     default: ''
@@ -109,11 +106,6 @@ runs:
       env:
         BINARY_NAME: ${{ inputs.download-binary-name }}
       run: chmod +x "dist/$BINARY_NAME"
-
-    - name: Build command registry manifest
-      if: inputs.build-manifest == 'true' || inputs.compile-target != ''
-      shell: bash
-      run: bun run --filter='@lando/core' build:manifest
 
     - name: Build compiled binary
       if: inputs.compile-target != ''

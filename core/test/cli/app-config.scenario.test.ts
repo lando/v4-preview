@@ -262,7 +262,7 @@ describe("lando app:config", () => {
   });
 
   test("event input rejects an undeclared app config verb before app resolution", async () => {
-    const { appConfigSpec } = await import("../../src/cli/command-specs/app/config/index.ts");
+    const { appConfigSpec } = await import("../../src/cli/command-specs/app-config.ts");
     const { validateEventCommandInput } = await import("../../src/cli/event-command-input.ts");
     const error = await Effect.runPromise(
       Effect.flip(

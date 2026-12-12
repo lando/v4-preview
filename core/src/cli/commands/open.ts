@@ -1,3 +1,4 @@
+import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
 import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
 import { type HostProxyOpenerError, canOpenHost, openUrl } from "@lando/engine/services/host-opener";
@@ -24,7 +25,6 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Exit, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { type ResolvedAppTarget, loadUserLandofile } from "../app-resolution";
 import { isEnvelopeResultFormat } from "../format-flags";
 import type { RenderContext } from "../renderer-boundary";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";

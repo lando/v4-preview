@@ -30,6 +30,11 @@ import {
 import { DateTime, Effect, Exit, Option } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import {
+  type LoadGlobalPlanError,
+  type globalInstall,
+  installAndLoadGlobalPlan,
+} from "../global-app/catalog.ts";
+import {
   captureGlobalEnsureInputs,
   forgetGlobalEnsure,
   globalEnsureChanged,
@@ -37,8 +42,11 @@ import {
   observeWarmGlobalServices,
   rememberGlobalEnsure,
 } from "../global-app/ensure-cache.ts";
-import { type GlobalMutationServices, withGlobalMutation } from "../global-app/mutation.ts";
-import { selectGlobalCreateProvider } from "../global-app/placement.ts";
+import {
+  type GlobalMutationServices,
+  selectGlobalCreateProvider,
+  withGlobalMutation,
+} from "../global-app/placement.ts";
 import { type GlobalResolution, readGlobalResolution } from "../global-app/resolution.ts";
 import { captureGlobalStartupAdmission } from "../global-app/startup-admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
@@ -54,8 +62,6 @@ import { collectPlanConnections, startedServices } from "./connection-collector.
 
 import { withOrdinaryMounts } from "./file-sync-plan.ts";
 import { withGlobalConsumerReservation } from "./global-consumer-lease.ts";
-import { type globalInstall, installAndLoadGlobalPlan } from "./global-install.ts";
-import type { LoadGlobalPlanError } from "./global-plan.ts";
 import {
   advanceGlobalRecordedPlan,
   reconcileGlobalSiblings,

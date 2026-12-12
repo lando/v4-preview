@@ -9,9 +9,9 @@ import { type DeprecationNotice, PluginManifest } from "@lando/sdk/schema";
 import { Context, Effect, Result } from "effect";
 import "../../src/runtime/bundled-plugins";
 import { Schema } from "effect";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp-registry";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 export const bundledMcpRegistry = () => {
   const plugins = bundledPluginModules().map((module) => ({
@@ -26,7 +26,7 @@ export const bundledMcpRegistry = () => {
     certificateAuthorities: [],
     hostContext: Context.empty(),
   };
-  return mcpRegistryWithPlugins(mcpRegistryFromBuiltIns(builtInCommandEntries)).pipe(
+  return mcpRegistryWithPlugins(mcpRegistryFromBuiltIns(loadedBuiltIns)).pipe(
     Effect.provideService(PluginContributionGraph, graph),
   );
 };

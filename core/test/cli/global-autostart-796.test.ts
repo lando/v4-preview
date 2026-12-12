@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { GlobalAutoStartError, ProviderUnavailableError } from "@lando/core/errors";
 
 import { formatBugReport } from "../../src/cli/bug-report.ts";
-import { metaGlobalReconcileSpec } from "../../src/cli/command-specs/meta/global/reconcile.ts";
+import { metaGlobalReconcileSpec } from "../../src/cli/command-specs/meta-global.ts";
 
 describe("issue 796 global autostart", () => {
   test("configuration reconciliation has an explicit command that preserves saved policy", () => {
