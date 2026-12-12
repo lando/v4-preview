@@ -26,9 +26,9 @@ interface PreloadRun {
   readonly cwd?: string;
 }
 
-const touch = (file: string): string => {
+const touch = (file: string, text = ""): string => {
   fs.mkdirSync(dirname(file), { recursive: true });
-  fs.writeFileSync(file, "");
+  fs.writeFileSync(file, text);
   return file;
 };
 
@@ -206,21 +206,26 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
   });
 
   test.each([
-    ["10.15.0", "npm_config_store_dir", "pnpm_config_store_dir"],
-    ["11.29.0", "pnpm_config_store_dir", "npm_config_store_dir"],
-  ])("sets the store variable pnpm %s reads", (version, used, unused) => {
-    const env = runPreload({ script: pnpmCli(version) });
-
-    expect(env[used]).toStartWith(`${box.root}/${OWNER}-`);
-    expect(env[used]).toEndWith("/pnpm");
-    expect(env[unused]).toBeUndefined();
-    expect(env.npm_config_cache).toBeUndefined();
+    ["9.15.0", "npm_config_store_dir", "v3"],
+    ["10.15.0", "npm_config_store_dir", "v10"],
+    ["11.29.0", "pnpm_config_store_dir", "v11"],
+  ])("pnpm %s reuses a private store even under a permissive umask", (version, key, leaf) => {
+    const script = pnpmCli(version);
+    const env = runPreload({ script });
+    const store = `${env[key]}/${leaf}`;
+    expect(Object.keys(env)).toEqual([key]);
+    expect(env[key]).toStartWith(`${box.root}/${OWNER}-`);
+    expect(env[key]).toEndWith("/pnpm");
+    expect(fs.statSync(store).mode & 0o777).toBe(0o700);
+    touch(join(box.app, "node_modules", ".modules.yaml"), `storeDir: ${store}\n`);
+    expect(runPreload({ script })).toEqual(env);
+    expect(stderr).toBe("");
   });
 
   const pinStore = (directory: string, version: string, text: (store: string) => string): string => {
     const store = `${box.root}/${OWNER}-0123456789ab/pnpm`;
     fs.mkdirSync(store, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(touch(join(directory, "node_modules", ".modules.yaml")), text(`${store}/${version}`));
+    touch(join(directory, "node_modules", ".modules.yaml"), text(`${store}/${version}`));
     return store;
   };
 
@@ -241,9 +246,8 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
     const site = join(box.base, "site");
     const store = pinStore(site, "v11", (pinned) => `storeDir: ${pinned}\n`);
 
-    expect(
-      runPreload({ script: pnpmCli("11.29.0"), args: ["-C", site, "install"] }).pnpm_config_store_dir,
-    ).toBe(store);
+    const env = runPreload({ script: pnpmCli("11.29.0"), args: ["-C", site, "install"] });
+    expect(env.pnpm_config_store_dir).toBe(store);
   });
 
   test.each(["symlink", "group-writable"])("rejects a %s pinned store version", (kind) => {
@@ -263,20 +267,16 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
   });
 
   test("leaves pnpm on its own default when node_modules pins a store Lando does not manage", () => {
-    const modules = touch(join(box.app, "node_modules", ".modules.yaml"));
-    fs.writeFileSync(modules, "storeDir: /root/.local/share/pnpm/store/v10\n");
-    const env = runPreload({
-      script: pnpmCli("10.15.0"),
-      env: { npm_config_store_dir: `${box.root}/0-inherited/pnpm` },
-    });
+    touch(join(box.app, "node_modules", ".modules.yaml"), "storeDir: /root/.local/share/pnpm/store/v10\n");
+    const env = { npm_config_store_dir: `${box.root}/0-inherited/pnpm` };
 
-    expect(env.npm_config_store_dir).toBeUndefined();
+    expect(runPreload({ script: pnpmCli("10.15.0"), env }).npm_config_store_dir).toBeUndefined();
     expect(writers()).toEqual([]);
   });
 
   test("never creates or borrows another writer's pinned store", () => {
     const store = `${box.root}/${OTHER}-0123456789ab/pnpm`;
-    fs.writeFileSync(touch(join(box.app, "node_modules", ".modules.yaml")), `storeDir: ${store}/v10\n`);
+    touch(join(box.app, "node_modules", ".modules.yaml"), `storeDir: ${store}/v10\n`);
     expect(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir).toBeUndefined();
     expect(writers()).toEqual([]);
     expect(stderr).toStartWith("lando: pnpm ");
@@ -289,9 +289,8 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
 
   test("never follows a pinned store out of the cache root", () => {
     const writer = dirname(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir ?? "");
-    const modules = touch(join(box.app, "node_modules", ".modules.yaml"));
     for (const outside of [`${box.root}/${OWNER}-0123456789ab/../../outside`, `${writer}/../../outside`]) {
-      fs.writeFileSync(modules, `storeDir: ${outside}/pnpm/v10\n`);
+      touch(join(box.app, "node_modules", ".modules.yaml"), `storeDir: ${outside}/pnpm/v10\n`);
 
       expect(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir).toBeUndefined();
       expect(fs.existsSync(join(box.base, "outside"))).toBe(false);

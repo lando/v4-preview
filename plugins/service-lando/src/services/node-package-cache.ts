@@ -53,8 +53,7 @@ const PRELOAD_BODY = String.raw`(() => {
           at += "/" + part;
           // Check the parent before creating anything below it.
           let stat = fs.lstatSync(at, { throwIfNoEntry: false });
-          // pnpm creates a missing version directory under the checked store.
-          if (!stat && at === target && target !== dir) return true;
+          if (!stat && !create && at === target && target !== dir) return true;
           if (!stat && create) {
             try {
               fs.mkdirSync(at, 0o700);
@@ -135,8 +134,11 @@ const PRELOAD_BODY = String.raw`(() => {
     // Keep a pinned Lando store; leave any other pin to pnpm's own default.
     const store = pinned();
     let target;
-    if (store === undefined) target = writer + "/pnpm";
-    else if (managed(store)) target = store;
+    if (store === undefined) {
+      // pnpm would create the version directory as 0775 under umask 002.
+      const suffix = { 9: "/v3", 10: "/v10", 11: "/v11" }[pnpm[1]] ?? "";
+      target = writer + "/pnpm" + suffix;
+    } else if (managed(store)) target = store;
     point("pnpm", Number(pnpm[1]) >= 11 ? "pnpm_config_store_dir" : "npm_config_store_dir", target);
   } catch {
     // The cache must never stop a Node process from starting.
