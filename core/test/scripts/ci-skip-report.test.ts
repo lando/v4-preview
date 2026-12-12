@@ -10,12 +10,11 @@ import {
   boundJobs,
   classifySkippedTests,
   emptySkipLedger,
-  fitSkipReportIssue,
   ownerBindings,
   recordJobLog,
-  renderSkipReport,
   selectDailyRuns,
 } from "../../../scripts/ci-skip-report-data.ts";
+import { fitSkipReportIssue } from "../../../scripts/ci-skip-report-render.ts";
 import type { CiRun, JobTiming } from "../../../scripts/ci-timing-source.ts";
 
 const file = "core/test/demo.test.ts";
@@ -35,8 +34,8 @@ const bunLog = (groups: Readonly<Record<string, readonly string[]>>): string =>
 
 const unitJob = (
   runId: number,
-  overrides: Partial<Omit<CollectedJob, "incomplete" | "capped">> = {},
-): Omit<CollectedJob, "incomplete" | "capped"> => ({
+  overrides: Partial<Omit<CollectedJob, "incomplete">> = {},
+): Omit<CollectedJob, "incomplete"> => ({
   workflow: "ci.yml",
   jobId: "unit-tests-linux-x64-shard",
   jobName: "unit-tests-linux-x64-shard (1, ubuntu-26.04)",
@@ -46,7 +45,7 @@ const unitJob = (
 });
 
 const classify = (
-  jobs: readonly (readonly [Omit<CollectedJob, "incomplete" | "capped">, string | undefined])[],
+  jobs: readonly (readonly [Omit<CollectedJob, "incomplete">, string | undefined])[],
   expectedSkips: readonly ExpectedSkip[] = [],
 ) => {
   const ledger = emptySkipLedger();
@@ -84,10 +83,13 @@ test("full printed names keep same-named leaves in different describe blocks apa
 });
 
 test("a skip is unknown when an owning job is missing, unreadable, or its log is incomplete", () => {
-  const skipped = bunLog({ [file]: ["(skip) maybe"] });
-  expect(classify([[unitJob(1, { workflow: "nightly.yml", jobId: "other" }), skipped]]).unknown).toHaveLength(
-    1,
-  );
+  const skipped = bunLog({
+    [file]: ["(skip) maybe"],
+    "test/scenarios/generated/guides/unowned.test.ts": ["(skip) e2e"],
+  });
+  expect(classify([[unitJob(1, { workflow: "nightly.yml", jobId: "other" }), skipped]]).unknown).toEqual([
+    { file, name: "maybe", lastJobName: "unit-tests-linux-x64-shard (1, ubuntu-26.04)", lastRunId: 1 },
+  ]);
   expect(
     classify([
       [unitJob(1), skipped],
@@ -220,15 +222,6 @@ test("the issue body drops never-ran tests to fit while the summary keeps them a
   expect(body.length).toBeLessThanOrEqual(1_200);
   expect(body).toContain("## Never ran (40)");
   expect(body).not.toContain("`skipped 39`");
-});
-
-test("a report with no findings says so", () => {
-  expect(
-    renderSkipReport(
-      { neverRan: [], unknown: [], staleAllowlist: [] },
-      { asOfMs: Date.parse("2026-12-07T00:00:00Z"), windowDays: 14, notes: [] },
-    ),
-  ).toContain("No test was skipped in every collected job that reached it.");
 });
 
 const issueMarker = "<!-- lando-ci-skip-report:v1 -->";

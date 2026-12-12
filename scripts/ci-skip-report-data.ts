@@ -1,6 +1,5 @@
 import { type LoggedTest, parseBunTestLog } from "./ci-test-history-data.ts";
-import { type CiRun, DAY_MS, type JobTiming } from "./ci-timing-source.ts";
-import { reportCode } from "./managed-report-issue.ts";
+import type { CiRun, JobTiming } from "./ci-timing-source.ts";
 
 export const DEFAULT_WINDOW_DAYS = 14;
 export const MAIN_BRANCH = "main";
@@ -26,13 +25,11 @@ export type CollectedJob = {
   readonly runId: number;
   readonly createdAtMs: number;
   readonly incomplete: boolean;
-  readonly capped: boolean;
 };
 
 type TestRecord = {
   readonly file: string;
   readonly name: string;
-  seen: boolean;
   ran: boolean;
   lastSkip: CollectedJob | undefined;
 };
@@ -74,7 +71,7 @@ export type RunCandidate = {
   readonly jobs: readonly BoundJob[];
 };
 
-const bindingKey = (binding: JobBinding): string => `${binding.workflow}\0${binding.job}`;
+export const bindingKey = (binding: JobBinding): string => `${binding.workflow}\0${binding.job}`;
 
 export const ownerBindings = (
   inventory: readonly { readonly path: string; readonly owners: readonly string[] }[],
@@ -100,7 +97,7 @@ export const ownerBindings = (
 };
 
 // GitHub names matrix jobs `<id> (<values>)` and reusable-workflow jobs `<caller id> / <called name>`.
-export const jobNameMatches = (jobName: string, jobId: string): boolean =>
+const jobNameMatches = (jobName: string, jobId: string): boolean =>
   jobName === jobId || jobName.startsWith(`${jobId} (`) || jobName.startsWith(`${jobId} / `);
 
 export const boundJobs = (
@@ -146,11 +143,9 @@ const record = (ledger: SkipLedger, job: CollectedJob, tests: readonly LoggedTes
     const entry = ledger.tests.get(key) ?? {
       file: test.file,
       name: test.name,
-      seen: false,
       ran: false,
       lastSkip: undefined,
     };
-    entry.seen = true;
     if (test.status === "pass" || test.status === "fail") entry.ran = true;
     // Jobs arrive in fetch order; pick the newest skip, then the first job name, so reports are stable.
     const last = entry.lastSkip;
@@ -168,15 +163,15 @@ const record = (ledger: SkipLedger, job: CollectedJob, tests: readonly LoggedTes
 /** Folds one job into the ledger; an unreadable log (`undefined`) leaves its owners unproven. */
 export const recordJobLog = (
   ledger: SkipLedger,
-  job: Omit<CollectedJob, "incomplete" | "capped">,
+  job: Omit<CollectedJob, "incomplete">,
   log: string | undefined,
 ): void => {
   if (log === undefined) {
-    record(ledger, { ...job, incomplete: true, capped: false }, []);
+    record(ledger, { ...job, incomplete: true }, []);
     return;
   }
-  const parsed = parseBunTestLog(log, { maxMatches: MAX_TESTS_PER_JOB, onOverflow: "stop" });
-  record(ledger, { ...job, incomplete: parsed.incomplete, capped: parsed.capped }, parsed.tests);
+  const parsed = parseBunTestLog(log, { maxMatches: MAX_TESTS_PER_JOB, onLimit: "incomplete" });
+  record(ledger, { ...job, incomplete: parsed.incomplete }, parsed.tests);
 };
 
 const matchesAllowlist = (entry: ExpectedSkip, file: string, name: string): boolean =>
@@ -192,22 +187,19 @@ export const classifySkippedTests = (input: {
 }): SkipReportModel => {
   const { ledger, owners, expectedSkips } = input;
   // A skip proves the test never ran only when every job that owns its file was collected cleanly.
-  const provable = (file: string): boolean => {
-    const bindings = owners.get(file) ?? [];
-    return (
-      bindings.length > 0 &&
-      bindings.every((binding) => {
-        const jobs = ledger.jobs.filter(
-          (job) => job.workflow === binding.workflow && job.jobId === binding.job,
-        );
-        return jobs.length > 0 && jobs.every((job) => !job.incomplete && !job.capped);
-      })
-    );
-  };
+  const provable = (bindings: readonly JobBinding[]): boolean =>
+    bindings.every((binding) => {
+      const jobs = ledger.jobs.filter(
+        (job) => job.workflow === binding.workflow && job.jobId === binding.job,
+      );
+      return jobs.length > 0 && jobs.every((job) => !job.incomplete);
+    });
   const neverRan: ReportedSkip[] = [];
   const unknown: ReportedSkip[] = [];
   for (const test of ledger.tests.values()) {
-    if (test.lastSkip === undefined || test.ran) continue;
+    // Files outside the test inventory, such as generated guide scenarios, have no owning jobs to judge.
+    const bindings = owners.get(test.file);
+    if (bindings === undefined || test.lastSkip === undefined || test.ran) continue;
     if (expectedSkips.some((entry) => matchesAllowlist(entry, test.file, test.name))) continue;
     const item = {
       file: test.file,
@@ -215,7 +207,7 @@ export const classifySkippedTests = (input: {
       lastJobName: test.lastSkip.jobName,
       lastRunId: test.lastSkip.runId,
     };
-    (provable(test.file) ? neverRan : unknown).push(item);
+    (provable(bindings) ? neverRan : unknown).push(item);
   }
   const tests = [...ledger.tests.values()];
   const staleAllowlist = expectedSkips.flatMap((entry): StaleAllowlist[] => {
@@ -232,104 +224,5 @@ export const classifySkippedTests = (input: {
   };
 };
 
-const skipLine = (item: ReportedSkip): string =>
-  `- ${reportCode(item.name)}; last skipped by ${reportCode(item.lastJobName)} in run ${item.lastRunId}`;
-
-const renderGroups = (items: readonly ReportedSkip[]): readonly string[] => {
-  const groups = new Map<string, ReportedSkip[]>();
-  for (const item of items) groups.set(item.file, [...(groups.get(item.file) ?? []), item]);
-  return [...groups].flatMap(([file, tests]) => [`### ${reportCode(file)}`, "", ...tests.map(skipLine), ""]);
-};
-
-const staleLine = (entry: StaleAllowlist): string => {
-  const target =
-    entry.name === undefined
-      ? reportCode(entry.file)
-      : `${reportCode(entry.file)} (${reportCode(entry.name)})`;
-  return entry.kind === "ran"
-    ? `- ${target}; allowlisted as skipped, but it ran`
-    : `- ${target}; allowlisted as skipped, but no collected job reported it`;
-};
-
 export const skipReportHasFindings = (model: SkipReportModel): boolean =>
   model.neverRan.length > 0 || model.unknown.length > 0 || model.staleAllowlist.length > 0;
-
-export const renderSkipReport = (
-  model: SkipReportModel,
-  options: {
-    readonly asOfMs: number;
-    readonly windowDays: number;
-    readonly notes: readonly string[];
-    readonly maxNeverRan?: number;
-  },
-): string => {
-  const end = new Date(options.asOfMs).toISOString().slice(0, 10);
-  const start = new Date(options.asOfMs - options.windowDays * DAY_MS).toISOString().slice(0, 10);
-  const neverRan = model.neverRan.slice(0, options.maxNeverRan);
-  const omitted = model.neverRan.length - neverRan.length;
-  const notes = [
-    ...options.notes,
-    ...(omitted > 0
-      ? [`Issue body truncated; the workflow summary lists ${omitted} more never-ran tests.`]
-      : []),
-  ];
-  const sections = [
-    "# CI skip report",
-    "",
-    `Bun test results from the successful jobs of one \`${MAIN_BRANCH}\` run per day per workflow, ${start} to ${end}.`,
-    "",
-  ];
-  if (!skipReportHasFindings(model))
-    sections.push("No test was skipped in every collected job that reached it.", "");
-  if (model.neverRan.length > 0) {
-    sections.push(
-      `## Never ran (${model.neverRan.length})`,
-      "",
-      "Skipped in every collected job that reached them, with no pass or fail.",
-      "",
-      ...renderGroups(neverRan),
-    );
-  }
-  if (model.unknown.length > 0) {
-    sections.push(
-      `## Unknown (${model.unknown.length})`,
-      "",
-      "Skipped and never ran, but a job that owns the file was not collected, or its log was unreadable or incomplete.",
-      "",
-      ...renderGroups(model.unknown),
-    );
-  }
-  if (model.staleAllowlist.length > 0) {
-    sections.push(
-      `## Stale allowlist (${model.staleAllowlist.length})`,
-      "",
-      ...model.staleAllowlist.map(staleLine),
-      "",
-    );
-  }
-  if (notes.length > 0) sections.push("## Notes", "", ...notes.map((note) => `- ${note}`), "");
-  return sections.join("\n");
-};
-
-export const GITHUB_ISSUE_BODY_LIMIT = 65_536;
-
-/** Renders the full report for the workflow summary and a never-ran-truncated copy that fits an issue body. */
-export const fitSkipReportIssue = (
-  model: SkipReportModel,
-  options: {
-    readonly asOfMs: number;
-    readonly windowDays: number;
-    readonly notes: readonly string[];
-    readonly marker: string;
-    readonly limit?: number;
-  },
-): { readonly report: string; readonly body: string } => {
-  const limit = options.limit ?? GITHUB_ISSUE_BODY_LIMIT;
-  const report = renderSkipReport(model, options);
-  let body = `${options.marker}\n${report}`;
-  for (let maxNeverRan = model.neverRan.length; body.length > limit && maxNeverRan > 0; ) {
-    maxNeverRan = Math.floor(maxNeverRan / 2);
-    body = `${options.marker}\n${renderSkipReport(model, { ...options, maxNeverRan })}`;
-  }
-  return { report, body };
-};

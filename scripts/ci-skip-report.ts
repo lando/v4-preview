@@ -2,20 +2,19 @@
 import { appendFile } from "node:fs/promises";
 import {
   DEFAULT_WINDOW_DAYS,
-  GITHUB_ISSUE_BODY_LIMIT,
-  type JobBinding,
   MAIN_BRANCH,
   type RunCandidate,
   type SkipReportModel,
+  bindingKey,
   boundJobs,
   classifySkippedTests,
   emptySkipLedger,
-  fitSkipReportIssue,
   ownerBindings,
   recordJobLog,
   selectDailyRuns,
   skipReportHasFindings,
 } from "./ci-skip-report-data.ts";
+import { GITHUB_ISSUE_BODY_LIMIT, fitSkipReportIssue } from "./ci-skip-report-render.ts";
 import { CiTimingReportError, RUN_FETCH_CONCURRENCY, collectCiRuns, mapBounded } from "./ci-timing-source.ts";
 import { gh, githubGet, isHttpStatus } from "./github-cli.ts";
 import { managedIssueListArgs, ownedReportIssues } from "./managed-report-issue.ts";
@@ -76,9 +75,7 @@ const buildCiSkipReport = async (repo: string, windowDays: number): Promise<CiSk
   const asOfMs = Math.floor(Date.now() / 1_000) * 1_000;
   const owners = ownerBindings(await collectTestInventory(), TEST_SELECTIONS);
   const bindings = [
-    ...new Map(
-      [...owners.values()].flat().map((binding): [string, JobBinding] => [JSON.stringify(binding), binding]),
-    ).values(),
+    ...new Map([...owners.values()].flat().map((binding) => [bindingKey(binding), binding])).values(),
   ];
   const notes: string[] = [];
   const selected: RunCandidate[] = [];
@@ -114,10 +111,8 @@ const buildCiSkipReport = async (repo: string, windowDays: number): Promise<CiSk
     ...fitSkipReportIssue(model, { asOfMs, windowDays, notes, marker: issueIdentity.marker }),
     runs: selected.length,
     unreadableJobs: ledger.jobs
-      .filter((job) => job.incomplete || job.capped)
-      .map(
-        (job) => `${job.workflow} ${job.jobName} run ${job.runId}${job.capped ? " capped" : " incomplete"}`,
-      ),
+      .filter((job) => job.incomplete)
+      .map((job) => `${job.workflow} ${job.jobName} run ${job.runId}`),
   };
 };
 

@@ -50,23 +50,16 @@ test("parses raw and timestamped Bun logs, distinguishing unknown time and exclu
     { file, name: "timing > not run", status: "skip", durationMs: undefined },
     { file, name: "timing > not implemented", status: "todo", durationMs: undefined },
   ];
-  expect(parseBunTestLog(log)).toEqual({
-    tests: expected,
-    incomplete: false,
-    recognized: expected.length,
-    capped: false,
-  });
+  expect(parseBunTestLog(log)).toEqual({ tests: expected, incomplete: false, recognized: expected.length });
   expect(parseBunTestLog(lines.map((line) => timestamp + line).join("\r\n"))).toEqual({
     tests: expected,
     incomplete: false,
     recognized: expected.length,
-    capped: false,
   });
   expect(parseBunTestLog(lines.map((line) => `unit shard\ttest\t${timestamp}${line}`).join("\n"))).toEqual({
     tests: expected,
     incomplete: false,
     recognized: expected.length,
-    capped: false,
   });
 });
 
@@ -90,7 +83,6 @@ test("recognizes Bun Actions file groups and runner-normalized group markers", (
     tests: expected,
     incomplete: true,
     recognized: expected.length,
-    capped: false,
   });
   expect(
     parseBunTestLog(
@@ -101,7 +93,7 @@ test("recognizes Bun Actions file groups and runner-normalized group markers", (
         )
         .join("\n"),
     ),
-  ).toEqual({ tests: expected, incomplete: true, recognized: expected.length, capped: false });
+  ).toEqual({ tests: expected, incomplete: true, recognized: expected.length });
 });
 
 test("recognizes guide variant filenames between ordinary files and clears unsupported headers", () => {
@@ -125,19 +117,14 @@ test("recognizes guide variant filenames between ordinary files and clears unsup
     { file: variant, name: "variant", status: "pass", durationMs: 2 },
     { file: "other.test.ts", name: "after", status: "pass", durationMs: 4 },
   ] as const;
-  expect(parseBunTestLog(raw)).toEqual({ tests: expected, recognized: 3, incomplete: true, capped: false });
+  expect(parseBunTestLog(raw)).toEqual({ tests: expected, recognized: 3, incomplete: true });
   expect(parseBunTestLog(raw, { query: variant, maxMatches: 1 }).tests).toEqual([expected[1]]);
   for (const group of ["::group::", "##[group]"]) {
     const grouped = raw
       .split("\n")
       .map((line) => (line.endsWith(":") ? group + line : line))
       .join("\n");
-    expect(parseBunTestLog(grouped)).toEqual({
-      tests: expected,
-      recognized: 3,
-      incomplete: true,
-      capped: false,
-    });
+    expect(parseBunTestLog(grouped)).toEqual({ tests: expected, recognized: 3, incomplete: true });
   }
 });
 
@@ -155,7 +142,6 @@ test("a new unrecognized group cannot inherit a previous file", () => {
     tests: [{ file, name: "before", status: "pass", durationMs: 1 }],
     recognized: 1,
     incomplete: true,
-    capped: false,
   });
 });
 
@@ -211,25 +197,59 @@ test("a skip recap after the last file group keeps the log complete and names in
     ],
     incomplete: false,
     recognized: 2,
-    capped: false,
   });
 });
 
-test("onOverflow stop skips an oversized name instead of failing the job", () => {
+test("a file group Bun flushes before its version header still attributes the results", () => {
+  const log = [
+    "$ bun run scripts/run-test-selection.ts demo",
+    "",
+    `##[group]${file}:`,
+    "bun test v1.4.3",
+    "(pass) first [1ms]",
+    "(skip) second",
+    "##[endgroup]",
+    " 1 pass",
+    " 1 skip",
+    "Ran 2 tests across 1 file. [2ms]",
+  ].join("\n");
+  expect(parseBunTestLog(log)).toEqual({
+    tests: [
+      { file, name: "first", status: "pass", durationMs: 1 },
+      { file, name: "second", status: "skip", durationMs: undefined },
+    ],
+    incomplete: false,
+    recognized: 2,
+  });
+});
+
+test("onLimit incomplete stops at an over-limit result instead of throwing", () => {
   const huge = "x".repeat(3000);
   const log = [
     "bun test v1.4.3",
     `${file}:`,
+    "(skip) before [1ms]",
     `(pass) ${huge} [1ms]`,
-    "(skip) gated",
-    "Ran 2 tests across 1 file. [2ms]",
+    "(skip) after",
+    "Ran 3 tests across 1 file. [2ms]",
   ].join("\n");
   expect(() => parseBunTestLog(log)).toThrow("exceeds the reporting limit");
-  expect(parseBunTestLog(log, { onOverflow: "stop" })).toEqual({
-    tests: [{ file, name: "gated", status: "skip", durationMs: undefined }],
-    incomplete: false,
+  expect(parseBunTestLog(log, { onLimit: "incomplete" })).toEqual({
+    tests: [{ file, name: "before", status: "skip", durationMs: 1 }],
+    incomplete: true,
     recognized: 2,
-    capped: false,
+  });
+  const dense = [
+    "bun test v1.4.3",
+    `${file}:`,
+    "(skip) first",
+    "(skip) second",
+    "Ran 2 tests across 1 file. [1ms]",
+  ];
+  expect(parseBunTestLog(dense.join("\n"), { maxMatches: 1, onLimit: "incomplete" })).toEqual({
+    tests: [{ file, name: "first", status: "skip", durationMs: undefined }],
+    incomplete: true,
+    recognized: 2,
   });
 });
 
@@ -265,7 +285,6 @@ test("filters while scanning, so unrelated results do not exhaust the match budg
     tests: [{ file, name: "target", status: "pass", durationMs: 1 }],
     recognized: 6_001,
     incomplete: true,
-    capped: false,
   });
   expect(() => parseBunTestLog(dense, { query: "unrelated", maxMatches: 1 })).toThrow("narrow the query");
 });

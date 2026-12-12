@@ -175,7 +175,7 @@ bun run scripts/test-shards.ts --list
 | `MANUAL_SELECTED`, `MANUAL_STALE` | A `MANUAL_TESTS` entry is also selected, or no longer exists |
 | `EXPECTED_SKIPS_STALE` | An `EXPECTED_SKIPS` entry names a test file that no longer exists |
 
-`MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage. The [CI skip report](#find-tests-that-never-run-in-ci) lists the cases every job skips.
+`MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage. The [CI skip report](#find-tests-that-never-run-in-ci) lists the cases no sampled job ran.
 
 Bun 1.4 `--parallel --no-isolate` was tried on the shard runtime and rejected because compiled-binary tests race on a shared outfile. The static matrix emits a `static-checks-scope` notice instead of pretending path-sensitive test layers ran on every platform. Full cross-platform static test portability is outside this matrix.
 
@@ -360,7 +360,7 @@ The report runs daily on the default branch and can be dispatched there from Act
 
 ## Find tests that never run in CI
 
-Open the `CI skip report` issue or the latest `ci-skip-report` workflow summary to see the tests that every CI job skips. Test ownership proves a job selects each test file, but it cannot see a case that `test.skipIf`, a platform guard, or a missing opt-in variable skips in every job that reaches it. This report finds those cases.
+Open the `CI skip report` issue or the latest `ci-skip-report` workflow summary to see the tests that no sampled CI job ran. Test ownership proves a job selects each test file, but it cannot see a case that `test.skipIf`, a platform guard, or a missing opt-in variable skips in every job that reaches it. This report finds those cases.
 
 The workflow reads the last 14 days of `main`. For each workflow that runs Bun tests, it takes one run per day, the one in which the most of those jobs succeeded, and parses the logs of its successful jobs. A run that failed elsewhere still counts, so nightly jobs are covered on nights when another nightly job fails. A test is identified by its file and its full printed name, including `describe` blocks.
 

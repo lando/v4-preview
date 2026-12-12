@@ -61,13 +61,9 @@ export type LoggedTest = {
   readonly durationMs: number | undefined;
 };
 
-export type ParsedBunTestLog = {
-  readonly tests: readonly LoggedTest[];
-  readonly incomplete: boolean;
-  readonly recognized: number;
-  readonly capped: boolean;
-};
-
+const GroupStart = /^(?:::group::|##\[group\])/;
+// Generated guide tests retain variant pairs, e.g. .php=8-3.db=mysql.
+const FileHeader = /^((?:\.\/)?[\w@./\\=-]+\.test\.ts):$/;
 const Timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z(?:\s|$)/;
 const normalizeFile = (path: string): string => path.replaceAll("\\", "/").replace(/^\.\//, "");
 
@@ -103,10 +99,11 @@ export const parseBunTestLog = (
     readonly expectedJob?: string;
     readonly query?: string;
     readonly maxMatches?: number;
-    readonly onOverflow?: "throw" | "stop";
+    /** `incomplete` stops at the first over-limit result and reports the log as incomplete. */
+    readonly onLimit?: "throw" | "incomplete";
   } = {},
-): ParsedBunTestLog => {
-  const { expectedJob, query, maxMatches = MAX_MATCHES, onOverflow = "throw" } = options;
+): { readonly tests: readonly LoggedTest[]; readonly incomplete: boolean; readonly recognized: number } => {
+  const { expectedJob, query, maxMatches = MAX_MATCHES, onLimit = "throw" } = options;
   const matches = query === undefined ? () => true : queryMatcher(query).matches;
   const tests: LoggedTest[] = [];
   // A unit test can print a child Bun run. Keep the outer file attribution,
@@ -115,8 +112,9 @@ export const parseBunTestLog = (
   let previousStep: string | undefined;
   let incomplete = false;
   let recognized = 0;
-  let capped = false;
   let observedJob: string | undefined;
+  // Bun can flush a run's first file group before its own version header.
+  let earlyFile: string | undefined;
   for (const raw of log.split("\n")) {
     const { line, step, job } = payload(raw);
     if (job !== undefined) {
@@ -130,6 +128,7 @@ export const parseBunTestLog = (
     if (step !== previousStep) {
       if (sessions.length > 0) incomplete = true;
       sessions.length = 0;
+      earlyFile = undefined;
       previousStep = step;
     }
     if (/^bun test v\d/.test(line)) {
@@ -137,11 +136,18 @@ export const parseBunTestLog = (
         incomplete = true;
         sessions.pop();
       }
-      sessions.push({ file: undefined, recap: false });
+      sessions.push({ file: sessions.length === 0 ? earlyFile : undefined, recap: false });
+      earlyFile = undefined;
       continue;
     }
     const session = sessions.at(-1);
-    if (!session) continue;
+    if (!session) {
+      const group = GroupStart.exec(line);
+      const header = group === null ? undefined : FileHeader.exec(line.slice(group[0].length))?.[1];
+      if (header !== undefined) earlyFile = normalizeFile(header);
+      else if (line.trim() !== "") earlyFile = undefined;
+      continue;
+    }
     if (/^Ran \d+ tests? across /.test(line)) {
       sessions.pop();
       continue;
@@ -157,13 +163,12 @@ export const parseBunTestLog = (
     }
     // Bun groups each file in Actions logs. Both group starts and file-like
     // headers are attribution boundaries, even when we cannot parse the path.
-    const group = /^(?:::group::|##\[group\])/.exec(line);
+    const group = GroupStart.exec(line);
     const candidate = group === null ? line : line.slice(group[0].length);
     const result = /^\((pass|fail|skip|todo)\) (.+)$/.exec(line);
     const fileLike = result === null && /[._](?:test|spec)\.[cm]?[jt]sx?:$/.test(candidate);
     if (group !== null || fileLike) {
-      // Generated guide tests retain variant pairs, e.g. .php=8-3.db=mysql.
-      const header = /^((?:\.\/)?[\w@./\\=-]+\.test\.ts):$/.exec(candidate);
+      const header = FileHeader.exec(candidate);
       session.file = header?.[1] === undefined ? undefined : normalizeFile(header[1]);
       if (fileLike && session.file === undefined) incomplete = true;
       continue;
@@ -183,15 +188,12 @@ export const parseBunTestLog = (
     const name = timing?.[1] ?? result[2];
     recognized++;
     if (!matches({ file, name })) continue;
-    if (name.length > 2048) {
-      if (onOverflow === "stop") continue;
-      throw new Error("Bun test name exceeds the reporting limit.");
-    }
-    if (tests.length >= maxMatches) {
-      if (onOverflow === "stop") {
-        capped = true;
+    if (name.length > 2048 || tests.length >= maxMatches) {
+      if (onLimit === "incomplete") {
+        incomplete = true;
         break;
       }
+      if (name.length > 2048) throw new Error("Bun test name exceeds the reporting limit.");
       throw new Error(`More than ${maxMatches} matches; narrow the query or run limit.`);
     }
     tests.push({
@@ -201,7 +203,7 @@ export const parseBunTestLog = (
       durationMs: duration !== undefined && Number.isFinite(duration) ? duration : undefined,
     });
   }
-  return { tests, incomplete: incomplete || sessions.length > 0, recognized, capped };
+  return { tests, incomplete: incomplete || sessions.length > 0, recognized };
 };
 
 export const parseHistoryTimings = (input: unknown, job: HistoryJob): ReadonlyMap<string, number> => {
