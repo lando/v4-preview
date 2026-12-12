@@ -162,7 +162,9 @@ describe("lando init Drupal recipe", () => {
       expect(result.exitCode).toBe(0);
       const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
       expect(output.ok).toBe(true);
-      expect(output.result.messages).toContain("Drupal 12 requires PHP 8.5 or newer. Set php to 8.5 or 8.6.");
+      expect(output.result.messages).toContain(
+        "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",
+      );
       const landofile = await Bun.file(join(dir, "drupal-12-php84", ".lando.yml")).text();
       expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
       expect(landofile).toMatch(/drupal:\s*["']?12["']?/);
@@ -249,10 +251,10 @@ describe("lando init Drupal recipe", () => {
       const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
       expect(output.ok).toBe(true);
       expect(output.result.messages).toContain(
-        "Drupal 10 reached end of life on 2026-12-11. Prefer a supported Drupal major for new projects.",
+        "Drupal 10 reached end of life on 2026-12-09. Prefer a supported Drupal major for new projects.",
       );
       expect(output.result.messages).not.toContain(
-        "Drupal 12 requires PHP 8.5 or newer. Set php to 8.5 or 8.6.",
+        "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",
       );
       const landofile = await Bun.file(join(dir, "drupal-10", ".lando.yml")).text();
       expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");

@@ -141,7 +141,6 @@ export const LEGACY_RECIPE_ALIASES: ReadonlyMap<
 > = new Map([
   ["drupal10", { recipeId: "drupal", pinned: { drupal: "10" } }],
   ["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }],
-  ["drupal12", { recipeId: "drupal", pinned: { drupal: "12" } }],
 ]);
 
 type RecipeClassification =
@@ -179,7 +178,9 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   const legacyId = recipe.value;
   if (HOSTER_RECIPE_IDS.has(legacyId)) return { _tag: "unsupported", legacyId, reason: "hoster" };
   const major = /^drupal([0-9]+)$/.exec(legacyId)?.[1];
-  if (major !== undefined && !drupalVersions.some((version) => version === major)) {
+  // Lando 3 shipped drupal10 and drupal11 as recipe ids. A v4-only major such as
+  // drupal12 is not an alias, even when the v4 drupal option enum includes it.
+  if (major !== undefined && !LEGACY_RECIPE_ALIASES.has(legacyId)) {
     return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
   }
   const alias = LEGACY_RECIPE_ALIASES.get(legacyId);

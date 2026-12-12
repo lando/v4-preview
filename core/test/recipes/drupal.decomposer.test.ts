@@ -250,11 +250,11 @@ describe("drupal decomposition", () => {
     expect(manifest.messages).toEqual([
       { text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush." },
       {
-        text: "Drupal 10 reached end of life on 2026-12-11. Prefer a supported Drupal major for new projects.",
+        text: "Drupal 10 reached end of life on 2026-12-09. Prefer a supported Drupal major for new projects.",
         when: '{{ eq(options.drupal, "10") }}',
       },
       {
-        text: "Drupal 12 requires PHP 8.5 or newer. Set php to 8.5 or 8.6.",
+        text: "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",
         when: '{{ and(eq(options.drupal, "12"), lt(options.php, "8.5")) }}',
       },
       {

@@ -5,7 +5,8 @@ The default major is Drupal 11. Drupal 10 and Drupal 12 are also selectable.
 Initialization configures the stack. The first `lando start` scaffolds Drupal
 10, 11, or 12 and project-local Drush into the app root. Drupal 12 uses
 `drush/drush:^14@dev` as an unsupported interim until Drush 15 gains a
-database-backed install.
+database-backed install. The generated composer.json keeps
+`minimum-stability` `dev` and `prefer-stable` true.
 
 ## Host prerequisites
 
