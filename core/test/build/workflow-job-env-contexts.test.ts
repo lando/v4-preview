@@ -147,6 +147,7 @@ describe("workflow job-level env contexts", () => {
       "plugins/service-lando/src/services/nginx*",
       "plugins/service-lando/src/services/static.ts",
       "scripts/provider-matrix*",
+      ".github/actions/setup-ci/action.yml",
       ".github/workflows/provider-matrix.yml",
     ]);
   });
