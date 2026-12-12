@@ -855,11 +855,19 @@ exclude a document that has a Landofile-specific key such as `services` or `tool
 For an intentionally invalid fixture, put `# lando-lint: expect-invalid REASON`
 on its first physical line. A UTF-8 BOM before the comment and CRLF line endings
 are accepted. Leading blank lines or license comments make the marker misplaced
-and produce `guide.fixture.landofile-marker-placement`. Every marker asserts a
+and produce `guide.fixture.landofile-marker-placement`. A marker asserts a
 native authoring failure; its reason never selects another dialect, even when it
 starts with `lando3`. A body that validates produces
 `guide.fixture.landofile-unexpected-valid`. Keep the negative body invalid rather
 than hiding it behind a skip.
+
+A full Landofile that decodes but deliberately fails `lando app:config:lint`
+uses `# lando-lint: expect-invalid app:config:lint <rule>@<path> ...` instead,
+listing each distinct error rule and field path (`@.` for none). It must still
+pass schema checks. The fixture lint/plan parity suite fails when its error
+rules or paths change, and `lint:guides` reports
+`guide.fixture.landofile-marker-scope` when the marker sits on a fragment. See
+[Register a new fixture](./guide-authoring.md#register-a-new-fixture).
 
 Only a standalone `nolint` fence metadata token opts out. A title such as
 `title="nolint-example.yaml"` or a quoted value containing `nolint` does not.
