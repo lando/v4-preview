@@ -293,6 +293,17 @@ Runners that forward `SIGINT` and `SIGTERM` (`test:selection`, `test:affected --
 
 A bare `bun test <path>` has no runner, so the test preload creates the tree, and only a serial run on Linux removes it, after the last file's `afterAll`. `--parallel`, `--isolate`, `--rerun-each`, `--bail`, and hard signals leave it. Other hosts always leave it: Bun hides `--isolate` and `--rerun-each` from `process.argv` there, so the preload cannot tell when removal is safe.
 
+### Rerun a failing property test
+
+Tests that call `checkProperty` from `test/property.ts` use a fixed seed, so rerunning the file on the same commit generates the same inputs. Set `LANDO_PROPERTY_SEED` to any string to run a different deterministic set:
+
+```bash
+bun test ./sdk/test/yaml/scalar-policy.test.ts
+LANDO_PROPERTY_SEED=7 bun test ./sdk/test/yaml/scalar-policy.test.ts
+```
+
+On failure, the test looks for a simpler input that still fails. Share the commit, the exact command (including any `LANDO_PROPERTY_SEED` value), the `Shrunk input`, and the `Replay` token. The token records the failure and how the input shrank. To reproduce it, rerun the command rather than using the token as the seed.
+
 ## Dependency maintenance
 
 Renovate keeps Bun packages and GitHub Actions current through the Mend Renovate GitHub App. Its configuration is `.github/renovate.json`, and its Dependency Dashboard issue lists every open, approval-gated, and errored update. Renovate pushes branches as an app, so pull-request CI runs on its PRs like any other.
