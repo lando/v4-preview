@@ -85,6 +85,17 @@ test("reports an unowned integration with the files to edit for ownership", asyn
   expect(issues[0]?.remediation).toContain("scripts/test-ownership.ts");
 });
 
+test("reports each test job that does not upload its per-test results", async () => {
+  await using fixture = await createTestSelectionFixture();
+  await fixture.workflow(undefined, undefined, { uploads: false });
+  const { issues } = await checkTestOwnership(fixture.options);
+  expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
+    ["RESULTS_NOT_UPLOADED", ["ci.yml", "live"]],
+    ["RESULTS_NOT_UPLOADED", ["ci.yml", "unit-tests-linux-x64-shard"]],
+  ]);
+  expect(issues[0]?.remediation).toContain("./.github/actions/upload-test-results");
+});
+
 test.each([
   "bun test pkg/test/unit.test.ts",
   "bun --no-orphans test pkg/test/unit.test.ts",

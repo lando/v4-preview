@@ -5,9 +5,11 @@ import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { renderCiTimingReport } from "../../../scripts/ci-timing-render.ts";
 import {
+  DAY_MS,
   GitHubUnavailableError,
   RUN_FETCH_CONCURRENCY,
   collectCiRuns,
+  listWorkflowRuns,
 } from "../../../scripts/ci-timing-source.ts";
 
 const marker = "<!-- lando-ci-timing-report:v1 -->";
@@ -339,4 +341,30 @@ test("publishes nothing when unreadable runs cluster in the 24-hour window", asy
   await expect(
     collectCiRuns(failingRunGet(runs, new Set([1, 2]), badGateway), "owner/repo", now),
   ).rejects.toThrow("2 of 10 CI runs in the last 1 day(s) could not be read; report not published.");
+});
+
+test("lists a range past GitHub's 1,000-run cap one day at a time", async () => {
+  const asOfMs = Date.parse("2026-12-08T00:00:00Z");
+  const runs = Array.from({ length: 1_200 }, (_, index) => ({
+    id: index + 1,
+    created_at: new Date(asOfMs - (index % 7) * DAY_MS - 60_000).toISOString(),
+    run_attempt: 1,
+    conclusion: "success",
+  }));
+  const ranges: string[] = [];
+  const listed = await listWorkflowRuns(
+    async (args) => {
+      const created = new URLSearchParams(args.at(-1)?.split("?")[1]).get("created") ?? "";
+      ranges.push(created);
+      const [from = 0, to = 0] = created.split("..").map((instant) => Date.parse(instant));
+      const matching = runs.filter(
+        ({ created_at }) => Date.parse(created_at) >= from && Date.parse(created_at) <= to,
+      );
+      return JSON.stringify([{ total_count: matching.length, workflow_runs: matching.slice(0, 1_000) }]);
+    },
+    "owner/repo",
+    { workflow: "ci.yml", fromMs: asOfMs - 7 * DAY_MS, toMs: asOfMs },
+  );
+  expect(listed.map(({ id }) => id).toSorted((a, b) => a - b)).toEqual(runs.map(({ id }) => id));
+  expect(ranges).toHaveLength(9);
 });

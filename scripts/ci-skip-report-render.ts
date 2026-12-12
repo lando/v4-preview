@@ -1,21 +1,60 @@
 import {
   MAIN_BRANCH,
+  type NeverRanTest,
   type ReportedSkip,
   type SkipReportModel,
   type StaleAllowlist,
+  type StoppedTest,
   skipReportHasFindings,
 } from "./ci-skip-report-data.ts";
 import { DAY_MS } from "./ci-timing-source.ts";
 import { reportCode } from "./managed-report-issue.ts";
 
-const skipLine = (item: ReportedSkip): string =>
-  `- ${reportCode(item.name)}; last skipped by ${reportCode(item.lastJobName)} in run ${item.lastRunId}`;
+export const GITHUB_ISSUE_BODY_LIMIT = 65_536;
 
-const renderGroups = (items: readonly ReportedSkip[]): readonly string[] => {
-  const groups = new Map<string, ReportedSkip[]>();
-  for (const item of items) groups.set(item.file, [...(groups.get(item.file) ?? []), item]);
-  return [...groups].flatMap(([file, tests]) => [`### ${reportCode(file)}`, "", ...tests.map(skipLine), ""]);
+/** The scheduled report reads a window of daily runs; `--run` reads one run. */
+export type ReportScope = { readonly windowDays: number } | { readonly runId: number };
+
+type RenderOptions = {
+  readonly repo: string;
+  readonly asOfMs: number;
+  readonly scope: ReportScope;
+  readonly notes: readonly string[];
 };
+
+const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+const location = (repo: string, test: ReportedSkip): string => {
+  const label = reportCode(test.line === undefined ? test.file : `${test.file}:${test.line}`);
+  const anchor = test.line === undefined ? "" : `#L${test.line}`;
+  return `[${label}](https://github.com/${repo}/blob/${test.headSha}/${test.file}${anchor})`;
+};
+
+const skipLine = (repo: string, test: ReportedSkip): string =>
+  `- ${location(repo, test)} ${reportCode(test.name)}; skipped by \`${test.owner}\` in [run ${test.runId}](https://github.com/${repo}/actions/runs/${test.runId})`;
+
+const stoppedLine = (repo: string, test: StoppedTest): string =>
+  `${skipLine(repo, test)}; last ran ${day(test.lastRanAtMs)}, skipped on ${test.skippedDays} later days`;
+
+const countTable = (rows: readonly (readonly [string, number])[]): readonly string[] => [
+  "| File | Tests |",
+  "| --- | ---: |",
+  ...rows.map(([file, count]) => `| ${reportCode(file, { table: true })} | ${count} |`),
+];
+
+const perFile = (tests: readonly { readonly file: string }[]): readonly (readonly [string, number])[] => {
+  const counts = new Map<string, number>();
+  for (const test of tests) counts.set(test.file, (counts.get(test.file) ?? 0) + 1);
+  return [...counts].toSorted(([a, x], [b, y]) => y - x || a.localeCompare(b));
+};
+
+const grouped = (repo: string, tests: readonly NeverRanTest[]): readonly string[] =>
+  perFile(tests).flatMap(([file]) => [
+    `### ${reportCode(file)}`,
+    "",
+    ...tests.filter((test) => test.file === file).map((test) => skipLine(repo, test)),
+    "",
+  ]);
 
 const staleLine = (entry: StaleAllowlist): string => {
   const target =
@@ -23,86 +62,87 @@ const staleLine = (entry: StaleAllowlist): string => {
       ? reportCode(entry.file)
       : `${reportCode(entry.file)} (${reportCode(entry.name)})`;
   return entry.kind === "unneeded"
-    ? `- ${target}; allowlisted, but no case it covers was skipped in every job`
-    : `- ${target}; allowlisted, but no collected job reported it`;
+    ? `- ${target}; allowlisted, but nothing it covers is skipped more recently than it ran`
+    : `- ${target}; allowlisted, but no collected report includes it`;
 };
 
-const renderSkipReport = (
+/**
+ * `summary` lists every test for the workflow summary. `issue` keeps new and stopped tests
+ * in full and counts the backlog per file; `counts` counts every section, for an issue body
+ * that would otherwise exceed GitHub's limit.
+ */
+export const renderSkipReport = (
   model: SkipReportModel,
-  options: {
-    readonly asOfMs: number;
-    readonly windowDays: number;
-    readonly notes: readonly string[];
-    readonly maxNeverRan?: number;
-  },
+  mode: "summary" | "issue" | "counts",
+  { repo, asOfMs, scope, notes }: RenderOptions,
 ): string => {
-  const end = new Date(options.asOfMs).toISOString().slice(0, 10);
-  const start = new Date(options.asOfMs - options.windowDays * DAY_MS).toISOString().slice(0, 10);
-  const neverRan = model.neverRan.slice(0, options.maxNeverRan);
-  const omitted = model.neverRan.length - neverRan.length;
-  const notes = [
-    ...options.notes,
-    ...(omitted > 0
-      ? [`Issue body truncated; the workflow summary lists ${omitted} more never-ran tests.`]
-      : []),
-  ];
   const sections = [
     "# CI skip report",
     "",
-    `Bun test results from the successful jobs of one \`${MAIN_BRANCH}\` run per day per workflow, ${start} to ${end}.`,
+    "runId" in scope
+      ? `Bun test results from [run ${scope.runId}](https://github.com/${repo}/actions/runs/${scope.runId}).`
+      : `Bun test results from one \`${MAIN_BRANCH}\` run per day per workflow, ${day(asOfMs - scope.windowDays * DAY_MS)} to ${day(asOfMs)}.`,
     "",
   ];
   if (!skipReportHasFindings(model))
-    sections.push("No test was skipped in every collected job that reached it.", "");
-  if (model.neverRan.length > 0) {
+    sections.push("Every collected test that was skipped also ran somewhere.", "");
+  if (model.stopped.length > 0)
+    sections.push(
+      `## Stopped running (${model.stopped.length})`,
+      "",
+      "Ran earlier in the window, then skipped on at least two later days.",
+      "",
+      ...(mode === "counts"
+        ? countTable(perFile(model.stopped))
+        : model.stopped.map((test) => stoppedLine(repo, test))),
+      "",
+    );
+  const fresh = model.neverRan.filter((test) => test.isNew);
+  if (fresh.length > 0)
+    sections.push(
+      `## New and never ran (${fresh.length})`,
+      "",
+      "First reported in the last three days and skipped every time.",
+      "",
+      ...(mode === "counts" ? countTable(perFile(fresh)) : fresh.map((test) => skipLine(repo, test))),
+      "",
+    );
+  if (model.neverRan.length > 0)
     sections.push(
       `## Never ran (${model.neverRan.length})`,
       "",
-      "Skipped in every collected job that reached them, with no pass or fail.",
+      "Skipped in every collected report, and every selection that owns the file reported it.",
       "",
-      ...renderGroups(neverRan),
+      ...(mode === "summary"
+        ? grouped(repo, model.neverRan)
+        : [
+            ...countTable(perFile(model.neverRan)),
+            "",
+            "The workflow summary and the `ci-skip-report` artifact list every test.",
+            "",
+          ]),
     );
-  }
-  if (model.unknown.length > 0) {
+  if (model.unknown.length > 0)
     sections.push(
-      `## Unknown (${model.unknown.length})`,
+      `## Unknown (${model.unknown.length} files)`,
       "",
-      "Skipped and never ran, but a job that owns the file was not collected, or its log was unreadable or incomplete.",
+      "Skipped and never ran, but a selection that owns the file has no results in the window.",
       "",
-      ...renderGroups(model.unknown),
+      "| File | Tests | Owners without results |",
+      "| --- | ---: | --- |",
+      ...model.unknown.map(
+        ({ file, tests, missing }) =>
+          `| ${reportCode(file, { table: true })} | ${tests} | ${missing.map((owner) => `\`${owner}\``).join(", ")} |`,
+      ),
+      "",
     );
-  }
-  if (model.staleAllowlist.length > 0) {
+  if (model.staleAllowlist.length > 0)
     sections.push(
       `## Stale allowlist (${model.staleAllowlist.length})`,
       "",
       ...model.staleAllowlist.map(staleLine),
       "",
     );
-  }
   if (notes.length > 0) sections.push("## Notes", "", ...notes.map((note) => `- ${note}`), "");
   return sections.join("\n");
-};
-
-export const GITHUB_ISSUE_BODY_LIMIT = 65_536;
-
-/** Renders the full report for the workflow summary and a never-ran-truncated copy that fits an issue body. */
-export const fitSkipReportIssue = (
-  model: SkipReportModel,
-  options: {
-    readonly asOfMs: number;
-    readonly windowDays: number;
-    readonly notes: readonly string[];
-    readonly marker: string;
-    readonly limit?: number;
-  },
-): { readonly report: string; readonly body: string } => {
-  const limit = options.limit ?? GITHUB_ISSUE_BODY_LIMIT;
-  const report = renderSkipReport(model, options);
-  let body = `${options.marker}\n${report}`;
-  for (let maxNeverRan = model.neverRan.length; body.length > limit && maxNeverRan > 0; ) {
-    maxNeverRan = Math.floor(maxNeverRan / 2);
-    body = `${options.marker}\n${renderSkipReport(model, { ...options, maxNeverRan })}`;
-  }
-  return { report, body };
 };

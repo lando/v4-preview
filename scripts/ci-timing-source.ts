@@ -10,6 +10,7 @@ const Run = Schema.Struct({
   created_at: Instant,
   run_attempt: PositiveInt,
   conclusion: Conclusion,
+  head_sha: Schema.optionalKey(Schema.String),
 });
 const Job = Schema.Struct({
   id: PositiveInt,
@@ -48,7 +49,6 @@ export class CiTimingReportError extends Error {
 export type JobTiming = {
   readonly id: number;
   readonly name: string;
-  readonly conclusion: string;
   readonly queueMs: number | undefined;
   readonly runMs: number;
 };
@@ -59,7 +59,6 @@ type Attempt = {
 };
 
 export type CiRun = {
-  readonly id: number;
   readonly createdAtMs: number;
   readonly attempts: readonly Attempt[];
 };
@@ -80,14 +79,7 @@ const MAX_UNREADABLE_SHARE = 0.1;
 export const REPORT_WINDOW_DAYS = [1, 7] as const;
 
 export type GitHubGet = (args: readonly string[]) => Promise<string>;
-
-export type CollectCiRunsOptions = {
-  readonly workflow?: string;
-  readonly windowDays?: number;
-  readonly branch?: string;
-  readonly status?: string;
-  readonly unreadableWindows?: readonly number[];
-};
+export type WorkflowRun = typeof Run.Type;
 
 export const mapBounded = async <A, B>(
   items: readonly A[],
@@ -131,7 +123,6 @@ const jobTiming = (job: typeof Job.Type): JobTiming | undefined => {
   return {
     id: job.id,
     name: job.name,
-    conclusion: job.conclusion,
     queueMs: created !== undefined && created <= started ? started - created : undefined,
     runMs: completed - started,
   };
@@ -150,36 +141,62 @@ function requireCompletePages(
   }
 }
 
-export async function collectCiRuns(
+const createdRange = (fromMs: number, toMs: number): string =>
+  `${new Date(fromMs).toISOString()}..${new Date(toMs).toISOString()}`.replaceAll(".000Z", "Z");
+
+/**
+ * Lists a workflow's runs created from `fromMs` to `toMs`. GitHub caps a `created`-filtered
+ * listing at 1,000 runs, so a range that reaches the cap is listed again one day at a time.
+ */
+export async function listWorkflowRuns(
   get: GitHubGet,
   repo: string,
-  asOfMs: number,
-  options: CollectCiRunsOptions = {},
-): Promise<CiRunCollection> {
-  const workflow = options.workflow ?? "ci.yml";
-  const windowDays = options.windowDays ?? 7;
-  const base = `repos/${repo}/actions`;
-  const created =
-    `${new Date(asOfMs - windowDays * DAY_MS).toISOString()}..${new Date(asOfMs).toISOString()}`.replaceAll(
-      ".000Z",
-      "Z",
+  query: {
+    readonly workflow: string;
+    readonly fromMs: number;
+    readonly toMs: number;
+    readonly branch?: string;
+    readonly status?: string;
+  },
+): Promise<readonly WorkflowRun[]> {
+  const list = async (fromMs: number, toMs: number) => {
+    const filters = [
+      `created=${encodeURIComponent(createdRange(fromMs, toMs))}`,
+      ...(query.branch === undefined ? [] : [`branch=${encodeURIComponent(query.branch)}`]),
+      ...(query.status === undefined ? [] : [`status=${encodeURIComponent(query.status)}`]),
+    ];
+    const path = `repos/${repo}/actions/workflows/${query.workflow}/runs?per_page=100&${filters.join("&")}`;
+    const pages = Schema.decodeUnknownSync(RunPages)(
+      JSON.parse(await get(["api", "--paginate", "--slurp", path])),
     );
-  let runsPath = `${base}/workflows/${workflow}/runs?per_page=100&created=${encodeURIComponent(created)}`;
-  if (options.branch !== undefined) runsPath += `&branch=${encodeURIComponent(options.branch)}`;
-  if (options.status !== undefined) runsPath += `&status=${encodeURIComponent(options.status)}`;
-  const runsPages = Schema.decodeUnknownSync(RunPages)(
-    JSON.parse(await get(["api", "--paginate", "--slurp", runsPath])),
-  );
-  const runs = runsPages.flatMap((page) => page.workflow_runs);
-  if (
-    runs.length >= CREATED_FILTER_LIMIT ||
-    runsPages.some((page) => page.total_count >= CREATED_FILTER_LIMIT)
-  ) {
-    throw new CiTimingReportError(
-      `The ${windowDays}-day ${workflow} search reached GitHub's 1,000-run limit; report not published.`,
-    );
+    const runs = pages.flatMap((page) => page.workflow_runs);
+    const capped =
+      runs.length >= CREATED_FILTER_LIMIT || pages.some((page) => page.total_count >= CREATED_FILTER_LIMIT);
+    if (!capped) requireCompletePages(path, pages, runs);
+    return { runs, capped };
+  };
+  const whole = await list(query.fromMs, query.toMs);
+  if (!whole.capped) return whole.runs;
+  const runs = new Map<number, WorkflowRun>();
+  for (let fromMs = query.fromMs; fromMs <= query.toMs; fromMs += DAY_MS) {
+    const toMs = Math.min(fromMs + DAY_MS - 1_000, query.toMs);
+    const day = await list(fromMs, toMs);
+    if (day.capped)
+      throw new CiTimingReportError(
+        `${query.workflow} had more runs from ${createdRange(fromMs, toMs)} than GitHub's 1,000-run limit lists; report not published.`,
+      );
+    for (const run of day.runs) runs.set(run.id, run);
   }
-  requireCompletePages(runsPath, runsPages, runs);
+  return [...runs.values()];
+}
+
+export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<CiRunCollection> {
+  const base = `repos/${repo}/actions`;
+  const runs = await listWorkflowRuns(get, repo, {
+    workflow: "ci.yml",
+    fromMs: asOfMs - 7 * DAY_MS,
+    toMs: asOfMs,
+  });
 
   // One request per run attempt; serially, a week of runs outlasts the job's time limit.
   const read = await mapBounded(runs, RUN_FETCH_CONCURRENCY, async (run): Promise<CiRun | number> => {
@@ -202,7 +219,7 @@ export async function collectCiRuns(
           jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
         });
       }
-      return { id: run.id, createdAtMs, attempts };
+      return { createdAtMs, attempts };
     } catch (error) {
       if (!(error instanceof GitHubUnavailableError)) throw error;
       console.error(`Skipping run ${run.id}: ${error.message}`);
@@ -211,8 +228,7 @@ export async function collectCiRuns(
   });
   const collected = read.filter((entry): entry is CiRun => typeof entry !== "number");
   const unreadable = read.filter((entry): entry is number => typeof entry === "number");
-  const unreadableWindows = options.unreadableWindows ?? REPORT_WINDOW_DAYS;
-  for (const days of unreadableWindows) {
+  for (const days of REPORT_WINDOW_DAYS) {
     const start = asOfMs - days * DAY_MS;
     const inWindow = (createdAtMs: number) => createdAtMs >= start && createdAtMs <= asOfMs;
     const listed = runs.filter((run) => inWindow(run.created_at.epochMilliseconds)).length;

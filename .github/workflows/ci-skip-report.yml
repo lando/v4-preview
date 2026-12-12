@@ -34,4 +34,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: bun run scripts/ci-skip-report.ts
+        run: bun run scripts/ci-skip-report.ts --json "$RUNNER_TEMP/ci-skip-report.json"
+
+      - name: Upload CI skip report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-skip-report
+          path: ${{ runner.temp }}/ci-skip-report.json
+          if-no-files-found: ignore
+          retention-days: 30

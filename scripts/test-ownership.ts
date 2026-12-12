@@ -73,7 +73,8 @@ export type TestOwnershipCode =
   | "RAW_BUN_TEST"
   | "MANUAL_SELECTED"
   | "MANUAL_STALE"
-  | "EXPECTED_SKIPS_STALE";
+  | "EXPECTED_SKIPS_STALE"
+  | "RESULTS_NOT_UPLOADED";
 export interface TestOwnershipIssue {
   readonly code: TestOwnershipCode;
   readonly paths: readonly string[];

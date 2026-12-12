@@ -27,22 +27,25 @@ export const createTestSelectionFixture = async () => {
   const workflow = async (
     run = "bun run test:selection live",
     shards: readonly number[] = Array.from({ length: UNIT_SHARD_COUNT }, (_, i) => i + 1),
-    options: { readonly if?: boolean | string; readonly unitRun?: string } = {},
-  ) =>
-    put(
+    options: { readonly if?: boolean | string; readonly unitRun?: string; readonly uploads?: boolean } = {},
+  ) => {
+    const upload = options.uploads === false ? [] : [{ uses: "./.github/actions/upload-test-results" }];
+    await put(
       ".github/workflows/ci.yml",
       Bun.YAML.stringify({
         jobs: {
-          live: { steps: [{ run, ...(options.if === undefined ? {} : { if: options.if }) }] },
+          live: { steps: [{ run, ...(options.if === undefined ? {} : { if: options.if }) }, ...upload] },
           "unit-tests-linux-x64-shard": {
             strategy: { matrix: { shard: shards } },
             steps: [
               { run: options.unitRun ?? `bun run test:unit:shard \${{ matrix.shard }}/${UNIT_SHARD_COUNT}` },
+              ...upload,
             ],
           },
         },
       }),
     );
+  };
   await workflow();
   const options: TestInventoryOptions = {
     root,
