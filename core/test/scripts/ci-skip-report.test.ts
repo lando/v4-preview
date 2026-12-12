@@ -105,29 +105,35 @@ test("a skip is unknown when an owning job is missing, unreadable, or its log is
   expect(result.unknown.map(({ name }) => name)).toEqual(["maybe"]);
 });
 
-test("allowlisted skips leave the report, and entries that ran or vanished are stale", () => {
+test("allowlisted skips leave the report, and entries that excuse nothing or vanished are stale", () => {
+  const third = "core/test/third.test.ts";
   const expectedSkips: readonly ExpectedSkip[] = [
     { file, name: "still skipped", reason: "needs a Windows host" },
     { file, name: "now runs", reason: "fixed" },
     { file, name: "renamed", reason: "gone" },
-    { file: other, reason: "whole file is opt-in" },
+    { file: other, reason: "opt-in cases beside cases that always run" },
+    { file: third, reason: "every case runs now" },
   ];
-  const result = classify(
-    [
-      [
-        unitJob(1),
-        bunLog({
-          [file]: ["(skip) still skipped", "(pass) now runs [1ms]"],
-          [other]: ["(skip) opt-in one", "(skip) opt-in two"],
-        }),
-      ],
-    ],
-    expectedSkips,
+  const ledger = emptySkipLedger();
+  recordJobLog(
+    ledger,
+    unitJob(1),
+    bunLog({
+      [file]: ["(skip) still skipped", "(pass) now runs [1ms]"],
+      [other]: ["(skip) opt-in", "(pass) always runs [1ms]"],
+      [third]: ["(pass) runs [1ms]"],
+    }),
   );
+  const result = classifySkippedTests({
+    ledger,
+    owners: new Map([...owners, [third, [unit]]]),
+    expectedSkips,
+  });
   expect(result.neverRan).toEqual([]);
   expect(result.staleAllowlist).toEqual([
-    { file, name: "now runs", kind: "ran" },
+    { file, name: "now runs", kind: "unneeded" },
     { file, name: "renamed", kind: "absent" },
+    { file: third, name: undefined, kind: "unneeded" },
   ]);
 });
 

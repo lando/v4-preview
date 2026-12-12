@@ -22,9 +22,9 @@ const staleLine = (entry: StaleAllowlist): string => {
     entry.name === undefined
       ? reportCode(entry.file)
       : `${reportCode(entry.file)} (${reportCode(entry.name)})`;
-  return entry.kind === "ran"
-    ? `- ${target}; allowlisted as skipped, but it ran`
-    : `- ${target}; allowlisted as skipped, but no collected job reported it`;
+  return entry.kind === "unneeded"
+    ? `- ${target}; allowlisted, but no case it covers was skipped in every job`
+    : `- ${target}; allowlisted, but no collected job reported it`;
 };
 
 const renderSkipReport = (

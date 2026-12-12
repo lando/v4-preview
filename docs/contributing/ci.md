@@ -368,7 +368,7 @@ The workflow reads the last 14 days of `main`. For each workflow that runs Bun t
 | --- | --- |
 | Never ran | Skipped in every collected job that reached it, with no pass or fail. Every job that owns its file was collected with a complete log. |
 | Unknown | Skipped and never ran, but a job that owns the file had no successful run in the window, or its log was missing or incomplete. |
-| Stale allowlist | An `EXPECTED_SKIPS` entry whose test ran, or that no collected job reported. |
+| Stale allowlist | An `EXPECTED_SKIPS` entry that no longer covers a never-ran test, or whose tests no collected job reported. |
 
 For each never-ran test, make a job run it: supply the prerequisite, move the file to a selection whose job has it, or delete a case no host can run. If the skip is intended, add an entry to `EXPECTED_SKIPS` in `scripts/test-ownership.ts`:
 
@@ -378,7 +378,7 @@ export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [
 ];
 ```
 
-Omit `name` to cover every test in the file. `check:test-ownership` reports `EXPECTED_SKIPS_STALE` when an entry's file is gone, and the report lists entries whose test ran or disappeared.
+Omit `name` to cover every skipped test in the file. `check:test-ownership` reports `EXPECTED_SKIPS_STALE` when an entry's file is gone, and the report lists entries that no longer cover a never-ran test or whose tests disappeared.
 
 The report runs daily on the default branch and can be dispatched there from Actions. It opens the bot-owned issue when there are findings, updates it in place, closes it when a run finds nothing, and reopens it when findings return. When the never-ran list is too long for an issue body, the issue keeps the first part and the workflow summary keeps the full list.
 

@@ -50,7 +50,7 @@ export type ReportedSkip = {
 export type StaleAllowlist = {
   readonly file: string;
   readonly name: string | undefined;
-  readonly kind: "ran" | "absent";
+  readonly kind: "unneeded" | "absent";
 };
 
 export type SkipReportModel = {
@@ -212,8 +212,11 @@ export const classifySkippedTests = (input: {
   const tests = [...ledger.tests.values()];
   const staleAllowlist = expectedSkips.flatMap((entry): StaleAllowlist[] => {
     const matching = tests.filter((test) => matchesAllowlist(entry, test.file, test.name));
-    if (matching.some((test) => test.ran)) return [{ file: entry.file, name: entry.name, kind: "ran" }];
-    return matching.length === 0 ? [{ file: entry.file, name: entry.name, kind: "absent" }] : [];
+    if (matching.length === 0) return [{ file: entry.file, name: entry.name, kind: "absent" }];
+    // A whole-file entry stays needed while any case it covers was skipped and never ran.
+    return matching.some((test) => test.lastSkip !== undefined && !test.ran)
+      ? []
+      : [{ file: entry.file, name: entry.name, kind: "unneeded" }];
   });
   return {
     neverRan: neverRan.toSorted(compareReported),
