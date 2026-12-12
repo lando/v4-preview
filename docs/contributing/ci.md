@@ -255,7 +255,7 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
 
-Whenever the changed set touches `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
+Whenever the changed set touches `sdk/src/schema/` or `scripts/persisted-stores/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
 A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
 
@@ -363,59 +363,20 @@ The `schema-snapshot` job checks both the generated schema artifacts and bundled
 bun run codegen
 ```
 
-After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain` and runs `bun run check:schema-compatibility`. The checkout needs full Git history (`fetch-depth: 0`) because the compatibility checker resolves the base ref.
+After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain`.
 
-A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
+A schema change also reaches tests outside the SDK package: the closed `x-*` extension checks under `core/test/build/`, the schema snapshot tests, and the persisted-store contract suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/` or `scripts/persisted-stores/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
 
 ```bash
 bun run codegen
 bun run test:selection schema-contracts
-bun run check:schema-compatibility
 ```
 
 The preset is a local aid. It claims no CI ownership; `check:test-ownership` admits only prerequisite-free tests the shards already own, and `bun run test:affected` prints the same command as a hint when its changed set touches those paths.
 
-The checker creates a detached temporary worktree at that commit, installs its dependencies from `bun.lock` with `bun install --frozen-lockfile`, runs its codegen catalog to materialize the base schemas, then removes the worktree and underlying OS temp directory.
-
-Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. The checker resolves that ref to one commit, prints it in the summary line (`base=<ref>@<commit>`), and reads the base schemas, store versions, and exceptions there. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings.
-
-Each exception file in `sdk/compatibility-exceptions/` contains a `justification` and `changes`. Names must start with a lowercase letter or digit, contain only lowercase letters, digits, `.`, `_`, and `-`, and end in `.json`; any other `*.json` name fails the check. An approval matches the exact `fingerprint`, `changeKind`, `surface`, and `path`. The fingerprint identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions.
-
-An approval accepts only changes made since the base. A location already approved at the base accepts nothing, even if you move it to another file or change its justification, so a merged exception never approves a later change. A file can contain both live and inherited locations. When a finding is the exact change at the exact location that a base file already approves, the gate reports `BLOCKED` and names that file; land its removal on the base branch before approving the finding again.
-
-When the gate reports findings that need review, run:
-
-```bash
-git fetch origin main
-bun run codegen
-bun run fix:compat-exceptions
-```
-
-The fix command uses the same base as the check, so fetch it and regenerate the schemas first, as above. It writes one draft for changes that need review, excluding blocked findings and rejected reviews, with an empty `justification` and applicable `persistedState` references. Fill in only the justification: until then, the draft accepts nothing. Rerun the command after further schema edits to update the draft.
-
-The command deletes stale drafts and justified files whose path and parsed content match the base. It never edits a justified file. If a write target is no longer a draft or a delete target's content changes during the run, the command stops before applying any edits; rerun it.
-
-`REJECTED REVIEW` names an existing exception that a persisted-store check refused. Correct its `persistedState` or bump the store version, as the finding directs. Unused live exceptions, partly inherited files, and stale drafts warn rather than fail the gate. A pull request ahead of yours in the merge queue can make an exception unnecessary; you can delete it if it is no longer needed.
-
 In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order.
 
-An open PR that added entries to the old `sdk/compatibility-exceptions.json` hits a one-time merge conflict because that file is deleted. Resolve it by deleting the file, then run `bun run fix:compat-exceptions` and copy your justifications into the draft it writes:
-
-```bash
-git rm sdk/compatibility-exceptions.json
-bun run fix:compat-exceptions
-bun run check:schema-compatibility
-```
-
-A family is skipped only when the base commit predates its generator (`scripts/build-schema-snapshot.ts` for SDK and command schemas, `scripts/build-persisted-schema-snapshot.ts` for internal stores). The summary reports per-family skip counts.
-
-For non-persisted schemas, adding values to a proven literal or union set is compatible on inputs and breaking on outputs. Removing values reverses that result. The checker can follow those changes through unchanged object fields, list items, record values (`additionalProperties`), and matching `anyOf` arms. It leaves changes it cannot prove, and changes on strict surfaces without a declared direction, for review.
-
-`scripts/schema-compatibility/internal-stores.ts` registers each internal StateStore bucket's exact decode schema and version constant. The gate regenerates `dist/persisted-schemas/`; to regenerate only those artifacts, run `bun run scripts/build-persisted-schema-snapshot.ts`.
-
-For a proven literal or union widening on a persisted surface, bump each affected store's version above its baseline. That is enough for an input if the gate can verify every version advance. Output and strict surfaces also require a reviewed exception. If the gate cannot determine a baseline, record a reviewed exception even for an input. If the current version is missing, determine it before the gate can accept the exception. Widening needs no payload rewrite, but the store must still read records with older version stamps.
-
-For a narrowing or an unproven change, bump the version and implement the migration in the bucket owner. Whenever a persisted change needs an exception, include the current version of every affected store in `persistedState`, for example `{ "store": "<store-id>", "version": <new-version> }`. If you wrote a migration, explain it in `justification`. The gate checks the version and exception, not whether the store can read older records.
+`scripts/persisted-stores/internal-stores.ts` registers each internal StateStore bucket's exact decode schema and version constant. `core/test/build/persisted-store-roundtrip.test.ts` checks that every registered store decodes and round-trips its wire fixture through `encode -> decode`.
 
 `core/test/build/persisted-store-registration.test.ts` keeps that registry complete. It finds every durable bucket spec in shipped source, meaning an object literal with `key`, `schema`, and `version` whose `root` is not `"userCache"`, and fails with `file:line` until the spec is registered through its entry's `source` or listed with a reason in `UNREGISTERED_DURABLE_BUCKETS`. An entry that no longer matches a spec fails too. Each registered store declares `lifecycle` as a `defineTransitions` table, an obligation table, `"observed"`, `"none"`, or a map from enum field paths to those declarations. The test fails when a `status`, `phase`, or `state` enum sits in a `"none"` store or outside the field map, and when a table never names a value the schema can store.
 
@@ -1165,7 +1126,6 @@ Approve the Effect update on Renovate's Dependency Dashboard. The pin lives in t
 ```bash
 bun run bootstrap
 bun run codegen:check
-bun run check:schema-compatibility
 bun run typecheck
 bun run test:selection effect-upgrade
 bun run dev:guides docs/guides/agent-native/mcp.mdx --once

@@ -68,11 +68,18 @@ test.each([
   ...[
     { name: "valid canonical schema", schema: "MessageInfoEvent", body: "ok", exit: 0 },
     { name: "wrong canonical schema shape", schema: "MessageInfoEvent", body: 42, exit: 1 },
+    {
+      name: "non-schema event export does not match",
+      schema: "commandWarningEvent",
+      body: "ok",
+      negate: true,
+      exit: 0,
+    },
     { name: "unknown schema", schema: "StatusEvent", body: "ok", exit: 1 },
     { name: "inherited name is not a schema", schema: "toString", body: "ok", exit: 1 },
-  ].map(({ name, schema, body, exit }) => ({
+  ].map(({ name, schema, body, negate, exit }) => ({
     name,
-    body: `<Run command="version" /><Verify event="message.info" expect={{ schema: "${schema}" }} />`,
+    body: `<Run command="version" /><Verify event="message.info" expect={${JSON.stringify(negate ? { not: { schema } } : { schema })}} />`,
     runner: `async () => ({ command: ["version"], stdout: "", stderr: "", exitCode: 0, events: [] })`,
     event: { _tag: "message.info", body, timestamp: "2026-10-27T00:00:00.000Z" },
     exit,

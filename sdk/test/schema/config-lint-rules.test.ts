@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { CONFIG_LINT_RULES, ConfigLintViolation, ValidationIssue, getJsonSchema } from "@lando/sdk/schema";
+import {
+  CONFIG_LINT_RULES,
+  ConfigLintViolation,
+  ValidationIssue,
+  getJsonSchemaWithDeprecations,
+} from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 describe("config lint rule contracts", () => {
@@ -41,7 +46,7 @@ describe("config lint rule contracts", () => {
   });
 
   test("publishes a description for each hostname rule literal", () => {
-    const published = getJsonSchema("ConfigLintViolation");
+    const published = getJsonSchemaWithDeprecations(ConfigLintViolation);
 
     expect(published).toMatchObject({
       properties: {

@@ -38,7 +38,7 @@ export type LayerMergeRule = typeof LayerMergeRule.Type;
 
 /** Attach a serializable policy to a collection schema, preserving its type. */
 export const layerMerge = <S extends Schema.Top>(schema: S, rule: LayerMergeRule) =>
-  schema.annotate({ [SchemaLayerMergeAnnotationId]: rule });
+  schema.annotate({ [SchemaLayerMergeAnnotationId]: rule, "x-lando-merge": rule });
 
 /** Read the policy on this AST node without discarding a codec's decoded view. */
 export const getLayerMergeRule = (ast: SchemaAST.AST): LayerMergeRule | undefined => {

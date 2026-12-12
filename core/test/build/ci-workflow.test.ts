@@ -742,18 +742,11 @@ describe("ci workflow", () => {
     expect(schemaSnapshot).toContain(`      - uses: ${pinnedAction("actions/checkout")}
         with:
           fetch-depth: 0`);
-    expect(schemaSnapshot).toContain("      - name: Check schema compatibility");
-    expect(schemaSnapshot).toContain(
-      "          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}",
-    );
     expect(findIndentedBlock(findIndentedBlock(workflow, "on"), "pull_request", 2)).not.toContain(
       "branches:",
     );
     expect(findIndentedBlock(findIndentedBlock(workflow, "on"), "push", 2)).toContain("branches: [main]");
-    expect(schemaSnapshot).toContain("        run: bun run check:schema-compatibility");
-    expect(schemaSnapshot.indexOf("Verify committed schema fixture is current")).toBeLessThan(
-      schemaSnapshot.indexOf("Check schema compatibility"),
-    );
+    expect(schemaSnapshot).not.toContain("check:schema-compatibility");
   });
 
   test("runs relocated OpenTUI acceptance on every release-target binary", async () => {

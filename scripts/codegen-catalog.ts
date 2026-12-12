@@ -189,14 +189,6 @@ export const CODEGEN_CATALOG = [
     ],
   },
   {
-    id: "persisted-schema-snapshot",
-    ownership: "derived",
-    script: "build-persisted-schema-snapshot.ts",
-    workspace: "repo",
-    // Imports the container-runtime persisted stores, which reach the generated provider images.
-    dependsOn: ["provider-images"],
-  },
-  {
     id: "command-reference",
     ownership: "derived",
     script: "build-command-reference.ts",

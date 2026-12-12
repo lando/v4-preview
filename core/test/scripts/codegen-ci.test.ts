@@ -454,7 +454,7 @@ describe("ci workflow codegen", () => {
       expect(workflow).toContain("run: bun run test:selection schema-snapshot-artifacts");
       const fixtureVerificationStart = workflow.indexOf("- name: Verify committed schema fixture is current");
       const fixtureVerificationEnd = workflow.indexOf(
-        "- name: Check schema compatibility",
+        "- name: Regenerate command reference",
         fixtureVerificationStart,
       );
       const fixtureVerification = workflow.slice(fixtureVerificationStart, fixtureVerificationEnd);
@@ -472,11 +472,7 @@ describe("ci workflow codegen", () => {
       - uses: ${pinnedAction("actions/checkout")}
         with:
           fetch-depth: 0`);
-      expect(workflow).toContain("- name: Check schema compatibility");
-      expect(workflow).toContain(
-        "LANDO_SCHEMA_COMPATIBILITY_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}",
-      );
-      expect(workflow).toContain("run: bun run check:schema-compatibility");
+      expect(workflow).not.toContain("check:schema-compatibility");
       expect(fixtureVerificationStart).toBeLessThan(fixtureVerificationEnd);
       expect(workflow).toContain("- name: Regenerate Compose key matrix");
       expect(workflow).toContain("run: bun run codegen:compose-key-matrix");

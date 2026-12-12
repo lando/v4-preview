@@ -53,13 +53,9 @@ export const ALL_PACKAGE_SOURCE_ROOTS = [
 ] as const;
 
 /**
- * Plain-directory form for the two gates (`check-telemetry-inventory.ts`,
- * `check-deprecations.ts`) that predate the boundary substrate and walk
- * directories without glob expansion. Deliberately omits
- * `container-runtime/src`: neither gate has ever covered it, and extending
- * coverage here would silently broaden both gates. Deliberately omits
- * `docs/src`: it is a build-time-only docs site that neither gate has ever
- * walked, and adding it would silently broaden both gates.
+ * Plain-directory form for `check-telemetry-inventory.ts`, which predates the
+ * boundary substrate and walks directories without glob expansion. Deliberately
+ * omits `container-runtime/src` and `docs/src`.
  */
 export const ALL_PACKAGE_WALK_ROOTS = [
   "core/src",
