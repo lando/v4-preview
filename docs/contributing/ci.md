@@ -400,7 +400,7 @@ The workflow reads the last 14 days of `main`. For each workflow that runs Bun t
 | Stopped running | Ran earlier in the window, then was skipped on at least two later days. Start here: something changed recently. |
 | New and never ran | First reported in the last three days and skipped every time, such as a new test behind a gate no job opens. |
 | Never ran | Skipped in every collected report, and every selection that owns the file reported it. The issue counts these per file; the summary lists each one. |
-| Unknown | Skipped and never ran, but a selection that owns the file has no results in the window. The table names those selections. |
+| Unknown | Skipped and never ran, but a selection that owns the file reported no results for it. The table names those selections. |
 | Stale allowlist | An `EXPECTED_SKIPS` entry that no longer covers a test skipped more recently than it ran, or whose tests no report included. |
 
 For each finding, make a job run the test: supply the prerequisite, move the file to a selection whose job has it, or delete a case no host can run. If the skip is intended, add an entry to `EXPECTED_SKIPS` in `scripts/test-ownership.ts`:

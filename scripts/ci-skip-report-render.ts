@@ -124,7 +124,7 @@ export const renderSkipReport = (
     sections.push(
       `## Unknown (${model.unknown.length} files)`,
       "",
-      "Skipped and never ran, but a selection that owns the file has no results in the window.",
+      "Skipped and never ran, but a selection that owns the file reported no results for it.",
       "",
       "| File | Tests | Owners without results |",
       "| --- | ---: | --- |",
