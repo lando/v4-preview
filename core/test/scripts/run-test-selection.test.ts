@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { TestSelectionError, runTestSelection } from "../../../scripts/run-test-selection.ts";
+import { parseJUnitReport } from "../../../scripts/test-results.ts";
 import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
 import {
   type ContributorTestPreset,
@@ -92,6 +93,29 @@ test("runs a tree selector through Bun's directory walk with ignore patterns and
   const { code, output } = await runCapturedSelection(fixture.root, selection);
   expect(code, output).toBe(0);
   expect(await Bun.file(receipt).text()).toBe("tree\n");
+});
+
+test("writes a JUnit report named for the selection when a results directory is set", async () => {
+  await using fixture = await createTestSelectionFixture();
+  await fixture.put(
+    "pkg/test/reported.test.ts",
+    `import { describe, test } from "bun:test";
+    describe("group", () => {
+      test("runs", () => {});
+      test.skipIf(true)("never runs", () => {});
+    });`,
+  );
+  const selection: TestSelection = { id: "reported", paths: ["pkg/test/reported.test.ts"], jobs: [] };
+  const results = join(fixture.root, "results");
+  const { code, output } = await runCapturedSelection(fixture.root, selection, {
+    ...process.env,
+    LANDO_TEST_RESULTS_DIR: results,
+  });
+  expect(code, output).toBe(0);
+  expect(parseJUnitReport(await Bun.file(join(results, "reported.xml")).text())).toEqual([
+    { file: "pkg/test/reported.test.ts", name: "group > runs", line: 3, status: "pass" },
+    { file: "pkg/test/reported.test.ts", name: "group > never runs", line: 4, status: "skip" },
+  ]);
 });
 
 test("runs a contributor preset by id without running its ignored files", async () => {

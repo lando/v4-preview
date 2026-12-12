@@ -83,6 +83,25 @@ describe("test shards", () => {
   });
 });
 
+test("each Windows batch writes its own report when a results directory is set", async () => {
+  const files = await collectShardedTestFiles();
+  const results = await mkdtemp(join(tmpdir(), "lando-shard-results-"));
+  process.env.LANDO_TEST_RESULTS_DIR = results;
+  try {
+    const outfiles = localUnitTestCommands(files, "win32", "unit").map((command) =>
+      command.find((arg) => arg.startsWith("--reporter-outfile=")),
+    );
+    expect(outfiles.slice(0, 2)).toEqual([
+      `--reporter-outfile=${join(results, "unit.xml")}`,
+      `--reporter-outfile=${join(results, "unit.2.xml")}`,
+    ]);
+    expect(new Set(outfiles).size).toBe(outfiles.length);
+  } finally {
+    delete process.env.LANDO_TEST_RESULTS_DIR;
+    await rm(results, { recursive: true, force: true });
+  }
+});
+
 test("bounds Windows command lines while preserving every collected file exactly once", async () => {
   expect(() => localUnitTestCommands([], "linux")).toThrow("zero test files");
   expect(() => localUnitTestCommands([], "win32")).toThrow("zero test files");

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { runWithLiveTestRoots } from "./live-test-roots.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
+import { testResultsFlags } from "./test-results.ts";
 import { TEST_ROOT, collectTestFiles, resolveTestSelection } from "./test-selection-files.ts";
 import {
   type ContributorTestPreset,
@@ -57,6 +58,7 @@ export const runTestSelection = async (
           ...(selection?.noOrphans ? ["--no-orphans"] : []),
           "test",
           ...(selection?.args ?? []),
+          ...testResultsFlags(id),
           ...(selection?.ignore ?? []).map((pattern) => `--path-ignore-patterns=${pattern}`),
           ...new Set(targets),
         ],

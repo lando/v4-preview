@@ -55,6 +55,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   workflow-performance-linux-x64:
     needs: [container-helper]
     runs-on: ubuntu-26.04

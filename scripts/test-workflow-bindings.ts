@@ -13,7 +13,12 @@ interface WorkflowStep {
 interface WorkflowJob {
   readonly steps: readonly WorkflowStep[];
   readonly shards: readonly number[];
+  readonly uploadsResults: boolean;
 }
+
+const UPLOAD_RESULTS_ACTION = "./.github/actions/upload-test-results";
+const uploadsResults = (rawSteps: unknown): boolean =>
+  Array.isArray(rawSteps) && rawSteps.some((step: unknown) => record(step)?.uses === UPLOAD_RESULTS_ACTION);
 
 const substituteInputs = (text: string, inputs: Readonly<Record<string, string>>): string =>
   text.replace(/\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}/gu, (match, name: string) =>
@@ -121,6 +126,7 @@ const resolveJobs = async (
     const job = record(value);
     const shards = record(record(job?.strategy)?.matrix)?.shard;
     let steps: readonly WorkflowStep[] = [];
+    let uploads = uploadsResults(job?.steps);
     if (typeof job?.uses === "string" && job.uses.startsWith("./.github/workflows/")) {
       const targetName = job.uses.slice("./.github/workflows/".length);
       const targetDoc = docs.get(targetName);
@@ -132,6 +138,7 @@ const resolveJobs = async (
         for (const targetJobValue of Object.values(targetJobs ?? {})) {
           const targetJob = record(targetJobValue);
           expanded.push(...(await parseRawSteps(root, targetJob?.steps, inputs)));
+          uploads ||= uploadsResults(targetJob?.steps);
         }
         steps = expanded;
       }
@@ -140,6 +147,7 @@ const resolveJobs = async (
     }
     resolved.set(id, {
       steps,
+      uploadsResults: uploads,
       shards:
         Array.isArray(shards) && shards.every((entry: unknown): entry is number => typeof entry === "number")
           ? shards
@@ -242,5 +250,20 @@ export const checkWorkflowBindings = async (
       paths: ["unit", "ci.yml", "unit-tests-linux-x64-shard"],
       remediation: `Run bun run test:unit:shard with matrix.shard equal to 1..${UNIT_SHARD_COUNT} in .github/workflows/ci.yml.`,
     });
+  const reporting = new Map<string, readonly [string, string]>([
+    ["ci.yml\0unit-tests-linux-x64-shard", ["ci.yml", "unit-tests-linux-x64-shard"]],
+  ]);
+  for (const selection of selections)
+    if (selection.runner !== "go")
+      for (const { workflow, job } of selection.jobs) reporting.set(`${workflow}\0${job}`, [workflow, job]);
+  for (const [workflow, job] of reporting.values()) {
+    const resolved = workflows.get(workflow)?.get(job);
+    if (resolved !== undefined && !resolved.uploadsResults)
+      issues.push({
+        code: "RESULTS_NOT_UPLOADED",
+        paths: [workflow, job],
+        remediation: `Add a step to ${workflow} ${job} after its tests: \`uses: ${UPLOAD_RESULTS_ACTION}\` with \`if: \${{ !cancelled() }}\` and \`job-index: \${{ strategy.job-index }}\`, so its per-test results reach the CI skip report.`,
+      });
+  }
   return issues;
 };

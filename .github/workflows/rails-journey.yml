@@ -41,6 +41,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   rails-journey-linux-x64:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
