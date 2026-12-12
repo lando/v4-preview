@@ -217,7 +217,7 @@ On a pull request, the advisory `untested-changes` job reads every report in the
 GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --results .local/test-results --changed-since origin/main
 ```
 
-It compares the working tree with its merge base on `origin/main`. It warns only when every selection that owns the file wrote a report, so run the owning selections, or `bun run test:unit` for unit files, first.
+It compares the working tree, including untracked files, with its merge base on `origin/main`. It warns only when every selection that owns the file wrote a report, so run the owning selections, or `bun run test:unit` for unit files, first.
 
 `.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that runs a selection; `check:test-ownership` reports `RESULTS_NOT_UPLOADED` until you do:
 
