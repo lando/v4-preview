@@ -9,7 +9,6 @@
  * and gives it to the planned user, and the runtime carries that onto the
  * volume the first time it is created.
  *
- * Shared roots need preparation even when the image runs as root.
  * When the planner cannot know that the planned user exists inside the image,
  * planning fails before any provider action rather than shipping an image
  * whose build would fail, or a container that would exit on its own launcher.
@@ -26,14 +25,6 @@ import {
 import type { ServiceBuildStepIntent, ServiceImageIdentity } from "@lando/sdk/services";
 import type { StorageOwnership } from "../services/draft.ts";
 import { quoteShellPath } from "../services/shell-quote.ts";
-
-/**
- * How a feature declared ownership of one mounted tree. A `planned-user` tree
- * lists the principals the image already seeds it for, which a fresh volume
- * inherits and which therefore need no preparation. An `each-writer` tree is a
- * shared root in which every writer keeps a directory of its own.
- */
-type DataTreeIntent = StorageOwnership;
 
 /** A tree that has to be prepared in the image, and the principal to give it to. */
 interface DataTreeOwnership {
@@ -74,16 +65,15 @@ const refusal = (input: {
 /**
  * Resolves which data trees this service needs prepared in its image.
  *
- * Returns the trees to prepare, an empty list when the planned user already
- * owns everything it writes to, and a tagged refusal when ownership cannot be
- * established before the provider is asked to do anything.
+ * Resolve only planned-user claims. A shared root takes precedence before
+ * principal validation, even if another feature claimed the same target first.
  */
 export const resolveDataTreeOwnership = (input: {
   readonly serviceName: string;
   readonly serviceType: string;
   readonly identity: ServiceImageIdentity | undefined;
   readonly hasCustomImage: boolean;
-  readonly trees: ReadonlyArray<DataTreeIntent>;
+  readonly trees: ReadonlyArray<StorageOwnership>;
   readonly plannedUser: string | undefined;
 }): DataTreeOwnershipCapabilityError | ReadonlyArray<DataTreeOwnership> => {
   // No planned user means the image runs as its own identity, which owns the
@@ -140,15 +130,8 @@ export const resolveDataTreeOwnership = (input: {
   return prepared;
 };
 
-const eachWriterRoots = (declared: ReadonlyArray<DataTreeIntent> = []) => {
-  const seeded = new Map<string, boolean>();
-  for (const tree of declared) {
-    if (tree.owner === "each-writer") {
-      seeded.set(tree.target, tree.seededRoot === true || seeded.get(tree.target) === true);
-    }
-  }
-  return seeded;
-};
+const eachWriterRoots = (declared: ReadonlyArray<StorageOwnership> = []) =>
+  new Set(declared.filter((tree) => tree.owner === "each-writer").map((tree) => tree.target));
 
 const nestedTarget = (tree: string, target: string): string | undefined => {
   const parent = parseContainerDestination(tree);
@@ -159,8 +142,7 @@ const nestedTarget = (tree: string, target: string): string | undefined => {
 /**
  * A fresh volume copies up the image tree with ownership intact. Prepare
  * nested mount parents there so the runtime does not create them as root.
- * Exclude shadows, writable service caches, and writable authored volumes inside
- * or enclosing the app bind are project-user write targets.
+ * Each-writer roots are prepared by their features, never by the project user.
  */
 export const projectUserVolumeTrees = (input: {
   readonly mounts: ReadonlyArray<MountPlan>;
@@ -169,7 +151,7 @@ export const projectUserVolumeTrees = (input: {
   readonly cacheStores?: ReadonlySet<string>;
   readonly dependencyEnvironmentStores?: ReadonlyMap<string, unknown>;
   /** Feature ownership declarations; an each-writer root never goes to one user. */
-  readonly declaredOwnership?: ReadonlyArray<DataTreeIntent>;
+  readonly declaredOwnership?: ReadonlyArray<StorageOwnership>;
 }): ReadonlyArray<DataTreeOwnership> => {
   const { mounts, projectUser, homeStore } = input;
   if (projectUser === undefined) return [];
@@ -211,8 +193,7 @@ export const projectUserVolumeTrees = (input: {
 export const DATA_TREE_OWNERSHIP_STEP_ID = "lando.storage:own-data-trees" as const;
 
 /**
- * Prepare resolved trees and any shared roots the feature has not seeded
- * or whose ownership a recursive chown would overwrite.
+ * Prepare resolved trees and restore feature-owned roots affected by a recursive chown.
  *
  * It runs during the image build, not as PID 1, so the planned user never
  * needs write permission anywhere to get it. Both the path and the principal
@@ -224,10 +205,10 @@ export const DATA_TREE_OWNERSHIP_STEP_ID = "lando.storage:own-data-trees" as con
  */
 export const dataTreeOwnershipStep = (
   trees: ReadonlyArray<DataTreeOwnership>,
-  declaredOwnership: ReadonlyArray<DataTreeIntent> = [],
+  declaredOwnership: ReadonlyArray<StorageOwnership> = [],
 ): ServiceBuildStepIntent | undefined => {
+  if (trees.length === 0) return undefined;
   const sharedRoots = eachWriterRoots(declaredOwnership);
-  if (trees.length === 0 && sharedRoots.size === 0) return undefined;
   // A feature and project-user intent can claim the same target. The first
   // owner wins, but its mkdir still needs the project-user mount parents.
   const parentsByTarget = new Map(
@@ -235,10 +216,10 @@ export const dataTreeOwnershipStep = (
       tree.mountParents === undefined ? [] : [[tree.target, tree.mountParents] as const],
     ),
   );
-  const seen = new Set<string>();
+  const chowned = new Set<string>();
   const commands = trees.flatMap((tree) => {
-    if (sharedRoots.has(tree.target) || seen.has(tree.target)) return [];
-    seen.add(tree.target);
+    if (sharedRoots.has(tree.target) || chowned.has(tree.target)) return [];
+    chowned.add(tree.target);
     const target = quoteShellPath(tree.target);
     const parents = (parentsByTarget.get(tree.target) ?? []).filter((parent) => parent !== tree.target);
     const directories = [target, ...parents.map(quoteShellPath)];
@@ -248,10 +229,10 @@ export const dataTreeOwnershipStep = (
       `chmod ${tree.shared === true ? "0775" : "0770"} ${target}`,
     ];
   });
-  for (const [target, seeded] of sharedRoots) {
-    if (seeded && ![...seen].some((parent) => nestedTarget(parent, target) !== undefined)) continue;
+  for (const target of sharedRoots) {
+    if (![...chowned].some((parent) => nestedTarget(parent, target) !== undefined)) continue;
     const quoted = quoteShellPath(target);
-    commands.push(`mkdir -p ${quoted}`, `chown 0:0 ${quoted}`, `chmod 1777 ${quoted}`);
+    commands.push(`chown 0:0 ${quoted}`, `chmod 1777 ${quoted}`);
   }
   if (commands.length === 0) return undefined;
   return {

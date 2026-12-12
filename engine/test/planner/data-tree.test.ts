@@ -108,7 +108,7 @@ describe("dataTreeOwnershipStep", () => {
   test("restores shared root ownership after a recursive chown of its parent", () => {
     const step = dataTreeOwnershipStep(
       [{ target: "/data", owner: "1000" }],
-      [{ target: "/data/cache", owner: "each-writer", seededRoot: true }],
+      [{ target: "/data/cache", owner: "each-writer" }],
     );
     expect(step?.command).toEqual([
       "sh",
@@ -116,6 +116,24 @@ describe("dataTreeOwnershipStep", () => {
       expect.stringMatching(
         /chown -R '1000' '\/data'.*chown 0:0 '\/data\/cache'.*chmod 1777 '\/data\/cache'/,
       ),
+    ]);
+  });
+
+  test("does not restore a root when its only enclosing ownership claim was suppressed", () => {
+    const step = dataTreeOwnershipStep(
+      [
+        { target: "/data", owner: "1000" },
+        { target: "/database", owner: "1001" },
+      ],
+      [
+        { target: "/data", owner: "each-writer" },
+        { target: "/data/cache", owner: "each-writer" },
+      ],
+    );
+    expect(step?.command).toEqual([
+      "sh",
+      "-c",
+      "set -eu; mkdir -p '/database'; chown -R '1001' '/database'; chmod 0770 '/database'",
     ]);
   });
 

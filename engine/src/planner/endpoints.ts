@@ -182,12 +182,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: preparedMounts }),
       );
-    const volumeTargets = new Set<string>(
-      preparedMounts.servicePlan.mounts
-        .filter((mount) => mount.type === "volume")
-        .map((mount) => mount.target),
-    );
-    const storageOwnership = (draft.storageOwnership ?? []).filter((tree) => volumeTargets.has(tree.target));
+    const { storageOwnership } = preparedMounts;
     const redirectSteps = redirectLogSourceBuildSteps({ logSources, base: draft.base });
     const appMount = serviceAppMount(preparedMounts.servicePlan);
     const artifactIntent = resolveServiceArtifact(preparedMounts.servicePlan, entry, input.manifests);

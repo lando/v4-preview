@@ -93,17 +93,8 @@ const makeContext = (
   addStorage: (storage, ownership) => {
     draft.storage.push({ ...storage });
     if (ownership === undefined) return;
-    const target = String(storage.target);
-    const owned = draft.storageOwnership ?? [];
-    switch (ownership.owner) {
-      case "planned-user":
-        owned.push({ target, owner: "planned-user", seededOwners: [...ownership.seededOwners] });
-        break;
-      case "each-writer":
-        owned.push({ ...ownership, target });
-        break;
-    }
-    draft.storageOwnership = owned;
+    draft.storageOwnership ??= [];
+    draft.storageOwnership.push({ ...structuredClone(ownership), target: storage.target });
   },
   addDependency: (dependency) => {
     draft.dependsOn.push({ ...dependency });

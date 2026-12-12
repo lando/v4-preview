@@ -56,19 +56,23 @@ from the app directory:
 
 ```sh
 lando exec appserver -- composer config cache-dir
+lando exec appserver --user www-data --format=json -- composer config cache-dir
 ```
 
-By default, it prints a path under `/var/lib/lando/composer-cache`. If the
-launcher can't use that folder, it prints a notice and Composer uses its cache in the
-user's home instead. A custom image or replacement build doesn't get the shared
-cache. The shared cache survives rebuilds and ordinary
+The first command shows the default user's path under `/var/lib/lando/composer-cache`.
+The second checks `www-data`. Substitute the user that runs your install.
+[Check the volume and mount](../cli/storage.mdx#check-which-cache-a-package-manager-uses),
+then compare the `stdout` path in each app. If the launcher can't use that folder,
+it prints a notice on `stderr` and Composer uses its cache in the user's home instead.
+
+A custom image or replacement build doesn't get the shared cache. The shared cache survives rebuilds and ordinary
 `lando destroy` runs. Apps sharing the cache can run their start hooks and
 image builds at the same time. They may wait for each other while Lando creates
 or starts their containers, not for the rest of the start. See
 [Wait for another command to finish](../cli/everyday-commands.mdx#wait-for-another-command-to-finish).
 
-Run `lando destroy --purge-caches` from any app configured to use the cache,
-even if another app created it. If another container still references the
+`lando destroy --purge-caches` destroys the current app and can remove its
+other shared caches too, even those another app created. If another container still references the
 volume (even a stopped one), or Lando can't confirm it's the shared cache,
 Lando keeps it, says why, and finishes the rest of the teardown. After a
 purge, other apps may need to download packages again.
@@ -178,6 +182,8 @@ During `lando start`, the download gets one attempt and fails if no data arrives
     <Step name="first-app-downloads">
       <UseFixture name="php-composer-cache-first" />
       <Run command="lando start" />
+      <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: '"store":"lando-cache-composer"(?=[^\\]]*"role":"cache")[^\\]]*\\][^}]*"presence":"present"' } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: '\\{(?=[^}]*"source":"lando-cache-composer")(?=[^}]*"target":"/var/lib/lando/composer-cache")(?=[^}]*"readOnly":false)[^}]*"observation":"present"' } }} />
       <Verify command="lando exec appserver -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/[0-9]+-[0-9a-f]{12}\\s*$" } }} />
       <Run command="lando exec appserver -- composer install --no-interaction --no-progress" />
     </Step>
@@ -185,11 +191,13 @@ During `lando start`, the download gets one attempt and fails if no data arrives
       <Step name="other-users">
         <Verify command="lando exec appserver --user root -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/0-[0-9a-f]{12}\\s*$" } }} />
         <Verify command="lando exec appserver --user www-data -- sh -c 'id -u; composer config cache-dir'" expect={{ stdout: { regex: "^([1-9][0-9]*)\\s+/var/lib/lando/composer-cache/\\1-[0-9a-f]{12}\\s*$" } }} />
+        <Verify command="lando exec appserver --user www-data --format=json -- composer config cache-dir" expect={{ stdout: { regex: '"_tag":"stdout"[^\\n]*"chunk":"/var/lib/lando/composer-cache/[1-9][0-9]*-[0-9a-f]{12}\\\\n"[\\s\\S]*"_tag":"result","envelope":\\{[^\\n]*"result":\\{[^\\n]*"exitCode":0' } }} />
       </Step>
     </Hidden>
     <Step name="second-app-reuses-downloads">
       <UseFixture name="php-composer-cache-second" />
       <Run command="lando start" />
+      <Verify command="lando exec appserver -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/[0-9]+-[0-9a-f]{12}\\s*$" } }} />
       <Run command="lando exec appserver -- env COMPOSER_DISABLE_NETWORK=1 composer install --no-interaction --no-progress" />
       <Verify command="lando exec appserver -- composer show psr/log --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"3[.]0[.]2\"" } }} />
     </Step>

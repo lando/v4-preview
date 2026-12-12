@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { phpComposerLauncherSource } from "../src/services/php-composer-cache.ts";
+import { cacheWriterCases } from "./support/cache-writer.ts";
 
 // The launcher runs inside the PHP image. These tests run its real source on
 // the host PHP against a temporary tree, with a stand-in phar whose
@@ -56,6 +57,18 @@ const composer = (cacheDir: string | undefined, ...args: ReadonlyArray<string>) 
 describe.skipIf((php === null && process.env.CI === undefined) || process.platform === "win32")(
   "Composer launcher",
   () => {
+    cacheWriterCases(
+      "Composer",
+      () => root,
+      () => {
+        const { stdout, stderr, exitCode } = composer(join(root, "inherited"));
+        expect(exitCode).toBe(0);
+        const [env, server] = stdout.split(" ");
+        expect(server).toBe(env);
+        return { cache: env === "(default)" ? undefined : env, stderr };
+      },
+    );
+
     test("gives Composer its own directory under the shared cache", () => {
       const { stdout, stderr, exitCode } = composer(root);
       const [env, server] = stdout.split(" ");
@@ -94,16 +107,8 @@ describe.skipIf((php === null && process.env.CI === undefined) || process.platfo
 
       expect(exitCode).toBe(0);
       expect(stdout).toBe("(default) (default)");
-      expect(stderr).toContain(`Composer cannot use the shared package cache at ${own},`);
-      expect(stderr).toContain("lando destroy --purge-caches");
-    });
-
-    test.each([0o600, 0o770, 0o707])("rejects unsafe writer mode %i", (mode) => {
-      const own = composer(root).stdout.split(" ")[0] ?? "";
-      fs.chmodSync(own, mode);
-      const { stdout, stderr } = composer(root);
-      expect(stdout).toBe("(default) (default)");
-      expect(stderr).toContain(`Composer cannot use the shared package cache at ${own},`);
+      expect(stderr).toContain(`Composer cannot use the shared package cache at ${own}`);
+      expect(fs.readdirSync(join(base, "elsewhere"))).toEqual([]);
     });
 
     test.skipIf(OWNER === 0)(

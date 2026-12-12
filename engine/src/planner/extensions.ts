@@ -1,3 +1,4 @@
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import type {
   ArtifactBuildScript,
   ArtifactBuildScriptStep,
@@ -9,8 +10,9 @@ import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution 
 import { Predicate } from "effect";
 
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
-import type { DraftServicePlan, StorageOwnership } from "../services/draft.ts";
+import type { DraftServicePlan } from "../services/draft.ts";
 import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
+import { readStorageOwnership } from "../services/storage-ownership.ts";
 
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
 export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
@@ -98,19 +100,6 @@ export const serviceFeatureBuildSteps = (extensions: ServicePlan["extensions"]):
   return Array.isArray(buildSteps) ? buildSteps.map((step) => ({ ...(step as ServiceBuildStepIntent) })) : [];
 };
 
-/** Ownership a service declared for its mounted data trees, across passes. */
-const serviceFeatureDataTrees = (extensions: ServicePlan["extensions"]): Array<StorageOwnership> => {
-  const trees = serviceFeatureExtension(extensions)?.dataTrees;
-  return Array.isArray(trees)
-    ? trees.map((tree) => {
-        const entry = tree as StorageOwnership;
-        return entry.owner === "each-writer"
-          ? { ...entry }
-          : { target: entry.target, owner: "planned-user", seededOwners: [...entry.seededOwners] };
-      })
-    : [];
-};
-
 export const toAppFeatureDraft = ({
   name,
   servicePlan,
@@ -123,7 +112,9 @@ export const toAppFeatureDraft = ({
   readonly serviceResolution: ServiceTypeResolution;
   readonly featureIds: ReadonlyArray<string>;
   readonly primary: boolean;
-}): AppFeatureServiceDraft => {
+}): AppFeatureServiceDraft | ServiceFeatureError => {
+  const storageOwnership = readStorageOwnership(serviceFeatureExtension(servicePlan.extensions)?.dataTrees);
+  if (storageOwnership instanceof ServiceFeatureError) return storageOwnership;
   const appMount = serviceAppMount(servicePlan);
   return {
     name: servicePlan.name,
@@ -179,7 +170,7 @@ export const toAppFeatureDraft = ({
         readOnly: mount.readOnly,
         ...(mount.subpath === undefined ? {} : { subpath: mount.subpath }),
       })),
-    storageOwnership: serviceFeatureDataTrees(servicePlan.extensions),
+    storageOwnership,
     endpoints: servicePlan.endpoints.map((endpoint) => ({ ...endpoint })),
     dependsOn: servicePlan.dependsOn.map((dependency) => ({ ...dependency })),
     hostAliases: servicePlan.hostAliases.map((alias) => ({ ...alias })),

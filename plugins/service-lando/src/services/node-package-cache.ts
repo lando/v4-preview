@@ -78,24 +78,24 @@ const PRELOAD_BODY = String.raw`(() => {
     // Managers read these variables case-insensitively. Never touch an author's
     // value; re-point or drop one Lando set for another writer.
     const point = (manager, name, dir) => {
-      const keys = Object.keys(env).filter((key) => key.toLowerCase() === name);
-      if (keys.some((key) => !managed(env[key]))) return;
-      for (const key of keys) delete env[key];
-      if (dir === undefined) return;
+      let authored = false;
+      for (const key of Object.keys(env)) {
+        if (key.toLowerCase() !== name) continue;
+        if (managed(env[key])) delete env[key];
+        else authored = true;
+      }
+      if (authored || dir === undefined) return;
       // Create only this writer's own directory, never another writer's.
       if (usable(dir, dir.startsWith(writer + "/"))) {
         env[name] = dir;
         return;
       }
-      process.stderr.write(
-        "lando: " + manager + " cannot use the shared package cache at " + dir + ", so it is using its own default cache. " +
-          'To reset the shared cache, run "lando destroy --purge-caches".\n',
-      );
+      process.stderr.write("lando: " + manager + " cannot use the shared package cache at " + dir + "; using the default cache.\n");
     };
     if (npm) {
       point("npm", "npm_config_cache", writer + "/npm");
-      // npm 11 warns about an unknown env config inherited from a pnpm 10 process.
-      if (managed(env.npm_config_store_dir)) delete env.npm_config_store_dir;
+      point("npm", "npm_config_store_dir");
+      point("npm", "pnpm_config_store_dir");
       return;
     }
     // pnpm refuses a store other than the one node_modules records.
@@ -195,7 +195,7 @@ export const nodePackageCacheFeature: ServiceFeatureDefinition = {
     "service-lando.node-package-cache failed to apply",
     (ctx) => {
       const { store, target, readOnly } = NODE_PACKAGE_CACHE;
-      ctx.addStorage({ store, target, readOnly }, { owner: "each-writer", seededRoot: true });
+      ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
       ctx.addEnv("NODE_OPTIONS", withNodePackageCachePreload(ctx.normalizedConfig.environment?.NODE_OPTIONS));
       ctx.addBuildStep(nodePackageCacheBuildStep);
     },

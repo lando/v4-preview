@@ -43,25 +43,16 @@ describe("projectUserVolumeTrees", () => {
       ...volume("/var/lib/lando/shared-cache", "lando-cache-shared"),
       origin: "service",
     } as const satisfies VolumeMountPlan;
+    const declaredOwnership = [{ target: cache.target, owner: "each-writer" }] as const;
     const trees = projectUserVolumeTrees({
       mounts: [cache],
       cacheStores: new Set(["lando-cache-shared"]),
-      declaredOwnership: [{ target: "/var/lib/lando/shared-cache", owner: "each-writer" }],
+      declaredOwnership,
       projectUser: { name: "app", uid: 1001, gid: 1002 },
     });
 
     expect(trees).toEqual([]);
-    expect(
-      dataTreeOwnershipStep(trees, [{ target: "/var/lib/lando/shared-cache", owner: "each-writer" }]),
-    ).toMatchObject({
-      phase: "build",
-      user: "root",
-      command: [
-        "sh",
-        "-c",
-        "set -eu; mkdir -p '/var/lib/lando/shared-cache'; chown 0:0 '/var/lib/lando/shared-cache'; chmod 1777 '/var/lib/lando/shared-cache'",
-      ],
-    });
+    expect(dataTreeOwnershipStep(trees, declaredOwnership)).toBeUndefined();
   });
 
   test("seeds writable service caches with the realized project user ids", () => {

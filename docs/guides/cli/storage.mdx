@@ -62,9 +62,23 @@ services:
       - "~/shared:/shared"
 ```
 
-A `kind: cache` store holds data any app can rebuild, such as downloaded packages or model weights. Every app on the same provider that declares the same `key` mounts one cache. The schema requires `store`, but it is syntax here: the `key` names the cache. Without a `key`, the name is the lowercase kebab form of the target, so unrelated targets such as `/foo/bar` and `/foo-bar` can share one cache; give each kind of data its own key. A cache survives `lando stop`, `lando destroy`, `lando destroy --volumes`, and `lando destroy --purge`. Any app that declares it can remove it with `lando destroy --purge-caches`, which deletes the cache when no container holds it; when something does, Lando keeps it, says why, and finishes the rest of the teardown. When `lando apps:gc` can still identify a deleted app, add `--prune --purge-caches` to request removal of the caches its plan records; a held or unverified cache stays, and there is no host-wide cache sweep. `lando storage:reset` never resets a cache and `lando storage:prune` never deletes one, so reclaim a cache with `--purge-caches`. Stock [Node services](../services/node.mdx#share-package-downloads-across-apps) and [PHP Composer workflows](../tooling/php-composer-workflows.mdx) already do this for their package managers.
+A `kind: cache` store holds data any app can rebuild, such as downloaded packages or model weights. Every app on the same provider that declares the same `key` mounts one cache. The schema requires `store`, but it is syntax here: the `key` names the cache. Without a `key`, the name is the lowercase kebab form of the target, so unrelated targets such as `/foo/bar` and `/foo-bar` can share one cache; give each kind of data its own key.
+
+A cache survives `lando stop`, `lando destroy`, `lando destroy --volumes`, and `lando destroy --purge`. Neither `lando storage:reset` nor `lando storage:prune` removes it. **`lando destroy --purge-caches` destroys the current app and can remove other caches it declares**, including caches shared with other apps. Lando keeps a cache if a container still holds it or ownership is unverified. When `lando apps:gc` can still identify a deleted app, add `--prune --purge-caches` to request removal of the caches its plan records. There is no host-wide cache sweep.
 
 A host bind keeps data that must survive and be shared. The files stay on your host, so no Lando command deletes them, and every app you start with that line sees the same files. `~` is your home directory. A bind from outside the app directory also exposes that host data to the containers, and on macOS and Windows the runtime mediates it through a VM, so it is slower than a named volume. See [Choose mount and storage keys](../landofile/your-landofile.mdx#choose-mount-and-storage-keys) and the [mount input reference](../../reference/schemas/mount-input.mdx).
+
+### Check which cache a package manager uses
+
+From the running app's directory, check each layer before assuming two installs share downloads:
+
+1. Run `lando storage:list --format=json`. In `result.stores`, find the entry with `role: "cache"` for your service and target. Check `presence` (`present`, `absent`, or `unknown`) and note the `store` name.
+2. Run `lando info --format=json`. In that service's `result.services[].mounts`, match `source` to the store name and `target` to the container path. Look for `observation: "present"` and `readOnly: false`. Even a read-write mount doesn't prove that a particular user can write there.
+3. Run the [npm](../services/node.mdx#share-package-downloads-across-apps) or [Composer](../tooling/php-composer-workflows.mdx) cache command as the install user in each app. Compare the paths under the shared mount. Different user IDs or user mappings can select different folders on the same volume.
+
+With `lando exec --format=json`, read one JSON object per line. Read `chunk` for the path when `_tag` is `stdout` and for any fallback notice when `_tag` is `stderr`. Check `envelope.result.exitCode` on the final `result` object. A zero exit code can still mean the manager used its default cache.
+
+Lando leaves an incompatible cache root unchanged. If you see a fallback notice, check the user and cache settings before retrying. You can keep using the default cache without purging anything.
 
   <Scenario id="share-storage-across-apps" render={false} reason="The offered cache and host-bind alternatives lint clean and plan a shared cache">
     <Step name="lint-offered-alternatives">

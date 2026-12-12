@@ -68,7 +68,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   const composerRelease = resolvePhpComposer(service.composer);
   if (stock && composerRelease !== false) {
     const { store, target, readOnly } = PHP_COMPOSER_CACHE;
-    ctx.addStorage({ store, target, readOnly }, { owner: "each-writer", seededRoot: true });
+    ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
     // The Composer launcher gives each writer its own directory below this root.
     if (service.environment?.COMPOSER_CACHE_DIR === undefined) ctx.addEnv("COMPOSER_CACHE_DIR", target);
   }

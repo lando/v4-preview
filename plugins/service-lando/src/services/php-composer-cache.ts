@@ -54,13 +54,14 @@ const LAUNCHER_BODY = String.raw`(static function (): void {
             $map = @file_get_contents('/proc/self/uid_map');
             $words = preg_split('/\s+/', trim(is_string($map) ? $map : ''));
             $own = $root . '/' . $uid . '-' . substr(hash('sha256', implode(' ', $words === false ? [] : $words)), 0, 12);
-            if (!is_dir($own)) {
+            $stat = @lstat($own);
+            if ($stat === false) {
                 @mkdir($own, 0700);
+                clearstatcache();
+                $stat = @lstat($own);
             }
-            clearstatcache();
             // The root is world-writable, so use the directory only when it is
             // a real directory, not a symlink, that this uid owns.
-            $stat = @lstat($own);
             $usable = $stat !== false && ($stat['mode'] & 0170000) === 0040000 && $stat['uid'] === $uid;
             if ($usable && ($stat['mode'] & 0300) === 0300 && ($stat['mode'] & 0022) === 0
                 && is_writable($own) && is_executable($own)) {
@@ -73,7 +74,7 @@ const LAUNCHER_BODY = String.raw`(static function (): void {
     if ($dir === null) {
         putenv($name);
         unset($_SERVER[$name], $_ENV[$name]);
-        @fwrite(STDERR, 'lando: Composer cannot use the shared package cache at ' . ($own ?? $root) . ', so it is using its own default cache. To reset the shared cache, run "lando destroy --purge-caches".' . PHP_EOL);
+        @fwrite(STDERR, 'lando: Composer cannot use the shared package cache at ' . ($own ?? $root) . '; using the default cache.' . PHP_EOL);
         return;
     }
     putenv($name . '=' . $dir);
