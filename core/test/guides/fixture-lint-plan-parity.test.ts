@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import * as Plugins from "@lando/engine/plugins/registry";
@@ -21,25 +21,15 @@ const fixtures = [
   ...new Bun.Glob("docs/guides/**/fixtures/**/.lando*.{yml,yaml}").scanSync({ cwd: root, dot: true }),
 ].sort();
 const catalog = Plugins.layerWith({ user: false, app: false });
-let lintCleanFixtures = 0;
+const projectFiles = Layer.merge(BunFileSystem.layer, Layer.succeed(PathsService, makeLandoPaths()));
+const parityFixtures = new Set<string>();
 
 for (const fixture of fixtures) {
   const path = resolve(root, fixture);
-  const form = classifyFixtureLandofileName(path.split("/").at(-1) ?? "");
-  if (form !== "full") {
-    test.skip(`${fixture}: layer fragment, not a complete Landofile`, () => {});
-    continue;
-  }
-  const content = await Bun.file(path).text();
-  const invalid = expectInvalidReason(content);
-  if (invalid !== undefined) {
-    test.skip(`${fixture}: authored expect-invalid marker ${invalid}`, () => {});
-    continue;
-  }
-  if (await Bun.file(resolve(dirname(path), ".lando.ts")).exists()) {
-    test.skip(`${fixture}: intentional YAML/TypeScript dual-form conflict`, () => {});
-    continue;
-  }
+  if (classifyFixtureLandofileName(basename(path)) !== "full") continue;
+  // The guide linter checks that authored invalid markers still fail native validation.
+  if (expectInvalidReason(await Bun.file(path).text()) !== undefined) continue;
+  const hasTypeScriptForm = await Bun.file(resolve(dirname(path), ".lando.ts")).exists();
   const { lint, declaration } = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;
@@ -60,29 +50,38 @@ for (const fixture of fixtures) {
       );
       // Lint asks for the selected provider first; later queries look for remediation candidates.
       return { lint, declaration: declarations[0] };
-    }).pipe(Effect.provide(catalog), Effect.provide(testStateStoreLayer)),
+    }).pipe(Effect.provide(catalog), Effect.provide(projectFiles), Effect.provide(testStateStoreLayer)),
   );
-  if (Result.isFailure(lint) && lint.failure._tag === "NotImplementedError") {
-    test.skip(`${fixture}: the planner refuses this configuration with NotImplementedError, which app:config:lint surfaces as a command failure, not a finding; the guide scenario share-storage-refused pins that refusal: ${lint.failure.message}`, () => {});
+  if (hasTypeScriptForm) {
+    test(`lint rejects a YAML/TypeScript form conflict: ${fixture}`, () => {
+      expect(lint).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileFormConflictError" } });
+    });
     continue;
   }
-  if (Result.isSuccess(lint) && !lint.success.valid) {
-    const reasons = lint.success.violations
-      .filter((issue) => issue.severity === "error")
-      .map((issue) => `${issue.rule} at ${issue.path.join(".")}: ${issue.message}`)
-      .join("; ");
-    test.skip(`${fixture}: lint rejected configuration: ${reasons}`, () => {});
+  if (fixture === "docs/guides/storage/fixtures/share-storage-refused/.lando.yml") {
+    test("lint surfaces global storage refusal as a command failure", () => {
+      expect(lint).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "NotImplementedError", commandId: "landofile.parse" },
+      });
+    });
     continue;
   }
 
-  if (Result.isSuccess(lint) && declaration?.capabilities === undefined) {
-    test.skip(`${fixture}: provider ${declaration?.provider} has no offline capability declaration`, () => {});
-    continue;
+  if (Result.isSuccess(lint)) {
+    if (!lint.success.valid) continue;
+    // Offline planning is possible only when the selected provider declares capabilities.
+    if (
+      declaration?.capabilities === undefined &&
+      lint.success.skipped?.some(
+        (skip) => skip.stage === "planning" && skip.reason === "capabilities-undeclared",
+      )
+    )
+      continue;
+    parityFixtures.add(fixture);
   }
 
-  lintCleanFixtures += 1;
   test(`lint-clean guide fixture plans: ${fixture}`, async () => {
-    expect(Result.isSuccess(lint), fixture).toBe(true);
     if (Result.isFailure(lint)) throw lint.failure;
     const planned = await withCwd(
       dirname(path),
@@ -94,7 +93,9 @@ for (const fixture of fixtures) {
               throw new Error(`${fixture}: valid lint has no resolved Landofile`);
             const capabilities = declaration?.capabilities;
             if (capabilities === undefined)
-              throw new Error(`${fixture}: valid lint has no captured capabilities`);
+              throw new Error(
+                `${fixture}: valid lint has no captured capabilities for ${declaration?.provider}`,
+              );
             return yield* planWithCapabilities(snapshot.resolved, capabilities).pipe(Effect.result);
           }).pipe(
             Effect.provide(
@@ -102,11 +103,10 @@ for (const fixture of fixtures) {
                 Layer.provide(
                   Layer.mergeAll(
                     catalog,
-                    BunFileSystem.layer,
+                    projectFiles,
                     Layer.succeed(CertificateAuthorityResolver, {
                       resolve: Effect.succeed(makeTestCertificateAuthority()),
                     }),
-                    Layer.succeed(PathsService, makeLandoPaths()),
                   ),
                 ),
               ),
@@ -124,6 +124,9 @@ for (const fixture of fixtures) {
   });
 }
 
-test("fixture parity exercises lint-clean configurations", () => {
-  expect(lintCleanFixtures).toBeGreaterThan(0);
+test("fixture parity includes project-file inference and local CA inputs", () => {
+  expect(parityFixtures.has("docs/guides/node/fixtures/node-inference/.lando.yml")).toBe(true);
+  expect(
+    parityFixtures.has("docs/guides/corporate-network-trust/fixtures/local-ca-joins-bundle/.lando.yml"),
+  ).toBe(true);
 });
