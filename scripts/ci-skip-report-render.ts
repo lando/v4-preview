@@ -18,7 +18,16 @@ type RenderOptions = {
   readonly asOfMs: number;
   readonly scope: ReportScope;
   readonly notes: readonly string[];
+  /** Set when the findings were narrowed to lines changed since this revision. */
+  readonly changedSince?: string | undefined;
 };
+
+const source = (repo: string, asOfMs: number, scope: ReportScope): string =>
+  "windowDays" in scope
+    ? `one \`${MAIN_BRANCH}\` run per day per workflow, ${day(asOfMs - scope.windowDays * DAY_MS)} to ${day(asOfMs)}`
+    : "runId" in scope
+      ? `[run ${scope.runId}](https://github.com/${repo}/actions/runs/${scope.runId})`
+      : reportCode(scope.resultsDir);
 
 const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
@@ -72,14 +81,12 @@ const staleLine = (entry: StaleAllowlist): string => {
 export const renderSkipReport = (
   model: SkipReportModel,
   mode: "summary" | "issue" | "counts",
-  { repo, asOfMs, scope, notes }: RenderOptions,
+  { repo, asOfMs, scope, notes, changedSince }: RenderOptions,
 ): string => {
   const sections = [
     "# CI skip report",
     "",
-    "runId" in scope
-      ? `Bun test results from [run ${scope.runId}](https://github.com/${repo}/actions/runs/${scope.runId}).`
-      : `Bun test results from one \`${MAIN_BRANCH}\` run per day per workflow, ${day(asOfMs - scope.windowDays * DAY_MS)} to ${day(asOfMs)}.`,
+    `Bun test results from ${source(repo, asOfMs, scope)}.${changedSince === undefined ? "" : ` Only tests on lines changed since ${reportCode(changedSince)} are listed.`}`,
     "",
   ];
   if (!skipReportHasFindings(model))
@@ -144,3 +151,17 @@ export const renderSkipReport = (
   if (notes.length > 0) sections.push("## Notes", "", ...notes.map((note) => `- ${note}`), "");
   return sections.join("\n");
 };
+
+const commandData = (text: string): string =>
+  text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+const commandProperty = (text: string): string =>
+  commandData(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
+
+/** GitHub Actions warnings that pin each never-ran test to its line in the pull request diff. */
+export const skipAnnotations = (model: SkipReportModel): readonly string[] =>
+  model.neverRan.map(
+    (test) =>
+      `::warning file=${commandProperty(test.file)},line=${test.line ?? 1},title=Test never ran in CI::${commandData(
+        `${test.name} was skipped in every job of this run that reported ${test.file}. Give a job that owns the file its prerequisite, or record the skip in EXPECTED_SKIPS in scripts/test-ownership.ts.`,
+      )}`,
+  );
