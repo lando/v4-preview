@@ -44,14 +44,17 @@ const PRELOAD_BODY = String.raw`(() => {
     // The root is world-writable, so a path is usable only when every directory
     // below the root is a real directory this uid owns: nobody else can then
     // swap or plant cache entries in it.
-    const usable = (dir, create) => {
+    const usable = (target, dir) => {
       try {
-        if (!managed(dir) || path.resolve(dir) !== dir) return false;
+        if (!managed(dir) || path.resolve(target) !== target) return false;
+        const create = dir.startsWith(writer + "/");
         let at = ROOT;
-        for (const part of dir.slice(ROOT.length + 1).split("/")) {
+        for (const part of target.slice(ROOT.length + 1).split("/")) {
           at += "/" + part;
           // Check the parent before creating anything below it.
           let stat = fs.lstatSync(at, { throwIfNoEntry: false });
+          // pnpm creates a missing version directory under the checked store.
+          if (!stat && at === target && target !== dir) return true;
           if (!stat && create) {
             try {
               fs.mkdirSync(at, 0o700);
@@ -77,20 +80,20 @@ const PRELOAD_BODY = String.raw`(() => {
     const writer = ROOT + "/" + uid + "-" + digest;
     // Managers read these variables case-insensitively. Never touch an author's
     // value; re-point or drop one Lando set for another writer.
-    const point = (manager, name, dir) => {
+    const point = (manager, name, target) => {
       let authored = false;
       for (const key of Object.keys(env)) {
         if (key.toLowerCase() !== name) continue;
         if (managed(env[key])) delete env[key];
         else authored = true;
       }
-      if (authored || dir === undefined) return;
-      // Create only this writer's own directory, never another writer's.
-      if (usable(dir, dir.startsWith(writer + "/"))) {
+      if (authored || target === undefined) return;
+      const dir = npm ? target : target.replace(/\/v\d+$/, "");
+      if (usable(target, dir)) {
         env[name] = dir;
         return;
       }
-      process.stderr.write("lando: " + manager + " cannot use the shared package cache at " + dir + "; using the default cache.\n");
+      process.stderr.write("lando: " + manager + " cannot use the shared package cache at " + target + "; using the default cache.\n");
     };
     if (npm) {
       point("npm", "npm_config_cache", writer + "/npm");
@@ -122,7 +125,7 @@ const PRELOAD_BODY = String.raw`(() => {
         if (text !== undefined) {
           // pnpm 10 writes this file as YAML and pnpm 11 as JSON.
           const match = /^\s*["']?storeDir["']?\s*:\s*["']?([^"'\r\n]*?)["']?\s*,?\s*$/m.exec(text);
-          return match === null || match[1] === "" ? undefined : match[1].replace(/\/v\d+$/, "");
+          return match?.[1] || undefined;
         }
         const parent = path.dirname(dir);
         if (parent === dir) return undefined;

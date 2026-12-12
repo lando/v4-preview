@@ -17,14 +17,6 @@ const KEEP_ID_NS = "0 1 1000\n1000 0 1\n1001 1001 64536";
 const OWNER = process.getuid?.() ?? 0;
 const OTHER = OWNER + 1;
 
-interface Sandbox {
-  readonly base: string;
-  readonly root: string;
-  readonly pnpmRoot: string;
-  readonly npmCli: string;
-  readonly app: string;
-}
-
 interface PreloadRun {
   readonly script?: string;
   readonly args?: ReadonlyArray<string>;
@@ -40,7 +32,19 @@ const touch = (file: string): string => {
   return file;
 };
 
-let box: Sandbox;
+const sandbox = () => {
+  const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lando-node-cache-")));
+  const root = join(base, "cache");
+  fs.mkdirSync(root);
+  fs.chmodSync(root, 0o1777);
+  const app = join(base, "app");
+  fs.mkdirSync(app);
+  const pnpmRoot = `${join(base, "package-managers", "pnpm")}/`;
+  const npmCli = touch(join(base, "usr/local/lib/node_modules/npm/bin/npm-cli.js"));
+  return { base, root, app, pnpmRoot, npmCli } as const;
+};
+
+let box: ReturnType<typeof sandbox>;
 let stderr = "";
 
 const pnpmCli = (version: string) => touch(`${box.pnpmRoot}${version}/package/bin/pnpm.cjs`);
@@ -75,20 +79,8 @@ const writers = () => fs.readdirSync(box.root).sort();
 
 describe.skipIf(process.platform === "win32")("node package cache preload", () => {
   beforeEach(() => {
-    const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lando-node-cache-")));
-    const root = join(base, "cache");
-    fs.mkdirSync(root);
-    fs.chmodSync(root, 0o1777);
-    const app = join(base, "app");
-    fs.mkdirSync(app);
+    box = sandbox();
     stderr = "";
-    box = {
-      base,
-      root,
-      pnpmRoot: `${join(base, "package-managers", "pnpm")}/`,
-      npmCli: touch(join(base, "usr/local/lib/node_modules/npm/bin/npm-cli.js")),
-      app,
-    };
   });
 
   afterEach(() => {
@@ -228,8 +220,7 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
   const pinStore = (directory: string, version: string, text: (store: string) => string): string => {
     const store = `${box.root}/${OWNER}-0123456789ab/pnpm`;
     fs.mkdirSync(store, { recursive: true, mode: 0o700 });
-    touch(join(directory, "node_modules", ".modules.yaml"));
-    fs.writeFileSync(join(directory, "node_modules", ".modules.yaml"), text(`${store}/${version}`));
+    fs.writeFileSync(touch(join(directory, "node_modules", ".modules.yaml")), text(`${store}/${version}`));
     return store;
   };
 
@@ -242,6 +233,7 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
     ]) {
       const store = pinStore(box.app, "v10", text);
       expect(runPreload({ script: pnpmCli("10.15.0"), cwd: nested }).npm_config_store_dir).toBe(store);
+      expect(fs.existsSync(join(store, "v10"))).toBe(false);
     }
   });
 
@@ -254,12 +246,25 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
     ).toBe(store);
   });
 
+  test.each(["symlink", "group-writable"])("rejects a %s pinned store version", (kind) => {
+    const store = pinStore(box.app, "v10", (pinned) => `storeDir: ${pinned}\n`);
+    const leaf = join(store, "v10");
+    if (kind === "symlink") fs.symlinkSync(box.app, leaf);
+    else {
+      fs.mkdirSync(leaf);
+      fs.chmodSync(leaf, 0o770);
+    }
+    const script = pnpmCli("10.15.0");
+    const env = { NPM_CONFIG_STORE_DIR: "/tmp/authored" };
+    expect(runPreload({ script, env })).toEqual(env);
+    expect(stderr).toBe("");
+    expect(runPreload({ script }).npm_config_store_dir).toBeUndefined();
+    expect(stderr).toMatch(/^lando: pnpm .*using the default cache\.\n$/);
+  });
+
   test("leaves pnpm on its own default when node_modules pins a store Lando does not manage", () => {
-    touch(join(box.app, "node_modules", ".modules.yaml"));
-    fs.writeFileSync(
-      join(box.app, "node_modules", ".modules.yaml"),
-      "storeDir: /root/.local/share/pnpm/store/v10\n",
-    );
+    const modules = touch(join(box.app, "node_modules", ".modules.yaml"));
+    fs.writeFileSync(modules, "storeDir: /root/.local/share/pnpm/store/v10\n");
     const env = runPreload({
       script: pnpmCli("10.15.0"),
       env: { npm_config_store_dir: `${box.root}/0-inherited/pnpm` },
@@ -271,8 +276,7 @@ describe.skipIf(process.platform === "win32")("node package cache preload", () =
 
   test("never creates or borrows another writer's pinned store", () => {
     const store = `${box.root}/${OTHER}-0123456789ab/pnpm`;
-    touch(join(box.app, "node_modules", ".modules.yaml"));
-    fs.writeFileSync(join(box.app, "node_modules", ".modules.yaml"), `storeDir: ${store}/v10\n`);
+    fs.writeFileSync(touch(join(box.app, "node_modules", ".modules.yaml")), `storeDir: ${store}/v10\n`);
     expect(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir).toBeUndefined();
     expect(writers()).toEqual([]);
     expect(stderr).toStartWith("lando: pnpm ");
