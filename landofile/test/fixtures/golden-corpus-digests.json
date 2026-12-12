@@ -1403,6 +1403,10 @@
       "digest": "5d44c18a040b444d7daef194e8a3ca0c400bdc8e2e0748e1ab2fa456c3829bfd"
     },
     {
+      "fixture": "docs/guides/node-prisma/fixtures/prisma-demo",
+      "digest": "cf197d83326b35a0c00d8e165c1b8d5503c54449918e91af61d6c9781a8aac03"
+    },
+    {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
       "digest": "56bdce3cfc94de38ec7add482f5333ac3ef539b203bac33fde599f591700324e"
     },

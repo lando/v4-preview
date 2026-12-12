@@ -1,0 +1,18 @@
+import { createServer } from "node:http";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "./generated/prisma/client.ts";
+
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
+
+createServer(async (req, res) => {
+  if (req.url === "/ready") {
+    await prisma.$queryRaw`SELECT 1`;
+    res.end("ok\n");
+    return;
+  }
+  const notes = await prisma.note.findMany({ orderBy: { id: "desc" } });
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(notes));
+}).listen(3000);
