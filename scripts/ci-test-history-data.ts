@@ -99,7 +99,7 @@ export const parseBunTestLog = (
     readonly expectedJob?: string;
     readonly query?: string;
     readonly maxMatches?: number;
-    /** `incomplete` stops at the first over-limit result and reports the log as incomplete. */
+    /** `incomplete` keeps names of any length and, past `maxMatches`, stops and reports the log as incomplete. */
     readonly onLimit?: "throw" | "incomplete";
   } = {},
 ): { readonly tests: readonly LoggedTest[]; readonly incomplete: boolean; readonly recognized: number } => {
@@ -188,13 +188,13 @@ export const parseBunTestLog = (
     const name = timing?.[1] ?? result[2];
     recognized++;
     if (!matches({ file, name })) continue;
-    if (name.length > 2048 || tests.length >= maxMatches) {
-      if (onLimit === "incomplete") {
-        incomplete = true;
-        break;
-      }
-      if (name.length > 2048) throw new Error("Bun test name exceeds the reporting limit.");
-      throw new Error(`More than ${maxMatches} matches; narrow the query or run limit.`);
+    if (onLimit === "throw" && name.length > 2048)
+      throw new Error("Bun test name exceeds the reporting limit.");
+    if (tests.length >= maxMatches) {
+      if (onLimit === "throw")
+        throw new Error(`More than ${maxMatches} matches; narrow the query or run limit.`);
+      incomplete = true;
+      break;
     }
     tests.push({
       file,

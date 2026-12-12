@@ -223,31 +223,22 @@ test("a file group Bun flushes before its version header still attributes the re
   });
 });
 
-test("onLimit incomplete stops at an over-limit result instead of throwing", () => {
+test("onLimit incomplete keeps long names and stops at the match cap instead of throwing", () => {
   const huge = "x".repeat(3000);
   const log = [
     "bun test v1.4.3",
     `${file}:`,
-    "(skip) before [1ms]",
-    `(pass) ${huge} [1ms]`,
+    `(skip) ${huge}`,
     "(skip) after",
-    "Ran 3 tests across 1 file. [2ms]",
-  ].join("\n");
-  expect(() => parseBunTestLog(log)).toThrow("exceeds the reporting limit");
-  expect(parseBunTestLog(log, { onLimit: "incomplete" })).toEqual({
-    tests: [{ file, name: "before", status: "skip", durationMs: 1 }],
-    incomplete: true,
-    recognized: 2,
-  });
-  const dense = [
-    "bun test v1.4.3",
-    `${file}:`,
-    "(skip) first",
-    "(skip) second",
-    "Ran 2 tests across 1 file. [1ms]",
+    "Ran 2 tests across 1 file. [2ms]",
   ];
-  expect(parseBunTestLog(dense.join("\n"), { maxMatches: 1, onLimit: "incomplete" })).toEqual({
-    tests: [{ file, name: "first", status: "skip", durationMs: undefined }],
+  expect(() => parseBunTestLog(log.join("\n"))).toThrow("exceeds the reporting limit");
+  expect(parseBunTestLog(log.join("\n"), { onLimit: "incomplete" }).tests.map(({ name }) => name)).toEqual([
+    huge,
+    "after",
+  ]);
+  expect(parseBunTestLog(log.join("\n"), { maxMatches: 1, onLimit: "incomplete" })).toEqual({
+    tests: [{ file, name: huge, status: "skip", durationMs: undefined }],
     incomplete: true,
     recognized: 2,
   });
