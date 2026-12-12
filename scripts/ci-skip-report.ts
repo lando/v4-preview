@@ -1,50 +1,15 @@
 #!/usr/bin/env bun
-import { appendFile, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import * as Schema from "effect/Schema";
-import {
-  type CollectedRun,
-  DEFAULT_WINDOW_DAYS,
-  MAIN_BRANCH,
-  type SkipReportModel,
-  classifySkippedTests,
-  emptySkipLedger,
-  owningSelections,
-  recordReport,
-  resultWorkflows,
-  selectDailyRuns,
-  skipReportHasFindings,
-} from "./ci-skip-report-data.ts";
-import { GITHUB_ISSUE_BODY_LIMIT, type ReportScope, renderSkipReport } from "./ci-skip-report-render.ts";
-import {
-  CiTimingReportError,
-  DAY_MS,
-  GitHubUnavailableError,
-  RUN_FETCH_CONCURRENCY,
-  listWorkflowRuns,
-  mapBounded,
-} from "./ci-timing-source.ts";
-import { GitHubCliError, gh, githubGet } from "./github-cli.ts";
+import { appendFile } from "node:fs/promises";
+import { DEFAULT_WINDOW_DAYS, type ReportScope, skipReportHasFindings } from "./ci-skip-report-data.ts";
+import { GITHUB_ISSUE_BODY_LIMIT, renderSkipReport } from "./ci-skip-report-render.ts";
+import { type CiSkipReport, buildCiSkipReport } from "./ci-skip-report-source.ts";
+import { CiTimingReportError } from "./ci-timing-source.ts";
+import { gh, githubGet } from "./github-cli.ts";
 import { managedIssueListArgs, ownedReportIssues } from "./managed-report-issue.ts";
-import { EXPECTED_SKIPS, collectTestInventory } from "./test-ownership.ts";
-import { TEST_RESULTS_ARTIFACT_PREFIX, parseJUnitReport, resultsOwner } from "./test-results.ts";
-import { TEST_SELECTIONS } from "./test-selections.ts";
 
 const issueIdentity = { title: "CI skip report", marker: "<!-- lando-ci-skip-report:v1 -->" } as const;
 const usage =
   "Usage: bun run scripts/ci-skip-report.ts [--window-days <n> | --run <run id>] [--print] [--json <path>]";
-const DOWNLOAD_CONCURRENCY = 4;
-
-const RunResponse = Schema.Struct({
-  id: Schema.Number,
-  path: Schema.String,
-  created_at: Schema.String,
-  head_sha: Schema.String,
-});
-const ArtifactPages = Schema.Array(
-  Schema.Struct({ artifacts: Schema.Array(Schema.Struct({ name: Schema.String, expired: Schema.Boolean })) }),
-);
 
 const positiveInteger = (value: string | undefined, option: string): number => {
   const number = Number(value);
@@ -74,130 +39,6 @@ const optionsFrom = (args: readonly string[]) => {
   }
   // One run's results describe that run, not main, so they never reach the managed issue.
   return { scope, print: print || "runId" in scope, json };
-};
-
-const resultArtifacts = async (repo: string, runId: number): Promise<number> =>
-  Schema.decodeUnknownSync(ArtifactPages)(
-    JSON.parse(
-      await githubGet([
-        "api",
-        "--paginate",
-        "--slurp",
-        `repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`,
-      ]),
-    ),
-  )
-    .flatMap((page) => page.artifacts)
-    .filter((artifact) => !artifact.expired && artifact.name.startsWith(TEST_RESULTS_ARTIFACT_PREFIX)).length;
-
-type CiSkipReport = {
-  readonly model: SkipReportModel;
-  readonly runs: readonly CollectedRun[];
-  readonly notes: readonly string[];
-  readonly reports: number;
-  /** Every listed run and every chosen run's results were read, so a report without findings is trustworthy. */
-  readonly complete: boolean;
-};
-
-const collectRun = async (repo: string, runId: number): Promise<CollectedRun> => {
-  const run = Schema.decodeUnknownSync(RunResponse)(
-    JSON.parse(await githubGet(["api", `repos/${repo}/actions/runs/${runId}`])),
-  );
-  return {
-    workflow: basename(run.path),
-    id: run.id,
-    createdAtMs: Date.parse(run.created_at),
-    headSha: run.head_sha,
-  };
-};
-
-const buildCiSkipReport = async (repo: string, asOfMs: number, scope: ReportScope): Promise<CiSkipReport> => {
-  const owners = owningSelections(await collectTestInventory(), TEST_SELECTIONS);
-  const notes: string[] = [];
-  const runs: CollectedRun[] = "runId" in scope ? [await collectRun(repo, scope.runId)] : [];
-  let unlisted = 0;
-  const windowDays = "windowDays" in scope ? scope.windowDays : 0;
-  for (const workflow of "runId" in scope ? [] : resultWorkflows(TEST_SELECTIONS)) {
-    const listed = await listWorkflowRuns(githubGet, repo, {
-      workflow,
-      fromMs: asOfMs - windowDays * DAY_MS,
-      toMs: asOfMs,
-      branch: MAIN_BRANCH,
-      status: "completed",
-    });
-    const counted = await mapBounded(listed, RUN_FETCH_CONCURRENCY, async (run) => ({
-      run: {
-        workflow,
-        id: run.id,
-        createdAtMs: run.created_at.epochMilliseconds,
-        headSha: run.head_sha ?? MAIN_BRANCH,
-      },
-      artifacts: await resultArtifacts(repo, run.id).catch((error: unknown) => {
-        if (!(error instanceof GitHubUnavailableError)) throw error;
-        unlisted++;
-        return 0;
-      }),
-    }));
-    const daily = selectDailyRuns(counted);
-    runs.push(...daily);
-    notes.push(`\`${workflow}\`: ${daily.length} daily runs with test results.`);
-  }
-
-  const ledger = emptySkipLedger();
-  const unread: number[] = [];
-  let reports = 0;
-  await mapBounded(runs, DOWNLOAD_CONCURRENCY, async (run) => {
-    const dir = await mkdtemp(join(tmpdir(), "lando-skip-report-"));
-    try {
-      await gh(
-        [
-          "run",
-          "download",
-          String(run.id),
-          "--repo",
-          repo,
-          "--pattern",
-          `${TEST_RESULTS_ARTIFACT_PREFIX}*`,
-          "--dir",
-          dir,
-        ],
-        { timeoutMs: 300_000 },
-      );
-      for (const path of await readdir(dir, { recursive: true })) {
-        const owner = resultsOwner(basename(path));
-        if (owner === undefined) continue;
-        recordReport(ledger, run, owner, parseJUnitReport(await Bun.file(join(dir, path)).text()));
-        reports++;
-      }
-    } catch (error) {
-      if (!(error instanceof GitHubCliError)) throw error;
-      console.error(`Skipping run ${run.id}: ${error.message}`);
-      unread.push(run.id);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-  if (reports === 0)
-    throw new CiTimingReportError(
-      "runId" in scope
-        ? `Run ${scope.runId} has no test results.`
-        : "No test results on main in the window; report not published.",
-    );
-  if (unlisted > 0)
-    notes.push(
-      `The GitHub API kept failing to list the artifacts of ${unlisted} runs, so they were left out.`,
-    );
-  if (unread.length > 0)
-    notes.push(
-      `Results of ${unread.length} runs could not be downloaded (${unread.join(", ")}), so skips in them may be missing.`,
-    );
-  return {
-    model: classifySkippedTests({ ledger, owners, expectedSkips: EXPECTED_SKIPS, asOfMs }),
-    runs,
-    notes,
-    reports,
-    complete: unlisted === 0 && unread.length === 0,
-  };
 };
 
 const publishCiSkipReport = async (

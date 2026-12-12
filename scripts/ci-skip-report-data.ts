@@ -10,6 +10,9 @@ const NEW_DAYS = 3;
 /** Skips on this many later days, with no run in between, mean a test stopped running. */
 const STOPPED_DAYS = 2;
 
+/** The scheduled report reads a window of daily runs; `--run` reads one run. */
+export type ReportScope = { readonly windowDays: number } | { readonly runId: number };
+
 export type ExpectedSkip = {
   readonly file: string;
   /** Full printed test name, including describe blocks; omit to cover every skipped test in the file. */

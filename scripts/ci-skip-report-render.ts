@@ -1,6 +1,7 @@
 import {
   MAIN_BRANCH,
   type NeverRanTest,
+  type ReportScope,
   type ReportedSkip,
   type SkipReportModel,
   type StaleAllowlist,
@@ -11,9 +12,6 @@ import { DAY_MS } from "./ci-timing-source.ts";
 import { reportCode } from "./managed-report-issue.ts";
 
 export const GITHUB_ISSUE_BODY_LIMIT = 65_536;
-
-/** The scheduled report reads a window of daily runs; `--run` reads one run. */
-export type ReportScope = { readonly windowDays: number } | { readonly runId: number };
 
 type RenderOptions = {
   readonly repo: string;
