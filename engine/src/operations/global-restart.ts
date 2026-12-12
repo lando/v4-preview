@@ -1,20 +1,22 @@
-import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
-import { globalCreateProviderId } from "@lando/engine/global-app/placement";
+import { installAndLoadGlobalPlan, loadGlobalPlan } from "@lando/engine/global-app/catalog";
+import {
+  type GlobalMutationServices,
+  globalCreateProviderId,
+  withGlobalMutation,
+} from "@lando/engine/global-app/placement";
 import { recordGlobalRoutePublication } from "@lando/engine/global-app/reconciliation";
 import {
+  GlobalRoutePublicationRecorder,
   type GlobalRouterStartupPlan,
   revalidateAppliedGlobalRouterStartup,
   withGlobalRouterStartupPlanObserver,
-} from "@lando/engine/global-app/router-admission";
+} from "@lando/engine/global-app/routing";
 import { hasDebuggerConsumer } from "@lando/engine/subsystems/debugger-host";
 import type { ProxyError, ProxySetupError, RouterWatcherError } from "@lando/sdk/errors";
 import type { RouterService } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { requireSelectableGlobalRouter } from "./global-consumer-admission";
-import { installAndLoadGlobalPlan } from "./global-install";
-import { loadGlobalPlan } from "./global-plan";
-import { GlobalRoutePublicationRecorder } from "./global-routes";
 
 import {
   type GlobalStartError,

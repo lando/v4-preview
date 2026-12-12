@@ -1,17 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 
-import { builtInCommandEntries, resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
+import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import {
   CommandRegistrationError,
   EmptyResultSchema,
   type LandoCommandSpec,
   validateCommandSpec,
-} from "../../src/cli/spec/command-base.ts";
+} from "../../src/cli/spec/command-spec.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
-const specFor = (id: string): LandoCommandSpec | undefined => resolveBuiltInCommand(id)?.spec;
+const specFor = (id: string): LandoCommandSpec | undefined =>
+  loadedBuiltIns.find((loaded) => loaded.spec.id === id)?.spec;
 
-const canonicalIds = builtInCommandEntries.map((entry) => entry.spec.id).sort();
+const canonicalIds = builtInCommandEntries.map((entry) => entry.id).sort();
 
 describe("LandoCommandSpec.resultSchema registration contract", () => {
   test("every canonical command declares a resultSchema", () => {

@@ -4,10 +4,11 @@ import { AppId, GlobalConfig, ServiceName, type TunnelSession } from "@lando/sdk
 import { Renderer } from "@lando/sdk/services";
 import { Context, Effect, Schema } from "effect";
 
+import { builtInEntryForSpec } from "../../../src/cli/built-in-command-registry.ts";
 import { renderShareResult } from "../../../src/cli/commands/share.ts";
 import { makeEventCommandExecutor } from "../../../src/cli/event-command-executor.ts";
 import { type RenderContext, runWithRendererHandling } from "../../../src/cli/renderer-boundary.ts";
-import type { LandoCommandSpec } from "../../../src/cli/spec/command-base.ts";
+import type { LandoCommandSpec } from "../../../src/cli/spec/command-spec.ts";
 import { renderTerminalQr } from "../../../src/cli/terminal-qr.ts";
 import { makeTestRuntime } from "../../../src/testing/test-runtime.ts";
 
@@ -87,9 +88,7 @@ describe("renderShareResult", () => {
             },
           }),
         );
-        const executor = makeEventCommandExecutor(interactiveContext, [
-          { spec, status: { kind: "implemented" } },
-        ]);
+        const executor = makeEventCommandExecutor(interactiveContext, [builtInEntryForSpec(spec)]);
         yield* executor.run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: "/test-runtime" });
       }).pipe(Effect.provide(runtime.layer)),
     );

@@ -7,7 +7,7 @@ import { TestRouterService, TestRuntimeProvider, planWithCapabilities } from "@l
 import { Effect, Layer, Result, Schema } from "effect";
 import * as AppPlanCache from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
-import { routerBackingServices } from "../../src/global-app/router-admission.ts";
+import { routerBackingServices } from "../../src/global-app/routing.ts";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import * as ServiceCertificates from "../../src/lifecycle/service-certificates.ts";
 import { withGlobalConsumerAdmission } from "../../src/operations/global-consumer-admission.ts";

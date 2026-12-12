@@ -10,8 +10,12 @@
  * to it.
  */
 
-import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
-import { EventRedactionTokens } from "@lando/engine/services/event-service";
+import {
+  CommandWarnings,
+  type CommandWarningsLedger,
+  makeCommandWarnings,
+} from "@lando/engine/services/command-warnings";
+import { EventRedactionTokens, projectRetainedEvent } from "@lando/engine/services/event-service";
 import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import {
   type RendererIO,
@@ -24,51 +28,89 @@ import * as RendererOutput from "@lando/renderer/output";
 import { writeDiagnosticLine } from "@lando/renderer/output";
 import { layerPlainService, makePlainRenderer } from "@lando/renderer/runtime";
 import type { CompletedCommandResult, ProjectedFailure } from "@lando/sdk/command-result";
+import { renderJsonLine, renderVerboseLine, warningNoticeText } from "@lando/sdk/renderer";
 import type { CommandCompletion, StreamFrameSchema } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import type { EventService, Renderer } from "@lando/sdk/services";
+import type { EventService, LandoEvent, Renderer } from "@lando/sdk/services";
 import { Cause, Effect, ErrorReporter, Exit, Layer, References, Schema, Tracer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeChildOutputPolicy } from "./child-output.ts";
 import { withInvocationColor } from "./color-selection";
 import { type CliInvocationSnapshot, newInvocationId } from "./command-lifecycle";
 import { CommandPayloadStdout, machineOutputOnStderr } from "./command-payload-stdout";
-import { makeStage, withStageParent } from "./command-stage";
 import { type CommandTraceCapture, formatCommandTrace } from "./command-tracer";
 import { withCommandTracing } from "./command-tracing";
 import type { RenderedResult } from "./diagnostic-report";
 import { DEFAULT_RESULT_FORMAT, type ResultFormat } from "./format-flags";
 import { withInvocationServices } from "./invocation-services";
 import { resolveOutputRouting } from "./output-routing";
-import type { RenderContext } from "./render-context";
-import { type RunOutput, runCommandInScope } from "./renderer-command-runner";
+import { type RunOutput, makeStage, runCommandInScope, withStageParent } from "./renderer-command-runner";
 import {
   type NdjsonReport,
   type StreamOutputFrame,
   machineTerminalFor,
   makeMachineResultEmitters,
 } from "./renderer-machine-output";
-import type { RendererMode } from "./renderer-selection";
-import { commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
-import { warningSuffixWrites } from "./renderer-warnings";
+import type { RendererMode, TraceSelection } from "./renderer-selection";
+import { type RenderContext, commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
 import { ResultTerminal } from "./result-terminal";
-import { type TerminalCommitter, makeTerminalCommitter } from "./terminal-document";
+import { type TerminalCommitter, type TerminalWrite, makeTerminalCommitter } from "./terminal-document";
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
-import { type TraceSelection, activeTrace } from "./trace-selection";
 
 export {
   type RenderContext,
   contextAllowsHyperlinks,
   isDecoratedContext,
   summaryPaintOptions,
-} from "./render-context";
+} from "./renderer-terminal-plan";
+
+type WarningWrite =
+  | { readonly channel: "stderr"; readonly text: string }
+  | { readonly channel: "warning"; readonly text: string };
+
+const warningWrite = (
+  mode: RendererMode,
+  event: LandoEvent,
+  redactor: Redactor,
+): WarningWrite | undefined => {
+  switch (mode) {
+    case "json": {
+      const line = renderJsonLine(projectRetainedEvent(redactor, event));
+      return line === null ? undefined : { channel: "stderr", text: `${line}\n` };
+    }
+    case "verbose":
+      return { channel: "stderr", text: `${renderVerboseLine(projectRetainedEvent(redactor, event))}\n` };
+    case "lando":
+    case "plain": {
+      const text = warningNoticeText(projectRetainedEvent(redactor, event));
+      return text === undefined ? undefined : { channel: "warning", text };
+    }
+    default:
+      return mode satisfies never;
+  }
+};
+
+const warningSuffixWrites = (
+  mode: RendererMode,
+  ledger: CommandWarningsLedger,
+  covered: number,
+  redactor: Redactor,
+): ReadonlyArray<TerminalWrite> => {
+  const omission = ledger.omissionEvent();
+  const events = ledger.eventsBetween(covered, ledger.count());
+  return (omission === undefined ? events : [...events, omission]).flatMap((event) => {
+    const write = warningWrite(mode, event, redactor);
+    return write === undefined ? [] : [write];
+  });
+};
+
 export {
   type ResolveCliDeprecationWarningsOptions,
   type ResolveCliDeprecationWarningsResult,
   resolveCliDeprecationWarnings,
 } from "./renderer-deprecations";
 export type { StreamOutputFrame } from "./renderer-machine-output";
-export { type ResolveCliRendererModeOptions, resolveCliRendererMode } from "./renderer-mode-resolution";
+export { type ResolveCliRendererModeOptions, resolveCliRendererMode } from "./renderer-selection";
 
 export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>;
@@ -242,7 +284,7 @@ const runInvocation = async <A, E, R, RE>(
   options: RunWithRendererHandlingOptions<A, R, RE>,
   run: BoundaryRun,
 ): Promise<void> => {
-  const selection = options.trace ?? activeTrace();
+  const selection = options.trace;
   if (options.tracer === undefined && selection?.enabled === true) {
     return withCommandTracing(
       selection,

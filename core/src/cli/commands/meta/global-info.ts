@@ -1,9 +1,9 @@
-import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import {
   type LoadGlobalPlanServices,
   type LoadObservedGlobalPlanError,
   loadObservedGlobalPlan,
-} from "@lando/engine/operations/global-plan";
+} from "@lando/engine/global-app/catalog";
+import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import { infoForPlan } from "@lando/engine/operations/info";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {

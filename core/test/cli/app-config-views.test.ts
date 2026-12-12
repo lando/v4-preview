@@ -11,7 +11,7 @@ import {
   appConfigMcpSpecs,
   appConfigOptionsFromInput,
   appConfigSpec,
-} from "../../src/cli/command-specs/app/config/index.ts";
+} from "../../src/cli/command-specs/app-config.ts";
 import type { AppConfigOptions } from "../../src/cli/commands/app-config.ts";
 import { AppConfigResultSchema, appConfig } from "../../src/cli/commands/app-config.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";

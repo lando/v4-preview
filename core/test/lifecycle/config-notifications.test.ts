@@ -6,7 +6,7 @@ import * as Events from "@lando/engine/services/event-service";
 import { CliCommandRunEvent } from "@lando/sdk/events";
 import { CommandRegistry, EventService, LandofileService, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
-import { BUILT_IN_COMMAND_IDS } from "../../src/cli/generated/command-ids.ts";
+import { BUILT_IN_COMMAND_IDS } from "../../src/cli/built-in-command-meta.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { lastEnvelope, makeFixture, runSource } from "../cli/subprocess-support.ts";

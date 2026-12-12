@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
+import { activeLogLevel, setActiveLogLevel } from "@lando/engine/runtime/cli-options";
 import type { LogLevel } from "@lando/sdk/schema";
 import { readConfigCliGlobals } from "../../src/cli/config-cli-globals.ts";
-import { resolveLogLevel } from "../../src/cli/log-level-selection.ts";
-import { applyDebugRendererFlip } from "../../src/cli/renderer-mode-resolution.ts";
-import { activeLogLevel, setActiveLogLevel } from "../../src/cli/renderer-mode-state.ts";
 import {
   DEFAULT_RENDERER_MODE,
   type ResolveRendererModeResult,
+  applyDebugRendererFlip,
+  resolveLogLevel,
   resolveRendererMode,
 } from "../../src/cli/renderer-selection.ts";
 

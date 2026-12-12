@@ -7,7 +7,7 @@ import { GlobalConfigSources } from "@lando/engine/services/config";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig } from "@lando/sdk/schema";
 import { Layer, Schema } from "effect";
-import { metaConfigSpec } from "../../src/cli/command-specs/meta/config.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { configRedactionTokens } from "../../src/cli/commands/config-redaction.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";

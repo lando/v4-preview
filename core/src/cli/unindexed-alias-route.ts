@@ -66,7 +66,7 @@ const routeByPolicy = Effect.fnUntraced(function* (
       if (builtIn !== undefined)
         return {
           _tag: "built-in",
-          commandId: builtIn.spec.id,
+          commandId: builtIn.id,
           entry: builtIn,
           resolution: tokenResolution(token, owner, policy),
           routedPolicy: { policy },
@@ -143,9 +143,9 @@ export const routeUnindexedToken = Effect.fnUntraced(function* (
     new CommandAliasUnresolvedError({
       message: `Lando can't tell what \`lando ${safeToken}\` runs: this app's Landofile commandAliases changed it when Lando last read them, and the Landofile now fails to load. ${escapeDiagnosticText(error.message)}`,
       alias: token,
-      commandId: entry.spec.id,
+      commandId: entry.id,
       loadError: error,
-      remediation: `${error.remediation === undefined ? "Fix the Landofile error above." : escapeDiagnosticText(error.remediation)} To run the built-in anyway, use \`lando ${entry.spec.id}\`.`,
+      remediation: `${error.remediation === undefined ? "Fix the Landofile error above." : escapeDiagnosticText(error.remediation)} To run the built-in anyway, use \`lando ${entry.id}\`.`,
     }),
   );
 });

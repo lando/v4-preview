@@ -5,13 +5,16 @@ import { NotImplementedError } from "@lando/sdk/errors";
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { resolveColorMode } from "../../src/cli/color-selection.ts";
-import { type OwnerPolicy, splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { toolingPolicy as declaredToolingPolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { extractFormatFlags, resolveJsonControl, resolveResultFormat } from "../../src/cli/format-flags.ts";
-import { resolveInvocationHead, splitInvocation } from "../../src/cli/invocation.ts";
-import { resolveLogLevel } from "../../src/cli/log-level-selection.ts";
-import { resolveRendererMode } from "../../src/cli/renderer-selection.ts";
-import { resolveTrace } from "../../src/cli/trace-selection.ts";
+import {
+  type OwnerPolicy,
+  toolingPolicy as declaredToolingPolicy,
+  resolveInvocationHead,
+  specOwnerPolicy,
+  splitCommandTokens,
+  splitInvocation,
+} from "../../src/cli/invocation-parse.ts";
+import { resolveLogLevel, resolveRendererMode, resolveTrace } from "../../src/cli/renderer-selection.ts";
 
 const noClaims = () => undefined;
 const none: OwnerPolicy = { tail: "none", claims: noClaims, reservedOutput: [] };
@@ -20,7 +23,10 @@ const split = (argv: ReadonlyArray<string>, policy: OwnerPolicy = none) =>
   splitInvocation(argv, resolveInvocationHead(argv), policy);
 
 const commandPolicy = (flags: Readonly<Record<string, unknown>> = {}, id = "app:exec"): OwnerPolicy =>
-  specOwnerPolicy({ id, strict: false, args: { command: {} } }, flags);
+  specOwnerPolicy(
+    { id, strict: false, args: { command: {} }, ...(id === "app:exec" ? { positionalService: true } : {}) },
+    flags,
+  );
 
 const flagsOnlyPolicy = (id: string, flags: Readonly<Record<string, unknown>> = {}): OwnerPolicy =>
   specOwnerPolicy({ id }, flags);

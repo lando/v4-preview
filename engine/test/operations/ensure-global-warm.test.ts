@@ -48,7 +48,7 @@ import {
   globalEnsureRecord,
   rememberGlobalEnsure,
 } from "../../src/global-app/ensure-cache.ts";
-import { withGlobalMutation } from "../../src/global-app/mutation.ts";
+import { withGlobalMutation } from "../../src/global-app/placement.ts";
 import { renderGlobalDist } from "../../src/global-app/service.ts";
 import { ensureGlobalServicesRunning } from "../../src/operations/ensure-global-services.ts";
 import {

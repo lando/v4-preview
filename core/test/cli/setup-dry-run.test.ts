@@ -33,7 +33,7 @@ import {
 } from "@lando/sdk/test";
 import { type TestStateStore, makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
-import { SetupResultSchema, setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
+import { SetupResultSchema, setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 
 const change = (id: string, overrides: Partial<HostChange> = {}): HostChange => ({
   id: HostChangeId.make(`provider-lando:${id}`),

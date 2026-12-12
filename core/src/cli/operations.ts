@@ -62,13 +62,20 @@ export const invokeOperation = <A, E, R>(
     });
   });
 
+export {
+  GlobalDistResultSchema,
+  type GlobalInstallOptions,
+  type GlobalInstallResult,
+  GlobalInstallResultSchema,
+  globalInstall,
+  installAndLoadGlobalPlan,
+} from "@lando/engine/global-app/catalog";
 export * from "@lando/engine/operations/app-config-lint";
 export * from "@lando/engine/operations/check";
 export * from "@lando/engine/operations/config";
 export * from "@lando/engine/operations/destroy";
 export * from "@lando/engine/operations/exec";
 export * from "@lando/engine/operations/global-destroy";
-export * from "@lando/engine/operations/global-install";
 export * from "@lando/engine/operations/global-list";
 export * from "@lando/engine/operations/global-policy";
 export * from "@lando/engine/operations/global-rebuild";

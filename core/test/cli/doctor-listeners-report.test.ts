@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import { listenerProvider, listenerReportLayers, withListenerApp } from "./doctor-listeners-fixture.ts";
 import { collectRuntimeDoctor as doctorReport } from "./doctor-report-fixture";
 import { healthyFilesystemWatch } from "./doctor-watch-fixture.ts";

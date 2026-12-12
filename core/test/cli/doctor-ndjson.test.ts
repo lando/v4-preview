@@ -3,7 +3,7 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import type { DoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import {
   DoctorReportSchema,
