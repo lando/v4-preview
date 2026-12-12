@@ -10,6 +10,7 @@ const Run = Schema.Struct({
   created_at: Instant,
   run_attempt: PositiveInt,
   conclusion: Conclusion,
+  head_sha: Schema.optionalKey(Schema.String),
 });
 const Job = Schema.Struct({
   id: PositiveInt,
@@ -77,9 +78,10 @@ export class GitHubUnavailableError extends Error {
 const MAX_UNREADABLE_SHARE = 0.1;
 export const REPORT_WINDOW_DAYS = [1, 7] as const;
 
-type GitHubGet = (args: readonly string[]) => Promise<string>;
+export type GitHubGet = (args: readonly string[]) => Promise<string>;
+export type WorkflowRun = typeof Run.Type;
 
-const mapBounded = async <A, B>(
+export const mapBounded = async <A, B>(
   items: readonly A[],
   limit: number,
   run: (item: A) => Promise<B>,
@@ -139,27 +141,62 @@ function requireCompletePages(
   }
 }
 
+const createdRange = (fromMs: number, toMs: number): string =>
+  `${new Date(fromMs).toISOString()}..${new Date(toMs).toISOString()}`.replaceAll(".000Z", "Z");
+
+/**
+ * Lists a workflow's runs created from `fromMs` to `toMs`. GitHub caps a `created`-filtered
+ * listing at 1,000 runs, so a range that reaches the cap is listed again one day at a time.
+ */
+export async function listWorkflowRuns(
+  get: GitHubGet,
+  repo: string,
+  query: {
+    readonly workflow: string;
+    readonly fromMs: number;
+    readonly toMs: number;
+    readonly branch?: string;
+    readonly status?: string;
+  },
+): Promise<readonly WorkflowRun[]> {
+  const list = async (fromMs: number, toMs: number) => {
+    const filters = [
+      `created=${encodeURIComponent(createdRange(fromMs, toMs))}`,
+      ...(query.branch === undefined ? [] : [`branch=${encodeURIComponent(query.branch)}`]),
+      ...(query.status === undefined ? [] : [`status=${encodeURIComponent(query.status)}`]),
+    ];
+    const path = `repos/${repo}/actions/workflows/${query.workflow}/runs?per_page=100&${filters.join("&")}`;
+    const pages = Schema.decodeUnknownSync(RunPages)(
+      JSON.parse(await get(["api", "--paginate", "--slurp", path])),
+    );
+    const runs = pages.flatMap((page) => page.workflow_runs);
+    const capped =
+      runs.length >= CREATED_FILTER_LIMIT || pages.some((page) => page.total_count >= CREATED_FILTER_LIMIT);
+    if (!capped) requireCompletePages(path, pages, runs);
+    return { runs, capped };
+  };
+  const whole = await list(query.fromMs, query.toMs);
+  if (!whole.capped) return whole.runs;
+  const runs = new Map<number, WorkflowRun>();
+  for (let fromMs = query.fromMs; fromMs <= query.toMs; fromMs += DAY_MS) {
+    const toMs = Math.min(fromMs + DAY_MS - 1_000, query.toMs);
+    const day = await list(fromMs, toMs);
+    if (day.capped)
+      throw new CiTimingReportError(
+        `${query.workflow} had more runs from ${createdRange(fromMs, toMs)} than GitHub's 1,000-run limit lists; report not published.`,
+      );
+    for (const run of day.runs) runs.set(run.id, run);
+  }
+  return [...runs.values()];
+}
+
 export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<CiRunCollection> {
   const base = `repos/${repo}/actions`;
-  const created =
-    `${new Date(asOfMs - 7 * DAY_MS).toISOString()}..${new Date(asOfMs).toISOString()}`.replaceAll(
-      ".000Z",
-      "Z",
-    );
-  const runsPath = `${base}/workflows/ci.yml/runs?per_page=100&created=${encodeURIComponent(created)}`;
-  const runsPages = Schema.decodeUnknownSync(RunPages)(
-    JSON.parse(await get(["api", "--paginate", "--slurp", runsPath])),
-  );
-  const runs = runsPages.flatMap((page) => page.workflow_runs);
-  if (
-    runs.length >= CREATED_FILTER_LIMIT ||
-    runsPages.some((page) => page.total_count >= CREATED_FILTER_LIMIT)
-  ) {
-    throw new CiTimingReportError(
-      "The 7-day CI search reached GitHub's 1,000-run limit; report not published.",
-    );
-  }
-  requireCompletePages(runsPath, runsPages, runs);
+  const runs = await listWorkflowRuns(get, repo, {
+    workflow: "ci.yml",
+    fromMs: asOfMs - 7 * DAY_MS,
+    toMs: asOfMs,
+  });
 
   // One request per run attempt; serially, a week of runs outlasts the job's time limit.
   const read = await mapBounded(runs, RUN_FETCH_CONCURRENCY, async (run): Promise<CiRun | number> => {

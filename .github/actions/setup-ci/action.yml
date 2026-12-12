@@ -1,5 +1,5 @@
 name: Setup CI
-description: Configure Lando CI environment (isolated roots, timing, Bun, dependencies, codegen, container helper, binary).
+description: Configure Lando CI environment (isolated roots, test results, timing, Bun, dependencies, codegen, container helper, binary).
 
 inputs:
   isolate-roots:
@@ -54,6 +54,11 @@ runs:
         echo "LANDO_USER_DATA_ROOT=$base/lando-data" >> "$GITHUB_ENV"
         echo "LANDO_USER_CACHE_ROOT=$base/lando-cache" >> "$GITHUB_ENV"
         echo "LANDO_SYSTEM_PLUGIN_ROOT=$base/lando-system-plugins" >> "$GITHUB_ENV"
+
+    # Repository test runners write a JUnit report per Bun run here; upload-test-results publishes it.
+    - name: Collect test results
+      shell: bash
+      run: echo "LANDO_TEST_RESULTS_DIR=$RUNNER_TEMP/lando-test-results" >> "$GITHUB_ENV"
 
     - name: Mark job start
       if: inputs.timing == 'true'
