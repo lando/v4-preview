@@ -101,13 +101,12 @@ export interface PreparedLandofileEventPlan {
 /**
  * The plan whose Landofile `events:` and `hostEvents` steps a lifecycle operation runs.
  *
- * A desired target (one resolved from a Landofile) already carries them. A target read back
- * from applied state carries none, because Landofile events come from the current Landofile
- * rather than from whatever was applied: this plans the Landofile at the applied root and
- * returns it when it still describes the applied app. Otherwise `announce` publishes one notice
- * and the plan carries no events, so the operation runs its lifecycle without Landofile steps
- * and reports that in its result. Preparing publishes nothing, so a caller can resolve the plan
- * before it may emit events.
+ * A desired target that still holds its Landofile already carries them. Every other target —
+ * one read back from applied state, or a desired target whose Landofile is no longer attached —
+ * plans the Landofile at its root and runs the resolved steps only when that Landofile still
+ * describes the same app and provider. Otherwise `announce` publishes one notice and the result
+ * is `skipped`, so an operation never claims it ran hooks it could not resolve. Preparing
+ * publishes nothing, so a caller can resolve the plan before it may emit events.
  */
 export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
@@ -116,7 +115,9 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   never,
   AppPlanner | LandofileService | RuntimeProviderRegistry
 > {
-  if (target.landofile !== undefined)
+  // Only a plan that still holds the Landofile it was planned from may claim its steps ran. A
+  // target marked applied keeps that field after teardown repoints its plan at the provider record.
+  if (target.phase !== "applied" && target.landofile !== undefined)
     return { resolved: { plan: target.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const source = yield* planLandofileEvents(target);
   if (source.kind === "plan")

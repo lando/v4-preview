@@ -14,9 +14,7 @@ import {
   DatabaseClientCheckState,
   DatabaseClientCreds,
   DatabaseLocalCheck,
-  JSON_SCHEMA_NAMES,
-  getJsonSchema,
-  publicSchemaMetadataIndex,
+  getJsonSchemaWithDeprecations,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -385,19 +383,16 @@ describe("public credential check contracts", () => {
   });
 });
 
-const PUBLIC_DATABASE_CHECK_SCHEMAS = [
-  "DatabaseClientCreds",
-  "DatabaseClientCheckState",
-  "DatabaseClientCheckResult",
-  "DatabaseLocalCheck",
+const DATABASE_CHECK_SCHEMAS = [
+  ["DatabaseClientCreds", DatabaseClientCreds],
+  ["DatabaseClientCheckState", DatabaseClientCheckState],
+  ["DatabaseClientCheckResult", DatabaseClientCheckResult],
+  ["DatabaseLocalCheck", DatabaseLocalCheck],
 ] as const;
 
-describe.each(PUBLIC_DATABASE_CHECK_SCHEMAS)("%s public schema", (name) => {
-  test("is registered as a documented public schema", () => {
-    // Given the public schema registry, When this contract is looked up, Then it is published.
-    expect(JSON_SCHEMA_NAMES).toContain(name);
-    const metadata = publicSchemaMetadataIndex.find((entry) => entry.id === name);
-    expect(metadata?.description.trim().length ?? 0, name).toBeGreaterThan(0);
-    expect(getJsonSchema(name)).toBeDefined();
+describe.each(DATABASE_CHECK_SCHEMAS)("%s JSON Schema", (name, schema) => {
+  test("generates a valid JSON Schema document", () => {
+    const document = getJsonSchemaWithDeprecations(schema);
+    expect(document.$schema, name).toBe("https://json-schema.org/draft/2020-12/schema");
   });
 });

@@ -2,53 +2,36 @@ import { describe, expect, test } from "bun:test";
 import * as PodmanProvider from "@lando/provider-podman";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { AbsolutePath, AppId, type AppPlan, LogSource, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 
 const FileLogSource = LogSource.members[0];
 
 const app = AppId.make("bindingapp");
 const service = ServiceName.make("web");
 const providerId = ProviderId.make("podman");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
 const source = Schema.decodeUnknownSync(FileLogSource)({
   id: "app-log",
   path: "/app.log",
   stream: "stdout",
   strategy: "follow",
 });
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "Binding App",
   slug: "bindingapp",
   root: AbsolutePath.make("/tmp/bindingapp"),
   provider: providerId,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "node",
       provider: providerId,
       artifact: { kind: "ref", ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
       logSources: [source],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const api = {
   info: Effect.succeed({ version: { Version: "6.0.2" }, host: { arch: "x64" } }),
   ping: Effect.void,

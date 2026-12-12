@@ -1,6 +1,6 @@
 import type { InventoryGroup } from "@lando/container-runtime/provider-assembly";
 import type { AppResolveError, NoProviderInstalledError } from "@lando/sdk/errors";
-import type { AbsolutePath, AppId, AppPlan, EngineIdentity, ProviderId } from "@lando/sdk/schema";
+import type { AbsolutePath, AppId, AppPlanBase, EngineIdentity, ProviderId } from "@lando/sdk/schema";
 import type { ProviderError, ProviderRuntimeSnapshot } from "@lando/sdk/services";
 import { Context, Effect, type Layer } from "effect";
 import type { AppliedStateProvider } from "./applied-state-resolution.ts";
@@ -98,7 +98,7 @@ export const rootRecordEvidence = (input: {
   readonly runtimeObserved: boolean;
   readonly current: EngineIdentity | undefined;
   readonly plans: ReadonlyArray<{
-    readonly identity?: AppPlan["identity"];
+    readonly identity?: AppPlanBase["identity"];
     readonly engineIdentity?: EngineIdentity;
   }>;
   readonly groups: ReadonlyArray<InventoryGroup>;

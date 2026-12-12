@@ -11,7 +11,7 @@ import { AbsolutePath, AppId, LANDO_DATA_ROOT_LABEL, ProviderId } from "@lando/s
 import { InteractionService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-import { appsGcConfirmation, appsGcSpec, runAppsGcCommand } from "../../src/cli/command-specs/apps/gc";
+import { appsGcConfirmation, appsGcSpec, runAppsGcCommand } from "../../src/cli/command-specs/apps";
 import { renderAppsGcReport } from "../../src/cli/commands/apps-gc";
 import { makeTestInteractionService } from "../../src/testing/interaction";
 import { makeTestRuntime } from "../../src/testing/test-runtime";

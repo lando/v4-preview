@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
 import { type AppPlan, DEBUGGER_HOST_ALIAS, GlobalConfig, HOST_GATEWAY_TARGET } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Result, Schema } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -9,12 +10,16 @@ import { startApp } from "../../src/operations/start.ts";
 import { applyDebuggerHost } from "../../src/subsystems/debugger-host.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const desired: AppPlan = {
+const desired: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: { ...web, hostAliases: [{ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET }] },
+    [web.name]: makeServicePlanFixture({
+      ...web,
+      hostAliases: [{ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET }],
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 const target = {
   plan: desired,
   root: desired.root,

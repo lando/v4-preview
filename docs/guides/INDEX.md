@@ -139,7 +139,7 @@ the PRD-owned guides above.
 
 | PRD | User Story | Feature | Guide Path | Status |
 |---|---|---|---|---|
-| - | - | php service type (runtime + framework presets) | `docs/guides/services/php.mdx` | Shipped |
+| - | - | php service type (runtime + wordpress preset) | `docs/guides/services/php.mdx` | Shipped |
 | - | - | node service type | `docs/guides/services/node.mdx` | Shipped |
 | - | - | stop a service cleanly (signal, grace period, exit code) | `docs/guides/services/stop-cleanly.mdx` | Shipped |
 | - | - | TypeScript toolchain on a Node service | `docs/guides/services/node-typescript.mdx` | Shipped |
@@ -321,6 +321,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | SQLite file target for db import, export, snapshot, restore, and reset | `docs/guides/tooling/sqlite-database.mdx` | Shipped |
 | - | - | orphaned native snapshot inspection (`meta:snapshots:gc`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | streaming dumps through stdout and stdin (`db:export -`, `db:import -`, `db:seed -`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
+| - | - | resolve relative dump and snapshot source paths from the invocation directory | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | git worktree as its own app with a seeded database | `docs/guides/tooling/git-worktrees.mdx` | Shipped |
 | L3-PARITY-07 | US-580 | app plan cache refresh | `docs/guides/cli/cache-refresh.mdx` | Shipped |
 | L3-PARITY-07 | US-580 | CLI verbosity, renderer modes, and debug output | `docs/guides/cli/verbosity-and-debug.mdx` | Shipped |

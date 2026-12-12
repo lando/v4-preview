@@ -1,44 +1,21 @@
 import { expect, test } from "bun:test";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { APP_LABEL, APP_ROOT_LABEL, PARKED_LABEL } from "../src/labels.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 import { inspect } from "../src/podman/inspect.ts";
 
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "inspect-state", runtime: 4 as const };
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
-  type: "node",
-  provider: ProviderId.make("podman"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+const service: ServicePlan = makeServicePlanFixture({ type: "node", provider: ProviderId.make("podman") });
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("inspect-state"),
   name: "inspect-state",
   slug: "inspect-state",
   root: AbsolutePath.make("/tmp/inspect-state"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 test("projects mounts, connections, and stop settings from one container inspect request", async () => {
   const requests: string[] = [];

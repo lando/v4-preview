@@ -24,7 +24,7 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 
 interface EventSink {
   readonly events: LandoEvent[];

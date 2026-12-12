@@ -8,7 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit } from "effect";
 import { CONTAINER_HELPER_COMMANDS } from "../src/container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
@@ -19,13 +20,8 @@ const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appId = AppId.make("compose-knob-bringup");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-27T00:00:00Z"),
-  source: "container-runtime/compose-knobs-bringup.test.ts",
-  runtime: 4 as const,
-};
 
-const baseService: ServicePlan = {
+const baseService: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "web",
   provider: providerId,
@@ -57,37 +53,27 @@ const baseService: ServicePlan = {
       publication: { bindAddress: "127.0.0.1", hostPort: 18080 },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const planWithCompose = (
   compose?: Record<string, unknown>,
   hostAliases: ServicePlan["hostAliases"] = [],
 ): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     ...baseService,
     hostAliases,
     extensions: compose === undefined ? {} : { compose },
-  };
-  return {
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "Compose Knob Bringup",
     slug: "compose-knob-bringup",
     root: AbsolutePath.make("/tmp/lando-compose-knob-bringup"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
     networking: { perAppBridge: { name: "compose-knob-network", driver: "bridge" } },
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const makeFakeApi = () => {
@@ -156,7 +142,7 @@ describe("Podman Compose knob bring-up realization", () => {
       const fake = makeFakeApi();
       const plan = planWithCompose();
       const target = PortablePath.make(path);
-      const service: ServicePlan = {
+      const service: ServicePlan = makeServicePlanFixture({
         ...baseService,
         mounts: [
           {
@@ -169,7 +155,7 @@ describe("Podman Compose knob bring-up realization", () => {
           },
           { type: "tmpfs", target, readOnly: false, options: "size=64m" },
         ],
-      };
+      });
       const exit = await Effect.runPromiseExit(
         bringUp({ ...plan, services: { [service.name]: service } }, { api: fake.api, ctx }),
       );

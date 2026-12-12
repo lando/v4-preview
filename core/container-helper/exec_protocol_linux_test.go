@@ -18,6 +18,7 @@ func TestExecFrameRoundTrip(t *testing.T) {
 		{"eof", execFrameEOF, nil},
 		{"sigint", execFrameSignal, []byte{execSignalInterrupt}},
 		{"sigterm", execFrameSignal, []byte{execSignalTerminate}},
+		{"resize", execFrameResize, []byte{0, 120, 0, 40}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,6 +71,10 @@ func TestExecFrameRejectsInvalid(t *testing.T) {
 		{"signal-empty", execEncodeFrame(execFrameSignal, nil)},
 		{"signal-bad", execEncodeFrame(execFrameSignal, []byte{9})},
 		{"signal-long", execEncodeFrame(execFrameSignal, []byte{2, 2})},
+		{"resize-short", execEncodeFrame(execFrameResize, []byte{0, 80, 0})},
+		{"resize-long", execEncodeFrame(execFrameResize, []byte{0, 80, 0, 24, 0})},
+		{"resize-zero-columns", execEncodeFrame(execFrameResize, []byte{0, 0, 0, 24})},
+		{"resize-zero-rows", execEncodeFrame(execFrameResize, []byte{0, 80, 0, 0})},
 		{"oversize-len", oversize},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

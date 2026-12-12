@@ -108,6 +108,8 @@ export const TelemetryConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(
     withDefaultKey(true, { description: "Allow the CLI to send usage telemetry. Set false to opt out." }),
   ),
+}).annotate({
+  description: "Opt-out configuration for anonymous CLI usage telemetry.",
 });
 export type TelemetryConfig = typeof TelemetryConfig.Type;
 

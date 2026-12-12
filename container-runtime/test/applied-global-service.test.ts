@@ -8,7 +8,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { DateTime } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { ownsAppliedGlobalService } from "../src/applied-global-service.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 
@@ -16,7 +16,7 @@ test("a global container is owned by the root its labels were written with, not 
   // Given a global plan whose location differs from its canonical owner root, and a container
   // labelled by the one container-label producer.
   const appRoot = AbsolutePath.make("/private/data/global");
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("global"),
     name: "global",
     slug: "global",
@@ -24,27 +24,14 @@ test("a global container is owned by the root its labels were written with, not 
     identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
     provider: ProviderId.make("lando"),
     services: {
-      [ServiceName.make("traefik")]: {
+      [ServiceName.make("traefik")]: makeServicePlanFixture({
         name: ServiceName.make("traefik"),
         type: "compose",
         provider: ProviderId.make("lando"),
         artifact: { kind: "ref", ref: "traefik:3" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-        extensions: {},
-      },
+      }),
     },
-    stores: [],
-    routes: [],
-    fileSync: [],
-    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-    extensions: {},
-  };
+  });
   const labels = containerOwnershipLabels(plan, "traefik");
   const row: ServiceRuntimeInfo = {
     app: plan.id,

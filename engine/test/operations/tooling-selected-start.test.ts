@@ -2,13 +2,16 @@ import { expect, test } from "bun:test";
 import { ServiceExecError, ServiceNotFoundError, ServiceStartError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppliedAppPlan,
   type LandofileEvents,
   PortNumber,
   ServiceName,
   type ServiceRunStatus,
   type ToolingTaskShape,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { type ServiceRuntimeInfo, ShellRunner } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
@@ -25,15 +28,15 @@ const appserver = ServiceName.make("appserver");
 const cache = ServiceName.make("cache");
 const worker = ServiceName.make("worker");
 const dependency = { service: cache, condition: "service_started", required: true } as const;
-const appPlan: AppPlan = {
+const appPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   primaryService: appserver,
   services: {
-    [appserver]: { ...web, name: appserver, dependsOn: [dependency] },
-    [cache]: { ...web, name: cache },
-    [worker]: { ...web, name: worker, dependsOn: [dependency] },
+    [appserver]: makeServicePlanFixture({ ...web, name: appserver, dependsOn: [dependency] }),
+    [cache]: makeServicePlanFixture({ ...web, name: cache }),
+    [worker]: makeServicePlanFixture({ ...web, name: worker, dependsOn: [dependency] }),
   },
-};
+});
 const app = { kind: "user", id: appPlan.id, root: appPlan.root } as const;
 const providerFailure = {
   providerId: appPlan.provider,
@@ -51,11 +54,11 @@ const fixture = (
 ) => {
   const observed = new Map<ServiceName, ServiceRunStatus>();
   const parked = new Set<ServiceName>(initiallyParked);
-  const appliedPlans: AppPlan[] = [];
+  const appliedPlans: AppliedAppPlan[] = [];
   if (status !== "inspect-failed" && status !== "absent") observed.set(appserver, status);
   const applied: string[][] = [];
   const executed: Array<{ readonly service: string; readonly user?: string }> = [];
-  let record: AppPlan | undefined;
+  let record: AppliedAppPlan | undefined;
   const fixture = makeHarness({
     plannedApp: appPlan,
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => (id === appPlan.id ? record : undefined)),
@@ -97,7 +100,7 @@ const fixture = (
     onApply: (selected, options) =>
       Effect.sync(() => {
         applied.push(Object.keys(selected.services).sort());
-        appliedPlans.push(selected);
+        appliedPlans.push(appliedPlanRecord(selected));
       }).pipe(
         Effect.andThen(
           startFailure === undefined || startFailure === "command-exits"
@@ -112,7 +115,7 @@ const fixture = (
                   if (held === true) parked.add(name);
                   else parked.delete(name);
                 }
-                record = options?.recordedPlan ?? selected;
+                record = options?.recordedPlan ?? appliedPlanRecord(selected);
               })
             : Effect.fail(startFailure),
         ),

@@ -6,6 +6,7 @@ import ts from "@typescript/typescript6";
 
 import { getLastRunCacheStats, runRuleSet } from "../../../../scripts/boundary/engine.ts";
 import { formatViolation, sortViolations } from "../../../../scripts/boundary/format.ts";
+import { invocationCwdRule } from "../../../../scripts/boundary/rules/invocation-cwd.ts";
 import type { BoundaryRule, RuleScope } from "../../../../scripts/boundary/types.ts";
 
 let root: string;
@@ -266,4 +267,23 @@ describe("boundary violation formatting", () => {
     // Then
     expect(formatted).toEqual(["a/first.ts:2: earlier", "a/first.ts:8: later", "z/last.ts:1: z"]);
   });
+});
+
+test("invocation cwd rule refuses ambient reads but permits host ingress and embedded scripts", async () => {
+  await Promise.all([
+    write("core/src/cli/commands/relative.ts", "const cwd = process.cwd();"),
+    write(
+      "plugins/example/src/path.ts",
+      'import { cwd as current } from "node:process"; const read = globalThis.process["cwd"];',
+    ),
+    write("engine/src/services/host-execution-context.ts", "const cwd = process.cwd();"),
+    write("plugins/example/src/script.ts", "const body = `process.cwd()`;"),
+    write("plugins/example/src/good.ts", "const cwd = yield* RuntimeCwd;"),
+  ]);
+  const result = await runRuleSet([invocationCwdRule], root);
+  expect(result.get(invocationCwdRule.id)?.violations.map((violation) => violation.file)).toEqual([
+    "core/src/cli/commands/relative.ts",
+    "plugins/example/src/path.ts",
+    "plugins/example/src/path.ts",
+  ]);
 });

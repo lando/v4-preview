@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { AppPlan } from "./app-plan.ts";
+import { AnyAppPlan } from "./app-plan.ts";
 import { RouteHostname } from "./hostname.ts";
 import { AppId, PortNumber, ServiceName } from "./primitives.ts";
 
@@ -121,7 +121,7 @@ export type ShareStopAppResult = typeof ShareStopAppResult.Type;
 export const TunnelStartRequest = Schema.Struct({
   app: AppId,
   target: TunnelTarget,
-  plan: Schema.optionalKey(AppPlan),
+  plan: Schema.optionalKey(AnyAppPlan),
   provider: Schema.optionalKey(TunnelIdentifier),
   detached: Schema.optionalKey(Schema.Boolean),
   metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),

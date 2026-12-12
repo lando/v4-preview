@@ -1,5 +1,4 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
 import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
@@ -9,10 +8,11 @@ import { forgetAppliedPlanUnlessKept, rememberAppliedPlan } from "@lando/contain
 import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { isPathWithin } from "@lando/paths";
 import type { ScenarioProps } from "@lando/sdk/docs/components";
 import { ProxyApplyError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, ProviderId } from "@lando/sdk/schema";
 import {
   RouterService,
   RuntimeProviderRegistry,
@@ -38,12 +38,7 @@ const canonicalPath = (path: string): Effect.Effect<string> =>
     ),
   );
 
-const planAppRoot = (plan: AppPlan): string => plan.identity?.appRoot ?? plan.root;
-
-const planMatchesRoot = (appRoot: string, root: string): boolean => {
-  const child = relative(appRoot, root);
-  return child === "" || (!child.startsWith("..") && !isAbsolute(child));
-};
+const planAppRoot = (plan: AppPlanBase): string => plan.identity?.appRoot ?? plan.root;
 
 const appliedPlanStateRoot = AbsolutePath.make("/lando-scenario-provider-state");
 
@@ -84,7 +79,7 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
       Effect.map(
         ([canonical, plans]) =>
           plans
-            .filter((plan) => planMatchesRoot(planAppRoot(plan), canonical))
+            .filter((plan) => isPathWithin(planAppRoot(plan), canonical))
             .sort((left, right) => planAppRoot(right).length - planAppRoot(left).length)[0],
       ),
     );

@@ -14,7 +14,7 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { BUILT_IN_COMMAND_FACTS } from "../../built-in-command-facts";
-import { appConfigMcpSpecs } from "../../command-specs/app/config";
+import { appConfigMcpSpecs } from "../../command-specs/app-config";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import type { LandoCommandSpec } from "../../spec/command-spec";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";

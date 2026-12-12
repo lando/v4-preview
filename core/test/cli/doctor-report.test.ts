@@ -23,7 +23,7 @@ import {
 import { DeprecationService } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry, yamlRoundTripCorpus, yamlRoundTripRecord } from "@lando/sdk/test";
 import { Cause, type Context, DateTime, Effect, Exit, Layer, Schema } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import type { DoctorOptions } from "../../src/cli/commands/doctor.ts";
 import { appConfigFindings, appConfigForReport } from "../../src/cli/commands/doctor-app-config";
 import type {

@@ -17,7 +17,7 @@ and waits for the PHP-FPM backend to be healthy before starting nginx.
 ## Generated services
 
 - `web`: `nginx`, serves `/app` and forwards PHP requests to `appserver` via FastCGI.
-- `appserver`: `php:8.4` by default, with `via: fpm`, `framework: none`, and app-root webroot `.`.
+- `appserver`: `php:8.4` by default, with `via: fpm` and app-root webroot `.`.
   This is the primary service for tooling, with no separate HTTP route.
 - `database`: `mariadb`.
 

@@ -1,5 +1,5 @@
 import { unscopedFailureReason } from "@lando/sdk/command-result";
-import { type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { type AppPlanBase, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Graph } from "effect";
 
 import {
@@ -24,7 +24,7 @@ export type ServiceStopOutcome<A, E> =
 
 interface ServiceStopScheduleOptions<A, E, R> {
   readonly concurrency: number;
-  readonly recorded?: AppPlan;
+  readonly recorded?: AppPlanBase;
   readonly stops?: PlannedServiceStops;
   readonly stop: (service: ServicePlan) => Effect.Effect<A, E, R>;
 }
@@ -38,7 +38,10 @@ interface PlannedServiceStops {
  * Reverse the start graph's service edges without its gates. The record supplies only `dependsOn`
  * because it describes the running containers. Even optional start edges must order a stop.
  */
-export const buildServiceStopGraph = (plan: AppPlan, recorded?: AppPlan): ScheduleGraph<ServicePlan> => {
+export const buildServiceStopGraph = (
+  plan: AppPlanBase,
+  recorded?: AppPlanBase,
+): ScheduleGraph<ServicePlan> => {
   const start = buildServiceStartGraph(withRecordedDependencies(plan, recorded));
   const edges: ScheduleEdge[] = [];
   for (const node of start.nodes) {
@@ -55,9 +58,9 @@ export const buildServiceStopGraph = (plan: AppPlan, recorded?: AppPlan): Schedu
   return { nodes, edges };
 };
 
-const withRecordedDependencies = (plan: AppPlan, recorded: AppPlan | undefined): AppPlan => {
+const withRecordedDependencies = (plan: AppPlanBase, recorded: AppPlanBase | undefined): AppPlanBase => {
   if (recorded === undefined || recorded.id !== plan.id || recorded.root !== plan.root) return plan;
-  const services: AppPlan["services"] = Object.fromEntries(
+  const services: AppPlanBase["services"] = Object.fromEntries(
     Object.entries(plan.services).map(([name, service]) => {
       const recordedService = Object.hasOwn(recorded.services, name)
         ? recorded.services[ServiceName.make(name)]
@@ -88,7 +91,7 @@ const serviceStopGraphIsAcyclic = (graph: ScheduleGraph<ServicePlan>): boolean =
     }),
   );
 
-export const planServiceStops = (plan: AppPlan, recorded?: AppPlan): PlannedServiceStops => {
+export const planServiceStops = (plan: AppPlanBase, recorded?: AppPlanBase): PlannedServiceStops => {
   const graph = buildServiceStopGraph(plan, recorded);
   return { graph, acyclic: serviceStopGraphIsAcyclic(graph) };
 };
@@ -99,7 +102,7 @@ export const planServiceStops = (plan: AppPlan, recorded?: AppPlan): PlannedServ
  * Cycles use the legacy serial, fail-fast order.
  */
 export const runServiceStopSchedule = Effect.fn("RuntimeProvider.stopSchedule")(function* <A, E, R>(
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: ServiceStopScheduleOptions<A, E, R>,
 ): Effect.fn.Return<ReadonlyArray<ServiceStopOutcome<A, E>>, E, R> {
   const stops = options.stops ?? planServiceStops(plan, options.recorded);

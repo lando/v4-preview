@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-
+import { ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { dockerPullDialect, libpodPullDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { ensureImage, makeEnsureImage, serviceImagePlatform } from "../src/image-ensure.ts";
@@ -18,26 +18,13 @@ const podmanCtx = {
   env: {},
 } as const;
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-  source: "container-runtime/image-ensure.test.ts",
-  runtime: 4 as const,
-};
-
-const service = (compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "test",
-  provider: ProviderId.make("docker"),
-  artifact: { kind: "ref", ref: "nginx:1.27" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+const service = (compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    type: "test",
+    provider: ProviderId.make("docker"),
+    artifact: { kind: "ref", ref: "nginx:1.27" },
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const inspectBody = (input: {
   readonly os?: string;
@@ -386,10 +373,11 @@ describe("ensureImage", () => {
 });
 
 describe("ensureImage for a Lando-built image", () => {
-  const producedService = (compose?: Record<string, unknown>): ServicePlan => ({
-    ...service(compose),
-    artifact: { kind: "ref", ref: "lando-build-docker-web-key", origin: "build" },
-  });
+  const producedService = (compose?: Record<string, unknown>): ServicePlan =>
+    makeServicePlanFixture({
+      ...service(compose),
+      artifact: { kind: "ref", ref: "lando-build-docker-web-key", origin: "build" },
+    });
 
   test.each([
     ["a missing image", { inspectStatus: 404 }, false, undefined],

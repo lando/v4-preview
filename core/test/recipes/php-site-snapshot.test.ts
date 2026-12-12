@@ -11,12 +11,13 @@ test.each(["drupal", "drupal-cms", "drupal-contrib"])(
     const second = fpm.document.services?.[ServiceName.make("appserver")];
     expect(first).toMatchObject({
       type: "php:8.4",
-      framework: "drupal",
       composer: "2",
       port: 80,
       allowOverride: true,
     });
-    expect(second).toMatchObject({ type: "php:8.4", framework: "drupal", composer: "2", via: "fpm" });
+    expect(first?.framework).toBeUndefined();
+    expect(second).toMatchObject({ type: "php:8.4", composer: "2", via: "fpm" });
+    expect(second?.framework).toBeUndefined();
     expect(second?.routes).toBeUndefined();
     expect(second?.port).toBeUndefined();
     expect(fpm.document.services?.[ServiceName.make("edge")]).toMatchObject({

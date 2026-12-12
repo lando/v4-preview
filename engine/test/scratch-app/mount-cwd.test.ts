@@ -7,6 +7,7 @@ import {
   ServiceName,
   serviceAppMount,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Result } from "effect";
 import { resolveScratchIsolation } from "../../src/scratch-app/isolation-options.ts";
 import { addScratchCwdMount, rebindScratchAppMounts } from "../../src/scratch-app/mount-isolation.ts";
@@ -43,20 +44,20 @@ test.each([
       mode: "two-way-safe" as const,
       excludes: [],
     };
-    const input: AppPlan = {
+    const input: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make("/old"),
       primaryService: web.name,
       services: {
-        [worker]: { ...web, name: worker, mounts: [appBind] },
-        [web.name]: { ...web, mounts: [replaced] },
+        [worker]: makeServicePlanFixture({ ...web, name: worker, mounts: [appBind] }),
+        [web.name]: makeServicePlanFixture({ ...web, mounts: [replaced] }),
       },
       fileSync: [
         { engineId: "mutagen", session },
         { engineId: "mutagen", session: { ...session, service: worker } },
         { engineId: "mutagen", session: { ...session, mountKey: "other-key" } },
       ],
-    };
+    });
     // When an explicit target replaces the primary app bind.
     const { cwdTarget } = Result.getOrThrow(
       resolveScratchIsolation({ kind: "fork" }, { cwdMountTarget: requested }),
@@ -83,10 +84,11 @@ test.each([
 test("mount cwd refuses a plan without a primary when multiple services could receive the bind", () => {
   const { primaryService: _, ...withoutPrimary } = plan;
   const worker = ServiceName.make("worker");
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...withoutPrimary,
-    services: { [web.name]: web, [worker]: { ...web, name: worker } },
-  };
+    services: { [web.name]: web, [worker]: makeServicePlanFixture({ ...web, name: worker }) },
+    primaryService: undefined,
+  });
 
   const result = addScratchCwdMount(input, PortablePath.make("/caller"), "/cwd");
 
@@ -104,15 +106,16 @@ test("mount cwd removes only the rebound app bind's file-sync session", async ()
     mode: "two-way-safe" as const,
     excludes: [],
   };
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
     root: AbsolutePath.make("/old"),
-    services: { [web.name]: { ...web, mounts: [appBind] } },
+    services: { [web.name]: makeServicePlanFixture({ ...web, mounts: [appBind] }) },
     fileSync: [
       { engineId: "mutagen", session },
       { engineId: "mutagen", session: { ...session, mountKey: "other-key" } },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   // When the cwd replaces the app source.
   const result = rebindScratchAppMounts(input, "/cwd");
   // Then only the app session disappears and its bind becomes ordinary.
@@ -132,18 +135,19 @@ test("mount cwd removes only the rebound app bind's file-sync session", async ()
 
 test("mount cwd uses the planned primary and replaces an occupied target", () => {
   // Given a volume at the requested target and a shallower tmpfs.
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         mounts: [
           { type: "volume", store: "old", target: PortablePath.make("/work/app"), readOnly: false },
           { type: "tmpfs", target: PortablePath.make("/work"), readOnly: false },
         ],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   // When cwd is mounted over the occupied target.
   const result = addScratchCwdMount(input, PortablePath.make("/work/app"), "/cwd");
   // Then the replacement is unique and sorted after its parent.
@@ -162,13 +166,13 @@ test("mount cwd uses the planned primary and replaces an occupied target", () =>
 
 test("mount cwd at another target adds a bind there and leaves the app mount alone", () => {
   // Given an app bind with a sync session and another mount at the requested target.
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         mounts: [appBind, { type: "tmpfs", target: PortablePath.make("/occupied"), readOnly: false }],
-      },
+      }),
     },
     fileSync: [
       {
@@ -184,7 +188,8 @@ test("mount cwd at another target adds a bind there and leaves the app mount alo
         },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   // When cwd requests that destination.
   const result = addScratchCwdMount(input, PortablePath.make("/occupied"), "/cwd");
   // Then the app bind and its session stay, and the cwd bind replaces the occupant.
@@ -220,12 +225,13 @@ test("mount cwd moves app-relative binds and keeps absolute binds", async () => 
     realization: "passthrough",
   };
   const { mountKey: _key, ...passthroughApp } = { ...appBind, realization: "passthrough" as const };
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
-    services: { [web.name]: { ...web, mounts: [passthroughApp, unrelated, nested] } },
+    services: { [web.name]: makeServicePlanFixture({ ...web, mounts: [passthroughApp, unrelated, nested] }) },
     root: AbsolutePath.make("/old"),
     fileSync: [],
-  };
+    primaryService: plan.primaryService,
+  });
   // When the cwd replaces the app source at the same target.
   const result = rebindScratchAppMounts(input, "/cwd");
   // Then the mirrored bind follows the cwd and the unrelated bind is untouched.

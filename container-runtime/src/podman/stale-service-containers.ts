@@ -2,7 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import type { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type ContainerBringDownReceipt,
   type ContainerDisposition,
   ProviderId,
@@ -62,7 +62,7 @@ export const listLabeledServiceContainers = (
  * serviceContainerName. Excludes role-labeled helpers and foreign ownership.
  */
 export const selectStaleServiceContainers = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   providerId: string,
   containers: ReadonlyArray<LabeledServiceContainer>,
   receipts: readonly AdoptionReceipt[] = [],
@@ -116,7 +116,7 @@ export const bringDownStaleServiceContainers = Effect.fn("RuntimeProvider.bringD
   function* (
     api: EngineHttpApi,
     ctx: ProviderErrorContext,
-    plan: AppPlan,
+    plan: AppPlanBase,
     stale: {
       readonly containers: ReadonlyArray<StaleServiceContainer>;
       readonly disposition: ContainerDisposition;

@@ -22,10 +22,7 @@ export interface ContributorTestPreset extends TestSelectors {
 }
 
 export const UNIT_SHARD_COUNT = 4;
-export const NIGHTLY_TIER_TESTS = [
-  "core/test/scripts/codegen-ci.test.ts",
-  "core/test/build/linux-acceptance-criteria-10-14.test.ts",
-] as const;
+export const NIGHTLY_TIER_TESTS = ["core/test/build/linux-acceptance-criteria-10-14.test.ts"] as const;
 const builds = CI_PLATFORMS.map(({ id }) => ({ workflow: "ci.yml", job: `build-${id}` }));
 const providers = CI_PLATFORMS.map(({ id }) => ({
   workflow: "ci.yml",
@@ -100,6 +97,17 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "guide-fixtures",
+    noOrphans: true,
+    paths: [
+      "landofile/test/pipeline/golden-corpus.test.ts",
+      "landofile/test/provenance-invariant.test.ts",
+      "sdk/test/schema/landofile-parity.test.ts",
+      "core/test/guides/fixture-lint-plan-parity.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "guide-scenarios-linux-x64-runner" }],
+  },
+  {
     id: "native-lock",
     paths: [
       "state-store/test/state/native-lock.test.ts",
@@ -123,11 +131,6 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
   },
   {
-    id: "exec-umask",
-    paths: ["container-runtime/test/exec-umask.test.ts"],
-    jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
-  },
-  {
     id: "loopback-forwarder-darwin",
     paths: ["plugins/proxy-traefik/test/loopback-forwarder-darwin.integration.test.ts"],
     unit: "exclude",
@@ -146,6 +149,10 @@ export const TEST_SELECTIONS = [
       "core/test/build/compiled-project-isolation.integration.test.ts",
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
+      "core/test/build/plugin-authoring-compiled.integration.test.ts",
+      "core/test/cli/plugin-new-publish.test.ts",
+      "core/test/plugins/authoring-kit-validation.test.ts",
+      "paths/test/host-directory.test.ts",
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",
@@ -471,7 +478,6 @@ export const TEST_SELECTIONS = [
       "plugins/service-lando/test/tomcat-port.test.ts",
       "core/test/scripts/tomcat-update.test.ts",
       "core/test/scripts/tomcat-catalog.test.ts",
-      "core/test/build/tomcat-bump-workflow.test.ts",
     ],
     jobs: [{ workflow: "tomcat-bump.yml", job: "bump" }],
   },
@@ -482,17 +488,12 @@ export const TEST_SELECTIONS = [
       "plugins/service-lando/test/node-inference.test.ts",
       "core/test/scripts/node-releases-update.test.ts",
       "core/test/scripts/node-releases-catalog.test.ts",
-      "core/test/build/node-releases-bump-workflow.test.ts",
     ],
     jobs: [{ workflow: "node-releases-bump.yml", job: "bump" }],
   },
   {
     id: "xdebug-bump",
-    paths: [
-      "core/test/scripts/xdebug-update.test.ts",
-      "core/test/build/xdebug-bump-workflow.test.ts",
-      "plugins/service-lando/test/php-xdebug.test.ts",
-    ],
+    paths: ["core/test/scripts/xdebug-update.test.ts", "plugins/service-lando/test/php-xdebug.test.ts"],
     jobs: [{ workflow: "xdebug-bump.yml", job: "bump" }],
   },
 ] as const satisfies readonly TestSelection[];
@@ -504,10 +505,9 @@ export const TEST_PRESETS = [
     ignore: ["**/*.integration.test.ts"],
     paths: [
       "sdk/test/schema/",
-      "core/test/build/x-extension-*.test.ts",
       "core/test/build/schema-snapshot.test.ts",
-      "core/test/build/schema-compatibility*.test.ts",
-      "scripts/schema-compatibility/",
+      "core/test/build/persisted-store-registration.test.ts",
+      "core/test/build/persisted-store-roundtrip.test.ts",
     ],
   },
   {

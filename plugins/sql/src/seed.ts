@@ -25,20 +25,23 @@ import type { SqlPlan } from "./views.ts";
 export const executeSeed = Effect.fn("Sql.seed")(function* (
   deps: SqlRecoveryDeps & { readonly exec: SqlExec },
   context: SqlRecoveryContext,
-  input: Parameters<typeof runImport>[2] & {
-    readonly snapshot?: SnapshotInfo;
-    readonly source?: {
-      readonly plan: SqlPlan;
-      readonly endpoint: Omit<
-        Extract<DataTransferSpec["from"], { readonly _tag: "serviceCmd" }>,
-        "env" | "secrets"
-      > & {
-        readonly env: Environment;
-      };
-      readonly database: string;
-      readonly credentials: ReadonlyArray<EnvironmentValue>;
-      readonly redactionTokens: string[];
-    };
+  input: Omit<Parameters<typeof runImport>[2], "file" | "expectedDigest"> & {
+    readonly source:
+      | { readonly kind: "dump"; readonly file: string; readonly expectedDigest: string }
+      | { readonly kind: "snapshot"; readonly snapshot: SnapshotInfo }
+      | {
+          readonly kind: "app";
+          readonly app: {
+            readonly plan: SqlPlan;
+            readonly endpoint: Omit<
+              Extract<DataTransferSpec["from"], { readonly _tag: "serviceCmd" }>,
+              "env" | "secrets"
+            > & { readonly env: Environment };
+            readonly database: string;
+            readonly credentials: ReadonlyArray<EnvironmentValue>;
+            readonly redactionTokens: string[];
+          };
+        };
     readonly store: VolumeRef;
     readonly failedSeedResetTarget?: Effect.Effect<string | undefined> | undefined;
   },
@@ -67,25 +70,23 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
   if (count !== 0) {
     return yield* Effect.fail(reject(status));
   }
-  const seedHandle = input.snapshot === undefined ? undefined : snapshotHandle(input.snapshot);
-  if (input.snapshot !== undefined) {
-    yield* requireSeedCompatibleSnapshot(input.snapshot, context);
-  }
+  const source = input.source;
+  if (source.kind === "snapshot") yield* requireSeedCompatibleSnapshot(source.snapshot, context);
   const operationId = randomUUID();
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       if (!(yield* state.begin(operationId))) return yield* Effect.fail(reject("in-progress"));
       const seeded = Effect.gen(function* () {
         yield* context.verifyVolume;
-        if (input.source !== undefined) {
-          const registered = yield* registerSqlCredentials(input.source.plan, input.source.credentials);
-          input.source.redactionTokens.push(...registered.substringTokens);
-          const sourceEnv = yield* resolveSqlEnvironment(input.source.endpoint.env);
+        if (source.kind === "app") {
+          const registered = yield* registerSqlCredentials(source.app.plan, source.app.credentials);
+          source.app.redactionTokens.push(...registered.substringTokens);
+          const sourceEnv = yield* resolveSqlEnvironment(source.app.endpoint.env);
           const targetEnv = yield* resolveSqlEnvironment(input.env);
           const targetSecrets = input.secrets();
           return yield* deps.transfer({
             from: {
-              ...input.source.endpoint,
+              ...source.app.endpoint,
               env: sourceEnv,
               secrets: registered.secrets,
             },
@@ -93,20 +94,20 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
               _tag: "serviceCmd",
               app: AppId.make(input.plan.id),
               service: ServiceName.make(input.service),
-              command: loadCommand(input.family, input.creds, input.source.database),
+              command: loadCommand(input.family, input.creds, source.app.database),
               env: targetEnv,
               secrets: targetSecrets,
             },
             overwrite: true,
           });
         }
-        return yield* seedHandle === undefined
-          ? runImport(deps, deps.exec, input)
+        return yield* source.kind === "dump"
+          ? runImport(deps, deps.exec, { ...input, file: source.file, expectedDigest: source.expectedDigest })
           : Effect.gen(function* () {
               if (context.running) yield* context.suspend;
               yield* context.verifyVolume;
               yield* deps.restore(
-                seedHandle,
+                snapshotHandle(source.snapshot),
                 { ...input.store, store: identity.nativeName },
                 { mode: "seed" },
               );

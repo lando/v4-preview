@@ -1,11 +1,11 @@
 import { systemDatabaseRefusal } from "@lando/sdk/database-creds";
-import type { AppPlan, ConfigLintViolation } from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation } from "@lando/sdk/schema";
 
 /**
  * Reports a database service whose `creds.database` names a system database of its family. Lando
  * never defaults to one, so the name is authored; the refusal owns the message and remediation.
  */
-export const systemDatabaseLintFindings = (plan: Pick<AppPlan, "services">): ConfigLintViolation[] =>
+export const systemDatabaseLintFindings = (plan: Pick<AppPlanBase, "services">): ConfigLintViolation[] =>
   Object.values(plan.services).flatMap((service) => {
     const connection = service.connection;
     if (connection === undefined) return [];

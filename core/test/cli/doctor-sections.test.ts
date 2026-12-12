@@ -8,7 +8,8 @@ import { ConfigService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import * as StateStore from "@lando/state-store/service";
 import { Context, Effect, Layer, Schema } from "effect";
-import { inputDoctorOptions, metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor";
+import { validateCliFlagValues } from "../../src/cli/command-input";
+import { inputDoctorOptions, metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor";
 import { HostDnsResolver } from "../../src/cli/commands/doctor-host-dns";
 import { collectDoctorReport } from "../../src/cli/commands/doctor-report";
 import {
@@ -17,7 +18,6 @@ import {
   independentSection,
   runtimeSection,
 } from "../../src/cli/commands/doctor-sections";
-import { validateCliFlagValues } from "../../src/cli/flag-value-validation";
 
 const finding = (name: string) => ({
   checks: [{ name, status: "pass" as const, severity: "info" as const, context: {}, solutions: [] }],

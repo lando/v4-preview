@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, LoadScopedLandofile, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  LoadScopedLandofile,
+  ProviderId,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -57,11 +63,11 @@ test.each(
     const applied =
       operation === "global-destroy"
         ? globalPlanAt(root)
-        : {
+        : appliedPlanRecord({
             ...plan,
             root,
             identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-          };
+          });
     const provider = {
       ...TestRuntimeProvider,
       id: "lando",
@@ -77,12 +83,17 @@ test.each(
         }),
     };
     const harness = makeHarness({
-      plannedApp: applied,
+      plannedApp: { ...applied, events: {} },
       appliedPlans: [applied],
       selectProvider: () => Effect.succeed(provider),
       resolveAppliedPlan: () => Effect.succeed(applied),
     });
-    const target = { plan: applied, root, app: { kind: "user" as const, id: applied.id, root } };
+    const target = {
+      phase: "applied" as const,
+      plan: applied,
+      root,
+      app: { kind: "user" as const, id: applied.id, root },
+    };
     const global =
       operation === "global-destroy"
         ? await globalTeardownHarness(base, {
@@ -184,10 +195,14 @@ test("destroy with an explicit provider reads only that provider's applied state
   try {
     const root = AbsolutePath.make(join(base, "app"));
     await mkdir(root);
-    const applied = { ...plan, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } };
+    const applied = appliedPlanRecord({
+      ...plan,
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    });
     let running = false;
     const harness = makeHarness({
-      plannedApp: applied,
+      plannedApp: { ...applied, events: {} },
       appliedPlans: [applied],
       resolveAppliedPlan: () => Effect.succeed(applied),
       providerOverrides: {
@@ -209,7 +224,7 @@ test("destroy with an explicit provider reads only that provider's applied state
         const registry = yield* RuntimeProviderRegistry;
         return yield* destroyApp(
           { yes: true, providerId: ProviderId.make("lando") },
-          { plan: applied, root, app: { kind: "user", id: applied.id, root } },
+          { phase: "applied", plan: applied, root, app: { kind: "user", id: applied.id, root } },
         ).pipe(
           Effect.provideService(
             RuntimeProviderRegistry,

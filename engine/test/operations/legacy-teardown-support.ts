@@ -1,5 +1,11 @@
-import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
   resolveAppliedPlanEvidence,
@@ -7,10 +13,11 @@ import {
 } from "../../src/providers/applied-state-resolution.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
-export const current = {
+export const current: AppPlan = makeAppPlanFixture({
   ...plan,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-} satisfies AppPlan;
+  primaryService: plan.primaryService,
+});
 export const stale = { ...current, id: AppId.make("previous"), name: "previous", slug: "previous" };
 export const target = {
   plan: current,
@@ -19,11 +26,13 @@ export const target = {
 };
 
 export const fixture = (root = current.root) => {
-  const applied = [stale, current].map((plan) => ({
-    ...plan,
-    root,
-    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  }));
+  const applied: AppliedAppPlan[] = [stale, current].map((entry) =>
+    appliedPlanRecord({
+      ...entry,
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    }),
+  );
   const containers = new Set(applied.map((plan) => plan.id));
   const running = new Set(applied.map((plan) => plan.id));
   const volumes = new Set(applied.map((plan) => plan.id));

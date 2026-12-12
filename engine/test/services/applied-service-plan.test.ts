@@ -8,7 +8,11 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 
 import { appliedServicePlan } from "../../src/services/execution-identity.ts";
@@ -35,34 +39,30 @@ const service = (name: string, projectUser?: ServicePlan["projectUser"]): Servic
     extensions: {},
   }) as ServicePlan;
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("applied"),
   name: "Applied",
   slug: "applied",
   root: AbsolutePath.make("/tmp/applied"),
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const registry = (result: () => Promise<AppPlan | undefined>) =>
   makeTestRuntimeProviderRegistry({ readAppliedPlanStrict: () => Effect.promise(result) });
 
 describe("appliedServicePlan", () => {
   test("returns the applied service, not the desired one", async () => {
-    const desired: AppPlan = {
+    const desired: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [ServiceName.make("web")]: service("web", { name: "node", uid: 1000, gid: 1000 }) },
-    };
-    const applied: AppPlan = {
+      primaryService: plan.primaryService,
+    });
+    const applied: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [ServiceName.make("web")]: service("web", { name: "www-data", uid: 33, gid: 33 }) },
-    };
+      primaryService: plan.primaryService,
+    });
     const resolved = await Effect.runPromise(
       appliedServicePlan(
         registry(async () => applied),
@@ -87,15 +87,17 @@ describe("appliedServicePlan", () => {
   test("asks for this app's exact applied plan, never an enclosing app's", async () => {
     // Applied-state resolution can walk up from the app root, so asking the
     // ancestor question would let a parent plan answer for a nested app.
-    const nested: AppPlan = {
+    const nested: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("nested"),
       root: AbsolutePath.make("/tmp/applied/nested"),
-    };
-    const parent: AppPlan = {
+      primaryService: plan.primaryService,
+    });
+    const parent: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [ServiceName.make("web")]: service("web", { name: "www-data", uid: 33, gid: 33 }) },
-    };
+      primaryService: plan.primaryService,
+    });
     const resolved = await Effect.runPromise(
       appliedServicePlan(
         makeTestRuntimeProviderRegistry({ readAppliedPlanStrict: () => Effect.succeed(parent) }),

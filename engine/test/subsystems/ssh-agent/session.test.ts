@@ -3,7 +3,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { ProviderUnavailableError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppliedAppPlan,
   type HealthcheckPlan,
   PortablePath,
   ProviderId,
@@ -65,7 +65,7 @@ const runningProvider = {
     }),
 };
 const withProvider =
-  (provider: typeof TestRuntimeProvider, plan: AppPlan | null = applied) =>
+  (provider: typeof TestRuntimeProvider, plan: AppliedAppPlan | null = applied) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(PathsService, testPaths()),

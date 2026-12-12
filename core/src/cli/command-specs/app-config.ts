@@ -1,0 +1,233 @@
+import { type ConfigDescribeResult, ConfigDescribeResultSchema } from "@lando/engine/config-write/key-schema";
+import { appConfigLint } from "@lando/engine/operations/app-config-lint";
+import { RedactionService } from "@lando/redaction/service";
+import { ConfigLintResult } from "@lando/sdk/schema";
+import { type PluginRegistry, Renderer } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { APP_CONFIG_MCP_META, builtInMeta } from "../built-in-command-meta";
+import {
+  type AppConfigOptions,
+  type AppConfigResult,
+  AppConfigResultSchema,
+  type AppConfigSubcommand,
+  appConfig,
+  appConfigRedactionTokens,
+  describeAppConfig,
+  renderAppConfigResult,
+} from "../commands/app-config";
+import {
+  type AppConfigExplainResult,
+  AppConfigExplainResultSchema,
+  appConfigExplain,
+  renderAppConfigExplainResult,
+} from "../commands/app-config-explain";
+import { renderConfigLintResult } from "../commands/app-config-lint";
+import {
+  type AppConfigMigrateOptions,
+  type AppConfigMigrateResult,
+  AppConfigMigrateResultSchema,
+  appConfigMigrate,
+  renderAppConfigMigrateResult,
+} from "../commands/app-config-migrate";
+import {
+  type AppConfigTranslateResult,
+  AppConfigTranslateResultSchema,
+  appConfigTranslate,
+  renderConfigTranslateResult,
+} from "../commands/app-config-translate";
+import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
+import { renderConfigKeyDescription } from "../commands/config-key-render";
+import { runAppConfig } from "../config-command-runtime";
+import { extractSpecFlags } from "../spec/command-boundary";
+import type { LandoCommandSpec } from "../spec/command-spec";
+import { isMachineResultFormat } from "../spec/format-capabilities";
+import { commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { configWriteOptionsFromInput } from "./shared";
+
+export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
+  const opts = configWriteOptionsFromInput(input, { formats: ["json", "yaml", "table"] });
+  const source = stringFlag(specFlagsOf(input), "source");
+  return {
+    ...opts,
+    ...(["raw", "merged", "resolved"].includes(source ?? "") ? { source } : {}),
+  } as AppConfigOptions;
+};
+
+export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
+  ...builtInMeta("app:config"),
+  resultSchema: AppConfigResultSchema,
+  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  documentOutput: {
+    format: "yaml",
+    reason:
+      "Only a full resolved view emits a canonical bare Landofile. Authored views, projections, get and writes use the normal result envelope.",
+    when: (input) => {
+      const options = appConfigOptionsFromInput(input);
+      return (
+        (options.subcommand ?? "view") === "view" &&
+        (options.source ?? "resolved") === "resolved" &&
+        options.path === undefined
+      );
+    },
+  },
+  redactionTokens: appConfigRedactionTokens,
+  render: (result, input) => {
+    const format = appConfigOptionsFromInput(input).format ?? "table";
+    return renderAppConfigResult(result, format);
+  },
+};
+
+const appConfigMcpMeta = (id: "app:config:get" | "app:config:view") => {
+  const meta = APP_CONFIG_MCP_META.find((entry) => entry.id === id);
+  if (meta === undefined) throw new TypeError(`Missing APP_CONFIG_MCP_META entry for ${id}`);
+  return meta;
+};
+
+export const appConfigMcpSpecs: ReadonlyArray<
+  LandoCommandSpec<
+    AppConfigResult,
+    Effect.Error<ReturnType<typeof appConfig>>,
+    Effect.Services<ReturnType<typeof appConfig>>
+  >
+> = [
+  {
+    ...appConfigMcpMeta("app:config:get"),
+    resultSchema: AppConfigResultSchema,
+    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
+    redactionTokens: appConfigRedactionTokens,
+    render: (result, input) =>
+      renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+  },
+  {
+    ...appConfigMcpMeta("app:config:view"),
+    resultSchema: AppConfigResultSchema,
+    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
+    redactionTokens: appConfigRedactionTokens,
+    render: (result, input) =>
+      renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+  },
+];
+
+export const appConfigDescribeSpec: LandoCommandSpec<
+  ConfigDescribeResult,
+  Effect.Error<ReturnType<typeof describeAppConfig>>,
+  never
+> = {
+  ...builtInMeta("app:config:describe"),
+  resultSchema: ConfigDescribeResultSchema,
+  run: (input) => describeAppConfig(appConfigOptionsFromInput(input)),
+  render: (result) => renderConfigKeyDescription(result, "Landofile"),
+};
+
+export const appConfigExplainSpec: LandoCommandSpec<AppConfigExplainResult> = {
+  ...builtInMeta("app:config:explain"),
+  resultSchema: AppConfigExplainResultSchema,
+  run: () => appConfigExplain(),
+  render: (result) => renderAppConfigExplainResult(result),
+};
+
+export const appConfigLintSpec: LandoCommandSpec<
+  ConfigLintResult,
+  Effect.Error<ReturnType<typeof appConfigLint>>,
+  PluginRegistry
+> = {
+  ...builtInMeta("app:config:lint"),
+  resultSchema: ConfigLintResult,
+  run: () => appConfigLint(),
+  completion: (result) => ({ ok: true, exitCode: result.valid ? 0 : 1 }),
+  render: (result) => ({
+    _tag: "DiagnosticReport",
+    compose: (redact) => renderConfigLintResult(result, redact),
+  }),
+};
+
+export const appConfigMigrateOptionsFromInput = (input: unknown): AppConfigMigrateOptions => {
+  if (typeof input !== "object" || input === null || !("flags" in input)) return {};
+  const flags = input.flags;
+  if (typeof flags !== "object" || flags === null) return {};
+  return {
+    dryRun: "dry-run" in flags && flags["dry-run"] === true,
+    yes: "yes" in flags && flags.yes === true,
+    nonInteractive:
+      ("no-interactive" in flags && flags["no-interactive"] === true) ||
+      ("non-interactive" in flags && flags["non-interactive"] === true),
+  };
+};
+
+export const appConfigMigrateSpec: LandoCommandSpec<AppConfigMigrateResult> = {
+  ...builtInMeta("app:config:migrate"),
+  resultSchema: AppConfigMigrateResultSchema,
+  run: Effect.fn("ConfigMigrateCommand.run")(function* (input: unknown) {
+    const privateFileAccess = yield* PrivateFileAccessService;
+    return yield* appConfigMigrate({
+      ...appConfigMigrateOptionsFromInput(input),
+      privateFileAccess,
+    });
+  }),
+  render: renderAppConfigMigrateResult,
+};
+
+export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> = {
+  ...builtInMeta("app:config:translate"),
+  resultSchema: AppConfigTranslateResultSchema,
+  run: Effect.fn("ConfigTranslateCommand.run")(function* (input: unknown) {
+    const flags = extractSpecFlags(input);
+    const files = Array.isArray(flags.file)
+      ? flags.file.filter((file): file is string => typeof file === "string")
+      : undefined;
+    const privateFileAccess = yield* PrivateFileAccessService;
+    const renderer = yield* Renderer;
+    const redaction = yield* RedactionService;
+    const sourceEnv = (yield* CliInvocation).env;
+    return yield* appConfigTranslate({
+      write: flags.write === true,
+      list: flags.list === true,
+      detect: flags.detect === true,
+      ...(typeof flags.from === "string" ? { from: flags.from } : {}),
+      ...(typeof flags.to === "string" ? { to: flags.to } : {}),
+      ...(files === undefined ? {} : { files }),
+      privateFileAccess,
+      ...(isMachineResultFormat(commandResultFormat(input))
+        ? {}
+        : {
+            onWriteBlocked: (diagnostics) =>
+              redaction
+                .forProfile("secrets", { sourceEnv })
+                .pipe(
+                  Effect.flatMap((redactor) =>
+                    renderer.output.stderr(
+                      `${redactor.redactString(renderTranslateDiagnostics(diagnostics))}\n`,
+                    ),
+                  ),
+                ),
+          }),
+    });
+  }),
+  documentOutput: {
+    format: "yaml",
+    reason:
+      "the default preview emits the translated v4 Landofile itself, the artifact `--write` would persist, so it is a product document rather than the result envelope in another shape. The list, detect and write modes emit status text and use the envelope.",
+    when: (input) => {
+      const flags = extractSpecFlags(input);
+      return flags.list !== true && flags.detect !== true && flags.write !== true;
+    },
+  },
+  render: (result) => renderConfigTranslateResult(result, "yaml"),
+};
+
+const makeAppConfigVerbSpec = (
+  subcommand: Extract<AppConfigSubcommand, "set" | "unset" | "edit" | "validate">,
+): LandoCommandSpec<AppConfigResult> => ({
+  ...builtInMeta(`app:config:${subcommand}`),
+  resultSchema: AppConfigResultSchema,
+  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
+  render: (result, input) =>
+    renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+});
+
+export const appConfigSetSpec = makeAppConfigVerbSpec("set");
+export const appConfigUnsetSpec = makeAppConfigVerbSpec("unset");
+export const appConfigEditSpec = makeAppConfigVerbSpec("edit");
+export const appConfigValidateSpec = makeAppConfigVerbSpec("validate");

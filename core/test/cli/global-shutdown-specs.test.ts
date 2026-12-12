@@ -13,8 +13,7 @@ import {
   type ServiceShutdownObservation,
 } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
-import { metaGlobalDestroySpec } from "../../src/cli/command-specs/meta/global/destroy.ts";
-import { metaGlobalStopSpec } from "../../src/cli/command-specs/meta/global/stop.ts";
+import { metaGlobalDestroySpec, metaGlobalStopSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 for (const spec of [metaGlobalStopSpec, metaGlobalDestroySpec]) {

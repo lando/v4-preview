@@ -1,6 +1,6 @@
 import { ProviderConfigError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EndpointPlan,
   type EnvironmentValue,
   type ServiceNetworkAttachment,
@@ -121,7 +121,7 @@ const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {
 
 /** Docker honors one endpoint configuration at create; the rest are connected after it. */
 export const createNetworks = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   dialect: Pick<LifecycleDialect, "sharedNetworkAttachment">,
 ): CreateNetworks => {
@@ -162,7 +162,7 @@ const createStop = (process: ServiceProcessIntent, knobs: PodmanComposeKnobReali
 };
 
 export const lowerServiceCreate = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   dialect: LifecycleDialect,
   inputs: CreateLoweringInputs = { stage: "planned" },
@@ -216,7 +216,7 @@ export const lowerServiceCreate = (
  * Provider-entry admission: every service of the incoming plan must lower before the provider
  * touches the engine, so a bad value in any service refuses the whole apply.
  */
-export const validateServiceCreates = (plan: AppPlan, dialect: LifecycleDialect) =>
+export const validateServiceCreates = (plan: AppPlanBase, dialect: LifecycleDialect) =>
   Effect.forEach(
     Object.values(plan.services),
     (service) =>

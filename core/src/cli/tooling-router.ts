@@ -23,6 +23,7 @@ import { CliInvocation } from "../runtime/invocation-context";
 import { listPluginRows, routeByOwnership } from "./alias-route";
 import { BUILT_IN_COMMAND_FACTS, builtInCommandNamespace } from "./built-in-command-facts";
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
+import { commandNames } from "./cold-help";
 import {
   type CommandCatalog,
   buildCommandCatalog,
@@ -30,10 +31,9 @@ import {
   indexCommandView,
   indexedAppAliasPolicy,
 } from "./command-catalog";
-import type { HelpTokenResolution } from "./help-command-descriptor";
-import { commandNames } from "./help-names";
 import type { PluginCommandCatalog, PluginCommandRow } from "./plugin-command-catalog";
 import { aliasIntent } from "./routed-alias-policy";
+import type { HelpTokenResolution } from "./token-resolution";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { toolingCacheRecovery } from "./tooling-cache-status";
 import { commandIndexRoots, readCliAppCommandCache } from "./tooling-command-cache";
@@ -123,7 +123,7 @@ export const lastKnownOwnership = (
       return {
         route: {
           _tag: "built-in",
-          commandId: entry.spec.id,
+          commandId: entry.id,
           entry,
           resolution: tokenResolution(token, known, policy),
           routedPolicy: { policy },
@@ -151,7 +151,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   | CommandAliasUnresolvedError
 > {
   if (token === undefined) return { _tag: "not-tooling" } as const;
-  if (builtInCommandEntries.some((entry) => entry.spec.id === token)) return { _tag: "not-tooling" } as const;
+  if (builtInCommandEntries.some((entry) => entry.id === token)) return { _tag: "not-tooling" } as const;
   // Flags are never tooling tokens; bail before app-root/cache so enabled:false
   // and disabled lists cannot capture --help/-h/--version/-V/-v.
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
@@ -166,7 +166,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   if (unmovable.kind === "command" && unmovableBuiltIn !== undefined)
     return {
       _tag: "built-in",
-      commandId: unmovableBuiltIn.spec.id,
+      commandId: unmovableBuiltIn.id,
       entry: unmovableBuiltIn,
       resolution: tokenResolution(token, unmovable, undefined),
     } as const;
@@ -219,7 +219,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
       if (entry !== undefined)
         return {
           _tag: "built-in",
-          commandId: entry.spec.id,
+          commandId: entry.id,
           entry,
           resolution: tokenResolution(token, known, knownPolicy),
           routedPolicy: { policy: knownPolicy },

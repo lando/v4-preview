@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
-import { renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
+import { BUILT_IN_COMMAND_META, resolveTopLevelAliases } from "../../src/cli/built-in-command-meta.ts";
+import { HELP_TOPICS, renderColdAllHelp } from "../../src/cli/cold-help.ts";
 import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
   BUNDLED_COMMAND_DESCRIPTORS,
   BUNDLED_PLUGIN_MANIFESTS,
 } from "../../src/cli/generated/bundled-command-descriptors.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { buildHelpCatalog } from "../../src/cli/help-catalog.ts";
-import { pluginHelpRows } from "../../src/cli/plugin-command-help.ts";
-import { HELP_TOPICS } from "../../src/cli/root-help-topics.ts";
+import { pluginHelpRows } from "../../src/cli/help-dispatch.ts";
 
 const plugins = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   id: descriptor.id,
@@ -19,10 +18,10 @@ const plugins = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   source: "bundled" as const,
 }));
 const declaredCommands = [
-  ...Object.values(COMMAND_REGISTRY_MANIFEST.commands).map((entry) => ({
-    id: entry.spec.id,
-    hidden: entry.hidden,
-    tokens: [entry.spec.id, ...entry.aliases],
+  ...BUILT_IN_COMMAND_META.map((meta) => ({
+    id: meta.id,
+    hidden: meta.hidden === true,
+    tokens: [meta.id, ...resolveTopLevelAliases(meta)],
   })),
   ...BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
     id: descriptor.id,

@@ -1,5 +1,5 @@
 import { FileSyncStartError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { FileSyncEngineShape, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 
@@ -51,7 +51,7 @@ export const acquireFileSyncEngine = Effect.fnUntraced(function* (engineId: stri
 /** Fail closed when the acquired engine cannot honor required two-way-safe / exclusion intent. */
 export const requireFileSyncPlanCapabilities = (
   engine: FileSyncEngineShape,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<void, FileSyncStartError> => {
   for (const entry of plan.fileSync) {
     if (entry.engineId !== engine.id) {
@@ -90,7 +90,7 @@ export const requireFileSyncPlanCapabilities = (
 };
 
 /** Acquire the sole planned engine id and prove it can run the plan before hooks or provider work. */
-export const acquirePlannedFileSyncEngine = Effect.fnUntraced(function* (plan: AppPlan) {
+export const acquirePlannedFileSyncEngine = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const bundle = yield* fileSyncBundle(plan);
   if (bundle.kind === "ordinary") {
     return yield* Effect.fail(
@@ -106,7 +106,7 @@ export const acquirePlannedFileSyncEngine = Effect.fnUntraced(function* (plan: A
   return engine;
 });
 
-export const validateDesiredFileSyncEngine = Effect.fnUntraced(function* (plan: AppPlan) {
+export const validateDesiredFileSyncEngine = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const bundle = yield* fileSyncBundle(plan);
   if (bundle.kind === "ordinary") return;
   yield* acquirePlannedFileSyncEngine(plan);

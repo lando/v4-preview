@@ -1,4 +1,4 @@
-import { type AppPlan, LANDO_DATA_ROOT_LABEL, planAppIdentity, planDataId } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL, planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import { type AdoptionReceipt, dataRootRefusal } from "../data-root-ownership.ts";
 import { STORE_LABEL } from "../labels.ts";
@@ -35,7 +35,7 @@ const VolumeList = Schema.fromJsonString(
 
 export const planVolumeDeletions = Effect.fnUntraced(function* (
   runtime: TeardownVolumeRuntime,
-  plan: AppPlan,
+  plan: AppPlanBase,
   selection: TeardownVolumeSelection & { readonly adoptionReceipts?: readonly AdoptionReceipt[] },
 ) {
   if (!selection.volumes && !selection.purgeCaches) return { candidates: [], skipped: [] };

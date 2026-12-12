@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { AbsolutePath, type AppPlan, ProviderId, type ScanPlan, ServiceName } from "@lando/sdk/schema";
-import { DateTime } from "effect";
-
+import { AbsolutePath, type AppPlan, type ScanPlan, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import * as liveModule from "../../../src/subsystems/scanner/live.ts";
 import { appId, drive, httpStatus, publishedEndpoint, requestSequence, urlsOf } from "./support.ts";
 
@@ -10,34 +9,13 @@ const { makeUrlScanner } = liveModule;
 const web = ServiceName.make("web");
 const db = ServiceName.make("db");
 
-const planWithScanner = (scanner: ScanPlan): AppPlan => ({
-  id: appId,
-  name: "myapp",
-  slug: "myapp",
-  root: AbsolutePath.make("/tmp/myapp"),
-  provider: ProviderId.make("test"),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-  extensions: {},
-  services: {
-    [web]: {
-      name: web,
-      type: "web",
-      provider: ProviderId.make("test"),
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-      extensions: {},
-      scanner,
-    },
-  },
-});
+const planWithScanner = (scanner: ScanPlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "myapp",
+    root: AbsolutePath.make("/tmp/myapp"),
+    services: { [web]: makeServicePlanFixture({ name: web, type: "web", scanner }) },
+  });
 
 describe("makeUrlScanner", () => {
   test("plan okCodes override scanner defaults for that service only", async () => {

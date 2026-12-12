@@ -52,7 +52,7 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("laravel"),
+        ...phpAppserver(),
         uploadDirs: ["storage"],
         allowOverride: true,
         port: 80,
@@ -81,7 +81,6 @@ export const source = {
         services: {
           worker: {
             type: "php:{{ recipe.php }}",
-            framework: "laravel",
             via: "cli",
             command: "php artisan queue:work",
             restart: "unless-stopped",

@@ -345,7 +345,7 @@ lando yarn install
 `lando yarn --version` prints `4.18.1`. Those last two commands check
 different things. The first proves the manager itself: it's already in the
 image, so it runs under any service `user:` and needs no network. The second
-downloads your dependencies, which still needs network access.
+installs your dependencies and may need network access.
 
 If your project uses `devEngines` instead, Lando reads that field too. This
 `package.json` gives you pnpm 9.15.0 with the same Landofile:
@@ -539,36 +539,41 @@ before the service's `command` can; see
 
 ### Share package downloads across apps
 
-Stock Node services keep npm and pnpm downloads in one cache that every app on
-the same provider shares. A package one app already downloaded installs in the
-next app without downloading it again. It's on by default.
+Stock Node services share the `lando-cache-node-packages` volume on the same
+provider by default. Apps can reuse npm downloads or pnpm store files when
+the commands run with the same container UID and the same mapping of container
+UIDs to host UIDs. An install may still need network access.
 
-Lando mounts the `lando-cache-node-packages` volume at
-`/var/lib/lando/node-cache` and points npm's cache, and the store of the pnpm
-release Lando installed, at a folder there for whichever user runs the command.
-Root, `node`, and a `lando exec --user` each get their own folder, so one user
-never hits files another user wrote. To see the folder npm uses in a service,
+Lando gives each UID and mapping its own folder under `/var/lib/lando/node-cache`
+for npm and the pnpm release Lando installed. To see the folder npm uses,
 run this from the app directory:
 
 ```bash
 lando exec app -- npm config get cache
+lando exec app --user node --format=json -- npm config get cache
 ```
 
-It prints a path under `/var/lib/lando/node-cache`.
+The first command shows the default user's path under `/var/lib/lando/node-cache`.
+The second checks the `node` user. Substitute the user that runs your install.
+[Check the volume and mount](../cli/storage.mdx#check-which-cache-a-package-manager-uses),
+then compare the `stdout` path in each app. If npm or pnpm can't use its
+folder, it prints a notice on `stderr` and uses its own default cache instead.
 
 Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
 options you set in `environment:`, so your own Node options keep working. A
 `NODE_OPTIONS` you set for one tooling command or `lando exec` replaces the
 service's value, and that command uses npm's default cache. If you point
-`npm_config_cache` or the pnpm store variable somewhere else in `environment:`,
-Lando leaves it alone. An existing pnpm `node_modules` keeps the store it was
-installed from. Yarn keeps its own cache in the service home.
+`npm_config_cache` or the pnpm store variable outside `/var/lib/lando/node-cache`
+in `environment:`, Lando leaves it alone. If `node_modules` already pins a
+shared pnpm store, Lando keeps that store only if the current user can use it.
+Otherwise, pnpm falls back to its own settings. Yarn keeps its own cache in
+the service home.
 
-The shared cache survives rebuilds and ordinary `lando destroy` runs. Run
-`lando destroy --purge-caches` from any app that uses the cache, even if
-another app created it. If another app is still running with the cache, Lando
-keeps it and lists it as skipped; stop that app and run the command again.
-After a purge, the next install in each app downloads packages again.
+The shared cache survives rebuilds and ordinary `lando destroy` runs.
+`lando destroy --purge-caches` destroys the current app and can remove its
+other shared caches too, even those another app created. Lando skips volumes
+that another container still references, even if that container is stopped.
+After a purge, apps may need to download packages again.
 
 Auth files such as `.npmrc` stay in the service home, not in the cache.
 Tarballs from a private registry that land in the shared cache are visible to
@@ -609,21 +614,33 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
     </Step>
   </Scenario>
 
-  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} timeout={300000} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+    <Hidden reason="A project user in its own user namespace gets its own cache folder and leaves the cache open to every other writer">
+      <Step name="project-user-app">
+        <UseFixture name="node-cache-keep-id" />
+        <Run command="lando start" />
+        <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+        <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
+      </Step>
+    </Hidden>
     <Step name="first-app-downloads">
       <UseFixture name="node-cache-first" />
       <Run command="lando start" />
+      <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: '"store":"lando-cache-node-packages"(?=[^\\]]*"role":"cache")[^\\]]*\\][^}]*"presence":"present"' } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: '\\{(?=[^}]*"source":"lando-cache-node-packages")(?=[^}]*"target":"/var/lib/lando/node-cache")(?=[^}]*"readOnly":false)[^}]*"observation":"present"' } }} />
       <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />
       <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
     </Step>
     <Hidden reason="Another user in the same service gets its own cache folder">
       <Step name="other-user">
         <Verify command="lando exec app --user node -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+        <Verify command="lando exec app --user node --format=json -- npm config get cache" expect={{ stdout: { regex: '"_tag":"stdout"[^\\n]*"chunk":"/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\\\n"[\\s\\S]*"_tag":"result","envelope":\\{[^\\n]*"result":\\{[^\\n]*"exitCode":0' } }} />
       </Step>
     </Hidden>
     <Step name="second-app-installs-offline">
       <UseFixture name="node-cache-second" />
       <Run command="lando start" />
+      <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />
       <Run command="lando npm install is-number@7.0.0 --offline --no-audit --no-fund" />
     </Step>
     <Hidden reason="An authored NODE_OPTIONS still applies after the cache loader">
@@ -647,6 +664,8 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
       <UseFixture name="node-cache-first" />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="node-cache-keep-id" />
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
@@ -739,7 +758,7 @@ cache, so the registry is contacted once per release:
 | First build with a release | Yes |
 | Rebuild with that release already cached | No |
 | Start an app whose image is already built | No |
-| `lando yarn install`, `lando pnpm install` | Yes, for your dependencies |
+| `lando yarn install`, `lando pnpm install` | Possibly, for your dependencies |
 
 Lando doesn't install or run Corepack for any of this.
 

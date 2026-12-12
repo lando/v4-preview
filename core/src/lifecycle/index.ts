@@ -13,7 +13,7 @@ import { canonicalSubscriberCommandIds as canonicalEngineSubscriberCommandIds } 
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { PluginManifest } from "@lando/sdk/schema";
 import type { RegisteredCommand } from "@lando/sdk/services";
-import { BUILT_IN_COMMAND_IDS } from "../cli/generated/command-ids";
+import { BUILT_IN_COMMAND_IDS } from "../cli/built-in-command-meta";
 import { BUNDLED_PLUGIN_MODULES } from "../plugins/generated/bundled";
 
 export * from "@lando/engine/lifecycle/events";

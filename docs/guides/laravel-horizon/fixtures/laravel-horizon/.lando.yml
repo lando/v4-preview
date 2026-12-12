@@ -3,7 +3,6 @@ primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    framework: laravel
     webroot: public
     composer: "2"
     allowOverride: true
@@ -36,7 +35,6 @@ services:
   worker:
     type: "php:8.4"
     via: cli
-    framework: laravel
     command: "php artisan horizon"
     environment:
       APP_URL: "{{ services.appserver.url }}"

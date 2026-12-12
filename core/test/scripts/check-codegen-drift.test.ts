@@ -10,7 +10,6 @@ import {
 } from "../../../scripts/check-codegen-drift.ts";
 
 const EXPECTED_CATALOG_PATHS = [
-  ".github/workflows",
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
@@ -41,7 +40,6 @@ const GITIGNORED_DERIVED_PATHS = [
 ] as const;
 
 const TRACKED_CATALOG_SENTINELS = [
-  ".github/workflows/ci.yml",
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
   "images/php/8.4/Dockerfile",
@@ -114,7 +112,7 @@ const makeRepository = async (): Promise<Fixture> => {
   const env = await makeIsolatedGitEnv(root);
   await runGit(root, env, ["init", "-b", "main"]);
   await write(root, ".gitignore", "ignored-output.json\n");
-  await write(root, ".github/workflows/old.yml", "name: old\n");
+  await write(root, "images/php/old.Dockerfile", "FROM php:8.4\n");
   await write(root, "docs/reference/commands.mdx", "# Commands\n");
   await write(root, "README.md", "# Fixture\n");
   await write(root, "recipes/demo/.scaffold/default.md", "# Default scaffold\n");
@@ -154,13 +152,13 @@ describe("check:codegen-drift", () => {
   test("fails when an untracked file appears in a catalog directory", async () => {
     // Given: an untracked generated file under a committed catalog path.
     const { root, env } = await makeRepository();
-    await write(root, ".github/workflows/new.yml", "name: new\n");
+    await write(root, "images/php/new.Dockerfile", "FROM php:8.4\n");
 
     // When: catalog drift is checked.
     const result = await checkCodegenDrift({ env, root });
 
     // Then: the untracked catalog file is reported.
-    expect(result).toEqual({ dirtyPaths: [".github/workflows/new.yml"], ok: false });
+    expect(result).toEqual({ dirtyPaths: ["images/php/new.Dockerfile"], ok: false });
   });
 
   test("fails when a tracked catalog file is deleted", async () => {
@@ -194,14 +192,14 @@ describe("check:codegen-drift", () => {
   test("consumes both NUL path fields for a tracked rename", async () => {
     // Given: a tracked catalog file renamed within a catalog directory.
     const { root, env } = await makeRepository();
-    await runGit(root, env, ["mv", ".github/workflows/old.yml", ".github/workflows/new.yml"]);
+    await runGit(root, env, ["mv", "images/php/old.Dockerfile", "images/php/new.Dockerfile"]);
 
     // When: catalog drift is checked.
     const result = await checkCodegenDrift({ env, root });
 
     // Then: both rename paths are reported without treating the extra field as a status record.
     expect(result).toEqual({
-      dirtyPaths: [".github/workflows/new.yml", ".github/workflows/old.yml"],
+      dirtyPaths: ["images/php/new.Dockerfile", "images/php/old.Dockerfile"],
       ok: false,
     });
   });
@@ -222,7 +220,7 @@ describe("check:codegen-drift", () => {
   test("ignores gitignored files in a catalog directory", async () => {
     // Given: a gitignored generated file under a catalog path.
     const { root, env } = await makeRepository();
-    await write(root, ".github/workflows/ignored-output.json", "{}\n");
+    await write(root, "images/php/ignored-output.json", "{}\n");
 
     // When: catalog drift is checked.
     const result = await checkCodegenDrift({ env, root });

@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ScratchAppError, isErrnoCode } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlan } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ScratchAppPaths, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
@@ -36,7 +36,7 @@ const directoryScratchIds = (base: string, accept: (id: string) => boolean) =>
 
 export const makeScratchGc = Effect.fnUntraced(function* (services: {
   readonly paths: (id: string) => Effect.Effect<ScratchAppPaths, ScratchAppError>;
-  readonly readCachedPlan: (path: AbsolutePath) => Effect.Effect<AppPlan | undefined>;
+  readonly readCachedPlan: (path: AbsolutePath) => Effect.Effect<AppPlanBase | undefined>;
   readonly reap: Effect.Success<typeof makeScratchReaper>;
   readonly withLock: Effect.Success<typeof makeScratchLifecycleLock>;
   readonly isUnsafeId: (id: string) => boolean;

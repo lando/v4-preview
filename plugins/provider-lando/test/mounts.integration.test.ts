@@ -12,12 +12,12 @@ import {
   type AppPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   landoNetworkingPlan,
   landoOwnedNetworkNames,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 
 const socket = resolveLiveProviderSocket()?.socketPath;
 const ContainerInspect = Schema.Struct({
@@ -61,24 +61,11 @@ test.skipIf(socket === undefined)(
     const config = join(root, "config");
     await writeFile(nested, "nested bind visible\n");
     await writeFile(config, "private config bytes\n", { mode: 0o600 });
-    const metadata = {
-      resolvedAt: DateTime.makeUnsafe("2026-10-26T00:00:00Z"),
-      source: "live-mounts",
-      runtime: 4 as const,
-    };
-    const service: ServicePlan = {
-      name: ServiceName.make("web"),
+    const service: ServicePlan = makeServicePlanFixture({
       type: "alpine",
       provider: ProviderId.make("lando"),
       artifact: { kind: "ref", ref: "docker.io/library/alpine:3.20" },
       command: ["sleep", "infinity"],
-      environment: {},
-      endpoints: [],
-      routes: [],
-      hostAliases: [],
-      dependsOn: [],
-      metadata,
-      extensions: {},
       mounts: [
         { type: "tmpfs", target: PortablePath.make("/scratch"), readOnly: false, origin: "authored" },
         {
@@ -116,9 +103,8 @@ test.skipIf(socket === undefined)(
           relativeTo: "app",
         },
       ],
-    };
-    const plan: AppPlan = {
-      valueModel: 1,
+    });
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make(name),
       name,
       slug: name,
@@ -126,16 +112,13 @@ test.skipIf(socket === undefined)(
       provider: service.provider,
       services: { [service.name]: service },
       stores: [{ name: volume, scope: "app", kind: "data" }],
-      routes: [],
-      fileSync: [],
-      extensions: {},
-      metadata,
       networking: landoNetworkingPlan({
         slug: name,
         serviceNames: [service.name],
         sharedCrossAppNetwork: false,
       }),
-    };
+      primaryService: undefined,
+    });
     const api = makePodmanApiClient(socket);
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
     const request = api.request;

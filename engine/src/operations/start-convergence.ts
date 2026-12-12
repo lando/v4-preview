@@ -2,7 +2,7 @@ import { ROLE_LABEL } from "@lando/container-runtime/labels";
 import { type AdoptionReceipt, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import { type EventError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent, PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import { type AppPlan, type AppRef, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlanBase, type AppRef, planAppIdentity } from "@lando/sdk/schema";
 import type {
   EventService,
   ProviderError,
@@ -15,7 +15,9 @@ import { mountedStoreNames } from "./mounted-stores.ts";
 /** The one human notice for services the Landofile no longer defines. */
 export const removalNotice = (
   services: ReadonlyArray<string>,
-  ...purpose: ["prune"] | ["start", { readonly applied: AppPlan | undefined; readonly desired: AppPlan }]
+  ...purpose:
+    | ["prune"]
+    | ["start", { readonly applied: AppPlanBase | undefined; readonly desired: AppPlanBase }]
 ): string => {
   const names = services.join(", ");
   const one = services.length === 1;
@@ -54,7 +56,7 @@ export const removeObservedService = Effect.fnUntraced(function* (
   context: {
     readonly app: AppRef;
     readonly events: EventService["Service"];
-    readonly providerId: AppPlan["provider"];
+    readonly providerId: AppPlanBase["provider"];
     readonly onRemoved: () => void;
   },
 ) {
@@ -83,7 +85,7 @@ export const mergeRemovedServices = (
   ...groups: ReadonlyArray<ReadonlyArray<string> | undefined>
 ): ReadonlyArray<string> => [...new Set(groups.flatMap((group) => group ?? []))].sort();
 
-const ownershipRefusal = (plan: AppPlan, observation: ServiceRuntimeInfo) => {
+const ownershipRefusal = (plan: AppPlanBase, observation: ServiceRuntimeInfo) => {
   const container = observation.containerId ?? String(observation.service);
   return new ProviderUnavailableError({
     providerId: String(plan.provider),
@@ -107,10 +109,10 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
   AdmissionR,
   ReceiptError,
 >(
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "bringDownObserved">,
   execution: {
-    readonly applied: AppPlan | undefined;
+    readonly applied: AppPlanBase | undefined;
     readonly app: AppRef;
     readonly events: EventService["Service"];
     readonly observations: ReadonlyArray<ServiceRuntimeInfo>;

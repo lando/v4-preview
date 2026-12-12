@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlan, VolumeCreationFact, VolumeIdentity } from "@lando/sdk/schema";
+import type { AppPlanBase, VolumeCreationFact, VolumeIdentity } from "@lando/sdk/schema";
 import { planDataId } from "@lando/sdk/schema";
 import { type ApplyOptions, type RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
@@ -24,7 +24,7 @@ const unverifiedCreation = (providerId: string) =>
 export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
   function* (
     provider: Pick<Context.Service.Shape<typeof RuntimeProvider>, "id" | "locateVolume">,
-    plan: AppPlan,
+    plan: AppPlanBase,
     fact: VolumeCreationFact,
   ) {
     const store = yield* Effect.serviceOption(StateStore);
@@ -128,7 +128,7 @@ export const retireDeletedVolumeInitialization = Effect.fn("Lifecycle.retireDele
 
 export const volumeCreationRecorder = Effect.fn("Lifecycle.volumeCreationRecorder")(function* (
   provider: Pick<Context.Service.Shape<typeof RuntimeProvider>, "id" | "locateVolume">,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ) {
   const services = yield* Effect.context<never>();
   const recorder: NonNullable<ApplyOptions["onVolumeCreated"]> = (fact) =>

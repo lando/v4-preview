@@ -7,21 +7,20 @@ import * as configSources from "@lando/paths/config-sources";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Telemetry } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import {
-  clearActiveCommandInvocation,
-  resetActiveCommandInvocation,
-  resolveCompiledCommandRuntime,
-  runCompiledCommand,
-  setActiveCommandId,
-  setActiveRendererMode,
-  setActiveResultFormat,
-} from "../../src/cli/compiled-runtime.ts";
+import { metaConfigSpec, updateSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { resolveCompiledCommandRuntime, runCompiledCommand } from "../../src/cli/compiled-runtime.ts";
+import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { makeRecordingHarness } from "./pre-command-failure-fixture.ts";
 
 const resultSchema = Schema.Struct({ ok: Schema.Boolean });
+const plainSelections = {
+  ...DEFAULT_CLI_OUTPUT_SELECTION,
+  rendererMode: "plain" as const,
+  resultFormat: "text" as const,
+};
 const runtimeFor = (
   bootstrap: "minimal" | "plugins" | "commands",
   eventLayer: ReturnType<typeof makeRecordingHarness>["layer"],
@@ -29,16 +28,10 @@ const runtimeFor = (
 
 beforeEach(() => {
   process.exitCode = 0;
-  setActiveRendererMode("plain");
-  setActiveResultFormat("text");
 });
 
 afterEach(() => {
   process.exitCode = 0;
-  setActiveCommandId("cli:unknown");
-  setActiveRendererMode("lando");
-  setActiveResultFormat("text");
-  clearActiveCommandInvocation();
 });
 
 describe("compiled bootstrap lifecycle", () => {
@@ -74,13 +67,15 @@ describe("compiled bootstrap lifecycle", () => {
 
   test("compiled dispatch emits the canonical minimal sequence", async () => {
     const compiled = makeRecordingHarness();
-    setActiveCommandId("meta:config");
-    resetActiveCommandInvocation("meta:config", []);
     await runCompiledCommand(
       Effect.succeed({ ok: true }),
       runtimeFor("minimal", compiled.layer),
       () => undefined,
       {
+        commandId: "meta:config",
+        spec: metaConfigSpec,
+        selections: plainSelections,
+        invocation: { commandId: "meta:config", argv: [], args: {}, flags: {}, cwd: process.cwd() },
         io: createBufferedRendererIO(),
         resultSchema,
       },
@@ -103,13 +98,15 @@ describe("compiled bootstrap lifecycle", () => {
     const compiled = makeRecordingHarness();
 
     // When: compiled dispatch promotes execution to the commands runtime.
-    setActiveCommandId("meta:update");
-    resetActiveCommandInvocation("meta:update", []);
     await runCompiledCommand(
       Effect.succeed({ ok: true }),
       runtimeFor("plugins", compiled.layer),
       () => undefined,
       {
+        commandId: "meta:update",
+        spec: updateSpec,
+        selections: plainSelections,
+        invocation: { commandId: "meta:update", argv: [], args: {}, flags: {}, cwd: process.cwd() },
         io: createBufferedRendererIO(),
         resultSchema,
         runtimeForBootstrap: () => runtimeFor("commands", compiled.layer),

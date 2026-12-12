@@ -17,25 +17,20 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { LogChunk } from "@lando/sdk/services";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("logsapp");
 const appRoot = AbsolutePath.make("/tmp/lando-logs-app");
 const textEncoder = new TextEncoder();
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "logs.integration.test",
-  runtime: 4 as const,
-};
 
-const node: ServicePlan = {
+const node: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("node"),
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "console.log('lando logs ready'); setInterval(() => {}, 1000)"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -48,28 +43,17 @@ const node: ServicePlan = {
       realization: "passthrough",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Logs App",
   slug: "logsapp",
   root: appRoot,
   provider: providerId,
   services: { [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const frame = (stream: "stdout" | "stderr", text: string): Uint8Array => {
   const payload = textEncoder.encode(text);

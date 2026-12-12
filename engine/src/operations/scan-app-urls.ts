@@ -1,5 +1,5 @@
 import { observeTcpListener } from "@lando/container-runtime/listener-observation";
-import type { AppPlan, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, StartedService } from "@lando/sdk/schema";
 import { EventService, type RuntimeProviderShape, UrlScanner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { resolveScanRedactor } from "../subsystems/scanner/redactor.ts";
@@ -7,7 +7,7 @@ import { runPostStartScan, startupScanUrls } from "./post-start-scan.ts";
 import { type ScanTargetUrl, scanCheckId, selectScanTargets } from "./post-start-scan-outcome.ts";
 
 export interface ScanAppUrlsInput<E> {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly provider: Pick<RuntimeProviderShape, "execStream">;
   readonly services: readonly StartedService[];
   /**
@@ -47,7 +47,7 @@ export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAp
 });
 
 const selectChecks = Effect.fnUntraced(function* <E>(
-  plan: AppPlan,
+  plan: AppPlanBase,
   urls: ReadonlyArray<ScanTargetUrl>,
   select: NonNullable<ScanAppUrlsInput<E>["select"]>,
 ) {

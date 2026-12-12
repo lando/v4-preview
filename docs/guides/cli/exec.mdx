@@ -8,13 +8,12 @@ tags: [docs, cli, exec]
 
 # Run commands inside a service
 
-`lando exec` runs a one-off command inside a running service. If the service's own command won't let it start, [park it](../services/park-a-service.mdx) with `lando start -s <service> --park` and run the command there. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
+`lando exec` runs a one-off command inside a running service. If the service's own command won't let it start, [park it](../services/park-a-service.mdx) with `lando start -s <service> --park` and run the command there. At a terminal it attaches your keyboard, so `lando exec db -- psql` is a live session and Ctrl+C goes to the command. Pass `--no-interactive` to keep the keyboard out of it. Piped or redirected input always reaches the command.
 
 Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the [primary service](../landofile/your-landofile.mdx#choose-the-default-service). If your app has no primary service, name one. Replace `appserver`, `db`, the user, and the working directory with values from your app.
 
 ```sh
 lando exec -- echo hello world
-lando exec -i -- cat
 lando exec appserver -- echo hello world
 lando exec -s db -- psql
 lando exec db -- psql
@@ -22,9 +21,11 @@ lando exec --user www-data -- whoami
 lando exec --cwd /srv/app -- pwd
 ```
 
-Put Lando's own flags (`-s`, `-i`, `--user`, `--cwd`) before the command. Lando consumes `--` only before the command starts, so `lando exec app cat -- -n` passes `cat -- -n` and reads the file named `-n` instead of enabling line numbers. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs. A service name followed directly by a flag, as in `lando exec web -c 'echo hi'`, fails with `ToolingExecError` because Lando can't tell where the command starts; write `lando exec -s web -- sh -c 'echo hi'` instead.
+Put Lando's own flags (`-s`, `-i`, `--no-interactive`, `--user`, `--cwd`) before the command. Lando consumes `--` only before the command starts, so `lando exec app cat -- -n` passes `cat -- -n` and reads the file named `-n` instead of enabling line numbers. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs. A service name followed directly by a flag, as in `lando exec web -c 'echo hi'`, fails with `ToolingExecError` because Lando can't tell where the command starts; write `lando exec -s web -- sh -c 'echo hi'` instead.
 
 You can combine short flags in front of the command: `lando exec -ij -- cat` reads `-i` and `-j`. Lando's `-h`, `-v`, and `-V` controls must stand alone. A flag that takes a value uses the rest of the token, so `-sweb` means `--service web`, and `-sj` asks for a service named `j`, not for JSON. If one letter isn't a flag `exec` knows, Lando rejects the whole token and names that letter. After `--`, or from the first command word on, a token such as `-ij` reaches the command as typed.
+
+`-i` / `--interactive` asks for your terminal keyboard explicitly. At a terminal that's already the default. `--no-interactive` detaches it: the command still gets a terminal for its output, but it reads end of input instead of your keystrokes. Passing both fails with `CommandInputValidationError` and exit status `2` before anything runs. Neither flag changes piped input.
 
 Open a shell with `lando ssh` or `lando shell --service <name>`.
 
@@ -87,10 +88,16 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       <Run command="lando exec -- echo hello world" />
       <Verify command="lando exec -- echo hello world" expect={{ stdout: "echo hello world\n", stderr: "" }} />
     </Step>
-    <Step name="exec-with-stdin">
-      <Run command="lando exec -i -- cat" />
-      <Verify command="lando exec -i -- cat" expect={{ stdout: "cat\n", stderr: "" }} />
+    <Step name="exec-without-keyboard">
+      <Run command="lando exec --no-interactive -- npm test" />
+      <Verify command="lando exec --no-interactive -- npm test" expect={{ stdout: "npm test\n", stderr: "" }} />
     </Step>
+    <Hidden reason="An explicit -i still runs the command, and -i with --no-interactive is refused before it runs">
+      <Step name="exec-interactive-flags">
+        <Verify command="lando exec -i -- cat" expect={{ stdout: "cat\n", stderr: "" }} />
+        <Verify command="lando exec --interactive --no-interactive --format=json -- true" expectExit={2} expect={{ stdout: { regex: "\"ok\":false[\\s\\S]*\"_tag\":\"CommandInputValidationError\"[\\s\\S]*--interactive cannot be combined with --no-interactive" } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="Short options select JSON before the command tail and stay literal inside it">
       <Step name="short-options-and-command-tail">
         <Verify command="lando exec -ij -- true" expect={{ stdout: { regex: "\"_tag\":\"result\",\"envelope\":\\{\"apiVersion\":\"v4\",\"command\":\"app:exec\",\"ok\":true" } }} />
@@ -145,13 +152,21 @@ If the output stream ends on its own before Lando sees the command's exit status
 
 ## Interrupt a command
 
-At a terminal, Ctrl-C reaches the command through its terminal, the same as in any shell.
+At a terminal, your keyboard is attached to the command, so Ctrl+C goes to the command the same as in any shell. `lando exec` exits with the command's own status: `130` when the interrupt ends it, or whatever the command returns if it handles the interrupt itself.
 
-Without a terminal, when a script, editor task, CI step, or agent runs `lando exec` and sends it `SIGINT` or `SIGTERM`, Lando stops the command inside the container along with everything it started, waits for them to exit, and then exits `130` for `SIGINT` or `143` for `SIGTERM` with a `CommandInterruptedError`. A port the command was listening on is free for the next run, so you don't need to hunt down leftover processes or restart the service. When the command exits on its own, processes it deliberately backgrounded keep running, as with `docker exec`.
+With `--no-interactive`, Ctrl+C goes to Lando instead. Lando stops the command and everything it started inside the container, waits for them to exit, and exits `130`. It prints nothing after the terminal's own `^C`, because you already know what you did. A port the command was listening on is free for the next run, so you don't need to hunt down leftover processes or restart the service.
 
-If Lando cannot set up that supervision for a command, it fails with a tagged error and remediation before the command runs rather than running it unsupervised. On native Windows with the default `lando` provider, non-TTY exec does not yet get this cleanup.
+A script, editor task, CI step, or agent that signals `lando exec` gets the same cleanup. `SIGINT` exits `130`, `SIGTERM` exits `143`, and a closed terminal (`SIGHUP`) exits `129`. Lando asks the processes to stop, kills any that ignore the request, and allows six seconds in total. If it can't confirm by then that they're gone, it reports a cleanup failure instead of a clean interrupt.
 
-The same rules apply to tooling commands, `lando ssh -- <command>`, and `lando run`.
+The command also stops when `lando` dies without a chance to clean up. Kill it with `kill -9`, or cut its connection to the container engine, and the command and its child processes still end.
+
+Only a Ctrl+C that interrupts nothing else is silent. `SIGTERM`, a closed terminal, and an interrupt that arrives alongside another failure still print the `CommandInterruptedError` report, and [machine-readable output](#machine-readable-output) always carries it.
+
+When the command exits on its own, processes it deliberately backgrounded keep running, as with `docker exec`.
+
+Lando stops commands through a helper it mounts into every service it creates. If a service's container doesn't have that mount, `lando exec` fails with `ServiceExecError` before the command runs instead of running a command it couldn't stop. Run `lando start` to recreate the service, then try again. On native Windows with the default `lando` provider, a command that runs without a terminal doesn't get this cleanup yet.
+
+The same rules apply to `lando ssh`, `lando shell --service`, and `lando run`, and to tooling commands.
 
 ## Masked output
 
@@ -171,7 +186,7 @@ Use `--format=ndjson` to read newline-delimited JSON stream frames. Exactly one 
 lando exec --format=ndjson -- <command>
 ```
 
-For `exec`, `--format=json` also emits the frame stream. Both formats run the command without a terminal session, even when you call them from a terminal.
+For `exec`, `--format=json` also emits the frame stream. Both formats run the command without a terminal session, even when you call them from a terminal. They never attach your keyboard, with or without `-i`. An interrupted run ends with `ok: false` and `error._tag: "CommandInterruptedError"` in the final envelope.
 
 Each data frame carries a complete line of stdout or stderr, or up to 64 KiB when a line is longer. Registered values are masked on bytes first, including across frames. Invalid UTF-8 becomes the replacement character, then the full secrets profile masks the decoded text. A partial final line is emitted at end of stream. Pattern matching restarts at each 64 KiB fragment; the registered-value matcher does not.
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, type AppPlan, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppliedAppPlan, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { APPLIED_STATE_VERSION, inspectAppliedPlan } from "../src/applied-state.ts";
 
@@ -186,7 +186,7 @@ describe("provider-lando applied plan inspection versioning", () => {
     const result = await Effect.runPromise(inspectAppliedPlan(state, appId));
     expect(result.status).toBe("readable");
     if (result.status !== "readable") return;
-    const plan: AppPlan = result.plan;
+    const plan: AppliedAppPlan = result.plan;
     const mounts = plan.services[ServiceName.make("web")]?.mounts ?? [];
     expect(mounts.map((m) => String(m.target))).toEqual(["/app", "/scratch", "/var/lib/db"]);
     expect(mounts[0]).toMatchObject({

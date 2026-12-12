@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { makeTraefikRouterService } from "@lando/proxy-traefik";
 import { ProxyError } from "@lando/sdk/errors";
-import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RouterService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -32,6 +32,7 @@ test.each([
       const root = AbsolutePath.make(join(base, "app"));
       await mkdir(root);
       const desired = { ...plan, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } };
+      const applied = appliedPlanRecord(desired);
       const app = { kind: "user" as const, id: desired.id, root };
       const ownership = {
         appRoot: root,
@@ -44,7 +45,7 @@ test.each([
         id: "lando",
         isAvailable: Effect.succeed(true),
         canCleanupOwnedResources: Effect.succeed(true),
-        appliedPlans: Effect.succeed(kind === "applied" ? [desired] : []),
+        appliedPlans: Effect.succeed(kind === "applied" ? [applied] : []),
         runtimeOnline: Effect.succeed(false),
         getStatus: Effect.succeed({ state: "idle" as const }),
         ensureReady: Effect.die("stop must not launch the runtime"),
@@ -57,9 +58,9 @@ test.each([
       };
       const harness = makeHarness({
         plannedApp: desired,
-        appliedPlans: kind === "applied" ? [desired] : [],
+        appliedPlans: kind === "applied" ? [applied] : [],
         selectProvider: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(kind === "applied" ? desired : undefined),
+        resolveAppliedPlan: () => Effect.succeed(kind === "applied" ? applied : undefined),
         resolveTeardownEvidence: (root, app) => resolveTeardownEvidence(root, [provider], app),
       });
       const directories = [

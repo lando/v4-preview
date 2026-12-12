@@ -17,6 +17,7 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppPlanBase,
   type HostTerminal,
   SecretRef,
   type ServiceName,
@@ -163,7 +164,7 @@ export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
  */
 export const compileToolingInvocations = Effect.fnUntraced(function* (
   input: CompileToolingInput,
-  plan?: AppPlan,
+  plan?: AppPlanBase,
 ): Effect.fn.Return<CompiledTooling, ToolingCompileError | ToolingInputError> {
   const normalized = yield* Effect.fromResult(
     normalizeToolingTask(input.lookupKey, input.task, input.source),
@@ -341,7 +342,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     let prepared: ContainerStepPreparation | undefined;
     if (typedInvocation.service !== ":host") {
       const serviceName = typedInvocation.service ?? primary;
-      const findService = (services: AppPlan["services"]) =>
+      const findService = (services: AppPlanBase["services"]) =>
         serviceName === undefined
           ? undefined
           : Object.values(services).find((service) => String(service.name) === serviceName);

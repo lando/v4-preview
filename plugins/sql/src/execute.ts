@@ -10,7 +10,6 @@ import {
   SqlConfirmRequiredError,
   SqlCredentialTargetError,
   SqlRecoveryOperationError,
-  SqlSeedSourceError,
   SqlServiceNotFoundError,
 } from "@lando/sdk/errors";
 import type { DataTransferResult, SnapshotFilter, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
@@ -19,14 +18,8 @@ import type { SqlExec } from "./actions.ts";
 import { requireVolume, runExport, runImport, runReset } from "./actions.ts";
 import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
-import {
-  exportCompression,
-  hostFile,
-  parseCount,
-  resolveDumpStdio,
-  secretTokens,
-  validateExportCompression,
-} from "./command-input.ts";
+import { parseCount, resolveDumpStdio, secretTokens, validateExportCompression } from "./command-input.ts";
+import { bindDbCommandPaths } from "./command-paths.ts";
 import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
 import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
 import { ensureDumpFile, prepareImportDump } from "./dump-file.ts";
@@ -60,17 +53,18 @@ const withSqlRedaction = flow(Effect.provide(RedactionService.layer), Effect.sco
 
 export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
   rawDeps: SqlCommandDeps,
-  input: DbCommandInput,
+  rawInput: DbCommandInput,
 ) {
-  yield* validateExportCompression(input);
-  yield* requireAppliedSqliteTargets(rawDeps, input.service);
-  const dumpStdio = yield* resolveDumpStdio(input);
-  const rawSession = yield* rawDeps.environmentResolver.openSession();
-  const redaction = yield* RedactionService;
-  const resolved = resolveSqlTarget(rawDeps.plan, input.service);
+  yield* validateExportCompression(rawInput);
+  yield* requireAppliedSqliteTargets(rawDeps, rawInput.service);
+  const grantedStdio = yield* resolveDumpStdio(rawInput);
+  const resolved = resolveSqlTarget(rawDeps.plan, rawInput.service);
   if (resolved._tag === "Failure") return yield* Effect.fail(resolved.failure);
   const target = resolved.success;
-  if (target.kind === "file") return yield* executeSqliteCommand(rawDeps, input, target);
+  if (target.kind === "file") {
+    const input = yield* bindDbCommandPaths(rawDeps, rawInput, target, grantedStdio);
+    return yield* executeSqliteCommand(rawDeps, input, target);
+  }
   const owner = sqlPlanIdentity(rawDeps.plan);
   const service = rawDeps.plan.services[target.name];
   if (service === undefined) {
@@ -90,9 +84,9 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
   const creds = resolveSqlCreds(connection);
   // A reset drops the configured database, and an import or logical seed loads into it.
   if (
-    input.action === "reset" ||
-    input.action === "import" ||
-    (input.action === "seed" && (input.file ?? input.fromApp ?? input.fromPath) !== undefined)
+    rawInput.action === "reset" ||
+    rawInput.action === "import" ||
+    (rawInput.action === "seed" && (rawInput.file ?? rawInput.fromApp ?? rawInput.fromPath) !== undefined)
   ) {
     const refusal = systemDatabaseRefusal({
       service: target.name,
@@ -108,6 +102,9 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         remediation: `${refusal.remediation} Then run \`lando start\` to apply it.`,
       });
   }
+  const input = yield* bindDbCommandPaths(rawDeps, rawInput, target, grantedStdio);
+  const rawSession = yield* rawDeps.environmentResolver.openSession();
+  const redaction = yield* RedactionService;
   const env = databaseClientEnvironment(target.family, creds);
   const selectedCredentials =
     target.family === "mssql"
@@ -145,24 +142,11 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           Effect.provideService(SqlEnvironmentSession, session),
         ),
     };
-    if (
-      input.action === "seed" &&
-      [input.file, input.snapshotId, input.fromApp, input.fromPath].filter((source) => source !== undefined)
-        .length !== 1
-    ) {
-      return yield* Effect.fail(
-        new SqlSeedSourceError({
-          message: `Seed ${target.name} requires exactly one source.`,
-          service: target.name,
-          remediation: "Pass exactly one dump file, --snapshot <id>, --from-app <id>, or --from-path <dir>.",
-        }),
-      );
-    }
     const seedSource =
-      input.action === "seed" && (input.fromApp !== undefined || input.fromPath !== undefined)
+      input.action === "seed" && (input.fromApp !== undefined || input.sourceRoot !== undefined)
         ? yield* resolveSeedSource(rawDeps, input, target)
         : undefined;
-    const file = hostFile(deps.plan, { ...input, service: target.name });
+    const dump = input.dump;
     const action = input.action;
     if (action === "snapshots" || action === "prune")
       yield* registerSqlLiteralCredentials(planCredentialClassification(deps.plan), selectedCredentials);
@@ -177,7 +161,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     ];
 
     // Stdin carries the dump, so a stdin import cannot prompt. Refuse before reading stdin.
-    if (action === "import" && file === "-" && !input.yes) {
+    if (action === "import" && dump?.stdio?._tag === "stdin" && !input.yes) {
       return yield* Effect.fail(
         new SqlConfirmRequiredError({
           message: `Import from stdin into ${target.name} requires --yes.`,
@@ -187,12 +171,13 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         }),
       );
     }
-    if (action === "export" && dumpStdio === undefined) yield* ensureExportDestination(file);
+    if (action === "export" && input.dump.stdio === undefined)
+      yield* ensureExportDestination(input.dump.path);
 
     const store = action === "export" ? undefined : yield* requireVolume(deps.plan, service, target.name);
-    const readsDump = action === "import" || (action === "seed" && input.file !== undefined);
+    const readsDump = dump !== undefined && action !== "export";
     // Missing or unreadable files fail before the count probe and confirmation prompt.
-    if (readsDump && dumpStdio === undefined) yield* ensureDumpFile(file, deps.plan.root);
+    if (readsDump && dump.stdio === undefined) yield* ensureDumpFile(dump.path, deps.plan.root);
     const countTables = Effect.suspend(() => {
       const command = countCommand(target.family, creds);
       return checkedSqlExecution(deps.exec(target.name, command, env), {
@@ -252,10 +237,8 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           ? {}
           : { repoGroupKey: deps.plan.identity.repoGroupKey }),
         ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
-        ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
+        ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
         service: target.name,
-        hostCwd: input.hostCwd ?? process.cwd(),
-        canonicalizePath: deps.canonicalizeSourcePath,
       });
       restoreSource = yield* deps.resolveSnapshot(input.snapshotId ?? "", scope);
     }
@@ -273,9 +256,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           : { repoGroupKey: deps.plan.identity.repoGroupKey }),
         service: target.name,
         ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
-        ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-        hostCwd: input.hostCwd ?? process.cwd(),
-        canonicalizePath: deps.canonicalizeSourcePath,
+        ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
       });
       const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
       const snapshots = yield* deps.listSnapshots(pruneFilter);
@@ -304,12 +285,12 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     // before the recovery snapshot, so a bad dump fails without touching the database.
     const prepared = readsDump
       ? yield* prepareImportDump({
-          file,
+          file: dump.path,
           appRoot: deps.plan.root,
           stagingDir: deps.stagingDir,
           privateFileAccess: deps.privateFileAccess,
           completeness: dumpCompleteness(target.family),
-          ...(dumpStdio?._tag === "stdin" ? { stdin: dumpStdio.stream } : {}),
+          ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
         })
       : undefined;
     const io = {
@@ -319,11 +300,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       creds,
       env,
       secrets: protectedEnvironment.secrets,
-      file: prepared?.path ?? file,
-      destination: dumpStdio?._tag === "stdout" ? dumpStdio : ({ _tag: "file", path: file } as const),
-      compression: exportCompression(input),
-      ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
-      ...(prepared === undefined ? {} : { expectedDigest: prepared.digest }),
     };
     let snapshotId: string | undefined;
     let nextStep: string | undefined;
@@ -370,13 +346,22 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       );
     switch (action) {
       case "export":
-        transfer = yield* runExport(deps, deps.exec, io);
+        transfer = yield* runExport(deps, deps.exec, {
+          ...io,
+          destination:
+            input.dump.stdio?._tag === "stdout" ? input.dump.stdio : { _tag: "file", path: input.dump.path },
+          compression: input.dump.compression,
+          ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
+        });
         break;
       case "import":
+        if (prepared === undefined) return yield* Effect.die("Import dump was not prepared.");
         transfer = yield* runPhysical({
           reason: "import",
           body: () =>
-            runImport(deps, deps.exec, io).pipe(Effect.provideService(SqlEnvironmentSession, session)),
+            runImport(deps, deps.exec, { ...io, file: prepared.path, expectedDigest: prepared.digest }).pipe(
+              Effect.provideService(SqlEnvironmentSession, session),
+            ),
           resumeAfterSnapshot: true,
         });
         break;
@@ -410,9 +395,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
             : { repoGroupKey: deps.plan.identity.repoGroupKey }),
           service: target.name,
           ...(input.fromApp === undefined ? {} : { fromApp: input.fromApp }),
-          ...(input.fromPath === undefined ? {} : { fromPath: input.fromPath }),
-          hostCwd: input.hostCwd ?? process.cwd(),
-          canonicalizePath: deps.canonicalizeSourcePath,
+          ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
         });
         listedSnapshots = yield* deps.listSnapshots(filter);
         break;
@@ -481,7 +464,16 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         }
         break;
       }
-      case "seed":
+      case "seed": {
+        const source =
+          seedSource !== undefined
+            ? { kind: "app" as const, app: seedSource }
+            : restoreSource !== undefined
+              ? { kind: "snapshot" as const, snapshot: restoreSource }
+              : prepared === undefined
+                ? undefined
+                : { kind: "dump" as const, file: prepared.path, expectedDigest: prepared.digest };
+        if (source === undefined) return yield* Effect.die("Seed source was not prepared.");
         transfer = yield* withPhysicalVolumeLock({
           deps: recoveryDeps,
           plan: deps.plan,
@@ -495,8 +487,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
               ...io,
               store: context.volume,
               failedSeedResetTarget: deps.failedSeedResetTarget?.(target.name, context.volume.store),
-              ...(restoreSource === undefined ? {} : { snapshot: restoreSource }),
-              ...(seedSource === undefined ? {} : { source: seedSource }),
+              source,
             }).pipe(
               Effect.provideService(SqlEnvironmentSession, session),
               Effect.provideService(RedactionService, redaction),
@@ -504,6 +495,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         });
         seedStatus = "seeded";
         break;
+      }
       default:
         return absurd<never>(action);
     }
@@ -533,9 +525,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           : protectedEnvironment.tokens()),
         ...(seedSource?.redactionTokens ?? []),
       ],
-      ...(action === "import" || action === "export" || (action === "seed" && input.file !== undefined)
-        ? { file }
-        : {}),
+      ...(dump === undefined ? {} : { file: dump.path }),
       ...(snapshotId === undefined ? {} : { snapshotId }),
       ...(nextStep === undefined ? {} : { nextStep }),
       ...restoreOutcome,

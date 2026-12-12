@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, FileSyncSessionRef } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, ToolingEngine } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -18,7 +18,11 @@ import { byTag, makeHarness, plan, web } from "./start-progress-topology-support
 for (const operation of [restartApp, rebuildApp]) {
   test(`${operation === restartApp ? "restart" : "rebuild"} relaunches a runtime that went away during the halt`, async () => {
     let running = true;
-    const stored: AppPlan = { ...plan, stores: [{ name: "data", kind: "data", scope: "app" }] };
+    const stored: AppPlan = makeAppPlanFixture({
+      ...plan,
+      stores: [{ name: "data", kind: "data", scope: "app" }],
+      primaryService: plan.primaryService,
+    });
     const locator = {
       coordinationKey: "endpoint/data",
       nativeName: "data",
@@ -203,7 +207,7 @@ for (const operation of [restartApp, rebuildApp]) {
 }
 
 test("a routed restart refuses an unselectable router before an invalid file-sync engine", async () => {
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...acceleratedPlan,
     routes: [
       {
@@ -216,7 +220,8 @@ test("a routed restart refuses an unselectable router before an invalid file-syn
       },
     ],
     fileSync: [{ engineId: "missing", session }],
-  };
+    primaryService: acceleratedPlan.primaryService,
+  });
   const harness = makeHarness({ plannedApp: desired });
 
   const error = await Effect.runPromise(

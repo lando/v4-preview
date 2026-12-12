@@ -11,7 +11,7 @@ import {
   TunnelStatusRequest,
   TunnelStopRequest,
   TunnelTarget,
-  getJsonSchema,
+  getJsonSchemaWithDeprecations,
 } from "../../src/schema/index.ts";
 
 type JsonSchemaNode = {
@@ -98,7 +98,7 @@ describe("tunnel SDK schemas", () => {
         },
       }).contributes?.tunnelServices?.[0]?.id,
     ).toBe("quick");
-    const tunnelTargetSchema = getJsonSchema("TunnelTarget") as {
+    const tunnelTargetSchema = getJsonSchemaWithDeprecations(TunnelTarget) as {
       readonly anyOf?: ReadonlyArray<JsonSchemaNode>;
     };
     const loopbackBranch = tunnelTargetSchema.anyOf?.find((branch) =>

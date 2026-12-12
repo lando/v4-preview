@@ -1,19 +1,19 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import {
   PLUGIN_NEW_TEMPLATE_IDS,
   type PluginNewResult,
   type PluginNewTemplateId,
-  type PluginScaffoldInput,
-  materializePluginScaffold,
 } from "@lando/engine/operations/plugin-scaffold";
-import { NotImplementedError, causeMessage } from "@lando/sdk/errors";
+import { NotImplementedError, type PluginAuthoringError, causeMessage } from "@lando/sdk/errors";
 import type { PromptSpec } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { type InteractionPrompter, makePromiseInteractionPrompter } from "../../interaction/prompter";
 import { makeInteractionService } from "../../interaction/service";
+import { loadAuthoringKitSource } from "../../plugins/authoring-kit";
 import { parseAnswerFlags } from "../../recipes/prompts/index";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { type StagedPluginScaffold, materializeStagedPlugin } from "./plugin-new-scaffold";
 
 export interface PluginNewOptions {
   readonly name?: string | undefined;
@@ -77,8 +77,10 @@ const asString = (value: unknown): string | undefined => (typeof value === "stri
 const defaultInteractionPrompter = (): InteractionPrompter =>
   makePromiseInteractionPrompter(makeInteractionService());
 
-const resolvePluginNewOptions = async (options: PluginNewOptions): Promise<PluginScaffoldInput> => {
-  const cwd = options.cwd ?? process.cwd();
+const resolvePluginNewOptions = async (
+  options: PluginNewOptions & { readonly cwd: string },
+): Promise<StagedPluginScaffold> => {
+  const cwd = options.cwd;
   const fileAnswers =
     options.answersFile === undefined ? {} : await parseAnswersFile(resolve(cwd, options.answersFile));
   const flagAnswers = parseAnswerFlags(options.answers ?? []);
@@ -178,37 +180,23 @@ const resolvePluginNewOptions = async (options: PluginNewOptions): Promise<Plugi
   };
 };
 
-const targetMustNotExist = async (destination: string): Promise<void> => {
-  const exists = await stat(destination).then(
-    (entry) => entry.isDirectory(),
-    () => false,
-  );
-  if (!exists) return;
-  const entries = await readdir(destination);
-  if (entries.length > 0) {
-    throw commandError(
-      `Plugin scaffold destination already exists and is not empty: ${destination}.`,
-      "Choose an empty destination directory. Overwriting scaffolds is not supported.",
-    );
-  }
-};
+const scaffoldError = (error: unknown): NotImplementedError =>
+  error instanceof NotImplementedError
+    ? error
+    : commandError("Unable to scaffold plugin.", causeMessage(error));
 
-export const pluginNew = (
+export const pluginNew = Effect.fn("PluginNew.create")(function* (
   options: PluginNewOptions,
-): Effect.Effect<PluginNewResult, NotImplementedError, never> =>
-  Effect.flatMap(CliInvocation, (invocation) =>
-    Effect.tryPromise({
-      try: async () => {
-        const resolved = await resolvePluginNewOptions({ ...options, cwd: options.cwd ?? invocation.cwd });
-        await targetMustNotExist(resolved.destination);
-        return await materializePluginScaffold(resolved);
-      },
-      catch: (error) =>
-        error instanceof NotImplementedError
-          ? error
-          : commandError("Unable to scaffold plugin.", causeMessage(error)),
-    }),
-  );
+): Effect.fn.Return<PluginNewResult, NotImplementedError | PluginAuthoringError, never> {
+  const invocation = yield* CliInvocation;
+  const resolved = yield* Effect.tryPromise({
+    try: () => resolvePluginNewOptions({ ...options, cwd: options.cwd ?? invocation.cwd }),
+    catch: scaffoldError,
+  });
+  // The kit decides the pins the project is created with, and then installs the same bytes.
+  const source = yield* loadAuthoringKitSource(resolved.destination);
+  return yield* materializeStagedPlugin({ scaffold: resolved, source });
+});
 
 export const renderPluginNewResult = (result: PluginNewResult): string =>
   [

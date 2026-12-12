@@ -1,15 +1,15 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { ForeignRecordRelease, InventoryGroup } from "@lando/container-runtime/provider-assembly";
+import { isPathWithin } from "@lando/paths";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppId,
-  type AppPlan,
   type AppRef,
+  type AppliedAppPlan,
   type AppliedStateInventory,
   type EngineIdentity,
   ProviderId,
@@ -39,7 +39,7 @@ export type AppliedStateProvider = Pick<
 > & {
   readonly isAvailable: Effect.Effect<boolean, ProviderError>;
   readonly appliedStateInventory?: Effect.Effect<AppliedStateInventory, ProviderError>;
-  readonly readAppliedPlanStrict?: (id: AppId) => Effect.Effect<AppPlan | undefined, ProviderError>;
+  readonly readAppliedPlanStrict?: (id: AppId) => Effect.Effect<AppliedAppPlan | undefined, ProviderError>;
   readonly journalSlots?: (
     root: AbsolutePath,
   ) => Effect.Effect<readonly { readonly provider: string; readonly id: AppId }[]>;
@@ -225,11 +225,6 @@ const canonicalPath = (path: string): Effect.Effect<string> =>
     ),
   );
 
-const isSameOrDescendantPath = (ancestor: string, candidate: string): boolean => {
-  const child = relative(ancestor, candidate);
-  return child === "" || (!child.startsWith("..") && !isAbsolute(child));
-};
-
 const gatherProviderInventory = (provider: AppliedStateProvider) =>
   (
     provider.appliedStateInventory ??
@@ -262,7 +257,7 @@ const providerRecordEvidence = (
   provider: AppliedStateProvider,
   root: AbsolutePath,
   runtimeObserved: boolean,
-  plans: ReadonlyArray<AppPlan>,
+  plans: ReadonlyArray<AppliedAppPlan>,
 ) =>
   Effect.gen(function* () {
     const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
@@ -334,7 +329,7 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
       .filter((plan) => {
         const appRoot = plan.identity?.appRoot;
         if (appRoot === undefined || !matchesAppPlanIdentity(plan, app)) return false;
-        return ownership === "exact" ? appRoot === lookupRoot : isSameOrDescendantPath(appRoot, lookupRoot);
+        return ownership === "exact" ? appRoot === lookupRoot : isPathWithin(appRoot, lookupRoot);
       })
       .sort((left, right) => String(right.identity?.appRoot).length - String(left.identity?.appRoot).length);
     const selected = matches[0];
@@ -575,7 +570,7 @@ export const resolveAppliedPlanEvidence = (
   app?: Pick<AppRef, "kind" | "id">,
   lookup: AppliedPlanLookup = "ancestor",
   dataRoot?: string,
-): Effect.Effect<AppPlan | undefined, AppResolveError | ProviderError> =>
+): Effect.Effect<AppliedAppPlan | undefined, AppResolveError | ProviderError> =>
   collectEvidence(root, providers, lookup, app, false, dataRoot).pipe(
     Effect.map((evidence) => {
       switch (evidence.kind) {

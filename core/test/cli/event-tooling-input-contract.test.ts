@@ -9,6 +9,7 @@ test("preserves named maps and the retained revision through the event adapter",
   // Given
   const plan = attachEffectiveTooling(
     {
+      events: {},
       id: AppId.make("event-input"),
       name: "event-input",
       slug: "event-input",

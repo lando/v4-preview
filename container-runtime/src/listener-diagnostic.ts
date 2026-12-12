@@ -38,12 +38,19 @@ export const listenerDiagnostic = (
         ...authority,
       };
     }
-    case "loopback-only":
+    case "loopback-only": {
+      const hint =
+        service.listenerAuthority?.port === listener.port &&
+        service.listenerAuthority.owner === "application" &&
+        service.listenerAuthority.daemon === "Sinatra"
+          ? ' (for Sinatra in development, pass -o 0.0.0.0 or set :bind, "0.0.0.0")'
+          : "";
       return {
         finding: `only loopback TCP bindings observed on ${listener.port}, so other services can't reach it`,
-        action: "Bind it to all interfaces (0.0.0.0) instead of loopback.",
+        action: `Bind it to all interfaces (0.0.0.0) instead of loopback${hint}.`,
         ...authority,
       };
+    }
     case "listening":
       if (context === "scan")
         return {

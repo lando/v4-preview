@@ -19,7 +19,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { type EventService, RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { liveIntegrationEligibility, liveIntegrationTestName } from "./live-integration.ts";
 import { makeProviderLayer } from "./provider-fixture.ts";
 
@@ -259,43 +260,28 @@ describe("provider pullArtifact", () => {
 
 const applyProviderId = ProviderId.make("lando");
 const applyAppId = AppId.make("mailpit-app");
-const applyMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-  source: "provider-lando/image-pull-provider.test.ts",
-  runtime: 4 as const,
-};
 const applyRef = "axllent/mailpit:v1.30.1";
 
-const makeApplyService = (compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make("mailpit"),
-  type: "test",
-  provider: applyProviderId,
-  artifact: { kind: "ref", ref: applyRef },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: applyMetadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+const makeApplyService = (compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("mailpit"),
+    type: "test",
+    provider: applyProviderId,
+    artifact: { kind: "ref", ref: applyRef },
+    extensions: compose === undefined ? {} : { compose },
+  });
 
-const makeApplyPlan = (service: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: applyAppId,
-  name: "Mailpit App",
-  slug: "mailpit-app",
-  root: AbsolutePath.make("/tmp/mailpit-app"),
-  provider: applyProviderId,
-  services: { [service.name]: service },
-  routes: [],
-  networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata: applyMetadata,
-  extensions: {},
-});
+const makeApplyPlan = (service: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: applyAppId,
+    name: "Mailpit App",
+    slug: "mailpit-app",
+    root: AbsolutePath.make("/tmp/mailpit-app"),
+    provider: applyProviderId,
+    services: { [service.name]: service },
+    networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
+    primaryService: undefined,
+  });
 
 const makeApplyApi = (inspectStatus = 404) => {
   const requests: string[] = [];

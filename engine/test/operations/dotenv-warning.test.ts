@@ -1,46 +1,37 @@
 import { expect, test } from "bun:test";
-import { AppPlan, type ServicePlan } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { selectDotenvWarnings } from "../../src/operations/dotenv-warning.ts";
 import { selectStartWarnings } from "../../src/operations/start-warnings.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 
-const metadata = { resolvedAt: "2026-10-21T00:00:00Z", source: ".lando.yml", runtime: 4 } as const;
-
-type EncodedServicePlan = Schema.Codec.Encoded<typeof ServicePlan>;
-
-const service = (name: string, dotenv?: ServicePlan["dotenv"]): EncodedServicePlan => ({
-  name: name as ServicePlan["name"],
-  type: "php:8.3",
-  provider: "lando" as ServicePlan["provider"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...(dotenv === undefined ? {} : { dotenv }),
-});
+const service = (name: string, dotenv?: ServicePlan["dotenv"]): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "php:8.3",
+    provider: ProviderId.make("lando"),
+    ...(dotenv === undefined ? {} : { dotenv }),
+  });
 
 const planWith = (options: { readonly kind: "user" | "scratch" | "global" }): AppPlan =>
-  Schema.decodeUnknownSync(AppPlan)({
-    valueModel: 1,
-    id: options.kind === "global" ? "global" : "dotenv-app",
+  makeExecutableAppPlanFixture({
+    id: AppId.make(options.kind === "global" ? "global" : "dotenv-app"),
     name: options.kind === "global" ? "global" : "dotenv-app",
     slug: options.kind === "global" ? "global" : "dotenv-app",
-    root: "/tmp/dotenv-app",
-    provider: "lando",
+    root: AbsolutePath.make("/tmp/dotenv-app"),
+    provider: ProviderId.make("lando"),
     services: {
-      appserver: service("appserver", { file: ".env", values: { A: "1" } }),
-      worker: service("worker", { file: "config/app.env", values: { B: "2" } }),
-      cache: service("cache"),
+      [ServiceName.make("appserver")]: service("appserver", { file: ".env", values: { A: "1" } }),
+      [ServiceName.make("worker")]: service("worker", { file: "config/app.env", values: { B: "2" } }),
+      [ServiceName.make("cache")]: service("cache"),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
     extensions: options.kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
   });
 

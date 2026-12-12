@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppPlan, ProxyAuthority, RoutePlan } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { infoForPlan } from "../../src/operations/info.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
@@ -37,14 +43,18 @@ const urlOf = async (input: {
   readonly applied?: readonly RoutePlan[] | "unreadable";
   readonly run?: "running" | "exited";
 }) => {
-  const planned: AppPlan = {
+  const planned: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: { ...web, endpoints: [{ kind: "internal", protocol: "http", port: 3000 }] },
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        endpoints: [{ kind: "internal", protocol: "http", port: 3000 }],
+      }),
     },
     routes: [...input.routes],
     router: { enabled: input.routerEnabled ?? true },
-  };
+    primaryService: plan.primaryService,
+  });
   const provider = {
     ...TestRuntimeProvider,
     inspect: () =>

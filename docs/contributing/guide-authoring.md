@@ -492,9 +492,10 @@ real-provider layer.
 ## Register a new fixture
 
 A new directory under `docs/guides/<guide-id>/fixtures/<name>/` is checked
-by four tests outside the guide tooling. `lint:guides`, `dev:guides`,
-`check:guide-coverage`, and `check:public-transcripts` don't run them, so
-finish these steps from the repository root before you push:
+by the `guide-fixtures` test selection (four suites outside the local guide
+scripts, also run by `guide-scenarios-linux-x64-runner` in CI). `lint:guides`,
+`dev:guides`, `check:guide-coverage`, and `check:public-transcripts` don't run
+them locally, so finish these steps from the repository root before you push:
 
 1. Record the fixture in the golden corpus, then commit the changed
    `landofile/test/fixtures/golden-corpus-digests.json`. The update stores a
@@ -512,11 +513,11 @@ finish these steps from the repository root before you push:
    fixture that can't compose when it fails with the error tag step 1
    recorded, and the schema parity test reads the marker.
 
-3. Run the four tests in one command. Require exit status 0 and a positive
+3. Run the `guide-fixtures` selection. Require exit status 0 and a positive
    test count.
 
    ```sh
-   bun test landofile/test/pipeline/golden-corpus.test.ts landofile/test/provenance-invariant.test.ts sdk/test/schema/landofile-parity.test.ts core/test/guides/fixture-lint-plan-parity.test.ts
+   bun run test:selection guide-fixtures
    ```
 
 ## Keep a code block and its fixture file identical

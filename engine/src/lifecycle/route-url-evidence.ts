@@ -1,4 +1,4 @@
-import type { AppPlan, PublicRouteFact, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, PublicRouteFact, ServicePlan } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import type { RouteFacts } from "../operations/connection-url.ts";
 import { routeUrlConsumers } from "../planner/route-url-validation.ts";
@@ -47,11 +47,11 @@ export const changedRouteFacts = (
   current: RouteFacts | undefined,
 ): readonly PublicRouteFact[] => [...bound].filter((fact) => recorded[fact] !== current?.[fact]);
 
-export const recordRouteUrlEvidence = (
-  record: AppPlan,
-  activated: AppPlan,
+export const recordRouteUrlEvidence = <P extends AppPlanBase>(
+  record: P,
+  activated: AppPlanBase,
   proof: PreparedRouteUrls | undefined,
-): AppPlan => {
+): P => {
   if (proof === undefined) return record;
   const byConsumer = new Map<string, Map<string, string>>();
   for (const { consumer, service } of routeUrlConsumers(activated)) {

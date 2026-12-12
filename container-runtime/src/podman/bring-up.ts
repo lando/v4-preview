@@ -20,7 +20,7 @@ import {
 } from "@lando/sdk/errors";
 import { PostServiceStartEvent, PreServiceStartEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   BuildPrepareJob,
@@ -182,9 +182,9 @@ export const GLOBAL_APPLY_REMEDIATION =
 export const SCRATCH_APPLY_REMEDIATION =
   "Fix the reported error, then retry the scratch command. Run `lando doctor` if the failure persists.";
 
-const isScratchPlan = (plan: AppPlan): boolean => plan.extensions["@lando/core/scratch"] !== undefined;
+const isScratchPlan = (plan: AppPlanBase): boolean => plan.extensions["@lando/core/scratch"] !== undefined;
 
-const applyRemediationFor = (plan: AppPlan): string =>
+const applyRemediationFor = (plan: AppPlanBase): string =>
   plan.id === "global"
     ? GLOBAL_APPLY_REMEDIATION
     : isScratchPlan(plan)
@@ -192,7 +192,7 @@ const applyRemediationFor = (plan: AppPlan): string =>
       : APPLY_REMEDIATION;
 
 /** A user app's service whose own command exited can still be entered parked, if it can be parked. */
-const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan): string =>
+const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlanBase, service: ServicePlan): string =>
   plan.id === "global" ||
   isScratchPlan(plan) ||
   service.parked === true ||
@@ -200,14 +200,14 @@ const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlan, service: Ser
     ? deps.remediation
     : `Run \`lando logs -s ${service.name}\` to see why its command exited. ${parkSuggestion(service.name)} Then run \`lando start\` once it is fixed.`;
 
-export const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
+export const unscheduledDependencyRemediation = (plan: AppPlanBase, dependency: string): string =>
   plan.id === "global"
     ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
     : isScratchPlan(plan)
       ? `Run \`lando scratch logs ${plan.id}\` to see why dependency ${dependency} stopped, then retry the scratch command.`
       : `Run \`lando start -s ${dependency}\` to start dependency ${dependency}, or \`lando start\` to start the whole app, then retry.`;
 
-export const dependencyGateRemediation = (plan: AppPlan, dependency: string): string => {
+export const dependencyGateRemediation = (plan: AppPlanBase, dependency: string): string => {
   const job = plan.services[ServiceName.make(dependency)]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
   if (Schema.is(DependencyEnvironmentJob)(job) && job.inputs !== undefined)
     return `Run \`lando logs -s ${dependency}\`, fix ${job.inputs}, then run \`lando start\` again.`;
@@ -222,7 +222,7 @@ export const dependencyGateRemediation = (plan: AppPlan, dependency: string): st
 };
 
 /** A container from before data-root labels: `startService` replaces it. */
-const missingDataRootLabel = (plan: AppPlan, inspected: InspectResult): boolean =>
+const missingDataRootLabel = (plan: AppPlanBase, inspected: InspectResult): boolean =>
   inspected.exists &&
   plan.identity?.dataRoot !== undefined &&
   inspected.labels?.[LANDO_DATA_ROOT_LABEL] === undefined;
@@ -322,7 +322,7 @@ export interface BringUpOptions {
   readonly platform?: HostPlatform;
   readonly daemonUrl?: string;
   readonly probeBind?: ServicePublishProbe;
-  readonly completionPlan?: AppPlan;
+  readonly completionPlan?: AppPlanBase;
   readonly userDataRoot?: string | undefined;
 }
 
@@ -339,7 +339,7 @@ interface BringUpDeps {
   readonly redactor: ReturnType<typeof redactorFor>;
 }
 
-const creationEligibility = (plan: AppPlan, service?: ServicePlan) =>
+const creationEligibility = (plan: AppPlanBase, service?: ServicePlan) =>
   Effect.try({
     try: () => {
       requireCurrentCreationPlan(plan);
@@ -353,7 +353,7 @@ const creationEligibility = (plan: AppPlan, service?: ServicePlan) =>
 
 const prepareCreationEnvironment = Effect.fnUntraced(function* (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
 ): Effect.fn.Return<Readonly<Record<string, string>>, ProviderError> {
   const prepared = deps.creationEnvironments.get(service.name);
@@ -385,13 +385,13 @@ interface StartFailureInput {
   readonly remediation?: string;
 }
 
-const appRef = (plan: AppPlan): AppRef => ({
+const appRef = (plan: AppPlanBase): AppRef => ({
   kind: "user",
   id: plan.id,
   root: plan.root,
 });
 
-const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerName(plan, service.name);
+const containerName = (plan: AppPlanBase, service: ServicePlan) => serviceContainerName(plan, service.name);
 
 const containerRunning = (body: object): boolean => {
   const state = Reflect.get(body, "State");
@@ -526,7 +526,7 @@ const loweringStartFailure = (deps: BringUpDeps, service: ServicePlan, error: Se
 
 const recreateReasonsFor = (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   inspected: InspectResult,
 ): Effect.Effect<ReadonlyArray<BringUpRecreateReason>, ServiceStartError> =>
@@ -539,7 +539,7 @@ const recreateReasonsFor = (
 const ensureNetwork = (
   deps: BringUpDeps,
   name: string,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<string | undefined, ProviderError> => {
   const driver =
     (plan.networking?.perAppBridge?.name === name ? plan.networking.perAppBridge.driver : undefined) ??
@@ -611,8 +611,8 @@ const ensureNetwork = (
 };
 
 export const podmanVolumeCreationLabels = (
-  plan: AppPlan,
-  store: AppPlan["stores"][number],
+  plan: AppPlanBase,
+  store: AppPlanBase["stores"][number],
 ): Readonly<Record<string, string>> => ({
   ...volumeCreationLabels(plan, store),
   [PROVIDER_LABEL]: plan.provider,
@@ -620,8 +620,8 @@ export const podmanVolumeCreationLabels = (
 
 const ensureVolume = (
   deps: BringUpDeps,
-  plan: AppPlan,
-  store: AppPlan["stores"][number],
+  plan: AppPlanBase,
+  store: AppPlanBase["stores"][number],
 ): Effect.Effect<readonly VolumeCreationFact[], ProviderError> =>
   Effect.gen(function* () {
     if (plan.valueModel !== 1) {
@@ -791,7 +791,7 @@ const prepareCreateImage = (
 
 const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(function* (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
@@ -836,7 +836,7 @@ const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(funct
 });
 
 /** True when another service waits on a non-started gate of `service` (healthy/completed). */
-const serviceNeedsStartIdentity = (plan: AppPlan, service: ServicePlan): boolean =>
+const serviceNeedsStartIdentity = (plan: AppPlanBase, service: ServicePlan): boolean =>
   Object.values(plan.services).some((dependent) =>
     dependent.dependsOn.some((edge) => edge.condition !== "service_started" && edge.service === service.name),
   );
@@ -863,7 +863,7 @@ const parseCreateResponseId = (body: string): string | undefined => {
  */
 const identityFromCreateResponse = (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   name: string,
   response: EngineHttpResponse,
@@ -919,7 +919,7 @@ interface CreateContainerResult {
 
 const createContainer = Effect.fnUntraced(function* (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
@@ -1009,7 +1009,12 @@ const createContainer = Effect.fnUntraced(function* (
 });
 
 /** Existing Docker containers need an idempotent connect even when create would attach the shared network. */
-const attachmentsAfterCreate = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan, created: boolean) => {
+const attachmentsAfterCreate = (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+  created: boolean,
+) => {
   const dialect = deps.options.dialect ?? libpodLifecycleDialect;
   const { createBody, afterCreate } = createNetworks(plan, service, dialect);
   return !created &&
@@ -1155,7 +1160,7 @@ const anonymousVolumePaths = Effect.fnUntraced(function* (
 
 const startService = Effect.fnUntraced(function* (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   beforeStart: {
     readonly inspected: InspectResult | undefined;
@@ -1474,7 +1479,7 @@ const startService = Effect.fnUntraced(function* (
   };
 });
 
-const verifiedStartId = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan, body: unknown) =>
+const verifiedStartId = (deps: BringUpDeps, plan: AppPlanBase, service: ServicePlan, body: unknown) =>
   verifiedNativeId(JSON.stringify(body), containerOwnershipLabels(plan, service.name), deps.options.ctx).pipe(
     Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)),
   );
@@ -1493,7 +1498,7 @@ const dependencyExitDetails = (service: string, gate: string, exit: DependencyEx
 
 const inspectStartedContainer = Effect.fnUntraced(function* (
   deps: BringUpDeps,
-  target: { readonly plan: AppPlan; readonly service: ServicePlan; readonly nativeId: string },
+  target: { readonly plan: AppPlanBase; readonly service: ServicePlan; readonly nativeId: string },
 ) {
   const { plan, service, nativeId } = target;
   const inspected = yield* inspectContainer(deps, containerName(plan, service));
@@ -1521,7 +1526,7 @@ const sanitizeDependencyInspect = <A, E extends ProviderError>(
 /** A sample taken while the gate still retries: a slow inspect is inconclusive, never fatal. */
 const inspectDependency = (
   deps: BringUpDeps,
-  target: { readonly plan: AppPlan; readonly service: ServicePlan; readonly nativeId: string },
+  target: { readonly plan: AppPlanBase; readonly service: ServicePlan; readonly nativeId: string },
 ) =>
   sanitizeDependencyInspect(
     deps,
@@ -1559,7 +1564,7 @@ const SERVICE_START_LOG_TAIL_TIMEOUT = Duration.seconds(4);
 const captureServiceLogTail = Effect.fnUntraced(
   function* (
     deps: BringUpDeps,
-    plan: AppPlan,
+    plan: AppPlanBase,
     service: ServicePlan,
     extras?: {
       readonly exit?: DependencyExit;
@@ -1665,7 +1670,7 @@ export const withServiceStartLogTail = (
 
 const captureStartFailure = (
   deps: BringUpDeps,
-  plan: AppPlan,
+  plan: AppPlanBase,
   error: BringUpError,
 ): Effect.Effect<never, BringUpError> => {
   const aborted = deps.options.signal?.aborted === true;
@@ -1698,7 +1703,7 @@ const captureStartFailure = (
 };
 
 export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
-  logicalPlan: AppPlan,
+  logicalPlan: AppPlanBase,
   options: BringUpOptions,
 ): Effect.fn.Return<ApplyResult, ProviderError> {
   yield* validateHealthcheckExecution(logicalPlan, options.executeReadinessAttempt);
@@ -2221,7 +2226,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
  * only the planned volumes the service mounts, reporting each verified creation like apply does.
  */
 export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphemeralServiceRun")(function* (
-  logicalPlan: AppPlan,
+  logicalPlan: AppPlanBase,
   target: { readonly service: ServiceName; readonly user?: string },
   command: CommandSpec,
   options: BringUpOptions,

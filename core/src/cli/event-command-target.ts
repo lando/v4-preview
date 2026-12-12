@@ -264,7 +264,7 @@ const lookupFailure = (input: {
   readonly tooling: Readonly<Record<string, ToolingTaskShape>> | undefined;
 }): ToolingCommandLookupError => {
   const candidates = [
-    ...input.builtIns.map((entry) => entry.spec.id),
+    ...input.builtIns.map((entry) => entry.id),
     ...(Option.isSome(input.graph) ? input.graph.value.commands.map((candidate) => candidate.id) : []),
     ...Object.keys(input.tooling ?? {}).map((name) => `app:${name}`),
   ].filter((id) => canonicalCommandIdPattern.test(id));
@@ -316,10 +316,11 @@ export const resolveEventCommandTarget = (
     taskNames: Object.keys(tooling ?? {}),
     plugins: pluginCommands,
   });
-  const builtIn =
-    owner === "built-in" ? builtIns.find((candidate) => candidate.spec.id === command) : undefined;
+  const builtIn = owner === "built-in" ? builtIns.find((candidate) => candidate.id === command) : undefined;
   if (builtIn !== undefined) {
-    return Effect.succeed({ kind: "built-in", spec: builtIn.spec, builtIn });
+    return Effect.promise(() => builtIn.load()).pipe(
+      Effect.map((spec): EventCommandTarget => ({ kind: "built-in", spec, builtIn })),
+    );
   }
   const plugin =
     owner === "plugin" ? pluginCommands.find((candidate) => candidate.id === command) : undefined;

@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { NotImplementedError, PluginManifestError, causeMessage } from "@lando/sdk/errors";
 import {
@@ -70,7 +71,7 @@ const verifyContainment = async (manifest: PluginManifestShape, packageDir: stri
   const entryRel = manifest.entry ?? "index.js";
   const entryAbs = resolve(packageDir, entryRel);
   const rel = relative(packageDir, entryAbs);
-  if (rel.startsWith("..") || resolve(packageDir, rel) !== entryAbs) {
+  if (!isPathWithin(packageDir, entryAbs) || resolve(packageDir, rel) !== entryAbs) {
     throw new PluginManifestError({
       message: `Plugin ${manifest.name} declares an entry path that escapes its package directory.`,
       pluginName: manifest.name,
@@ -81,8 +82,7 @@ const verifyContainment = async (manifest: PluginManifestShape, packageDir: stri
   try {
     const realRoot = await realpath(packageDir);
     const realEntry = await realpath(entryAbs).catch(() => entryAbs);
-    const realRel = relative(realRoot, realEntry);
-    if (realRel.startsWith("..")) {
+    if (!isPathWithin(realRoot, realEntry)) {
       throw new PluginManifestError({
         message: `Plugin ${manifest.name} entry resolves through symlink outside its package directory.`,
         pluginName: manifest.name,

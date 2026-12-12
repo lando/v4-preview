@@ -12,26 +12,22 @@ import {
   readWorkerRecord,
   workerStatePath,
 } from "@lando/engine/subsystems/host-proxy/worker-state";
-import { AbsolutePath, AppPlan } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import "../../../src/runtime/engine-composition.ts";
 import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
 test("a child exiting independently leaves a dead claim which the next start replaces", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-worker-stale-claim-"));
   const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(root) };
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: app.id,
+  const plan = makeAppPlanFixture({
+    id: AppId.make(app.id),
     name: app.id,
     slug: app.id,
-    root,
-    provider: "lando",
+    root: app.root,
+    provider: ProviderId.make("lando"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "test", runtime: 4 },
   });
   const shimArtifactPath = join(root, "helper");
   await Bun.write(shimArtifactPath, "#!/bin/sh\nexit 0\n");

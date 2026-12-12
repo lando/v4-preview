@@ -32,6 +32,24 @@ test("reports the offending key path when a plugin manifest contains an excess k
   }
 });
 
+test("validates an existing plugin entry in an ordinary dot-prefixed source directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-plugin-dot-entry-"));
+  try {
+    await mkdir(join(root, "..src"));
+    const entry = join(root, "..src", "index.js");
+    await writeFile(entry, "export default {};\n");
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        landoPlugin: { name: "@acme/example", version: "1.0.0", api: 4, entry: "./..src/index.js" },
+      }),
+    );
+    expect(await validatePluginManifest(root)).toMatchObject({ entry });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("restores previous registry bytes when install recording publishes then rejects", async () => {
   // Given an existing version, registry bytes, and a staged replacement
   const root = await mkdtemp(join(tmpdir(), "lando-plugin-install-operation-"));

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, landoNetworkingPlan, planAppIdentity } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
@@ -8,14 +9,15 @@ import { type OwnedResource, makeResourceOwnershipStore } from "../src/resource-
 import { networkPlan } from "./authored-network-fixture.ts";
 
 const previous = networkPlan;
-const current: AppPlan = {
+const current: AppPlan = makeAppPlanFixture({
   ...previous,
   networking: landoNetworkingPlan({
     slug: previous.slug,
     serviceNames: ["web", "worker"],
     sharedCrossAppNetwork: true,
   }),
-};
+  primaryService: previous.primaryService,
+});
 const fixture = (
   options: {
     readonly status?: number;
@@ -159,7 +161,7 @@ test.each([undefined, current])(
 test("retains a network when its physical name is still attached under another authored key", async () => {
   // Given
   const fake = fixture();
-  const retained: AppPlan = {
+  const retained: AppPlan = makeAppPlanFixture({
     ...current,
     networking: {
       ...previous.networking,
@@ -169,7 +171,8 @@ test("retains a network when its physical name is still attached under another a
         key: `${network.key}-renamed`,
       })),
     },
-  };
+    primaryService: current.primaryService,
+  });
   // When
   await Effect.runPromise(removeOrphanedNetworks(retained, previous, fake.options));
   // Then

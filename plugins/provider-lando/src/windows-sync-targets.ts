@@ -1,7 +1,7 @@
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import type { AppPlan, FileSyncSessionSpec } from "@lando/sdk/schema";
+import type { AppPlanBase, FileSyncSessionSpec } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { verifiedFileSyncSessions } from "./applied-file-sync.ts";
@@ -69,7 +69,7 @@ const invalidPlan = (message: string) =>
  * instance-conditional API could affect a concurrent user.
  */
 export const prepareWindowsSyncTargets = Effect.fn("ProviderLando.prepareWindowsSyncTargets")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   image: string,
   helpers: WindowsSyncTargetOperations,
 ): Effect.fn.Return<PreparedWindowsSyncTargets, ProviderUnavailableError> {

@@ -13,7 +13,7 @@ import {
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Option, Scope } from "effect";
 import { startFileSyncSessions } from "../../src/operations/start-file-sync.ts";
 import { provideFileSyncEngine } from "../file-sync-engine.ts";
@@ -34,14 +34,14 @@ const spec = (mountKey: string): FileSyncSessionSpec => ({
   mode: "two-way-safe",
   excludes: [".git"],
 });
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make(app.id),
   name: app.id,
   slug: app.id,
   root,
   provider: ProviderId.make("lando"),
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       mounts: ["first", "second"].map((mountKey) => ({
         type: "bind" as const,
@@ -51,18 +51,11 @@ const plan: AppPlan = {
         realization: "accelerated" as const,
         mountKey,
       })),
-    },
+    }),
   },
-  routes: [],
-  stores: [],
   fileSync: ["first", "second"].map((mountKey) => ({ engineId: "mutagen", session: spec(mountKey) })),
-  metadata: {
-    source: "durable-sync-test",
-    runtime: 4,
-    resolvedAt: DateTime.makeUnsafe("2026-10-13T00:00:00Z"),
-  },
-  extensions: {},
-};
+  primaryService: undefined,
+});
 const events = { publish: () => Effect.void };
 
 const fixture = () => {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import type { ServicePlan } from "@lando/sdk/schema";
 import type { ServiceBuildAcquisition } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { buildKeyForService } from "../../src/services/build-key.ts";
 
 type GitAcquisition = Extract<ServiceBuildAcquisition, { readonly kind: "git" }>;
@@ -18,21 +18,8 @@ const pinned: GitAcquisition = {
 const floating: GitAcquisition = { ...pinned, ref: "v2.1.0" };
 
 const key = (acquisition: GitAcquisition) => {
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "php:8.3",
-    provider: ProviderId.make("test"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-12-08T00:00:00.000Z"),
-      source: "build-key-git-acquisition.test",
-      runtime: 4,
-    },
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [
@@ -40,7 +27,7 @@ const key = (acquisition: GitAcquisition) => {
         ],
       },
     },
-  };
+  });
   return Effect.runPromise(buildKeyForService(TestRuntimeProvider, service));
 };
 

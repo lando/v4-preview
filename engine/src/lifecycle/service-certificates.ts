@@ -34,7 +34,7 @@ import { prepareCertificatePair } from "@lando/sdk/certificates";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CaError, isErrnoCode } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { CertificateAuthorityShape } from "@lando/sdk/services";
 import { writeFileAtomic } from "@lando/state-store/atomic";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -141,10 +141,9 @@ const certificateProof = (
 ): PreparedCertificates => ({ ownerKey, services, localCa }) as PreparedCertificates;
 
 /** Checks a plan against the proof, then writes the prepared identity onto each certificate bind. */
-export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(function* (
-  plan: AppPlan,
-  certificates: PreparedCertificates,
-): Effect.fn.Return<AppPlan, CaError> {
+export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(function* <
+  P extends AppPlanBase,
+>(plan: P, certificates: PreparedCertificates): Effect.fn.Return<P, CaError> {
   const sameOwner = routeOwnerFromPlan(plan).ownerKey === certificates.ownerKey;
   const services = { ...plan.services };
   const { localCa } = certificates;
@@ -205,9 +204,9 @@ export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(
   return { ...plan, services };
 });
 
-export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare")(function* (
-  plan: AppPlan,
-): Effect.fn.Return<{ readonly plan: AppPlan; readonly certificates: PreparedCertificates }, CaError> {
+export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare")(function* <
+  P extends AppPlanBase,
+>(plan: P): Effect.fn.Return<{ readonly plan: P; readonly certificates: PreparedCertificates }, CaError> {
   const ownerKey = routeOwnerFromPlan(plan).ownerKey;
   const prepared = new Map<string, PreparedCertificate>();
   const withCerts = Object.values(plan.services).flatMap((service) =>

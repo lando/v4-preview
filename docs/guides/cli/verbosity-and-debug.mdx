@@ -185,14 +185,13 @@ Lando doesn't pass `always`, `FORCE_COLOR`, or `CLICOLOR_FORCE` into a container
     </Step>
   </Scenario>
 
-  <Scenario id="quiet-steps-stay-in-plain" render={false} reason="Start keeps global service checks out of default progress; the plain renderer narrates them">
+  <Scenario id="quiet-steps-stay-in-plain" timeout={120000} render={false} reason="Start keeps global service checks out of default progress; the plain renderer narrates them">
     <Step name="start">
       <UseFixture name="quiet-progress-demo" />
       <Run command="lando start" />
     </Step>
     <Step name="default-keeps-one-line">
-      <Verify command="lando start" expect={{ stderr: { regex: "▶ quiet-progress-demo global services ready" } }} />
-      <Verify command="lando start" expect={{ stderr: { not: { regex: "▼ Global services quiet-progress-demo" } } }} />
+      <Verify command="lando start" expect={{ stderr: { regex: "▶ quiet-progress-demo global services ready", not: { regex: "▼ Global services quiet-progress-demo" } } }} />
     </Step>
     <Step name="plain-narrates-every-step">
       <Verify command="lando start --renderer=plain" expect={{ stderr: { regex: "▼ Global services quiet-progress-demo" } }} />

@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   CurrentExecutableAppPlan,
   type RoutePlan,
   ServicePlan,
@@ -82,14 +82,14 @@ const planPolicyIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<Valid
 
 const invalidPlan = (appRoot: string, issues: ReadonlyArray<ValidationIssue>) =>
   new LandofileValidationError({
-    message: `Planned AppPlan is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
+    message: `Planned AppPlanBase is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
     remediation: "Correct the reported plan fields or the plugin that produced them.",
     file: appRoot,
     issues,
   });
 
 const planSchemaIssues = (plan: unknown, cause: Parameters<typeof validationIssuesFromCause>[0]) =>
-  validationIssuesFromCause(cause, { fallback: "Invalid AppPlan." }).map((issue) => {
+  validationIssuesFromCause(cause, { fallback: "Invalid AppPlanBase." }).map((issue) => {
     if (
       issue.path[0] !== "routes" ||
       typeof issue.path[1] !== "number" ||
@@ -126,7 +126,7 @@ export const decodeAppPlan = (
 
 export const validateAppPlan = (
   appRoot: string,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<void, LandofileValidationError> => {
   const encoded = Schema.encodeUnknownResult(CurrentExecutableAppPlan)(plan);
   const issues = Result.isSuccess(encoded)

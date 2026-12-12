@@ -277,6 +277,21 @@ describe("AppPlanner home persistence and host reachability", () => {
     });
   });
 
+  test("a feature-seeded cache alone does not require an ownership build", async () => {
+    await withAppRoot(async (appRoot) => {
+      const result = await plan(appRoot, landofile({ web: { type: "node:22" } }), {
+        ...capabilities,
+        artifactBuild: false,
+      });
+      const web = result.services[ServiceName.make("web")];
+      expect(
+        serviceFeatureBuildSteps(web?.extensions ?? {}).some(
+          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
+        ),
+      ).toBe(false);
+    });
+  });
+
   test("rejects prepared-home planning when the provider cannot build artifacts", async () => {
     await withAppRoot(async (appRoot) => {
       const result = await Effect.runPromiseExit(

@@ -26,8 +26,9 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import type { PodmanServiceRunner } from "../src/podman-service-runner.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -37,68 +38,54 @@ import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("crossprocessapp");
 const appRoot = AbsolutePath.make("/tmp/lando-crossprocess-app");
-/** The selector the writer produces for this fixture root, derived the way production derives it. */
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "cross-process.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres"],
-  environment: name === "web" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "crossprocessapp_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [{ kind: "internal", port: 31082, protocol: "http", name: "http" }]
-      : [{ kind: "internal", port: 55434, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres"],
+    environment: name === "web" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "crossprocessapp_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [{ kind: "internal", port: 31082, protocol: "http", name: "http" }]
+        : [{ kind: "internal", port: 55434, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Cross Process App",
   slug: "crossprocessapp",
   root: appRoot,
   provider: providerId,
   services: { [database.name]: database, [web.name]: web },
-  routes: [],
   stores: [{ name: "crossprocessapp_database_data", scope: "app", kind: "data" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-const hostProxyPlan: AppPlan = {
+const hostProxyPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     ...plan.services,
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       environment: {
         LANDO_APP_NAME: "demo",
@@ -125,9 +112,10 @@ const hostProxyPlan: AppPlan = {
           realization: "passthrough",
         },
       ],
-    },
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 
 const fileExists = async (path: string): Promise<boolean> => {
   try {

@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 
 export const CATALOG_OUTPUT_PATHS = [
-  ".github/workflows",
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",

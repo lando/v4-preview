@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { normalize, resolve } from "node:path";
 import { CORE_VERSION } from "@lando/engine/version";
 import { OperationDiscovery, withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { resolveHostPath } from "@lando/paths/host-directory";
 import { McpToolInputError } from "@lando/sdk/errors";
 import type { McpServeOptions } from "@lando/sdk/schema";
 import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
@@ -44,7 +45,16 @@ export const serveSession = Effect.fnUntraced(
   function* (session: McpSession) {
     return yield* withStdioConnection((stdio, inputEnded) =>
       Effect.gen(function* () {
-        const sessionCwd = session.options.cwd ?? session.config.cwd;
+        const cwdAt = (requestedCwd: string, baseCwd: string) =>
+          normalize(
+            resolveHostPath({
+              requestedCwd,
+              baseCwd,
+              platform: process.platform,
+              env: session.config.env,
+            }),
+          );
+        const sessionCwd = cwdAt(session.options.cwd ?? session.config.cwd, session.config.cwd);
         const apps = yield* session.config.apps;
         // Build the session app's generation before the server reads stdin, so the first
         // tools/list already holds its plugin tools. A session app whose plugins fail to build
@@ -148,7 +158,8 @@ export const serveSession = Effect.fnUntraced(
               );
               const target: McpCallTarget = {
                 toolId,
-                cwd: appPath === undefined ? sessionCwd : resolve(sessionCwd, appPath),
+                cwd: appPath === undefined ? sessionCwd : cwdAt(appPath, sessionCwd),
+                hostEnvironment: session.config.env,
                 explicit: appPath !== undefined,
                 advertised,
                 scope: yield* Effect.scope,

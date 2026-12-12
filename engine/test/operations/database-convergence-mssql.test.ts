@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { classifyDatabaseClientResult } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError } from "@lando/sdk/errors";
-import { ServiceName } from "@lando/sdk/schema";
-import { Effect, Exit } from "effect";
+import { AppId, ServiceName } from "@lando/sdk/schema";
+import { Effect, Exit, Stream } from "effect";
 
+import { credentialClient } from "../../src/operations/database-convergence/client.ts";
 import { mssql } from "../../src/operations/database-convergence/mssql.ts";
 import type {
   AdapterContext,
@@ -27,6 +28,7 @@ const failure: AdapterContext["failure"] = (message, exitCode, kind) =>
     completed: [],
     message,
     ...(exitCode === undefined ? {} : { exitCode }),
+    ...(kind === undefined ? {} : { kind }),
     ...(kind === "transient" ? { retryable: true } : {}),
     remediation: "Check database authentication and administrator privileges before retrying.",
   });
@@ -450,5 +452,133 @@ describe("mssql catalog observation", () => {
         expect.objectContaining({ message: expect.stringContaining("reserved SQL Server administrator") }),
       ),
     );
+  });
+});
+
+describe("mssql boot recovery", () => {
+  const reply = (clientResult: ClientResult) => {
+    const encoder = new TextEncoder();
+    return Stream.make(
+      ...(clientResult.stdout
+        ? [{ kind: "stdout" as const, chunk: encoder.encode(clientResult.stdout) }]
+        : []),
+      ...(clientResult.stderr
+        ? [{ kind: "stderr" as const, chunk: encoder.encode(clientResult.stderr) }]
+        : []),
+      { exitCode: clientResult.exitCode },
+    );
+  };
+  const loginRefused =
+    "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..";
+  const refused = result({ exitCode: 1, stderr: loginRefused });
+  const accepted = result({ stdout: "1\n" });
+  const login = {
+    argv: ["/opt/mssql-tools18/bin/sqlcmd", "-S", "127.0.0.1,1433", "-U", "sa", "-d", "master"],
+    env: { SQLCMDPASSWORD: SECRET },
+    stdin: "SET NOCOUNT ON;\nSELECT 1;\nGO\n",
+  };
+  /**
+   * A client whose `sqlcmd` answer is fixed and whose boot log reads are simulated. Each call is one
+   * provider exec: the wrapper's shell runs the client and, only when that answer refuses a login,
+   * reports the fragment's verdict through the nonce line.
+   */
+  const session = (options: { readonly sqlcmd: ClientResult; readonly recovered?: boolean }) => {
+    const reads = { count: 0 };
+    const execs = { count: 0 };
+    const nonces: string[] = [];
+    const run = credentialClient({
+      provider: {
+        execStream: (_target, command) => {
+          execs.count++;
+          const nonce = command.command[4];
+          if (command.command[3] !== "lando-mssql-client" || nonce === undefined)
+            return reply(options.sqlcmd);
+          nonces.push(nonce);
+          if (!options.sqlcmd.stderr.includes("Login failed for user '")) return reply(options.sqlcmd);
+          reads.count++;
+          return reply({
+            ...options.sqlcmd,
+            stderr: `${options.sqlcmd.stderr}\n${nonce}=${options.recovered === true ? 1 : 0}\n`,
+          });
+        },
+      },
+      target: { app: AppId.make("app"), service: ServiceName.make("database") },
+      family: "mssql",
+      failure,
+    });
+    return { run, reads, execs, nonces };
+  };
+
+  test("a login refused before this boot recovered is a server still starting", async () => {
+    const client = session({ sqlcmd: refused });
+    const error = await Effect.runPromise(Effect.flip(client.run(login)));
+
+    expect({
+      message: error.message,
+      phase: error.phase,
+      kind: error.kind,
+      retryable: error.retryable,
+    }).toEqual({
+      message: "The database server is still starting up or recovering.",
+      phase: "preflight",
+      kind: "transient",
+      retryable: true,
+    });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(1);
+  });
+
+  test("the same refusal is a real rejection once this boot recovered", async () => {
+    const client = session({ sqlcmd: refused, recovered: true });
+    const answered = await Effect.runPromise(client.run(login));
+    const [nonce] = client.nonces;
+    if (nonce === undefined) throw new TypeError("expected one wrapped client session");
+
+    expect(answered).toMatchObject({ state: "rejected" });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(1);
+    expect(answered.stderr).toContain(loginRefused);
+    expect(answered.stderr).not.toContain(`${nonce}=`);
+  });
+
+  test("a log read that fails closed is not proof of recovery", async () => {
+    const client = session({ sqlcmd: refused, recovered: false });
+    const error = await Effect.runPromise(Effect.flip(client.run(login)));
+    const [nonce] = client.nonces;
+    if (nonce === undefined) throw new TypeError("expected one wrapped client session");
+
+    expect({ kind: error.kind, retryable: error.retryable }).toEqual({
+      kind: "transient",
+      retryable: true,
+    });
+    expect(client.execs.count).toBe(1);
+    expect(error.message).not.toContain(nonce);
+  });
+
+  test("a helper batch that reports a refused login stays that refusal", async () => {
+    const client = session({
+      sqlcmd: result({
+        exitCode: 1,
+        stderr:
+          "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'lando_admin'..",
+      }),
+    });
+    const answered = await Effect.runPromise(
+      client.run({ argv: ["sh", "-ec", "printf 'lando-matched\\n'"], helper: true }),
+    );
+
+    expect(answered).toMatchObject({ state: "rejected", exitCode: 1 });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(0);
+    expect(client.nonces).toEqual([]);
+  });
+
+  test("a successful client session never reads the boot log", async () => {
+    const client = session({ sqlcmd: accepted });
+    const answered = await Effect.runPromise(client.run(login));
+
+    expect(answered).toMatchObject({ state: "accepted" });
+    expect(client.execs.count).toBe(1);
+    expect(client.reads.count).toBe(0);
   });
 });

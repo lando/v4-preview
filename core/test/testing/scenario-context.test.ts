@@ -443,45 +443,48 @@ describe("withScenarioContext", () => {
     expect(error instanceof NotImplementedError ? error.remediation : undefined).toContain("not supported");
   });
 
-  test("fixtures.use deep-copies per-guide fixtures before mutation and does not re-copy", async () => {
-    const result = await withTempCwd(async (root) => {
-      const guideFixture = join("docs", "guides", "node-postgres", "fixtures", "app");
-      const sharedFixture = join("docs", "guides", "fixtures", "app");
-      await mkdir(join(guideFixture, "nested"), { recursive: true });
-      await mkdir(sharedFixture, { recursive: true });
-      await writeFile(join(guideFixture, "nested", "config.txt"), "per-guide");
-      await writeFile(join(sharedFixture, "config.txt"), "shared");
+  test.each(["app", "..workspace"])(
+    "fixtures.use deep-copies %s before mutation and does not re-copy",
+    async (name) => {
+      const result = await withTempCwd(async (root) => {
+        const guideFixture = join("docs", "guides", "node-postgres", "fixtures", name);
+        const sharedFixture = join("docs", "guides", "fixtures", name);
+        await mkdir(join(guideFixture, "nested"), { recursive: true });
+        await mkdir(sharedFixture, { recursive: true });
+        await writeFile(join(guideFixture, "nested", "config.txt"), "per-guide");
+        await writeFile(join(sharedFixture, "config.txt"), "shared");
 
-      return await Effect.runPromise(
-        withScenarioContext(
-          { guideId: "node-postgres", scenarioId: "fixture-copy", repositoryRoot: root },
-          (context) =>
-            Effect.promise(async () => {
-              const copied = await Effect.runPromise(context.fixtures.use("app"));
-              const copiedFile = join(copied, "nested", "config.txt");
-              const firstContent = await readFile(copiedFile, "utf8");
-              await writeFile(copiedFile, "mutated copy");
-              const secondCopied = await Effect.runPromise(context.fixtures.use("app"));
+        return await Effect.runPromise(
+          withScenarioContext(
+            { guideId: "node-postgres", scenarioId: "fixture-copy", repositoryRoot: root },
+            (context) =>
+              Effect.promise(async () => {
+                const copied = await Effect.runPromise(context.fixtures.use(name));
+                const copiedFile = join(copied, "nested", "config.txt");
+                const firstContent = await readFile(copiedFile, "utf8");
+                await writeFile(copiedFile, "mutated copy");
+                const secondCopied = await Effect.runPromise(context.fixtures.use(name));
 
-              return {
-                copied,
-                secondCopied,
-                firstContent,
-                copiedContent: await readFile(copiedFile, "utf8"),
-                sourceContent: await readFile(join(guideFixture, "nested", "config.txt"), "utf8"),
-                sharedContent: await readFile(join(sharedFixture, "config.txt"), "utf8"),
-              };
-            }),
-        ),
-      );
-    });
+                return {
+                  copied,
+                  secondCopied,
+                  firstContent,
+                  copiedContent: await readFile(copiedFile, "utf8"),
+                  sourceContent: await readFile(join(guideFixture, "nested", "config.txt"), "utf8"),
+                  sharedContent: await readFile(join(sharedFixture, "config.txt"), "utf8"),
+                };
+              }),
+          ),
+        );
+      });
 
-    expect(result.secondCopied).toBe(result.copied);
-    expect(result.firstContent).toBe("per-guide");
-    expect(result.copiedContent).toBe("mutated copy");
-    expect(result.sourceContent).toBe("per-guide");
-    expect(result.sharedContent).toBe("shared");
-  });
+      expect(result.secondCopied).toBe(result.copied);
+      expect(result.firstContent).toBe("per-guide");
+      expect(result.copiedContent).toBe("mutated copy");
+      expect(result.sourceContent).toBe("per-guide");
+      expect(result.sharedContent).toBe("shared");
+    },
+  );
 
   test("fixtures.use fails missing fixtures with candidate paths", async () => {
     const exit = await withTempCwd(async (root) =>

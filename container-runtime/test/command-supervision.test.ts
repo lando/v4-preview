@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import {
-  PortablePath,
-  ProviderId,
-  type ServicePlan,
-  ServicePlan as ServicePlanSchema,
-} from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import { PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { type ServicePlanFixtureOverrides, makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import {
   COMMAND_SUPERVISION_EXTENSION_KEY,
   commandSupervisionMode,
@@ -36,19 +32,12 @@ const helperBind = {
   realization: "passthrough" as const,
 };
 
-const service = (overrides: Readonly<Record<string, unknown>> = {}): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlanSchema)({
-    name: "web",
+const service = (overrides: ServicePlanFixtureOverrides = {}): ServicePlan =>
+  makeServicePlanFixture({
     type: "node",
     provider: ProviderId.make("lando"),
     artifact: { kind: "ref", ref: "node:22" },
-    environment: {},
     mounts: [helperBind],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "test" },
     extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
     ...overrides,
   });

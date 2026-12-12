@@ -3,6 +3,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { ProviderId } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { appLockTarget, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -192,14 +193,18 @@ test("reset starts a never-started app without trying to delete absent storage",
 });
 
 test("reset refuses an approval when the selected stores changed after preview", async () => {
-  const changed: AppPlan = {
+  const changed: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [db]: { ...database, mounts: [...database.mounts, volumeMount("extra-data", "/extra")] },
+      [db]: makeServicePlanFixture({
+        ...database,
+        mounts: [...database.mounts, volumeMount("extra-data", "/extra")],
+      }),
     },
     stores: [...desired.stores, { name: "extra-data", scope: "service", kind: "data" }],
-  };
+    primaryService: desired.primaryService,
+  });
   const earlier = await fixture().preview();
   const app = fixture({ wanted: changed, prior: desired });
   await app.seed();

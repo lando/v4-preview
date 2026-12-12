@@ -15,8 +15,13 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, ScratchAppService, type ScratchHandle } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { type Context, DateTime, Effect, Layer, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { type Context, Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { followScratchLogs, scratchLogs } from "../../src/cli/commands/scratch.ts";
 
@@ -29,46 +34,24 @@ const handle: ScratchHandle = {
   app: { kind: "scratch", id: AppId.make(scratchId), root },
 };
 
-const serviceAt = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "lando",
-  provider: providerId,
-  artifact: { kind: "ref", ref: `${name}:test` },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const serviceAt = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "lando",
+    provider: providerId,
+    artifact: { kind: "ref", ref: `${name}:test` },
+  });
 
-const appliedPlan = (): AppPlan => ({
-  id: AppId.make(scratchId),
-  name: scratchId,
-  slug: scratchId,
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {
-    [ServiceName.make("web")]: serviceAt("web"),
-    [ServiceName.make("db")]: serviceAt("db"),
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const appliedPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(scratchId),
+    name: scratchId,
+    slug: scratchId,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: { [ServiceName.make("web")]: serviceAt("web"), [ServiceName.make("db")]: serviceAt("db") },
+  });
 
 type ResolveById = Context.Service.Shape<typeof ScratchAppService>["resolveById"];
 

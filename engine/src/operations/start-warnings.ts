@@ -1,4 +1,4 @@
-import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
+import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { buildAppKind } from "../services/build-app-kind.ts";
@@ -20,7 +20,7 @@ import {
 } from "./rails-database-env.ts";
 
 /** The advisories a plan's services earn when their containers are created. */
-export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning[] => [
+export const selectStartWarnings = (plan: AppPlanBase): readonly LandoCommandWarning[] => [
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),
@@ -33,7 +33,7 @@ export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning
  * with PHP or Rails services also read the app's PHPUnit or Rails database config files, which
  * the pure selector cannot decide.
  */
-export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlan) {
+export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const fileSystem = yield* FileSystem;
   const isUserPlan = buildAppKind(plan) === "user";
   const phpunit =

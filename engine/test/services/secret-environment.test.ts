@@ -1,17 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { SecretNotFoundError, SecretStoreUnavailableError } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { EnvironmentValueResolver, SecretStore, type SecretStoreShape } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Option } from "effect";
-
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 
 const resolveEnvironment = (plan: AppPlan) =>
@@ -47,41 +40,30 @@ const resolveEnvironment = (plan: AppPlan) =>
 
 const serviceName = ServiceName.make("web");
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
-  provider: ProviderId.make("test"),
   environment: {
     TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" },
     EMBEDDED: "prefix-${secret:API_TOKEN}",
     PLAIN: "visible",
   },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00.000Z"),
     source: "secret-environment.test",
     runtime: 4,
   },
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("secret-app"),
   root: AbsolutePath.make("/tmp/secret-app"),
   services: { [serviceName]: service },
   name: "secret-app",
   slug: "secret-app",
   provider: service.provider,
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: service.metadata,
-  extensions: {},
-};
+});
 
 const store = (secrets: Readonly<Record<string, string>>): SecretStoreShape => ({
   id: "test",

@@ -3,7 +3,7 @@ import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   EngineIdentity,
   ProviderId,
   ServiceName,
@@ -137,7 +137,7 @@ const identify = (resource: typeof ResourceIdentity.Type): OwnedResource => ({
   identityDigest: digest(resource),
 });
 
-export const resourcesForPlan = (plan: AppPlan): OwnedResource[] => {
+export const resourcesForPlan = (plan: AppPlanBase): OwnedResource[] => {
   const owner = planAppIdentity(plan);
   const identity = {
     appRoot: owner.appRoot,

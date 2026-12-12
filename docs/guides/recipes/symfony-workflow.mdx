@@ -44,7 +44,7 @@ lando psql
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
+| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
 | `database` | `type: postgres:16` |
 | `cache` | `type: redis` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |

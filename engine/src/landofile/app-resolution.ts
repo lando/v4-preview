@@ -1,111 +1,45 @@
 import { join } from "node:path";
 import {
+  type DesiredAppTarget,
   type ResolvedAppTarget,
   type UserAppResolution,
   type UserLandofileError,
   makeUserAppResolution,
   userAppRef,
 } from "@lando/landofile/app-resolution";
-import { LANDOFILE_NAME } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
-import { type LandofileProvenance, provenanceOf, versionConstraintsFor } from "@lando/landofile/provenance";
+import { provenanceOf } from "@lando/landofile/provenance";
+import { AppResolveError } from "@lando/sdk/errors";
+import { AbsolutePath, type AppPlan, type LoadScopedLandofile, planAppIdentity } from "@lando/sdk/schema";
 import {
-  type VersionConstraintEntry,
-  evaluateVersionConstraints,
-  isVersionConstraintSkipped,
-} from "@lando/landofile/version-constraint";
-import { AppResolveError, LandofileParseError, LandofileVersionConstraintError } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  type LandoCommandWarning,
-  type LandofileShape,
-  type LoadScopedLandofile,
-  planAppIdentity,
-} from "@lando/sdk/schema";
-import { AppPlanner, LandofileService, type PlanCapabilitySource } from "@lando/sdk/services";
+  type AppPlanPurpose,
+  AppPlanner,
+  LandofileService,
+  type PlanCapabilitySource,
+} from "@lando/sdk/services";
 import { Effect } from "effect";
 import { canonicalAppRoot } from "../operations/app-root-identity.ts";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { scopedLandofileRuntimeInputs, withReadOnlyLandofile } from "../services/landofile-live.ts";
-import { CORE_VERSION } from "../version.ts";
+import { assertLandoVersionConstraint } from "./version-constraint.ts";
 
-export type { ResolvedAppTarget, UserLandofileError } from "@lando/landofile/app-resolution";
+export type {
+  AppliedAppTarget,
+  DesiredAppTarget,
+  ResolvedAppTarget,
+  UserLandofileError,
+} from "@lando/landofile/app-resolution";
 export {
   assertUserAppIdNotReserved,
   userAppRef,
   withResolvedCwd,
+  withTargetPlan,
 } from "@lando/landofile/app-resolution";
-
-export interface LandoVersionConstraintOptions {
-  readonly runningVersion?: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly sourcePath?: string;
-}
-
-const RANGE_SYNTAX_REMEDIATION = 'Use a valid semver range such as ">=4.1 <5", "^4.0.0", or "~4.1".';
-const VERSION_CONSTRAINT_REMEDIATION =
-  "Run `lando update` to move to a satisfying Lando version, or edit the `lando:` constraint in your Landofile.";
-
-const warnConstraintSkipped = (unsatisfied: ReadonlyArray<VersionConstraintEntry>, runningVersion: string) =>
-  publishCommandWarnings(
-    unsatisfied.map(
-      (entry): LandoCommandWarning => ({
-        code: "LANDO_VERSION_CONSTRAINT_SKIPPED",
-        message: `Skipping unsatisfied Lando version constraint "${entry.range}" from ${entry.source} (running ${runningVersion}); LANDO_SKIP_VERSION_CONSTRAINT is set.`,
-        remediation: VERSION_CONSTRAINT_REMEDIATION,
-        context: {
-          range: entry.range,
-          source: entry.source,
-          layer: entry.layer,
-          order: String(entry.order),
-          runningVersion,
-        },
-      }),
-    ),
-  );
-
-export const assertLandoVersionConstraint = (
-  landofile: LandofileShape,
-  provenance: LandofileProvenance | undefined,
-  options?: LandoVersionConstraintOptions,
-): Effect.Effect<void, LandofileParseError | LandofileVersionConstraintError> => {
-  const constraints = versionConstraintsFor(provenance, landofile, options?.sourcePath ?? LANDOFILE_NAME);
-  if (constraints.length === 0) return Effect.void;
-
-  const runningVersion = options?.runningVersion ?? CORE_VERSION;
-  const env = options?.env ?? process.env;
-  const { invalid, unsatisfied } = evaluateVersionConstraints(constraints, runningVersion);
-  const bad = invalid[0];
-  if (bad !== undefined) {
-    return Effect.fail(
-      new LandofileParseError({
-        message: `Landofile "lando:" is not a valid semver range: "${bad.range}". ${RANGE_SYNTAX_REMEDIATION}`,
-        filePath: bad.source,
-        line: undefined,
-        column: undefined,
-        remediation: `Edit the lando: field in ${bad.source}: ${RANGE_SYNTAX_REMEDIATION}`,
-      }),
-    );
-  }
-  if (unsatisfied.length === 0) return Effect.void;
-  if (isVersionConstraintSkipped(env)) return warnConstraintSkipped(unsatisfied, runningVersion);
-
-  return Effect.fail(
-    new LandofileVersionConstraintError({
-      message: `The running Lando version ${runningVersion} does not satisfy the Landofile \`lando:\` constraint ${unsatisfied
-        .map(
-          (entry: VersionConstraintEntry) =>
-            `"${entry.range}" (${entry.source}; ${entry.layer} layer, order ${entry.order})`,
-        )
-        .join(", ")}.`,
-      constraints: unsatisfied,
-      runningVersion,
-      remediation: VERSION_CONSTRAINT_REMEDIATION,
-    }),
-  );
-};
+export {
+  type LandoVersionConstraintOptions,
+  assertLandoVersionConstraint,
+} from "./version-constraint.ts";
 
 export const makeEngineUserAppResolution = (inputs: LandofileRuntimeInputs): UserAppResolution =>
   makeUserAppResolution({
@@ -145,6 +79,7 @@ export const loadUserLandofileFile = (filePath: string) =>
 interface PlanLoadedOptions {
   readonly capabilities: PlanCapabilitySource;
   readonly readOnly?: boolean;
+  readonly purpose?: AppPlanPurpose;
 }
 
 export const planLoadedApp = Effect.fnUntraced(function* (
@@ -154,23 +89,29 @@ export const planLoadedApp = Effect.fnUntraced(function* (
   const planner = yield* AppPlanner;
   return yield* planner.plan(landofile, {
     capabilities: options.capabilities,
+    ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
     ...(options.readOnly === true ? { readOnly: true } : {}),
   });
 });
 
-/** A user target for a plan; activation trusts a `live` plan and replans any other. */
+/**
+ * A user target for a plan; activation trusts a `live` plan made for creation and replans any
+ * other. `purpose` has no default so a plan made for existing containers cannot be handed to
+ * activation as one it may create from.
+ */
 export const plannedAppTarget = (
-  plan: ResolvedAppTarget["plan"],
+  plan: AppPlan,
   landofile: LoadScopedLandofile,
-  capabilities: PlanCapabilitySource,
-) =>
-  ({
-    plan,
-    root: plan.root,
-    app: userAppRef(plan),
-    landofile,
-    ...(capabilities === "live" ? { capabilities } : {}),
-  }) satisfies ResolvedAppTarget;
+  options: { readonly capabilities: PlanCapabilitySource; readonly purpose: AppPlanPurpose },
+): DesiredAppTarget => ({
+  plan,
+  root: plan.root,
+  app: userAppRef(plan),
+  landofile,
+  ...(options.capabilities === "live" && options.purpose === "create"
+    ? { capabilities: options.capabilities }
+    : {}),
+});
 
 const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
   const landofile = yield* loadUserLandofile(yield* LandofileService);
@@ -181,13 +122,21 @@ const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
 /** The current folder's app planned against whatever its provider can answer now. */
 export const planDesiredApp = planDesired({ capabilities: "available" });
 
+/**
+ * The current folder's app planned for a command that acts on its existing service containers,
+ * such as `exec` or a tooling task: the same plan fields, without the capability refusals that only
+ * describe what the provider would have to create. Activation trusts only a plan made for creation,
+ * so a step that starts a service from this plan replans it.
+ */
+export const planExistingApp = planDesired({ capabilities: "available", purpose: "existing" });
+
 export const resolveDesiredAppTarget = (capabilities: PlanCapabilitySource) =>
   Effect.map(planDesired({ capabilities }), ({ plan, landofile }) =>
-    plannedAppTarget(plan, landofile, capabilities),
+    plannedAppTarget(plan, landofile, { capabilities, purpose: "create" }),
   );
 export const resolveDesiredAppTargetReadOnly = withReadOnlyLandofile(
   Effect.map(planDesired({ capabilities: "available", readOnly: true }), ({ plan, landofile }) =>
-    plannedAppTarget(plan, landofile, "available"),
+    plannedAppTarget(plan, landofile, { capabilities: "available", purpose: "create" }),
   ),
 );
 
@@ -239,9 +188,12 @@ const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(f
       }),
     );
   return {
-    ...plannedAppTarget(plan, landofile, options.capabilities),
+    ...plannedAppTarget(plan, landofile, {
+      capabilities: options.capabilities,
+      purpose: options.purpose ?? "create",
+    }),
     ...(source === undefined ? {} : { source }),
-  } satisfies ResolvedAppTarget;
+  } satisfies DesiredAppTarget;
 });
 
 export const resolveDesiredAppTargetAtRoot = (root: AbsolutePath, capabilities: PlanCapabilitySource) =>
@@ -258,5 +210,48 @@ export const reloadAppTarget = (
     Effect.flatMap((root) => {
       const reload = desiredTargetAtRoot(AbsolutePath.make(root), options, target.source);
       return options.readOnly ? withReadOnlyLandofile(reload) : reload;
+    }),
+    Effect.map((reloaded): DesiredAppTarget => reloaded),
+  );
+
+/**
+ * The desired target an operation runs in place of an applied record. The Landofile at the
+ * record's pinned root is planned again, and a file that now describes another app or a root
+ * that now resolves to another directory is refused: a rename or retargeted path is a new
+ * app location, not a superseded realization. A changed provider is not an identity mismatch;
+ * placement owns that refusal and its `AppPlacementError` remediation.
+ *
+ * `capabilities` selects what the replan may consult: activation runs live, while tooling uses
+ * the same offline mode ordinary tooling planning uses so a host-only task needs no provider.
+ */
+export const reloadAppliedTargetAsDesired = (
+  target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
+  options: { readonly capabilities: PlanCapabilitySource; readonly purpose: AppPlanPurpose },
+) =>
+  reloadAppTarget(target, { readOnly: false, ...options }).pipe(
+    Effect.flatMap((reloaded) => {
+      if (reloaded.plan.id !== target.plan.id) {
+        return Effect.fail(
+          new AppResolveError({
+            reason: "mismatch",
+            detail: "app-identity",
+            message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
+            remediation:
+              "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
+          }),
+        );
+      }
+      if (reloaded.plan.root !== target.plan.root) {
+        return Effect.fail(
+          new AppResolveError({
+            reason: "mismatch",
+            detail: "canonical-root",
+            message: `The recorded app root ${target.plan.root} now resolves to ${reloaded.plan.root}.`,
+            remediation:
+              "Restore the recorded path, or destroy the applied app and open the moved app explicitly.",
+          }),
+        );
+      }
+      return Effect.succeed(reloaded);
     }),
   );

@@ -1,4 +1,4 @@
-import type { AppPlan, VolumeCreationFact } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, VolumeCreationFact } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
@@ -19,7 +19,7 @@ import { type PreparedCertificates, stampPreparedCertificates } from "./service-
 import { withPlanVolumeCoordination } from "./volume-coordination.ts";
 import { volumeCreationRecorder } from "./volume-initialization.ts";
 
-export const openDatabaseCredentialSession = Effect.fnUntraced(function* (plan: AppPlan) {
+export const openDatabaseCredentialSession = Effect.fnUntraced(function* (plan: AppPlanBase) {
   if (!Object.values(plan.services).some((service) => service.connection !== undefined)) return undefined;
   return yield* (yield* EnvironmentValueResolver).openSession();
 });
@@ -32,8 +32,8 @@ export interface ActivationApply<E, R, JournalE = never> {
   readonly reconcile: boolean;
   /** The plan names every service of the app, so the provider records it as the whole applied plan. */
   readonly complete?: boolean;
-  readonly recordedPlan?: AppPlan;
-  readonly completionPlan?: AppPlan;
+  readonly recordedPlan?: AppPlanBase;
+  readonly completionPlan?: AppPlanBase;
   readonly signal?: AbortSignal;
   readonly beforeApply?: Effect.Effect<void, E, R>;
   /** Journal only the provider apply, not its surrounding preparation or completion effects. */
@@ -42,14 +42,14 @@ export interface ActivationApply<E, R, JournalE = never> {
     readonly complete: Effect.Effect<void, JournalE>;
   };
   readonly environment?: EnvironmentValueResolverSession;
-  readonly previousPlan?: AppPlan | undefined;
+  readonly previousPlan?: AppPlanBase | undefined;
   /**
    * The unfiltered recorded plan a recreated data volume is judged against. Defaults to
    * `previousPlan`, which credentials own; a caller holding a wider record passes it here.
    */
-  readonly volumeBaseline?: AppPlan | undefined;
+  readonly volumeBaseline?: AppPlanBase | undefined;
   /** Full desired mount intent when completion uses an observation/recording view. */
-  readonly credentialPlan?: AppPlan;
+  readonly credentialPlan?: AppPlanBase;
   readonly onVolumeCreated?: (fact: VolumeCreationFact) => Effect.Effect<void, ProviderError>;
 }
 

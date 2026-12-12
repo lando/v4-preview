@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PortablePath, ServiceName, type ServiceRunStatus } from "@lando/sdk/schema";
+import { PortablePath, ServiceName, type ServiceRunStatus, appliedPlanRecord } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { advanceGlobalRecordedPlan } from "../../src/operations/global-recorded-plan.ts";
 import { serviceGroups } from "../../src/operations/global-service-groups.ts";
@@ -164,7 +164,7 @@ for (const row of rows)
   test(`sibling reconciliation: ${row.name} -> ${row.action}`, async () => {
     const observed = observation(row.status);
     const result = await fixture({
-      ...(row.recorded ? { prior: row.conflicts ? oldBridge : desired } : {}),
+      ...(row.recorded ? { prior: row.conflicts ? oldBridge : appliedPlanRecord(desired) } : {}),
       observed: [row.owned ? observed : { ...observed, labels: {} }],
       disabled: !row.selectable,
     }).reconcile();
@@ -288,7 +288,7 @@ test.each(["authored network", "store", "route"] as const)(
             : [],
       },
     };
-    const result = await fixture({ desired: current, prior }).reconcile();
+    const result = await fixture({ desired: current, prior: appliedPlanRecord(prior) }).reconcile();
     expect(result._tag).toBe("Success");
     if (result._tag === "Failure") throw result.failure;
     expect(result.success.bindings).toContainEqual(["sibling", "mail"]);
@@ -342,10 +342,11 @@ test("an independent group keeps a pending removal target's recorded networking"
     services: { [sibling.name]: sibling },
     networking: { perAppBridge: null, authoredNetworks: [network("old", "sibling")] },
   };
-  const result = await fixture({ desired: current, prior, observed: [observation("exited")] }).reconcile(
-    undefined,
-    ["mail", "database"],
-  );
+  const result = await fixture({
+    desired: current,
+    prior: appliedPlanRecord(prior),
+    observed: [observation("exited")],
+  }).reconcile(undefined, ["mail", "database"]);
   expect(result._tag).toBe("Success");
   if (result._tag === "Failure") throw result.failure;
   expect(result.success.removals.map((removal) => removal.binding)).toEqual([["sibling", "mail"]]);

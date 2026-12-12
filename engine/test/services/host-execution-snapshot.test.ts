@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { realpath } from "node:fs/promises";
+import { RuntimeCwd } from "@lando/sdk/services";
+import { Effect } from "effect";
 import {
+  HostExecutionDefaults,
   captureHostExecutionContext,
+  captureScopedHostExecutionContext,
   prepareHostExecutionContext,
 } from "../../src/services/host-execution-context.ts";
 import { prepareProcessSpawn } from "../../src/services/process-spawn-context.ts";
@@ -146,4 +150,20 @@ test("aborting during directory lookup prevents acquiring a spawn context", asyn
   // Then
   await expect(result).rejects.toMatchObject({ name: "AbortError" });
   expect(acquired).toBe(false);
+});
+
+test("invocation cwd takes precedence over retained host execution defaults", async () => {
+  const captured = await Effect.runPromise(
+    captureScopedHostExecutionContext({}).pipe(
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: "/retained",
+        env: { PROBE: "kept" },
+        platform: "linux",
+      }),
+      Effect.provideService(RuntimeCwd, "/per-call"),
+    ),
+  );
+  expect(captured.requestedCwd).toBe("/per-call");
+  expect(captured.baseCwd).toBe("/per-call");
+  expect(captured.env.PROBE).toBe("kept");
 });

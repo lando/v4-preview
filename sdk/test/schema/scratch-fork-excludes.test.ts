@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ScratchForkExcludes, ScratchForkPattern, getJsonSchema } from "@lando/sdk/schema";
+import { ScratchForkExcludes, ScratchForkPattern, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const decodePattern = Schema.decodeUnknownResult(ScratchForkPattern);
@@ -36,7 +36,7 @@ test("the scratch fork exclusion list rejects an invalid member", () => {
 });
 
 test("the published scratch fork exclusion list describes its bounds", () => {
-  expect(getJsonSchema("ScratchForkExcludes")).toMatchObject({
+  expect(getJsonSchemaWithDeprecations(ScratchForkExcludes)).toMatchObject({
     type: "array",
     maxItems: 128,
     items: { type: "string", maxLength: 512 },

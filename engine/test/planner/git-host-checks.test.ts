@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileIoError, FilePermissionError } from "@lando/sdk/errors";
-import { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ProviderId } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
 import { readGitDirectories, worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
@@ -54,29 +55,21 @@ test.each(["", "C:\\repo\\.git", "/", "../shared\nextra"])("rejects invalid comm
   expect(result).toBeNull();
 });
 
-const service = Schema.decodeUnknownSync(ServicePlan)({
-  name: "web",
+const service = makeServicePlanFixture({
   type: "node",
-  provider: "lando",
-  environment: {},
+  provider: ProviderId.make("lando"),
   mounts: [
     {
       type: "bind",
       role: "app",
       source: "/app",
-      target: "/app",
+      target: PortablePath.make("/app"),
       readOnly: false,
       excludes: [],
       includes: [],
       realization: "passthrough",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { resolvedAt: "2026-05-20T00:00:00Z", source: "test", runtime: 4 },
-  extensions: {},
 });
 
 const directories = {
@@ -90,13 +83,13 @@ test.each(["identical bind", "read-only volume", "storage"] as const)(
   "never overrides an authored %s at the Git destination",
   (kind) => {
     // Given authored intent already targeting the common-directory destination.
-    const authored = Schema.decodeUnknownSync(ServicePlan)({
-      ...Schema.encodeSync(ServicePlan)(service),
+    const authored = makeServicePlanFixture({
+      ...service,
       ...(kind === "storage"
         ? {
             mounts: [
               ...service.mounts,
-              { type: "volume", store: "repo", target: "/repo.git", readOnly: false },
+              { type: "volume", store: "repo", target: PortablePath.make("/repo.git"), readOnly: false },
             ],
           }
         : {
@@ -106,12 +99,12 @@ test.each(["identical bind", "read-only volume", "storage"] as const)(
                 ? {
                     type: "bind",
                     source: "/repo.git",
-                    target: "/repo.git",
+                    target: PortablePath.make("/repo.git"),
                     readOnly: false,
                     createHostPath: false,
                     realization: "passthrough",
                   }
-                : { type: "volume", store: "repo", target: "/repo.git", readOnly: true },
+                : { type: "volume", store: "repo", target: PortablePath.make("/repo.git"), readOnly: true },
             ],
           }),
     });
@@ -143,11 +136,11 @@ test("rejects a gitdir that is not a Git directory", async () => {
 
 test("does not add Git metadata binds behind an effective .git overlay", () => {
   // Given a service that explicitly shadows .git.
-  const target = Schema.decodeUnknownSync(ServicePlan)({
-    ...Schema.encodeSync(ServicePlan)(service),
+  const target = makeServicePlanFixture({
+    ...service,
     mounts: [
       ...service.mounts,
-      { type: "volume", store: "git-shadow", target: "/app/.git", readOnly: false },
+      { type: "volume", store: "git-shadow", target: PortablePath.make("/app/.git"), readOnly: false },
     ],
   });
   // When metadata mounts are derived.
@@ -175,19 +168,13 @@ test("invalidates cached Git metadata paths when commondir changes", async () =>
       containerGitDir: "/app/metadata",
       containerCommonDir: "/app/common-a",
     });
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      valueModel: 1,
-      id: "git-cache",
+    const plan = makeExecutableAppPlanFixture({
+      id: AppId.make("git-cache"),
       name: "git-cache",
       slug: "git-cache",
-      root,
-      provider: "lando",
+      root: AbsolutePath.make(root),
+      provider: ProviderId.make("lando"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata: { resolvedAt: "2026-05-20T00:00:00Z", source: "test", runtime: 4 },
     });
     const input = { cacheRoot: root, appName: plan.name, appRoot: root, key: "git-cache" };
     await Effect.runPromise(

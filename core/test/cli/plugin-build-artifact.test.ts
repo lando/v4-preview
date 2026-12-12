@@ -10,6 +10,13 @@ import { PluginLoadError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { pluginBuild } from "../../src/cli/commands/plugin-build.ts";
+import { entriesFromExports } from "../../src/cli/commands/plugin-build-package.ts";
+
+test("normalizes a plugin export under an ordinary dot-prefixed source directory", () => {
+  expect(entriesFromExports(resolve("plugin"), { ".": "./..src/index.ts" })).toEqual([
+    { key: ".", source: "./..src/index.ts", js: "./index.js", dts: "./index.d.ts" },
+  ]);
+});
 
 const temporaryDeclarationArtifacts = async (source: string): Promise<ReadonlyArray<string>> =>
   (await readdir(source)).filter((name) =>

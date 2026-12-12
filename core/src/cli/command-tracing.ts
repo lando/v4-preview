@@ -6,7 +6,7 @@ import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
 import { type CommandTraceCapture, makeCommandTracer } from "./command-tracer";
-import type { TraceSelection } from "./trace-selection";
+import type { TraceSelection } from "./renderer-selection";
 
 export const withCommandTracing = async (
   selection: TraceSelection,

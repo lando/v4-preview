@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { globalInstall, installAndLoadGlobalPlan } from "../../src/global-app/catalog.ts";
 import { readGlobalPolicy } from "../../src/global-app/enablement.ts";
 import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts";
 import { renderGlobalDist } from "../../src/global-app/service.ts";
-import { globalInstall, installAndLoadGlobalPlan } from "../../src/operations/global-install.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
 
 const withFixture = async (

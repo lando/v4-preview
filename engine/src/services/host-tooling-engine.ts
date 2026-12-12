@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { type ShellExecError, ShellScriptOutsideRootError, ToolingExecError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   ProcessRunner,
@@ -90,7 +90,7 @@ const hostStepCommand = (
 const hostRun = Effect.fn("ToolingEngine.run")(function* (
   shell: Context.Service.Shape<typeof ShellRunner>,
   invocation: ToolingInvocation,
-  _plan: AppPlan,
+  _plan: AppPlanBase,
   _provider: RuntimeProviderShape,
 ) {
   const steps = resolveHostSteps(invocation);
@@ -142,7 +142,7 @@ const hostRun = Effect.fn("ToolingEngine.run")(function* (
 export const runHostToolingWith = (
   shell: Context.Service.Shape<typeof ShellRunner>,
   invocation: ToolingInvocation,
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: RuntimeProviderShape,
 ) => hostRun(shell, invocation, plan, provider);
 
@@ -153,7 +153,7 @@ const makeHostToolingEngine = (
 ) =>
   ToolingEngine.of({
     id: "host",
-    run: (invocation: ToolingInvocation, plan: AppPlan, provider: RuntimeProviderShape) =>
+    run: (invocation: ToolingInvocation, plan: AppPlanBase, provider: RuntimeProviderShape) =>
       hostRun(shell, invocation, plan, provider).pipe(
         Effect.provideService(EnvironmentValueResolver, resolver),
         Effect.provideService(ProcessRunner, runner),

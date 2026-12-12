@@ -3,8 +3,8 @@ import { Effect } from "effect";
 import { type BuiltInCommandEntry, builtInCommandEntries } from "./built-in-command-registry";
 import { commandAliasRegistrationError } from "./command-alias-policy";
 import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
-import type { HelpTokenResolution } from "./help-command-descriptor";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
+import type { HelpTokenResolution } from "./token-resolution";
 import { tokenResolution } from "./token-resolution";
 import type { ToolingRoute } from "./tooling-route";
 
@@ -14,7 +14,7 @@ export interface PluginCatalogOption {
 }
 
 export const canonicalBuiltIn = (commandId: string): BuiltInCommandEntry | undefined =>
-  builtInCommandEntries.find((entry) => entry.spec.id === commandId);
+  builtInCommandEntries.find((entry) => entry.id === commandId);
 
 export const listPluginRows = (options: PluginCatalogOption) =>
   Effect.promise(() => (options.catalog ?? createPluginCommandCatalog()).list()).pipe(
@@ -47,7 +47,7 @@ export const routeByOwnership = Effect.fnUntraced(function* (
       ? ({ _tag: "not-tooling" } as const)
       : ({
           _tag: "built-in",
-          commandId: entry.spec.id,
+          commandId: entry.id,
           entry,
           resolution: tokenResolution(token, localOwner, view.policy),
           routedPolicy: { policy: view.policy },

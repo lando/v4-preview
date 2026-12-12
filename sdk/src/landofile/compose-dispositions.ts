@@ -34,7 +34,7 @@ const PRESERVED_INERT_EXTENSION_ENTRY = {
 const PRESERVED_EXACT_PATH_ENTRY = {
   disposition: "preserved",
   rationale:
-    "Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; planning fails with CapabilityError when the selected provider does not declare the exact path.",
+    "Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; creating a container fails with CapabilityError when the selected provider does not declare the exact path.",
 } as const satisfies ComposeDispositionEntry;
 
 const preservedExactPaths: ReadonlySet<string> = new Set(ComposePreservedPathKey.literals);
@@ -657,12 +657,12 @@ export const composeTopLevelDispositions: Readonly<Record<string, ComposeDisposi
   configs: {
     disposition: "preserved",
     rationale:
-      "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; planning fails with CapabilityError when the provider does not declare configs.",
+      "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs.",
   },
   secrets: {
     disposition: "preserved",
     rationale:
-      "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; planning fails with CapabilityError when the provider does not declare secrets.",
+      "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare secrets.",
   },
   include: {
     disposition: "normalized",

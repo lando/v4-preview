@@ -21,6 +21,7 @@
     ".": "./src/index.ts",
     "./abortable-promise": "./src/abortable-promise.ts",
     "./app": "./src/app/index.ts",
+    "./app-features": "./src/app-features/index.ts",
     "./certificates": "./src/certificates/index.ts",
     "./command-result": "./src/command-result/index.ts",
     "./database-creds": "./src/database-creds/index.ts",

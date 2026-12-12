@@ -5,10 +5,10 @@ import {
   resolveCommandNamespace,
 } from "@lando/engine/commands/ownership";
 import { commandNamespaceHeads } from "@lando/engine/commands/reserved-tokens";
+import { BUILT_IN_COMMAND_ALIASES, BUILT_IN_COMMAND_IDS } from "./built-in-command-meta";
 import { COMMAND_TOPICS } from "./command-topics";
-import { BUILT_IN_COMMAND_ALIASES, BUILT_IN_COMMAND_IDS } from "./generated/command-ids";
 
-/** The built-in side of the command namespace, read from the generated registry manifest. */
+/** The built-in side of the command namespace, read from pure command metadata. */
 export const BUILT_IN_COMMAND_FACTS: BuiltInCommandFacts = {
   ids: BUILT_IN_COMMAND_IDS,
   aliases: BUILT_IN_COMMAND_ALIASES,

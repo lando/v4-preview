@@ -30,7 +30,8 @@ const baseline = { ...defaults };
 const outputSelections = new AsyncLocalStorage<CliOutputSelections>();
 const currentOutputSelections = () => outputSelections.getStore() ?? baseline;
 
-export const withCliOutputSelections = <A>(run: () => A): A => outputSelections.run({ ...defaults }, run);
+export const withCliOutputSelections = <A>(run: () => A, initial?: Partial<CliOutputSelections>): A =>
+  outputSelections.run({ ...defaults, ...initial }, run);
 
 export const activeLogLevel = (): LogLevel => currentOutputSelections().logLevel;
 export const setActiveLogLevel = (level: LogLevel): void => {

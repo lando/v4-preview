@@ -1,4 +1,4 @@
-import type { AbsolutePath, AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { type ProgressEmitter, makeTaskTree } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
 
@@ -16,7 +16,7 @@ export interface BuildTaskProgress {
   readonly interruptTree: Effect.Effect<void>;
 }
 
-export const makeBuildTaskProgress = (events: ProgressEmitter, plan: AppPlan): BuildTaskProgress => {
+export const makeBuildTaskProgress = (events: ProgressEmitter, plan: AppPlanBase): BuildTaskProgress => {
   const services = Object.values(plan.services);
   const parentId = `build-artifact-${String(plan.id)}`;
   const settled = new Map<string, "complete" | "failed" | "aborted">();

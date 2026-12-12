@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { type AppPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppPlan, type AppliedAppPlan, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
 import { physicalVolumeLockKey } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
-
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -16,14 +16,16 @@ const adminer = {
   endpoints: [],
   routes: [],
 };
-const desired: AppPlan = {
+const desired: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [web.name]: web },
   stores: [{ name: "alpha-web", scope: "app", kind: "data" }],
-};
+  primaryService: plan.primaryService,
+});
 // The applied plan still has the service and store the desired plan dropped.
-const applied: AppPlan = {
-  ...plan,
+const recordedBase = appliedPlanRecord(plan);
+const applied: AppliedAppPlan = {
+  ...recordedBase,
   services: { [web.name]: web, [adminer.name]: adminer },
   stores: [
     { name: "alpha-web", scope: "app", kind: "data" },

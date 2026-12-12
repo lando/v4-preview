@@ -3,6 +3,7 @@ import { effectIdiomsRule } from "./rules/effect-idioms.ts";
 import { envHelperRule } from "./rules/env-helper.ts";
 import { generatedOutputRule } from "./rules/generated-output.ts";
 import { importCycleRule } from "./rules/import-cycle.ts";
+import { invocationCwdRule } from "./rules/invocation-cwd.ts";
 import { machineOutputRule } from "./rules/machine-output.ts";
 import { managedFileRule } from "./rules/managed-file.ts";
 import { networkRule } from "./rules/network.ts";
@@ -52,6 +53,11 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
     rule: importCycleRule,
     seamJustification:
       "Package-DAG controls allowed package direction, not cycles among modules inside an allowed edge.",
+  },
+  {
+    rule: invocationCwdRule,
+    seamJustification:
+      "Package edges cannot ensure invocation-scoped path resolution; direct ambient cwd reads are confined to host ingress and standalone host adapters.",
   },
   {
     rule: machineOutputRule,

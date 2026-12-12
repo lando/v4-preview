@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, appliedPlanRecord } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
@@ -20,7 +20,7 @@ test.each(["stop", "destroy"] as const)(
       id: AppId.make("scratch-legacy"),
       extensions: { "@lando/core/scratch": { id: "scratch-legacy" } },
     };
-    harness.applied.push(scratch);
+    harness.applied.push(appliedPlanRecord(scratch));
     harness.containers.add(scratch.id);
     harness.running.add(scratch.id);
     try {

@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ConfigLintViolation,
   type LandoCommandWarning,
   type ServiceName,
@@ -57,7 +57,7 @@ const literalEnvString = (service: ServicePlan, name: string): string | undefine
 const hasAnyEnv = (service: ServicePlan, name: string): boolean =>
   Object.hasOwn(service.environment, name) && service.environment[name] !== undefined;
 
-const serviceChecks = (plan: Pick<AppPlan, "services">) => {
+const serviceChecks = (plan: Pick<AppPlanBase, "services">) => {
   let needsDjango = false;
   let needsFlask = false;
   let needsFlaskWsgi = false;
@@ -84,7 +84,7 @@ const serviceChecks = (plan: Pick<AppPlan, "services">) => {
 };
 
 /** Fast pre-check so plans without relevant container env vars perform zero filesystem reads. */
-export const planMayHaveFrameworkEnvShadow = (plan: Pick<AppPlan, "services">): boolean => {
+export const planMayHaveFrameworkEnvShadow = (plan: Pick<AppPlanBase, "services">): boolean => {
   const checks = serviceChecks(plan);
   return checks.needsDjango || checks.needsFlask || checks.needsNode || checks.needsPhpTestEnv;
 };
@@ -239,7 +239,7 @@ const pathIsDirectory = Effect.fnUntraced(function* (
 export const readFrameworkEnvConfig = Effect.fnUntraced(function* (
   fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
   appRoot: string,
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
 ): Effect.fn.Return<FrameworkEnvConfig> {
   if (fileSystem === undefined) return EMPTY_FRAMEWORK_ENV_CONFIG;
   const checks = serviceChecks(plan);
@@ -338,7 +338,7 @@ export const readFrameworkEnvConfig = Effect.fnUntraced(function* (
 });
 
 const selectFrameworkEnvFindings = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   config: FrameworkEnvConfig,
 ): ReadonlyArray<FrameworkEnvFinding> => {
   const findings: FrameworkEnvFinding[] = [];
@@ -430,7 +430,7 @@ const selectFrameworkEnvFindings = (
 };
 
 export const selectFrameworkEnvWarnings = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   config: FrameworkEnvConfig,
 ): ReadonlyArray<FrameworkEnvShadowWarning> =>
   selectFrameworkEnvFindings(plan, config).map((finding) => ({
@@ -446,7 +446,7 @@ export const selectFrameworkEnvWarnings = (
   }));
 
 export const selectFrameworkEnvLintViolations = (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
   config: FrameworkEnvConfig,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectFrameworkEnvFindings(plan, config).map((finding) => ({

@@ -2,10 +2,13 @@ import { FileSyncStartError, FileSyncStopError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   ServiceName,
+  appliedPlanRecord,
   plannedFileSyncSessions,
 } from "@lando/sdk/schema";
 import {
@@ -14,28 +17,30 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import { acceleratedPlan, app } from "./accelerated-start-recovery-support.ts";
 import { disposalPhaseTracker } from "./file-sync-disposal-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
-export const syncPlan = (plan: AppPlan): AppPlan => ({
-  ...plan,
-  fileSync: (plannedFileSyncSessions(plan) ?? []).map((entry) => ({
-    engineId: "mutagen",
-    session: {
-      app,
-      service: ServiceName.make(entry.service),
-      mountKey: entry.mountKey,
-      source: AbsolutePath.make(entry.source),
-      target: { _tag: "volume", name: entry.volumeName, path: entry.targetPath },
-      mode: "two-way-safe",
-      excludes: entry.excludes,
-    },
-  })),
-});
+export const syncPlan = (plan: AppPlan): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    fileSync: (plannedFileSyncSessions(plan) ?? []).map((entry) => ({
+      engineId: "mutagen",
+      session: {
+        app,
+        service: ServiceName.make(entry.service),
+        mountKey: entry.mountKey,
+        source: AbsolutePath.make(entry.source),
+        target: { _tag: "volume", name: entry.volumeName, path: entry.targetPath },
+        mode: "two-way-safe",
+        excludes: entry.excludes,
+      },
+    })),
+    primaryService: plan.primaryService,
+  });
 
 const web = acceleratedPlan.services[ServiceName.make("web")];
 if (web === undefined) throw new TypeError("Missing fixture service");
@@ -79,12 +84,14 @@ export type FailurePoint =
   | "prepare"
   | "flush";
 
-export const withEngineId = (plan: AppPlan, engineId: string): AppPlan => ({
-  ...plan,
-  fileSync: plan.fileSync.map((entry) => ({ ...entry, engineId })),
-});
+export const withEngineId = (plan: AppPlan, engineId: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    fileSync: plan.fileSync.map((entry) => ({ ...entry, engineId })),
+    primaryService: plan.primaryService,
+  });
 
-export const ordinaryPlan: AppPlan = {
+export const ordinaryPlan: AppPlan = makeAppPlanFixture({
   ...oldPlan,
   services: Object.fromEntries(
     Object.entries(oldPlan.services).map(([name, service]) => [
@@ -100,7 +107,8 @@ export const ordinaryPlan: AppPlan = {
     ]),
   ),
   fileSync: [],
-};
+  primaryService: oldPlan.primaryService,
+});
 
 export const rotationHarness = Effect.fnUntraced(function* (
   options: {
@@ -125,9 +133,11 @@ export const rotationHarness = Effect.fnUntraced(function* (
 ) {
   const desired = options.desired ?? changedPlan;
   const previous = options.previous ?? oldPlan;
+  // The record a provider keeps for the previous plan: same topology, no invocation-time steps.
+  const previousRecord = appliedPlanRecord(previous);
   const calls: string[] = [];
-  const cleanedPlans: AppPlan[] = [];
-  let applied: AppPlan | undefined = options.fresh ? undefined : previous;
+  const cleanedPlans: AppPlanBase[] = [];
+  let applied: AppliedAppPlan | undefined = options.fresh ? undefined : previousRecord;
   const disposal = disposalPhaseTracker("active");
   let failure = options.failAt;
   const trip = (point: FailurePoint) =>
@@ -246,14 +256,14 @@ export const rotationHarness = Effect.fnUntraced(function* (
                   sessions: applied.fileSync.map(({ session }) => session),
                 },
       ),
-    quiesceForFileSync: ({ plan }: { readonly plan?: AppPlan }) =>
+    quiesceForFileSync: ({ plan }: { readonly plan?: AppPlanBase }) =>
       Effect.gen(function* () {
         calls.push("quiesce");
-        if (plan !== previous) return yield* Effect.die("quiesced desired plan");
+        if (plan !== previousRecord) return yield* Effect.die("quiesced desired plan");
         yield* trip("quiesce");
         return {};
       }),
-    disposeFileSyncTargets: (plan: AppPlan) =>
+    disposeFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
         calls.push("targets");
         cleanedPlans.push(plan);
@@ -262,14 +272,14 @@ export const rotationHarness = Effect.fnUntraced(function* (
     bringDown: (selector: Parameters<typeof base.bringDown>[0], opts: Parameters<typeof base.bringDown>[1]) =>
       Effect.gen(function* () {
         calls.push("retire");
-        if (selector.plan !== previous || opts.volumes || opts.purgeCaches || opts.removeState !== true)
+        if (selector.plan !== previousRecord || opts.volumes || opts.purgeCaches || opts.removeState !== true)
           return yield* Effect.die("unsafe retirement");
         yield* trip("retire");
         applied = undefined;
         yield* trip("retire-after");
         return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
-    prepareFileSyncTargets: (plan: AppPlan) =>
+    prepareFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
         calls.push("prepare");
         yield* trip("prepare");
@@ -281,7 +291,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
         Effect.tap(() =>
           Effect.sync(() => {
             calls.push("apply");
-            applied = plan;
+            applied = appliedPlanRecord(plan);
           }),
         ),
       ),

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Clock, DateTime, Deferred, Effect, Result, Stream } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { guardServiceRunning } from "../../src/operations/service-readiness-error.ts";
@@ -11,10 +11,12 @@ import * as Events from "../../src/services/event-service.ts";
 import { failureOf, runExitUnderClock, successOf } from "../subsystems/healthcheck/support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const supervised = (restart: string): AppPlan => ({
-  ...plan,
-  services: { [web.name]: { ...web, extensions: { compose: { restart } } } },
-});
+const supervised = (restart: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: makeServicePlanFixture({ ...web, extensions: { compose: { restart } } }) },
+    primaryService: plan.primaryService,
+  });
 const targetFor = (plan: AppPlan) => ({
   plan,
   root: plan.root,

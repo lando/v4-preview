@@ -5,15 +5,13 @@ import { join } from "node:path";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { Effect } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input";
 import { resolveCompiledCommandRuntime } from "../../src/cli/compiled-runtime";
-import { clearActiveCommandInvocation, setActiveCommandInvocation } from "../../src/cli/compiled-session";
 import { makeLandoRuntime } from "../../src/runtime/layer";
 
 const roots: string[] = [];
 const priorEnv = { ...process.env };
 afterEach(async () => {
-  clearActiveCommandInvocation();
   for (const key of [
     "LANDO_USER_DATA_ROOT",
     "LANDO_USER_CONF_ROOT",
@@ -59,14 +57,14 @@ test.each([false, true])("update preview bootstrap preserves persistent bytes (w
   }
   const entry = resolveBuiltInCommand("meta:update");
   if (entry === undefined) throw new Error("missing update command");
-  const input = compiledCommandInputFromArgv(entry.spec.id, ["--only=plugins", "--dry-run"]);
-  setActiveCommandInvocation(entry.spec.id, input);
+  const input = compiledCommandInputFromArgv(entry.id, ["--only=plugins", "--dry-run"]);
+  expect(input.flags.only).toBe("plugins");
   const before = await persistentBytes(root);
   // When: the real command bootstrap selection is acquired, without invoking the CLI or update action.
   const declared = makeLandoRuntime(
-    cliRuntimeOptions({ bootstrap: entry.spec.bootstrap, plugins: { policy: "discovery" } }),
+    cliRuntimeOptions({ bootstrap: entry.meta.bootstrap, plugins: { policy: "discovery" } }),
   );
-  const runtime = resolveCompiledCommandRuntime(entry.spec.id, entry.spec.bootstrap, declared);
+  const runtime = resolveCompiledCommandRuntime(entry.id, entry.meta.bootstrap, declared);
   await Effect.runPromise(Effect.void.pipe(Effect.provide(runtime)));
   // Then: bootstrap creates or modifies no persistent file, including cold command caches.
   expect(await persistentBytes(root)).toEqual(before);

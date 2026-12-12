@@ -8,10 +8,10 @@ import {
   ContainerUser,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import {
@@ -26,34 +26,23 @@ const metadata = {
   source: "fingerprint",
   runtime: 4 as const,
 };
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "web",
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref", ref: "nginx:1.27-alpine", digest: "sha256:before" },
   environment: { MODE: "before", PASSWORD: "${secret:db/password}" },
-  mounts: [],
-  endpoints: [],
-  hostAliases: [],
-  routes: [],
-  dependsOn: [],
   metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("fingerprint"),
   name: "Fingerprint",
   slug: "fingerprint",
   root: AbsolutePath.make("/tmp/fingerprint"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 const fingerprint = (value: ServicePlan, app: AppPlan = plan) =>
   Result.getOrThrow(commonContainerLabels(app, value))[CREATE_CONFIG_LABEL];
 
@@ -135,10 +124,10 @@ test("direct create emits native HTTP healthcheck argv and timing", () => {
 
 test("excludes listenerAuthority from the container create identity", () => {
   // Given two plans differing only in listenerAuthority.
-  const advised: ServicePlan = {
+  const advised: ServicePlan = makeServicePlanFixture({
     ...service,
     listenerAuthority: { owner: "launcher", daemon: "mongod", port: 27018, setting: "--port 27018" },
-  };
+  });
   const advisedPlan = { ...plan, services: { [service.name]: advised } };
 
   // When each plan's create identity is calculated.
@@ -420,12 +409,15 @@ describe("desired immutable create config", () => {
       realization: "accelerated",
       mountKey: "app-mount",
     } as const;
-    const before: ServicePlan = { ...service, mounts: [mount] };
-    const metadataOnly: ServicePlan = {
+    const before: ServicePlan = makeServicePlanFixture({ ...service, mounts: [mount] });
+    const metadataOnly: ServicePlan = makeServicePlanFixture({
       ...before,
       mounts: [{ ...mount, role: "app", excludes: ["vendor"], includes: [".git"] }],
-    };
-    const changedIdentity: ServicePlan = { ...before, mounts: [{ ...mount, mountKey: "mount-deadbeef" }] };
+    });
+    const changedIdentity: ServicePlan = makeServicePlanFixture({
+      ...before,
+      mounts: [{ ...mount, mountKey: "mount-deadbeef" }],
+    });
     expect(fingerprint(metadataOnly)).toBe(fingerprint(before));
     expect(fingerprint(changedIdentity)).not.toBe(fingerprint(before));
   });
@@ -437,24 +429,28 @@ describe("desired immutable create config", () => {
       readOnly: false,
       options: "size=64m",
     } as const;
-    const before: ServicePlan = { ...service, mounts: [mount] };
-    const after: ServicePlan = { ...service, mounts: [{ ...mount, options: "size=128m" }] };
+    const before: ServicePlan = makeServicePlanFixture({ ...service, mounts: [mount] });
+    const after: ServicePlan = makeServicePlanFixture({
+      ...service,
+      mounts: [{ ...mount, options: "size=128m" }],
+    });
     expect(fingerprint(after)).not.toBe(fingerprint(before));
   });
 
   test("changes the fingerprint when publication bindAddress changes", () => {
     // Given two published endpoints that differ only in host bind.
-    const published = (bindAddress: string): ServicePlan => ({
-      ...service,
-      endpoints: [
-        {
-          kind: "published",
-          port: 80,
-          protocol: "http",
-          publication: { bindAddress, hostPort: 8080 },
-        },
-      ],
-    });
+    const published = (bindAddress: string): ServicePlan =>
+      makeServicePlanFixture({
+        ...service,
+        endpoints: [
+          {
+            kind: "published",
+            port: 80,
+            protocol: "http",
+            publication: { bindAddress, hostPort: 8080 },
+          },
+        ],
+      });
     // When both label sets are emitted.
     const loopback = fingerprint(published("127.0.0.1"));
     const lan = fingerprint(published("0.0.0.0"));
@@ -468,14 +464,14 @@ describe("desired immutable create config", () => {
     const endpoint = { kind: "published" as const, port: 8080, protocol: "http" as const, publication: {} };
     const observedBefore = { ...endpoint, materialization: { hostPort: 32001, bindAddress: "127.0.0.1" } };
     const observedAfter = { ...endpoint, materialization: { hostPort: 32002, bindAddress: "127.0.0.1" } };
-    const before: ServicePlan = { ...service, endpoints: [observedBefore] };
-    const after: ServicePlan = {
+    const before: ServicePlan = makeServicePlanFixture({ ...service, endpoints: [observedBefore] });
+    const after: ServicePlan = makeServicePlanFixture({
       ...before,
       environment: { PASSWORD: "${secret:db/password}", MODE: "before" },
       endpoints: [observedAfter],
       metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z") },
       extensions: { unrelated: { probe: "different" } },
-    };
+    });
     // When the labels are emitted for both plans.
     const actual = fingerprint(after, { ...plan, metadata: after.metadata });
     // Then allocation and observation changes leave the desired digest stable.
@@ -484,14 +480,14 @@ describe("desired immutable create config", () => {
 
   test("ignores artifact provenance so marking a built image does not recreate its container", () => {
     // Given the same built image before and after it carries its build provenance.
-    const built: ServicePlan = {
+    const built: ServicePlan = makeServicePlanFixture({
       ...service,
       artifact: { kind: "ref", ref: "lando-build-web", digest: "sha256:b" },
-    };
-    const marked: ServicePlan = {
+    });
+    const marked: ServicePlan = makeServicePlanFixture({
       ...built,
       artifact: { kind: "ref", ref: "lando-build-web", digest: "sha256:b", origin: "build" },
-    };
+    });
     // When / Then the create identity is unchanged.
     expect(fingerprint(marked)).toBe(fingerprint(built));
   });
@@ -539,7 +535,7 @@ describe("desired immutable create config", () => {
 
   test("normalizes trusted host-proxy overlays without token/session/app env", () => {
     // Given an overlay: trusted contract digest, container-facing directory and shim binds, no credential env.
-    const overlay: ServicePlan = {
+    const overlay: ServicePlan = makeServicePlanFixture({
       ...service,
       environment: {
         ...service.environment,
@@ -564,7 +560,7 @@ describe("desired immutable create config", () => {
         })),
       ],
       extensions: trustedHostProxyExtension("session-1"),
-    };
+    });
     // When the label is computed for the overlay-bearing plan.
     const actual = fingerprint(overlay);
     // Then trusted session binds (including credentials) and remaining host-proxy env do not drift create-config.
@@ -611,7 +607,7 @@ describe("desired immutable create config", () => {
 
   test("legacy env-only host-proxy overlay does not exclude session binds from create-config", () => {
     // Given the pre-credentials-file overlay: SESSION/TOKEN/APP env and socket/shim binds, no trusted extension.
-    const legacy: ServicePlan = {
+    const legacy: ServicePlan = makeServicePlanFixture({
       ...service,
       environment: {
         ...service.environment,
@@ -624,7 +620,7 @@ describe("desired immutable create config", () => {
       mounts: hostProxySessionMounts("/session/legacy").filter(
         (mount) => mount.target !== "/run/lando/host-proxy.sock",
       ),
-    };
+    });
     // When fingerprints are compared against the bare service and a source rotation.
     const bare = fingerprint(service);
     const withBinds = fingerprint(legacy);
@@ -649,7 +645,7 @@ describe("desired immutable create config", () => {
 
   test("trusted extension excludes the container-facing directory bind from create-config", () => {
     // Given only the container-facing directory bind under a trusted extension.
-    const withCredentials: ServicePlan = {
+    const withCredentials: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -661,7 +657,7 @@ describe("desired immutable create config", () => {
         },
       ],
       extensions: trustedHostProxyExtension("session-credentials"),
-    };
+    });
     // When sources rotate under the same trusted digest.
     const rotated = {
       ...withCredentials,
@@ -681,12 +677,13 @@ describe("desired immutable create config", () => {
       readOnly: true,
       realization: "passthrough" as const,
     };
-    const supervised = (compose: Record<string, unknown>): ServicePlan => ({
-      ...service,
-      command: ["npm", "run", "start"],
-      mounts: [helperBind],
-      extensions: { "@lando/core/command-supervision": "service-run", compose },
-    });
+    const supervised = (compose: Record<string, unknown>): ServicePlan =>
+      makeServicePlanFixture({
+        ...service,
+        command: ["npm", "run", "start"],
+        mounts: [helperBind],
+        extensions: { "@lando/core/command-supervision": "service-run", compose },
+      });
     // Equivalent spellings of one signal are one create identity.
     expect(fingerprint(supervised({ stop_signal: "TERM" }))).toBe(
       fingerprint(supervised({ stop_signal: "SIGTERM" })),
@@ -696,10 +693,8 @@ describe("desired immutable create config", () => {
       fingerprint(supervised({ stop_grace_period: 31 })),
     );
     // An unsupervised service keeps the preserved-knob identity it always had.
-    const unsupervised = (stop_signal: string): ServicePlan => ({
-      ...service,
-      extensions: { compose: { stop_signal } },
-    });
+    const unsupervised = (stop_signal: string): ServicePlan =>
+      makeServicePlanFixture({ ...service, extensions: { compose: { stop_signal } } });
     expect(fingerprint(unsupervised("TERM"))).not.toBe(fingerprint(unsupervised("SIGTERM")));
   });
 

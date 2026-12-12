@@ -26,7 +26,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { DateTime, Duration, Effect, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Duration, Effect, Stream } from "effect";
 import { LEGACY_NATIVE_INIT_BRIDGE_VERSION, catatonitFixture } from "./fixtures/catatonit.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
@@ -43,20 +44,14 @@ const providerId = ProviderId.make("lando");
 const appId = AppId.make("ensureapp");
 const appRoot = AbsolutePath.make("/tmp/lando-ensure-runtime-app");
 const serviceName = ServiceName.make("node");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "ensure-runtime-factory.test",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   init: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -69,28 +64,17 @@ const service: ServicePlan = {
       realization: "passthrough",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Ensure Runtime App",
   slug: "ensureapp",
   root: appRoot,
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const makeFrame = (text: string): Uint8Array => {
   const payload = new TextEncoder().encode(text);

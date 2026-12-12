@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { AppId, type AppPlan } from "@lando/sdk/schema";
+import { AppId } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import { TestClock } from "effect/testing";
@@ -290,7 +291,12 @@ test("volume removal does not retry endlessly when the engine still reports in-u
 
 test("bringDown reclaims stale holders before retrying its selected volume", async () => {
   const store = { name: "data", scope: "app", kind: "data" } as const;
-  const plan = { ...networkPlan, services: {}, stores: [store] } satisfies AppPlan;
+  const plan = makeAppPlanFixture({
+    ...networkPlan,
+    services: {},
+    stores: [store],
+    primaryService: networkPlan.primaryService,
+  });
   const engine = helperEngine([staleHelper("stale")]);
   engine.volumes.set(store.name, { Name: store.name, Labels: volumeCreationLabels(plan, store) });
   const result = await Effect.runPromise(
@@ -351,7 +357,12 @@ test("volume removal reclaims a dead owner's running helper and retries once", a
 
 test("bringDown reclaims a dead owner's running holder before retrying", async () => {
   const store = { name: "data", scope: "app", kind: "data" } as const;
-  const plan = { ...networkPlan, services: {}, stores: [store] } satisfies AppPlan;
+  const plan = makeAppPlanFixture({
+    ...networkPlan,
+    services: {},
+    stores: [store],
+    primaryService: networkPlan.primaryService,
+  });
   const engine = helperEngine([
     { id: "dead-owner", state: "running", running: true, labels: ownerLabels(OWNER) },
   ]);

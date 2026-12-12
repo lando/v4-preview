@@ -6,7 +6,7 @@ import {
   processor,
 } from "../../core/src/docs/guide-compiler/mdx.ts";
 import type { GuidePlatform } from "../../sdk/src/docs/guide-frontmatter.ts";
-import { resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
+import { DEFAULT_GENERATED_GUIDE_TEST_ROOT, resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
 import { discoverGuideMdxFiles, pathTouchesGuide, sharedGuideFixturesRoot } from "./discovery.ts";
 import { scenarioDisposition } from "./disposition.ts";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./home-guide-registry.ts";
 import type { GuideVariant } from "./model.ts";
 import { parseGuideScenarioAst } from "./parser.ts";
+import { publicTranscriptVariantSuffix } from "./public-transcript.ts";
 import { variantsOf } from "./variants.ts";
 
 export interface AffectedScenarioVariant {
@@ -23,6 +24,10 @@ export interface AffectedScenarioVariant {
   /** `axis=value` pairs, empty for a guide without axes. */
   readonly label: string;
   readonly layer: string;
+  /** Effective authored timeout in milliseconds (`scenario.timeout ?? frontmatter.timeout`). */
+  readonly timeoutMs: number;
+  /** Repo-relative path emitted by `build-guide-scenarios.ts` for this variant. */
+  readonly generatedFile: string;
   readonly skip?: { readonly kind: string; readonly reason: string };
 }
 
@@ -180,6 +185,8 @@ export const selectAffectedGuides = async (
           scenarioId: scenario.id,
           label: variantLabel(variant),
           layer: disposition.layer,
+          timeoutMs: scenario.timeout ?? ast.frontmatter.timeout,
+          generatedFile: `${DEFAULT_GENERATED_GUIDE_TEST_ROOT}/${ast.frontmatter.id}/${scenario.id}${publicTranscriptVariantSuffix(variant)}.test.ts`,
           ...(disposition.skip === undefined ? {} : { skip: disposition.skip }),
         };
       }),

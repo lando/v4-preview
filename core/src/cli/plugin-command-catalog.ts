@@ -15,11 +15,10 @@ import { Effect, Exit } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
-import { isHelpTopic } from "./cold-help-rows";
+import { isHelpTopic, pluginTopicRows } from "./cold-help";
 import { type CommandView, buildCommandCatalog, indexCommandView } from "./command-catalog";
 import type { AliasPolicyFailure } from "./config-cli-globals";
 import { loadPluginSpec } from "./event-command-target";
-import type { HelpTokenResolution } from "./help-command-descriptor";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { type PluginCommandDiagnostic, type PluginMetadata, diagnostic } from "./plugin-command-diagnostic";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";
@@ -29,7 +28,7 @@ import {
   pluginAliasHint,
   unknownCommandGuidance,
 } from "./plugin-command-suggestions";
-import { pluginTopicRows } from "./root-help-topics";
+import type { HelpTokenResolution } from "./token-resolution";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { type UnknownCommandGuidance, reservedNameGuidance } from "./unknown-command-error";
 

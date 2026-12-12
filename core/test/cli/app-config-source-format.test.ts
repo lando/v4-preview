@@ -3,9 +3,8 @@ import { type AppConfigResult, renderAppConfigResult } from "@lando/core/cli/ope
 import { LandofileShape, type LandofileSourceValue } from "@lando/sdk/schema";
 import { yamlRoundTripRecord } from "@lando/sdk/test";
 import { Schema } from "effect";
-
-import { appConfigOptionsFromInput } from "../../src/cli/command-specs/app/config/index.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appConfigOptionsFromInput } from "../../src/cli/command-specs/app-config.ts";
 
 const landofile = Schema.decodeUnknownSync(LandofileShape)({
   name: "test-app-config",

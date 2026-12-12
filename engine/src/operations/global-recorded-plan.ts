@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { canonicalJson } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import type { AppPlan, NetworkingPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, NetworkingPlan, ServicePlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { makeRouteAccumulator } from "../planner/route-identity.ts";
@@ -94,7 +94,7 @@ const retainedNetworking = Effect.fn("GlobalApp.retainNetworking")(function* (
 
 /** Route references belong to the recorded route table, even when services were built separately. */
 const remapGlobalRouteReferences = Effect.fn("GlobalApp.remapRouteReferences")(function* (
-  services: AppPlan["services"],
+  services: AppPlanBase["services"],
   routeRefs: ReadonlyArray<ServicePlan["routes"]>,
 ) {
   return Object.fromEntries(
@@ -116,8 +116,8 @@ const remapGlobalRouteReferences = Effect.fn("GlobalApp.remapRouteReferences")(f
 });
 
 export const composeGlobalRecordedPlan = Effect.fn("GlobalApp.composeRecordedPlan")(function* (
-  desired: AppPlan,
-  prior: AppPlan,
+  desired: AppPlanBase,
+  prior: AppPlanBase,
   retained: ReadonlySet<string>,
   active: ReadonlySet<string>,
   disabled: ReadonlySet<string>,
@@ -147,7 +147,7 @@ export const composeGlobalRecordedPlan = Effect.fn("GlobalApp.composeRecordedPla
     Object.fromEntries(Object.entries(desired.services).filter(([id]) => !retained.has(id))),
     routeRefs,
   );
-  const services: AppPlan["services"] = {
+  const services: AppPlanBase["services"] = {
     ...currentServices,
     ...Object.fromEntries(
       Object.entries(prior.services)
@@ -192,7 +192,7 @@ export const composeGlobalRecordedPlan = Effect.fn("GlobalApp.composeRecordedPla
   }
   const networking = yield* retainedNetworking(desired.networking, prior.networking, retained);
   const { primaryService, ...planLevel } = desired;
-  const plan: AppPlan = {
+  const plan: AppPlanBase = {
     ...planLevel,
     services,
     ...(primaryService !== undefined && Object.hasOwn(services, primaryService) ? { primaryService } : {}),
@@ -227,8 +227,8 @@ export const composeGlobalRecordedPlan = Effect.fn("GlobalApp.composeRecordedPla
  * stop being retained; every other sibling keeps its recorded metadata until its own group succeeds.
  */
 export const advanceGlobalRecordedPlan = Effect.fn("GlobalApp.advanceRecordedPlan")(function* (
-  recorded: AppPlan,
-  built: AppPlan,
+  recorded: AppPlanBase,
+  built: AppPlanBase,
   disabledIds: ReadonlyArray<string>,
   removedIds: ReadonlySet<string> = new Set(),
 ) {

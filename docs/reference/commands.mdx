@@ -260,7 +260,8 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--cwd` | Working directory inside the service. |
-| `--interactive, -i` | Attach your terminal keyboard to the command. Piped stdin is always attached. |
+| `--interactive, -i` | Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached. |
+| `--no-interactive` | Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached. |
 | `--service, -s` | Service to run the command in (default: the primary service). |
 | `--user, -u` | User to run the command as inside the service. |
 

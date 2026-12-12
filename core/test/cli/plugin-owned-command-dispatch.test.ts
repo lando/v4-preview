@@ -12,11 +12,13 @@ import { PluginManifest } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandCatalog, builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
-import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
+import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
+import {
+  type CliOutputSelection,
+  DEFAULT_CLI_OUTPUT_SELECTION,
+} from "../../src/cli/invocation-selections.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {
   dispatchPluginUnavailable,
@@ -93,11 +95,12 @@ const dispatchForTest = async (
   argv: ReadonlyArray<string>,
   signal: AbortSignal | undefined,
   catalog: ReturnType<typeof createPluginCommandCatalog>,
+  selections: CliOutputSelection = DEFAULT_CLI_OUTPUT_SELECTION,
 ): Promise<boolean> => {
   const row = await catalog.resolve(spec.id);
   if (row === undefined || "unavailable" in row || row.spec === undefined)
     throw new Error(`No loaded plugin row for ${spec.id}.`);
-  return tryPluginOwnedCommand(spec.id, row, tokensFor(spec, argv), signal, catalog);
+  return tryPluginOwnedCommand(spec.id, row, tokensFor(spec, argv), signal, catalog, selections);
 };
 
 const silentRenderer = Renderer.of({
@@ -211,20 +214,22 @@ describe("plugin-owned command dispatch", () => {
           hostContext: Context.empty(),
         }),
     });
-    setActiveResultFormat("json");
-    setActiveRendererMode("plain");
     const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
     Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
     try {
-      expect(await dispatchForTest(spec, ["-", "--value=x"], undefined, catalog)).toBe(true);
+      expect(
+        await dispatchForTest(spec, ["-", "--value=x"], undefined, catalog, {
+          ...DEFAULT_CLI_OUTPUT_SELECTION,
+          resultFormat: "json",
+          rendererMode: "plain",
+        }),
+      ).toBe(true);
       expect(process.exitCode).toBe(2);
       expect(parsed).toBe(false);
       expect(ran).toBe(false);
     } finally {
       if (stdoutTTY === undefined) Reflect.deleteProperty(process.stdout, "isTTY");
       else Object.defineProperty(process.stdout, "isTTY", stdoutTTY);
-      setActiveResultFormat("text");
-      setActiveRendererMode("lando");
       process.exitCode = 0;
     }
   });
@@ -312,7 +317,7 @@ describe("plugin-owned command dispatch", () => {
   test("does not register db:import as a built-in", () => {
     // Given
     const catalogIds = Object.keys(builtInCommandCatalog);
-    const entryIds = builtInCommandEntries.map((entry) => entry.spec.id);
+    const entryIds = builtInCommandEntries.map((entry) => entry.id);
 
     // When
     const catalogHasDbImport = catalogIds.includes("db:import");
@@ -525,6 +530,7 @@ test("unavailable discovery keeps a close-spelled built-in as an unknown command
       row: { unavailable },
       tokens: { argv: [], tailStart: 0 },
       catalog,
+      selections: DEFAULT_CLI_OUTPUT_SELECTION,
     }),
   ).toBe("unknown");
 }, 15_000);
@@ -556,6 +562,7 @@ test("unavailable discovery renders its failure for a token no built-in is close
     row: { unavailable },
     tokens: { argv: [], tailStart: 0 },
     catalog,
+    selections: DEFAULT_CLI_OUTPUT_SELECTION,
   });
 
   // Then

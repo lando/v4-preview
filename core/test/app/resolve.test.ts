@@ -6,10 +6,11 @@ import { CacheService, makeLandoRuntime, openLandoRuntime, resolveApp } from "@l
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   type LandofileShape,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   PrivilegeService,
@@ -29,13 +30,15 @@ import { Effect, Layer, Schema } from "effect";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
 const testProviderLayers = (select?: RuntimeProviderRegistrySelect) => {
-  const plans = new Map<AbsolutePath, AppPlan>();
+  const plans = new Map<AbsolutePath, AppliedAppPlan>();
   const provider = RuntimeProvider.of({
     ...TestRuntimeProvider,
     appliedPlans: Effect.sync(() => [...plans.values()]),
     apply: (plan, options) =>
       TestRuntimeProvider.apply(plan, options).pipe(
-        Effect.tap(() => Effect.sync(() => void plans.set(plan.root, options?.recordedPlan ?? plan))),
+        Effect.tap(() =>
+          Effect.sync(() => void plans.set(plan.root, appliedPlanRecord(options?.recordedPlan ?? plan))),
+        ),
       ),
     inspect: (target) =>
       Effect.sync(() => {

@@ -69,7 +69,6 @@ describe("drupal-cms decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "drupal",
           environment: {
             LANDO_DRUPAL_CMS_DB_URL:
               '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',

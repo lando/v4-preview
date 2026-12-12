@@ -10,8 +10,7 @@ framework for you.
 
 ## Generated services
 
-- `appserver`: `php:8.4` by default, with the Apache-based PHP image and
-  `framework: none`.
+- `appserver`: `php:8.4` by default, with the Apache-based PHP image.
 - `database`: `mariadb`.
 
 The PHP prompt accepts `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, and `8.6`. These

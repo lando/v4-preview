@@ -14,8 +14,8 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
-
 import { valkeyServiceType } from "../src/services/valkey.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -127,20 +127,18 @@ describe("valkey service type — live integration: RESP ping/set/get", () => {
           serviceName: "cache",
           metadata,
         });
-        const plan = CurrentExecutableAppPlan.make({
-          valueModel: 1,
-          id: appId,
-          name: "Valkey Integration App",
-          slug: "valkeyinttest",
-          root: appRoot,
-          provider: providerId,
-          services: { [cache.name]: cache },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: cache.metadata,
-          extensions: {},
-        });
+        const plan = CurrentExecutableAppPlan.make(
+          makeExecutableAppPlanFixture({
+            id: appId,
+            name: "Valkey Integration App",
+            slug: "valkeyinttest",
+            root: appRoot,
+            provider: providerId,
+            services: { [cache.name]: cache },
+            metadata: cache.metadata,
+            primaryService: undefined,
+          }),
+        );
 
         const api = makePodmanApiClient(socketPath);
         try {

@@ -6,9 +6,9 @@ import { LandofileLayer } from "./landofile-reference.ts";
 // Shared diagnostic contracts
 // =============================================================================
 
-export const ValidationIssuePath = Schema.Array(Schema.Union([Schema.String, Schema.Number])).annotate({
+export const ValidationIssuePath = Schema.Array(Schema.Union([Schema.String, Schema.Natural])).annotate({
   description:
-    "Location of the issue: object keys as strings, array positions as numbers. Empty for the document root.",
+    "Location of the issue: strings are object keys, and nonnegative safe integers are array indices. The document root is an empty array.",
 });
 export type ValidationIssuePath = typeof ValidationIssuePath.Type;
 

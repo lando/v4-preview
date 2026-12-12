@@ -7,28 +7,18 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 
 export const app: AppRef = { kind: "user", id: "gpg-test", root: AbsolutePath.make("/apps/gpg-test") };
-const metadata: AppPlan["metadata"] = {
-  resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-  source: "test",
-  runtime: 4,
-};
-const service = (name: string, eligible: boolean): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "lando",
-  provider: ProviderId.make("lando"),
-  environment: { KEEP: "yes" },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: eligible ? { "@lando/core/gpg-agent": { forward: true } } : {},
-});
-export const plan: AppPlan = {
+const service = (name: string, eligible: boolean): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "lando",
+    provider: ProviderId.make("lando"),
+    environment: { KEEP: "yes" },
+    extensions: eligible ? { "@lando/core/gpg-agent": { forward: true } } : {},
+  });
+export const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make(app.id),
   name: app.id,
   slug: app.id,
@@ -38,9 +28,4 @@ export const plan: AppPlan = {
     [ServiceName.make("web")]: service("web", true),
     [ServiceName.make("db")]: service("db", false),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-};
+});

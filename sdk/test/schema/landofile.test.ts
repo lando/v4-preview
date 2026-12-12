@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  AgentEnvConfig,
   DatasetBinding,
   GlobalConfig,
   IncludeEntry,
@@ -15,6 +16,7 @@ import {
   ToolingVar,
   formatValidationIssuePath,
   getJsonSchema,
+  getJsonSchemaWithDeprecations,
 } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue } from "effect";
 import * as AST from "effect/SchemaAST";
@@ -54,6 +56,40 @@ const minimalLandofileFixture: typeof LandofileShape.Encoded = {
 };
 
 describe("LandofileShape — schema gate", () => {
+  test.each(["nginx:latest", { source: "nginx:latest", tag: "web" }])(
+    "rejects service-level artifact %j at the authored boundary",
+    (artifact) => {
+      const result = Schema.decodeUnknownResult(LandofileShape)(
+        { name: "artifact-demo", services: { web: { type: "nginx", artifact } } },
+        { onExcessProperty: "error" },
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue).issues).toContainEqual(
+          expect.objectContaining({
+            path: ["services", "web", "artifact"],
+            message: "Expected no excess property",
+          }),
+        );
+      }
+    },
+  );
+
+  test.each([
+    { image: "nginx:latest" },
+    { build: { context: ".", dockerfile: "Dockerfile" } },
+    { build: { dockerfile_inline: "FROM nginx" } },
+    { image: "nginx:latest", build: { artifact: ["echo built"] } },
+    { build: { context: ".", dockerfile: "Dockerfile", artifact: ["echo built"], prepare: ["echo prep"] } },
+  ])("accepts and round-trips image and build intent %j", (service) => {
+    const input = { name: "artifact-demo", services: { web: { type: "nginx", ...service } } };
+    const options = { onExcessProperty: "error" } as const;
+    const decoded = Schema.decodeUnknownSync(LandofileShape)(input, options);
+    const encoded = Schema.encodeSync(LandofileShape)(decoded, options);
+    expect(encoded.services?.web).toMatchObject(service);
+    expect(Schema.decodeUnknownSync(LandofileShape)(encoded, options)).toEqual(decoded);
+  });
+
   test("include checksum is rejected with the usual unknown-key issue", () => {
     // Given
     const input = { includes: [{ source: "github:acme/shared", path: "web.yml", checksum: "ignored" }] };
@@ -645,7 +681,7 @@ describe("GlobalConfig (MVP)", () => {
   });
 
   test("agentEnv.enabled is documented as default true in the public schema", () => {
-    const jsonSchema = getJsonSchema("AgentEnvConfig") as {
+    const jsonSchema = getJsonSchemaWithDeprecations(AgentEnvConfig) as {
       readonly properties?: { readonly enabled?: { readonly default?: unknown } };
     };
     expect(jsonSchema.properties?.enabled?.default).toBe(true);

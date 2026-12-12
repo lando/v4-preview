@@ -17,7 +17,6 @@ export const source = {
       web: { type: "nginx", backend: "appserver", webroot: ".", routes: defaultRoutes },
       appserver: {
         type: "php:{{ recipe.php }}",
-        framework: "none",
         via: "fpm",
         webroot: ".",
         depends_on: ["database"],

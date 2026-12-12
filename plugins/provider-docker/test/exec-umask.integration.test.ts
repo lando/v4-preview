@@ -21,8 +21,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
-
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
@@ -58,11 +58,6 @@ const fixtureId = `exec-umask-mode-${crypto.randomUUID()}`;
 const appId = AppId.make(fixtureId);
 const serviceName = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-20T00:00:00Z"),
-  source: "provider-docker/exec-umask.integration.test.ts",
-  runtime: 4 as const,
-};
 
 const makeProviderLayer = () =>
   providerLayer({
@@ -77,36 +72,22 @@ const makeProviderLayer = () =>
     ),
   });
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "alpine:3.20" },
   command: ["sleep", "3600"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Exec Umask Mode",
   slug: fixtureId,
   root: AbsolutePath.make(join(tmpdir(), fixtureId)),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 describe("docker exec umask mode", () => {
   test.skipIf(!supportsContainerUmask)(
@@ -125,15 +106,16 @@ describe("docker exec umask mode", () => {
       };
       const loose = ServiceName.make("loose");
       const strict = ServiceName.make("strict");
-      const scopedPlan: AppPlan = {
+      const scopedPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         slug: `${fixtureId}-scoped`,
         services: {
           [serviceName]: service,
-          [loose]: { ...service, name: loose },
-          [strict]: { ...service, name: strict },
+          [loose]: makeServicePlanFixture({ ...service, name: loose }),
+          [strict]: makeServicePlanFixture({ ...service, name: strict }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const masks = { [serviceName]: "0022", [loose]: "0000", [strict]: "0077" };
       const helperOptions = await Effect.runPromise(
         containerHelperTestOptions(makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT })),

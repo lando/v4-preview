@@ -8,11 +8,15 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Stream } from "effect";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
+import { sshSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
@@ -59,8 +63,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         metadata,
         extensions: {},
       };
-      const plan: CurrentExecutableAppPlan = {
-        valueModel: 1,
+      const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
         id: AppId.make("ssh-scenario"),
         name: "ssh-scenario",
         slug: "ssh-scenario",
@@ -68,12 +71,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         provider: providerId,
         primaryService: service.name,
         services: { [service.name]: service },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata,
-        extensions: {},
-      };
+      });
       const calls: Array<Readonly<Record<string, string>> | undefined> = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -124,7 +122,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
   );
 
   test("registers `ssh` and `app:ssh` as a top-level alias and native id", () => {
-    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:ssh")?.spec ?? sshSpec)).toContain("ssh");
+    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:ssh")?.meta ?? sshSpec)).toContain("ssh");
     expect(resolveTopLevelAliases(sshSpec)).toContain("ssh");
   });
 

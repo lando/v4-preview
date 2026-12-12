@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Spelling } from "@lando/engine/commands/ownership";
 import { Effect } from "effect";
-import { builtInHelpNames } from "../../src/cli/built-in-help-names.ts";
-import { commandNames } from "../../src/cli/help-names.ts";
+import { commandNames } from "../../src/cli/cold-help.ts";
+import { builtInHelpNames } from "../../src/cli/help-dispatch.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 describe("commandNames", () => {

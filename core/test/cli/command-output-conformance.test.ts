@@ -11,7 +11,7 @@ import { type BufferedRendererIO, createBufferedRendererIO } from "@lando/render
 import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
 
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { flagDefinitionsForCommand } from "../../src/cli/command-input.ts";
 import { compiledCommandTransportOptions } from "../../src/cli/compiled-runtime.ts";
 import {
   advertisedOptInFormats,
@@ -19,9 +19,9 @@ import {
   emitsFrames,
   isMachineResultFormat,
 } from "../../src/cli/format-flags.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 class CommandFailure extends Schema.TaggedError<CommandFailure>()("CommandFailure", {
   message: Schema.String,
@@ -34,7 +34,9 @@ const decodeFrame = Schema.decodeUnknownSync(StreamFrame);
 type MachineFormat = "json" | "yaml" | "ndjson";
 type Failure = "command" | "teardown" | "write";
 
-const implemented = builtInCommandEntries.filter((entry) => entry.status.kind === "implemented");
+const implemented = loadedBuiltIns.filter(
+  ({ entry }) => entry.meta.unavailable === undefined && entry.meta.embeddingExempt === undefined,
+);
 
 const machineFormats = (spec: LandoCommandSpec): ReadonlyArray<MachineFormat> =>
   commandResultFormats(spec).filter(isMachineResultFormat);
@@ -93,21 +95,10 @@ const expectOneFailureDocument = (format: MachineFormat, framed: boolean, stdout
 };
 
 describe("advertised formats", () => {
-  test("the generated manifest that cold help reads offers exactly the formats each command produces", () => {
-    const manifest: Readonly<
-      Record<
-        string,
-        {
-          readonly flags?: { readonly format?: { readonly options?: ReadonlyArray<string> } };
-          readonly spec: { readonly id: string; readonly advertisedFormats?: ReadonlyArray<string> };
-        }
-      >
-    > = COMMAND_REGISTRY_MANIFEST.commands;
-    for (const { spec } of implemented) {
-      const entry = manifest[spec.id];
-      expect(entry?.flags?.format?.options).toEqual([...commandResultFormats(spec)]);
-      const optIn = advertisedOptInFormats(spec);
-      expect(entry?.spec.advertisedFormats).toEqual(optIn.length === 0 ? undefined : [...optIn]);
+  test("pure command metadata offers exactly the formats each executable command produces", () => {
+    for (const { entry, spec } of implemented) {
+      expect(flagDefinitionsForCommand(entry.meta).format?.options).toEqual([...commandResultFormats(spec)]);
+      expect(advertisedOptInFormats(entry.meta)).toEqual(advertisedOptInFormats(spec));
     }
   });
 });

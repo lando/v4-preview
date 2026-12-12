@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { BuildOrchestrator, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import * as composition from "../../src/composition.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -23,20 +23,21 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
     const closed: string[] = [];
     const owner = await Effect.runPromise(Scope.make());
     const entered = Deferred.makeUnsafe<void>();
-    const desired: AppPlan = {
+    const desired: AppPlan = makeAppPlanFixture({
       ...plan,
       extensions: { "@lando/core/ssh-agent": { mode: "host" }, "@lando/core/gpg-agent": { forward: true } },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           extensions: {
             "@lando/core/ssh-agent": { mode: "host" },
             "@lando/core/gpg-agent": { forward: true },
             "@lando/core/service-features": { featureIds: ["lando.host-proxy"] },
           },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const target = {
       plan: desired,
       root: desired.root,

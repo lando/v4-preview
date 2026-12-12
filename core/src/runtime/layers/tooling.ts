@@ -3,7 +3,7 @@ import * as SubscriberRuntimeLayer from "@lando/engine/lifecycle/subscribers";
 import type { BootstrapLayerInputs } from "@lando/engine/runtime/bootstrap-layer-support";
 import { EventService } from "@lando/sdk/services";
 import { Context, Layer } from "effect";
-import { BUILT_IN_COMMAND_IDS } from "../../cli/generated/command-ids.ts";
+import { BUILT_IN_COMMAND_IDS } from "../../cli/built-in-command-meta.ts";
 import { makeCommandsBootstrapBaseLayer } from "./commands.ts";
 
 export const makeToolingBootstrapLayer = (inputs: BootstrapLayerInputs) => {

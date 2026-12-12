@@ -4,6 +4,7 @@ import { CaError } from "@lando/sdk/errors";
 import {
   AppId,
   type AppPlan,
+  type AppPlanBase,
   ServiceName,
   type VolumeIdentity,
   landoServiceStoreName,
@@ -48,7 +49,7 @@ test("activation stamps both prepared binds without changing recorded or complet
     const applied: AppPlan[] = [];
     const recordedPlan = { ...plan, name: "recorded" };
     const completionPlan = { ...plan, name: "completion" };
-    const forwarded: (AppPlan | undefined)[] = [];
+    const forwarded: (AppPlanBase | undefined)[] = [];
     const provider = await Effect.runPromise(
       prepareProvider({
         ...TestRuntimeProvider,

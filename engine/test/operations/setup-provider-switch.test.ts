@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
@@ -16,24 +16,24 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, type Result } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, type Result } from "effect";
 import { switchGlobalProviderForSetup } from "../../src/operations/setup-provider-switch.ts";
 
-const planAt = (root: AbsolutePath, id: string): AppPlan => ({
-  id: AppId.make(id),
-  root,
-  name: id,
-  slug: id,
-  provider: ProviderId.make("lando"),
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  services: {},
-  stores: [],
-  routes: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-});
+const planAt = (root: AbsolutePath, id: string) =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    root,
+    name: id,
+    slug: id,
+    provider: ProviderId.make("lando"),
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    services: {},
+  });
 
 const withSwitch = async (
   input: {
@@ -51,7 +51,7 @@ const withSwitch = async (
     readonly destroys: BringDownOptions[];
     readonly globalApplied: () => boolean;
     readonly routeFile: string;
-    readonly user: AppPlan;
+    readonly user: AppliedAppPlan;
   }) => Promise<void>,
 ) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-"));
@@ -62,7 +62,7 @@ const withSwitch = async (
     await writeFile(routeFile, "retained dynamic configuration");
     const global = planAt(root, "global");
     const baseUser = planAt(AbsolutePath.make(join(dataRoot, "user")), "user-app");
-    const user: AppPlan = {
+    const user: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...baseUser,
       ...(input.scratch ? { extensions: { "@lando/core/scratch": { id: baseUser.id } } } : {}),
       routes:
@@ -72,13 +72,14 @@ const withSwitch = async (
                 hostname: "user.lndo.site",
                 scheme: "http",
                 service: ServiceName.make("web"),
-                priority: 1,
+                priority: 2,
                 backend: { service: ServiceName.make("web"), protocol: "http", host: "web", port: 80 },
               },
             ]
           : [],
       ...(input.dependent === "service" ? { requires: { globalServices: ["mailpit"] } } : {}),
-    };
+      primaryService: baseUser.primaryService,
+    });
     let globalApplied = true;
     const destroys: BringDownOptions[] = [];
     const services: ServiceRuntimeInfo[] = input.running

@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type AppliedAppPlan,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { GlobalPolicyReconciliationError } from "../../src/global-app/errors.ts";
 import {
@@ -223,11 +231,11 @@ test("recorded advancement preserves sibling volume and network ownership", asyn
   const sibling = plan.services[ServiceName.make("sibling")];
   const mail = plan.services[ServiceName.make("mail")];
   if (sibling === undefined || mail === undefined) throw new Error("Expected service fixtures");
-  const prior: AppPlan = {
+  const prior: AppliedAppPlan = makeAppliedAppPlanFixture({
     ...plan,
     services: {
       ...plan.services,
-      [sibling.name]: {
+      [sibling.name]: makeServicePlanFixture({
         ...sibling,
         mounts: [
           {
@@ -237,24 +245,24 @@ test("recorded advancement preserves sibling volume and network ownership", asyn
             readOnly: false,
           },
         ],
-      },
+      }),
     },
     stores: [{ name: "sibling-data", scope: "service" as const, kind: "data" as const, driver: "local" }],
     networking: {
       perAppBridge: null,
       sharedNetworkMembership: { name: "shared", aliases: { [sibling.name]: ["prior-sibling"] } },
     },
-  };
-  const selected: AppPlan = {
+    primaryService: plan.primaryService,
+  });
+  const selected: AppPlan = makeAppPlanFixture({
     ...plan,
-    services: {
-      [mail.name]: mail,
-    },
+    services: { [mail.name]: mail },
     networking: {
       perAppBridge: null,
       sharedNetworkMembership: { name: "shared", aliases: { [sibling.name]: ["unapplied-sibling"] } },
     },
-  };
+    primaryService: plan.primaryService,
+  });
   const recorded = await Effect.runPromise(advanceGlobalRecordedPlan(prior, selected, []));
   expect(recorded.stores).toEqual(prior.stores);
   expect(recorded.services[sibling.name]?.mounts).toEqual(prior.services[sibling.name]?.mounts);

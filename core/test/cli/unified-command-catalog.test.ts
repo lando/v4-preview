@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { Context, Effect, Schema } from "effect";
+import { HELP_TOPICS } from "../../src/cli/cold-help.ts";
 import { buildCommandCatalog, commandView } from "../../src/cli/command-catalog.ts";
 import { COMMAND_TOPICS } from "../../src/cli/command-topics.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { buildHelpCatalog } from "../../src/cli/help-catalog.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
-import { HELP_TOPICS } from "../../src/cli/root-help-topics.ts";
 
 const rows = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   id: descriptor.id,

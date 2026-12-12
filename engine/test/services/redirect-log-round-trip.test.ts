@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { AbsolutePath, AppId, AppPlan, type LogSource, LogSourceId, ServiceName } from "@lando/sdk/schema";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, type LogSource, LogSourceId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
 import { runtimeFollowLogSources } from "../../src/services/redirect-log-sources";
 
@@ -26,33 +26,14 @@ describe("redirect log source round-trip", () => {
 
   test("delivers redirected lines through the implicit console stream", async () => {
     const provider = makeTestRuntimeProvider();
-    const metadata = { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 };
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      id: "logs-app",
+    const plan = makeAppPlanFixture({
+      id: AppId.make("logs-app"),
       name: "logs-app",
       slug: "logs-app",
-      root: "/tmp/logs-app",
-      provider: "test",
+      root: AbsolutePath.make("/tmp/logs-app"),
       services: {
-        web: {
-          name: "web",
-          type: "node",
-          provider: "test",
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
-        },
+        [ServiceName.make("web")]: makeServicePlanFixture({ type: "node" }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
     });
     await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
     const chunks = await Effect.runPromise(

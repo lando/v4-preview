@@ -14,7 +14,8 @@ import {
   type ServicePlan,
   canonicalBindAddress,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
@@ -29,11 +30,6 @@ import { parseStopSignal } from "../src/stop-signal.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
 
 const image = "docker.io/library/alpine:3.22";
-const metadata = {
-  source: "create-inspect-replan-live",
-  runtime: 4,
-  resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-} as const;
 const NS_1001_MS = 1_001_000_000;
 
 const authoredHealthcheck = Schema.decodeUnknownSync(HealthcheckInput)({
@@ -378,23 +374,16 @@ for (const target of [
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");
       const dialect = target.kind === "lando" ? libpodLifecycleDialect : dockerLifecycleDialect;
       const slug = `roundtrip-${crypto.randomUUID().slice(0, 12)}`;
-      const service = (name: string, overrides: CaseFields): ServicePlan => ({
-        name: ServiceName.make(name),
-        type: "compose",
-        provider,
-        artifact: { kind: "ref", ref: image },
-        command: ["tail", "-f", "/dev/null"],
-        init: true,
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-        ...overrides,
-      });
+      const service = (name: string, overrides: CaseFields): ServicePlan =>
+        makeServicePlanFixture({
+          name: ServiceName.make(name),
+          type: "compose",
+          provider,
+          artifact: { kind: "ref", ref: image },
+          command: ["tail", "-f", "/dev/null"],
+          init: true,
+          ...overrides,
+        });
       const hostPort = hostPortBase + (target.kind === "docker" ? 1 : 0);
       const root = await mkdtemp(join(tmpdir(), "lando-create-roundtrip-"));
       await writeFile(join(root, "app.ini"), "mode=roundtrip\n");
@@ -412,22 +401,17 @@ for (const target of [
             }
           : {}),
       };
-      const created: AppPlan = {
-        valueModel: 1,
+      const created: AppPlan = makeExecutableAppPlanFixture({
         id: AppId.make(slug),
         slug,
         name: slug,
         root: AbsolutePath.make(`/tmp/${slug}`),
         provider,
-        metadata,
         services: Object.fromEntries(
           Object.entries(corpus).map(([name, fields]) => [name, service(name, fields)]),
         ),
-        routes: [],
         stores: [{ name: store, scope: "app", kind: "data" }],
-        fileSync: [],
-        extensions: {},
-      };
+      });
       const apply = { api, ctx, dialect, userDataRoot: join(root, "data") };
       const names = Object.keys(corpus) as Case[];
       const inspectAll = Effect.forEach(names, (name) =>

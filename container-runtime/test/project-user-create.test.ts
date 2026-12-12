@@ -4,12 +4,11 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
-
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import { projectUserNumericCreateUser } from "../src/service-create-lowering.ts";
 import {
@@ -20,52 +19,31 @@ import {
 import { service as creationService, ctx, fakeEngine, withService } from "./fixtures/environment-values.ts";
 import { bringUp } from "./support/service-creation.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-15T00:00:00Z"),
-  source: "project-user",
-  runtime: 4 as const,
-};
-
-const baseService: ServicePlan = {
-  name: ServiceName.make("web"),
+const baseService: ServicePlan = makeServicePlanFixture({
   type: "php:8.3",
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref", ref: "php:8.3-apache-bookworm" },
-  environment: {},
   home: { state: "persisted", target: "/var/www", store: "lando-app--home", user: "www-data" },
-  mounts: [],
-  endpoints: [],
-  hostAliases: [],
-  routes: [],
-  dependsOn: [],
-  metadata,
-  extensions: {},
-};
-
-const service = (overrides: Partial<Pick<ServicePlan, "projectUser" | "user">> = {}): ServicePlan => ({
-  ...baseService,
-  ...overrides,
 });
 
-const plan = (value: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("project-user"),
-  name: "Project User",
-  slug: "project-user",
-  root: AbsolutePath.make("/tmp/project-user"),
-  provider: value.provider,
-  services: { [value.name]: value },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  networking: landoNetworkingPlan({
+const service = (overrides: Partial<Pick<ServicePlan, "projectUser" | "user">> = {}): ServicePlan =>
+  makeServicePlanFixture({ ...baseService, ...overrides });
+
+const plan = (value: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("project-user"),
+    name: "Project User",
     slug: "project-user",
-    serviceNames: [value.name],
-    sharedCrossAppNetwork: true,
-  }),
-  extensions: {},
-});
+    root: AbsolutePath.make("/tmp/project-user"),
+    provider: value.provider,
+    services: { [value.name]: value },
+    networking: landoNetworkingPlan({
+      slug: "project-user",
+      serviceNames: [value.name],
+      sharedCrossAppNetwork: true,
+    }),
+    primaryService: undefined,
+  });
 
 describe("project-user container creation", () => {
   const projectUser = { name: "www-data", uid: 33, gid: 33 };
@@ -117,10 +95,11 @@ describe("project-user container creation", () => {
 });
 
 describe("image-renumber container creation", () => {
-  const withMapping = (value: ServicePlan): ServicePlan => ({
-    ...value,
-    extensions: { ...value.extensions, "@lando/core/project-user-mapping": "image-renumber" },
-  });
+  const withMapping = (value: ServicePlan): ServicePlan =>
+    makeServicePlanFixture({
+      ...value,
+      extensions: { ...value.extensions, "@lando/core/project-user-mapping": "image-renumber" },
+    });
   const renumbered = withMapping(service({ projectUser: { name: "www-data", uid: 1000, gid: 1000 } }));
 
   test("Given an image-renumber plan, Then no user namespace is requested", () => {
@@ -164,12 +143,12 @@ describe("image-renumber container creation", () => {
 test("an image-renumber custom image is created as the realized host ids, not its authored user", async () => {
   // Given a custom image whose numeric process user the rootful engine realized as the host ids.
   const engine = fakeEngine();
-  const custom: ServicePlan = {
+  const custom: ServicePlan = makeServicePlanFixture({
     ...creationService,
     user: "2000:2000",
     projectUser: { name: "1000", uid: 1000, gid: 1000 },
     extensions: { ...creationService.extensions, "@lando/core/project-user-mapping": "image-renumber" },
-  };
+  });
 
   // When the provider creates the container.
   await Effect.runPromise(bringUp(withService(custom), { api: engine.api, ctx }));

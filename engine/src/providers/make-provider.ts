@@ -10,7 +10,7 @@ import {
   ServiceExecError,
 } from "@lando/sdk/errors";
 import type { LandoPluginContext, RuntimeProviderContribution } from "@lando/sdk/plugins";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import {
   AppPlanSanitizer,
@@ -59,7 +59,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
   } = services;
   return (
     descriptor: { readonly contribution: RuntimeProviderContribution; readonly context: LandoPluginContext },
-    desired?: AppPlan,
+    desired?: AppPlanBase,
   ) =>
     Effect.gen(function* () {
       const effectiveEnv = yield* resolveScopedHostEnv(services.hostEnv);

@@ -104,11 +104,19 @@ test("built-in machine help carries declared flags and positional arguments (#20
         {
           name: "interactive",
           type: "boolean",
-          description: "Attach your terminal keyboard to the command. Piped stdin is always attached.",
+          description:
+            "Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached.",
           required: false,
           multiple: false,
-          default: false,
           char: "i",
+        },
+        {
+          name: "no-interactive",
+          type: "boolean",
+          description:
+            "Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached.",
+          required: false,
+          multiple: false,
         },
       ],
       args: [

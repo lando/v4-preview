@@ -103,7 +103,7 @@ import {
 } from "@lando/sdk/errors";
 import {
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   PortablePath,
   type ProviderCapabilities,
   ProviderId,
@@ -177,8 +177,8 @@ export interface ProviderDataPlaneOptions {
     readonly authoritativeTokens: readonly string[];
   }) => Effect.Effect<Redactor>;
   readonly volumeCreationLabels?: (
-    plan: AppPlan,
-    store: AppPlan["stores"][number],
+    plan: AppPlanBase,
+    store: AppPlanBase["stores"][number],
   ) => Readonly<Record<string, string>>;
   /** Test seam for the creator identity and owner-liveness probe. */
   readonly helperReclaim?: HelperReclaimOptions;
@@ -293,7 +293,7 @@ const volumeName = (store: string): string => store;
 const serviceContainerName = (target: {
   readonly app: AppId;
   readonly service: ServiceName;
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
 }): string | undefined =>
   target.plan === undefined ? undefined : namedServiceContainer(target.plan, String(target.service));
 const ephemeralContainerName = (providerId: string): string =>
@@ -375,7 +375,7 @@ const artifactError = (
 const requireServiceContainerName = (
   options: ProviderDataPlaneOptions,
   operation: "copyToService" | "copyFromService",
-  target: { readonly app: AppId; readonly service: ServiceName; readonly plan?: AppPlan },
+  target: { readonly app: AppId; readonly service: ServiceName; readonly plan?: AppPlanBase },
 ): Effect.Effect<string, ServiceCopyError> => {
   const name = serviceContainerName(target);
   return name === undefined

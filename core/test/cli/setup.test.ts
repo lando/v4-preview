@@ -50,14 +50,17 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   GlobalConfig,
   HostChangeId,
   ProviderId,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { type CaSetupOptions, FileSystem, type HostChangeProposal, PathsService } from "@lando/sdk/services";
 import {
   TestFileSyncEngine,
+  makeAppPlanFixture,
   makeTestCertificateAuthority,
   makeTestPrivilegeService,
   makeTestRouterService,
@@ -66,11 +69,14 @@ import {
   testCaPem,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, type Context, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { buildBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
+import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
+import { validateUnknownCliFlags } from "../../src/cli/command-input.ts";
+import { metaUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import {
   RootOwnedLandoFilesError,
   SetupResultSchema,
@@ -78,11 +84,10 @@ import {
   ShellProfileIntegrationError,
   maybeSelectSetupProvider,
   setupSpec,
-} from "../../src/cli/command-specs/meta/setup.ts";
-import type { SetupResult } from "../../src/cli/command-specs/meta/setup-inputs.ts";
-import { systemRuntimeUnavailableError } from "../../src/cli/command-specs/meta/setup-provider-selection.ts";
-import { caInjectionNote } from "../../src/cli/command-specs/meta/setup-summary.ts";
-import { metaUninstallSpec } from "../../src/cli/command-specs/meta/uninstall.ts";
+} from "../../src/cli/command-specs/meta-setup.ts";
+import type { SetupResult } from "../../src/cli/commands/setup/setup-inputs.ts";
+import { systemRuntimeUnavailableError } from "../../src/cli/commands/setup/setup-provider-selection.ts";
+import { caInjectionNote } from "../../src/cli/commands/setup/setup-summary.ts";
 import {
   type ResolvedSetupNetworkTrust,
   SetupNetworkTrustError,
@@ -90,8 +95,6 @@ import {
   defaultSetupNetworkTrustProbe,
 } from "../../src/cli/commands/setup-network-trust.ts";
 import { readSetupReadiness } from "../../src/cli/commands/setup-readiness.ts";
-import { validateUnknownCliFlags } from "../../src/cli/flag-value-validation.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
@@ -290,7 +293,7 @@ describe("meta:setup command", () => {
 
   test("is registered at the provider bootstrap level with the top-level setup alias", () => {
     expect(setupSpec.bootstrap).toBe("provider");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:setup"]?.spec.bootstrap).toBe("provider");
+    expect(BUILT_IN_COMMAND_META_BY_ID["meta:setup"]?.bootstrap).toBe("provider");
     expect(resolveTopLevelAliases(setupSpec)).toContain("setup");
     expect(setupSpec.summary).toContain("CA, router");
     expect(setupSpec.description).toContain("CA, router");
@@ -359,7 +362,7 @@ describe("meta:setup command", () => {
     });
 
     expect(Object.keys(setupSpec.flags ?? {})).toContain("no-interactive");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:setup"]?.flags["no-interactive"]?.type).toBe("boolean");
+    expect(BUILT_IN_COMMAND_META_BY_ID["meta:setup"]?.flags?.["no-interactive"]?.type).toBe("boolean");
     const input = compiledCommandInputFromArgv("meta:setup", ["--yes", "--no-interactive"]);
     expect(input.flags.yes).toBe(true);
     expect(input.flags["no-interactive"]).toBe(true);
@@ -1503,7 +1506,7 @@ describe("meta:setup command", () => {
     async (source) => {
       const userDataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-command-"));
       const root = AbsolutePath.make(join(userDataRoot, "global"));
-      const globalPlan: AppPlan = {
+      const globalPlan: AppPlan = makeAppPlanFixture({
         id: AppId.make("global"),
         name: "global",
         slug: "global",
@@ -1511,24 +1514,20 @@ describe("meta:setup command", () => {
         identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
         provider: ProviderId.make("podman"),
         services: {},
-        routes: [],
-        stores: [],
-        fileSync: [],
-        extensions: {},
-        metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-      };
-      const userPlan: AppPlan = {
+      });
+      const userPlan: AppPlan = makeAppPlanFixture({
         ...globalPlan,
         id: AppId.make("left-behind"),
         root: AbsolutePath.make(join(userDataRoot, "user")),
         identity: { appRoot: AbsolutePath.make(join(userDataRoot, "user")), ownerKey: "user" },
-      };
+        primaryService: globalPlan.primaryService,
+      });
       const calls: string[] = [];
       let globalApplied = true;
       const oldProvider = {
         ...TestRuntimeProvider,
         id: "podman",
-        appliedPlans: Effect.succeed([globalPlan, userPlan]),
+        appliedPlans: Effect.succeed([globalPlan, userPlan].map(appliedPlanRecord)),
         list: () => Effect.succeed([]),
         bringDown: () =>
           Effect.sync(() => {
@@ -1539,7 +1538,7 @@ describe("meta:setup command", () => {
       };
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-        appliedPlansFor: () => Effect.succeed(globalApplied ? [globalPlan] : []),
+        appliedPlansFor: () => Effect.succeed(globalApplied ? [appliedPlanRecord(globalPlan)] : []),
         readAppliedPlanStrict: ({ provider }) =>
           provider !== globalPlan.provider || !globalApplied
             ? Effect.succeed(undefined)
@@ -1552,13 +1551,13 @@ describe("meta:setup command", () => {
                     remediation: "Restore the previous applied receipt.",
                   }),
                 )
-              : Effect.succeed(globalPlan),
+              : Effect.succeed(appliedPlanRecord(globalPlan)),
         appliedStateInventory: (provider) =>
           Effect.succeed({
-            plans: provider === globalPlan.provider ? [globalPlan, userPlan] : [],
+            plans: provider === globalPlan.provider ? [globalPlan, userPlan].map(appliedPlanRecord) : [],
             unreadable: [],
           }),
-        select: (target?: AppPlan | ProviderId) =>
+        select: (target?: AppPlanBase | ProviderId) =>
           Effect.succeed(
             (typeof target === "string" ? target : target?.provider) === "podman"
               ? oldProvider
@@ -1675,11 +1674,9 @@ describe("meta:setup command", () => {
     expect(commands.length).toBe(2);
     for (const command of commands) {
       const [name, ...argv] = command.split(" ");
-      const spec = Object.values(COMMAND_REGISTRY_MANIFEST.commands).find(
-        (entry) => entry.spec.id === `app:${name}`,
-      )?.spec;
-      expect(spec).toBeDefined();
-      const definitions = spec !== undefined && "flags" in spec ? spec.flags : {};
+      const meta = BUILT_IN_COMMAND_META_BY_ID[`app:${name}`];
+      expect(meta).toBeDefined();
+      const definitions = meta?.flags ?? {};
       expect(validateUnknownCliFlags(argv, definitions)).toBeUndefined();
     }
   });
@@ -3348,7 +3345,7 @@ describe("meta:setup command", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("podman")]),
-      select: (plan?: AppPlan | ProviderId) => {
+      select: (plan?: AppPlanBase | ProviderId) => {
         selectedProvider = typeof plan === "string" ? plan : plan?.provider;
         return Effect.succeed(provider);
       },
@@ -3805,7 +3802,7 @@ describe("meta:setup command", () => {
           ProviderId.make("docker"),
           ProviderId.make("podman"),
         ]),
-        select: (plan?: AppPlan | ProviderId) => {
+        select: (plan?: AppPlanBase | ProviderId) => {
           observed.providerId = typeof plan === "string" ? plan : plan?.provider;
           return Effect.succeed(provider);
         },

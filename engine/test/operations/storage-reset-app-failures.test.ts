@@ -8,6 +8,7 @@ import {
 import { CaError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AppPlan, CertificateName, PortablePath } from "@lando/sdk/schema";
 import { CertificateAuthority, PathsService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
@@ -43,7 +44,11 @@ test.each(["pullArtifact", "buildArtifact"] as const)(
       operation === "buildArtifact"
         ? { ...database, artifact: { kind: "build" as const, context: desired.root } }
         : database;
-    const wanted: AppPlan = { ...desired, services: { ...desired.services, [db]: source } };
+    const wanted: AppPlan = makeAppPlanFixture({
+      ...desired,
+      services: { ...desired.services, [db]: source },
+      primaryService: desired.primaryService,
+    });
     const app = fixture({
       wanted,
       prior: desired,
@@ -91,11 +96,11 @@ test("certificate authority failure leaves every container and volume generation
     Effect.gen(function* () {
       const { certsDir } = yield* PathsService;
       const leaf = serviceCertificatePaths(certsDir, routeOwnerFromPlan(desired).ownerKey, db);
-      const wanted: AppPlan = {
+      const wanted: AppPlan = makeAppPlanFixture({
         ...desired,
         services: {
           ...desired.services,
-          [db]: {
+          [db]: makeServicePlanFixture({
             ...database,
             certs: { cn: CertificateName.make("db.test-start.internal"), sans: [], caId: ca.id },
             mounts: [
@@ -109,9 +114,10 @@ test("certificate authority failure leaves every container and volume generation
                 realization: "passthrough" as const,
               })),
             ],
-          },
+          }),
         },
-      };
+        primaryService: desired.primaryService,
+      });
       return yield* Effect.flip(resetAppStorage(resetDb, { ...app.target, plan: wanted }));
     }).pipe(
       Effect.provideService(CertificateAuthorityResolver, { resolve: Effect.succeed(ca) }),

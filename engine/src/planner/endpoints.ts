@@ -56,12 +56,7 @@ import {
   projectUserTmpfsMounts,
   resolveProjectUser,
 } from "./project-user.ts";
-import {
-  mountResourceIntent,
-  publicationCapabilityError,
-  requiredLogSourceCapabilityError,
-  serviceResourceCapabilityErrors,
-} from "./resource-capabilities.ts";
+import { requiredLogSourceCapabilityError } from "./resource-capabilities.ts";
 import { stampGeneratedBackendTls } from "./route-certificate-defaults.ts";
 import { withRouteHostnameEnv } from "./route-hostname-env.ts";
 import { makeRouteAccumulator, prioritizeRoutes } from "./route-identity.ts";
@@ -187,12 +182,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: preparedMounts }),
       );
-    const volumeTargets = new Set<string>(
-      preparedMounts.servicePlan.mounts
-        .filter((mount) => mount.type === "volume")
-        .map((mount) => mount.target),
-    );
-    const storageOwnership = (draft.storageOwnership ?? []).filter((tree) => volumeTargets.has(tree.target));
+    const { storageOwnership } = preparedMounts;
     const redirectSteps = redirectLogSourceBuildSteps({ logSources, base: draft.base });
     const appMount = serviceAppMount(preparedMounts.servicePlan);
     const artifactIntent = resolveServiceArtifact(preparedMounts.servicePlan, entry, input.manifests);
@@ -354,7 +344,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         serviceType: homeIntent.serviceType,
         identity: homeIntent.identity,
         hasCustomImage: false,
-        trees: [{ target: home.target, seededOwners: [] }],
+        trees: [{ target: home.target, owner: "planned-user", seededOwners: [] }],
         plannedUser: home.user,
       });
       if (preparedHome instanceof DataTreeOwnershipCapabilityError) return yield* Effect.fail(preparedHome);
@@ -370,6 +360,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
           mounts: homePlan.mounts,
           cacheStores,
           dependencyEnvironmentStores: environments.stores,
+          declaredOwnership: storageOwnership,
           ...(projectUserResolution.projectUser === undefined
             ? {}
             : { projectUser: projectUserResolution.projectUser }),
@@ -377,7 +368,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         }),
       );
     }
-    const ownershipStep = dataTreeOwnershipStep(ownershipTrees);
+    const ownershipStep = dataTreeOwnershipStep(ownershipTrees, storageOwnership);
     // Features seed the image trees before ownership is prepared for authored build steps.
     const firstAuthoredStep = draft.buildSteps.findIndex(isAuthoredBuildStep);
     const ownershipIndex = firstAuthoredStep === -1 ? draft.buildSteps.length : firstAuthoredStep;
@@ -429,18 +420,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: withArtifact }),
       );
-    for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
-      name,
-      artifactBuild: withArtifact.artifact?.kind === "build" || ownershipStep !== undefined,
-      ...(withArtifact.pullPolicy === undefined ? {} : { pullPolicy: withArtifact.pullPolicy }),
-    }))
-      yield* Effect.fail(error);
-
-    for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
-      name,
-      ...mountResourceIntent(withArtifact.mounts),
-    }))
-      yield* Effect.fail(error);
     const servicePlanWithHome = realizeServiceMounts(
       finalizeDataVersion(withArtifact, entry.dataVersionProcess),
       input.providerCapabilities,
@@ -531,12 +510,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       routerEnabled: input.routerEnabled,
       keys: entry.routeHostnameEnv ?? [],
     });
-
-    const publicationError = publicationCapabilityError(input.provider, input.providerCapabilities, {
-      name,
-      published: routedServicePlan.endpoints.some((endpoint) => endpoint.kind === "published"),
-    });
-    if (publicationError !== undefined) yield* Effect.fail(publicationError);
 
     serviceHostnames[name] = hostnames;
     environments.consumers.set(name, routedServicePlan);

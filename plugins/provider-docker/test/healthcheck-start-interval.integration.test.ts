@@ -16,19 +16,14 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
-
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;
 const fixtureId = `health-start-interval-${crypto.randomUUID()}`;
 const appId = AppId.make(fixtureId);
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-23T00:00:00Z"),
-  source: "provider-docker/healthcheck-start-interval.integration.test.ts",
-  runtime: 4 as const,
-};
 
 // The #2600 shape: a passing check with a start interval, which must survive into the container.
 const roundTrip = ServiceName.make("roundtrip");
@@ -39,27 +34,19 @@ const service = (
   name: ServiceName,
   check: Pick<HealthcheckPlan, "command" | "intervalSeconds" | "startPeriodSeconds">,
   startInterval: string,
-): ServicePlan => ({
-  name,
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "alpine:3.20" },
-  command: ["sleep", "3600"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  healthcheck: { kind: "command", timeoutSeconds: 2, retries: 3, ...check },
-  // Readiness off: apply must not wait on a check that fails by design.
-  readiness: { kind: "none", intervalSeconds: 1, timeoutSeconds: 1, retries: 1 },
-  metadata,
-  extensions: { compose: { healthcheck: { start_interval: startInterval } } },
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name,
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "alpine:3.20" },
+    command: ["sleep", "3600"],
+    healthcheck: { kind: "command", timeoutSeconds: 2, retries: 3, ...check },
+    readiness: { kind: "none", intervalSeconds: 1, timeoutSeconds: 1, retries: 1 },
+    extensions: { compose: { healthcheck: { start_interval: startInterval } } },
+  });
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Health Start Interval",
   slug: fixtureId,
@@ -73,12 +60,7 @@ const plan: AppPlan = {
       "1s",
     ),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 interface HealthInspect {
   readonly Config?: { readonly Healthcheck?: { readonly StartInterval?: number } };

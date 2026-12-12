@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 
 import { makeHealthcheckRunner } from "../../../src/subsystems/healthcheck/runner-factory.ts";
 import { appId, commandPlan, drive, execSequence, nonePlan, service } from "./support.ts";
@@ -92,34 +92,19 @@ describe("makeHealthcheckRunner", () => {
   });
 
   test("compiles the declared target through the public runner context and retains safe target evidence", async () => {
-    const metadata = { resolvedAt: "2026-10-01T00:00:00Z", source: "probe", runtime: 4 };
-    const appPlan = Schema.decodeUnknownSync(AppPlan)({
+    const appPlan = makeExecutableAppPlanFixture({
       id: appId,
-      valueModel: 1,
       name: "probe",
       slug: "probe",
-      root: "/tmp/probe",
-      provider: "test",
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
+      root: AbsolutePath.make("/tmp/probe"),
       services: {
-        [service]: {
+        [service]: makeServicePlanFixture({
           name: service,
           type: "mongodb",
-          provider: "test",
-          environment: {},
-          mounts: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          extensions: {},
-          metadata,
           endpoints: [{ kind: "internal", port: 27017, protocol: "tcp" }],
-        },
+        }),
       },
+      primaryService: undefined,
     });
     const fake = execSequence([42]);
     const probe = {

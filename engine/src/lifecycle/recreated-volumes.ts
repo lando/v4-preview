@@ -1,6 +1,6 @@
 import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import type {
-  AppPlan,
+  AppPlanBase,
   AppliedAppPlan,
   EngineIdentity,
   LandoCommandWarning,
@@ -23,7 +23,7 @@ export const RECREATED_DATA_VOLUME_CODE = "LANDO_DATA_VOLUME_RECREATED";
 
 type VolumeContext = Extract<LandoCommandWarning, { code: typeof RECREATED_DATA_VOLUME_CODE }>["context"];
 
-export type RecreatedVolumeBaseline = AppPlan & Pick<AppliedAppPlan, "engineIdentity">;
+export type RecreatedVolumeBaseline = AppPlanBase & Pick<AppliedAppPlan, "engineIdentity">;
 
 export interface RecreatedVolumeInput {
   readonly facts: readonly VolumeCreationFact[];

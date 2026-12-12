@@ -10,6 +10,7 @@ import {
   EventService,
   FileSystem,
   GlobalAppService,
+  LandofileService,
   ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
@@ -20,7 +21,7 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Cause, Context, DateTime, Effect } from "effect";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { observeServices } from "./service-observation.ts";
 import { type StartAppError, startAppForTarget } from "./start.ts";
@@ -41,6 +42,7 @@ const activationServices = [
   EventService,
   FileSystem,
   GlobalAppService,
+  LandofileService,
   ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
@@ -69,7 +71,7 @@ export interface ToolingStepStartOptions {
  * so its failure says to park the service by hand and nobody is asked.
  */
 export const prepareToolingContainerStep = Effect.fnUntraced(function* (
-  target: ResolvedAppTarget,
+  target: DesiredAppTarget,
   task: ToolingStepTask,
   { signal, confirmParkedStart }: ToolingStepStartOptions,
 ): Effect.fn.Return<PrepareContainerStep<StartAppError> | undefined> {

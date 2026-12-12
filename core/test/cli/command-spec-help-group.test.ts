@@ -4,7 +4,7 @@ import {
   CommandRegistrationError,
   EmptyResultSchema,
   validateCommandSpec,
-} from "../../src/cli/spec/command-base.ts";
+} from "../../src/cli/spec/command-spec.ts";
 
 test("throws CommandRegistrationError when helpGroup is not common", () => {
   // Given

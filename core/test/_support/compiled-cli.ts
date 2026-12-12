@@ -41,7 +41,6 @@ export const compileCliTo = async (
     ],
     env,
   );
-  await runBuildStep([process.execPath, resolve(scriptsRoot, "sanitize-compiled-binary.ts"), outfile], env);
 };
 
 let compiledCliPromise: Promise<string> | undefined;

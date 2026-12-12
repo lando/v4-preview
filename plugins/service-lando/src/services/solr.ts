@@ -153,7 +153,7 @@ const applySolrFeature = (ctx: ServiceFeatureContext): void => {
     // The image ships /var/solr owned by solr, and a fresh volume inherits
     // that. Any other planned user needs the tree prepared for it, because
     // init-var-solr, precreate-core, and the config overlay all write here.
-    { seededOwners: ["solr", "8983"] },
+    { owner: "planned-user", seededOwners: ["solr", "8983"] },
   );
   if (hasConfigDir) {
     ctx.addMount({

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { isHelpTopic } from "../../src/cli/cold-help-rows.ts";
 import {
+  isHelpTopic,
   renderColdAllHelp,
   renderColdRootHelp,
   renderColdTopicHelp,
-} from "../../src/cli/cold-path-output.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
+} from "../../src/cli/cold-help.ts";
+import { COMMAND_TOPICS } from "../../src/cli/command-topics.ts";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
 const expectedTopics = {
@@ -51,8 +51,8 @@ const MORE_POINTERS = [
 ] as const;
 
 describe("cold-path command topics", () => {
-  test("manifest embeds native command topic metadata", () => {
-    expect(COMMAND_REGISTRY_MANIFEST.topics).toEqual(expectedTopics);
+  test("native topic table defines all cold-path command topics", () => {
+    expect(COMMAND_TOPICS).toEqual(expectedTopics);
   });
 
   test("root help renders MORE pointers instead of a TOPICS dump", () => {

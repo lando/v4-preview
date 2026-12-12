@@ -237,7 +237,7 @@ describe("@lando/core removed package entry points", () => {
   });
 
   test("the native command spec contract remains available by source path without a class base", async () => {
-    const mod = await import("../../src/cli/spec/command-base.ts");
+    const mod = await import("../../src/cli/spec/command-spec.ts");
     expect(mod.EmptyResultSchema).toBeDefined();
     expect(Reflect.has(mod, "LandoCommandBase")).toBe(false);
   });

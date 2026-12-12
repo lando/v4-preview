@@ -8,7 +8,7 @@ import { ToolingCompileError } from "@lando/sdk/errors";
 import { LandofileShape } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
-import { resolveInvocationHead } from "../../src/cli/invocation";
+import { resolveInvocationHead } from "../../src/cli/invocation-parse";
 import { refuseToolingInvocation } from "../../src/cli/tooling-refusal";
 import { normalizedToolingRoute } from "../../src/cli/tooling-route";
 import { unavailableToolingError } from "../../src/cli/tooling-unavailable";

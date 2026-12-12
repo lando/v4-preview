@@ -47,6 +47,9 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
                 (outcome === "signaled" && !signaled) ||
                 outcome === "running" ||
                 (outcome === "joining" && inspections < 4),
+              // A finished exec reports the pid it ran as and a signal status, not a bare stop.
+              Pid: 42,
+              ExitCode: 137,
             }),
           });
         }

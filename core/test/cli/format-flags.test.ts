@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import { RendererSelectionError } from "@lando/sdk/errors";
-import { universalFormatFlagDefs } from "../../src/cli/format-flag-metadata.ts";
-
 import {
   DEFAULT_RESULT_FORMAT,
   OPT_IN_RESULT_FORMATS,
@@ -13,6 +11,7 @@ import {
   resolveJsonControl,
   resolveResultFormat,
 } from "../../src/cli/format-flags.ts";
+import { universalFormatFlagDefs } from "../../src/cli/spec/format-capabilities.ts";
 
 const expectRendererError = (run: () => unknown): RendererSelectionError => {
   try {

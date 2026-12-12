@@ -2,7 +2,7 @@ import { Context, type Effect, type Option, type Scope, type Stream } from "effe
 
 import type { FileSyncDriftError, FileSyncStartError, FileSyncStopError } from "../errors/index.ts";
 import type {
-  AppPlan,
+  AppPlanBase,
   AppRef,
   FileSyncDisposalPhase,
   FileSyncEngineCapabilities,
@@ -59,7 +59,7 @@ export interface FileSyncEngineShape {
    * Its boundApp must identify the requested app, including its canonical root.
    */
   readonly bindPreparedTargets?: (
-    plan: AppPlan,
+    plan: AppPlanBase,
     targets: ReadonlyArray<PreparedFileSyncTarget>,
   ) => Effect.Effect<FileSyncEngineShape & { readonly boundApp: AppRef }, FileSyncStartError>;
 

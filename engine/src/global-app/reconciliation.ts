@@ -3,7 +3,7 @@ import { GlobalAppError, type StateStoreError } from "@lando/sdk/errors";
 import { GlobalAppService, StateStore, type StateWrite } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { Effect, Result, Schema } from "effect";
-import type { GlobalRoutePublication } from "../operations/global-routes.ts";
+import type { GlobalRoutePublication } from "./routing.ts";
 
 export const GlobalReconciliationPhase = Schema.Literals(["evidence", "containers", "routes", "generation"]);
 

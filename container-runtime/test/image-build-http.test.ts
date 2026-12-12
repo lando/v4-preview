@@ -13,7 +13,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { requestContainerBuild } from "../src/image-build-http.ts";
 
 const encoder = new TextEncoder();
@@ -72,25 +73,16 @@ const runBuild = (input: RunBuildInput) => {
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("build-http-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-12T00:00:00Z"),
-  source: "container-runtime/image-build-http.test.ts",
-  runtime: 4 as const,
-};
 
-const plan = (servicePlan: ServicePlan): AppPlan => ({
-  id: appId,
-  name: "Build HTTP App",
-  slug: "build-http-app",
-  root: AbsolutePath.make("/tmp/build-http-app"),
-  provider: providerId,
-  services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (servicePlan: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "Build HTTP App",
+    slug: "build-http-app",
+    root: AbsolutePath.make("/tmp/build-http-app"),
+    provider: providerId,
+    services: { [serviceName]: servicePlan },
+  });
 
 test("returns the first digest when build output mixes malformed lines and JSON frames", () => {
   // Given
@@ -422,7 +414,7 @@ test("delivers output from every daemon build of an artifact in order", async ()
     await writeFile(join(context, "Dockerfile"), "FROM alpine:3.20\n");
     const outputs: string[] = [];
     const posted: string[] = [];
-    const servicePlan: ServicePlan = {
+    const servicePlan: ServicePlan = makeServicePlanFixture({
       name: serviceName,
       type: "node",
       provider: providerId,
@@ -431,19 +423,12 @@ test("delivers output from every daemon build of an artifact in order", async ()
         context: AbsolutePath.make(context),
         spec: PortablePath.make("Dockerfile"),
       },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [{ id: "step", phase: "build", command: "echo hi" }],
         },
       },
-    };
+    });
     const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
       Effect.succeed({ status: 200, body: request.method === "GET" ? "{}" : "" });
     const stream = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) => {
@@ -487,25 +472,18 @@ test("keeps the source-image naming build out of the forwarded output", async ()
   // Given: a referenced image whose steps need its inherited user, so a FROM-only build names it first.
   const outputs: string[] = [];
   const posted: string[] = [];
-  const servicePlan: ServicePlan = {
+  const servicePlan: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "node",
     provider: providerId,
     artifact: { kind: "ref", ref: "alpine:3.20" },
     user: "node",
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [{ id: "step", phase: "build", command: "echo hi" }],
       },
     },
-  };
+  });
   const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
     Effect.succeed({ status: 200, body: request.method === "GET" ? '{"Config":{"User":""}}' : "" });
   const stream = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) => {
@@ -584,7 +562,7 @@ test("redacts proxy credentials carried in artifact build args", async () => {
         status: 400,
         body: JSON.stringify({ message: `proxy rejected ${username}:${password}` }),
       });
-    const servicePlan: ServicePlan = {
+    const servicePlan: ServicePlan = makeServicePlanFixture({
       name: serviceName,
       type: "node",
       provider: providerId,
@@ -594,15 +572,7 @@ test("redacts proxy credentials carried in artifact build args", async () => {
         spec: PortablePath.make("Dockerfile"),
         args: { HTTPS_PROXY: `http://${username}:${password}@127.0.0.1:3128` },
       },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    };
+    });
 
     // When
     const failure = await Effect.runPromise(

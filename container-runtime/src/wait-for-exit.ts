@@ -1,5 +1,5 @@
 import { ProviderInternalError, ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { ProviderError, ServiceExitResult, ServiceSelector } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { WaitDialect } from "./dialect.ts";
@@ -29,7 +29,7 @@ export type NativeWaitResult =
   | { readonly _tag: "Returned"; readonly exitCode: number }
   | { readonly _tag: "Missing" };
 
-const containerName = (plan: AppPlan, service: ServicePlan): string =>
+const containerName = (plan: AppPlanBase, service: ServicePlan): string =>
   serviceContainerName(plan, service.name);
 
 export const waitNativeContainer = Effect.fn("waitNativeContainer")(function* (
@@ -89,7 +89,7 @@ export const waitNativeContainer = Effect.fn("waitNativeContainer")(function* (
 });
 
 export const waitForExit = Effect.fn("RuntimeProvider.waitForExit")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ServiceSelector,
   options: WaitForExitOptions,
 ): Effect.fn.Return<ServiceExitResult, ProviderError> {

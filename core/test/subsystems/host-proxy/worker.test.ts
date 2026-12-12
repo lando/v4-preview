@@ -45,6 +45,7 @@ import {
 } from "@lando/sdk/schema";
 import { Cause, DateTime, Effect, Exit, Fiber, Schema } from "effect";
 import "../../../src/runtime/engine-composition.ts";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
 const appRoot = mkdtempSync(join(tmpdir(), "lando-worker-app-"));
@@ -55,52 +56,44 @@ const spacedApp = {
   id: "demo app",
   root: AbsolutePath.make("/srv/apps/demo-app"),
 };
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
   root: app.root,
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
     source: "worker.test",
     runtime: 4,
   },
-  extensions: {},
-};
-
-const servicePlan = (name: string, target: string, eligible = true): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      source: app.root,
-      target: PortablePath.make(target),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-      role: "app",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-    source: "worker.test",
-    runtime: 4,
-  },
-  extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
 });
+
+const servicePlan = (name: string, target: string, eligible = true): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: ProviderId.make("lando"),
+    mounts: [
+      {
+        type: "bind",
+        source: app.root,
+        target: PortablePath.make(target),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+        role: "app",
+      },
+    ],
+    metadata: {
+      resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      source: "worker.test",
+      runtime: 4,
+    },
+    extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
+  });
 
 const tempRoot = async (): Promise<string> => mkdtemp(join(tmpdir(), "lando-host-proxy-worker-"));
 const spawnedWorkers = new Set<Awaited<ReturnType<typeof defaultSpawnWorker>>>();
@@ -433,14 +426,11 @@ describe("detached host-proxy worker manager", () => {
     const database = servicePlan("database", "/app", false);
     const appserver = servicePlan("appserver", "/app");
     const worker = servicePlan("worker", "/app");
-    const eligiblePlan: AppPlan = {
+    const eligiblePlan: AppPlan = makeAppPlanFixture({
       ...plan,
-      services: {
-        [database.name]: database,
-        [appserver.name]: appserver,
-        [worker.name]: worker,
-      },
-    };
+      services: { [database.name]: database, [appserver.name]: appserver, [worker.name]: worker },
+      primaryService: plan.primaryService,
+    });
     try {
       const session = await Effect.runPromise(
         startDetachedHostProxyWorker({
@@ -1126,7 +1116,7 @@ console.log(JSON.stringify({
       const first = await Effect.runPromise(startDetachedHostProxyWorker(options));
       try {
         const before = await Effect.runPromise(readWorkerRecord(localApp, options.paths));
-        const service: ServicePlan = {
+        const service: ServicePlan = makeServicePlanFixture({
           ...servicePlan("appserver", "/changed"),
           mounts: servicePlan("appserver", "/changed").mounts.map((mount) => ({
             ...mount,
@@ -1135,8 +1125,8 @@ console.log(JSON.stringify({
           endpoints: [
             { kind: "internal", protocol: "http", port: PortNumber.make(80), name: "http", primary: true },
           ],
-        };
-        const updated: AppPlan = {
+        });
+        const updated: AppPlan = makeAppPlanFixture({
           ...localPlan,
           metadata: { ...plan.metadata, resolvedAt: DateTime.makeUnsafe("2026-02-01T00:00:00Z") },
           services: { [service.name]: service },
@@ -1151,7 +1141,8 @@ console.log(JSON.stringify({
               backend: { service: service.name, protocol: "http", port: PortNumber.make(80) },
             },
           ],
-        };
+          primaryService: localPlan.primaryService,
+        });
         const second = await Effect.runPromise(
           startDetachedHostProxyWorker({ ...options, plan: updated, reusePolicy }),
         );
@@ -1227,7 +1218,7 @@ console.log(JSON.stringify({
     );
     const eventPath = join(root, "generations.jsonl");
     const baseService = servicePlan("appserver", "/app");
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       ...baseService,
       mounts: baseService.mounts.map((mount) => ({
         ...mount,
@@ -1242,8 +1233,8 @@ console.log(JSON.stringify({
           primary: true,
         },
       ],
-    };
-    const routed: AppPlan = {
+    });
+    const routed: AppPlan = makeAppPlanFixture({
       ...plan,
       root: localApp.root,
       services: { [service.name]: service },
@@ -1258,7 +1249,8 @@ console.log(JSON.stringify({
           backend: { service: service.name, protocol: "http", port: PortNumber.make(80) },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const hostPlatform = normalizeHostPlatform();
     const paths = {
       ...makeLandoPaths({ userDataRoot: root }).roots,

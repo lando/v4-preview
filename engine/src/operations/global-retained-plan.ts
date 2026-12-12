@@ -6,7 +6,7 @@ import {
 import { GlobalAppError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   LANDO_DATA_ROOT_LABEL,
   isActiveRunStatus,
   isIdleRunStatus,
@@ -40,7 +40,7 @@ export interface GlobalSiblingRemoval {
 }
 
 export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement")(function* (
-  desired: AppPlan,
+  desired: AppPlanBase,
   selectedProvider: RuntimeProviderShape,
 ) {
   const registry = yield* RuntimeProviderRegistry;
@@ -78,8 +78,8 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
 
 export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(function* (
   provider: RuntimeProviderShape,
-  prior: AppPlan,
-  next: AppPlan,
+  prior: AppPlanBase,
+  next: AppPlanBase,
 ) {
   const stores = new Set(next.stores.map(({ name }) => name));
   const retained = prior.stores.filter(({ name, kind }) => kind === "data" && !stores.has(name));
@@ -133,7 +133,7 @@ export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(
 });
 
 export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(function* (
-  desired: AppPlan,
+  desired: AppPlanBase,
   selectedProvider: RuntimeProviderShape,
   request: {
     readonly selectedIds: readonly string[];

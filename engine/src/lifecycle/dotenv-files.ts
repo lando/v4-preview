@@ -4,7 +4,7 @@ import { ManagedFileError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type ManagedFile,
   PortablePath,
   planAppIdentity,
@@ -116,8 +116,8 @@ const sharesFileIdentity = (
  * even when a later file fails. Scratch and global apps never get here.
  */
 export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles")(function* (
-  plan: AppPlan,
-  applied?: AppPlan,
+  plan: AppPlanBase,
+  applied?: AppPlanBase,
 ) {
   const files = dotenvFilesForPlan(plan);
   const appRoot = planAppIdentity(plan).appRoot;

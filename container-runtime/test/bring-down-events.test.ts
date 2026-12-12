@@ -1,41 +1,30 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { bringDown } from "../src/podman/bring-down.ts";
 
 test("publishes paired stop events for each service when containers are already absent", async () => {
   // Given two planned services whose containers and private network are absent.
-  const metadata = { source: "bring-down-events", runtime: 4 as const, resolvedAt: DateTime.makeUnsafe(0) };
   const provider = ProviderId.make("lando");
-  const services = [ServiceName.make("web"), ServiceName.make("database")].map((name) => ({
-    name,
-    type: "node",
-    provider,
-    artifact: { kind: "ref" as const, ref: "node:22" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    extensions: {},
-    metadata,
-  }));
-  const plan: AppPlan = {
+  const services = [ServiceName.make("web"), ServiceName.make("database")].map((name) =>
+    makeServicePlanFixture({
+      name,
+      type: "node",
+      provider,
+      artifact: { kind: "ref" as const, ref: "node:22" },
+    }),
+  );
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("absent"),
     name: "Absent",
     slug: "absent",
     root: AbsolutePath.make("/absent"),
     provider,
     services: Object.fromEntries(services.map((service) => [service.name, service])),
-    stores: [],
-    routes: [],
-    fileSync: [],
-    extensions: {},
-    metadata,
-  };
+  });
   const requests: EngineHttpRequest[] = [];
   const events: LandoEvent[] = [];
   const api: EngineHttpApi = {

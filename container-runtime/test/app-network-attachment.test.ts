@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { AppPlan, ServiceName, landoNetworkingPlan } from "@lando/sdk/schema";
-import { Effect, Result, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, ServiceName, landoNetworkingPlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 
 import { serviceContainerName } from "../src/container-name.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
@@ -8,41 +9,24 @@ import { containerOwnershipLabels, networkOwnershipLabels } from "../src/native-
 import { reconcileAppNetworks } from "../src/podman/app-network-attachment.ts";
 import { bringDown } from "../src/podman/bring-down.ts";
 
-const metadata = { runtime: 4, resolvedAt: "2026-10-25T00:00:00Z", source: "test" };
-
 const planFor = (id: string, services: ReadonlyArray<string>) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    valueModel: 1,
-    id,
+  makeExecutableAppPlanFixture({
+    id: AppId.make(id),
     name: id,
     slug: id,
-    root: `/tmp/${id}`,
-    provider: "docker",
+    root: AbsolutePath.make(`/tmp/${id}`),
+    provider: ProviderId.make("docker"),
     services: Object.fromEntries(
       services.map((name) => [
         name,
-        {
-          name,
+        makeServicePlanFixture({
+          name: ServiceName.make(name),
           type: "generic",
-          provider: "docker",
+          provider: ProviderId.make("docker"),
           artifact: { kind: "ref", ref: "example/web:latest" },
-          environment: {},
-          mounts: [],
-          storage: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          extensions: {},
-          metadata,
-        },
+        }),
       ]),
     ),
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata,
     networking: landoNetworkingPlan({ slug: id, serviceNames: services, sharedCrossAppNetwork: true }),
   });
 

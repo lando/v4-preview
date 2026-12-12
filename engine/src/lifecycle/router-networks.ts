@@ -1,4 +1,4 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { GlobalAppService, type RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect, Option, Result } from "effect";
@@ -24,7 +24,7 @@ export const reconcileRouterAppNetworks = Effect.fn("Lifecycle.reconcileRouterAp
   router: RouterServiceShape,
   options: {
     readonly owner: string;
-    readonly trigger?: Pick<AppPlan, "provider">;
+    readonly trigger?: Pick<AppPlanBase, "provider">;
     readonly events?: ProgressEmitter;
   },
 ) {

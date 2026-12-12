@@ -15,6 +15,10 @@ nested paths below.
 - `preserved`: Lando accepts the key and carries it in the Compose plan extension. Read the row for provider capability requirements; acceptance does not guarantee every provider can use it.
 - `rejected`: Lando stops with a tagged error. The Detail column gives the remediation.
 
+A provider capability requirement gates creating a container: `lando start`,
+`lando restart`, and `lando rebuild` stop with `CapabilityError`, while `lando exec`,
+`lando logs`, and tooling commands that run in containers the app already has do not.
+
 A rejected key rejects everything nested under it, so its nested keys are not listed.
 
 See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Compose compatibility](../guides/config/compose-compatibility.mdx) for usage guidance.
@@ -31,13 +35,13 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
-| `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; planning fails with CapabilityError when the provider does not declare configs. |
+| `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs. |
 | `include` | normalized | Normalizes into Lando includes. |
 | `jobs` | rejected | Remove jobs. Run on-demand commands as tooling: tasks. For setup that must finish before a service starts, use a service that exits when done and have the other service wait with depends_on and condition: service_completed_successfully. |
 | `models` | rejected | Remove models. |
 | `name` | normalized | Normalizes into AppPlan.name. |
 | `networks` | normalized | Normalizes into AppPlan.networking when a service joins the declared network. |
-| `secrets` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; planning fails with CapabilityError when the provider does not declare secrets. |
+| `secrets` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare secrets. |
 | `services` | normalized | Normalizes into AppPlan.services. |
 | `version` | normalized | Accepted and ignored after a deprecation notice as normalized compatibility handling. |
 | `volumes` | normalized | Normalizes into AppPlan.stores. |
@@ -205,7 +209,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `depends_on.*` | normalized | Normalizes into `ServicePlan.dependsOn` |
 | `depends_on.*.condition` | normalized | Normalizes into `ServicePlan.dependsOn` |
 | `depends_on.*.required` | normalized | Normalizes into `ServicePlan.dependsOn` |
-| `depends_on.*.restart` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; planning fails with CapabilityError when the selected provider does not declare the exact path. |
+| `depends_on.*.restart` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; creating a container fails with CapabilityError when the selected provider does not declare the exact path. |
 | `depends_on.*.x-*` | rejected | Remove depends_on.*.x-*. |
 
 ### `deploy`
@@ -297,7 +301,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `healthcheck.disable` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.interval` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.retries` | normalized | Normalizes into `ServicePlan.healthcheck` |
-| `healthcheck.start_interval` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; planning fails with CapabilityError when the selected provider does not declare the exact path. |
+| `healthcheck.start_interval` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; creating a container fails with CapabilityError when the selected provider does not declare the exact path. |
 | `healthcheck.start_period` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.test` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.timeout` | normalized | Normalizes into `ServicePlan.healthcheck` |

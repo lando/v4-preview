@@ -4,6 +4,7 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   PluginManifest,
   ProviderId,
   ServiceName,
@@ -17,19 +18,31 @@ import {
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { reconcileGlobalSiblings } from "../../src/operations/global-retained-plan.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { plan as base } from "./global-stop-selection-fixture.ts";
 
-export const desired: AppPlan = { ...base, routes: [], networking: { perAppBridge: null } };
-export const oldBridge: AppPlan = {
-  ...desired,
+export const desired: AppPlan = makeAppPlanFixture({
+  ...base,
+  routes: [],
+  networking: { perAppBridge: null },
+  primaryService: base.primaryService,
+});
+export const oldBridge: AppliedAppPlan = makeAppliedAppPlanFixture({
+  ...base,
+  routes: [],
   networking: {
     perAppBridge: { name: "lando-global", driver: "bridge", aliases: {} },
   },
-};
+  primaryService: desired.primaryService,
+});
 
 export const observation = (status: ServiceRunStatus = "running", id = "sibling"): ServiceRuntimeInfo => ({
   app: desired.id,
@@ -44,7 +57,7 @@ export const observation = (status: ServiceRunStatus = "running", id = "sibling"
 
 export const fixture = (
   options: {
-    readonly prior?: AppPlan;
+    readonly prior?: AppliedAppPlan;
     readonly desired?: AppPlan;
     readonly observed?: readonly ServiceRuntimeInfo[];
     readonly disabled?: boolean;

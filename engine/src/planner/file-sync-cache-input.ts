@@ -10,7 +10,10 @@ interface FileSyncCandidate {
   readonly defaultFor?: unknown;
 }
 
-/** The file-sync selection inputs a cached app plan depends on. */
+/**
+ * The file-sync selection inputs a cached app plan depends on. `fileSyncTargets` is here because it
+ * decides whether a candidate engine is eligible at all, so it changes the planned file sync.
+ */
 export const fileSyncCacheInput = <Policy extends object>(
   policy: Policy,
   capabilities: ProviderCapabilities,
@@ -20,6 +23,7 @@ export const fileSyncCacheInput = <Policy extends object>(
   bindMounts: capabilities.bindMounts,
   bindMountPerformance: capabilities.bindMountPerformance,
   persistentStorage: capabilities.persistentStorage,
+  ...(capabilities.fileSyncTargets === undefined ? {} : { fileSyncTargets: capabilities.fileSyncTargets }),
   candidates: candidates.map(({ id, capabilities: engine, supports, defaultFor }) => ({
     id,
     supports,

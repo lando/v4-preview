@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import { type AppPlan, type ContainerDisposition, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { type AppPlanBase, type ContainerDisposition, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import type { EventService } from "@lando/sdk/services";
 import { type Context, DateTime, Effect } from "effect";
 import type { AdoptionReceipt } from "../data-root-ownership.ts";
@@ -15,7 +15,7 @@ import { bringDownContainer, retainShutdownObservations } from "../stop-containe
  * a foreign container at that name is never touched, between the service stop lifecycle events.
  */
 export const stopService = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   options: {
     readonly containers: ContainerDisposition;

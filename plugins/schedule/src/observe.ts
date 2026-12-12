@@ -3,7 +3,7 @@ import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { SERVICE_COPY_CONTAINER_IDENTITY_CHANGED } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   PortablePath,
   ServiceName,
   type ServiceRunObservation,
@@ -42,7 +42,7 @@ export type ScheduleObservation =
   | { readonly kind: "unavailable"; readonly scheduler: ScheduleSchedulerView }
   | {
       readonly kind: "applied";
-      readonly plan: AppPlan;
+      readonly plan: AppPlanBase;
       readonly sidecars: ReadonlyMap<string, SidecarObservation>;
     };
 
@@ -131,14 +131,14 @@ const schedulerFromRun = (
 };
 
 /** A tmpfs is private to the container's mount namespace, so the engine's copy-out cannot see into it. */
-const tmpfsHolding = (plan: AppPlan, sidecar: string, state: string): string | undefined =>
+const tmpfsHolding = (plan: AppPlanBase, sidecar: string, state: string): string | undefined =>
   plan.services[ServiceName.make(sidecar)]?.mounts.find(
     (mount) => mount.type === "tmpfs" && mountTargetCovers(mount.target, state),
   )?.target;
 
 const observeSidecar = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
-  plan: AppPlan,
+  plan: AppPlanBase,
   sidecar: string,
   applied: AppliedSchedule,
 ) {

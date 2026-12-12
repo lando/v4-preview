@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
 import { AbsolutePath, type AppPlan, PortablePath, type ServicePlan } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { withGpgAgentOverlay } from "../../src/subsystems/gpg-agent/overlay.ts";
 import { layer as sanitizerLayer } from "../../src/subsystems/host-proxy/plan-sanitizer-live.ts";
@@ -14,13 +15,13 @@ const targets = [
   "/run/lando/gpg-agent",
   "/run/lando/gpg-agent-keys",
 ] as const;
-const eligible: ServicePlan = {
+const eligible: ServicePlan = makeServicePlanFixture({
   ...service,
   extensions: {
     "@lando/core/ssh-agent": { mode: "host" },
     "@lando/core/gpg-agent": { forward: true },
   },
-};
+});
 const evidenceCases = [
   { name: "forwarding off", selected: service, labels: {} },
   { name: "eligible but not injected", selected: eligible, labels: {} },
@@ -51,10 +52,10 @@ for (const target of targets) {
     async ({ selected, labels }) => {
       // Given
       const mount = { type: "bind" as const, source: "/user/files", target, readOnly: true };
-      const authored: ServicePlan = {
+      const authored: ServicePlan = makeServicePlanFixture({
         ...selected,
         mounts: [{ ...mount, target: PortablePath.make(target), realization: "passthrough" }],
-      };
+      });
       // When
       const { row } = await runInfo(authored, { status: "present", mounts: [mount] }, labels);
       // Then
@@ -69,10 +70,10 @@ for (const target of targets) {
     async ({ selected, labels }) => {
       // Given
       const mount = { type: "volume" as const, source: "user-data", target, readOnly: false };
-      const authored: ServicePlan = {
+      const authored: ServicePlan = makeServicePlanFixture({
         ...selected,
         mounts: [{ type: "volume", store: mount.source, target: PortablePath.make(target), readOnly: false }],
-      };
+      });
       // When
       const { row } = await runInfo(authored, { status: "present", mounts: [mount] }, labels);
       // Then

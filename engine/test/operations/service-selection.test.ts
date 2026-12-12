@@ -10,6 +10,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import {
   selectInfoPlan,
@@ -21,15 +22,16 @@ import { plan, web } from "./start-progress-topology-support.ts";
 const service = (
   name: string,
   extras: Pick<Partial<ServicePlan>, "dependsOn" | "provenance" | "mounts" | "extensions"> = {},
-): ServicePlan => ({
-  ...web,
-  name: ServiceName.make(name),
-  endpoints: [],
-  mounts: extras.mounts ?? [],
-  dependsOn: extras.dependsOn ?? [],
-  extensions: extras.extensions ?? {},
-  ...(extras.provenance === undefined ? {} : { provenance: extras.provenance }),
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    ...web,
+    name: ServiceName.make(name),
+    endpoints: [],
+    mounts: extras.mounts ?? [],
+    dependsOn: extras.dependsOn ?? [],
+    extensions: extras.extensions ?? {},
+    ...(extras.provenance === undefined ? {} : { provenance: extras.provenance }),
+  });
 const startedAfter = (parent: string) => [
   { service: ServiceName.make(parent), condition: "service_started" as const, required: true },
 ];
@@ -74,7 +76,7 @@ const worker = service("worker", {
   mounts: [placedAt("venv-store", "/app/.venv")],
 });
 
-const appPlan: AppPlan = {
+const appPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: Object.fromEntries(
     [
@@ -97,7 +99,8 @@ const appPlan: AppPlan = {
     store("venv-store", "app"),
     store("web-data", "service"),
   ],
-};
+  primaryService: plan.primaryService,
+});
 
 const selected = (names: ReadonlyArray<string>) =>
   Effect.runSync(

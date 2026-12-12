@@ -7,7 +7,7 @@ import {
 } from "@lando/container-runtime/labels";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   type ObservedMount,
   type ServiceInfoMount,
   type ServicePlan,
@@ -53,7 +53,7 @@ const lifetime = (type: ObservedMount["type"]): ServiceInfoMount["lifetime"] => 
 
 /** The service's user mounts, and the targets of the mounts Lando adds for its own integrations. */
 export const plannedInfoMounts = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   runtime?: Pick<ServiceRuntimeInfo, "labels">,
 ): { readonly planned: ReadonlyArray<PlannedMount>; readonly internalTargets: ReadonlySet<string> } => {
@@ -143,7 +143,7 @@ export const plannedInfoMounts = (
 };
 
 export const projectServiceMounts = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   runtime?: Pick<ServiceRuntimeInfo, "mounts" | "labels">,
 ): readonly ServiceInfoMount[] | undefined => {

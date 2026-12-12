@@ -3,11 +3,15 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  PortablePath,
   ProviderId,
   type ServicePlan,
-  ServicePlan as ServicePlanSchema,
 } from "@lando/sdk/schema";
-import { DateTime, Schema } from "effect";
+import {
+  type ServicePlanFixtureOverrides,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
@@ -15,37 +19,24 @@ import { describeServiceCreate } from "../src/service-create-description.ts";
 
 const providerId = ProviderId.make("lando");
 
-const service = (overrides: Readonly<Record<string, unknown>> = {}): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlanSchema)({
-    name: "web",
+const service = (overrides: ServicePlanFixtureOverrides = {}): ServicePlan =>
+  makeServicePlanFixture({
     type: "node",
     provider: providerId,
     artifact: { kind: "ref", ref: "node:22" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "test" },
-    extensions: {},
     ...overrides,
   });
 
-const planWith = (web: ServicePlan): AppPlan => ({
-  id: AppId.make("create-view"),
-  valueModel: 1,
-  name: "Create View",
-  slug: "create-view",
-  root: AbsolutePath.make("/tmp/lando-create-view"),
-  provider: providerId,
-  services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-  extensions: {},
-});
+const planWith = (web: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("create-view"),
+    name: "Create View",
+    slug: "create-view",
+    root: AbsolutePath.make("/tmp/lando-create-view"),
+    provider: providerId,
+    services: { [web.name]: web },
+    primaryService: undefined,
+  });
 
 const describeWeb = (web: ServicePlan, dialect: "libpod" | "docker" = "libpod") =>
   describeServiceCreate(
@@ -160,7 +151,7 @@ describe("describeServiceCreate", () => {
   test("an unsupervised service leaves the entrypoint to the image and the stop to the engine", () => {
     const web = service({
       user: "node",
-      workingDirectory: "/app",
+      workingDirectory: PortablePath.make("/app"),
       healthcheck: { kind: "none", intervalSeconds: 1, timeoutSeconds: 1, retries: 1 },
       extensions: { compose: { stop_grace_period: "1m" } },
     });

@@ -5,6 +5,7 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type HostPlatform,
   type ProviderCapabilities,
@@ -158,7 +159,7 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
   }
 });
 
-const sshAgentWorkerNeeded = (plan: AppPlan): boolean => sshAgentEligibleServices(plan).length > 0;
+const sshAgentWorkerNeeded = (plan: AppPlanBase): boolean => sshAgentEligibleServices(plan).length > 0;
 
 export const startSshAgentSession = Effect.fnUntraced(function* (
   plan: AppPlan,
@@ -291,7 +292,7 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
 });
 
 /** Retires the recorded SSH agent relay when the whole desired plan no longer needs one. */
-export const retireUnusedSshAgentWorker = Effect.fnUntraced(function* (plan: AppPlan, app: AppRef) {
+export const retireUnusedSshAgentWorker = Effect.fnUntraced(function* (plan: AppPlanBase, app: AppRef) {
   if (app.kind === "global" || plan.id === "global" || sshAgentWorkerNeeded(plan)) return;
   const paths = yield* PathsService;
   yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "ssh");

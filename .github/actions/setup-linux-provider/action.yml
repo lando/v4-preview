@@ -1,0 +1,207 @@
+name: Setup Linux Lando provider
+description: Provision Linux rootless Podman prerequisites and optionally prepare, verify, and pre-pull images for the managed Lando provider.
+
+inputs:
+  rootless-prereqs:
+    description: Install uidmap/fuse-overlayfs and configure subuid/subgid, sysctl, apparmor, and user cgroup slice
+    default: 'true'
+  bundle-mode:
+    description: How to obtain the Linux runtime bundle (none, artifact, assemble, cache-or-assemble, published)
+    default: 'none'
+  bundle-platform:
+    description: Runtime bundle host key (linux-x64 or linux-arm64)
+    default: 'linux-x64'
+  binary:
+    description: Path to compiled lando binary for setup/doctor
+    default: 'dist/lando'
+  setup-lando:
+    description: Configure rootless storage/user config and run lando setup --provider=lando
+    default: 'false'
+  setup-flags:
+    description: Additional flags appended to lando setup
+    default: ''
+  verify-socket:
+    description: Wait for managed podman.sock, ping it, and export LANDO_TEST_PODMAN_SOCKET
+    default: 'false'
+  verify-portability:
+    description: Check managed podman binary with ldd for forbidden or missing libraries
+    default: 'false'
+  run-doctor:
+    description: Run scripts/platform-readiness-doctor.ts after setup
+    default: 'false'
+  doctor-flags:
+    description: Additional flags appended to platform-readiness-doctor.ts
+    default: ''
+  configure-docker-socket:
+    description: Verify /var/run/docker.sock and export LANDO_TEST_DOCKER_SOCKET
+    default: 'false'
+  prepull-mode:
+    description: Pre-pull container images mode (empty, provider-matrix, standard, nightly-guides)
+    default: ''
+  prepull-suite:
+    description: Matrix suite name when prepull-mode is provider-matrix
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Provision rootless runtime prerequisites
+      if: inputs.rootless-prereqs == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y uidmap fuse-overlayfs
+        if ! grep -q "^$(id -un):" /etc/subuid; then
+          echo "$(id -un):100000:65536" | sudo tee -a /etc/subuid
+        fi
+        if ! grep -q "^$(id -un):" /etc/subgid; then
+          echo "$(id -un):100000:65536" | sudo tee -a /etc/subgid
+        fi
+        sudo sysctl net.ipv4.ip_unprivileged_port_start=0
+        if test -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+        if ! grep -q "systemd.unified_cgroup_hierarchy" /proc/cmdline; then
+          echo "::notice title=ci-runtime::cgroups v2 unified hierarchy assumed via Ubuntu LTS default (systemd.unified_cgroup_hierarchy)"
+        fi
+        sudo mkdir -p "/sys/fs/cgroup/user.slice/user-$(id -u).slice"
+        sudo chown -R "$(id -un)" "/sys/fs/cgroup/user.slice/user-$(id -u).slice" || true
+
+    - name: Download current-commit runtime bundle
+      if: inputs.bundle-mode == 'artifact'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: runtime-bundle-${{ inputs.bundle-platform }}-current
+        path: dist/cache/runtime-bundle
+
+    - name: Derive runtime bundle cache key
+      if: inputs.bundle-mode == 'cache-or-assemble'
+      id: runtime-bundle-key
+      shell: bash
+      env:
+        BUNDLE_PLATFORM: ${{ inputs.bundle-platform }}
+      run: |
+        KEY="$(bun run scripts/assemble-runtime-bundle.ts --platform "$BUNDLE_PLATFORM" --cache-key)"
+        echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+    - name: Restore assembled runtime bundle
+      if: inputs.bundle-mode == 'cache-or-assemble'
+      id: runtime-bundle-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: dist/cache/runtime-bundle/lando-runtime-${{ inputs.bundle-platform }}.tar.gz
+        key: ${{ steps.runtime-bundle-key.outputs.key }}
+
+    - name: Assemble current-commit runtime bundle
+      if: inputs.bundle-mode == 'assemble' || (inputs.bundle-mode == 'cache-or-assemble' && steps.runtime-bundle-cache.outputs.cache-hit != 'true')
+      shell: bash
+      env:
+        BUNDLE_PLATFORM: ${{ inputs.bundle-platform }}
+      run: bun run scripts/assemble-runtime-bundle.ts --platform "$BUNDLE_PLATFORM"
+
+    - name: Build local runtime bundle manifest
+      if: inputs.bundle-mode == 'artifact' || inputs.bundle-mode == 'assemble' || inputs.bundle-mode == 'cache-or-assemble'
+      shell: bash
+      env:
+        BUNDLE_PLATFORM: ${{ inputs.bundle-platform }}
+      run: |
+        set -euo pipefail
+        BUNDLE="dist/cache/runtime-bundle/lando-runtime-$BUNDLE_PLATFORM.tar.gz"
+        test -f "$BUNDLE"
+        RUNTIME_VERSION="$(bun -e 'import { readRuntimeBundleSources } from "./scripts/runtime-bundle-sources.ts"; process.stdout.write((await readRuntimeBundleSources()).runtimeVersion)')"
+        MANIFEST="$(bun run scripts/build-runtime-bundle.ts --local --platform "$BUNDLE_PLATFORM" --runtime-version "$RUNTIME_VERSION")"
+        test -n "$MANIFEST"
+        echo "LANDO_RUNTIME_BUNDLE_MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
+        echo "WORKFLOW_PERF_RUNTIME_VERSION=$RUNTIME_VERSION" >> "$GITHUB_ENV"
+
+    - name: Seed rootless containers user config and overlay storage
+      if: inputs.setup-lando == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # User-level configs override system files wholesale; distro registries.conf can still be v1 TOML.
+        mkdir -p "$HOME/.config/containers"
+        if ! test -f "$HOME/.config/containers/registries.conf"; then
+          printf 'unqualified-search-registries = ["docker.io"]\n' > "$HOME/.config/containers/registries.conf"
+        fi
+        if ! test -f "$HOME/.config/containers/policy.json" && ! test -f /etc/containers/policy.json; then
+          printf '{"default":[{"type":"insecureAcceptAnything"}]}\n' > "$HOME/.config/containers/policy.json"
+        fi
+        cat > "$RUNNER_TEMP/lando-storage.conf" <<EOF
+        [storage]
+        driver = "overlay"
+
+        [storage.options.overlay]
+        mount_program = "$LANDO_USER_DATA_ROOT/runtime/bin/fuse-overlayfs"
+        EOF
+        echo "CONTAINERS_STORAGE_CONF=$RUNNER_TEMP/lando-storage.conf" >> "$GITHUB_ENV"
+
+    - name: Prepare provider via lando setup
+      if: inputs.setup-lando == 'true'
+      shell: bash
+      env:
+        LANDO_BIN: ${{ inputs.binary }}
+        SETUP_FLAGS: ${{ inputs.setup-flags }}
+        BUNDLE_MODE: ${{ inputs.bundle-mode }}
+      run: |
+        set -euo pipefail
+        if [ "$BUNDLE_MODE" = "published" ]; then
+          test -z "${LANDO_RUNTIME_BUNDLE_MANIFEST:-}"
+          test -z "${LANDO_RUNTIME_BUNDLE_URL:-}"
+          test -z "${LANDO_RUNTIME_BUNDLE_SHA256:-}"
+        fi
+        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+        mkdir -p "$XDG_RUNTIME_DIR"
+        # shellcheck disable=SC2086
+        "$LANDO_BIN" setup --yes --provider=lando --skip-install-ca --skip-shell-integration --skip-file-sync $SETUP_FLAGS
+        echo "LANDO_CONFIG__default_provider_id=lando" >> "$GITHUB_ENV"
+
+    - name: Verify managed runtime socket
+      if: inputs.verify-socket == 'true'
+      shell: bash
+      env:
+        VERIFY_PORTABILITY: ${{ inputs.verify-portability }}
+      run: |
+        set -euo pipefail
+        SOCK="$LANDO_USER_DATA_ROOT/runtime/run/podman.sock"
+        for _ in {1..30}; do
+          test -S "$SOCK" && break
+          sleep 1
+        done
+        test -S "$SOCK"
+        curl --fail --max-time 5 --unix-socket "$SOCK" http://localhost/_ping
+        if [ "$VERIFY_PORTABILITY" = "true" ]; then
+          test -x "$LANDO_USER_DATA_ROOT/runtime/bin/podman"
+          if ldd "$LANDO_USER_DATA_ROOT/runtime/bin/podman" | grep -E 'libgpgme|libassuan|not found'; then
+            echo "::error title=runtime-bundle-portability::managed podman has non-portable or missing shared libraries"
+            ldd "$LANDO_USER_DATA_ROOT/runtime/bin/podman" || true
+            exit 1
+          fi
+        fi
+        echo "LANDO_TEST_PODMAN_SOCKET=$SOCK" >> "$GITHUB_ENV"
+
+    - name: Gate platform readiness doctor
+      if: inputs.run-doctor == 'true'
+      shell: bash
+      env:
+        LANDO_BIN: ${{ inputs.binary }}
+        DOCTOR_FLAGS: ${{ inputs.doctor-flags }}
+      run: |
+        # shellcheck disable=SC2086
+        bun run scripts/platform-readiness-doctor.ts --binary "$LANDO_BIN" --report provider-diagnostics/platform-readiness-doctor.json $DOCTOR_FLAGS
+
+    - name: Configure Docker socket
+      if: inputs.configure-docker-socket == 'true'
+      shell: bash
+      run: |
+        test -S /var/run/docker.sock
+        echo "LANDO_TEST_DOCKER_SOCKET=/var/run/docker.sock" >> "$GITHUB_ENV"
+
+    - name: Pre-pull container images
+      if: inputs.prepull-mode != ''
+      shell: bash
+      env:
+        PREPULL_MODE: ${{ inputs.prepull-mode }}
+        PREPULL_SUITE: ${{ inputs.prepull-suite }}
+      run: bun run scripts/ci-prepull-images.ts --mode "$PREPULL_MODE" ${PREPULL_SUITE:+--suite "$PREPULL_SUITE"}
