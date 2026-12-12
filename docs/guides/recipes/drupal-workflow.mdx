@@ -109,13 +109,15 @@ Match the database name in the URL to your app name. Changing `creds.password` d
 
 ## Log in and clear caches with Drush
 
+{/* lando-lint: not-e2e Drupal 12 Drush 14 has no --no-browser; uli works on 10, 11, and 12 */}
+
 ```sh
-lando drush user:login --no-browser
+lando drush uli
 lando drush cache:rebuild
 lando drush updatedb -y
 ```
 
-`user:login` prints a one-time login link for the admin account. By default, `lando drush` and `lando dr` use the current app URL, including a nondefault proxy port. To pin another URL for both tools, set either `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`. For one command, pass `--uri=<uri>` or `-l <uri>` to `lando drush`, or `--url=<url>` to `lando dr`.
+`uli` (`user:login`) prints a one-time login link for the admin account. Drupal 12 scaffolds Drush 14, which has no `--no-browser`. By default, `lando drush` and `lando dr` use the current app URL, including a nondefault proxy port. To pin another URL for both tools, set either `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`. For one command, pass `--uri=<uri>` or `-l <uri>` to `lando drush`, or `--url=<url>` to `lando dr`.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 

@@ -251,7 +251,7 @@ describe("lando init Drupal recipe", () => {
       const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
       expect(output.ok).toBe(true);
       expect(output.result.messages).toContain(
-        "Drupal 10 reached end of life on 2026-12-09. Prefer a supported Drupal major for new projects.",
+        "Drupal 10 reached end of life on 2026-12-11. Prefer a supported Drupal major for new projects.",
       );
       expect(output.result.messages).not.toContain(
         "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",

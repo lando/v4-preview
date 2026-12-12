@@ -35,7 +35,7 @@ The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dis
 
 ## Choose stack options
 
-`--yes` uses Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome when scaffolding a new site. To use PHP 8.6, pass `--answer=php=8.6`. Pass `--answer=drupal=12` to select Drupal 12, which needs PHP 8.5 or newer and PostgreSQL 18 or newer if you choose PostgreSQL. The first start scaffolds Drupal 12 with `drush/drush:^14@dev` as an unsupported interim until Drush 15 gains a database-backed install. The generated composer.json keeps `minimum-stability` `dev` and `prefer-stable` true. Drupal 10 remains selectable and reached end of life on 2026-12-09.
+`--yes` uses Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome when scaffolding a new site. To use PHP 8.6, pass `--answer=php=8.6`. Pass `--answer=drupal=12` to select Drupal 12, which needs PHP 8.5 or newer and PostgreSQL 18 or newer if you choose PostgreSQL. The first start scaffolds Drupal 12 with `drush/drush:^14@dev` as an unsupported interim until Drush 15 gains a database-backed install. The generated composer.json keeps `minimum-stability` `dev` and `prefer-stable` true. Drupal 10 remains selectable and reached end of life on 2026-12-11.
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:

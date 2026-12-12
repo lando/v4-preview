@@ -72,7 +72,7 @@ export const source = {
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
     },
     {
-      text: "Drupal 10 reached end of life on 2026-12-09. Prefer a supported Drupal major for new projects.",
+      text: "Drupal 10 reached end of life on 2026-12-11. Prefer a supported Drupal major for new projects.",
       when: '{{ eq(options.drupal, "10") }}',
     },
     {
