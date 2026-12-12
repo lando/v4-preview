@@ -1,34 +1,22 @@
 import { expect, test } from "bun:test";
 
-import {
-  JSON_SCHEMA_NAMES,
-  deprecateField,
-  getJsonSchema,
-  schemaDeprecationsFromJsonSchema,
-} from "@lando/sdk/schema";
-import { Schema } from "effect";
-import { collectPublicSchemaDeprecations } from "../../src/deprecation/plugin-registry.ts";
+import { JSON_SCHEMA_NAMES, getJsonSchema, schemaDeprecationsFromJsonSchema } from "@lando/sdk/schema";
+import { SCHEMA_DEPRECATIONS } from "../../src/deprecation/generated/schema-deprecations.ts";
 
-test("registers deprecated public schemas directly without a generated deprecation table", () => {
+test("preserves the complete JSON-schema catalog when deprecations are baked at build time", () => {
+  // Given: every public schema, including schemas with no deprecations.
   const expected = JSON_SCHEMA_NAMES.flatMap((schemaName) =>
     schemaDeprecationsFromJsonSchema(getJsonSchema(schemaName)).map(({ path, notice }) => ({
-      source: "schema-walk" as const,
-      kind: "schema-field" as const,
+      source: "schema-walk",
+      kind: "schema-field",
       id: `${schemaName}${path}`,
       notice,
     })),
   );
 
-  expect(collectPublicSchemaDeprecations()).toEqual(expected);
-});
+  // When: runtime loads the derived catalog instead of generating JSON Schema.
+  const actual: ReadonlyArray<(typeof expected)[number]> = SCHEMA_DEPRECATIONS;
 
-test("walks nested deprecated fields directly from schema ASTs", () => {
-  const notice = { since: "4.2.0", severity: "warn" as const, note: "Use modern." };
-  const sample = Schema.Struct({
-    legacy: deprecateField(Schema.optionalKey(Schema.String), notice),
-  });
-
-  expect(collectPublicSchemaDeprecations({ Sample: sample })).toEqual([
-    { source: "schema-walk", kind: "schema-field", id: "Sample$.properties.legacy", notice },
-  ]);
+  // Then: sources, kinds, ids, paths, notices, and ordering are unchanged.
+  expect(actual).toEqual(expected);
 });

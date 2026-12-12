@@ -108,6 +108,7 @@
     "codegen:bundled-recipes": "bun run scripts/build-bundled-recipes.ts",
     "codegen:schema-snapshot": "bun run scripts/build-schema-snapshot.ts",
     "codegen:docker-cli-versions": "bun run scripts/build-docker-cli-versions.ts",
+    "codegen:schema-deprecations": "bun run scripts/build-schema-deprecations.ts",
     "codegen:mutagen-versions": "bun run scripts/build-mutagen-versions.ts",
     "codegen:php-msmtp-pins": "bun run scripts/build-php-msmtp-pins.ts",
     "codegen:github-actions-pins": "bun run scripts/build-github-actions-pins.ts",
