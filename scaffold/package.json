@@ -18,7 +18,8 @@
   "exports": {
     "./bundled-recipes": "./src/bundled-recipes.ts",
     "./catalog": "./src/generated/catalog.ts",
-    "./local-source-locator": "./src/local-source-locator.ts"
+    "./local-source-locator": "./src/local-source-locator.ts",
+    "./prompt-validation": "./src/prompt-validation.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "dependencies": {
