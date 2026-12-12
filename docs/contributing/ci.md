@@ -380,7 +380,7 @@ export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [
 
 Omit `name` to cover every skipped test in the file. `check:test-ownership` reports `EXPECTED_SKIPS_STALE` when an entry's file is gone, and the report lists entries that no longer cover a never-ran test or whose tests disappeared.
 
-The report runs daily on the default branch and can be dispatched there from Actions. It opens the bot-owned issue when there are findings, updates it in place, closes it when a run finds nothing, and reopens it when findings return. When the never-ran list is too long for an issue body, the issue keeps the first part and the workflow summary keeps the full list.
+The report runs daily on the default branch and can be dispatched there from Actions. It opens the bot-owned issue when there are findings, updates it in place, closes it when a run that read every job log finds nothing, and reopens it when findings return. A run with unreadable logs says so in its notes and leaves the issue open. When the never-ran list is too long for an issue body, the issue keeps the first part and the workflow summary keeps the full list.
 
 To preview the report without touching the issue, run it with GitHub CLI 2.97 or later. Earlier releases lack the `--allow-escape-sequences` flag that downloading colored job logs needs.
 

@@ -233,7 +233,10 @@ test("the issue body drops never-ran tests to fit while the summary keeps them a
 const issueMarker = "<!-- lando-ci-skip-report:v1 -->";
 const ownedFile = "core/test/scripts/ci-skip-report.test.ts";
 
-async function runSkipReport(input: { readonly log: string; readonly issues: readonly object[] }) {
+async function runSkipReport(input: {
+  readonly log: string | undefined;
+  readonly issues: readonly object[];
+}) {
   const root = await mkdtemp(join(tmpdir(), "ci-skip-report-"));
   try {
     const now = new Date().toISOString();
@@ -259,7 +262,7 @@ async function runSkipReport(input: { readonly log: string; readonly issues: rea
           ],
         },
       ],
-      "repos/owner/repo/actions/jobs/70/logs": input.log,
+      ...(input.log === undefined ? {} : { "repos/owner/repo/actions/jobs/70/logs": input.log }),
       "repos/owner/repo/issues": [input.issues],
     };
     const gh = join(root, "gh");
@@ -344,4 +347,23 @@ test("publishing a clean report updates and closes the open managed issue", asyn
   });
   expect(result.code).toBe(0);
   expect(result.writes.map(({ verb }) => verb)).toEqual(["edit", "close"]);
+});
+
+test("a clean report from an unreadable job log leaves the managed issue open", async () => {
+  const result = await runSkipReport({
+    log: undefined,
+    issues: [
+      {
+        number: 5,
+        title: "CI skip report",
+        body: `${issueMarker}\nold findings`,
+        state: "open",
+        user: { login: "github-actions[bot]" },
+      },
+    ],
+  });
+  expect(result.code).toBe(0);
+  expect(result.writes).toEqual([
+    { verb: "edit", input: expect.stringContaining("1 job logs were unreadable") },
+  ]);
 });

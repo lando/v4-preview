@@ -69,6 +69,8 @@ type CiSkipReport = {
   readonly body: string;
   readonly runs: number;
   readonly unreadableJobs: readonly string[];
+  /** Every listed run and job log was read, so a report without findings is trustworthy. */
+  readonly complete: boolean;
 };
 
 const buildCiSkipReport = async (repo: string, windowDays: number): Promise<CiSkipReport> => {
@@ -79,6 +81,7 @@ const buildCiSkipReport = async (repo: string, windowDays: number): Promise<CiSk
   ];
   const notes: string[] = [];
   const selected: RunCandidate[] = [];
+  let unreadableRuns = 0;
   for (const workflow of [...new Set(bindings.map((binding) => binding.workflow))].sort()) {
     const { runs, unreadable } = await collectCiRuns(githubGet, repo, asOfMs, {
       workflow,
@@ -91,6 +94,7 @@ const buildCiSkipReport = async (repo: string, windowDays: number): Promise<CiSk
       runs.map((run) => ({ workflow, run, jobs: boundJobs(run, workflow, bindings) })),
     );
     selected.push(...daily);
+    unreadableRuns += unreadable.length;
     const jobs = daily.reduce((sum, candidate) => sum + candidate.jobs.length, 0);
     notes.push(
       `\`${workflow}\`: ${daily.length} daily runs, ${jobs} jobs${unreadable.length > 0 ? `; ${unreadable.length} runs the GitHub API kept failing to return were left out` : ""}.`,
@@ -105,14 +109,22 @@ const buildCiSkipReport = async (repo: string, windowDays: number): Promise<CiSk
   await mapBounded(jobs, RUN_FETCH_CONCURRENCY, async ({ githubJobId, ...job }) =>
     recordJobLog(ledger, job, await fetchJobLog(repo, githubJobId)),
   );
+  if (ledger.jobs.length === 0)
+    throw new CiTimingReportError("No owning job succeeded on main in the window; report not published.");
+  const unreadableJobs = ledger.jobs
+    .filter((job) => job.incomplete)
+    .map((job) => `${job.workflow} ${job.jobName} run ${job.runId}`);
+  if (unreadableJobs.length > 0)
+    notes.push(
+      `${unreadableJobs.length} job logs were unreadable or incomplete, so skips in the files those jobs own may be missing.`,
+    );
   const model = classifySkippedTests({ ledger, owners, expectedSkips: EXPECTED_SKIPS });
   return {
     model,
     ...fitSkipReportIssue(model, { asOfMs, windowDays, notes, marker: issueIdentity.marker }),
     runs: selected.length,
-    unreadableJobs: ledger.jobs
-      .filter((job) => job.incomplete)
-      .map((job) => `${job.workflow} ${job.jobName} run ${job.runId}`),
+    unreadableJobs,
+    complete: unreadableRuns === 0 && unreadableJobs.length === 0,
   };
 };
 
@@ -139,7 +151,9 @@ const publishCiSkipReport = async (repo: string, summary: string, built: CiSkipR
     });
   if (findings && issue.state === "closed")
     await gh(["issue", "reopen", String(issue.number), "--repo", repo]);
-  if (!findings && issue.state === "open") await gh(["issue", "close", String(issue.number), "--repo", repo]);
+  // An outage can hide findings, so only a complete collection may close the issue.
+  if (!findings && built.complete && issue.state === "open")
+    await gh(["issue", "close", String(issue.number), "--repo", repo]);
 };
 
 if (import.meta.main) {
