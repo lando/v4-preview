@@ -1,0 +1,123 @@
+---
+id: wordpress-plugin-workflow
+provider: test
+timeout: 120000
+tags: [docs, recipes, wordpress, wordpress-plugin, php, phpunit]
+---
+
+# Develop a WordPress plugin or theme
+
+Use the `wordpress-plugin` recipe when the repository is the plugin or theme, not a full WordPress site. Lando keeps WordPress in a volume at `/app` and mounts your checkout at `/app/wp-content/plugins/<slug>`, or at `/app/wp-content/themes/<slug>` for a theme.
+
+Run these commands from the plugin or theme root on your host. This guide uses a plugin named `example`. Set the slug to the directory name WordPress should load.
+
+```sh
+lando init . --recipe wordpress-plugin --name=example --yes --answer=slug=example
+lando start
+lando wp plugin list
+```
+
+`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type `plugin`, and slug `example`. Pass `--answer=type=theme` for a theme checkout. The first `lando start` downloads WordPress into the site volume, which takes a few minutes.
+
+The sync that runs after start prints the admin URL, the username `admin`, and the generated admin password when it installs or reinstalls WordPress. Reset that password later with `lando wp user update admin --user_pass=NEWPASSWORD`.
+
+`lando wp plugin list` includes `example` with status `active`. Open the HTTPS URL from `lando info`. When the router is not on ports 80 and 443, `lando info` shows the port it chose. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+
+## Run the plugin's PHPUnit tests
+
+`lando phpunit` runs the PHPUnit binary in your checkout's `vendor/bin`, from the directory where you run the command, so the plugin's `phpunit.xml.dist` applies. The recipe does not install the WordPress core PHPUnit test library. Use this for the plugin's own unit tests.
+
+If the checkout does not have PHPUnit yet, add it as a dev dependency from the plugin root:
+
+```sh
+lando composer require --dev phpunit/phpunit
+lando phpunit
+```
+
+A passing run prints `OK` and the number of tests.
+
+## Update the site
+
+Every `lando start` brings the WordPress site in line with `.lando.yml` and the plugin's `composer.json`. To apply edits to `recipe.options.wordpress` or the plugin's `composer.json` without restarting, run:
+
+```sh
+lando wordpress-plugin-sync
+```
+
+When nothing changed, it reports that the WordPress site is up to date. Changes to the slug, type, published URL, or database apply on the next `lando start` or `lando restart`. Keep the `recipe:` block in the Landofile. The slug, type, and WordPress version live there.
+
+## Read the debug log
+
+The sync turns on `WP_DEBUG` and `WP_DEBUG_LOG` and leaves `WP_DEBUG_DISPLAY` off, so notices go to the log instead of the page. Read the log from the site volume:
+
+```sh
+lando exec appserver -- tail -n 40 /app/wp-content/debug.log
+```
+
+## Destroy the app
+
+This removes containers and networks. Add `--volumes` only if you also want to delete the WordPress site and database. The plugin checkout stays on the host.
+
+```sh
+lando destroy -y
+```
+
+## Check the config
+
+These checks initialize a plugin app and inspect the nested mount and tooling. They do not download WordPress:
+
+<Guide>
+  <Scenario id="plugin-defaults" render>
+    <Step name="init">
+      <Variable name="appName" value="wordpress-plugin-demo" display="example" />
+      <Run command="lando init --recipe wordpress-plugin --name={{appName}} --yes --answer=slug=example" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\":php-local\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="plugin-tests" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove that start activates the plugin and lando phpunit runs the plugin's own unit test">
+    <Step name="init">
+      <UseFixture name="example-plugin" />
+      <Run command="lando init . --recipe wordpress-plugin --name=wp-plugin-workflow --yes --answer=slug=example" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
+    </Step>
+    <Hidden reason="The reader path adds PHPUnit as a dev dependency before lando phpunit">
+      <Step name="add-phpunit">
+        <Run command="lando composer require --dev phpunit/phpunit" />
+      </Step>
+    </Hidden>
+    <Step name="test-and-sync">
+      <Verify command="lando phpunit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
+      <Verify command="lando wordpress-plugin-sync" expect={{ stdout: { regex: "is up to date" } }} />
+    </Step>
+    <Hidden reason="The sync enables WP_DEBUG_LOG, and WordPress writes notices to the site volume">
+      <Step name="debug-log">
+        <Verify command={`lando wp eval 'error_log("wordpress-plugin-debug-probe");'`} />
+        <Verify command="lando exec appserver -- tail -n 40 /app/wp-content/debug.log" expect={{ stdout: { regex: "wordpress-plugin-debug-probe" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [WordPress plugin recipe](../../../recipes/wordpress-plugin/README.mdx)
+- [Run the WordPress recipe](./wordpress-workflow.mdx)
+- [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)

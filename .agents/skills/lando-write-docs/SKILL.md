@@ -94,6 +94,7 @@ Brand shows up in the writing, not as slogans: easy path, full stack when you ne
 - Give each paragraph one reader question to answer. Use causal connections: "Because…", "After…", "This means…" only when they explain a real relationship.
 - Use prose for explanation, numbered steps for order, bullets for a genuine set, and tables for comparable fields. Do not turn all prose into bullet fragments.
 - Remove empty introductions, repeated summaries, and sentences that only restate the heading.
+- When several guides would repeat the same caveat (for example fallback ports), state it once in the guide that owns that topic and link that section from the others instead of restating it.
 - Avoid promotional adjectives and unsupported absolutes. Do not call a task "easy", "obvious", "just", or "simple". Explain it.
 
 ### Sound like a person
