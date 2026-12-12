@@ -115,18 +115,23 @@ describe("provider-lando exec", () => {
   });
 
   test("an aborted TTY exec interrupts the run after stopping the supervisor", async () => {
-    const fake = makeFakeApi(0, "ignored", "", () => Stream.never);
+    const started = Promise.withResolvers<void>();
+    const fake = makeFakeApi(0, "ignored", "", (request) => {
+      if (request.path === "/exec/exec-1/start") started.resolve();
+      return Stream.never;
+    });
     const baseRequest = fake.api.request;
     if (baseRequest === undefined) throw new TypeError("fixture requires a request transport");
     // The engine answers the control exec by stopping the payload, and its inspection shows that.
-    let stopped = false;
+    let stopRequested = false;
+    let stopConfirmed = false;
     (fake.api as { request: NonNullable<typeof fake.api.request> }).request = (request) => {
       const command = (request.body as { Cmd?: ReadonlyArray<string> } | undefined)?.Cmd;
-      if (request.method === "POST" && command?.[1] === "exec-signal") stopped = true;
-      if (stopped && request.path === "/exec/exec-1/json")
-        return Effect.succeed({
-          status: 200,
-          body: JSON.stringify({ Running: false, ExitCode: 137, Pid: 7 }),
+      if (request.method === "POST" && command?.[1] === "exec-signal") stopRequested = true;
+      if (stopRequested && request.path === "/exec/exec-1/json")
+        return Effect.sync(() => {
+          stopConfirmed = true;
+          return { status: 200, body: JSON.stringify({ Running: false, ExitCode: 137, Pid: 7 }) };
         });
       return baseRequest(request);
     };
@@ -141,7 +146,7 @@ describe("provider-lando exec", () => {
             { command: ["sh", "-l"], stdin: "inherit", tty: true, signal: controller.signal },
             { api: fake.api, ...supervisedExecFixtureOptions(fake.api) },
           ).pipe(Stream.runCollect, Effect.forkChild);
-          yield* Effect.sleep("10 millis");
+          yield* Effect.promise(() => started.promise).pipe(Effect.timeout("2 seconds"));
           controller.abort();
           return yield* Fiber.await(fiber);
         }),
@@ -149,6 +154,7 @@ describe("provider-lando exec", () => {
     );
 
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(stopConfirmed).toBe(true);
     const attachSignal = fake.calls.find((call) => call.path === "/exec/exec-1/start")?.signal;
     expect(attachSignal).toBeInstanceOf(AbortSignal);
     expect(attachSignal?.aborted).toBe(true);
