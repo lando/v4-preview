@@ -16,6 +16,8 @@ export const decodeResultFrameEnvelope = (text: string): CommandResultEnvelope =
   return frame.envelope;
 };
 
+export const FIXTURE_CLI_TIMEOUT_MS = 120_000;
+
 export const runFixtureCli = (
   command: readonly string[],
   cwd: string,
@@ -29,7 +31,7 @@ export const runFixtureCli = (
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 120_000,
+        timeout: FIXTURE_CLI_TIMEOUT_MS,
       }),
     ),
     (proc) =>
