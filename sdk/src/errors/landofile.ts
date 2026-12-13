@@ -27,9 +27,7 @@ export class LandofileNotFoundError extends Schema.TaggedError<LandofileNotFound
     message: Schema.String,
     cwd: Schema.String,
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
-      Schema.withConstructorDefault(
-        Effect.succeed("Run `lando init --full --name=<name>` to scaffold an app."),
-      ),
+      Schema.withConstructorDefault(Effect.succeed("Run `lando init --name=<name>` to scaffold an app.")),
     ),
   },
 ) {}

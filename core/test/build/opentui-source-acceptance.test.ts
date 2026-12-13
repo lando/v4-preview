@@ -10,6 +10,7 @@ import {
   normalizeTiming,
   probeEnv,
   readProbe,
+  rendererInitCases,
   repoRoot,
   scrubPtyNoise,
 } from "./fixtures/opentui-acceptance.ts";
@@ -34,20 +35,15 @@ describe.skipIf(process.platform === "win32")("source OpenTUI renderer-mode acce
         { phase: "attempt", specifier: "@opentui/core" },
         { phase: "ready", specifier: "@opentui/core" },
       ]);
-      for (const renderer of ["plain", "json"] as const) {
+      for (const { renderer, args } of rendererInitCases) {
         const tracePath = resolve(root, `${renderer}.jsonl`);
-        const normal = await runPrompt(
-          command,
-          appRoot,
-          ["init", `--renderer=${renderer}`],
-          probeEnv(baseEnv, tracePath),
-        );
+        const normal = await runPrompt(command, appRoot, args, probeEnv(baseEnv, tracePath));
         if (renderer === "json") {
           expectMachineInit(normal, appRoot);
           await removeAcceptanceRoot(appRoot);
           await mkdir(appRoot);
         }
-        const withoutOpenTui = await runPrompt(command, appRoot, ["init", `--renderer=${renderer}`], {
+        const withoutOpenTui = await runPrompt(command, appRoot, args, {
           ...baseEnv,
           LANDO_NO_OPENTUI_PROMPTS: "1",
         });

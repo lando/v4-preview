@@ -44,7 +44,6 @@ test("retained scratch init observes npm config changes on every acquisition", a
                         destination: join(root, host),
                         recipe,
                         name: "snapshot",
-                        full: false,
                         yes: true,
                         nonInteractive: true,
                       })

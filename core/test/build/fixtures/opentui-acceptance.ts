@@ -153,6 +153,11 @@ export const capturedTranscript = (output: string, renderer: "plain" | "json"): 
         .join("\n")
     : scrubPtyNoise(output);
 
+export const rendererInitCases = [
+  { renderer: "plain", args: ["init", "--renderer=plain"] },
+  { renderer: "json", args: ["init", "--renderer=json", "--recipe=node-postgres"] },
+] as const;
+
 export const expectMachineInit = (output: string, cwd: string): void => {
   const values = parseCapturedNdjson(output);
   const envelopes = values.filter(Schema.is(CommandResultEnvelope));

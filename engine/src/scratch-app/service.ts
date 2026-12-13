@@ -115,7 +115,6 @@ export interface ScratchInitAppInput {
   /** The invocation's working directory; a relative local recipe ref resolves against it. */
   readonly cwd: string;
   readonly destination: string;
-  readonly full: boolean;
   readonly recipe: string;
   readonly name: string;
   readonly answers?: Readonly<Record<string, string>>;
@@ -836,7 +835,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
             initAppPort.initApp({
               cwd: hostCwd,
               destination: scratchPaths.root,
-              full: false,
               recipe: ref,
               name: scratchId,
               ...(input.answers === undefined ? {} : { answers: input.answers }),
