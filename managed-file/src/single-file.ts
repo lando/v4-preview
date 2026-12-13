@@ -64,6 +64,7 @@ export const publishSingleFile = Effect.fn("ManagedFile.publishSingleFile")(func
     root,
     userDataRoot: request.journalRoot(),
     createDirectory: true,
+    phase: "prepare",
     privateFileAccess: request.privateFileAccess,
   });
 

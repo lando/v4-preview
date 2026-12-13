@@ -142,7 +142,7 @@ export interface OpenBatchJournalInput {
 
 export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJournalInput) {
   const { root, userDataRoot, privateFileAccess } = input;
-  const phase = input.phase ?? (input.createDirectory ? "prepare" : "inspect");
+  const phase = input.phase ?? "inspect";
   const boundary = yield* batchIO(phase, () => realpathOrDeepestExisting(userDataRoot));
   const dir = managedStateDirForRoot(root, boundary);
   yield* batchIO(phase, () => ensurePrivateDirectory(dir, boundary, input.createDirectory));

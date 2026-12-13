@@ -98,6 +98,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
       root,
       userDataRoot: options.journalRoot(),
       createDirectory: true,
+      phase: "prepare",
       privateFileAccess: options.privateFileAccess,
     });
     const lock = yield* store.acquireLock("prepare");

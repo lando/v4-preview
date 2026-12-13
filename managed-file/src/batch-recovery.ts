@@ -191,6 +191,7 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
       root,
       userDataRoot: options.journalRoot(),
       createDirectory: true,
+      phase: "recover",
       privateFileAccess: options.privateFileAccess,
     });
     const lock = yield* store.acquireLock("recover");
@@ -213,6 +214,7 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
       root,
       userDataRoot: options.journalRoot(),
       createDirectory: true,
+      phase: "cleanup",
       privateFileAccess: options.privateFileAccess,
     });
     const lock = yield* store.acquireLock("recover");
