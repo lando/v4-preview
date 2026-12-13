@@ -1708,19 +1708,19 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:plugin:add",
     namespace: "meta",
-    summary: "Install a plugin (npm source) with manifest validation and trust prompt.",
+    summary: "Install a plugin from npm or Git after validating its manifest.",
     bootstrap: "minimal",
-    topLevelAlias: true,
+    topLevelAlias: ["plugin:add", "plugin:install"],
     onlineAcquisition: true,
     args: {
       spec: Args.string({
-        description: "Plugin spec (npm package name with optional @version).",
+        description: "npm name[@version], [github:]owner/repo[/subdir][@ref], or Git URL[@ref][#subdir].",
         required: false,
       }),
     },
     flags: {
       trust: Flags.boolean({
-        description: "Trust the plugin to run as host code and save that trust by package name.",
+        description: "Allow host code for this install. For npm only, also save that trust by package name.",
         default: false,
       }),
       force: Flags.boolean({ description: "Re-install even if already present.", default: false }),
@@ -2048,8 +2048,13 @@ const RAW_BUILT_IN_COMMAND_META = [
         options: ["stable", "next", "dev"],
       }),
       only: Flags.string({
-        description: "Update only core or registry-installed plugins.",
+        description: "Update only core or installed npm and Git plugins.",
         options: ["core", "plugins"],
+      }),
+      "trust-git": Flags.string({
+        description:
+          "Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit.",
+        multiple: true,
       }),
       "dry-run": Flags.boolean({
         description: "Verify update metadata without replacing the binary.",

@@ -1408,22 +1408,22 @@ Flags:
 
 ## `lando meta:plugin:add`
 
-Install a plugin (npm source) with manifest validation and trust prompt.
+Install a plugin from npm or Git after validating its manifest.
 
-Aliases: `lando plugin:add`
+Aliases: `lando plugin:add`, `lando plugin:install`
 
 Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `spec` | Plugin spec (npm package name with optional @version). |
+| `spec` | npm name[@version], [github:]owner/repo[/subdir][@ref], or Git URL[@ref][#subdir]. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
 | `--force` | Re-install even if already present. |
-| `--trust` | Trust the plugin to run as host code and save that trust by package name. |
+| `--trust` | Allow host code for this install. For npm only, also save that trust by package name. |
 
 ## `lando meta:plugin:build`
 
@@ -1671,7 +1671,8 @@ Flags:
 | --- | --- |
 | `--channel` | Release channel to resolve. (one of `stable`, `next`, `dev`) |
 | `--dry-run` | Verify update metadata without replacing the binary. |
-| `--only` | Update only core or registry-installed plugins. (one of `core`, `plugins`) |
+| `--only` | Update only core or installed npm and Git plugins. (one of `core`, `plugins`) |
+| `--trust-git` | Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit. |
 
 ## `lando meta:version`
 

@@ -7,6 +7,7 @@ export interface PluginAddPrompter {
   readonly confirmTrust: (request: {
     readonly pluginName: string;
     readonly spec: string;
+    readonly gitCommit?: string;
   }) => Promise<boolean>;
 }
 export type PluginTrustStore = Set<string>;
@@ -27,6 +28,8 @@ export interface PluginAddOptions {
   readonly interaction?: InteractionPrompter;
   readonly trustStore?: PluginTrustStore;
   readonly requestedSelector?: string;
+  /** The Git update planner pins the exact tree it inspected, never a moving ref. */
+  readonly expectedGitCommit?: string;
   readonly expectedManifest?: {
     readonly name: string;
     readonly version: string;

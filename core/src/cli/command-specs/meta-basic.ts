@@ -40,7 +40,7 @@ import {
 } from "@lando/sdk/errors";
 import { type SnapshotGcReport, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Predicate, Result, Schema } from "effect";
 import * as InteractionServiceLayer from "../../interaction/service";
 import { createDefaultEditorRunner } from "../../recipes/prompts/editor-command";
 import {
@@ -377,7 +377,10 @@ export const updateOptionsFromInput = (input: unknown): UpdateOptions => {
 };
 
 export const runUpdateCommand = Effect.fn("UpdateCommand.run")(function* (input: unknown) {
-  const runPluginUpdates = yield* makePluginUpdateRunner();
+  const cli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
+  const runPluginUpdates = yield* makePluginUpdateRunner({
+    trustGit: cli ? stringArrayFlag(specFlagsOf(input), "trust-git") : [],
+  });
   const stateStore = yield* StateStore;
   const handoff = makeUpdateHandoff(stateStore, (yield* CliInvocation).env.LANDO_UPDATE_HANDOFF_TOKEN);
   return yield* update({ ...updateOptionsFromInput(input), runPluginUpdates, handoff });
@@ -411,8 +414,13 @@ export const renderUpdateResult = (result: UpdateResult): string => {
       `plugin: ${row.name}`,
       `status: ${row.status}`,
       `current: ${row.currentVersion}`,
+      ...(row.currentCommit === undefined ? [] : [`current-commit: ${row.currentCommit}`]),
       ...(row.targetVersion === undefined ? [] : [`target: ${row.targetVersion}`]),
+      ...(row.targetCommit === undefined ? [] : [`target-commit: ${row.targetCommit}`]),
       `reason: ${row.reason}`,
+      ...(row.reason === "trust-required" && row.targetCommit !== undefined
+        ? [`after review: lando update --only=plugins --trust-git=${row.name}@${row.targetCommit}`]
+        : []),
     ].join("\n"),
   );
   return [core, ...plugins].join("\n\n");
