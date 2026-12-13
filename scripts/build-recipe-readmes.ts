@@ -2,7 +2,7 @@
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { RootContent } from "mdast";
+import type { Nodes, RootContent } from "mdast";
 import { toMarkdown } from "mdast-util-to-markdown";
 import { elementChildren, propsOf } from "./guides/mdx.ts";
 import type { GuideScenarioAst, GuideStepComponent, GuideStepNode, GuideVariant } from "./guides/model.ts";
@@ -117,6 +117,16 @@ export const stripRecipeReadme = (sourcePath: string, content: string): Readonly
   const guide = parseGuideScenarioAst(sourcePath, content);
   const guideNode = elementChildren(guide.root).find((child) => child.name === "Guide");
   const verbatim = guideNode !== undefined && propsOf(guideNode, sourcePath).scaffoldStrip === false;
+  if (!verbatim) {
+    // All variants share this tree and live one directory deeper than the source.
+    const pending: Nodes[] = [guide.root];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (node.type === "link" || node.type === "definition" || node.type === "image") {
+        if (node.url !== "" && !/^(?:[/?#]|[a-z][a-z\d+.-]*:)/iu.test(node.url)) node.url = `../${node.url}`;
+      }
+      if ("children" in node) pending.push(...node.children);
+    }
+  }
   return variantsOf(guide).map((variant) => {
     const fileName =
       variant === undefined || variant.pairs.length === 0

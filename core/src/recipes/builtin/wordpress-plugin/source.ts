@@ -98,7 +98,7 @@ export const source = {
       },
       composer: {
         ...composerTool,
-        description: "Run Composer from your current directory so the plugin's composer.json applies.",
+        description: "Run Composer from your current directory using the checkout's composer.json.",
       },
       "wordpress-plugin-sync": {
         service: "appserver",
@@ -110,7 +110,7 @@ export const source = {
       },
       phpunit: {
         service: "appserver",
-        description: "Run PHPUnit from your current directory so the plugin's phpunit.xml.dist applies.",
+        description: "Run PHPUnit from your current directory using the checkout's phpunit.xml.dist.",
         cmd: [":php-local", "phpunit"],
         wrapper: true,
       },
@@ -119,7 +119,7 @@ export const source = {
   variants: [...wordpressPluginWebVariants],
   messages: [
     {
-      text: "Run 'lando start' from the plugin root. The first start downloads WordPress around your plugin, which takes a few minutes. The generated admin password is printed in the wordpress-plugin-sync output when WordPress is installed.",
+      text: "Run 'lando start' from the plugin or theme root. The first start downloads WordPress, which takes a few minutes. When WordPress is installed, wordpress-plugin-sync prints the generated admin password.",
     },
   ],
 } as const satisfies RecipeSource;
