@@ -9,7 +9,7 @@ import { authoredIncludeEntries, classify, normalizeInclude } from "@lando/lando
 import { parseLandofile } from "@lando/sdk/landofile";
 import { LandofileShape, canonicalImageReference } from "@lando/sdk/schema";
 import { Effect, Predicate, Result, Schema } from "effect";
-import { expectInvalidReason } from "./guides/fixture-marker.ts";
+import { expectInvalidMarkers } from "./guides/fixture-marker.ts";
 import { classifyFixtureLandofileName, collectGuideYamlFiles } from "./lint-guides-yaml-fixtures.ts";
 import { stockArtifactReferences } from "./stock-artifact-inventory.ts";
 import {
@@ -37,7 +37,8 @@ export const guideImageInventory = async (root = resolve(import.meta.dirname, ".
     const content = await Bun.file(path).text();
     const parsed = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: dirname(path) })));
     if (Result.isFailure(parsed)) {
-      if (expectInvalidReason(content) !== undefined) continue;
+      if (expectInvalidMarkers(content).some((marker) => marker.stage === "schema" && marker.line === 1))
+        continue;
       throw parsed.failure;
     }
     for (const entry of authoredIncludeEntries(decodeIncludes(parsed.success))) {
