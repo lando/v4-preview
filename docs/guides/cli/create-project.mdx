@@ -60,6 +60,8 @@ Save this line in `starter/files/example.txt.tmpl`. For each of `render`, `repla
 literal {{ template.id }}
 ```
 
+If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
+
 ## Check the answers and create the files
 
 <Guide>
