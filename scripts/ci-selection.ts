@@ -219,35 +219,6 @@ export const jobSelected = (tier: CiTier, selection: SelectionState): boolean =>
   }
 };
 
-const SELECTION_STATES: readonly SelectionState[] = PROFILES.flatMap((profile) =>
-  [false, true].flatMap((broad) =>
-    [false, true].flatMap((mergeQueue) =>
-      [false, true].map((arm64PlanningChanges) => ({ profile, broad, mergeQueue, arm64PlanningChanges })),
-    ),
-  ),
-);
-
-// True when every selection that runs a job of `tier` also runs a job of `need`.
-export const tierImplies = (tier: CiTier, need: CiTier): boolean =>
-  SELECTION_STATES.every((selection) => !jobSelected(tier, selection) || jobSelected(need, selection));
-
-const profileCondition = (tier: CiProfile): string =>
-  PROFILES.slice(PROFILES.indexOf(tier))
-    .map((profile) => `needs.selection.outputs.profile == '${profile}'`)
-    .join(" || ");
-
-export const jobCondition = (tier: CiTier): string => {
-  const broad = "needs.selection.outputs.broad == 'true'";
-  switch (tier) {
-    case "broad":
-      return broad;
-    case "merge-queue":
-      return `${broad} || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (${profileCondition("guides")}))`;
-    default:
-      return `${broad} || ${profileCondition(tier)}`;
-  }
-};
-
 export const resultFailures = (
   selection: CiSelection,
   results: Readonly<Record<string, { readonly result: string }>>,
