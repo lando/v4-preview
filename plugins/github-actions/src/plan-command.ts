@@ -42,7 +42,7 @@ export const spec = {
     diff: {
       type: "string",
       description:
-        "Read a pull request's changed files from local git: committed changes from merge-base(<base>, HEAD) to HEAD.",
+        "Compare local commits to HEAD from the previous tip for a push or the merge base for a pull request.",
     },
     input: { type: "string", multiple: true, description: "Workflow input as name=value; repeatable." },
     var: { type: "string", multiple: true, description: "vars context value as name=value; repeatable." },
@@ -91,10 +91,15 @@ export const spec = {
     const diff = text(flags.diff);
     if (diff === undefined) return yield* module.planWorkflowsFromInput(options);
     // Refuse a misplaced --diff before running git; planning itself never reads git.
-    yield* module.admitEventFlags(yield* module.decodePlanWorkflowsOptions(options), true);
+    const prepared = yield* module.preparePlan(options, true);
     const { readGitChanges } = yield* Effect.promise(() => import("./git-changes.ts"));
-    const gitComparison = yield* readGitChanges({ root: repository, base: diff });
-    return yield* module.planWorkflowsFromInput({ ...options, gitComparison });
+    const gitComparison = yield* readGitChanges({
+      root: repository,
+      base: diff,
+      event: prepared.options.event === "push" ? "push" : "pull_request",
+      ...(prepared.ref === undefined ? {} : { ref: prepared.ref }),
+    });
+    return yield* module.planPrepared(prepared, gitComparison);
   }),
   completion: () => ({ ok: true, exitCode: 0 }),
   render: Effect.fnUntraced(function* ({ result }) {
