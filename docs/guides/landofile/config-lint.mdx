@@ -16,13 +16,13 @@ lando app:config:lint
 
 Lint checks each retained root and include fragment against its authoring schema, then validates their effective composition and resolves every service type. It runs the same resolved-Landofile validation stage as `lando start` and `lando app:cache:refresh`, including event names and conflicts between tooling names and built-in commands.
 
-When every load failure is a local problem with a known destination (a failed `load()` or other load-time expression, an unset env expression, a bad env list entry, or an invalid `lando:` range), lint still runs those effective and resolve checks on what loaded. Services and fields blocked by the load failure stay unavailable, so you see the load finding next to independent problems in other services. A missing include, a failed root layer, a failed tooling include, a lockfile problem, or a blocked app name stops effective and resolve checks until load is clean, because the missing content could change any of their answers. `lando start` stays strict either way.
+When every load failure is a local problem with a known destination (a failed `load()` or other load-time expression, an unset env expression, a bad env list entry, or an invalid `lando:` range), lint still runs those effective and resolve checks on what loaded. Services and fields blocked by the load failure stay unavailable, so you see the load finding next to independent problems in other services. A missing include, a failed root layer, a failed tooling include, a lockfile problem, or a blocked app name stops full effective validation and service resolution until load is clean. With missing content, lint may still report an unsupported unversioned literal service type from a native YAML root body if the value is proven to survive every gap. This check uses registered type declarations, not service resolution. `lando start` stays strict either way.
 
 When that earlier work finds no errors on a successfully loaded Landofile, lint runs the same final planning path `lando start` uses. That pass uses the selected provider's offline capability declaration. It applies features, builds default routes, checks route conflicts and `depends_on`, and computes certificate plans. It does not construct a provider, contact a container runtime, issue certificates through a CA, or read or write the plan cache. When the provider has no offline declaration, lint skips final planning and adds one `landofile.capability` warning that those checks run at `lando start`. Final planning never runs while load still failed.
 
 It does not run doctor checks, probe a live provider, or start a container runtime. Every output format exits `1` when lint finds errors and `0` when it does not. JSON and YAML still return a successful report with `ok: true`: inspect `result.valid` and the violations list. Successful report generation is not itself a clean-lint verdict.
 
-Lint does not save configuration, publish include pins, or recover interrupted file updates. It may fetch remote includes into Lando's cache while checking them. If a managed-file update is unfinished or blocked, lint reports a `landofile.load` finding with recovery guidance instead of changing its files or recovery records.
+Lint does not save configuration, publish include pins, or recover interrupted file updates. It may fetch remote includes into Lando's cache while checking them. If a multi-file update is unfinished or conflicted, lint reports a `landofile.load` finding with recovery guidance instead of changing its files or recovery records.
 
 Lint resolves `{{ recipe.<option> }}` and `{{ env.* }}` expressions the same way `lando start` does, before validation, so a whole-value expression like `packageCache: "{{ recipe.flag }}"` or `httpPort: "{{ number(default(env.PORT, '8080')) }}"` lints as the boolean or number it resolves to. An unset env var with no `default()` is a violation at that path, reported against the layer file that wrote it. Planner-owned expressions (`app.*`, `proxy.*`, `services.<name>.creds.*`) evaluate too, so a route hostname built from `{{ app.name }}` is checked as the string it becomes. See [Landofile expressions](./expressions.mdx#whole-value-expressions-keep-their-type).
 
@@ -34,7 +34,7 @@ For example, `tooling.old-build: disabled` is one finding at fragment and effect
 
 Lint reports every independent load failure in one run: broken layers, load expressions, includes, tooling includes, recipe/env expressions, and `lando:` ranges. It skips the failed entries and continues with what loaded, retaining fragment findings from those files. Checks that depend on a failed entry are skipped instead of producing follow-on errors.
 
-When the only load failures are local and isolable, effective configuration and service checks still run. A failed `{{ load('./missing-payload.txt') }}` under `services.other.environment.FOO` and `type: no-such-type` under `services.web` produce both findings in one JSON report: a `landofile.load` finding at the FOO path and a `landofile.service` finding at `services.web.type`. Lint reports nothing else about the blocked `other` service. A missing include still stops effective checks, so restore the fragment and lint again.
+When the only load failures are local and isolable, effective configuration and service checks still run. A failed `{{ load('./missing-payload.txt') }}` under `services.other.environment.FOO` and `type: no-such-type` under `services.web` produce both findings in one JSON report: a `landofile.load` finding at the FOO path and a `landofile.service` finding at `services.web.type`. Lint reports nothing else about the blocked `other` service. A missing lower include and a root-body `type: no-such-type` can also produce both findings. An unread or include-bearing higher root prevents that proof. Restore the missing content and lint again to run full effective validation and service resolution.
 
 Lint also reports the first planning-time expression failure in each independently failing service. For example, if a BusyBox service with no planned port and a PHP service using `via: cli` both read `{{ service.port }}`, one lint run reports two `landofile.expression` findings and exits `1`. Lint skips checks that need facts from those services and reports those omissions as `resolve` / `unavailable`. An expression failure outside the service checks can still stop the remaining resolve checks, but it won't hide findings already collected. Operational planning, including `lando start` and `lando app:cache:refresh`, stops at the first expression failure.
 
@@ -47,6 +47,15 @@ An include failure points at the entry that declared it: `path` is `["includes",
 An invalid value within an include declaration points at that value. For example, include-level vars accept only literal strings, numbers, or booleans. Writing `toolingIncludes.frag.vars.WHO: { sh: echo inc }` produces a `landofile.validation` finding at `toolingIncludes.frag.vars.WHO`, with the declaring file and its YAML coordinates. Lint skips the invalid entry and continues checking the entries that can load.
 
 Env-file findings point to the configuration entry that declared the file. Their messages name the resolved env-file path and, for syntax and literal warnings, its line number. Warnings stay in `violations` with `severity: "warning"`; they leave `valid` true when no errors exist. Env-file values are never interpolated. See [Quote env file values](./env-overrides.mdx#quote-env-file-values) for quoting rules and fixes.
+
+## Keep local overrides out of Git
+
+`lando app:config:lint` checks each `.lando.local.yml`, `.lando.local.ts`, `.lando.user.yml`, and `.lando.user.ts` in the app directory, even when the app is in a subdirectory of a repository. A `landofile.local-override-git` warning names the file in `source.file`. Use its `reason` to choose the fix:
+
+- `local-file-not-ignored`: [run setup](../install/path-and-setup.mdx) to restore your global Git excludes. If the warning persists, check the repository's `.gitignore` for a rule that includes the file again.
+- `local-file-tracked`: an ignore rule alone won't help. If the file should be private, run `git rm --cached .lando.local.yml` from the app directory, substituting the reported filename. That keeps your copy and stages the file's removal from the repository. Make sure Git ignores it before staging other changes.
+
+Run lint again to check the fix. This check doesn't edit your files or Git index. It skips missing files and files Git ignores. If you're outside a Git repository or Git can't determine a file's status, there's no override warning. If lint finds a [literal credential](../config/secret-stores.mdx#keep-credentials-out-of-git) in an override, you get `env.committed-secret-literal` instead of a second warning for the file.
 
 ## What only start still catches
 
@@ -133,7 +142,7 @@ JSON output is a stable `ConfigLintResult` for editor integrations:
 
 Each finding extends `ValidationIssue` with a stable `rule` and a `severity` of `error` or `warning`. `valid` means there are no error-severity findings; warnings alone leave it true. `path` is an array of keys and indexes, `["services", "web", "ports", 0, "target"]`, so a consumer walks it without splitting on dots or guessing whether `0` was a key or an index. `message` says what is wrong. `suggestion`, when present, says how to fix it. A `landofile.load` finding also carries `reason`, a stable id for the cause: the failing issue's own rule, such as `unsupported-secret-reference` or `unsupported-expression`, or the failure's error tag, such as `LandofileIncludeError`. A [tooling declaration finding](#read-tooling-declaration-findings) carries one too, such as `alias-collision`. Match on `reason` instead of parsing `message`. `related`, when present, lists the other declarations that explain a conflict. It holds locations only, never the values written there.
 
-`skipped` lists checks lint couldn't run. Match on `stage` and `reason`, not on `message`. A missing include can skip effective and resolve checks (`effective` / `load-failure`). An isolated failure can skip checks on one entry (`resolve` / `unavailable`). If an expression error stops the resolve pass, lint reports the expression finding and records the remaining resolve checks as skipped (`resolve` / `earlier-errors`). Follow `path` to the effective value and `source`, when present, to the authored failure. Final planning can be skipped because of `earlier-errors`, a `diagnostic-document`, or `capabilities-undeclared`. An absent or empty list means lint recorded no omissions. Skips don't change `valid`.
+`skipped` lists checks lint couldn't run. Match on `stage` and `reason`, not on `message`. For missing content, `effective` / `load-failure` means full effective validation, service resolution and planning were skipped, even if a proven literal produced a finding. An isolated failure can skip checks on one entry (`resolve` / `unavailable`). If an expression error stops the resolve pass, lint reports the expression finding and records the remaining resolve checks as skipped (`resolve` / `earlier-errors`). Follow `path` to the effective value and `source`, when present, to the authored failure. Final planning can be skipped because of `earlier-errors`, a `diagnostic-document`, or `capabilities-undeclared`. An absent or empty list means lint recorded no omissions. Skips don't change `valid`.
 
 Text output prints each `related` location on a `related:` line, `suggestion` under `fix:`, and omissions under **Not checked** after the findings.
 
@@ -361,7 +370,7 @@ Unlike a malformed declaration, a refused key or scope still fails the load. `la
 
 ## Run it from doctor
 
-`lando doctor --app` runs the same lint, including the local-isolable load path and final planning after a clean earlier pass, as part of the combined doctor report under the `app-config-lint` check name. Both commands call the same pass, so they never disagree about which events exist, which load findings appear next to independent service findings, or which final-planning findings appear.
+`lando doctor --app` runs the same lint in the `app-config` section. Each finding has its own check named after the lint rule, with the file and location in `subject`. When lint has no findings, the section reports one passing `app-config-lint` check.
 
 A passing app-config check doesn't mean every check ran. Look for `app-config` entries in the doctor report's `skipped` list to see which checks weren't run.
 
@@ -370,6 +379,50 @@ A passing app-config check doesn't mean every check ran. Look for `app-config` e
 Your editor can catch the structural problems (unknown keys, wrong literal types, an expression where none belongs) before you run anything; lint still owns resolving expressions. See [Validate a Landofile in your editor](./editor-validation.mdx) for the one-line modeline.
 
 <Guide>
+  <Scenario id="local-overrides-in-git" render={false} reason="Lint and app doctor identify each override in a nested app without changing the index or the files">
+    <Step name="check-both-overrides">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const app = yield* context.fixtures.use("config-lint-demo");
+const env = { GIT_CONFIG_GLOBAL: join(context.testDir, "empty-config"), GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: context.testDir };
+const git = (...args: string[]) => {
+  const result = Bun.spawnSync(["git", ...args], { cwd: context.testDir, env: { PATH: process.env.PATH, ...env } });
+  expect(result.exitCode).toBe(0);
+};
+git("init", "-q");
+const local = join(app, ".lando.local.ts");
+const user = join(app, ".lando.user.yml");
+yield* Effect.promise(() => Bun.write(local, "export default {};\n"));
+yield* Effect.promise(() => Bun.write(user, "name: personal\n"));
+git("add", "config-lint-demo/.lando.local.ts");
+const ignore = join(context.testDir, ".gitignore");
+yield* Effect.promise(() => Bun.write(ignore, ".lando.local.ts\n"));
+const index = Bun.file(join(context.testDir, ".git", "index"));
+const before = yield* Effect.promise(() => index.bytes());
+const lint = yield* context.runCli("lando app:config:lint --format=json", { env });
+expect(lint.exitCode).toBe(0);
+expect(JSON.parse(lint.stdout).result.violations).toEqual([
+  expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-tracked", source: { file: local, layer: "local", path: [] }, suggestion: expect.stringContaining("git rm --cached .lando.local.ts") }),
+  expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-not-ignored", source: { file: user, layer: "user", path: [] }, suggestion: expect.stringContaining(".gitignore") }),
+]);
+const doctor = yield* context.runCli("lando doctor --app --section app-config --format=json", { env });
+expect(doctor.exitCode).toBe(0);
+const checks = JSON.parse(doctor.stdout).result.checks.filter((check: { section: string }) => check.section === "app-config");
+expect(checks).toEqual([
+  expect.objectContaining({ status: "warn", subject: local + "#(root)", context: expect.objectContaining({ file: local, reason: "local-file-tracked" }) }),
+  expect.objectContaining({ status: "warn", subject: user + "#(root)", context: expect.objectContaining({ file: user, reason: "local-file-not-ignored" }) }),
+]);
+expect(yield* Effect.promise(() => index.bytes())).toEqual(before);
+expect(yield* Effect.promise(() => Bun.file(ignore).text())).toBe(".lando.local.ts\n");
+expect(yield* Effect.promise(() => Bun.file(local).text())).toBe("export default {};\n");
+expect(yield* Effect.promise(() => Bun.file(user).text())).toBe("name: personal\n");
+yield* Effect.promise(() => Bun.file(local).delete());
+yield* Effect.promise(() => Bun.write(ignore, ".lando.local.ts\n.lando.user.yml\n"));
+const clean = yield* context.runCli("lando app:config:lint --format=json", { env });
+expect(clean.exitCode).toBe(0);
+expect(JSON.parse(clean.stdout).result.violations).toEqual([]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="environment-bare-entry" render={false} reason="Check host environment repair in lint JSON">
     <Step name="lint">
       <UseFixture name="environment-bare-entry" />
@@ -715,7 +768,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"ordered\",\\s*\"args\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"picky\",\\s*\"flags\",\\s*\"stage\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"reserved\",\\s*\"env\"" } }} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"routed\",\\s*\"service\"\\s*\\][^{}]*\"line\":\\s*48,\\s*\"column\":\\s*5" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"routed\",\\s*\"service\"\\s*\\][^{}]*\"line\":\\s*49,\\s*\"column\":\\s*5" } }} />
     </Step>
     <Step name="lint-names-each-rule">
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"alias-collision\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"dup\"" } }} />

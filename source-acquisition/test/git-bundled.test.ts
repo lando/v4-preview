@@ -13,8 +13,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type GitHttpClient, makeGitTransport } from "@lando/git/transport";
 import { Effect } from "effect";
-import { type GitHttpClient, makeGitTransport } from "../src/git.ts";
 import { makeTestProcessRunner, withTestSources } from "../src/testing.ts";
 
 const fixtureGit = async (cwd: string, ...args: string[]) => {

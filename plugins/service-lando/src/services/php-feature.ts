@@ -22,7 +22,7 @@ import {
   authoredListenPort,
 } from "./apache.ts";
 import { generatedHttpsEndpoint, nativeTlsEligible, nativeTlsListener } from "./apache-native-tls.ts";
-import { SUPPORTED_PHP_VERSIONS } from "./default-images.ts";
+import { PHP_SECURITY_SUPPORT_THROUGH, SUPPORTED_PHP_VERSIONS } from "./default-images.ts";
 import { landoErrorPagesBuildStep } from "./http-errors.ts";
 import { phpBaselineBuildStep } from "./php-baseline.ts";
 import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
@@ -63,7 +63,11 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   }
   if (policy.reference !== undefined) ctx.setArtifact({ kind: "ref", ref: policy.reference });
   const stock = policy.artifactSource === "stock";
-  if (stock) ctx.addExtension(ARTIFACT_REFRESH_EXTENSION, { afterMs: STOCK_TAG_REFRESH_AFTER_MS });
+  if (stock) {
+    ctx.addExtension(ARTIFACT_REFRESH_EXTENSION, { afterMs: STOCK_TAG_REFRESH_AFTER_MS });
+    // Evaluate support when the cached plan runs.
+    ctx.addExtension("@lando/php-security-support", PHP_SECURITY_SUPPORT_THROUGH);
+  }
   const xdebug = resolvePhpXdebug(service.xdebug);
   const composerRelease = resolvePhpComposer(service.composer);
   if (stock && composerRelease !== false) {

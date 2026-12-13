@@ -7,7 +7,7 @@ import * as PlannedServiceReadiness from "../../src/operations/service-readiness
 import { failureOf, runExitUnderClock, successOf } from "../subsystems/healthcheck/support.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
-test.each([0, 1])("readiness port observes the applied probe result (%s)", async (exitCode) => {
+test.each([0, 1])("readiness port observes the applied probe result (%d)", async (exitCode) => {
   const probing = Deferred.makeUnsafe<void>();
   const planned = {
     ...plan,

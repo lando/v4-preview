@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
+import { makeLandoPaths } from "@lando/paths";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import {
   AbsoluteContainerPath,
@@ -14,13 +15,14 @@ import {
   ServiceName,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import { ManagedFileTransactionGuard, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import { PathsService, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Layer } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
+import { beforeBatch, interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
 import { web } from "./start-progress-topology-support.ts";
 import {
   db,
@@ -401,26 +403,23 @@ test("desired resolution does not recover managed files", async () => {
       "name: read-only-storage\nservices:\n  web:\n    type: lando\n    image: alpine:3.22\n",
     );
     const f = fixture({ prior: null });
-    // The loader reads the guard from the caller's context, so the effect must see this one.
-    const readOnlyLandofile = Layer.provideMerge(
-      layerDefault,
-      Layer.merge(
-        Layer.succeed(ManagedFileTransactionGuard, {
-          assertReadable: () => Effect.void,
-          ensureConsistent: () => Effect.die("observation must not recover or clean up journals"),
-          pending: () => Effect.succeed(null),
-        }),
-        Layer.effect(StateStore, StateStore),
-      ),
-    );
+    const dataRoot = join(root, "state");
+    const batch = await interruptManagedFileBatch({ appRoot: root, dataRoot });
+    const readOnlyLandofile = Layer.provide(layerDefault, Layer.effect(StateStore, StateStore));
     const listed = await Effect.runPromise(
       withDiscoveryCwd(root, listAppStorage()).pipe(
+        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
         Effect.provide(readOnlyLandofile),
         Effect.provide(f.layer),
         Effect.result,
       ),
     );
-    expect(Result.isSuccess(listed)).toBe(true);
+    expect(listed).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ManagedFileTransactionError", reason: "pending-transaction" },
+    });
+    expect(await Bun.file(batch.path).text()).toBe(beforeBatch);
+    expect(await batch.pending()).toMatchObject({ state: "committing" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

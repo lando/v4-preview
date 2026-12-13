@@ -28,7 +28,7 @@ const registry = async () => {
   );
 };
 
-const matchingSuffix = (path: string, engines: ReadonlyMap<string, TemplateEngine>) => {
+export const matchingSuffix = (path: string, engines: ReadonlyMap<string, TemplateEngine>) => {
   let selected: { readonly engine: TemplateEngine; readonly suffix: string } | undefined;
   for (const engine of engines.values()) {
     for (const suffix of engine.extensions) {

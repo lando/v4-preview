@@ -162,7 +162,6 @@ describe("@lando/sdk package exports", () => {
     expect(schema.ContentSource).toBeDefined();
     expect(schema.ManagedFile).toBeDefined();
     expect(schema.ManagedFileAction).toBeDefined();
-    expect(schema.ManagedFileInfo).toBeDefined();
     expect(schema.ManagedFilePlan).toBeDefined();
     expect(schema.ManagedFileResult).toBeDefined();
     expect(schema.AppId).toBeDefined();

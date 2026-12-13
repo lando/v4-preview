@@ -18,11 +18,17 @@ export {
   planInstalledPluginRegistryWrite,
 } from "./registry-transitions.ts";
 
+const InstalledGitSource = Schema.Struct({
+  spec: Schema.NonEmptyString,
+  commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)),
+});
+
 export interface InstalledPluginRegistryEntry {
   readonly name: string;
   readonly version: string;
   readonly path: string;
   readonly requestedSelector?: string | undefined;
+  readonly git?: typeof InstalledGitSource.Type;
   readonly source?: "installed" | "linked" | undefined;
   readonly linkedPath?: string | undefined;
 }
@@ -48,6 +54,7 @@ const InstalledPluginRegistryEntryShape = Schema.Struct({
   version: Schema.String,
   path: Schema.String,
   requestedSelector: Schema.optionalKey(Schema.String),
+  git: Schema.optionalKey(InstalledGitSource),
   source: Schema.optionalKey(Schema.Literals(["installed", "linked"])),
   linkedPath: Schema.optionalKey(Schema.String),
 });

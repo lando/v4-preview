@@ -3,9 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ManagedFileTransactionError } from "@lando/sdk/errors";
-import { ManagedFileTransactionGuard } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
+import { snapshotBoundaryWithReadiness } from "./snapshot-boundary-fixture.ts";
 import { makeTestLandofilePorts } from "./support.ts";
 
 let root = "";
@@ -15,61 +15,46 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-for (const contextual of [false, true]) {
-  test.each(["prepared", "committing", "blocked", "committed"] as const)(
-    `inspects %s readiness without recovery (contextual=${contextual})`,
-    async (state) => {
-      // Given: the guard owns journal policy; lint must only request inspection.
-      const inspected: string[] = [];
-      const recovered: string[] = [];
-      const failure = new ManagedFileTransactionError({
-        reason: state === "blocked" ? "blocked" : "pending-transaction",
-        phase: "inspect",
-        path: root,
-        cause: "invariant",
-        remediation: "Recover the transaction with an ordinary load.",
-      });
-      const guard = ManagedFileTransactionGuard.of({
-        assertReadable: (appRoot) =>
-          Effect.suspend(() => {
-            inspected.push(appRoot);
-            return state === "committed" ? Effect.void : Effect.fail(failure);
-          }),
-        ensureConsistent: (appRoot) =>
-          Effect.sync(() => {
-            recovered.push(appRoot);
-          }),
-        pending: () => Effect.die("Journal policy belongs to the guard"),
-      });
+test.each(["pending-transaction", "conflict", "readable"] as const)(
+  "reports %s snapshot readiness without recovery",
+  async (readiness) => {
+    // Given: the boundary decides whether lint can read the snapshot.
+    const failure =
+      readiness === "readable"
+        ? undefined
+        : new ManagedFileTransactionError({
+            reason: readiness,
+            phase: "inspect",
+            path: root,
+            cause: "invariant",
+            remediation: "Retry after the transaction finishes.",
+          });
+    const snapshotBoundary = snapshotBoundaryWithReadiness({
+      assertReadable: () => (failure === undefined ? Effect.void : Effect.fail(failure)),
+      ensureConsistent: () => Effect.die("Lint must not recover or clean up"),
+    });
 
-      // When
-      const snapshot = await Effect.runPromise(
-        lintLandofileSnapshot(
-          { cwd: root },
-          {
-            templates: { modules: [] },
-            ports: makeTestLandofilePorts(root),
-            ...(contextual ? {} : { transactionGuard: guard }),
-          },
-        ).pipe(Effect.provideService(ManagedFileTransactionGuard, guard)),
-      );
+    // When
+    const snapshot = await Effect.runPromise(
+      lintLandofileSnapshot(
+        { cwd: root },
+        { templates: { modules: [] }, ports: makeTestLandofilePorts(root), snapshotBoundary },
+      ),
+    );
 
-      // Then: pending/blocked errors remain lint load findings, not request failures.
-      expect(inspected).toEqual([root]);
-      expect(recovered).toEqual([]);
-      expect(snapshot.result.valid).toBe(state === "committed");
-      expect(snapshot.result.violations).toEqual(
-        state === "committed"
-          ? []
-          : [
-              expect.objectContaining({
-                rule: "landofile.load",
-                reason: "ManagedFileTransactionError",
-                severity: "error",
-                suggestion: failure.remediation,
-              }),
-            ],
-      );
-    },
-  );
-}
+    // Then: snapshot refusals are lint findings, not request failures.
+    expect(snapshot.result.valid).toBe(readiness === "readable");
+    expect(snapshot.result.violations).toEqual(
+      failure === undefined
+        ? []
+        : [
+            expect.objectContaining({
+              rule: "landofile.load",
+              reason: "ManagedFileTransactionError",
+              severity: "error",
+              suggestion: failure.remediation,
+            }),
+          ],
+    );
+  },
+);

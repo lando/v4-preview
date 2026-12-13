@@ -97,7 +97,7 @@ test("preserves untargeted custom commands without injecting a target", async ()
   expect(await new Response(child.stdout).text()).toBe("custom");
 });
 
-test.each([0, 1])("gates dependents on strong readiness with exit=%s, not cheap health", async (exitCode) => {
+test.each([0, 1])("gates dependents on strong readiness with exit=%d, not cheap health", async (exitCode) => {
   const db = { ...service, readiness: { ...cheap, command: ["strong", String(exitCode)], target } };
   const api: ServicePlan = makeServicePlanFixture({
     ...service,

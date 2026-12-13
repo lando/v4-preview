@@ -1,3 +1,4 @@
+import { socketAdvice } from "@lando/container-runtime/podman/socket-guidance";
 import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
@@ -24,11 +25,15 @@ export interface BugReportContext {
   readonly cacheRoot?: string;
 }
 
+// The same report can be rendered as JSON. Keep display-only text out of the wire format.
+const plainRemediation = Symbol("plainRemediation");
+
 export interface BugReportEnvelope {
   readonly code: string;
   readonly commandId: string;
   readonly body: string;
   readonly remediation: string;
+  readonly [plainRemediation]?: string;
   readonly appId: string | undefined;
   readonly providerId: string | undefined;
   readonly logsDir: string;
@@ -42,6 +47,7 @@ export interface BugReportEnvelope {
     readonly code: string;
     readonly body: string;
     readonly remediation: string;
+    readonly [plainRemediation]?: string;
     readonly issues?: ReadonlyArray<ValidationIssue>;
     readonly extra: ReadonlyArray<readonly [string, string]>;
   }>;
@@ -153,16 +159,20 @@ export const renderPlainBugReport = (
   options: PlainBugReportOptions = {},
 ): string => {
   const renderText = (text: string) => text.split("\n").map(escapeDiagnosticText).join("\n");
+  const renderAdvice = (item: Pick<BugReportEnvelope, "remediation" | typeof plainRemediation>) =>
+    (item[plainRemediation] ?? item.remediation)
+      .split("\n")
+      .map((line) => `  ↳ ${escapeDiagnosticText(line)}`);
   const lines = [renderText(envelope.body)];
   for (const [key, value] of envelope.extra) if (key === "failures") lines.push(renderText(value));
-  lines.push(...envelope.remediation.split("\n").map((line) => `  ↳ ${escapeDiagnosticText(line)}`));
+  lines.push(...renderAdvice(envelope));
   for (const error of envelope.additionalErrors ?? []) {
     const label = { rollback: "Rollback also failed", cleanup: "Cleanup also failed", peer: "Also failed" }[
       error.role
     ];
     lines.push(`${label} (${renderText(error.code)}): ${renderText(error.body).replaceAll("\n", "\n  ")}`);
     for (const [key, value] of error.extra) if (key === "failures") lines.push(renderText(value));
-    lines.push(...error.remediation.split("\n").map((line) => `  ↳ ${escapeDiagnosticText(line)}`));
+    lines.push(...renderAdvice(error));
     for (const [key, value] of error.extra)
       if (key !== "failures")
         lines.push(`  ${renderText(key)}: ${renderText(value).replaceAll("\n", "\n  ")}`);
@@ -214,6 +224,20 @@ const mergeExtraFields = (
       return true;
     }),
   ];
+};
+
+const humanAdvice = (diagnostics: readonly (typeof TaggedErrorJson.Type)[]): string => {
+  const kept: string[] = [];
+  for (const block of socketAdvice(diagnostics)) {
+    const text = block.trim();
+    if (
+      !text ||
+      kept.some((outer) => outer.trim() === text || (text.endsWith(".") && outer.startsWith(`${text} `)))
+    )
+      continue;
+    kept.push(block);
+  }
+  return kept.join(kept.some((block) => block.includes("\n")) ? "\n" : " ");
 };
 
 export const buildBugReport = (input: {
@@ -302,6 +326,7 @@ export const buildBugReport = (input: {
     commandId: redactor.redactString(ctx.commandId),
     body: redactor.redactString(text.message.join("\n")),
     remediation: redactor.redactString(text.remediation.join(" ")),
+    [plainRemediation]: redactor.redactString(humanAdvice(diagnostics)),
     appId: appId === undefined ? undefined : redactor.redactString(appId),
     providerId: providerId === undefined ? undefined : redactor.redactString(providerId),
     logsDir:
@@ -331,6 +356,7 @@ export const buildBugReport = (input: {
               code: additional.code,
               body: additional.body,
               remediation: additional.remediation,
+              [plainRemediation]: additional[plainRemediation] ?? additional.remediation,
               ...(additional.issues === undefined ? {} : { issues: additional.issues }),
               extra: [
                 ...identity.flatMap(([key, value, primary]) =>

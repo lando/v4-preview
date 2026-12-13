@@ -1,0 +1,7 @@
+name: minio-dotted-bucket
+services:
+  object-store:
+    type: minio
+    image: registry.example.com/team/minio:approved
+    appMount: false
+    bucket: assets.example.com

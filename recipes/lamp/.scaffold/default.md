@@ -17,6 +17,9 @@ lando info
 
 `--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, and webroot `.`. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
 
+Match your application's requirements when you choose MariaDB (10.11, 11.4, 11.8) or MySQL (8.0, 8.4, 9.7).
+Pass `--answer=database=mysql:9.7` during `lando init`.
+
 The generated `appserver` sets `allowOverride: true`, so Apache reads your
 application's `.htaccess` rules. Set it to `false` in `.lando.yml` if your app
 should ignore those files.

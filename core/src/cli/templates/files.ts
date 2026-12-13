@@ -1,0 +1,239 @@
+import { lstat, mkdir, readFile, readdir, rmdir } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
+import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
+import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
+import { compileTemplateSource, invalidManifest } from "@lando/scaffold/template";
+import { mapFailures } from "@lando/sdk/command-result";
+import { isErrnoCode } from "@lando/sdk/errors";
+import { PathsService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Exit, Result, Schema } from "effect";
+
+export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
+  message: Schema.String,
+  remediation: Schema.String,
+  kind: Schema.String,
+}) {}
+export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(
+  "TemplateConflictError",
+  { message: Schema.String, remediation: Schema.String, path: Schema.String },
+) {}
+export class TemplateTargetError extends Schema.TaggedError<TemplateTargetError>()("TemplateTargetError", {
+  destination: Schema.optionalKey(Schema.String),
+  message: Schema.String,
+  remediation: Schema.String,
+}) {}
+export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
+  message: Schema.String,
+  remediation: Schema.String,
+}) {}
+export const conflict = (path: string) =>
+  new TemplateConflictError({
+    path,
+    message: `Template output conflicts with ${path}.`,
+    remediation: "Choose another destination or change the template.",
+  });
+export const policy = (path: string) =>
+  new TemplatePolicyError({
+    message: `Refused unsafe template path ${path}.`,
+    remediation: "Use ordinary files and relative paths without links or reserved names.",
+  });
+const sourceError = (kind: string) =>
+  new TemplateSourceError({
+    kind,
+    message: "Expected a readable local template directory.",
+    remediation: "Use a local path such as ./starter with a template.yml file.",
+  });
+const io = <T>(read: () => Promise<T>) => Effect.tryPromise({ try: read, catch: () => sourceError("read") });
+const statIfPresent = (path: string) =>
+  lstat(path).catch((error: unknown) => {
+    if (isErrnoCode(error, "ENOENT")) return undefined;
+    throw error;
+  });
+const stat = (path: string) => io(() => statIfPresent(path));
+const safePart = (part: string) =>
+  part.length > 0 &&
+  !/[\\/:\p{Cc}]|[. ]$/u.test(part) &&
+  !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part);
+const reservedFiles = new Set(
+  LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
+    `${basename}.yml`,
+    `${basename}.ts`,
+    `${basename}.yaml`,
+  ]),
+);
+
+const reservedDirectory = (parts: readonly string[]) =>
+  parts.includes(".git") || parts.some((part, i) => part === ".lando" && parts[i + 1] === "scripts");
+
+/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
+export const checkDestination = Effect.fnUntraced(function* (directory: string) {
+  if (reservedDirectory(directory.toLowerCase().split(sep))) return yield* Effect.fail(policy(directory));
+  const info = yield* Effect.tryPromise({
+    try: () => statIfPresent(directory),
+    catch: () => conflict(directory),
+  });
+  if (!info) return false;
+  if (info.isSymbolicLink()) return yield* Effect.fail(policy(directory));
+  if (!info.isDirectory()) return yield* Effect.fail(conflict(directory));
+  const names = yield* Effect.tryPromise({ try: () => readdir(directory), catch: () => conflict(directory) });
+  if (names.length > 0) return yield* Effect.fail(conflict(directory));
+  return true;
+});
+
+export const checkOutput = Effect.fnUntraced(function* (root: string, path: string) {
+  const parts = path.split("/");
+  const normalized = path.toLowerCase().split("/");
+  if (!parts.every(safePart) || reservedDirectory(normalized) || reservedFiles.has(normalized.at(-1) ?? ""))
+    return yield* Effect.fail(policy(path));
+  let current = root;
+  for (const [i, part] of parts.entries()) {
+    current = join(current, part);
+    const info = yield* stat(current);
+    if (!info) return;
+    if (info.isSymbolicLink()) return yield* Effect.fail(policy(path));
+    if (i === parts.length - 1 || !info.isDirectory()) return yield* Effect.fail(conflict(path));
+  }
+});
+
+export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
+  const locator = parseLocalSourceLocator(ref);
+  if (locator?.kind === "bare") {
+    const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
+    const bundled = findBundledTemplate(locator.name);
+    if (bundled === undefined)
+      return yield* Effect.fail(
+        new TemplateSourceError({
+          kind: "locator",
+          message: `No bundled template is named ${locator.name}.`,
+          remediation:
+            "Run lando templates to see bundled templates, or pass a local directory such as ./starter.",
+        }),
+      );
+    return { kind: "bundled" as const, ...bundled };
+  }
+  if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
+  const root = isHomeRelativeSource(locator.path)
+    ? resolve(home, locator.path.slice(2))
+    : resolve(cwd, locator.path);
+  const manifest = join(root, "template.yml");
+  if (!(yield* stat(root))?.isDirectory() || !(yield* stat(manifest))?.isFile())
+    return yield* Effect.fail(invalidManifest("Missing template.yml or invalid source directory."));
+  const content = yield* io(() => readFile(manifest, "utf8"));
+  const files = yield* stat(join(root, "files"));
+  if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
+  const compiled = compileTemplateSource(content, files !== undefined);
+  if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
+  return { kind: "local" as const, root, source: compiled.success };
+});
+
+export const inventory = Effect.fn("Template.inventory")(function* (
+  root: string,
+  directory: string,
+  mergeOnly: boolean,
+) {
+  let base = root;
+  for (const part of directory.split("/")) {
+    if (!safePart(part)) return yield* Effect.fail(policy(directory));
+    base = join(base, part);
+    const info = yield* stat(base);
+    if (!info && directory === "files" && mergeOnly) return [];
+    if (!info?.isDirectory()) return yield* Effect.fail(policy(directory));
+  }
+  const paths: string[] = [];
+  const folders = [""];
+  for (const folder of folders) {
+    const names = yield* io(() => readdir(join(base, folder)));
+    for (const name of names.sort()) {
+      const path = folder + name;
+      const info = yield* stat(join(base, path));
+      if (info?.isDirectory()) folders.push(`${path}/`);
+      else if (info?.isFile()) paths.push(path);
+      else return yield* Effect.fail(policy(path));
+    }
+  }
+  return paths;
+});
+
+export const readBytes = (path: string) => io(() => readFile(path));
+export interface Output {
+  readonly path: string;
+  readonly content: Uint8Array;
+  readonly action: "copy" | "render" | "merge";
+  readonly replaced?: boolean;
+}
+
+export const publish = (
+  root: string,
+  outputs: readonly Output[],
+  verifyDestination: Effect.Effect<void, TemplateTargetError> = Effect.void,
+) =>
+  withAppMutationLock(
+    { id: "template-run", kind: "user", root },
+    Effect.gen(function* () {
+      yield* verifyDestination;
+      if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
+      yield* assertNoTemplateRun(root);
+      const existed = yield* checkDestination(root);
+      const paths = yield* PathsService;
+      const privateFileAccess = yield* PrivateFileAccessService;
+      // A recursive mkdir cannot distinguish a newly created leaf from an adopted one.
+      const created = existed
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: async () => {
+              await mkdir(dirname(root), { recursive: true });
+              try {
+                await mkdir(root);
+              } catch (error) {
+                if (isErrnoCode(error, "EEXIST")) return undefined;
+                throw error;
+              }
+              return lstat(root, { bigint: true });
+            },
+            catch: () => conflict(root),
+          });
+      if (!existed && created === undefined) yield* checkDestination(root);
+      if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
+      const batches = makeManagedFileBatches({
+        journalRoot: () => paths.roots.userDataRoot,
+        privateFileAccess,
+      });
+      let prepared = false;
+      const receipt = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const batch = yield* batches.prepare({
+            appRoot: root,
+            operations: outputs.map(({ path, content }) => ({ kind: "create" as const, path, content })),
+          });
+          prepared = true;
+          return yield* batches.commit(batch);
+        }),
+      ).pipe(
+        // The inner scope has cleaned its stages before this runs. Under the app
+        // mutation lock, only discard our own empty leaf on a pre-commit failure;
+        // retain any recovery journal, adopted root or independently added contents.
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
+            ? Effect.gen(function* () {
+                if ((yield* canonicalMissingAppRoot(root)) !== root) return;
+                if ((yield* batches.readJournal(root)) !== null) return;
+                yield* Effect.tryPromise({
+                  try: async () => {
+                    const current = await lstat(root, { bigint: true });
+                    if (current.isDirectory() && current.dev === created.dev && current.ino === created.ino)
+                      await rmdir(root);
+                  },
+                  catch: () => conflict(root),
+                });
+              }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        mapFailures((error) => (error.reason === "conflict" ? conflict(error.path) : error)),
+      );
+      return receipt.backups;
+    }),
+  );

@@ -6,13 +6,11 @@ import { GlobalAppService, LandofileService } from "@lando/sdk/services";
 import { Effect, Layer, Result } from "effect";
 import { runAppConfig, runGlobalConfig } from "../../../src/cli/config-command-runtime.ts";
 import { globalConfigLayer } from "../../_support/global-config-layer.ts";
-import { layerTransactionGuard } from "../../_support/landofile-layer.ts";
 
 const dependencies = Layer.mergeAll(
   ConfigLayer.layer,
   FileSystemLayer.layer,
   globalConfigLayer("/tmp/lando-config-document-services"),
-  layerTransactionGuard,
 );
 
 test("app command adapter preserves the embedding host's actual LandofileService", async () => {

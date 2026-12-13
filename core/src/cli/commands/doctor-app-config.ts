@@ -61,13 +61,17 @@ export const appConfigFindings = (result: ConfigLintResult): ReadonlyArray<Docto
     ];
   return result.violations.map((violation) => {
     const location = violationLocation(violation);
+    const file =
+      violation.source !== undefined && "file" in violation.source
+        ? (violation.source.file ?? result.file)
+        : result.file;
     return {
       name: violation.rule,
-      subject: `${result.file}#${location}`,
+      subject: `${file}#${location}`,
       status: violation.severity === "error" ? "fail" : "warn",
       severity: violation.severity === "error" ? "error" : "warn",
       context: {
-        file: result.file,
+        file,
         location,
         message: violation.message,
         ...(violation.reason === undefined ? {} : { reason: violation.reason }),

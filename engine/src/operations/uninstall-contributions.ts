@@ -13,6 +13,7 @@ import { Effect, type Exit, Schema } from "effect";
 import type { HostChangeReceiptStore } from "../host-changes/receipts.ts";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance";
 import type { UninstallMode, UninstallPlanStep, UninstallStepOutcome } from "./uninstall.ts";
+import { GIT_IGNORE_STEP } from "./uninstall-git-ignore.ts";
 import { gateContributedUndo, keepDataDetail } from "./uninstall-host-changes.ts";
 
 const BUILT_IN_UNINSTALL_STEP_IDS = [
@@ -28,6 +29,7 @@ const BUILT_IN_UNINSTALL_STEP_IDS = [
   "host-proxy-sessions",
   "installed-binary",
   "shell-entries",
+  GIT_IGNORE_STEP,
   "user-conf-root",
   "user-data-root",
   "user-cache-root",

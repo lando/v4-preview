@@ -55,7 +55,7 @@ database and `REDIS_URL` pointing at `cache`. Parse `DATABASE_URL` with
 PostgreSQL uses the `database` service. SQLite omits that service and
 uses `sqlite:////app/db.sqlite3` at the app root, matching Django's
 `BASE_DIR / "db.sqlite3"` after `django-admin startproject config .` creates
-`config/settings.py`. See [Use SQLite](../../docs/guides/recipes/django-workflow.mdx#use-sqlite).
+`config/settings.py`. See [Use SQLite](../../../docs/guides/recipes/django-workflow.mdx#use-sqlite).
 
 Neither the recipe nor `framework: django` exports `DJANGO_SETTINGS_MODULE`, so `manage.py`, `pytest.ini`, and `config/celery.py` choose your settings module. `port:` on `web` sets the endpoint and `PORT` (default `8000`). Django `runserver` does not read `PORT`, so keep the `0.0.0.0:8000` argument aligned with `port:`. An authored `environment.PORT` must equal the planned port or planning fails; change `port:` instead.
 

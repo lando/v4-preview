@@ -164,46 +164,48 @@ const typecheckGuides = async (guideIds: readonly string[]): Promise<RunResult> 
   }
 };
 
-const testGuides = async (guideIds: readonly string[], isAll: boolean): Promise<RunResult> => {
-  const runTests = async (targets: readonly string[]) => {
-    const command = [process.execPath, "test", ...targets];
-    if (process.env.LANDO_GUIDE_E2E !== "1")
-      return withRunnerOwnedTestRoots({ env: process.env, live: false }, (env) => run(command, env));
-    const { MissingLiveTestBinaryError, runWithLiveTestRoots } = await import("../live-test-roots.ts");
-    let output = { stdout: "", stderr: "" };
-    liveTestInFlight = true;
-    try {
-      const exitCode = await runWithLiveTestRoots(
-        { live: true, cwd: REPO_ROOT, env: process.env },
-        async (env, track) => {
-          const result = await run([...command, "--max-concurrency=1"], env, track);
-          output = result;
-          return result.exitCode;
-        },
-      );
-      return { ...output, exitCode };
-    } catch (error) {
-      if (error instanceof MissingLiveTestBinaryError) {
-        return { stdout: "", stderr: `${error.message}\n`, exitCode: 1 };
-      }
-      throw error;
-    } finally {
-      liveTestInFlight = false;
+export const runGuideTests = async (
+  targets: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  includesE2e = true,
+): Promise<RunResult> => {
+  const command = [process.execPath, "test", ...targets];
+  if (!includesE2e || env.LANDO_GUIDE_E2E !== "1")
+    return withRunnerOwnedTestRoots({ env, live: false }, (env) => run(command, env));
+  const { MissingLiveTestBinaryError, runWithLiveTestRoots } = await import("../live-test-roots.ts");
+  let output = { stdout: "", stderr: "" };
+  liveTestInFlight = true;
+  try {
+    const exitCode = await runWithLiveTestRoots({ live: true, cwd: REPO_ROOT, env }, async (env, track) => {
+      const result = await run([...command, "--max-concurrency=1"], env, track);
+      output = result;
+      return result.exitCode;
+    });
+    return { ...output, exitCode };
+  } catch (error) {
+    if (error instanceof MissingLiveTestBinaryError) {
+      return { stdout: "", stderr: `${error.message}\n`, exitCode: 1 };
     }
-  };
+    throw error;
+  } finally {
+    liveTestInFlight = false;
+  }
+};
+
+const testGuides = async (guideIds: readonly string[], isAll: boolean): Promise<RunResult> => {
   if (isAll) {
     if (!(await dirExists(resolve(REPO_ROOT, GENERATED_ROOT)))) return noGeneratedOutput([]);
-    return runTests([`${GENERATED_ROOT}/`]);
+    return runGuideTests([`${GENERATED_ROOT}/`]);
   }
   if (guideIds.length === 0) return noGeneratedOutput([]);
 
   const present = await generatedDirsFor(guideIds);
   const missing = missingGeneratedGuideIds(guideIds, present);
   if (missing.length > 0) return noGeneratedOutput(missing);
-  return runTests(present.map((id) => `${GENERATED_ROOT}/${id}/`));
+  return runGuideTests(present.map((id) => `${GENERATED_ROOT}/${id}/`));
 };
 
-const writeMapped = (result: RunResult): void => {
+export const writeMapped = (result: RunResult): void => {
   if (result.stdout.length > 0) {
     process.stdout.write(
       rewriteScenarioSourceMappedOutput(result.stdout, {

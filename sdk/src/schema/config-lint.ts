@@ -26,6 +26,7 @@ export const ConfigLintViolation = Schema.Struct({
   }),
   /** Object keys and array indexes. Empty for the document root. */
   path: ValidationIssuePath,
+  displayPath: ValidationIssue.fields.displayPath,
   /** Human-readable description of the violation. */
   message: Schema.String,
   /** Likely fix, such as the closest allowed key or a Compose disposition. */

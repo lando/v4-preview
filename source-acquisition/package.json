@@ -23,7 +23,6 @@
     "./npm": "./src/npm.ts",
     "./integrity": "./src/integrity.ts",
     "./archive": "./src/archive.ts",
-    "./git": "./src/git.ts",
     "./testing": "./src/testing.ts",
     "./errors": "./src/errors.ts",
     "./types": "./src/types.ts",
@@ -32,11 +31,12 @@
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "source-acquisition"],
   "dependencies": {
+    "@lando/git": "workspace:*",
     "@lando/paths": "workspace:*",
+    "@lando/redaction": "workspace:*",
     "@lando/sdk": "workspace:*",
     "@lando/state-store": "workspace:*",
-    "effect": "catalog:",
-    "isomorphic-git": "1.44.20"
+    "effect": "catalog:"
   },
   "scripts": {
     "build": "tsc -b",

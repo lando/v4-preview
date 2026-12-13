@@ -45,7 +45,6 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { makeHarness } from "../_support/ensure-global-harness.ts";
-import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 
 const setEnabled = (enabled: boolean) =>
   Effect.gen(function* () {
@@ -132,7 +131,6 @@ const fixtureAt = async (root: string, modules: string, services: ReadonlyArray<
   });
   const layer = Layer.mergeAll(
     harness.layer,
-    layerTransactionGuard,
     Layer.succeed(RouterService, makeTestRouterService()),
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(

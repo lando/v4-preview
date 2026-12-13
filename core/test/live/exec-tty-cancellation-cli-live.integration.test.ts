@@ -86,7 +86,6 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
   const cliEnv = {
     // Embedded Bun sets BUN_BE_BUN=1; compiled CLI children must dispatch Lando instead.
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "BUN_BE_BUN")),
-    LANDO_TELEMETRY_ENABLED: "false",
     ...(target === undefined ? {} : routeProviderEnv(target)),
   };
   const run = async (argv: readonly string[], timeout = 300_000) => {

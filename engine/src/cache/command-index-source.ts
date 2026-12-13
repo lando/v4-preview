@@ -10,6 +10,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { CacheError } from "@lando/sdk/errors";
 import type { LandofileShape } from "@lando/sdk/schema";
 import type { LandoRoots } from "@lando/sdk/services";
+import { isGitSource } from "@lando/source-acquisition/locator";
 import { Effect } from "effect";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
@@ -39,11 +40,7 @@ interface LocalIncludeSource {
   readonly bytes: Uint8Array | null;
 }
 
-const isRemoteInclude = (source: string): boolean =>
-  source.startsWith("npm:") ||
-  source.startsWith("git@") ||
-  source.startsWith("github:") ||
-  /^https?:\/\//u.test(source);
+const isRemoteInclude = (source: string): boolean => source.startsWith("npm:") || isGitSource(source);
 
 export const localIncludePathsForLandofile = (
   landofile: LandofileShape,

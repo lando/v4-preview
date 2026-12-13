@@ -311,7 +311,7 @@ describe("podman exec early stdin exit", () => {
     },
   );
 
-  test.each([0, 1])("returns exit %s after a trailing write/broken-pipe diagnostic", async (exitCode) => {
+  test.each([0, 1])("returns exit %d after a trailing write/broken-pipe diagnostic", async (exitCode) => {
     // Given
     const api = makeResetApi({
       exitCode,

@@ -4,12 +4,27 @@ import { type LandoCommandWarning, type ValidationIssue, formatValidationIssuePa
 export const preexistingConfigIssuesWarning = (
   file: string,
   issues: readonly ValidationIssue[],
-): LandoCommandWarning => ({
-  code: "LANDO_CONFIG_PREEXISTING_ISSUES",
-  message: `Pre-existing issues remain in ${file}.`,
-  issues: issues.map((issue) => ({
-    ...issue,
-    suggestion: issue.suggestion ?? `Fix or unset ${formatValidationIssuePath(issue.path)} in ${file}.`,
-  })),
-  remediation: `Fix the remaining issues in ${file} with set/unset, or edit the file.`,
-});
+): LandoCommandWarning => {
+  const issueFile = ({ source }: ValidationIssue) =>
+    source && "file" in source ? (source.file ?? file) : file;
+  const otherFile = issues.some((issue) => issueFile(issue) !== file);
+  return {
+    code: "LANDO_CONFIG_PREEXISTING_ISSUES",
+    message: otherFile
+      ? "Pre-existing issues remain in the configuration."
+      : `Pre-existing issues remain in ${file}.`,
+    issues: issues.map((issue) => {
+      if (issue.suggestion !== undefined) return issue;
+      const target = issueFile(issue);
+      if (target !== file) {
+        const path = issue.displayPath ?? formatValidationIssuePath(issue.source?.path ?? issue.path);
+        return { ...issue, suggestion: path ? `Edit ${target} to fix ${path}.` : `Edit ${target}.` };
+      }
+      const path = issue.displayPath ?? formatValidationIssuePath(issue.path);
+      return { ...issue, suggestion: `Fix or unset ${path} in ${file}.` };
+    }),
+    remediation: otherFile
+      ? "Fix the remaining issues in the files shown above."
+      : `Fix the remaining issues in ${file} with set/unset, or edit the file.`,
+  };
+};

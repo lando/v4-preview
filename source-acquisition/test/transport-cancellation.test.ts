@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { makeHostGitTransport } from "@lando/git/transport";
 import { ProcessExecError } from "@lando/sdk/errors";
 import type { ProcessResult, ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect, Fiber } from "effect";
-import { makeHostGitTransport } from "../src/git.ts";
 import { disposeTestSourceStore, makeTestSourceStore, withTestSession } from "../src/testing.ts";
 
 const FULL_SHA = "a".repeat(40);

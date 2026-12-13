@@ -90,9 +90,11 @@ export const planInstalledPluginRegistryWrite = (
             name: mutation.entry.name,
             version: mutation.entry.version,
             path: mutation.entry.path,
-            ...(mutation.entry.requestedSelector === undefined
-              ? {}
-              : { requestedSelector: mutation.entry.requestedSelector }),
+            ...(mutation.entry.git !== undefined
+              ? { git: mutation.entry.git }
+              : mutation.entry.requestedSelector === undefined
+                ? {}
+                : { requestedSelector: mutation.entry.requestedSelector }),
             source: to,
           };
         case "link":

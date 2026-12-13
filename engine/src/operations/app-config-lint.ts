@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import {
   type LintLandofileOptions,
   attributeEffectiveLintIssue,
+  attributeLintIssue,
   mergeLintFindings,
   overlapsUnavailable,
   unavailableEntrySkips,
@@ -42,6 +43,7 @@ import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
 import { routerTlsTerminationIssues } from "../planner/router-tls-lint.ts";
+import { contributionId, unsupportedServiceType } from "../planner/service-types.ts";
 import { serviceUrlLintFacts, serviceUrlLintIssues } from "../planner/service-url-lint.ts";
 import { toolingDeclarationIssues } from "../planner/tooling-declaration-issues.ts";
 import { toolingDynamicIssues } from "../planner/tooling-dynamic-issues.ts";
@@ -56,6 +58,7 @@ import {
   readFrameworkEnvConfig,
   selectFrameworkEnvLintViolations,
 } from "./framework-env-shadow.ts";
+import { phpEolWarnings } from "./php-eol.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
 import { projectUserLintFindings } from "./project-user-lint.ts";
 import {
@@ -108,7 +111,36 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const diagnostic = snapshot.diagnostic;
   const landofile = snapshot.resolved ?? diagnostic?.landofile;
   const scriptFindings = yield* lintBunShellScripts(snapshot.landofilePath, landofile);
-  const violations = mergeLintFindings([...snapshot.result.violations, ...scriptFindings]);
+  const survivingTypeFindings: ConfigLintViolation[] = [];
+  if (snapshot.survivingServiceTypes?.length) {
+    const registry = yield* PluginRegistry;
+    const manifests = yield* registry.list.pipe(Effect.result);
+    if (Result.isSuccess(manifests)) {
+      const ids = manifests.success.flatMap((manifest) =>
+        (manifest.contributes?.serviceTypes ?? []).map(contributionId),
+      );
+      for (const { name, type, document } of snapshot.survivingServiceTypes) {
+        if (ids.includes(type)) continue;
+        for (const issue of unsupportedServiceType(dirname(snapshot.landofilePath), name, type, ids).issues)
+          survivingTypeFindings.push(
+            attributeLintIssue(
+              {
+                ...issue,
+                rule: "landofile.service",
+                source: { file: document.file, layer: document.layer, path: issue.path },
+              },
+              "effective",
+              [document],
+            ),
+          );
+      }
+    }
+  }
+  const violations = mergeLintFindings([
+    ...snapshot.result.violations,
+    ...scriptFindings,
+    ...survivingTypeFindings,
+  ]);
   const result = {
     ...snapshot.result,
     violations,
@@ -286,6 +318,16 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
         ...projectUserLintFindings(planned.success),
         ...systemDatabaseLintFindings(planned.success),
       );
+      for (const warning of yield* phpEolWarnings(planned.success)) {
+        planningFindings.push({
+          rule: "service.php-eol",
+          severity: "warning",
+          path: ["services", warning.context.service, "type"],
+          message: warning.message,
+          suggestion: warning.remediation,
+          scopes: ["effective"],
+        });
+      }
       if (fileSystem !== undefined && planHasPhpService(planned.success)) {
         const phpunit = yield* readPhpunitEnv(fileSystem, resolution.appRoot);
         if (phpunit !== undefined)

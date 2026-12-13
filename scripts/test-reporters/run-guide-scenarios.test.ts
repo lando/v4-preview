@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Schema from "effect/Schema";
-
+import { buildGuideScenarioTests } from "../build-guide-scenarios.ts";
+import { selectAffectedGuides } from "../guides/affected-guides.ts";
 import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "../test-timing-data.ts";
 import {
   INCLUDE_CHANGED_FLAG,
@@ -34,7 +35,7 @@ test("guide scenarios use CPU-sized isolated workers and preserve a caller's tes
   ]);
 });
 
-test.each([1, 2, 8, 24])("guide worker count is bounded by available CPUs (%s) and eight workers", (cpus) => {
+test.each([1, 2, 8, 24])("guide worker count is bounded by available CPUs (%d) and eight workers", (cpus) => {
   expect(guideScenarioTestArgs([], {}, cpus)).toContain(`--parallel=${Math.min(8, cpus)}`);
 });
 
@@ -387,6 +388,65 @@ tags: [docs]
 ${body}
 </Guide>
 `;
+
+test("a companion-only edit selects its owner and one eligible live case, then deletion clears its test", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-case-diff-"));
+  const guide = "recipes/sample/README.mdx";
+  const companion = "recipes/sample/README.cases.ts";
+  const entries = [{ feature: "sample", guide, sources: ["src/sample.ts"] }];
+  const cases = `export const cases = [
+    { id: "version", layer: "e2e", tags: [], reason: "Verify the version", run: ctx => ctx.runCli("version") },
+    { id: "later", layer: "e2e", tags: [], reason: "Verify on other hosts", platforms: ["win32"], run: ctx => ctx.runCli("version") },
+  ];`;
+  const page = '<Scenario id="read"><Step name="read"><Run command="lando version" /></Step></Scenario>';
+  const generated = "test/scenarios/generated/guides/sample";
+  try {
+    gitIn(root, "init");
+    await writeFiles(root, {
+      "src/sample.ts": "export const sample = 1;",
+      [guide]: sampleGuideMdx("sample", page),
+      [companion]: cases,
+      "docs/guides/other.mdx": sampleGuideMdx("other", page),
+      "test/scenarios/generated/guides/other/smoke.test.ts": header("docs,@smoke", "// @layer: e2e"),
+    });
+    gitIn(root, "add", ".");
+    gitIn(root, "commit", "-m", "base");
+    const base = gitIn(root, "rev-parse", "HEAD");
+    await writeFiles(root, { [companion]: cases.replace("Verify the version", "Confirm the version") });
+    gitIn(root, "add", companion);
+    gitIn(root, "commit", "-m", "edit recipe case");
+    const head = gitIn(root, "rev-parse", "HEAD");
+    const changed = gitIn(root, "diff", "--name-only", base, head).split("\n");
+    expect(changed).toEqual([companion]);
+    const affected = await selectAffectedGuides({ root, changed, entries, hostPlatform: "linux" });
+    expect(affected.diagnostics).toEqual([]);
+    expect(affected.guides.map((g) => g.guide)).toEqual([guide]);
+    await buildGuideScenarioTests(root, undefined, { onlyGuides: ["sample"] });
+    const selected = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG],
+      root,
+      { CI_BASE_SHA: base, CI_HEAD_SHA: head, LANDO_GUIDE_SCENARIO_PLATFORM: "linux" },
+      { entries },
+    );
+    expect(selected.filter((path) => path.startsWith(`./${generated}/`))).toEqual([
+      `./${generated}/version.test.ts`,
+    ]);
+    const generatedFiles = () => readdir(join(root, generated));
+    expect(await generatedFiles()).toContain("version.test.ts");
+    await rm(join(root, companion));
+    const removed = await selectAffectedGuides({
+      root,
+      changed: gitIn(root, "diff", "--name-only").split("\n"),
+      entries,
+    });
+    const onlyGuides = removed.guides.map((g) => g.guideId);
+    expect(onlyGuides).toEqual(["sample"]);
+    await buildGuideScenarioTests(root, undefined, { onlyGuides });
+    expect(await generatedFiles()).toEqual(["read.test.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15000);
 
 test("--include-changed validates flag pairing and SHA env vars and includes affected non-@smoke e2e scenarios", async () => {
   const root = await mkdtemp(join(tmpdir(), "guide-include-changed-"));

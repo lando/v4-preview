@@ -129,7 +129,6 @@ const cliEnv = (roots: Roots, extra: Record<string, string> = {}): Record<string
   LANDO_USER_CONF_ROOT: roots.conf,
   LANDO_USER_CACHE_ROOT: roots.cache,
   LANDO_PROVIDER: "lando",
-  LANDO_TELEMETRY_ENABLED: "false",
   ...extra,
 });
 

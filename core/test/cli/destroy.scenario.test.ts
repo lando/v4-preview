@@ -64,7 +64,6 @@ import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
@@ -347,7 +346,6 @@ const makeDestroyLayer = (
     }),
   );
   const baseCommandLayer = Layer.mergeAll(
-    layerTransactionGuard,
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
     stateStore.layer,
@@ -1327,7 +1325,7 @@ describe("lando destroy", () => {
     },
   );
 
-  test.each([1, 2])("renders snapshot-only and combined removal counts (%s)", (count) => {
+  test.each([1, 2])("renders snapshot-only and combined removal counts (%d)", (count) => {
     const result = {
       app: "shop",
       servicesDestroyed: [],

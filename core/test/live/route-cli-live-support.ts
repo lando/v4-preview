@@ -134,7 +134,7 @@ export const spawnRouteCommand = async (
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "BUN_BE_BUN"));
   const proc = Bun.spawn([...argv], {
     cwd,
-    env: { ...env, LANDO_TELEMETRY_ENABLED: "false", ...options.env },
+    env: { ...env, ...options.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

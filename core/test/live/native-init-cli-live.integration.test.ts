@@ -34,7 +34,7 @@ test.skipIf(prerequisite !== undefined && !required)(
       const { BUN_BE_BUN: _bunBeBun, ...env } = process.env;
       const child = Bun.spawn([binary, ...args, "--format=json"], {
         cwd: root,
-        env: { ...env, LANDO_PROVIDER: "lando", LANDO_TELEMETRY_ENABLED: "false" },
+        env: { ...env, LANDO_PROVIDER: "lando" },
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",

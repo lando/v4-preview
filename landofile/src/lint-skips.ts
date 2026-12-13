@@ -45,7 +45,7 @@ export const blockedLoadSkip = ({
     stage: "effective",
     reason: "load-failure",
     ...(source === undefined ? {} : { source }),
-    message: `Effective and resolve checks did not run because loading failed at ${cause}.`,
+    message: `Full effective validation, service resolution, and final planning did not run because loading failed at ${cause}.`,
   };
 };
 
