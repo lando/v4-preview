@@ -774,8 +774,10 @@ const buildUninstallPlanWithContributions = async (
   );
   const nestedIgnore =
     isAbsolute(gitStep.target) &&
-    [userDataRoot, userCacheRoot, userConfRoot].some((root) =>
-      isPathWithin(canonicalRoot(root), canonicalRoot(gitStep.target)),
+    [userDataRoot, userCacheRoot, userConfRoot].some(
+      (root) =>
+        isPathWithin(root, gitStep.target) ||
+        isPathWithin(canonicalRoot(root), canonicalRoot(gitStep.target)),
     );
   const checkProtectedPaths =
     mode === "purge"

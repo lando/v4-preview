@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
@@ -7,17 +7,23 @@ import { uninstall } from "../../src/operations/uninstall.ts";
 import { planGitGlobalIgnore } from "../../src/services/git-global-ignore.ts";
 import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
 
-test.skipIf(!Bun.which("git") || process.platform === "win32").each(["read-only", "outside home"])(
+test.skipIf(!Bun.which("git") || process.platform === "win32").each(["read-only", "outside home", "symlink"])(
   "purge preserves personal rules in an uneditable global excludes file (%s)",
   async (scenario) => {
     const roots = makeUninstallRoots("lando-uninstall-git-");
     const home = scenario === "outside home" ? join(roots.root, "home") : roots.root;
-    const ignore = join(roots.userConfRoot, "ignore");
+    const link = join(roots.userConfRoot, "git");
+    const dotfiles = join(home, "dotfiles", "git");
+    const ignore = join(scenario === "symlink" ? link : roots.userConfRoot, "ignore");
     const original = "# mine\n*.personal\n";
     try {
       await mkdir(roots.userConfRoot);
       await mkdir(roots.userDataRoot);
       if (home !== roots.root) await mkdir(home);
+      if (scenario === "symlink") {
+        await mkdir(dotfiles, { recursive: true });
+        await symlink(dotfiles, link);
+      }
       await writeFile(join(home, ".gitconfig"), `[core]\nexcludesFile = "${ignore}"\n`);
       await writeFile(ignore, original);
       if (scenario === "read-only") await chmod(ignore, 0o400);
@@ -27,6 +33,10 @@ test.skipIf(!Bun.which("git") || process.platform === "win32").each(["read-only"
         uninstall(options).pipe(Effect.provide(PrivateFileAccessService.layer)),
       );
       expect(result.failed).toBe(false);
+      if (scenario === "symlink") {
+        expect(await readFile(join(dotfiles, "ignore"), "utf8")).toBe(original);
+        expect(await readlink(link)).toBe(dotfiles);
+      }
       expect(await readFile(ignore, "utf8")).toBe(original);
       expect(result.steps.find((step) => step.id === "git-global-ignore")?.status).toBe("skipped");
     } finally {
