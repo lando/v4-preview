@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { withRunnerOwnedTestRoots } from "../../../scripts/test-preload-roots.ts";
+import { runSource, sourceCliTestTimeout } from "../cli/subprocess-support.ts";
 
 const rootEnvKeys = [
   "LANDO_USER_DATA_ROOT",
@@ -154,6 +163,31 @@ test("nested child inherits and parent keeps the tree", () => {
     expectReleased(dirname(root));
   });
 
+  test.each([".lando.local.ts", "node_modules"])("preload keeps %s out of its temp tree", (input) => {
+    using project = tempDir("lando-preload-project-");
+    const nested = join(project.path, "tmp");
+    mkdirSync(nested);
+    if (input === "node_modules") mkdirSync(join(project.path, input));
+    else writeFixture(project.path, input, "export default { name: 'outer' };");
+    const child = spawn(
+      [
+        process.execPath,
+        "--preload",
+        "./scripts/test-preload.ts",
+        "-e",
+        'import { tmpdir } from "node:os"; console.log(tmpdir());',
+      ],
+      childEnv({ TMPDIR: nested, TMP: nested, TEMP: nested }),
+    );
+    expect(child.exitCode, child.output).toBe(0);
+    const tree = child.stdout.trim();
+    expect(tree).toContain("lando-test-roots-");
+    expect(tree.startsWith(project.path)).toBe(false);
+    expect(existsSync(tree)).toBe(false);
+    expect(existsSync(join(project.path, input))).toBe(true);
+    expect(existsSync(nested)).toBe(true);
+  });
+
   test("caller-set root is never removed", () => {
     using dir = tempDir("lando-teardown-caller-");
     const caller = join(dir.path, "caller");
@@ -229,6 +263,39 @@ test("record root", () => {
 
 describe("runner-owned test roots", () => {
   const rootsOf = (env: Readonly<Record<string, string | undefined>>) => rootEnvKeys.map((key) => env[key]);
+
+  test.each([false, true])(
+    "a project temp directory isolates empty fixtures without hiding real ancestors (symlink: %s)",
+    async (viaLink) => {
+      using project = tempDir("lando-parent-app-");
+      using links = tempDir("lando-parent-app-link-");
+      const landofile = writeFixture(project.path, ".lando.yml", "name: parent-fixture\n");
+      const nested = join(project.path, "nested");
+      mkdirSync(nested);
+      const temp = viaLink ? join(links.path, "project-tmp") : nested;
+      if (viaLink) symlinkSync(nested, temp, process.platform === "win32" ? "junction" : "dir");
+      const env = childEnv({ TMPDIR: temp, TEMP: temp, TMP: temp });
+      const tree = await withRunnerOwnedTestRoots({ env, live: false }, async (child) => {
+        const base = child.TMPDIR;
+        if (!base) throw new Error("missing fixture temp directory");
+        const root = mkdtempSync(join(base, "empty-"));
+        const outside = await runSource({ root, env: child }, ["app:config"]);
+        expect(outside.exitCode).toBe(1);
+        expect(outside.stderr).toContain("No .lando.yml or .lando.ts found");
+        expect(outside.stderr).toContain("lando init");
+        expect(outside.stderr).not.toContain(".lando.stop");
+        const inside = await runSource({ root: nested, env: child }, ["app:config", "--format", "json"]);
+        expect(inside.exitCode, inside.stderr).toBe(0);
+        expect(JSON.parse(inside.stdout).result.landofile.name).toBe("parent-fixture");
+        return base;
+      });
+      expect(env.TMPDIR).toBe(temp);
+      expect(existsSync(tree)).toBe(false);
+      expect(readFileSync(landofile, "utf8")).toBe("name: parent-fixture\n");
+      expect(existsSync(nested)).toBe(true);
+    },
+    sourceCliTestTimeout(2),
+  );
 
   test("a generic data root fills the caller-owned slot", async () => {
     using caller = tempDir("lando-runner-caller-");

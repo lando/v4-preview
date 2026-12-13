@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
 import { ROOT_ENV_VARIABLES, suppliedRootEnvVariables } from "@lando/paths/overlay";
 
 const rootEnvKeys = [
@@ -10,6 +11,43 @@ const rootEnvKeys = [
 ] as const;
 
 let created: string | undefined;
+
+// Empty cwd fixtures need genuine root exhaustion, not a .lando.stop (which
+// changes remediation). Author imports also require no ambient node_modules.
+const inheritedFiles = [
+  ...LANDOFILE_BASENAMES.flatMap((name) => [`${name}.yml`, `${name}.ts`]),
+  ".lando.stop",
+  "node_modules",
+];
+
+const inheritedFixtureInput = (base: string): string | undefined => {
+  // Discovery may start from the supplied path or from getcwd after chdir.
+  for (const start of new Set([resolve(base), realpathSync(base)])) {
+    for (let dir = start; ; dir = dirname(dir)) {
+      const name = inheritedFiles.find((file) => existsSync(join(dir, file)));
+      if (name) return join(dir, name);
+      if (dir === dirname(dir)) break;
+    }
+  }
+  return undefined;
+};
+
+const outsideProject = (conflict: string): string => {
+  const candidates =
+    process.platform === "win32"
+      ? [process.env.LOCALAPPDATA, process.env.SystemRoot].flatMap((base) =>
+          base ? [join(base, "Temp")] : [],
+        )
+      : ["/tmp", "/var/tmp"];
+  for (const base of candidates) {
+    try {
+      if (!inheritedFixtureInput(base)) return mkdtempSync(join(realpathSync(base), "lando-test-roots-"));
+    } catch {
+      // A system temp directory may be absent or unwritable.
+    }
+  }
+  throw new Error(`Test fixtures would inherit ${conflict}. No clean writable temporary directory found.`);
+};
 
 /**
  * Fills each unset Lando root under one `lando-test-roots-*` tree. Ownership is
@@ -21,8 +59,21 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
   const unsetKeys = rootEnvKeys.filter((key) =>
     key === "LANDO_SHELL_PROFILE" ? env[key] === undefined : !supplied.includes(key),
   );
-  if (unsetKeys.length === 0) return undefined;
-  const root = mkdtempSync(join(tmpdir(), "lando-test-roots-"));
+  const base =
+    process.platform === "win32"
+      ? env.TEMP || env.TMP || tmpdir()
+      : env.TMPDIR || env.TMP || env.TEMP || tmpdir();
+  const conflict = inheritedFixtureInput(base);
+  if (!conflict && unsetKeys.length === 0) return undefined;
+  const root = conflict ? outsideProject(conflict) : mkdtempSync(join(base, "lando-test-roots-"));
+  if (conflict) {
+    // The child and its CLI subprocesses share only the disposable tree.
+    env.TMPDIR = root;
+    if (process.platform === "win32") {
+      env.TEMP = root;
+      env.TMP = root;
+    }
+  }
   for (const key of unsetKeys) env[key] = join(root, key.toLowerCase());
   return root;
 };
