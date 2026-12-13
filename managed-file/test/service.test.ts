@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import {
   mkdir,
   mkdtemp,
@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 
 import { AbsolutePath, type ManagedFile, PortablePath } from "@lando/sdk/schema";
+import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { Cause, Effect, Exit, Option, type Scope } from "effect";
 import { makeDiskBackend, makeManagedFileService, makeManagedFileServiceFactory } from "../src/service.ts";
 import { makeTestManagedFileStore } from "../src/testing.ts";
@@ -564,18 +565,12 @@ describe("ManagedFileService (disk backend)", () => {
     }
   };
 
-  const makeService = (dirs: { base: string; dataRoot: string }) =>
+  const makeService = (dirs: { base: string; dataRoot: string }, atomicWrite = writeFileAtomicScoped) =>
     makeDiskBackend({
       defaultBase: () => dirs.base,
       ledgerRoot: () => dirs.dataRoot,
       privateFileAccess: ownerOnlyFileAccess,
-    }).pipe(Effect.flatMap(makeManagedFileService));
-
-  const makeServiceForBase = (base: string, dataRoot: string) =>
-    makeDiskBackend({
-      defaultBase: () => base,
-      ledgerRoot: () => dataRoot,
-      privateFileAccess: ownerOnlyFileAccess,
+      atomicWrite,
     }).pipe(Effect.flatMap(makeManagedFileService));
 
   test("read-only ledger access does not create the ledger root", async () => {
@@ -612,6 +607,40 @@ describe("ManagedFileService (disk backend)", () => {
       expect(ledger.data.entries[0].id).toBe("d:1");
     });
   });
+
+  const marker = "# lando-generated:d:env";
+  const lf = "A=one  \n\nB=two\n";
+  const crlf = "A=one  \r\n\r\nB=two\r\n";
+  const other = `# lando-generated:d:other\r\n${crlf}`;
+  for (const [name, input, expected, expectedWrites] of [
+    ["LF", `${marker}\n${lf}`, lf, 1],
+    ["CRLF", `${marker}\r\n${crlf}`, crlf, 1],
+    ["leading BOM", `\uFEFF${marker}\r\n${crlf}`, `\uFEFF${crlf}`, 1],
+    ["another owner", other, other, 0],
+    ["missing marker", crlf, crlf, 0],
+  ] as const) {
+    test(`adopt preserves .env bytes and avoids redundant writes (${name})`, async () => {
+      await withTemp(async (dirs) => {
+        const atomicWrite = mock(writeFileAtomicScoped);
+        const service = await run(makeService(dirs, atomicWrite));
+        const mf = file({ id: "d:env", path: ".env", format: "env" });
+        const target = join(dirs.base, mf.path);
+        const expectedBytes = Buffer.from(expected);
+        await runScoped(service.apply([mf]));
+        await writeFile(target, input);
+        atomicWrite.mockClear();
+
+        await run(service.adopt(mf.path));
+        expect(atomicWrite).toHaveBeenCalledTimes(expectedWrites);
+        expect(await readFile(target)).toEqual(expectedBytes);
+
+        await run(service.adopt(mf.path));
+        expect((await runScoped(service.apply([mf]))).entries[0]?.action).toBe("skip-adopted");
+        expect(atomicWrite).toHaveBeenCalledTimes(expectedWrites);
+        expect(await readFile(target)).toEqual(expectedBytes);
+      });
+    });
+  }
 
   test("a ledger written in the legacy bucket envelope format is still readable", async () => {
     await withTemp(async (dirs) => {
@@ -655,7 +684,7 @@ describe("ManagedFileService (disk backend)", () => {
     await withTemp(async (dirs) => {
       const appRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mf-legacy-app-")));
       try {
-        const legacy = await run(makeServiceForBase(appRoot, dirs.dataRoot));
+        const legacy = await run(makeService({ ...dirs, base: appRoot }));
         const original = file({
           id: "d:legacy-scope",
           path: "legacy-scope.txt",
