@@ -265,6 +265,26 @@ const expectSyntheticWorkerExitProbe = async <A, E>(
   return result;
 };
 
+const syntheticReplacement = (root: string, onTerminate: (pid: number) => void = () => undefined) => ({
+  pid: 56789,
+  logPath: join(root, "worker.log"),
+  argv: hostProxyWorkerArgv({ ...workerEntry, appId: "demo" }),
+  writeStdin: async () => undefined,
+  readReady: async () => ({
+    _tag: "ready" as const,
+    appId: "demo",
+    sessionId: "session-2",
+    token: "secret-token-2",
+    controlToken: "control-token-2",
+    socketPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "host-proxy.sock"),
+    shimPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "lando"),
+    transport: "unix-socket" as const,
+  }),
+  terminate: async () => {
+    onTerminate(56789);
+  },
+});
+
 const workerRecord = (
   root: string,
   overrides: { readonly socketPath?: string; readonly pid?: number } = {},
@@ -849,25 +869,7 @@ console.log(JSON.stringify({
           plan,
           paths: { userDataRoot: root },
           shimArtifactPath: await fakeShim(root),
-          spawnWorker: () => ({
-            pid: 56789,
-            logPath: join(root, "worker.log"),
-            argv: hostProxyWorkerArgv({ ...workerEntry, appId: "demo" }),
-            writeStdin: async () => undefined,
-            readReady: async () => ({
-              _tag: "ready" as const,
-              appId: "demo",
-              sessionId: "session-2",
-              token: "secret-token-2",
-              controlToken: "control-token-2",
-              socketPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "host-proxy.sock"),
-              shimPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "lando"),
-              transport: "unix-socket" as const,
-            }),
-            terminate: async () => {
-              terminatedNewWorkers.push(56789);
-            },
-          }),
+          spawnWorker: () => syntheticReplacement(root, (pid) => terminatedNewWorkers.push(pid)),
         }),
         control.record.pid,
       );
@@ -1589,6 +1591,10 @@ console.log(JSON.stringify({
           plan,
           paths: { userDataRoot: root },
           shimArtifactPath: await fakeShim(root),
+          spawnWorker: () => {
+            expect(control.shutdowns()).toBe(1);
+            return syntheticReplacement(root);
+          },
         }),
         control.record.pid,
       );
