@@ -4,24 +4,20 @@ import { parseArgs } from "node:util";
 import { type Issue, classifyPulls } from "./idle-pr-report-data.ts";
 import { IdlePrReportError, refreshMergeability } from "./idle-pr-report-github.ts";
 import { collectPulls } from "./idle-pr-report-source.ts";
+import { reportCode } from "./managed-report-issue.ts";
 
-const markdownText = (value: string): string =>
-  value
-    .replace(/\s+/gu, " ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replace(/[\\|`*_[\]~]/gu, "\\$&");
+// GitHub fields are untrusted: a code span keeps mentions, links, and bidi text inert.
+const cell = (value: string): string => reportCode(value, { table: true });
 
 const issueLink = (issue: Issue, repo: string): string =>
-  `[${markdownText(issue.repository === repo ? `#${issue.number}` : `${issue.repository}#${issue.number}`)}](https://github.com/${issue.repository.split("/").map(encodeURIComponent).join("/")}/issues/${issue.number}) (${issue.state.toLowerCase()})`;
+  `[${issue.repository === repo ? `#${issue.number}` : cell(`${issue.repository}#${issue.number}`)}](https://github.com/${issue.repository.split("/").map(encodeURIComponent).join("/")}/issues/${issue.number}) (${issue.state.toLowerCase()})`;
 
-function renderMarkdown(report: ReturnType<typeof classifyPulls>, repo: string): string {
+export function renderMarkdown(report: ReturnType<typeof classifyPulls>, repo: string): string {
   const url = `https://github.com/${repo}`;
   const rows = report.rows.map((row) => {
     const run = "run" in row.ci ? row.ci.run : null;
     const ci = run
-      ? `${row.ci.state === "stale" ? "stale: " : ""}[${markdownText(run.conclusion ?? run.status ?? "unknown")} (${run.id})](${url}/actions/runs/${run.id})${row.ci.state === "stale" ? ` at \`${run.headSha}\`` : ""}`
+      ? `${row.ci.state === "stale" ? "stale: " : ""}[${cell(run.conclusion ?? run.status ?? "unknown")} (${run.id})](${url}/actions/runs/${run.id})${row.ci.state === "stale" ? ` at \`${run.headSha}\`` : ""}`
       : row.ci.state;
     const links = row.linkedIssues.items.map((issue) => issueLink(issue, repo));
     const issueState = row.linkedIssues.state;
@@ -30,7 +26,7 @@ function renderMarkdown(report: ReturnType<typeof classifyPulls>, repo: string):
     const { stack, automation, targetCi, targetOverlap } = row;
     if ("number" in stack) {
       signals.push(
-        `base PR [#${stack.number}](${url}/pull/${stack.number}) ${stack.state} (${markdownText(stack.branch)})`,
+        `base PR [#${stack.number}](${url}/pull/${stack.number}) ${stack.state} (${cell(stack.branch)})`,
       );
     } else if (stack.state === "unknown") signals.push("stack unknown");
     if ("issue" in automation) signals.push(`automation failure ${issueLink(automation.issue, repo)}`);
@@ -45,14 +41,14 @@ function renderMarkdown(report: ReturnType<typeof classifyPulls>, repo: string):
       const { state, items } = targetOverlap;
       if (items.length) {
         signals.push(
-          `${state === "truncated" ? "at least " : ""}${items.length} overlapping paths: ${items.slice(0, 3).map(markdownText).join(", ")}`,
+          `${state === "truncated" ? "at least " : ""}${items.length} overlapping paths: ${items.slice(0, 3).map(cell).join(", ")}`,
         );
       } else if (state !== "complete") signals.push("path overlap unknown");
     }
     signals.push(...row.limits.map((limit) => `truncated: ${limit}`));
     if (row.evidence.timeline === "unknown") signals.push("timeline unknown");
     return `| ${[
-      `[#${row.number}](${url}/pull/${row.number}) ${markdownText(row.title)} (${markdownText(row.author ?? "unknown author")}${row.draft ? ", draft" : ""})`,
+      `[#${row.number}](${url}/pull/${row.number}) ${cell(row.title)} (${row.author === null ? "unknown author" : cell(row.author)}${row.draft ? ", draft" : ""})`,
       row.lastSubstantive === "unknown"
         ? "unknown"
         : row.lastSubstantive === null
@@ -60,7 +56,7 @@ function renderMarkdown(report: ReturnType<typeof classifyPulls>, repo: string):
           : `${row.lastSubstantive.kind} ${row.lastSubstantive.at} · ${row.idle}`,
       `${row.baseSyncs.length} two-parent merges${row.baseSyncs[0] ? ` (latest ${row.baseSyncs[0].at})` : ""}; ${row.botTraffic.count} bot events${row.botTraffic.latestAt ? ` (latest ${row.botTraffic.latestAt})` : ""}`,
       `\`${row.headSha}\``,
-      `${markdownText(row.baseBranch)}: recorded \`${row.recordedBaseSha}\`; tip ${row.targetSha ? `\`${row.targetSha}\`` : "unknown"}`,
+      `${cell(row.baseBranch)}: recorded \`${row.recordedBaseSha}\`; tip ${row.targetSha ? `\`${row.targetSha}\`` : "unknown"}`,
       `${row.behind ?? "unknown"} behind · ${row.mergeability}`,
       `${ci}${row.ci.overdue === true ? "; no completed ci on head after 24h" : row.ci.overdue === "unknown" ? "; 24h status unknown" : ""}`,
       links.join(", "),

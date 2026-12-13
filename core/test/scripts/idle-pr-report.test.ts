@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import * as Schema from "effect/Schema";
+import { renderMarkdown } from "../../../scripts/idle-pr-report.ts";
 import {
   type Evidence,
   type PullEvidence,
@@ -392,4 +393,33 @@ test("an observed overlapping path still warrants checking when the compare caps
     targetOverlap: { state: "truncated", items: ["scripts/ci-workflows.ts"] },
   });
   expect(row?.next.action).toBe("check-overlap");
+});
+
+test("renders untrusted GitHub text as inert code spans in the Markdown table", () => {
+  const hostile = "@everyone fixes #1 https://x.test <img src=x> a|b \u202egnp.exe";
+  const report = classifyPulls(
+    complete([
+      {
+        ...pull,
+        title: hostile,
+        author: "@octocat",
+        baseBranch: "release|1",
+        stack: { state: "merged", number: 7, branch: "feat/@team" },
+        targetOverlap: { state: "complete", items: ["docs/<b>.md"] },
+      },
+    ]),
+    clock,
+  );
+  const [row] = renderMarkdown(report, "lando/v4-preview")
+    .split("\n")
+    .filter((line) => line.startsWith("| [#2519]"));
+
+  expect(row).toContain("`@everyone fixes #1 https://x.test <img src=x> a\\|b \\u{202e}gnp.exe`");
+  expect(row).toContain("(`@octocat`)");
+  expect(row).toContain("`release\\|1`: recorded");
+  expect(row).toContain("(`feat/@team`)");
+  expect(row).toContain("`docs/<b>.md`");
+  expect(row).not.toContain("\u202e");
+  // The title's pipe cannot split the row: ten cells plus the two outer bars.
+  expect(row?.split(/(?<!\\)\|/u)).toHaveLength(12);
 });
