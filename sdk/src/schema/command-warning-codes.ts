@@ -389,6 +389,17 @@ export const COMMAND_WARNING_CODES = {
     context: { providerId: "Provider whose inventory could not be read." },
     owner: "@lando/core",
   },
+  LANDO_PHP_EOL: {
+    summary: "A stock PHP service uses a version that no longer receives upstream security fixes.",
+    remediation:
+      "Choose a PHP version that still receives security fixes and works with your app, then rebuild.",
+    context: {
+      service: "Stock PHP service.",
+      version: "PHP major and minor version.",
+      eolDate: "Last UTC day of upstream security support.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_PHPUNIT_ENV_SHADOWED: {
     summary:
       "A PHP service sets a name in its container environment that the app's phpunit.xml or phpunit.xml.dist also sets for tests, so tests read the container's value; a forced entry leaves the container's value in $_SERVER, which Laravel reads before getenv().",

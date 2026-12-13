@@ -402,6 +402,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
   },
   {
+    feature: "php-eol",
+    guide: "docs/guides/services/php-version-matrix.mdx",
+    sources: ["engine/src/operations/php-eol.ts"],
+  },
+  {
     feature: "php-settings",
     guide: "docs/guides/services/php-settings.mdx",
     sources: [

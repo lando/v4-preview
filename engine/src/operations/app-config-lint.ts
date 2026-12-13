@@ -58,6 +58,7 @@ import {
   readFrameworkEnvConfig,
   selectFrameworkEnvLintViolations,
 } from "./framework-env-shadow.ts";
+import { phpEolWarnings } from "./php-eol.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
 import { projectUserLintFindings } from "./project-user-lint.ts";
 import {
@@ -317,6 +318,16 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
         ...projectUserLintFindings(planned.success),
         ...systemDatabaseLintFindings(planned.success),
       );
+      for (const warning of yield* phpEolWarnings(planned.success)) {
+        planningFindings.push({
+          rule: "service.php-eol",
+          severity: "warning",
+          path: ["services", warning.context.service, "type"],
+          message: warning.message,
+          suggestion: warning.remediation,
+          scopes: ["effective"],
+        });
+      }
       if (fileSystem !== undefined && planHasPhpService(planned.success)) {
         const phpunit = yield* readPhpunitEnv(fileSystem, resolution.appRoot);
         if (phpunit !== undefined)
