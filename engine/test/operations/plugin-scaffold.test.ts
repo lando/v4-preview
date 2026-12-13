@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "../../src/operations/plugin-scaffold";
+import {
+  PLUGIN_NEW_TEMPLATE_IDS,
+  materializePluginScaffold,
+  planPluginScaffold,
+} from "../../src/operations/plugin-scaffold";
 
 const AUTHORING = {
   devDependencies: {
@@ -18,16 +22,6 @@ const AUTHORING = {
     "@typescript/typescript6": { "@typescript/old": "npm:typescript@6.0.3" },
   },
 } as const;
-
-const scaffold = (destination: string, template: (typeof PLUGIN_NEW_TEMPLATE_IDS)[number]) =>
-  materializePluginScaffold({
-    name: "@lando/test-scaffold",
-    destination,
-    template,
-    cspace: "test",
-    description: "Scaffold test fixture",
-    authoring: AUTHORING,
-  });
 
 describe("plugin scaffold", () => {
   test("writes a portable YAML description that matches the package manifest", async () => {
@@ -52,13 +46,49 @@ describe("plugin scaffold", () => {
     }
   });
 
+  test("only includes the supported authoring pins in package.json", () => {
+    const authoring = { ...AUTHORING, name: "wrong-name", packageManager: "bun@1.2.3" };
+    const plan = planPluginScaffold({
+      name: "@lando/test-scaffold",
+      template: "bare",
+      cspace: "test",
+      description: "Scaffold test fixture",
+      authoring,
+    });
+
+    const manifest = JSON.parse(plan.files["package.json"]);
+    expect(manifest.name).toBe("@lando/test-scaffold");
+    expect(manifest).not.toHaveProperty("packageManager");
+    expect(manifest.devDependencies).toEqual(AUTHORING.devDependencies);
+    expect(manifest.overrides).toEqual(AUTHORING.overrides);
+  });
+
   for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
     test(`authors a self-contained package for ${template}`, async () => {
-      // Given: a new plugin destination with no dependency tree yet.
-      const destination = await mkdtemp(join(tmpdir(), "plugin-scaffold-"));
+      const root = await mkdtemp(join(tmpdir(), "plugin-scaffold-"));
+      const destination = join(root, "installed");
+      const preview = join(root, "planned");
+      const input = {
+        name: "@lando/test-scaffold",
+        template,
+        cspace: "test",
+        description: `Résumé: "It's Lando" 🐚`,
+        authoring: AUTHORING,
+      };
+
       try {
-        // When
-        const result = await scaffold(destination, template);
+        const plan = planPluginScaffold(input);
+        expect(await readdir(root)).toEqual([]);
+
+        const result = await materializePluginScaffold({ ...input, destination });
+        expect(await plan.materialize(preview)).toEqual({ ...result, destination: preview });
+
+        expect(Object.keys(plan.files).sort()).toEqual([...result.files]);
+        for (const [path, text] of Object.entries(plan.files)) {
+          const authored = Buffer.from(text);
+          expect(await readFile(join(destination, path))).toEqual(authored);
+          expect(await readFile(join(preview, path))).toEqual(authored);
+        }
 
         // Then: the package declares only development pins, and every one names the kit.
         const packageJson = await Bun.file(join(destination, "package.json")).json();
@@ -75,9 +105,11 @@ describe("plugin scaffold", () => {
         expect(packageJson.landoPlugin).toMatchObject({
           name: "@lando/test-scaffold",
           api: 4,
+          description: input.description,
           entry: "./src/index.ts",
           requires: { "@lando/core": "^4.0.0" },
         });
+        expect(Bun.YAML.parse(plan.files["plugin.yaml"])).toHaveProperty("description", input.description);
         expect(await Bun.file(join(destination, "tsconfig.json")).json()).toMatchObject({
           compilerOptions: { rootDir: ".", types: ["bun"], noEmit: true },
           include: ["./src/**/*.ts", "./test/**/*.ts"],
@@ -93,8 +125,8 @@ describe("plugin scaffold", () => {
           "test/plugin.test.ts",
           "tsconfig.json",
         ]);
-        expect(await Bun.file(join(destination, ".gitignore")).text()).toBe(
-          "node_modules/\ndist/\n.tsbuildinfo\n",
+        expect(plan.files[".gitignore"].split("\n")).toEqual(
+          expect.arrayContaining(["node_modules/", "dist/", ".tsbuildinfo"]),
         );
 
         // Then: the generated sources keep the documented Effect 4 shapes.
@@ -126,7 +158,7 @@ describe("plugin scaffold", () => {
           expect(sources).not.toMatch(banned);
         }
       } finally {
-        await rm(destination, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
       }
     });
   }

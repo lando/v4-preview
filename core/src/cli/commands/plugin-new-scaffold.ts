@@ -4,7 +4,7 @@ import { join } from "node:path";
 import {
   type PluginNewResult,
   type PluginScaffoldInput,
-  materializePluginScaffold,
+  planPluginScaffold,
 } from "@lando/engine/operations/plugin-scaffold";
 import { mapFailures } from "@lando/sdk/command-result";
 import { NotImplementedError, PluginAuthoringError, causeMessage } from "@lando/sdk/errors";
@@ -98,18 +98,18 @@ export const materializeStagedPlugin = Effect.fn("PluginNewScaffold.materialize"
   yield* attempt("inspect the plugin scaffold destination", () =>
     assertDestinationAvailable(scaffold.destination),
   );
+  const plan = yield* attempt("scaffold plugin", async () =>
+    planPluginScaffold({
+      ...scaffold,
+      authoring: authoringManifestPins(source.plan.descriptor),
+    }),
+  );
   return yield* Effect.acquireUseRelease(
     attempt("create the plugin scaffold stage", () => createStage(scaffold.destination, stage)),
     (created) =>
       Effect.gen(function* () {
         const scaffolded = yield* Effect.uninterruptible(
-          attempt("scaffold plugin", () =>
-            materializePluginScaffold({
-              ...scaffold,
-              destination: created,
-              authoring: authoringManifestPins(source.plan.descriptor),
-            }),
-          ),
+          attempt("scaffold plugin", () => plan.materialize(created)),
         );
         yield* preparePluginAuthoring(created, { source }).pipe(
           mapFailures(
