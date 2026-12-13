@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { isAbsolute, sep } from "node:path";
 
 /**
  * The local/bare subset of the source-locator grammar. A bare name is not a
@@ -13,12 +13,15 @@ export type LocalSourceLocator =
  * unmatched input is left to the other locator grammars, not treated as local.
  */
 export function parseLocalSourceLocator(input: string): LocalSourceLocator | undefined {
+  // A colon in a non-absolute Windows spelling may designate a scheme or SCP locator.
+  const windowsRelative = sep === "\\" && input.includes(sep) && !input.includes(":");
   if (
     input.startsWith("./") ||
     input.startsWith("../") ||
     input.startsWith("/") ||
     input.startsWith("~/") ||
-    isAbsolute(input)
+    isAbsolute(input) ||
+    windowsRelative
   ) {
     return { kind: "local", path: input };
   }

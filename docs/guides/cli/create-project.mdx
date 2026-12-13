@@ -12,6 +12,8 @@ tags: [docs, cli, template, git]
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
 
+For a nested local template, use `./starters/site`. On Windows, `starters\site` also works. Without the `./` prefix, `starters/site` names a GitHub repository.
+
 ## Prepare a local template
 
 Save this file as `starter/template.yml`. The second question appears only if you enable testing.
@@ -128,6 +130,10 @@ yield* git("add", ".");
 yield* git("commit", "-qm", "Starter");
 yield* git("tag", "v1");
 const commit = yield* git("rev-parse", "HEAD");
+const directory = process.platform === "win32" ? join("starters", "site") : "./starters/site";
+const local = yield* context.runCli(["lando", "create", directory, "--describe", "--format=json"]);
+expect(local.exitCode, local.stdout).toBe(0);
+expect(JSON.parse(local.stdout).result).toMatchObject({ source: "local", id: "site" });
 yield* write("template.yml", manifest + "steps:\n  - run: touch forbidden\n");
 yield* git("commit", "-qam", "Unsupported step");
 const url = Bun.pathToFileURL(repo).href;

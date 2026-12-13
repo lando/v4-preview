@@ -102,9 +102,10 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
 export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
   const locator = parseLocalSourceLocator(ref);
   if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
-  const root = locator.path.startsWith("~/")
-    ? resolve(home, locator.path.slice(2))
-    : resolve(cwd, locator.path);
+  const root =
+    locator.path.startsWith("~/") || locator.path.startsWith(`~${sep}`)
+      ? resolve(home, locator.path.slice(2))
+      : resolve(cwd, locator.path);
   const manifest = join(root, "template.yml");
   if (!(yield* stat(root))?.isDirectory() || !(yield* stat(manifest))?.isFile())
     return yield* Effect.fail(invalidManifest("Missing template.yml or invalid source directory."));

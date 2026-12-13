@@ -60,7 +60,7 @@ One locator grammar, `SourceLocator`, names every remote or local source: `apps:
 | Form | Resolution |
 |---|---|
 | bare id (`[a-z0-9][a-z0-9-]*`) | Bundled, then installed plugins, then the reviewed index, in that order |
-| `./`, `../`, `/`, `~/`, or an absolute path | Local directory |
+| `./`, `../`, `/`, `~/`, an absolute path, or a Windows relative path with backslashes on Windows (e.g. `.\starter`, `templates\foo`) | Local directory |
 | `owner/repo[/subdir][@ref]` | Shorthand for the `github:` form |
 | `github:owner/repo[/subdir][@ref]` | Git source on GitHub |
 | `URL[@ref][#subdir]` | HTTP(S) or SSH Git URL (including `git+` forms), scp-style `git@host:path`, or a `file:` URL naming a Git repository |
