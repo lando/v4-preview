@@ -92,6 +92,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/exec.ts"],
   },
   {
+    feature: "cli-init-source",
+    guide: "docs/guides/cli/init-from-remote.mdx",
+    sources: ["core/src/cli/commands/init-source.ts", "core/src/cli/commands/init-preparation.ts"],
+  },
+  {
     feature: "cli-logs",
     guide: "docs/guides/cli/service-logs.mdx",
     sources: ["core/src/cli/commands/logs.ts"],

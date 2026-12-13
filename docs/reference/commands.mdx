@@ -719,7 +719,6 @@ Flags:
 | `--answer` | Recipe answer in key=value form (repeatable). |
 | `--answers` | Path to a JSON answers file. |
 | `--checksum` | Expected SHA-256 of a --source=tarball archive (64 hex chars). |
-| `--full` | Use full recipe defaults instead of prompts. |
 | `--id` | Recipe id for --source=registry. |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--name` | App name (slugified for the project id). |
@@ -727,7 +726,7 @@ Flags:
 | `--option` | Recipe option in key=value form (repeatable). |
 | `--package` | npm package spec <name>[@version] (for --source=npm). |
 | `--path` | Subdirectory within a remote recipe source. |
-| `--recipe` | Recipe to apply. |
+| `--recipe` | Bundled recipe id or local directory (e.g. ./my-recipe). Non-interactive default: empty. |
 | `--registry-url` | Override the registry base URL for --source=registry or --source=npm, including npm recipe parents. |
 | `--source` | Remote recipe source (git, tarball, npm, registry). |
 | `--trust` | Allow a local recipe.ts and its imports to run on the host. |
@@ -853,7 +852,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--answer` | Recipe answer in key=value form (repeatable). |
-| `--from` | Recipe reference for the disposable scratch app (default: the bundled toolbox). |
+| `--from` | Bundled recipe id or local directory (e.g. ./my-recipe). Defaults to toolbox. |
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
 | `--service` | Service to run the command in (default: the app's primary service). |
@@ -874,7 +873,7 @@ Flags:
 | `--detach` | Return after acquiring the scratch app. |
 | `--exclude` | Add a path pattern to the .lando/fork-ignore and built-in exclusions for a fully isolated fork (repeatable; up to 128 patterns, 512 UTF-8 bytes each). |
 | `--fork` | Fork an existing app. |
-| `--from` | Recipe reference to materialize as a scratch app. |
+| `--from` | Bundled recipe id or local directory (e.g. ./my-recipe). |
 | `--hostname` | Keep this exact planned route hostname unchanged (repeatable). |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--isolate` | Scratch isolation mode. Defaults to full for forks and baked for recipes. Use cwd to share app-relative mounts from your working directory; writes can change host files. (one of `full`, `baked`, `cwd`) |

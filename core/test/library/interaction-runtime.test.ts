@@ -33,7 +33,6 @@ describe("embedding host drives apps:init non-interactively with TestInteraction
 
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         interaction: prompter,
       });
@@ -54,7 +53,6 @@ describe("embedding host drives apps:init non-interactively with TestInteraction
       const result = await withInteractionServiceOverride(interaction.service, () =>
         initApp({
           cwd: dir,
-          full: false,
           recipe: "lamp",
         }),
       );

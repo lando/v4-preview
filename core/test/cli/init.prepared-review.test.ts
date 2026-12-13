@@ -35,7 +35,6 @@ const fixture = async () => {
     cwd: root,
     recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
     recipe: "toolbox",
-    full: false,
     destination: join(root, "output"),
     userDataRoot: join(root, "state"),
     privateFileAccess: ownerOnlyFileAccess,

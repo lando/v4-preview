@@ -989,8 +989,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       checksum: Flags.string({
         description: "Expected SHA-256 of a --source=tarball archive (64 hex chars).",
       }),
-      recipe: Flags.string({ description: "Recipe to apply." }),
-      full: Flags.boolean({ description: "Use full recipe defaults instead of prompts." }),
+      recipe: Flags.string({
+        description:
+          "Bundled recipe id or local directory (e.g. ./my-recipe). Non-interactive default: empty.",
+      }),
       "agent-skills": Flags.boolean({
         description: "Install the Lando agent skill pack into the new app (off by default).",
         default: false,
@@ -1156,7 +1158,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     flags: {
       from: Flags.string({
-        description: "Recipe reference for the disposable scratch app (default: the bundled toolbox).",
+        description: "Bundled recipe id or local directory (e.g. ./my-recipe). Defaults to toolbox.",
       }),
       service: Flags.string({
         description: "Service to run the command in (default: the app's primary service).",
@@ -1183,7 +1185,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     examples: ["lando scratch --fork --isolate=cwd", "lando scratch --fork --mount-cwd=/workspace"],
     flags: {
       fork: Flags.boolean({ description: "Fork an existing app.", default: false }),
-      from: Flags.string({ description: "Recipe reference to materialize as a scratch app." }),
+      from: Flags.string({ description: "Bundled recipe id or local directory (e.g. ./my-recipe)." }),
       source: Flags.string({
         helpValue: "path",
         description:

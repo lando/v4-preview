@@ -257,7 +257,7 @@ describe("withScenarioContext", () => {
     const result = await Effect.runPromise(
       withScenarioContext({ guideId: "node-postgres", scenarioId: "init-answers" }, (context) =>
         Effect.gen(function* () {
-          const run = yield* context.runCli(["init", "--full", "--no-interactive"], {
+          const run = yield* context.runCli(["init", "--no-interactive"], {
             answers: { name: "answers-app" },
           });
           const exists = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).exists());
@@ -267,7 +267,7 @@ describe("withScenarioContext", () => {
     );
 
     expect(result.run.exitCode).toBe(0);
-    expect(result.run.command).toEqual(["init", "--full", "--no-interactive", "--answer=name=answers-app"]);
+    expect(result.run.command).toEqual(["init", "--no-interactive", "--answer=name=answers-app"]);
     expect(result.exists).toBe(true);
   });
 
@@ -603,7 +603,7 @@ describe("ScenarioContextFactory", () => {
         Effect.gen(function* () {
           expect(context.layer).toBe("scenario");
           const version = yield* context.runCli(["version"]);
-          const init = yield* context.runCli(["init", "--full", "--no-interactive"], {
+          const init = yield* context.runCli(["init", "--no-interactive"], {
             answers: { name: "seam-app" },
           });
           const created = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).exists());
