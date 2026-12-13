@@ -1,11 +1,39 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { planGitGlobalIgnore } from "../../src/services/git-global-ignore.ts";
 import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
+
+test.skipIf(!Bun.which("git") || process.platform === "win32").each(["read-only", "outside home"])(
+  "purge preserves personal rules in an uneditable global excludes file (%s)",
+  async (scenario) => {
+    const roots = makeUninstallRoots("lando-uninstall-git-");
+    const home = scenario === "outside home" ? join(roots.root, "home") : roots.root;
+    const ignore = join(roots.userConfRoot, "ignore");
+    const original = "# mine\n*.personal\n";
+    try {
+      await mkdir(roots.userConfRoot);
+      await mkdir(roots.userDataRoot);
+      if (home !== roots.root) await mkdir(home);
+      await writeFile(join(home, ".gitconfig"), `[core]\nexcludesFile = "${ignore}"\n`);
+      await writeFile(ignore, original);
+      if (scenario === "read-only") await chmod(ignore, 0o400);
+      const env = { HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" };
+      const options = sandboxUninstallOptions(roots, { env, yes: true, purge: true });
+      const result = await Effect.runPromise(
+        uninstall(options).pipe(Effect.provide(PrivateFileAccessService.layer)),
+      );
+      expect(result.failed).toBe(false);
+      expect(await readFile(ignore, "utf8")).toBe(original);
+      expect(result.steps.find((step) => step.id === "git-global-ignore")?.status).toBe("skipped");
+    } finally {
+      await rm(roots.root, { recursive: true, force: true });
+    }
+  },
+);
 
 describe.skipIf(!Bun.which("git"))("uninstall global Git ignore rules", () => {
   test.each([

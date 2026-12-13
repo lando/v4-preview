@@ -15,21 +15,20 @@ export interface GitIgnoreHost {
   readonly userDataRoot: string;
 }
 
-const safePath = (path: string) =>
-  hostPathIsAbsolute(path) && !/[\0\r\n\ufffd]|(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(path);
+const knownAbsolutePath = (path: string) => hostPathIsAbsolute(path) && !/[\0\r\n\ufffd]/u.test(path);
+const safePath = (path: string) => knownAbsolutePath(path) && !/(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(path);
 
-/** Only paths owned by the user's home or config directory may be considered for editing. */
 export const findExcludesFile = Effect.fnUntraced(function* ({ env }: GitIgnoreHost) {
   const home = resolveHostHome({ env });
   const path = (env.PATH ?? env.Path ?? "")
     .split(delimiter)
     .filter((dir) => safePath(dir))
     .join(delimiter);
-  if ((!env.HOME && !env.USERPROFILE) || !path) return "unavailable" as const;
+  if ((!env.HOME && !env.USERPROFILE) || !path) return { status: "unavailable" } as const;
   const config = env.XDG_CONFIG_HOME || join(home, ".config");
-  if (!safePath(home) || !safePath(config)) return "unsafe" as const;
+  if (!safePath(home) || !safePath(config)) return { status: "unsafe" } as const;
   const global = env.GIT_CONFIG_GLOBAL;
-  if (global !== undefined && !safePath(global)) return "unsafe" as const;
+  if (global !== undefined && !safePath(global)) return { status: "unsafe" } as const;
   const runner =
     Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner)) ?? BunProcessRunner.service;
   const discovery = yield* readGlobalExcludesConfig(runner, {
@@ -45,7 +44,7 @@ export const findExcludesFile = Effect.fnUntraced(function* ({ env }: GitIgnoreH
   switch (discovery.status) {
     case "unsafe":
     case "unavailable":
-      return discovery.status;
+      return { status: discovery.status } as const;
     case "absent":
       file = join(config, "git", "ignore");
       break;
@@ -55,17 +54,27 @@ export const findExcludesFile = Effect.fnUntraced(function* ({ env }: GitIgnoreH
     default:
       return discovery satisfies never;
   }
-  if (!safePath(file) || /(?:^|[\\/])\.git(?:[\\/]|$)/iu.test(file)) return "unsafe" as const;
+  if (!knownAbsolutePath(file)) return { status: "unsafe" } as const;
+  // Preserve the raw path for purge: resolving ".." lexically can cross a symlink.
+  if (!safePath(file)) return { status: "unsafe", discoveredPath: file } as const;
+  const discoveredPath = resolve(file);
   const base = [home, config].find((root) => isPathWithin(root, file));
+  // A discovered path can warrant purge protection even when we must never edit it.
   if (
     !base ||
-    resolve(base) === resolve(file) ||
+    /(?:^|[\\/])\.git(?:[\\/]|$)/iu.test(file) ||
+    resolve(base) === discoveredPath ||
     [join(home, ".gitconfig"), join(config, "git", "config"), global, origin].some(
-      (source) => source !== undefined && resolve(source) === resolve(file),
+      (source) => source !== undefined && resolve(source) === discoveredPath,
     )
   )
-    return "unsafe" as const;
-  return { file: resolve(file), base: resolve(base), origin, roots: [home, config] };
+    return { status: "unsafe", discoveredPath } as const;
+  return {
+    status: "editable",
+    discoveredPath,
+    target: { file: discoveredPath, base: resolve(base), origin, roots: [home, config] },
+    probe: { runner, path, systemRoot: env.SystemRoot },
+  } as const;
 });
 
 interface Target {

@@ -1,3 +1,4 @@
+import { makeGitIgnoreProbe } from "@lando/git/repository";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Result } from "effect";
 import { type GitIgnoreHost, findExcludesFile, readExcludesFile } from "./git-global-ignore-file.ts";
@@ -6,14 +7,25 @@ const patterns = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".la
 const begin = "# >>> LANDO4 gitignore";
 const end = "# <<< LANDO4 gitignore <<<\n";
 
-/** Match only global, unanchored entries. A user's own entries never become Lando's. */
-const missingPatterns = (content: string) => {
-  const lines = content
+const possibleEntries = Array.from({ length: (1 << patterns.length) - 1 }, (_, index) =>
+  patterns.filter((_, bit) => (index + 1) & (1 << bit)),
+);
+
+// A scoped positive cannot guarantee coverage at every depth. A scoped exception can
+// break that guarantee wherever it applies, so conservatively check its basename too.
+// Git, not this projection, interprets the wildcards and decides which rule wins.
+const basenameRules = (content: string) =>
+  content
     .replace(/^\uFEFF/u, "")
     .split(/\r?\n/u)
-    .map((line) => line.replace(/ +$/u, ""));
-  return patterns.filter((pattern) => lines.lastIndexOf(pattern) <= lines.lastIndexOf(`!${pattern}`));
-};
+    .flatMap((line) => {
+      if (line.startsWith("#") || /\/ *$/u.test(line)) return [];
+      const negated = line.startsWith("!");
+      const pattern = (negated ? line.slice(1) : line).replace(/^(?:\*{2,}\/)+/u, "");
+      if (!pattern.includes("/")) return [negated ? `!${pattern}` : pattern];
+      return negated ? [`!${pattern.slice(pattern.lastIndexOf("/") + 1)}`] : [];
+    })
+    .join("\n");
 
 const render = (owner: string, entries: readonly string[], separator: string) => {
   const body = `${entries.join("\n")}\n`;
@@ -30,7 +42,14 @@ type Edit =
   | { readonly ownership: "owned"; readonly install?: string; readonly remove: string }
   | { readonly ownership: "foreign"; readonly install?: never; readonly remove?: never };
 
-const edits = (content: string, owner: string, missing: readonly string[]): Edit => {
+const edits = Effect.fnUntraced(function* (
+  {
+    content,
+    owner,
+    missing,
+  }: { readonly content: string; readonly owner: string; readonly missing: readonly string[] },
+  missingPatterns: (content: string) => Effect.Effect<readonly string[], unknown>,
+): Effect.fn.Return<Edit, unknown> {
   const start = content.indexOf(begin);
   const finish = content.indexOf(end);
   if (start === -1 && !content.includes(end.trimEnd())) {
@@ -54,44 +73,64 @@ const edits = (content: string, owner: string, missing: readonly string[]): Edit
   const body = block.slice(stamp[0].length, -end.length);
   const lines = body.split("\n");
   const present = patterns.filter((pattern) => lines.includes(pattern));
-  const desired = missingPatterns(before + after);
+  if (body !== present.map((line) => `${line}\n`).join("")) return { ownership: "modified" };
   for (const separator of ["", "\n"]) {
     if (!before.endsWith(separator)) continue;
     const prefix = before.slice(0, before.length - separator.length);
+    const remove = (after ? before : prefix) + after;
     const unchanged = render(owner, present, separator) === separator + block;
     if (unchanged) {
-      const remove = (after ? before : prefix) + after;
       if (!missing.length) return { ownership: "owned", remove };
+      const desired = yield* missingPatterns(remove);
       return { ownership: "owned", remove, install: appendBlock(remove, owner, desired) };
     }
     // Restore a deleted entry on setup only when the original stamp proves exactly what was
     // deleted, and there is no other edit inside the block. Purge never removes an edited block.
-    if (
-      missing.length &&
-      present.every((line) => desired.includes(line)) &&
-      body === present.map((line) => `${line}\n`).join("") &&
-      render(owner, desired, separator).startsWith(separator + stamp[0])
-    )
-      return { ownership: "modified", install: prefix + render(owner, desired, separator) + after };
+    if (!missing.length) continue;
+    const original = possibleEntries.find(
+      (entries) =>
+        present.every((line) => entries.includes(line)) &&
+        render(owner, entries, separator).startsWith(separator + stamp[0]),
+    );
+    if (original === undefined) continue;
+    const restored = prefix + render(owner, original, separator) + after;
+    if (!(yield* missingPatterns(restored)).length) return { ownership: "modified", install: restored };
+    const desired = yield* missingPatterns(remove);
+    return { ownership: "modified", install: appendBlock(remove, owner, desired) };
   }
   return { ownership: "modified" };
-};
+});
 
-/** Inspection is read-only. Only setup and a confirmed purge run the corresponding edit. */
-export const planGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function* (host: GitIgnoreHost) {
-  const target = yield* findExcludesFile(host);
-  if (typeof target === "string") return { status: target } as const;
-  const read = yield* readExcludesFile(target, host.userDataRoot).pipe(Effect.result);
-  if (Result.isFailure(read)) return { status: "unsafe" } as const;
+/** Purge must protect a discovered excludes file whether or not we can edit it. */
+export const inspectGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function* (host: GitIgnoreHost) {
+  const found = yield* findExcludesFile(host);
+  const discoveredPath = "discoveredPath" in found ? found.discoveredPath : undefined;
+  if (found.status !== "editable") return { discoveredPath, plan: { status: found.status } } as const;
+  const read = yield* readExcludesFile(found.target, host.userDataRoot).pipe(Effect.result);
+  if (Result.isFailure(read)) return { discoveredPath, plan: { status: "unsafe" } } as const;
   const { root, content, replace } = read.success;
-  const missing = missingPatterns(content);
-  const edit = edits(content, sha256Hex(root), missing);
+  const planned = yield* Effect.gen(function* () {
+    const probe = yield* makeGitIgnoreProbe(found.probe, patterns);
+    const missingPatterns = (candidate: string) => probe(`#\n${basenameRules(candidate)}\n`);
+    const missing = yield* missingPatterns(content);
+    const edit = yield* edits({ content, owner: sha256Hex(root), missing }, missingPatterns);
+    return { missing, edit };
+  }).pipe(Effect.scoped, Effect.result);
+  if (Result.isFailure(planned)) return { discoveredPath, plan: { status: "unsafe" } } as const;
+  const { missing, edit } = planned.success;
   return {
-    status: "inspected",
-    path: target.file,
-    missing,
-    ownership: edit.ownership,
-    install: edit.install === undefined ? undefined : replace(edit.install),
-    remove: edit.remove === undefined ? undefined : replace(edit.remove),
+    discoveredPath,
+    plan: {
+      status: "inspected",
+      path: found.target.file,
+      missing,
+      ownership: edit.ownership,
+      install: edit.install === undefined ? undefined : replace(edit.install),
+      remove: edit.remove === undefined ? undefined : replace(edit.remove),
+    },
   } as const;
 });
+
+/** Inspection is read-only. Only setup and a confirmed purge run the corresponding edit. */
+export const planGitGlobalIgnore = (host: GitIgnoreHost) =>
+  inspectGitGlobalIgnore(host).pipe(Effect.map(({ plan }) => plan));

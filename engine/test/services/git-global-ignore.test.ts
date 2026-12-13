@@ -124,6 +124,51 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
     expect(await readFile(file, "utf8")).toBe(original);
   });
 
+  test.each([
+    ["!.lando.local.*", false],
+    ["!.lando.local.*", true],
+    ["!app/.lando.local.*", false],
+  ] as const)("repairs trailing %s (block entry removed: %s)", async (exception, removed) => {
+    const file = await install();
+    const installed = await readFile(file, "utf8");
+    const userRules = `# keep my exception for other local files\n${exception}\n`;
+    const changed = (removed ? installed.replace(".lando.local.ts\n", "") : installed) + userRules;
+    await writeFile(file, changed);
+    const diagnosis = await inspect();
+    expect(diagnosis).toMatchObject({
+      missing: [".lando.local.yml", ".lando.local.ts"],
+      ownership: removed ? "modified" : "owned",
+    });
+    if (removed) expect(diagnosis).toMatchObject({ remove: undefined });
+    expect(await readFile(file, "utf8")).toBe(changed);
+
+    await install();
+    const repo = join(home, "repo");
+    await mkdir(join(repo, "app"), { recursive: true });
+    const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, env: environment() });
+    expect(git(["init", "-q"]).exitCode).toBe(0);
+    const paths = [".lando.local.yml", ".lando.local.ts", "app/.lando.local.yml", "app/.lando.local.ts"];
+    const result = git(["check-ignore", "--", ...paths]);
+    expect(result.stdout.toString().trimEnd().split("\n")).toEqual(paths);
+    const repaired = await inspect();
+    if (repaired.status !== "inspected" || !repaired.remove) throw new Error("Missing owned removal");
+    expect(repaired.missing).toEqual([]);
+    expect(repaired.install).toBeUndefined();
+    expect(await Effect.runPromise(repaired.remove)).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(userRules);
+  });
+
+  test("ordered home rules can cover basenames, but root-only and directory rules cannot", async () => {
+    const file = join(home, ".config", "git", "ignore");
+    const original =
+      ".lando.local.*\n!.lando.local.*\n**/.lando.local.[[:lower:]]*\n/.lando.user.yml\n.lando.user.ts/\n";
+    await mkdir(join(home, ".config", "git"), { recursive: true });
+    await writeFile(file, original);
+    expect(await inspect()).toMatchObject({ missing: [".lando.user.yml", ".lando.user.ts"] });
+    await install();
+    expect(await inspect()).toMatchObject({ missing: [], install: undefined });
+  });
+
   test("concurrent and in-block edits are never overwritten", async () => {
     const file = await install();
     const plan = await inspect();
