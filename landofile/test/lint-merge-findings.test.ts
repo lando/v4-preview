@@ -36,7 +36,7 @@ describe("mergeLintFindings", () => {
     const displayPath = "services.web.schedule[name=report].every";
     const authored = { ...base, displayPath };
     const indexed = finding({ ...base, scopes: ["effective"] });
-    const combined = { ...base, displayPath, scopes: ["fragment", "effective"] };
+    const combined = finding({ ...base, displayPath, scopes: ["fragment", "effective"] });
     expect(mergeLintFindings([authored, indexed])).toEqual([combined]);
     expect(mergeLintFindings([indexed, authored])).toEqual([combined]);
   });
