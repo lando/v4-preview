@@ -4,7 +4,7 @@ import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/oper
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
-import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
+import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { compileTemplateSource, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -102,10 +102,9 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
 export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
   const locator = parseLocalSourceLocator(ref);
   if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
-  const root =
-    locator.path.startsWith("~/") || locator.path.startsWith(`~${sep}`)
-      ? resolve(home, locator.path.slice(2))
-      : resolve(cwd, locator.path);
+  const root = isHomeRelativeSource(locator.path)
+    ? resolve(home, locator.path.slice(2))
+    : resolve(cwd, locator.path);
   const manifest = join(root, "template.yml");
   if (!(yield* stat(root))?.isDirectory() || !(yield* stat(manifest))?.isFile())
     return yield* Effect.fail(invalidManifest("Missing template.yml or invalid source directory."));

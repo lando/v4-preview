@@ -8,6 +8,9 @@ export type LocalSourceLocator =
   | { readonly kind: "bare"; readonly name: string }
   | { readonly kind: "local"; readonly path: string };
 
+export const isHomeRelativeSource = (input: string): boolean =>
+  input.startsWith("~/") || input.startsWith(`~${sep}`);
+
 /**
  * Classify syntax without touching the filesystem or expanding a path. An
  * unmatched input is left to the other locator grammars, not treated as local.
@@ -19,7 +22,7 @@ export function parseLocalSourceLocator(input: string): LocalSourceLocator | und
     input.startsWith("./") ||
     input.startsWith("../") ||
     input.startsWith("/") ||
-    input.startsWith("~/") ||
+    isHomeRelativeSource(input) ||
     isAbsolute(input) ||
     windowsRelative
   ) {
