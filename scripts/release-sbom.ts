@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
 import { basename, dirname, join } from "node:path/posix";
-import { authoringKitComponents } from "./authoring-kit-components.ts";
-import { CI_PLATFORMS } from "./ci-platforms.ts";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
+import { CI_PLATFORMS, releaseBinaryFileName } from "./ci-platforms.ts";
+import { compiledBinaryInventory } from "./compiled-binary-inventory.ts";
+import { readPackageMetadata } from "./compiled-binary-licenses.ts";
+import { releasePackageWorkspaces } from "./prepare-npm-dev-packages.ts";
 
 export type ReleaseSbomArtifactKind = "binary" | "library" | "installer" | "trust-root";
 
@@ -34,8 +38,7 @@ interface ReleaseManifest {
   readonly artifacts: Record<string, ReleaseManifestArtifactEntry>;
 }
 
-const repoPackageJson = new URL("../package.json", import.meta.url);
-const corePackageJson = new URL("../core/package.json", import.meta.url);
+const repoRoot = resolve(import.meta.dirname, "..");
 const containerHelperLandofile = new URL("../core/container-helper/.lando.yml", import.meta.url);
 
 /** Go toolchain that builds the embedded in-container helper, from its pinned builder image. */
@@ -45,31 +48,11 @@ const containerHelperGoVersion = async (): Promise<string> => {
     throw new Error("core/container-helper/.lando.yml does not pin a golang image version.");
   return match[1];
 };
-const sdkPackageJson = new URL("../sdk/package.json", import.meta.url);
 const artifactFormatError = "--artifact must be formatted as <binary|library>:<path>";
 
 const normalizeManifestPath = (path: string): string => path.replace(/^\.\//, "");
 
-const sha256File = async (path: string): Promise<string> => {
-  const bytes = await readFile(path);
-  return createHash("sha256").update(bytes).digest("hex");
-};
-
-const sha256Text = (text: string): string => createHash("sha256").update(text).digest("hex");
-
-const packageVersion = async (packageJsonUrl: URL, fallback: string): Promise<string> => {
-  try {
-    const parsed = JSON.parse(await readFile(packageJsonUrl, "utf8"));
-    if (typeof parsed === "object" && parsed !== null && "version" in parsed) {
-      const version = parsed.version;
-      if (typeof version === "string" && version.length > 0) return version;
-    }
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return fallback;
-    throw error;
-  }
-  return fallback;
-};
+const sha256 = (bytes: string | Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 const sbomPathForArtifact = (artifactPath: string, version: string): string => {
   const normalized = normalizeManifestPath(artifactPath);
@@ -142,7 +125,7 @@ const assertGeneratedManifestSboms = async (manifest: ReleaseManifest): Promise<
     if (sbom === undefined || sbom.path === "" || sbom.sha256 === "") {
       throw new Error(`Release manifest artifact ${name} lacks a matching SBOM.`);
     }
-    const actualSbomSha = await sha256File(sbom.path);
+    const actualSbomSha = sha256(await readFile(sbom.path));
     if (actualSbomSha !== sbom.sha256) {
       throw new Error(`Release manifest artifact ${name} has an SBOM checksum mismatch.`);
     }
@@ -150,40 +133,82 @@ const assertGeneratedManifestSboms = async (manifest: ReleaseManifest): Promise<
 };
 
 const readPackageComponents = async (
-  releaseVersion: string,
-  target: string | undefined,
+  kind: ReleaseSbomArtifactKind,
+  artifactName: string,
+  version: string,
+  bytes: Buffer,
 ): Promise<ReadonlyArray<Record<string, unknown>>> => {
-  const [coreVersion, sdkVersion, goVersion] = await Promise.all([
-    packageVersion(corePackageJson, releaseVersion),
-    packageVersion(sdkPackageJson, releaseVersion),
-    containerHelperGoVersion(),
-  ]);
+  if (kind === "installer" || kind === "trust-root") return [];
+  if (kind === "library")
+    return ["@lando/core", "@lando/sdk"].map((name) => ({ type: "library", name, version }));
+
+  const platform = CI_PLATFORMS.find((candidate) => releaseBinaryFileName(candidate) === artifactName);
+  if (platform === undefined) throw new Error(`Unknown release binary target: ${artifactName}`);
+  const { roots, archive, inputs } = await compiledBinaryInventory(platform.id, version);
+  // Bun inserts its own hash before .gz. The packer's digest binds the archive name to
+  // the target, SDK and locked toolchain, even after the executable is moved or signed.
+  if (!bytes.includes(basename(archive, ".gz")))
+    throw new Error(
+      `${artifactName} does not contain the expected ${platform.id} authoring kit. Rebuild from these release inputs.`,
+    );
+  const packages = await Promise.all([...roots].map(readPackageMetadata));
+  // Runtime and authoring dependencies overlap. Keep distinct installed versions of each package.
+  const npm = new Map(packages.map((pkg) => [`${pkg.name}@${pkg.version}`, pkg]));
+  const components: Record<string, unknown>[] = [];
+  for (const [, pkg] of [...npm].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    components.push({
+      type: "library",
+      name: pkg.name,
+      version: pkg.version,
+      ...(pkg.license === undefined ? {} : { licenses: [{ expression: pkg.license }] }),
+    });
+  }
+
+  // Workspace versions are stamped at release. Only report packages contributing to this bundle.
+  for (const path of releasePackageWorkspaces) {
+    const directory = resolve(repoRoot, path);
+    if (!inputs.some((input) => input.startsWith(directory + sep))) continue;
+    const { name } = await readPackageMetadata(directory);
+    components.push({ type: "library", name, version });
+  }
+  if (inputs.includes(resolve(repoRoot, "scaffold/src/generated/bundled-recipes.ts"))) {
+    for (const {
+      manifest: { snapshot },
+    } of BUNDLED_RECIPES) {
+      const { packageName, manifestVersion, contentDigest } = snapshot.identity;
+      components.push({
+        type: "data",
+        name: packageName,
+        version: manifestVersion,
+        hashes: [{ alg: "SHA-256", content: contentDigest.slice("sha256:".length) }],
+        components: snapshot.assets.map(({ dest, digest }) => ({
+          type: "file",
+          name: dest,
+          hashes: [{ alg: "SHA-256", content: digest.slice("sha256:".length) }],
+        })),
+      });
+    }
+  }
   return [
-    { type: "library", name: "@lando/core", version: coreVersion },
-    { type: "library", name: "@lando/sdk", version: sdkVersion },
+    ...components,
     { type: "platform", name: "bun", version: Bun.version },
     {
       type: "library",
       name: "go-stdlib",
-      version: goVersion,
+      version: await containerHelperGoVersion(),
       description: "Go standard library and runtime statically linked into the in-container helper",
       licenses: [{ license: { id: "BSD-3-Clause" } }],
     },
-    ...(target === undefined ? [] : await authoringKitComponents(target)),
   ];
 };
-
-/** Release target a binary artifact name identifies, e.g. `lando-linux-x64` or `lando-windows-x64.exe`. */
-const artifactTarget = (artifactName: string): string | undefined =>
-  CI_PLATFORMS.find((platform) => artifactName.startsWith(`lando-${platform.id}`))?.id;
 
 const buildCycloneDxSbom = async (
   artifact: ReleaseSbomArtifactInput,
   version: string,
   artifactSha256: string,
+  bytes: Buffer,
 ): Promise<Record<string, unknown>> => {
   const artifactName = basename(normalizeManifestPath(artifact.path));
-  const target = artifact.kind === "binary" ? artifactTarget(artifactName) : undefined;
   return {
     bomFormat: "CycloneDX",
     specVersion: "1.6",
@@ -194,7 +219,7 @@ const buildCycloneDxSbom = async (
           {
             type: "application",
             name: "@lando/core release-sbom",
-            version: await packageVersion(repoPackageJson, version),
+            version,
           },
         ],
       },
@@ -206,7 +231,7 @@ const buildCycloneDxSbom = async (
         properties: [{ name: "lando:artifact-kind", value: artifact.kind }],
       },
     },
-    components: await readPackageComponents(version, target),
+    components: await readPackageComponents(artifact.kind, artifactName, version, bytes),
   };
 };
 
@@ -221,9 +246,10 @@ export const generateReleaseSboms = async ({
   for (const artifact of artifacts) {
     const normalizedPath = normalizeManifestPath(artifact.path);
     const artifactName = basename(normalizedPath);
-    const artifactSha256 = await sha256File(artifact.path);
+    const bytes = await readFile(artifact.path);
+    const artifactSha256 = sha256(bytes);
     const sbomPath = sbomPathForArtifact(artifact.path, version);
-    const sbom = await buildCycloneDxSbom(artifact, version, artifactSha256);
+    const sbom = await buildCycloneDxSbom(artifact, version, artifactSha256, bytes);
     const sbomJson = `${JSON.stringify(sbom, null, 2)}\n`;
     await mkdir(dirname(sbomPath), { recursive: true });
     await writeFile(sbomPath, sbomJson, "utf8");
@@ -231,7 +257,7 @@ export const generateReleaseSboms = async ({
       kind: artifact.kind,
       path: normalizedPath,
       sha256: artifactSha256,
-      sbom: { path: normalizeManifestPath(sbomPath), sha256: sha256Text(sbomJson) },
+      sbom: { path: normalizeManifestPath(sbomPath), sha256: sha256(sbomJson) },
     };
   }
 
