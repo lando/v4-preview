@@ -1379,6 +1379,7 @@
       "decodeKeymapConfig",
       "describeFailure",
       "escapeDiagnosticText",
+      "formatDiagnosticPaths",
       "formatDurationSuffix",
       "formatLockHolder",
       "formatLockWaitNotice",

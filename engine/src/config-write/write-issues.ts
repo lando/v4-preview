@@ -1,5 +1,7 @@
 import type { ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
+import { resolveSelector } from "./dot-path.ts";
 import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
+import { authoredTreesEqual } from "./yaml-verify.ts";
 
 export interface DecodeAttempt {
   readonly label: string;
@@ -57,9 +59,24 @@ export const mergeAttemptIssues = (attempts: readonly DecodeAttempt[]): Validati
   return merged;
 };
 
+/** A rejected candidate may have introduced or renamed the entry. Only advertise a
+ * selector for the edit target when it still addresses that entry before the write. */
+export const originalIssueSelector = (
+  issue: ValidationIssue,
+  tree: unknown,
+  file: string,
+): ValidationIssue => {
+  const { displayPath, source, ...rest } = issue;
+  if (displayPath === undefined || !source || !("file" in source) || source.file !== file) return issue;
+  const resolved = resolveSelector(tree, displayPath);
+  return resolved._tag === "Resolved" && authoredTreesEqual(resolved.path, source.path)
+    ? issue
+    : { ...rest, source };
+};
+
 export const failureRemediation = (
   attempts: readonly DecodeAttempt[],
-  selector: { readonly key: string; readonly path: ValidationIssuePath },
+  selector: { readonly file: string; readonly key: string; readonly path: ValidationIssuePath },
   schema: ConfigSchemaName | undefined,
 ): string => {
   const identities = attempts.map((attempt) =>
@@ -71,7 +88,15 @@ export const failureRemediation = (
   const schemaRejected = issues.some((issue) => issue.kind !== undefined);
   const summary = schema === undefined ? undefined : configKeySummary(schema, selector.path);
   const suggestion = issues.find((issue) => issue.suggestion !== undefined)?.suggestion;
-  const takes = summary === undefined ? "" : `\`${selector.key}\` takes ${summary}. `;
+  const display = issues.find(
+    ({ displayPath, source }) =>
+      displayPath !== undefined &&
+      source &&
+      "file" in source &&
+      source.file === selector.file &&
+      authoredTreesEqual(source.path, selector.path),
+  )?.displayPath;
+  const takes = summary === undefined ? "" : `\`${display ?? selector.key}\` takes ${summary}. `;
   const fix = suggestion === undefined ? "" : `${suggestion} `;
   const lead = schemaRejected ? takes : fix;
   const typeHint = new Set(identities).size > 1 ? ", or pass `--type` to force how the value is parsed" : "";

@@ -546,7 +546,7 @@ lando app:config get 'services.web.schedule[name="nightly [eu]"]'
 lando app:config get 'x-items["display.name"=Report]'
 ```
 
-`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. Diagnostics such as lint issues still print index paths like `services.web.schedule[1].every`.
+`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. When a job has a unique literal name in the file that declares it, lint and validation show a selector like `services.web.schedule[name=report].every`. If two jobs share the name, use the index shown in the diagnostic. JSON keeps the indexes in `path` and `source.path` and gives the named selector in `displayPath` when available.
 
 #### When Lando refuses an edit
 
@@ -1283,6 +1283,68 @@ expect(saved).not.toContain("x-buffer");
 }`} />
     </Step>
   </Scenario>
+  <Scenario id="named-job-diagnostics" render={false} reason="A diagnostic selector must identify a job in the file the user can edit">
+    <Step name="repair-after-reordering">
+      <Run runtime="library" displayCode="lando app:config:lint" code={`{
+const file = join(context.testDir, ".lando.yml");
+const header = "name: named-jobs\nservices:\n  web:\n    type: node:22\n    port: 3000\n    schedule:\n";
+const backup = '      - name: backup\n        every: "@hourly"\n        run: echo backup\n';
+const report = '      - name: report\n        every: "invalid"\n        run: echo report\n';
+yield* Effect.promise(() => Bun.write(file, header + backup + report));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout + lint.stderr).toBe(1);
+const { result } = JSON.parse(lint.stdout);
+const path = ["services", "web", "schedule", 1, "every"];
+expect(result).toMatchObject({ valid: false, violations: [{
+  path, source: { path, layer: "canonical" }, displayPath: "services.web.schedule[name=report].every",
+}] });
+const preview = yield* context.runCli("lando app:config set 'services.web.schedule[1].name' fresh --dry-run --format=json");
+expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+expect(JSON.parse(preview.stdout).warnings[0].issues[0]).not.toHaveProperty("displayPath");
+yield* Effect.promise(() => Bun.write(file, header + report + backup));
+const set = yield* context.runCli(["lando", "app:config", "set", result.violations[0].displayPath, "@daily"]);
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(header + report.replace("invalid", "@daily") + backup);
+}`} />
+    </Step>
+    <Step name="reject-a-buffer-only-name">
+      <Run runtime="library" displayCode="lando app:config edit" code={`{
+const file = join(context.testDir, ".lando.yml");
+const saved = yield* Effect.promise(() => Bun.file(file).text());
+const buffer = saved.replace("name: report", "name: fresh").replace("@daily", "invalid");
+const editor = join(context.testDir, "editor.ts");
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(process.argv[2], " + JSON.stringify(buffer) + ");"));
+const edit = yield* context.runCli(["lando", "app:config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"]);
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
+const { error } = JSON.parse(edit.stdout);
+const path = ["services", "web", "schedule", 0, "every"];
+expect(error).toMatchObject({ _tag: "LandofileWriteValidationError", issues: [{ path, source: { path, layer: "canonical" } }] });
+expect(error.issues[0]).not.toHaveProperty("displayPath");
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(saved);
+}`} />
+    </Step>
+    <Step name="locate-the-invalid-base-job">
+      <Run runtime="library" displayCode="lando app:config set services.web.port 3100" code={`{
+const base = join(context.testDir, ".lando.base.yml");
+const content = "services:\n  web:\n    schedule:\n      - name: nightly\n        every: invalid\n        run: echo nightly\n";
+yield* Effect.promise(() => Bun.write(base, content));
+const set = yield* context.runCli("lando app:config set services.web.port 3100 --format=json");
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+const { warnings } = JSON.parse(set.stdout);
+const path = ["services", "web", "schedule", 0, "every"];
+expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_PREEXISTING_ISSUES", issues: [{
+  path, source: { path, layer: "base" }, displayPath: "services.web.schedule[name=nightly].every",
+}] }]);
+const [warning] = warnings;
+const [issue] = warning.issues;
+expect(issue.source.file).toEndWith(".lando.base.yml");
+expect(issue.suggestion).toContain(issue.source.file);
+expect(issue.suggestion).toContain(issue.displayPath);
+expect(warning.message + warning.remediation + issue.suggestion).not.toContain(".lando.yml");
+expect(yield* Effect.promise(() => Bun.file(base).text())).toBe(content);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="list-item-field-edits" render>
     <Step name="scaffold-list-entries">
       <UseFixture name="list-item-edits" />
@@ -1296,6 +1358,9 @@ expect(saved).not.toContain("x-buffer");
       <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: web\\.lndo\\.site\\n        # API traffic only\\n    schedule:\\n" }} />
     </Step>
     <Hidden reason="A dry run of a list-entry replacement leaves the file byte for byte">
+      <Step name="identify-invalid-job-by-name">
+        <Verify command="lando app:config set 'services.web.schedule[1].every' invalid --format=json" expectExit={1} expect={{ stdout: { regex: "\"displayPath\":\\s*\"services\\.web\\.schedule\\[name=report\\]\\.every\"" } }} />
+      </Step>
       <Step name="preview-schedule-entry">
         <Run command={`lando app:config set 'services.web.schedule[1]' "{name: nightly, every: 0 2 * * *, run: echo nightly}" --type yaml --dry-run --format=json`} />
         <Verify file="list-item-edits/.lando.yml" expect={{ regex: "      - name: report\\n        every: \"0 6 \\* \\* 1-5\"\\n        run: node --version\\n$" }} />

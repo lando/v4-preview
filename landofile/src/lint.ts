@@ -43,12 +43,13 @@ export const mergeLintFindings = (
   findings: ReadonlyArray<ConfigLintViolation>,
 ): ReadonlyArray<ConfigLintViolation> => {
   const merged = new Map<string, ConfigLintViolation>();
-  for (const { scopes, ...finding } of findings) {
+  for (const { scopes, displayPath, ...finding } of findings) {
     const key = canonicalJson(finding);
     const previous = merged.get(key);
     const combined = new Set([...(previous?.scopes ?? []), ...(scopes ?? [])]);
     merged.set(key, {
       ...finding,
+      ...(displayPath === undefined ? {} : { displayPath }),
       ...(previous?.scopes === undefined && scopes === undefined
         ? {}
         : { scopes: (["fragment", "effective"] as const).filter((scope) => combined.has(scope)) }),
