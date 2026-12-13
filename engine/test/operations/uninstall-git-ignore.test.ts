@@ -1,0 +1,80 @@
+import { describe, expect, test } from "bun:test";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
+import { uninstall } from "../../src/operations/uninstall.ts";
+import { planGitGlobalIgnore } from "../../src/services/git-global-ignore.ts";
+import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
+
+describe.skipIf(!Bun.which("git"))("uninstall global Git ignore rules", () => {
+  test.each([
+    ["preview", "owned"],
+    ["keep-data", "skipped"],
+    ["purge", "owned"],
+    ["another install", "user-owned"],
+    ["edited", "manual"],
+    ["changed after planning", "owned"],
+    ["inside config root", "owned"],
+  ] as const)(
+    "%s preserves all but the unchanged owned block on confirmed purge",
+    async (scenario, status) => {
+      const roots = makeUninstallRoots("lando-uninstall-git-");
+      const env = {
+        HOME: roots.root,
+        PATH: process.env.PATH,
+        GIT_CONFIG_NOSYSTEM: "1",
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      };
+      const nested = scenario === "inside config root";
+      const ignore = join(nested ? roots.userConfRoot : roots.root, "ignore");
+      const original = ".lando.user.ts\n# mine\n";
+      try {
+        await mkdir(roots.userDataRoot);
+        await mkdir(roots.userConfRoot);
+        await writeFile(
+          join(roots.root, ".gitconfig"),
+          `[core]\nexcludesFile = ~/${nested ? "config/" : ""}ignore\n`,
+        );
+        await writeFile(ignore, original);
+        const plan = await Effect.runPromise(
+          planGitGlobalIgnore({
+            env,
+            userDataRoot: scenario === "another install" ? join(roots.root, "other") : roots.userDataRoot,
+          }),
+        );
+        if (plan.status !== "inspected" || !plan.install) throw new Error("No install planned");
+        expect(await Effect.runPromise(plan.install)).toBe(true);
+        const installed = await readFile(ignore, "utf8");
+        const edited = installed.replace(".lando.local.yml", "my-rule");
+        if (scenario === "edited") await writeFile(ignore, edited);
+        const options = sandboxUninstallOptions(roots, {
+          env,
+          dryRun: scenario === "preview",
+          yes: true,
+          purge: scenario !== "keep-data",
+          keepData: scenario === "keep-data",
+          cleanupDiscoveredApps: async () => {
+            if (scenario === "changed after planning") await writeFile(ignore, edited);
+          },
+        });
+        const result = await Effect.runPromise(
+          uninstall(options).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        );
+        const step = result.steps.find((entry) => entry.id === "git-global-ignore");
+        expect(result.failed).toBe(false);
+        expect(step?.status).toBe(status);
+        if (scenario === "changed after planning") expect(step?.outcome).toBe("manual");
+        const expected =
+          nested || scenario === "purge"
+            ? original
+            : scenario === "edited" || scenario === "changed after planning"
+              ? edited
+              : installed;
+        expect(await readFile(ignore, "utf8")).toBe(expected);
+      } finally {
+        await rm(roots.root, { recursive: true, force: true });
+      }
+    },
+  );
+});

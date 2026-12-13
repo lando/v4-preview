@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect } from "effect";
+import { planGitGlobalIgnore } from "../../src/services/git-global-ignore.ts";
+
+let home = "";
+const environment = () => ({
+  HOME: home,
+  PATH: process.env.PATH ?? "",
+  GIT_CONFIG_NOSYSTEM: "1",
+  ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+});
+const inspect = (env: Readonly<Record<string, string>> = {}, owner = "data") =>
+  Effect.runPromise(
+    planGitGlobalIgnore({ env: { ...environment(), ...env }, userDataRoot: join(home, owner) }),
+  );
+
+const install = async (env: Readonly<Record<string, string>> = {}) => {
+  const plan = await inspect(env);
+  if (plan.status !== "inspected" || !plan.install) throw new Error(`Cannot install: ${plan.status}`);
+  expect(await Effect.runPromise(plan.install)).toBe(true);
+  return plan.path;
+};
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "lando-git-ignore-"));
+});
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true });
+});
+
+test("no Git on PATH leaves host configuration alone", async () => {
+  expect(await inspect({ PATH: home })).toEqual({ status: "unavailable" });
+  expect(await Bun.file(join(home, ".config", "git", "ignore")).exists()).toBe(false);
+});
+
+describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
+  test("an empty global config override does not fall back to a writable ignore file", async () => {
+    expect(await inspect({ GIT_CONFIG_GLOBAL: "" })).toEqual({ status: "unsafe" });
+    expect(await Bun.file(join(home, ".config", "git", "ignore")).exists()).toBe(false);
+  });
+
+  test("Git ignores local and user Landofiles in nested apps, but not shared Landofiles", async () => {
+    const file = await install();
+    expect(file).toBe(join(home, ".config", "git", "ignore"));
+    const repo = join(home, "repo");
+    await mkdir(join(repo, "app"), { recursive: true });
+    const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, env: environment() });
+    expect(git(["init", "-q"]).exitCode).toBe(0);
+    const local = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"];
+    const names = [...local, ".lando.yml", ".lando.ts", ".lando.base.yml", ".lando.local.yaml"];
+    const paths = (files: readonly string[]) => files.flatMap((name) => [name, `app/${name}`]);
+    const result = git(["check-ignore", "--", ...paths(names)]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString().trimEnd().split("\n")).toEqual(paths(local));
+    expect(await inspect()).toMatchObject({ missing: [], install: undefined, ownership: "owned" });
+  });
+
+  test("honors XDG and global includes without accepting local or command-scope redirects", async () => {
+    const xdg = join(home, "xdg");
+    await mkdir(join(xdg, "git"), { recursive: true });
+    await writeFile(join(xdg, "git", "config"), "[include]\npath = ../../settings\n");
+    await writeFile(join(home, "settings"), "[core]\nexcludesFile = ~/my ignores\n");
+    await writeFile(join(home, ".gitconfig"), "[user]\nname = Ada\n");
+    const repo = join(home, "repo");
+    const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: home, env: environment() });
+    expect(git(["init", "-q", repo]).exitCode).toBe(0);
+    expect(git(["-C", repo, "config", "core.excludesFile", join(repo, "trap")]).exitCode).toBe(0);
+    const file = await install({
+      XDG_CONFIG_HOME: xdg,
+      GIT_DIR: join(repo, ".git"),
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.excludesFile",
+      GIT_CONFIG_VALUE_0: join(repo, "trap"),
+    });
+    expect(file).toBe(join(home, "my ignores"));
+    expect(await Bun.file(join(repo, "trap")).exists()).toBe(false);
+    expect(await Bun.file(join(xdg, "git", "ignore")).exists()).toBe(false);
+  });
+
+  test("preserves existing entries, bytes and permissions through install and removal", async () => {
+    const file = join(home, "custom");
+    const env = { GIT_CONFIG_GLOBAL: join(home, "global") };
+    const config = "[core]\nexcludesFile = ~/custom\n";
+    await writeFile(env.GIT_CONFIG_GLOBAL, config);
+    const original = "\uFEFF*.log\r\n.lando.local.ts\r\n# no final newline";
+    await writeFile(file, original);
+    await chmod(file, 0o640);
+    const mode = (await stat(file)).mode;
+    await install(env);
+    const content = await readFile(file, "utf8");
+    expect(content.startsWith(original)).toBe(true);
+    expect(content.split(".lando.local.ts")).toHaveLength(2);
+    expect((await stat(file)).mode).toBe(mode);
+    expect(await inspect(env, "other")).toMatchObject({
+      ownership: "foreign",
+      install: undefined,
+      remove: undefined,
+    });
+    const plan = await inspect(env);
+    if (plan.status !== "inspected" || !plan.remove) throw new Error("Missing owned removal");
+    expect(await Effect.runPromise(plan.remove)).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(original);
+    expect((await stat(file)).mode).toBe(mode);
+    expect(await readFile(env.GIT_CONFIG_GLOBAL, "utf8")).toBe(config);
+  });
+
+  test("a removed rule is reported read-only, repairable on setup, never purgeable as unchanged", async () => {
+    const env = { XDG_CONFIG_HOME: join(home, "xdg") };
+    const file = await install(env);
+    expect(file).toBe(join(home, "xdg", "git", "ignore"));
+    const original = await readFile(file, "utf8");
+    const changed = original.replace(".lando.user.ts\n", "");
+    await writeFile(file, changed);
+    expect(await inspect(env)).toMatchObject({
+      missing: [".lando.user.ts"],
+      ownership: "modified",
+      remove: undefined,
+    });
+    expect(await readFile(file, "utf8")).toBe(changed);
+    await install(env);
+    expect(await readFile(file, "utf8")).toBe(original);
+  });
+
+  test("concurrent and in-block edits are never overwritten", async () => {
+    const file = await install();
+    const plan = await inspect();
+    if (plan.status !== "inspected" || !plan.remove) throw new Error("Missing owned removal");
+    const edited = (await readFile(file, "utf8")).replace(".lando.user.ts", "custom");
+    await writeFile(file, edited);
+    expect(await Effect.runPromise(plan.remove)).toBe(false);
+    expect(await inspect()).toMatchObject({ ownership: "modified", install: undefined, remove: undefined });
+    expect(await readFile(file, "utf8")).toBe(edited);
+  });
+
+  test("refuses to overwrite a newly created ignore file after planning", async () => {
+    const plan = await inspect();
+    if (plan.status !== "inspected" || !plan.install) throw new Error("No install planned");
+    await mkdir(join(home, ".config", "git"), { recursive: true });
+    await writeFile(plan.path, "my-rule\n");
+    expect(await Effect.runPromise(plan.install)).toBe(false);
+    expect(await readFile(plan.path, "utf8")).toBe("my-rule\n");
+  });
+
+  test("does not let a config include in a project redirect setup to an unrelated host file", async () => {
+    await mkdir(join(home, "repo", ".git"), { recursive: true });
+    await writeFile(join(home, "repo", "settings"), "[core]\nexcludesFile = ~/.profile\n");
+    await writeFile(join(home, ".gitconfig"), "[include]\npath = ~/repo/settings\n");
+    expect(await inspect()).toEqual({ status: "unsafe" });
+  });
+
+  test.each([
+    "[broken",
+    "[core]\nexcludesFile = relative",
+    "[core]\nexcludesFile = ~/../outside",
+    "[core]\nexcludesFile = ~/.gitconfig",
+    "[core]\nexcludesFile = ~/repo/.gitignore",
+  ])("never falls back to the default on bad config or an unsafe target: %s", async (config) => {
+    await mkdir(join(home, "repo", ".git"), { recursive: true });
+    await writeFile(join(home, ".gitconfig"), config);
+    expect(await inspect()).toEqual({ status: "unsafe" });
+  });
+
+  test.skipIf(process.platform === "win32")("refuses links in the destination path", async () => {
+    await symlink(home, join(home, ".config"));
+    expect(await inspect()).toEqual({ status: "unsafe" });
+  });
+});

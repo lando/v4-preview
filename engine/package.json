@@ -256,6 +256,7 @@
     "./services/execution-identity": "./src/services/execution-identity.ts",
     "./services/feature": "./src/services/feature.ts",
     "./services/file-system": "./src/services/file-system.ts",
+    "./services/git-global-ignore": "./src/services/git-global-ignore.ts",
     "./services/global-services": "./src/services/global-services.ts",
     "./services/host-execution-context": "./src/services/host-execution-context.ts",
     "./services/host-opener": "./src/services/host-opener.ts",

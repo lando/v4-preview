@@ -155,6 +155,12 @@ yet. Selection and loading errors appear as their own findings.
 
 If doctor names a host prerequisite, fix it and rerun `lando setup`. If the managed runtime still cannot install and you have working system Docker, run `lando setup --provider=docker`. See [Pick a container provider](../setup/provider-selection.mdx).
 
+## Check your global Git ignore rules
+
+Run `lando doctor --section lando-roots` from any directory. With Git on your `PATH`, the `git-global-ignore` check warns if your global ignore file is missing a rule for a [personal Landofile](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git). Even with `--fix`, doctor leaves that file alone.
+
+Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and file permissions. If you edited the Lando block, review it and add any missing rules yourself.
+
 ## Fix Lando files owned by root
 
 Running `lando` with `sudo` can leave files under Lando's data, config, and cache directories that belong to root, and your later runs cannot write them. Lando refuses to run as `sudo lando ...` against your own files, but files from older versions or from commands that ran as root can remain. The `lando-roots` section checks for them:
@@ -196,6 +202,31 @@ Each `applied-state` warning gives the file's `path` and `reason` (`newer-versio
 Read the orphan report before deleting anything. Without `--prune`, this command only reports candidates:
 
 <Guide>
+  <Scenario id="global-ignore-diagnosis" render={false} reason="Detect a deleted global rule without an app and never edit Git configuration under --fix.">
+    <Step name="diagnose-deleted-rule">
+      <Run runtime="library" displayCode="" code={`const check = ["doctor", "--section", "lando-roots", "--format=json"];
+const options = { env: { GIT_CONFIG_NOSYSTEM: "1" } };
+if (Bun.which("git")) {
+  const file = join(context.testDir, "host", "xdg", "git", "ignore");
+  const rules = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"];
+  yield* Effect.promise(() => Bun.write(file, rules.join("\n")));
+  const before = yield* context.runCli(check, options);
+  expect(JSON.parse(before.stdout).result.checks).toContainEqual(expect.objectContaining({ name: "git-global-ignore", status: "pass" }));
+  const changed = rules.slice(1).join("\n");
+  yield* Effect.promise(() => Bun.write(file, changed));
+  const after = yield* context.runCli([...check, "--fix"], options);
+  expect(after.exitCode, after.stderr).toBe(0);
+  expect(JSON.parse(after.stdout).result.checks).toContainEqual(expect.objectContaining({
+    name: "git-global-ignore", status: "warn", recovery: "manual",
+    context: expect.objectContaining({ missing: ".lando.local.yml" }),
+    solutions: [expect.objectContaining({ command: "lando setup" })],
+  }));
+  expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(changed);
+} else {
+  expect((yield* context.runCli(check, options)).exitCode).toBe(0);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="bounded-doctor-json" render={false} reason="Verify bounded report structure without depending on installed host state.">
     <Step name="read-one-check">
       <Run runtime="library" displayCode="lando doctor --section mcp --format=json --limit 1" code={`const run = yield* context.runCli(["doctor", "--section", "mcp", "--format=json", "--limit", "1"]);

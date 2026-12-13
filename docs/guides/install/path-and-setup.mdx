@@ -77,6 +77,16 @@ lando setup --provider=docker
 
 `--yes` consents to confirmation and privileged host changes. It does not switch providers. See [Pick a container provider](../setup/provider-selection.mdx).
 
+## Keep personal Landofiles out of Git
+
+When Git is on your `PATH`, `lando setup` adds missing rules for `.lando.local.yml`, `.lando.local.ts`, `.lando.user.yml`, and `.lando.user.ts` to your global Git ignore file. This also runs without a terminal. The rules cover nested apps without changing any project's `.gitignore`. They don't untrack files you've already committed.
+
+Setup uses your global `core.excludesFile` if you set one. Otherwise it uses `$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore` when `XDG_CONFIG_HOME` is unset or empty. It leaves your existing rules in place.
+
+Setup continues if Git is missing or Lando can't safely update the file. For example, Lando skips relative paths, symbolic links, and destinations outside your home or XDG config directory. If you keep your ignore file there, add the four filenames above yourself, one per line without a leading slash.
+
+Run `lando doctor --section lando-roots` to [check the rules](../subsystems/doctor-walkthrough.mdx#check-your-global-git-ignore-rules). If you install Git later, run `lando setup` again.
+
 ## Preview what setup changes
 
 `--dry-run` shows the host changes setup would make, the exact commands it would run, and whether sudo would need your password. It changes nothing: it never prompts, downloads nothing, and writes no configuration:
@@ -96,6 +106,26 @@ The preview lists the provider's changes, trusting the local CA in the system st
       <Verify command="lando setup --dry-run --skip-provider --skip-proxy --skip-install-ca --format=json" expect={{ stdout: { regex: "dryRun.:true" } }} />
       <Verify command="lando setup --dry-run --skip-provider --skip-proxy --skip-install-ca --format=json" expect={{ stdout: { regex: "changes.:\\[\\]" } }} />
       <Verify command="lando setup --dry-run --skip-provider --skip-proxy --skip-install-ca --format=json" expect={{ stdout: { regex: "state.:.not-needed" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="setup-personal-landofiles" render={false} reason="Unattended setup adds global rules once and never writes them during a dry run.">
+    <Step name="check-global-ignore">
+      <Run runtime="library" displayCode="" code={`const setup = ["setup", "--no-interactive", "--skip-provider", "--skip-proxy", "--skip-install-ca", "--skip-file-sync", "--skip-shell-integration", "--format=json"];
+const file = join(context.testDir, "host", "xdg", "git", "ignore");
+const options = { env: { GIT_CONFIG_NOSYSTEM: "1" } };
+const dry = yield* context.runCli([...setup, "--dry-run"], options);
+expect(dry.exitCode).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false);
+const first = yield* context.runCli(setup, options);
+expect(first.exitCode, first.stderr).toBe(0);
+if (Bun.which("git")) {
+  const installed = yield* Effect.promise(() => Bun.file(file).text());
+  expect(installed.split("\n")).toContain(".lando.local.yml");
+  const again = yield* context.runCli(setup, options);
+  expect(again.exitCode, again.stderr).toBe(0);
+  expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(installed);
+}
+expect(yield* Effect.promise(() => Bun.file(join(context.testDir, ".gitignore")).exists())).toBe(false);`} />
     </Step>
   </Scenario>
   <Scenario id="shellenv-prints-each-shell-syntax" render={false} reason="lando shellenv prints the PATH snippet in the syntax --shell names.">
