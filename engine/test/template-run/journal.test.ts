@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -553,4 +553,36 @@ test("invalid transitions leave the journal intact and issue no action", async (
       expect(yield* journal.next(abort)).toMatchObject({ kind: "cleanup", outcome: "aborted" });
     }),
   );
+});
+
+test("captures the requested checkpoint under the journal lock before claiming the step", async () => {
+  const { destination, path, layer } = await fixture();
+  await mkdir(destination);
+  await writeFile(join(destination, ".gitignore"), "*.generated\n");
+  await writeFile(join(destination, "managed.generated"), "owned bytes");
+  await writeFile(join(destination, "user.generated"), "unrelated bytes");
+  await Effect.runPromise(
+    withTemplateRunJournal(destination, (journal) =>
+      Effect.gen(function* () {
+        yield* journal.start({ inputs, steps: [{ id: "only" }] });
+        const request = action(yield* journal.next(resume), "checkpoint");
+        const simulated = yield* Effect.result(journal.captureCheckpoint({ ...request.observed }, []));
+        expect(simulated._tag).toBe("Failure");
+        const captured = yield* journal.captureCheckpoint(request.observed, ["managed.generated"]);
+        expect(captured.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
+        expect(captured.checkpoint.modes["managed.generated"]).toBeDefined();
+        expect(captured.checkpoint.modes["user.generated"]).toBeUndefined();
+        expect(captured.excluded).toEqual(["user.generated"]);
+        expect((yield* journal.read)?.revision).toBe(request.observed.revision);
+        const claimed = yield* journal.next({
+          ...resume,
+          checkpoint: { observed: request.observed, step: request.step.id, value: captured.checkpoint },
+        });
+        expect(claimed.kind).toBe("execute-step");
+        expect((yield* Effect.result(journal.captureCheckpoint(request.observed, [])))._tag).toBe("Failure");
+      }),
+    ).pipe(Effect.provide(layer)),
+  );
+  expect(await readFile(join(destination, "user.generated"), "utf8")).toBe("unrelated bytes");
+  expect((await stat(join(path, "..", "snapshot.git"))).isDirectory()).toBe(true);
 });

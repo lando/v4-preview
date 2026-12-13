@@ -16,6 +16,7 @@
     "bun": ">=1.4.5"
   },
   "exports": {
+    "./checkpoint": "./src/checkpoint.ts",
     "./git-file-states": "./src/git-file-states.ts",
     "./ref": "./src/ref.ts",
     "./repository": "./src/repository.ts",
