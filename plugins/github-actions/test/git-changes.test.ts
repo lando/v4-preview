@@ -17,7 +17,7 @@ const sandbox = async () => {
 };
 type Sandbox = Awaited<ReturnType<typeof sandbox>>;
 
-const git = async (box: Sandbox, cwd: string, args: readonly string[]) => {
+const git = async (box: Sandbox, cwd: string, args: readonly string[], input?: string) => {
   const child = Bun.spawn({
     cmd: ["git", ...args],
     cwd,
@@ -31,7 +31,7 @@ const git = async (box: Sandbox, cwd: string, args: readonly string[]) => {
       GIT_COMMITTER_NAME: "Lando",
       GIT_COMMITTER_EMAIL: "lando@example.test",
     },
-    stdin: "ignore",
+    stdin: input === undefined ? "ignore" : new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -70,9 +70,13 @@ const forkedRepository = async (box: Sandbox, feature: Readonly<Record<string, s
 
 const read = (root: string, base: string) =>
   Effect.runPromise(readGitChanges({ root, base }).pipe(Effect.provide(processRunnerLayer)));
-const failure = (root: string, base: string) =>
+const push = (root: string, base: string, ref = "refs/heads/main") =>
   Effect.runPromise(
-    readGitChanges({ root, base }).pipe(
+    readGitChanges({ root, base, event: "push", ref }).pipe(Effect.provide(processRunnerLayer)),
+  );
+const failure = (root: string, base: string, event: "push" | "pull_request" = "pull_request") =>
+  Effect.runPromise(
+    readGitChanges({ root, base, event }).pipe(
       Effect.flip,
       Effect.map((error) => error.reason),
       Effect.provide(processRunnerLayer),
@@ -80,21 +84,65 @@ const failure = (root: string, base: string) =>
   );
 
 describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () => {
-  it("lists the feature branch's committed changes since the merge base, not later base commits", async () => {
+  it("compares diverged tips from the merge base for a PR and directly for a force push", async () => {
     await using box = await sandbox();
     const repo = await forkedRepository(box, { "src/app/main.ts": "export {};\n", "README.md": "changed\n" });
     await git(box, repo, ["switch", "-q", "main"]);
     await commit(box, repo, { "docs/later.md": "only on main\n" });
     await git(box, repo, ["switch", "-q", "feature"]);
 
-    const comparison = await read(join(repo, "src"), "main");
-
-    expect(comparison).toEqual({
-      base: { ref: "main", commit: await git(box, repo, ["rev-parse", "main"]), branch: "main" },
+    await writeFile(join(repo, "unstaged.txt"), "ignored");
+    const before = await git(box, repo, ["rev-parse", "main"]);
+    const head = await git(box, repo, ["rev-parse", "HEAD"]);
+    expect(await read(join(repo, "src"), "main")).toEqual({
+      base: { ref: "main", commit: before, branch: "main" },
       mergeBase: await git(box, repo, ["rev-parse", "main~1"]),
-      head: await git(box, repo, ["rev-parse", "HEAD"]),
+      head,
       changedFiles: ["README.md", "src/app/main.ts"],
     });
+    expect(await push(repo, before)).toEqual({
+      before: { ref: before, commit: before },
+      head,
+      commitCount: 1,
+      changedFiles: ["README.md", "docs/later.md", "src/app/main.ts"],
+    });
+    expect(await push(repo, "HEAD")).toMatchObject({ commitCount: 0, changedFiles: [] });
+  });
+
+  it("refuses ambiguous push tips even when git would silently pick a tag", async () => {
+    await using box = await sandbox();
+    const repo = await forkedRepository(box, { "added.txt": "new" });
+    await git(box, repo, ["tag", "main"]);
+    await git(box, repo, ["config", "core.warnAmbiguousRefs", "false"]);
+    expect(await failure(repo, "main", "push")).toBe("ambiguous-base");
+    expect(await failure(repo, "main~0", "push")).toBe("ambiguous-base");
+    expect(await push(repo, "refs/heads/main")).toMatchObject({ changedFiles: ["added.txt"] });
+    expect(await push(repo, "refs/tags/main")).toMatchObject({ changedFiles: [] });
+  });
+
+  it("counts through 1,000 before bypassing path filters on the next commit", async () => {
+    await using box = await sandbox();
+    const repo = await forkedRepository(box, {});
+    // Import a linear history in one process so the boundary test stays cheap on Windows.
+    const entry =
+      "commit refs/heads/long\ncommitter Lando <lando@example.test> 1000000000 +0000\ndata 1\nx\n\n";
+    await git(box, repo, ["fast-import", "--quiet"], entry.repeat(1002));
+    await git(box, repo, ["switch", "-q", "long"]);
+    expect(await push(repo, "HEAD~1000")).toMatchObject({ commitCount: 1000, changedFiles: [] });
+    const large = await push(repo, "HEAD~1001");
+    expect(large).toMatchObject({ commitCount: 1001, pathFilters: "always-run" });
+    expect(large).not.toHaveProperty("changedFiles");
+  });
+
+  it("refuses new branches and missing history without guessing a previous tip", async () => {
+    await using box = await sandbox();
+    const repo = await forkedRepository(box, {});
+    expect(await failure(repo, "0".repeat(40), "push")).toBe("new-branch");
+    expect(await failure(repo, "missing", "push")).toBe("unknown-base");
+    await commit(box, repo, {});
+    const parent = await git(box, repo, ["rev-parse", "HEAD~1"]);
+    await rm(join(repo, ".git", "objects", parent.slice(0, 2), parent.slice(2)));
+    expect(await failure(repo, "main", "push")).toBe("incomplete-history");
   });
 
   it("ignores staged, unstaged, and untracked changes", async () => {
@@ -284,6 +332,10 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
 
     await commit(box, repo, { "f/3000.txt": "" });
     expect(await failure(repo, "main")).toBe("too-many-changes");
+    expect(await failure(repo, "main", "push")).toBe("too-many-changes");
+    const tag = await push(repo, "main", "refs/tags/v1");
+    expect(tag).toMatchObject({ pathFilters: "tag", before: { ref: "main" } });
+    expect(tag).not.toHaveProperty("changedFiles");
   });
 });
 

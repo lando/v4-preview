@@ -9,7 +9,13 @@ import {
   type GithubActionsGitChangesError,
   gitChangesError,
 } from "./git-changes-error.ts";
-import { CommitId, type GitComparison, maxChangedFiles } from "./git-comparison.ts";
+import {
+  CommitId,
+  type GitComparison,
+  isZeroCommit,
+  maxChangedFiles,
+  maxFilteredCommits,
+} from "./git-comparison.ts";
 
 const maxListingBytes = 1024 * 1024;
 const timeoutMs = 10_000;
@@ -18,8 +24,11 @@ const isCommitId = Schema.is(CommitId);
 export interface ReadGitChangesOptions {
   /** A directory inside the work tree to compare. */
   readonly root: string;
-  /** The branch, tag, or commit the pull request targets. */
+  /** The pull request target or the explicit pre-push tip. */
   readonly base: string;
+  readonly event?: "pull_request" | "push";
+  /** The pushed ref identifies tags, which never consult path filters. */
+  readonly ref?: string;
 }
 
 const processFailure = (error: ProcessExecError | ProcessTimeoutError): GithubActionsGitChangesError => {
@@ -39,8 +48,19 @@ const resolveCommit = Effect.fnUntraced(function* (
   git: Git,
   revision: string,
   reason: GitChangesErrorReason,
+  rejectAmbiguity = false,
 ) {
-  const resolved = yield* git(["rev-parse", "--verify", "--quiet", `${revision}^{commit}`]);
+  // Git can resolve a short name to a tag and still exit zero when a branch
+  // shares its name. --quiet suppresses that warning, even with a suffix like ~1.
+  const resolved = yield* git([
+    ...(rejectAmbiguity ? ["-c", "core.warnAmbiguousRefs=true"] : []),
+    "rev-parse",
+    "--verify",
+    rejectAmbiguity ? "--end-of-options" : "--quiet",
+    `${revision}^{commit}`,
+  ]);
+  if (rejectAmbiguity && /^warning: refname '.*' is ambiguous\.$/mu.test(resolved.stderr))
+    return yield* gitChangesError("ambiguous-base");
   const id = resolved.stdout.trimEnd();
   if (resolved.exitCode !== 0 || !isCommitId(id)) return yield* gitChangesError(reason);
   return id;
@@ -130,12 +150,11 @@ const listChanges = Effect.fnUntraced(function* (
 });
 
 /**
- * Read what a pull request from HEAD into `base` changes: the committed paths between
- * merge-base(base, HEAD) and HEAD, as GitHub's three-dot comparison sees them. Uncommitted
- * changes are ignored. Git runs argv-only against local history: it never fetches, prompts,
+ * Compare HEAD to the supplied pre-push tip or (by default) the pull request's merge base.
+ * Uncommitted changes are ignored. Git runs argv-only against local history: it never fetches, prompts,
  * or pages, and a shallow or incomplete history fails instead of reporting an empty diff.
  */
-export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function* (
+const compare = Effect.fn("GithubActions.readGitChanges")(function* (
   options: ReadGitChangesOptions,
 ): Effect.fn.Return<GitComparison, GithubActionsGitChangesError, ProcessRunner> {
   const runner = yield* ProcessRunner;
@@ -147,16 +166,36 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
     ),
   );
   if (!isDirectory) return yield* gitChangesError("not-a-work-tree");
-  const git: Git = (args) =>
-    runner.run(gitRepositoryRequest(options.root, args, { timeoutMs })).pipe(mapFailures(processFailure));
+  const push = options.event === "push";
+  const git: Git = (args) => {
+    const request = gitRepositoryRequest(options.root, args, { timeoutMs });
+    return runner
+      .run(push ? { ...request, env: { ...request.env, LC_ALL: "C" } } : request)
+      .pipe(mapFailures(processFailure));
+  };
   const probe = yield* git(["rev-parse", "--is-inside-work-tree", "--is-shallow-repository"]);
   const [inside, shallow] = probe.stdout.split("\n");
   if (probe.exitCode !== 0 || inside !== "true") return yield* gitChangesError("not-a-work-tree");
   if (shallow !== "false") return yield* gitChangesError("shallow-history");
   const head = yield* resolveCommit(git, "HEAD", "head-unborn");
   // A revision never starts with "-"; refusing it keeps the base from parsing as a git option.
-  if (options.base.startsWith("-")) return yield* gitChangesError("unknown-base");
-  const base = yield* resolveCommit(git, options.base, "unknown-base");
+  if (!options.base || options.base.startsWith("-")) return yield* gitChangesError("unknown-base");
+  if (push && isZeroCommit(options.base)) return yield* gitChangesError("new-branch");
+  const base = yield* resolveCommit(git, options.base, "unknown-base", push);
+  if (push) {
+    const before = { ref: options.base, commit: base };
+    if (options.ref?.startsWith("refs/tags/")) return { before, head, pathFilters: "tag" };
+    // The old tip may have been discarded by a force push. Count only commits
+    // introduced by HEAD, but compare both trees, including paths lost with the old tip.
+    const count = yield* git(["rev-list", "--count", `${base}..${head}`, "--"]);
+    const text = count.stdout.trim();
+    const commitCount = Number(text);
+    if (count.exitCode !== 0 || !/^\d+$/u.test(text) || !Number.isSafeInteger(commitCount))
+      return yield* gitChangesError("incomplete-history");
+    if (commitCount > maxFilteredCommits) return { before, head, commitCount, pathFilters: "always-run" };
+    const changedFiles = yield* listChanges(options.root, { from: base, to: head });
+    return { before, head, commitCount, changedFiles };
+  }
   const branch = yield* branchOf(git, options.base);
   const found = yield* git(["merge-base", base, head]);
   const mergeBase = found.stdout.trimEnd();
@@ -170,3 +209,21 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
     changedFiles,
   };
 });
+
+type ComparisonResult<A extends GitComparison> = Effect.Effect<
+  A,
+  GithubActionsGitChangesError,
+  ProcessRunner
+>;
+
+/** Omitting the event retains the pull request comparison and its merge base. */
+export function readGitChanges(
+  options: ReadGitChangesOptions & { readonly event?: "pull_request" },
+): ComparisonResult<Extract<GitComparison, { mergeBase: string }>>;
+export function readGitChanges(
+  options: ReadGitChangesOptions & { readonly event: "push" },
+): ComparisonResult<Extract<GitComparison, { before: unknown }>>;
+export function readGitChanges(options: ReadGitChangesOptions): ComparisonResult<GitComparison>;
+export function readGitChanges(options: ReadGitChangesOptions) {
+  return compare(options);
+}
