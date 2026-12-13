@@ -16,7 +16,7 @@ import { preparePluginAuthoring } from "../../plugins/authoring-kit";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { PluginBuildMixedTreeError, assertNoMixedTrees } from "./plugin-build-files";
-import { publishPluginBuild } from "./plugin-build-output";
+import { preflightPluginBuildReceipt, publishPluginBuild } from "./plugin-build-output";
 import {
   commandError,
   declarationRootDir,
@@ -108,6 +108,7 @@ const buildPlugin = Effect.fn("PluginBuild.build")(function* (options: PluginBui
             path: join(pluginRoot, "src"),
           }),
   });
+  yield* preflightPluginBuildReceipt(pluginRoot);
   // A Lando-managed project builds with the compiler and declarations this build provides,
   // so the declaration step never resolves a registry package or a host PATH entry.
   const authoring = yield* preparePluginAuthoring(pluginRoot);

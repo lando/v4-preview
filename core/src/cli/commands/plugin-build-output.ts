@@ -32,6 +32,8 @@ const Receipt = Schema.Struct({
 });
 
 const decodeReceipt = Schema.decodeUnknownSync(Schema.fromJsonString(Receipt));
+const receiptRecovery =
+  "Leave dist/ and .lando-plugin-build/ intact. Restore a known-good receipt for this checkout and its outputs, or build in a separate clean checkout.";
 
 const readReceipt = async (root: string, access: PrivateFileAccess) => {
   const path = join(root, receiptPath);
@@ -70,14 +72,14 @@ const readReceipt = async (root: string, access: PrivateFileAccess) => {
       onExcessProperty: "error",
     });
   } catch {
-    throw fileError(path, "The private plugin build receipt is malformed.");
+    throw fileError(path, "The private plugin build receipt is malformed.", undefined, receiptRecovery);
   }
   if (receipt.root !== root) {
     throw fileError(
       path,
       "The plugin build receipt belongs to another directory.",
       undefined,
-      "Move the local .lando-plugin-build directory aside and rebuild. Lando will only adopt matching existing outputs.",
+      receiptRecovery,
     );
   }
   checkedPaths(
@@ -193,6 +195,28 @@ const unfinishedBuild = (root: string) =>
     undefined,
     "If a build is running, wait for it to finish. Otherwise rerun `lando meta:plugin:build` to recover it.",
   );
+
+const preflightPluginBuildReceipt = Effect.fnUntraced(function* (root: string) {
+  const access = yield* PrivateFileAccessService;
+  const found = yield* io(root, "Unable to inspect local plugin build state.", () =>
+    inspectStateDirectory(root, access),
+  );
+  if (!found) return;
+
+  const batches = makeManagedFileBatches(stateOptions(root, access));
+  // An unfinished transaction may repair the receipt under the publication lock.
+  if ((yield* batches.readJournal(root)) !== null) return;
+  const read = io(root, "Unable to verify ownership of previous plugin outputs.", () =>
+    readReceipt(root, access),
+  );
+  if ((yield* Effect.result(read))._tag === "Success") return;
+  if ((yield* batches.readJournal(root)) !== null) return;
+  // A concurrent commit may have replaced the receipt and already removed its journal.
+  const settled = yield* Effect.result(read);
+  if (settled._tag === "Failure" && (yield* batches.readJournal(root)) === null) {
+    return yield* settled.failure;
+  }
+});
 
 const assertNoPendingBuild = Effect.fnUntraced(function* (root: string, access: PrivateFileAccess) {
   const found = yield* io(root, "Unable to inspect local plugin build state.", () =>
@@ -321,4 +345,10 @@ const readPluginBuildCompletion = async (
   }
 };
 
-export { assertPluginBuildSettled, publishPluginBuild, readPluginBuildCompletion, withPluginArtifact };
+export {
+  assertPluginBuildSettled,
+  preflightPluginBuildReceipt,
+  publishPluginBuild,
+  readPluginBuildCompletion,
+  withPluginArtifact,
+};

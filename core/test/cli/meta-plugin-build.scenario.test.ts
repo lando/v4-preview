@@ -3,13 +3,18 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Stream } from "effect";
 import { pluginBuild, renderPluginBuildResult } from "../../src/cli/commands/plugin-build.ts";
+import { preflightPluginBuildReceipt } from "../../src/cli/commands/plugin-build-output";
+import { pluginPublish } from "../../src/cli/commands/plugin-publish";
 import { authoringManifestPins } from "../../src/plugins/authoring-kit";
 import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
+import { parseNpmRegistryConfig } from "../../src/recipes/npm-registry-config";
 import { withProcess } from "../_support/process-runner.ts";
 import { listTree } from "./_util/fs-tree.ts";
 import { bundleOutput, declarationOutput, emitPluginBuildOutput } from "./_util/plugin-build-emit";
@@ -81,6 +86,23 @@ const writePlugin = async (dir: string, name = "@acme/lando-plugin-build") => {
   await writeFile(join(dir, "src", "index.ts"), "export const ok = true;\n");
 };
 
+const buildReceiptPath = ".lando-plugin-build/outputs.json";
+const receiptFor = (project: string) =>
+  JSON.stringify({ version: 1, root: project, completedAt: 1, files: [] });
+
+const writePrivateReceipt = (project: string, contents: string) =>
+  Effect.gen(function* () {
+    const access = yield* PrivateFileAccessService;
+    const directory = join(project, ".lando-plugin-build");
+    const receipt = join(project, buildReceiptPath);
+    yield* Effect.promise(async () => {
+      await mkdir(directory, { mode: 0o700 });
+      if (process.platform === "win32") await access.enforce(directory, "directory");
+      await writeFile(receipt, contents, { mode: 0o600 });
+      if (process.platform === "win32") await access.enforce(receipt);
+    });
+  }).pipe(Effect.provide(PrivateFileAccessService.layer));
+
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "lando-plugin-build-")));
 });
@@ -90,6 +112,145 @@ afterEach(async () => {
 });
 
 describe("meta:plugin:build command", () => {
+  test.each(["malformed", "foreign"] as const)(
+    "refuses a %s receipt before build, dry-run publish, or real publish spawns anything",
+    async (kind) => {
+      await writePlugin(root);
+      await mkdir(join(root, "dist"));
+      const marker = join(root, "dist", "keep.txt");
+      await writeFile(marker, "previous outputs\n");
+      const contents =
+        kind === "malformed" ? "private invalid receipt bytes" : receiptFor(join(root, "other"));
+      await Effect.runPromise(writePrivateReceipt(root, contents));
+      const originalTree = listTree(root);
+      let spawnCount = 0;
+      const processLayer = withProcess(async () => {
+        spawnCount++;
+        return { exitCode: 1 };
+      });
+      const npmConfig = async () => parseNpmRegistryConfig("//registry.npmjs.org/:_authToken=fixture");
+      const verifyRefusal = <A, E>(result: Effect.Effect<A, E>) =>
+        Effect.runPromiseExit(result).then((exit) => {
+          if (Exit.isSuccess(exit)) throw new Error("Expected receipt validation to fail");
+          expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+            _tag: "FileIoError",
+            path: join(root, buildReceiptPath),
+            message:
+              kind === "malformed"
+                ? "The private plugin build receipt is malformed."
+                : "The plugin build receipt belongs to another directory.",
+            remediation: expect.stringMatching(
+              /Leave dist\/ and \.lando-plugin-build\/ intact\..*separate clean checkout/u,
+            ),
+          });
+        });
+
+      await verifyRefusal(pluginBuild({ cwd: root }).pipe(processLayer));
+      for (const dryRun of [false, true]) {
+        await verifyRefusal(pluginPublish({ cwd: root, dryRun, noTest: true, npmConfig }).pipe(processLayer));
+      }
+      expect(spawnCount).toBe(0);
+      expect(listTree(root)).toEqual(originalTree);
+      expect(await readFile(join(root, buildReceiptPath), "utf8")).toBe(contents);
+      expect(await readFile(marker, "utf8")).toBe("previous outputs\n");
+    },
+    20_000,
+  );
+
+  test("an interrupted publication can repair the receipt before planning new outputs", async () => {
+    await writePlugin(root);
+    await Effect.runPromise(writePrivateReceipt(root, "invalid previous receipt"));
+    const seed = Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      const batches = makeManagedFileBatches({
+        journalRoot: () => join(root, ".lando-plugin-build"),
+        privateFileAccess: access,
+        backupRetention: "transaction",
+        checkpoint: (point, index) =>
+          point === "after-mutation" && index === 0 ? Effect.fail("fixture interruption") : Effect.void,
+      });
+      const result = yield* Effect.result(
+        batches.run({
+          appRoot: root,
+          operations: [
+            { kind: "create", path: "dist/index.js", content: "export const ok = true;\n" },
+            { kind: "write", path: buildReceiptPath, content: receiptFor(root), secret: true },
+          ],
+        }),
+      );
+      expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "checkpoint" } });
+      expect(yield* batches.pending(root)).toMatchObject({ state: "committing", action: "recover" });
+    });
+    await Effect.runPromise(seed.pipe(Effect.provide(PrivateFileAccessService.layer)));
+    expect(await readFile(join(root, buildReceiptPath), "utf8")).toBe("invalid previous receipt");
+
+    const result = await Effect.runPromise(
+      pluginBuild({ cwd: root }).pipe(withProcess((spawn) => emitPluginBuildOutput(spawn))),
+    );
+
+    expect(result.outputs).toEqual(["dist/index.d.ts", "dist/index.js", "dist/package.json"]);
+    expect(await readFile(join(root, buildReceiptPath), "utf8")).toContain("index.d.ts");
+  }, 30_000);
+
+  test("preflight retries once if a complete generation replaces the receipt during its read", async () => {
+    await writePlugin(root);
+    await Effect.runPromise(writePrivateReceipt(root, "invalid previous receipt"));
+    const receipt = join(root, buildReceiptPath);
+    const testRead = Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      const batches = makeManagedFileBatches({
+        journalRoot: () => join(root, ".lando-plugin-build"),
+        privateFileAccess: access,
+        backupRetention: "transaction",
+      });
+      let reads = 0;
+      yield* preflightPluginBuildReceipt(root).pipe(
+        Effect.provideService(PrivateFileAccessService, {
+          ...access,
+          verify: async (path, kind) => {
+            await access.verify(path, kind);
+            if (path !== receipt) return;
+            reads++;
+            if (reads !== 1) return;
+            await Effect.runPromise(
+              batches.run({
+                appRoot: root,
+                operations: [
+                  { kind: "write", path: buildReceiptPath, content: receiptFor(root), secret: true },
+                ],
+              }),
+            );
+          },
+        }),
+      );
+      expect(reads).toBe(2);
+      expect(yield* batches.pending(root)).toBeNull();
+    });
+    await Effect.runPromise(testRead.pipe(Effect.provide(PrivateFileAccessService.layer)));
+    expect(await readFile(receipt, "utf8")).toBe(receiptFor(root));
+  }, 20_000);
+
+  test("a receipt that appears during compilation is validated before publishing outputs", async () => {
+    await writePlugin(root);
+    const result = await Effect.runPromiseExit(
+      pluginBuild({ cwd: root }).pipe(
+        withProcess(async (spawn) => {
+          if (spawn.cmd.includes("tsc"))
+            await Effect.runPromise(writePrivateReceipt(root, "invalid receipt"));
+          return emitPluginBuildOutput(spawn);
+        }),
+      ),
+    );
+
+    if (Exit.isSuccess(result)) throw new Error("Expected publication to refuse the new receipt");
+    expect(failureOutcomeFromCause(result.cause).error).toMatchObject({
+      _tag: "FileIoError",
+      message: "The private plugin build receipt is malformed.",
+    });
+    expect(await exists(join(root, "dist"))).toBe(false);
+    expect(await readFile(join(root, buildReceiptPath), "utf8")).toBe("invalid receipt");
+  }, 20_000);
+
   test("builds into the authoring dist dir and never mutates global state under userDataRoot", async () => {
     await writePlugin(root);
     const dataRoot = join(root, "data");

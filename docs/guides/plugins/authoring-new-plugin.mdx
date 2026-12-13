@@ -45,6 +45,9 @@ The template is built into the CLI, not read from files on disk.
 | `vendor/lando-sdk-<digest>.tgz` | The SDK archive pinned by content and kept with your project |
 | `node_modules/` | The SDK, Effect, Bun declarations, and TypeScript the project checks and builds with |
 
+If a build reports a malformed receipt or one from another checkout, see
+[how to recover without losing build state](./test-and-build-plugin.mdx#build).
+
 The scaffold writes the authoring kit as ordinary local `node_modules`. Its
 `devDependencies` entry for `@lando/sdk` is a relative `file:` reference to a
 vendored archive. Keep that archive with the project so TypeScript and the generated tests resolve the same SDK that
