@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -10,7 +10,7 @@ import { type TarEntry, parseArMembers, parseTarEntries } from "./debian-archive
 import { type NftDecompressionOptions, decompressDebDataTar } from "./debian-decompress.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 
-export { type ArMember, type TarEntry, parseArMembers, parseTarEntries } from "./debian-archive.ts";
+export { type TarEntry, parseArMembers, parseTarEntries } from "./debian-archive.ts";
 export { type NftDecompressionOptions, decompressDebDataTar, decompressXz } from "./debian-decompress.ts";
 
 const PROVIDER_ID = "lando";
@@ -34,7 +34,6 @@ const NftManifestSchema = Schema.Struct({
     Schema.Array(NftPackageSchema).pipe(Schema.check(Schema.isMinLength(1))),
   ),
 });
-export type NftPackage = Schema.Schema.Type<typeof NftPackageSchema>;
 export type NftManifest = Schema.Schema.Type<typeof NftManifestSchema>;
 export const NFT_MANIFEST: NftManifest = Schema.decodeUnknownSync(NftManifestSchema)(manifestData);
 export const NFT_TOOL_VERSION = NFT_MANIFEST.toolVersion;
@@ -371,9 +370,3 @@ export const ensureManagedNft = Effect.fn("ProviderLando.ensureManagedNft")(
       : provisionError("Failed to provision nft for netavark.", cause),
   ),
 );
-
-export const removeManagedNft = async (runtimeBinDir: string): Promise<void> => {
-  await rm(managedNftBinPath(runtimeBinDir), { force: true });
-  await rm(managedNftVersionPath(runtimeBinDir), { force: true });
-  await rm(managedNftLibDir(runtimeBinDir), { recursive: true, force: true });
-};
