@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { type AppPlanBase, PortablePath, mountTargetCovers } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { type AppPlanBase, PortablePath, type ServicePlan, mountTargetCovers } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
 import {
   CONTAINER_HELPER_PROFILE_TARGET,
   containerHelperCommandMounts,
@@ -11,6 +11,29 @@ import {
   reservedHelperTargetConflict,
 } from "./container-helper.ts";
 import type { ExecSupervisionOptions } from "./exec-supervision.ts";
+import { knobBoolean } from "./podman/compose-knobs-values.ts";
+import { SERVICE_ENVIRONMENT_SNAPSHOT_TARGET } from "./service-environment-snapshot.ts";
+
+export const wantsServiceEnvironmentSnapshot = (service: ServicePlan): boolean => {
+  const compose = service.extensions.compose;
+  const readOnly =
+    typeof compose === "object" && compose !== null && "read_only" in compose ? compose.read_only : undefined;
+  const parsed =
+    typeof readOnly === "boolean" || typeof readOnly === "string"
+      ? knobBoolean("read_only", readOnly)
+      : undefined;
+  return (
+    service.parked !== true &&
+    !(parsed !== undefined && Result.isSuccess(parsed) && parsed.success === true) &&
+    service.mounts.some(
+      (mount) =>
+        mount.type === "bind" &&
+        mount.origin === "integration" &&
+        mount.target === CONTAINER_HELPER_PROFILE_TARGET,
+    ) &&
+    !service.mounts.some((mount) => mountTargetCovers(mount.target, SERVICE_ENVIRONMENT_SNAPSHOT_TARGET))
+  );
+};
 
 export const prepareContainerHelperMounts = Effect.fn("RuntimeProvider.prepareContainerHelperMounts")(
   function* (

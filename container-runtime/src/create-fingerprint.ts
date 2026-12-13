@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
+import { wantsServiceEnvironmentSnapshot } from "./container-helper-mount.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { containerHealthcheck } from "./create-values.ts";
 import {
@@ -149,6 +150,7 @@ export const createConfigFingerprint = (
               mapping: serviceProjectUserMapping(service),
             },
       workingDirectory: service.workingDirectory,
+      environmentSnapshot: wantsServiceEnvironmentSnapshot(service) ? 1 : undefined,
       // Values a container reads from a project dotenv file change what it runs
       // even though they never enter its environment. The seed is a one-time copy
       // and cannot change a running container, so it stays out.
