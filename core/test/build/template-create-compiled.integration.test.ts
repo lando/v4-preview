@@ -352,4 +352,110 @@ values:
     const valid = await site.run(0, "create", "site-news", "--yes", "--dry-run", "--project=site_news");
     expect(valid.result.answers.project).toBe("site_news");
   }, 60_000);
+
+  test("describes checks, validates answers without writing, and refuses before publication", async () => {
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: enabled
+    type: confirm
+    message: Enable the project?
+    default: false
+checks:
+  - assert: "{{ answers.enabled }}"
+    message: "Enable {{ answers.enabled }} to continue."
+  - assert: "{{ ne(answers.enabled, false) }}"
+    message: "This failure is reported only if reached."
+`);
+    await site.file("README.tmpl", "{{ answers.enabled }}");
+    const described = await site.run(0, "templates:describe");
+    expect(described.result.checks).toEqual([
+      { assert: "{{ answers.enabled }}", message: "Enable {{ answers.enabled }} to continue." },
+      { assert: "{{ ne(answers.enabled, false) }}", message: "This failure is reported only if reached." },
+    ]);
+    for (const command of ["templates:validate", "create"]) {
+      const body = await site.run(1, command, "site-news", "--yes");
+      expect(body.error).toMatchObject({
+        _tag: "TemplateRequirementError",
+        message: "Enable {{ answers.enabled }} to continue.",
+      });
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    expect(preview.result.answers).toEqual({ enabled: false });
+    expect(preview.result.files).toMatchObject([{ path: "README" }]);
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await mkdir(site.destination);
+    const valid = await site.run(0, "templates:validate", "site-news", "--yes", "--enabled");
+    const matchingPreview = await site.run(0, "create", "site-news", "--yes", "--enabled", "--dry-run");
+    expect(valid.result.files).toEqual(matchingPreview.result.files);
+    expect(await readdir(site.destination)).toEqual([]);
+    const applied = await site.run(0, "create", "site-news", "--yes", "--enabled");
+    expect(applied.result.files).toEqual(valid.result.files);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("true");
+  }, 60_000);
+
+  test("reports indexed manifest errors without echoing answers or assertion source", async () => {
+    await using site = await fixture();
+    for (const [assertion, issue] of [
+      ["{{ answers.label }}", "The assertion must return a boolean."],
+      ["{{ answers.skipped }}", "A referenced answer was not collected."],
+      ["{{ startsWith(answers.label, false) }}", "Could not evaluate the assertion."],
+    ] as const) {
+      await site.manifest(`questions:
+  - name: label
+    type: text
+    message: Label
+    default: hidden-answer
+  - name: skipped
+    type: confirm
+    message: Skipped
+    when: "{{ false }}"
+checks:
+  - assert: "{{ true }}"
+    message: First check
+  - assert: "${assertion}"
+    message: Not a failed requirement
+`);
+      const { error } = await site.run(1, "templates:validate", "site-news", "--yes");
+      expect(error).toMatchObject({
+        _tag: "TemplateManifestError",
+        message: `Invalid template.yml. checks[1].assert: ${issue}`,
+      });
+      expect(JSON.stringify(error)).not.toContain("hidden-answer");
+      expect(JSON.stringify(error)).not.toContain(assertion);
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  }, 60_000);
+
+  test("plans files before evaluating checks, but compiles checks even for previews", async () => {
+    await using site = await fixture();
+    const merge = `merges:
+  - path: package.json
+    format: json
+    set:
+      enabled: true
+`;
+    await site.file("package.json", "invalid JSON");
+    await site.manifest(`${merge}checks:\n  - assert: '{{ false }}'\n    message: Check failed.\n`);
+    for (const command of ["create", "templates:validate"]) {
+      const { error } = await site.run(1, command, "site-news", "--yes");
+      expect(error).toMatchObject({ _tag: "TemplateConflictError", path: "package.json" });
+    }
+    await site.manifest(
+      `${merge}checks:\n  - assert: '{{ destination.path }}'\n    message: Invalid check.\n`,
+    );
+    for (const [command, ...args] of [
+      ["templates:describe"],
+      ["templates:validate", "site-news", "--yes"],
+      ["create", "site-news", "--yes", "--dry-run"],
+    ] as const) {
+      const { error } = await site.run(1, command, ...args);
+      expect(error).toMatchObject({
+        _tag: "TemplateManifestError",
+        message: expect.stringContaining("checks[0].assert:"),
+      });
+    }
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
 });

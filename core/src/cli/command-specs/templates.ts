@@ -3,6 +3,7 @@ import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
+import { TemplateChecks, validateTemplateChecks } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
 import { InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -33,6 +34,7 @@ const Description = Schema.Struct({
   target: Schema.String,
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
+  checks: TemplateChecks,
   steps: Schema.Array(Schema.Unknown),
 });
 const CreateResult = Schema.Struct({
@@ -115,7 +117,16 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const { questions, known } = yield* describeQuestions(source);
   const identity = { id, version, source: template.kind };
   if (operation === "describe" || flags.describe === true)
-    return { ...identity, title, description, target, questions, values, steps: source.steps };
+    return {
+      ...identity,
+      title,
+      description,
+      target,
+      questions,
+      values,
+      steps: source.steps,
+      ...(source.checks === undefined ? {} : { checks: source.checks }),
+    };
   if (target === "existing") return yield* Effect.fail(targetError());
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
   for (const answer of Object.keys(options.explicit))
@@ -149,6 +160,8 @@ const runTemplate = Effect.fn("Template.create")(function* (
     options,
   );
   const { outputs, steps, messages } = yield* planFiles(template, scopes);
+  if (operation === "validate" || flags["dry-run"] !== true)
+    yield* validateTemplateChecks(source, scopes.answers);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const backups = dryRun ? [] : yield* publish(destination, outputs);
   return {
@@ -185,6 +198,7 @@ function render(result: typeof ResultSchema.Type) {
           ...result.questions.map(
             (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
           ),
+          ...(result.checks ?? []).map(({ message }) => `Check: ${message}`),
         ]
       : [
           `${result.dryRun ? "Planned" : "Applied"} ${result.id} at ${result.destination}`,

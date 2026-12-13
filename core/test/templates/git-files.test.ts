@@ -137,6 +137,8 @@ test.each([
   "steps:\n  - files: {}\n  - files: {}\n",
   "steps:\n  - message: ignored\n",
   "lando:\n  recipe: lamp\n",
+  "checks: []\n",
+  "checks:\n  - assert: '{{ true }}'\n    message: Unsupported on Git sources.\n",
   "questions:\n  - name: password\n    type: secret\n    message: Password\n",
   "questions:\n  - name: a\n    type: text\n    message: First\n  - name: a\n    type: text\n    message: Second\n",
   "target: existing\n",
