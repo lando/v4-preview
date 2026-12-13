@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { relative, resolve } from "node:path";
 import { collectManifests } from "./boundary/graph.ts";
+import type { ExpectedSkip } from "./ci-skip-report-data.ts";
 import { PROVIDER_ACCEPTANCE_CELLS } from "./provider-matrix-plan.ts";
 import { checkInventoryOwnership } from "./test-ownership-check.ts";
 import {
@@ -33,6 +34,8 @@ export const MANUAL_TESTS: Readonly<Record<string, string>> = {
     "LANDO_TEST_DOCKER_SOCKET; its borrowed nested-volume case fails on Docker Engine until #2238 is fixed",
 };
 
+export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [];
+
 export interface MatrixTestCheck {
   readonly id: string;
   readonly command: readonly string[];
@@ -52,6 +55,7 @@ export interface TestInventoryOptions {
   readonly presets?: readonly ContributorTestPreset[];
   readonly planChecks?: readonly MatrixTestCheck[];
   readonly manual?: Readonly<Record<string, string>>;
+  readonly expectedSkips?: readonly ExpectedSkip[];
   readonly workflowRoot?: string;
 }
 export interface TestInventoryEntry {
@@ -68,7 +72,9 @@ export type TestOwnershipCode =
   | "WORKFLOW_PRESET"
   | "RAW_BUN_TEST"
   | "MANUAL_SELECTED"
-  | "MANUAL_STALE";
+  | "MANUAL_STALE"
+  | "EXPECTED_SKIPS_STALE"
+  | "RESULTS_NOT_UPLOADED";
 export interface TestOwnershipIssue {
   readonly code: TestOwnershipCode;
   readonly paths: readonly string[];
@@ -97,6 +103,7 @@ const inventorySnapshot = async (options: TestInventoryOptions) => {
   const root = options.root ?? TEST_ROOT;
   const selections: readonly TestSelection[] = options.selections ?? TEST_SELECTIONS;
   const manual = options.manual ?? MANUAL_TESTS;
+  const expectedSkips = options.expectedSkips ?? EXPECTED_SKIPS;
   const checks = options.planChecks ?? matrixChecks;
   const workspaces = (await collectManifests(root)).map((path) =>
     normalizeTestPath(relative(root, resolve(path, ".."))),
@@ -138,7 +145,7 @@ const inventorySnapshot = async (options: TestInventoryOptions) => {
       ...(needs.length ? { needs: needs.join("; ") } : {}),
     };
   });
-  return { entries, unknown, files, selections, manual, root };
+  return { entries, unknown, files, selections, manual, expectedSkips, root };
 };
 
 export const collectTestInventory = async (

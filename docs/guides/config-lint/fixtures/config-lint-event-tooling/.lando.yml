@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.event@events.pre-buidl landofile.hostname@services.web.hostnames.0 landofile.tooling@tooling.run
 name: config-lint-event-tooling
 services:
   web:

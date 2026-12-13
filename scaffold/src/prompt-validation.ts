@@ -1,4 +1,4 @@
-import type { PromptAnswer, PromptValidate, RecipePrompt } from "@lando/sdk/schema";
+import type { PromptAnswer, PromptValidate, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 
 export type CoerceResult<T = PromptAnswer> =
   | { readonly ok: true; readonly value: T }
@@ -56,18 +56,14 @@ export const enforceMultiSelectBounds = (
   return { ok: true };
 };
 
-export const coerceItem = (
-  prompt: RecipePrompt & {
-    readonly validate: PromptValidate & { readonly items: NonNullable<PromptValidate["items"]> };
-  },
+const coerceItem = (
+  prompt: RecipePrompt,
+  items: NonNullable<PromptValidate["items"]>,
   raw: string,
 ): CoerceResult<string | number | boolean> => {
-  const validate = {
-    ...prompt.validate.items,
-    ...(prompt.validate.message === undefined ? {} : { message: prompt.validate.message }),
-  };
-  const itemPrompt = { ...prompt, validate };
-  switch (validate.valueType) {
+  const message = prompt.validate?.message;
+  const itemPrompt = { ...prompt, validate: message === undefined ? items : { ...items, message } };
+  switch (items.valueType) {
     case "string":
       return validateText(itemPrompt, raw);
     case "number":
@@ -75,8 +71,55 @@ export const coerceItem = (
     case "boolean":
       return validateConfirm(raw);
     default:
-      return validate.valueType satisfies never;
+      return items.valueType satisfies never;
   }
+};
+
+const choiceValue = (choice: RecipePromptChoice): string | number | boolean =>
+  typeof choice === "object" ? choice.value : choice;
+
+export const choiceLabel = (choice: RecipePromptChoice): string =>
+  typeof choice === "object" ? (choice.label ?? String(choice.value)) : String(choice);
+
+export const resolveSelection = (
+  prompt: RecipePrompt,
+  raw: string,
+): CoerceResult<string | number | boolean> => {
+  const choices = prompt.choices ?? [];
+  if (choices.length === 0) return { ok: false, issue: "select prompt requires choices" };
+  const trimmed = raw.trim();
+  // Values and labels take precedence over 1-based indices, including numeric values.
+  for (const choice of choices) {
+    const value = choiceValue(choice);
+    if (String(value) === trimmed || choiceLabel(choice) === trimmed) return { ok: true, value };
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const picked = choices[Number(trimmed) - 1];
+    return picked === undefined
+      ? { ok: false, issue: `selection index ${trimmed} is out of range` }
+      : { ok: true, value: choiceValue(picked) };
+  }
+  return { ok: false, issue: `no choice matches "${trimmed}"` };
+};
+
+export const resolveMultiSelection = (prompt: RecipePrompt, raw: string): CoerceResult => {
+  const parts =
+    raw.trim() === ""
+      ? []
+      : raw
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== "");
+  const out: Array<string | number | boolean> = [];
+  const items = prompt.validate?.items;
+  for (const part of parts) {
+    const result = items === undefined ? resolveSelection(prompt, part) : coerceItem(prompt, items, part);
+    if (!result.ok) return result;
+    // Source arrays preserve multiplicity; legacy multiselect remains a set.
+    if (prompt.validate?.valueType === "array" || !out.includes(result.value)) out.push(result.value);
+  }
+  const bounds = enforceMultiSelectBounds(prompt, out.length);
+  return bounds.ok ? { ok: true, value: out } : bounds;
 };
 
 /** Defaults are already typed; never stringify arrays or ambiguous enum scalars. */
@@ -94,7 +137,7 @@ export const validateTypedAnswer = (prompt: RecipePrompt, value: PromptAnswer): 
     case "boolean":
       return typeof value === "boolean" ? { ok: true, value } : invalid();
     case "choice":
-      return prompt.choices?.some((choice) => (typeof choice === "object" ? choice.value : choice) === value)
+      return prompt.choices?.some((choice) => choiceValue(choice) === value)
         ? { ok: true, value }
         : invalid();
     case "array": {

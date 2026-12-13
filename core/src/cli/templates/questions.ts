@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import { validateText } from "@lando/scaffold/prompt-validation";
 import {
   type CompiledTemplateSource,
   Question,
@@ -12,7 +13,6 @@ import { PromptValidationError } from "@lando/sdk/errors";
 import { PromptAnswer, PromptChoice } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { validateText } from "../../recipes/prompts/validation";
 import { builtInMeta } from "../built-in-command-meta";
 import { InvalidCliInvocationError } from "../command-input";
 import { LANDO_FLAGS } from "../lando-flags";

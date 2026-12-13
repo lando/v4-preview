@@ -37,6 +37,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   runtime-bundle-linux-x64:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -133,6 +139,12 @@ jobs:
       - name: Run file-sync contract matrix (linux-x64)
         run: bun run test:selection nightly-file-sync
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   file-sync-contract-darwin-arm64:
     runs-on: macos-15
     timeout-minutes: 10
@@ -144,6 +156,12 @@ jobs:
           codegen: 'true'
       - name: Run file-sync contract matrix (darwin-arm64)
         run: bun run test:selection nightly-file-sync
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   file-sync-contract-darwin-x64:
     runs-on: macos-15-intel
@@ -157,6 +175,12 @@ jobs:
       - name: Run file-sync contract matrix (darwin-x64)
         run: bun run test:selection nightly-file-sync
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   file-sync-contract-windows-x64:
     runs-on: windows-2022
     timeout-minutes: 10
@@ -168,6 +192,12 @@ jobs:
           codegen: 'true'
       - name: Run file-sync contract matrix (windows-x64)
         run: bun run test:selection nightly-file-sync
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   provider-lando-e2e-linux-x64:
     needs: [container-helper, runtime-bundle-linux-x64]
@@ -249,6 +279,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   service-listeners-linux-x64:
     needs: [container-helper, runtime-bundle-linux-x64]
     runs-on: ubuntu-26.04
@@ -321,6 +357,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   service-listener-matrix-linux-x64:
     needs: [container-helper, runtime-bundle-linux-x64]
     runs-on: ubuntu-26.04
@@ -382,6 +424,12 @@ jobs:
             provider-diagnostics
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   published-manifest-setup-linux-x64:
     needs: [container-helper]
@@ -493,6 +541,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   source-store-acceptance-linux-x64:
     needs: [container-helper]
     runs-on: ubuntu-26.04
@@ -514,6 +568,12 @@ jobs:
           LANDO_TEST_COMPILED_CLI: ./dist/lando
         run: bun run test:selection source-store-acceptance
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   source-store-acceptance-darwin-arm64:
     needs: [container-helper]
     runs-on: macos-15
@@ -534,6 +594,12 @@ jobs:
         env:
           LANDO_TEST_COMPILED_CLI: ./dist/lando
         run: bun run test:selection source-store-acceptance
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   source-store-acceptance-windows-x64:
     needs: [container-helper]
@@ -559,6 +625,12 @@ jobs:
           LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-x64.exe
         run: bun run test:selection source-store-acceptance
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   nightly-tier-unit-tests-linux-x64:
     needs: [container-helper]
     runs-on: ubuntu-26.04
@@ -571,6 +643,12 @@ jobs:
           container-helper: 'true'
       - name: Run nightly-tier unit tests
         run: bun run test:selection nightly-tier
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   runtime-bundle-manifest-live:
     runs-on: ubuntu-26.04
