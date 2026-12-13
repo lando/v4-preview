@@ -906,6 +906,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/tooling-bracket.ts"],
   },
   {
+    feature: "template-drupal-module",
+    guide: "templates/drupal-module/README.mdx",
+    sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
     feature: "unindexed-alias-routing",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: [

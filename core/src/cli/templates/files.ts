@@ -101,6 +101,20 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
 
 export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
   const locator = parseLocalSourceLocator(ref);
+  if (locator?.kind === "bare") {
+    const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
+    const bundled = findBundledTemplate(locator.name);
+    if (bundled === undefined)
+      return yield* Effect.fail(
+        new TemplateSourceError({
+          kind: "locator",
+          message: `No bundled template is named ${locator.name}.`,
+          remediation:
+            "Run lando templates to see bundled templates, or pass a local directory such as ./starter.",
+        }),
+      );
+    return { kind: "bundled" as const, ...bundled };
+  }
   if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
   const root = isHomeRelativeSource(locator.path)
     ? resolve(home, locator.path.slice(2))
@@ -113,7 +127,7 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
   const compiled = compileTemplateSource(content, files !== undefined);
   if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
-  return { root, source: compiled.success };
+  return { kind: "local" as const, root, source: compiled.success };
 });
 
 export const inventory = Effect.fn("Template.inventory")(function* (

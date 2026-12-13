@@ -199,7 +199,7 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
     if (!input.guides.has(guidePath)) {
       add(
         "registry.unknown-guide",
-        `Home guide "${guidePath}" is not returned by guide discovery (docs/guides/**/*.mdx and recipes/<id>/README.mdx). Fix the path or move the page into a discovery root.`,
+        `Home guide "${guidePath}" is not returned by guide discovery (docs/guides/**/*.mdx, recipes/<id>/README.mdx, and templates/<id>/README.mdx). Fix the path or move the page into a discovery root.`,
       );
       continue;
     }

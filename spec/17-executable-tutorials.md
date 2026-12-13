@@ -19,6 +19,7 @@ Executable components are allowed only in the guide discovery roots:
 
 - `docs/guides/**/*.mdx`
 - `recipes/<id>/README.mdx`
+- `templates/<id>/README.mdx`
 
 Explanation, reference, and blog content MUST NOT contain rendered executable scenarios. A page under the discovery roots whose `diataxis` is `reference` or `explanation` MAY still be a feature's home guide and hold test-only scenarios.
 

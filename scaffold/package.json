@@ -17,6 +17,7 @@
   },
   "exports": {
     "./bundled-recipes": "./src/bundled-recipes.ts",
+    "./bundled-templates": "./src/bundled-templates.ts",
     "./catalog": "./src/generated/catalog.ts",
     "./local-source-locator": "./src/local-source-locator.ts",
     "./prompt-validation": "./src/prompt-validation.ts",

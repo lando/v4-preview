@@ -25,7 +25,7 @@ import {
   templateUsageError,
 } from "../templates/questions";
 
-const identity = { id: Schema.String, version: Schema.String, source: Schema.Literal("local") };
+const identity = { id: Schema.String, version: Schema.String, source: Schema.Literals(["local", "bundled"]) };
 const Description = Schema.Struct({
   ...identity,
   title: Schema.String,
@@ -70,8 +70,12 @@ const List = Schema.Struct({
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
-  run: () => Effect.succeed({ templates: [] }),
-  render: () => "No bundled templates. Pass a local directory to lando create.",
+  run: () =>
+    Effect.promise(async () => {
+      const { listBundledTemplates } = await import("@lando/scaffold/bundled-templates");
+      return { templates: listBundledTemplates() };
+    }),
+  render: ({ templates }) => templates.map(({ id, title }) => `${id}  ${title}`).join("\n"),
 };
 const targetError = () =>
   new TemplateTargetError({
@@ -105,10 +109,11 @@ const runTemplate = Effect.fn("Template.create")(function* (
         remediation: "Run lando templates or pass a local directory such as ./starter.",
       }),
     );
-  const { source, root } = yield* loadTemplate(ref, cwd, homedir());
+  const template = yield* loadTemplate(ref, cwd, homedir());
+  const { source } = template;
   const { id, title, description, version, target, values } = source;
   const { questions, known } = yield* describeQuestions(source);
-  const identity = { id, version, source: "local" as const };
+  const identity = { id, version, source: template.kind };
   if (operation === "describe" || flags.describe === true)
     return { ...identity, title, description, target, questions, values, steps: source.steps };
   if (target === "existing") return yield* Effect.fail(targetError());
@@ -143,7 +148,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     },
     options,
   );
-  const { outputs, steps, messages } = yield* planFiles(root, source, scopes);
+  const { outputs, steps, messages } = yield* planFiles(template, scopes);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const backups = dryRun ? [] : yield* publish(destination, outputs);
   return {

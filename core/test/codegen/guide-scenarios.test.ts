@@ -49,20 +49,44 @@ const withGuideScenarioPlatform = async <T>(
 };
 
 describe("build-guide-scenarios MDX walker", () => {
-  test("discovers docs guides and recipe README MDX files deterministically", async () => {
+  test("discovers guides and catalog README MDX files deterministically", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-guide-walker-"));
     try {
       await mkdir(join(root, "docs/guides/nested"), { recursive: true });
       await mkdir(join(root, "recipes/sample"), { recursive: true });
+      await mkdir(join(root, "templates/example/nested"), { recursive: true });
       await Bun.write(join(root, "docs/guides/b.mdx"), "---\nid: b\n---\n\n<Guide />\n");
       await Bun.write(join(root, "docs/guides/nested/a.mdx"), "---\nid: a\n---\n\n<Guide />\n");
       await Bun.write(join(root, "recipes/sample/README.mdx"), "---\nid: sample\n---\n\n<Guide />\n");
+      await Bun.write(join(root, "templates/example/README.mdx"), "---\nid: example\n---\n\n<Guide />\n");
+      await Bun.write(join(root, "templates/example/nested/README.mdx"), "Not a guide");
+      await Bun.write(join(root, "templates/example/notes.mdx"), "Not a guide");
 
       expect(await discoverGuideMdxFiles(root)).toEqual([
         "docs/guides/b.mdx",
         "docs/guides/nested/a.mdx",
         "recipes/sample/README.mdx",
+        "templates/example/README.mdx",
       ]);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  test("compiles a template README and rejects a guide ID shared with a recipe", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-template-guide-"));
+    try {
+      const source = await fixture("happy-path/node-postgres.mdx");
+      await Bun.write(join(root, "templates/example/README.mdx"), source);
+      const asts = await buildGuideScenarioAst(root);
+      expect(asts.map((guide) => [guide.sourcePath, guide.scenarios[0]?.id])).toEqual([
+        ["templates/example/README.mdx", "start-app"],
+      ]);
+
+      await Bun.write(join(root, "recipes/example/README.mdx"), source);
+      await expect(buildGuideScenarioAst(root, { onlyGuides: ["not-this-guide"] })).rejects.toThrow(
+        'Guide id "node-postgres" is used by both recipes/example/README.mdx and templates/example/README.mdx.',
+      );
     } finally {
       await rm(root, { force: true, recursive: true });
     }
