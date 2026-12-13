@@ -10,6 +10,7 @@ import {
   canonicalMissingAppRoot,
   withAppMutationLock,
 } from "../operations/app-mutation-lock.ts";
+import { captureLockedTemplateCheckpoint } from "./checkpoint.ts";
 import {
   type Change,
   type EffectAction,
@@ -62,6 +63,14 @@ const journalFailure = (error: StateStoreError): StateStoreError => {
         : "Inspect the template journal at the reported path or restore a known-good copy before attempting recovery.",
   });
 };
+
+/** Check a planned destination without creating it or acquiring a mutation lock. */
+export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function* (destination: string) {
+  const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
+  const bucket = yield* openJournal(appIdentityKey("owner", canonical));
+  if ((yield* bucket.get.pipe(mapFailures(journalFailure))) !== null)
+    return yield* Effect.fail(runError(canonical, "An unfinished template run owns this destination."));
+});
 
 interface ReceiptToken extends RunVersion {
   readonly action: EffectAction["kind"];
@@ -211,6 +220,24 @@ class LockedTemplateRun {
     );
   }
 
+  captureCheckpoint(observed: RunVersion, managedPaths: readonly string[]) {
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        if (
+          session.kind !== "open" ||
+          this.observation?.action !== "checkpoint" ||
+          this.observation.version !== observed
+        )
+          return yield* Effect.fail(runError(this.destination, "A current checkpoint request is required."));
+        const current = yield* this.read;
+        if (current === null || !sameVersion(current, observed))
+          return yield* Effect.fail(runError(this.destination, "This checkpoint request is stale."));
+        const captured = yield* captureLockedTemplateCheckpoint(this.destination, managedPaths);
+        return [captured, session] as const;
+      }),
+    );
+  }
+
   settle(token: ReceiptToken, receipt: EffectReceipt) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>
       Effect.gen({ self: this }, function* () {
@@ -257,3 +284,4 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
 });
+export { TemplateRunStateError } from "./journal-state.ts";

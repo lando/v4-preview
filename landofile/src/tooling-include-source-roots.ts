@@ -1,5 +1,8 @@
 import { isAbsolute, resolve } from "node:path";
 import { isLandofileOverride, isLandofileReset, isPlainRecord, override } from "@lando/sdk/landofile";
+import { isGitSource } from "@lando/source-acquisition/locator";
+
+export const isRemoteSource = (source: string): boolean => source.startsWith("npm:") || isGitSource(source);
 
 const mapValue = (value: unknown, transform: (plain: unknown) => unknown): unknown =>
   isLandofileReset(value)
@@ -15,10 +18,7 @@ export const resolveToolingIncludeSourceRoots = (
 ): Record<string, unknown> => {
   const source = (value: unknown) =>
     mapValue(value, (plain) =>
-      typeof plain !== "string" ||
-      sourceRoot === appRoot ||
-      isAbsolute(plain) ||
-      /^(?:npm:|git@|github:|https?:\/\/)/u.test(plain)
+      typeof plain !== "string" || sourceRoot === appRoot || isAbsolute(plain) || isRemoteSource(plain)
         ? plain
         : resolve(sourceRoot, plain),
     );

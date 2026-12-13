@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderConfigLintResult } from "@lando/core/cli/operations";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { ConfigLintResult, formatValidationIssuePath } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { type RunResult, runSource } from "./subprocess-support.ts";
+import { type RunResult, lastEnvelope, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 const deployReplicasRemediation = composeServiceDispositions["deploy.replicas"]?.remediation;
 if (deployReplicasRemediation === undefined) {
@@ -539,3 +539,119 @@ describe("lando app:config:lint (source dispatch)", () => {
     });
   });
 });
+
+test(
+  "lint reports a winning root type after a missing include without relaxing strict load",
+  async () => {
+    await withTempCwd(async (dir) => {
+      const file = join(dir, ".lando.yml");
+      const typePath = ["services", "web", "type"];
+      await writeFile(
+        file,
+        "name: demo\nincludes: [./missing.yml]\nservices:\n  web:\n    type: no-such-type\n",
+      );
+      const json = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(json.exitCode).toBe(1);
+      const partial = parseEnvelopeResult<ConfigLintResult>(json.stdout);
+      expect(partial.valid).toBe(false);
+      expect(partial.violations).toMatchObject([
+        { rule: "landofile.load", path: ["includes", 0] },
+        {
+          rule: "landofile.service",
+          path: typePath,
+          scopes: ["effective"],
+          source: { file, layer: "canonical", path: typePath },
+          line: 5,
+          column: 5,
+        },
+      ]);
+      expect(partial.skipped).toMatchObject([
+        { stage: "effective", reason: "load-failure", source: { file, path: ["includes", 0] } },
+      ]);
+      const text = await runCli(["app:config:lint"], dir);
+      expect(text.exitCode).toBe(1);
+      expect(text.stdout).toContain("Unsupported service type no-such-type");
+      expect(text.stdout).toContain(
+        "Full effective validation, service resolution, and final planning did not run",
+      );
+      expect(text.stdout).toContain("Not checked");
+
+      for (const command of ["app:config", "app:plan", "start"]) {
+        const strict = await runCli([command, "--format=json"], dir);
+        expect(strict.exitCode).toBe(1);
+        expect(lastEnvelope(strict.stdout)).toMatchObject({
+          ok: false,
+          error: { _tag: "LandofileIncludeError" },
+        });
+      }
+
+      await writeFile(join(dir, "missing.yml"), "services:\n  web:\n    type: nginx\n");
+      const repaired = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(repaired.exitCode).toBe(1);
+      expect(parseEnvelopeResult<ConfigLintResult>(repaired.stdout).violations).toEqual(
+        partial.violations.filter(({ rule }) => rule === "landofile.service"),
+      );
+    });
+  },
+  sourceCliTestTimeout(6),
+);
+
+test(
+  "lint withholds dependent checks until a missing include supplies the inputs",
+  async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(
+        join(dir, ".lando.yml"),
+        `name: demo
+includes: [./missing.yml]
+services:
+  web:
+    type: nginx
+    routes:
+      - hostname: demo.lndo.site
+        filters:
+          - name: strip
+            kind: stripPrefix
+  node:
+    type: node
+networks:
+  shared:
+    name: shared
+`,
+      );
+      await writeFile(join(dir, ".nvmrc"), "not-a-version\n");
+      await mkdir(join(dir, "app"));
+      await writeFile(join(dir, "app", ".nvmrc"), "24\n");
+      const partial = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(partial.exitCode).toBe(1);
+      expect(parseEnvelopeResult<ConfigLintResult>(partial.stdout).violations).toMatchObject([
+        { rule: "landofile.load", path: ["includes", 0] },
+      ]);
+
+      await writeFile(
+        join(dir, "missing.yml"),
+        `services:
+  web:
+    routes:
+      - hostname: demo.lndo.site
+        filters:
+          - name: strip
+            kind: stripPrefix
+            prefix: /api
+  node:
+    packageRoot: ./app
+networks:
+  shared:
+    external: true
+`,
+      );
+      const repaired = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(repaired.exitCode, repaired.stdout + repaired.stderr).toBe(0);
+      expect(parseEnvelopeResult<ConfigLintResult>(repaired.stdout)).toMatchObject({
+        valid: true,
+        violations: [],
+      });
+    });
+  },
+  sourceCliTestTimeout(2),
+);

@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.web.environment.DB_PASSWORD_UPPER
 name: bound-password-helper
 primary: web
 services:

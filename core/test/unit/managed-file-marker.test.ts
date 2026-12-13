@@ -11,12 +11,10 @@ describe("managed-file marker — commentPrefix", () => {
   test.each([
     ["javascript", "//"],
     ["typescript", "//"],
-    ["ini", ";"],
     ["text", "#"],
     ["env", "#"],
     ["yaml", "#"],
     ["landofile", "#"],
-    ["toml", "#"],
   ] as ReadonlyArray<readonly [FileFormat, string]>)(
     "%s uses the %p line-comment prefix",
     (format, prefix) => {

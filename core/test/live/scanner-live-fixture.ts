@@ -143,7 +143,7 @@ export const startCli = (root: string) =>
         [...(binary === undefined ? [process.execPath, cliEntry] : [binary]), "start", "--format=json"],
         {
           cwd: root,
-          env: { ...process.env, LANDO_TELEMETRY_ENABLED: "false" },
+          env: process.env,
           stdout: "pipe",
           stderr: "pipe",
         },

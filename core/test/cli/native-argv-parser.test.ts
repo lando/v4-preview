@@ -212,7 +212,6 @@ describe("native argv parser seam", () => {
       "database=option-wins",
       "--answers",
       "answers.json",
-      "--full",
       "--yes",
       "--interactive",
       "--no-interactive",
@@ -221,7 +220,6 @@ describe("native argv parser seam", () => {
     expect(initOptionsFromInput(input)).toEqual({
       cwd: process.cwd(),
       destination: resolve(process.cwd(), "demo"),
-      full: true,
       agentSkills: false,
       name: "demo",
       recipe: "node-postgres",

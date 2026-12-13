@@ -20,7 +20,6 @@ import {
   type EventService,
   type FileSystem,
   type LandofileService,
-  type ManagedFileTransactionGuard,
   type PathsService,
   RuntimeProviderRegistry,
   type StateStore,
@@ -49,7 +48,6 @@ export type DestroyAppError = SdkDestroyAppError | ComposeKeyRejectedError | Lan
 export type { DestroyAppOptions, DestroyAppResult } from "@lando/sdk/app";
 
 type DestroyAppServices =
-  | ManagedFileTransactionGuard
   | AppPlanner
   | DataMover
   | EventService

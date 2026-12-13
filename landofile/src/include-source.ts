@@ -1,6 +1,13 @@
 import { isAbsolute, posix } from "node:path";
 import type { IncludeEntry, LandofileShape } from "@lando/sdk/schema";
-import { gitCloneUrl, isGitSource, isLiteralGitRef, splitSourceRef } from "@lando/source-acquisition/locator";
+import {
+  gitCloneUrl,
+  isGitSource,
+  isLiteralGitRef,
+  parseGitLocator,
+  splitGitLocator,
+  splitSourceRef,
+} from "@lando/source-acquisition/locator";
 import type { NormalizedInclude } from "./include-context.ts";
 import { includeError } from "./include-guard.ts";
 import type { LandofileProvenance } from "./provenance.ts";
@@ -92,11 +99,9 @@ export const parseGitInclude = (
   readonly path: string;
   readonly ref?: string;
 } => {
-  const parsed = splitSourceRef(entry.source);
-  const repo = parsed.value.startsWith("github:")
-    ? splitInlineFragment(parsed.value, 2)
-    : { name: parsed.value, subpath: undefined };
-  const path = safeRelativeSubpath(entry.path ?? repo.subpath, entry.source);
+  // Legacy includes normalize fragment paths and let named fields replace inline selectors.
+  const parsed = splitGitLocator(entry.source);
+  const path = safeRelativeSubpath(entry.path ?? parsed.subdir, entry.source);
   const ref = entry.version ?? parsed.ref;
   if (ref !== undefined && !isLiteralGitRef(ref))
     throw includeError({
@@ -105,9 +110,16 @@ export const parseGitInclude = (
       kind: "source-unresolved",
       remediation: "Use a valid git tag, branch, or full commit SHA.",
     });
+  if (entry.source.includes("#") && !parseGitLocator(entry.source))
+    throw includeError({
+      message: "Invalid Git include URL or fragment path.",
+      source: entry.source,
+      kind: "subpath-invalid",
+      remediation: "Use a Git URL followed by an optional @ref and a relative #path to the fragment.",
+    });
   return {
-    sourceId: `${repo.name}/${path}`,
-    cloneUrl: gitCloneUrl(repo.name),
+    sourceId: `${parsed.source}/${path}`,
+    cloneUrl: gitCloneUrl(parsed.source),
     path,
     ...(ref === undefined ? {} : { ref }),
   };

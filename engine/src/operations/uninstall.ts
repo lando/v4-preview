@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { managedRuntimeDirForTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
 import {
   type ColdConfigSnapshot,
@@ -67,6 +67,7 @@ import {
   executeHostUninstallContribution,
   planHostUninstallContributions,
 } from "./uninstall-contributions";
+import { GIT_IGNORE_STEP, gitIgnoreUninstallStep, removeGitIgnoreBlock } from "./uninstall-git-ignore.ts";
 import {
   type UninstallUndoNeedsPurgeError,
   type UninstallUndoUnavailableError,
@@ -768,13 +769,27 @@ const buildUninstallPlanWithContributions = async (
   const mutagenBinary = join(paths.binDir, paths.platform === "win32" ? "mutagen.exe" : "mutagen");
   const mutagenAgents = join(paths.binDir, "mutagen-agents");
   const globalAppState = paths.globalAppRoot;
+  const gitStep = await Effect.runPromise(
+    gitIgnoreUninstallStep({ env: options.env ?? process.env, userDataRoot }, mode),
+  );
+  const nestedIgnore =
+    isAbsolute(gitStep.target) &&
+    [userDataRoot, userCacheRoot, userConfRoot].some(
+      (root) =>
+        isPathWithin(root, gitStep.target) ||
+        isPathWithin(canonicalRoot(root), canonicalRoot(gitStep.target)),
+    );
   const checkProtectedPaths =
     mode === "purge"
-      ? makePurgePathGuard(Option.getOrUndefined(hostMaintenanceRegistry), {
-          platform,
-          userDataRoot,
-          receipts,
-        })
+      ? makePurgePathGuard(
+          Option.getOrUndefined(hostMaintenanceRegistry),
+          {
+            platform,
+            userDataRoot,
+            receipts,
+          },
+          nestedIgnore ? gitStep.target : undefined,
+        )
       : undefined;
   const recursiveTargets = new Map<string, readonly string[]>();
   const removalStep = (step: UninstallPlanStep, additionalTarget?: string): UninstallPlanStep => {
@@ -901,6 +916,7 @@ const buildUninstallPlanWithContributions = async (
             "Windows setup does not edit PowerShell profiles. Review any Lando shellenv lines you added manually.",
         }
       : shellStep,
+    gitStep,
     removalStep({
       id: "user-conf-root",
       label: "user config root",
@@ -1304,6 +1320,16 @@ const executeUninstall = async (
             : { ...step, outcome: "failed", error: causeMessage(cause) },
         );
       }
+      continue;
+    }
+    if (step.id === GIT_IGNORE_STEP) {
+      executed.push(
+        mode === "purge" && step.status === "owned"
+          ? await Effect.runPromise(
+              removeGitIgnoreBlock({ env: options.env ?? process.env, userDataRoot }, step),
+            )
+          : skippedStepResult(step),
+      );
       continue;
     }
     if (step.id === "shell-entries") {

@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema, type Scope } from "effect";
 import { createIncludeResolutionSession } from "./include-session.ts";
+import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./lint-fragments.ts";
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
@@ -23,12 +24,14 @@ import { blockedLoadSkip, unavailableEntrySkips } from "./lint-skips.ts";
 export { unavailableEntrySkips } from "./lint-skips.ts";
 
 import { attributeLintIssue } from "./lint-source.ts";
+import { type SurvivingServiceType, survivingRootServiceTypes } from "./lint-surviving-types.ts";
 import { appNameOf } from "./lint-violations.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
+import { checkLocalOverrideGit } from "./local-override-git.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
-import type { GitFileState, LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
+import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import { inspectLandofileRootLayers } from "./root-compile.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
@@ -37,17 +40,20 @@ import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
 
 export { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
 export { attributeEffectiveLintIssue, attributeLintIssue } from "./lint-source.ts";
+export { checkLocalOverrideGit } from "./local-override-git.ts";
 
 export const mergeLintFindings = (
   findings: ReadonlyArray<ConfigLintViolation>,
 ): ReadonlyArray<ConfigLintViolation> => {
   const merged = new Map<string, ConfigLintViolation>();
-  for (const { scopes, ...finding } of findings) {
+  for (const { scopes, displayPath, ...finding } of findings) {
     const key = canonicalJson(finding);
     const previous = merged.get(key);
     const combined = new Set([...(previous?.scopes ?? []), ...(scopes ?? [])]);
+    const authored = previous?.displayPath ?? displayPath;
     merged.set(key, {
       ...finding,
+      ...(authored === undefined ? {} : { displayPath: authored }),
       ...(previous?.scopes === undefined && scopes === undefined
         ? {}
         : { scopes: (["fragment", "effective"] as const).filter((scope) => combined.has(scope)) }),
@@ -65,6 +71,7 @@ export interface LandofileLintSnapshot {
   readonly landofilePath: string;
   readonly resolved?: LoadScopedLandofile;
   readonly diagnostic?: LandofileLintDiagnostic;
+  readonly survivingServiceTypes?: readonly SurvivingServiceType[];
 }
 
 // Effect.fn infers the call signature from its combinators, so the scope combinator restates the args.
@@ -80,6 +87,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
 ): Effect.fn.Return<LandofileLintSnapshot, LandofileNotFoundError | LandofileFormConflictError, Scope.Scope> {
   const templates = options.templates ?? inputs?.templates;
   const { filePath: file } = yield* findDiscoveredLandofilePath(options.cwd);
+  let layers: readonly PresentLandofileLayer[] = [];
   let documents: readonly SourceDocument[] = [];
   let knownDocuments: ReadonlySet<SourceDocument> = new Set();
   let scope: "fragment" | "effective" = "fragment";
@@ -90,12 +98,14 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let assembled: AuthoredDocument | undefined;
   let diagnostic: LandofileLintDiagnostic | undefined;
   let blockedLoad: RecordedLoadFailure | undefined;
+  let survivingServiceTypes: readonly SurvivingServiceType[] = [];
   let skipped: readonly ConfigLintSkip[] | undefined;
   const finalized = yield* Effect.gen(function* () {
     const acquired = yield* inspectLandofileRootLayers(
       dirname(file),
       templates === undefined ? inputs : { ...inputs, templates },
     );
+    layers = acquired.layers;
     recordedFailures = acquired.runtime.recorder?.failures ?? [];
     deferredRefusals = acquired.runtime.recorder?.deferredRefusals ?? [];
     documents = acquired.sources.map(({ source, layer }) => ({
@@ -162,6 +172,8 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       },
       ...(templates?.context?.env === undefined ? {} : { env: templates.context.env }),
     }).pipe(Effect.result);
+    if (Result.isFailure(effective) && blockedLoad?.kind === "missing-content" && assembled !== undefined)
+      survivingServiceTypes = survivingRootServiceTypes(assembled, acquired.layers);
     const finalizedDocuments = merged.provenance.documents;
     violations.push(
       ...finalizedDocuments.filter((document) => !knownDocuments.has(document)).flatMap(fragmentIssues),
@@ -257,12 +269,22 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     assembled?.value ?? composed,
     recordedFailures.length === 0 && blockedLoad === undefined,
   );
-  const gitFileStates = inputs?.ports.gitFileStates;
-  const gitStates =
-    literalFiles.length === 0 || gitFileStates === undefined
-      ? new Map<string, GitFileState>()
-      : yield* gitFileStates(dirname(file), [...new Set(literalFiles.map(({ source }) => source.file))]);
-  violations.push(...secretLiteralWarnings(literalFiles, gitStates, dirname(file)));
+  const { states, warnings } = yield* checkLocalOverrideGit(dirname(file), inputs?.ports.gitFileStates, {
+    layers,
+    credentialFiles: new Set(literalFiles.map(({ source }) => source.file)),
+  });
+  violations.push(...secretLiteralWarnings(literalFiles, states, dirname(file)));
+  for (const { file, layer, reason, message, suggestion } of warnings)
+    violations.push({
+      rule: "landofile.local-override-git",
+      reason,
+      severity: "warning",
+      path: [],
+      message,
+      suggestion,
+      scopes: ["fragment"],
+      source: { file, layer, path: [] },
+    });
   violations.push(
     ...deferredRefusals.map(({ error, source }) =>
       attributeLintIssue(
@@ -310,6 +332,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     },
     ...(Result.isSuccess(finalized) ? { resolved: finalized.success } : {}),
     ...(diagnostic === undefined ? {} : { diagnostic }),
+    ...(survivingServiceTypes.length === 0 ? {} : { survivingServiceTypes }),
   };
 }, scopedSnapshot);
 

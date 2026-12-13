@@ -12,12 +12,7 @@ import { makeLandoRuntime } from "../../src/runtime/layer";
 const roots: string[] = [];
 const priorEnv = { ...process.env };
 afterEach(async () => {
-  for (const key of [
-    "LANDO_USER_DATA_ROOT",
-    "LANDO_USER_CONF_ROOT",
-    "LANDO_USER_CACHE_ROOT",
-    "LANDO_TELEMETRY_ENABLED",
-  ]) {
+  for (const key of ["LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT"]) {
     if (priorEnv[key] === undefined) delete process.env[key];
     else process.env[key] = priorEnv[key];
   }
@@ -49,7 +44,6 @@ test.each([false, true])("update preview bootstrap preserves persistent bytes (w
     process.env[key] = join(root, directory);
     await mkdir(join(root, directory));
   }
-  process.env.LANDO_TELEMETRY_ENABLED = "false";
   if (warm) {
     const toolingDir = join(root, "cache", "apps", "tooling-previewfixture");
     await mkdir(toolingDir, { recursive: true });

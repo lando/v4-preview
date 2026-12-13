@@ -9,7 +9,7 @@ test.each([
   ["https", 8443, "https://web.test:8443", "8443"],
   ["https", 443, "https://web.test", "443"],
   ["http", 80, "http://web.test", "80"],
-] as const)("recovers recorded route facts for %s on %s", async (scheme, port, origin, publicPort) => {
+] as const)("recovers recorded route facts for %s on %d", async (scheme, port, origin, publicPort) => {
   const router =
     port === 8443
       ? publicUrlRouter()

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import * as Registry from "@lando/engine/plugins/registry";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
+import { PluginRegistry } from "@lando/sdk/services";
+import { Effect } from "effect";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 import { loadBuiltinRecipe } from "../_support/recipe-output.ts";
 
@@ -72,4 +75,57 @@ describe("compiled PHP source behavior", () => {
     expect(bundledRecipe("laravel").snapshot.defaults.database).toBe("mariadb:11.4");
     expect(bundledRecipe("symfony").snapshot.defaults.database).toBe("postgres:16");
   });
+});
+
+describe("PHP database choices", () => {
+  test("offers catalog images only for each recipe's supported database families", async () => {
+    const choices = (family: string) =>
+      PluginRegistry.pipe(
+        Effect.flatMap((registry) => registry.loadServiceType(family)),
+        Effect.map((service) =>
+          Object.keys(service.artifacts ?? {}).map((version) => `${family}:${version}`),
+        ),
+      );
+    const { maria, mysql, postgres } = await Effect.runPromise(
+      Effect.all({
+        maria: choices("mariadb"),
+        mysql: choices("mysql"),
+        postgres: choices("postgres"),
+      }).pipe(Effect.provide(Registry.layer)),
+    );
+    const check = (recipe: string, values: string[]) => {
+      const option = bundledRecipe(recipe).snapshot.optionTypes.database;
+      expect(option?.kind, recipe).toBe("enum");
+      if (option?.kind === "enum") expect([...option.values].sort(), recipe).toEqual(values.sort());
+    };
+    for (const recipe of ["lamp", "joomla", "backdrop", "craft", "wordpress-plugin"]) {
+      check(recipe, [...maria, ...mysql]);
+    }
+    check("laravel", [...maria, ...postgres, "sqlite"]);
+    check("symfony", [...maria, ...postgres]);
+  });
+
+  test.each([
+    ["postgres:19", "pgsql"],
+    ["mariadb:11.8", "mysql"],
+  ])("connects Laravel and its worker to %s", async (database, connection) => {
+    const { document } = await loadBuiltinRecipe("laravel", { database, worker: true, scheduler: true });
+    expect(document.services?.[ServiceName.make("database")]?.type).toBe(database);
+    for (const service of ["appserver", "worker"]) {
+      expect(document.services?.[ServiceName.make(service)]).toMatchObject({
+        dotenv: { values: { DB_CONNECTION: connection, DB_HOST: "database" } },
+        environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
+      });
+    }
+  });
+
+  test.each(["postgres:20", "mariadb:10.6", "mysql:8.4"])(
+    "rejects unsupported Laravel database %s",
+    async (database) => {
+      await expect(loadBuiltinRecipe("laravel", { database })).rejects.toMatchObject({
+        _tag: "RecipeInitBlockedError",
+        stage: "translate",
+      });
+    },
+  );
 });

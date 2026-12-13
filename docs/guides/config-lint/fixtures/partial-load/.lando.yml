@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.load@services.other.environment.FOO landofile.service@services.web.type
 name: lint-local-load
 services:
   other:

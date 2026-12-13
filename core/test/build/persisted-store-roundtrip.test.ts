@@ -53,11 +53,19 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "managed-file-journal": {
     id: "tx-1",
     root: "/tmp/app",
-    state: "prepared",
-    entries: [],
-  },
-  "managed-file-ledger": {
-    entries: [],
+    state: "committing",
+    stagingDir: "/tmp/state/managed-files/app-key/staging/tx-1",
+    readConditions: [{ path: ".lando.ts", expectedBefore: { present: false } }],
+    directoryPolicy: [{ path: "assets", action: "create-if-absent" }],
+    entries: [
+      {
+        path: "assets/config.txt",
+        kind: "create",
+        before: { present: false },
+        after: { present: true, digest: SHA256_HEX, mode: 0o644 },
+        stageFile: "0.stage",
+      },
+    ],
   },
   "update-manifest-state": {},
   "host-change-receipts": [],

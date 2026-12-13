@@ -1,0 +1,130 @@
+import { Schema } from "effect";
+import { PromptSpec, PromptValidate } from "./prompt.ts";
+import { RecipeSource } from "./recipe-source.ts";
+import { KEBAB_CASE_ID_PATTERN, SEMVER_PATTERN, patternString } from "./string-forms.ts";
+import { templateFileStepFields, templateMessageStepFields } from "./template-step-fields.ts";
+
+// ==== Authored standalone files-only template declarations
+
+const identifier = Schema.String.check(
+  Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_-]*$/u),
+);
+const text = Schema.String.check(Schema.isPattern(/\S/u));
+
+const { exists: _, ...validationFields } = PromptValidate.fields;
+
+export const TemplateQuestion = Schema.Struct({
+  name: identifier.annotate({ description: "Unique answer name." }),
+  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path"]).annotate({
+    description: "Supported nonsecret prompt control.",
+  }),
+  message: text.annotate({ description: "Human-facing question." }),
+  default: PromptSpec.fields.default,
+  validate: Schema.optionalKey(Schema.Struct(validationFields)),
+  choices: PromptSpec.fields.choices,
+  when: Schema.optionalKey(
+    text.annotate({ description: "Condition expression over available answers and values." }),
+  ),
+  choicesFrom: Schema.optionalKey(
+    text.annotate({ description: "Expression yielding a list of choices instead of static choices." }),
+  ),
+  flag: Schema.optionalKey(identifier.annotate({ description: "Override the per-question flag name." })),
+}).check(
+  Schema.makeFilter(
+    ({ choices, choicesFrom }) =>
+      choices === undefined || choicesFrom === undefined
+        ? undefined
+        : { path: ["choicesFrom"], issue: "Use either choices or choicesFrom." },
+    { toJsonSchema: () => ({ not: { required: ["choices", "choicesFrom"] } }) },
+  ),
+);
+export type TemplateQuestion = typeof TemplateQuestion.Type;
+
+const mergeFields = {
+  path: text.annotate({ description: "Destination-relative merge target." }),
+  step: Schema.optionalKey(text.annotate({ description: "ID of the files step that owns this merge." })),
+};
+const TemplateMergeSchema = Schema.Union([
+  Schema.Struct({
+    ...mergeFields,
+    format: Schema.Literals(["json", "yaml", "env"]),
+    set: Schema.Record(Schema.String, Schema.Json).annotate({
+      description: "Values to add without replacing existing values.",
+    }),
+  }),
+  Schema.Struct({
+    ...mergeFields,
+    format: Schema.Literal("text"),
+    block: text.annotate({ description: "Managed text block." }),
+  }),
+]);
+export type TemplateMerge = typeof TemplateMergeSchema.Type;
+
+const TemplateFileStepSource = Schema.Struct(templateFileStepFields).annotate({
+  identifier: "TemplateFileStepSource",
+  description: "Authored standalone file-set step.",
+});
+const TemplateMessageStepSource = Schema.Struct(templateMessageStepFields).annotate({
+  identifier: "TemplateMessageStepSource",
+  description: "Authored standalone message step.",
+});
+
+const { authors, tags, deprecated } = RecipeSource.fields;
+
+/** Author input, not a compiled plan. Compilation validates references, ordering and merge assignment. */
+export const TemplateSource = Schema.Struct({
+  id: patternString(KEBAB_CASE_ID_PATTERN, {
+    toJsonSchema: () => ({ pattern: KEBAB_CASE_ID_PATTERN.source }),
+    message: "Template id must be lowercase kebab-case (a-z, 0-9, hyphen).",
+  }).annotate({ description: "Template identifier." }),
+  title: text.annotate({ description: "Display title." }),
+  description: text.annotate({ description: "Template purpose." }),
+  version: patternString(SEMVER_PATTERN, {
+    toJsonSchema: () => ({ pattern: SEMVER_PATTERN.source }),
+    message: "Template version must be a semver string (e.g. 1.0.0).",
+  })
+    .check(
+      Schema.isPattern(/^(?!\d+\.\d+\.\d+-(?:[0-9A-Za-z-]+\.)*0\d+(?:[.+]|$))/u, {
+        message: "Numeric prerelease identifiers cannot start with zero.",
+      }),
+    )
+    .annotate({ description: "Template author source version (semver)." }),
+  authors: authors.annotate({ description: "Template authors." }),
+  tags,
+  deprecated: deprecated.annotate({ description: "Template deprecation guidance." }),
+  target: Schema.optionalKey(
+    Schema.Literals(["new", "existing", "either"]).annotate({
+      description: "Supported project modes; defaults to new during compilation.",
+    }),
+  ),
+  questions: Schema.optionalKey(
+    Schema.Array(TemplateQuestion).annotate({ description: "Ordered questions." }),
+  ),
+  values: Schema.optionalKey(
+    Schema.Record(identifier, Schema.String).annotate({ description: "Named computed expressions." }),
+  ),
+  rules: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        match: text.annotate({ description: "Glob matching source file paths." }),
+        render: Schema.optionalKey(Schema.Union([Schema.Literal(false), text])),
+        replace: Schema.optionalKey(Schema.Boolean),
+        when: Schema.optionalKey(text),
+      }),
+    ).annotate({ description: "File rendering and replacement rules." }),
+  ),
+  merges: Schema.optionalKey(
+    Schema.Array(TemplateMergeSchema).annotate({ description: "Declared additive file merges." }),
+  ),
+  steps: Schema.optionalKey(
+    Schema.Array(Schema.Union([TemplateFileStepSource, TemplateMessageStepSource])).annotate({
+      description:
+        "Ordered file and message steps of a standalone template, before defaults and merge assignment.",
+    }),
+  ),
+}).annotate({
+  identifier: "TemplateSource",
+  description:
+    "Public standalone files-only template author source. Compilation derives the plan inputs and validates expressions, references and ordering.",
+});
+export type TemplateSource = typeof TemplateSource.Type;

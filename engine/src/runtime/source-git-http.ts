@@ -1,9 +1,10 @@
+import type { GitHttpClient, GitHttpRequest } from "@lando/git/transport";
+import { GitTransportError } from "@lando/git/transport-error";
 import { RequestPolicy, layer as httpClientLayer } from "@lando/http-client/live";
 import { transportReason } from "@lando/http-client/transport-failure";
+import { displaySource } from "@lando/redaction/source-url";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import { HttpTrustError } from "@lando/sdk/errors";
-import { SourceAcquisitionError, displaySource } from "@lando/source-acquisition";
-import type { GitHttpClient, GitHttpRequest } from "@lando/source-acquisition/git";
 import { Context, Effect, Layer, type Scope, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -13,7 +14,7 @@ const HEADER_TIMEOUT = "120 seconds";
 const IDLE_TIMEOUT = "60 seconds";
 
 const gitTimeout = (url: string, detail: string) =>
-  new SourceAcquisitionError({
+  new GitTransportError({
     kind: "fetch-failed",
     source: displaySource(url),
     transient: true,
@@ -21,12 +22,12 @@ const gitTimeout = (url: string, detail: string) =>
     remediation: "Check your connection to the Git remote and retry.",
   });
 
-const gitTransportFailure = (url: string, error: unknown): SourceAcquisitionError => {
+const gitTransportFailure = (url: string, error: unknown): GitTransportError => {
   const source = displaySource(url);
-  if (error instanceof SourceAcquisitionError) return error;
+  if (error instanceof GitTransportError) return error;
   const cause = error instanceof HttpClientError.HttpClientError ? error.reason.cause : error;
   if (cause instanceof HttpTrustError)
-    return new SourceAcquisitionError({
+    return new GitTransportError({
       kind: "fetch-failed",
       source,
       message: cause.message,
@@ -43,7 +44,7 @@ const gitTransportFailure = (url: string, error: unknown): SourceAcquisitionErro
     "host-not-found",
     "network-unreachable",
   ].includes(reason);
-  return new SourceAcquisitionError({
+  return new GitTransportError({
     kind: "fetch-failed",
     source,
     message: "Could not transfer the Git HTTP response.",

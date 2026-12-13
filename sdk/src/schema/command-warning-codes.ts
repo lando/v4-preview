@@ -344,6 +344,17 @@ export const COMMAND_WARNING_CODES = {
     context: { certsTrusted: "System trust result (false)." },
     owner: "@lando/engine",
   },
+  LANDO_LOCAL_OVERRIDE_GIT: {
+    summary: "Git tracks a local or user Landofile override or does not ignore it.",
+    remediation:
+      "Add the file to .gitignore. If Git already tracks it, run `git rm --cached` on the file to keep the working copy and stage its removal from the repository.",
+    context: {
+      file: "Absolute path to the override.",
+      layer: "Override layer: local or user.",
+      reason: "Git state: local-file-tracked or local-file-not-ignored.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_MACHINE_OWNERSHIP_UNVERIFIED: {
     summary: "Unrecognized provider setup state prevents Lando from proving it created an existing machine.",
     remediation:
@@ -388,6 +399,17 @@ export const COMMAND_WARNING_CODES = {
       "Check the provider plugin's state permissions or restore the inventory from a trusted backup, then rerun `lando list`.",
     context: { providerId: "Provider whose inventory could not be read." },
     owner: "@lando/core",
+  },
+  LANDO_PHP_EOL: {
+    summary: "A stock PHP service uses a version that no longer receives upstream security fixes.",
+    remediation:
+      "Choose a PHP version that still receives security fixes and works with your app, then rebuild.",
+    context: {
+      service: "Stock PHP service.",
+      version: "PHP major and minor version.",
+      eolDate: "Last UTC day of upstream security support.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_PHPUNIT_ENV_SHADOWED: {
     summary:
@@ -636,6 +658,12 @@ export const COMMAND_WARNING_CODES = {
       reason: "Availability reason or transport stage, when reported.",
     },
     owner: "@lando/engine, @lando/core",
+  },
+  LANDO_TEMPLATE_ANSWER_IGNORED: {
+    summary: "The template skipped a question that had an explicit answer.",
+    remediation: "Remove the answer or change the earlier answers that control this question.",
+    context: { question: "Question name." },
+    owner: "@lando/core",
   },
   LANDO_TOOLING_INVALID: {
     summary: "A tooling task is unavailable while Lando refreshes the app command cache.",

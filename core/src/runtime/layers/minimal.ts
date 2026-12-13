@@ -22,7 +22,6 @@ import { CORE_VERSION } from "@lando/engine/version";
 import * as LandoHttpClient from "@lando/http-client";
 import * as VerifiedDownloader from "@lando/http-client/downloader";
 import * as ManagedFileLayer from "@lando/managed-file/service";
-import * as ManagedFileTransactionGuardLayer from "@lando/managed-file/transaction-guard";
 import { RedactionService } from "@lando/redaction/service";
 import { EventService, Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -91,9 +90,6 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     }).pipe(Layer.provide(BunProcessRunner.layer)),
     secretStoreLayer,
     StateStoreLayer.layerWithPrivateFileAccessOptions({ writer: CORE_VERSION }).pipe(
-      Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
-    ),
-    ManagedFileTransactionGuardLayer.layerWithPrivateFileAccess.pipe(
       Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
     ),
     redactionLayer,

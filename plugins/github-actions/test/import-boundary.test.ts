@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { collectImportBoundaryViolations } from "@lando/sdk/test";
 
-it("keeps production imports inside the SDK-only workspace boundary", async () => {
+it("keeps production imports within declared workspace dependencies", async () => {
   const packageRoot = resolve(import.meta.dir, "..");
   const violations = await collectImportBoundaryViolations({ packageRoot, alwaysAllowed: ["@lando/sdk"] });
   expect(violations).toEqual([]);

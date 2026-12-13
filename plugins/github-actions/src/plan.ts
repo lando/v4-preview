@@ -6,10 +6,11 @@ import { safeText } from "./diagnostics.ts";
 import type { GithubActionsWorkflowError } from "./errors.ts";
 import { type EventTrigger, selectEvent } from "./events/index.ts";
 import { coerceInputs } from "./events/inputs.ts";
+import type { GitComparison, ReportedGitComparison } from "./git-comparison.ts";
 import { type ReadWorkflow, readWorkflow } from "./inspect.ts";
 import { readInventory, unreadWorkflow } from "./inventory.ts";
 import { tokenSource } from "./language/template.ts";
-import { type AdmittedRequest, admitPlanRequest } from "./plan-admission.ts";
+import { type AdmittedRequest, type PreparedPlan, admitPlanRequest, preparePlan } from "./plan-admission.ts";
 import { assumeGithub, assumeJobs, checkAssumedJobs } from "./plan-assume.ts";
 import { type GithubActionsPlanError, planError } from "./plan-errors.ts";
 import { type MatrixTally, matrixTally, selectJobs } from "./plan-filter.ts";
@@ -22,7 +23,7 @@ import {
   sourceLocation,
   textOrMarker,
 } from "./plan-report.ts";
-import { type PlannedWorkflow, type WorkflowPlanReport, decodePlanWorkflowsOptions } from "./plan-schema.ts";
+import type { PlannedWorkflow, WorkflowPlanReport } from "./plan-schema.ts";
 import { workflowEventTriggers } from "./planning/events.ts";
 import { type JobIntent, analyzeWorkflow } from "./planning/intent.ts";
 import { markAssumed } from "./planning/provenance.ts";
@@ -149,15 +150,42 @@ const planWorkflow = Effect.fnUntraced(function* (
   };
 });
 
+const reportComparison = (comparison: GitComparison): ReportedGitComparison => {
+  const source = "caller-supplied-local-git";
+  const { head } = comparison;
+  if ("before" in comparison) {
+    const before = { ref: safeText(comparison.before.ref), commit: comparison.before.commit };
+    if (!("commitCount" in comparison)) return { source, head, before, pathFilters: comparison.pathFilters };
+    return {
+      source,
+      head,
+      before,
+      commitCount: comparison.commitCount,
+      ...("pathFilters" in comparison ? { pathFilters: comparison.pathFilters } : {}),
+    };
+  }
+  const { base, mergeBase } = comparison;
+  return {
+    source,
+    head,
+    mergeBase,
+    base: {
+      ref: safeText(base.ref),
+      commit: base.commit,
+      ...(base.branch === undefined ? {} : { branch: safeText(base.branch) }),
+    },
+  };
+};
+
 const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(function* (
-  input: unknown,
+  prepared: PreparedPlan,
+  comparison?: GitComparison,
 ): Effect.fn.Return<
   WorkflowPlanReport,
   GithubActionsPlanError | GithubActionsWorkflowError,
   WorkflowAcquisition
 > {
-  const options = yield* decodePlanWorkflowsOptions(input);
-  const request = yield* admitPlanRequest(options);
+  const request = yield* admitPlanRequest(prepared, comparison);
   const entries = yield* readInventory({
     root: request.root,
     ...(request.workflow === undefined ? {} : { workflow: request.workflow }),
@@ -198,22 +226,7 @@ const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(fu
           : event.changedFiles.length === 0
             ? "empty"
             : event.changedFiles.length,
-      ...(request.comparison === undefined
-        ? {}
-        : {
-            gitComparison: {
-              source: "caller-supplied-local-git",
-              base: {
-                ref: safeText(request.comparison.base.ref),
-                commit: request.comparison.base.commit,
-                ...(request.comparison.base.branch === undefined
-                  ? {}
-                  : { branch: safeText(request.comparison.base.branch) }),
-              },
-              mergeBase: request.comparison.mergeBase,
-              head: request.comparison.head,
-            },
-          }),
+      ...(request.comparison === undefined ? {} : { gitComparison: reportComparison(request.comparison) }),
       vars: Object.keys(request.vars).map(safeText),
       assumptions: request.assumptions.map((assumption) => safeText(assumption.path)),
     },
@@ -236,10 +249,10 @@ const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(fu
   };
 });
 
-export { admitEventFlags } from "./plan-admission.ts";
-export { decodePlanWorkflowsOptions } from "./plan-schema.ts";
+export { preparePlan };
 
-export const planWorkflowsFromInput = (
-  input: unknown,
-): Effect.Effect<WorkflowPlanReport, GithubActionsPlanError | GithubActionsWorkflowError> =>
-  planWorkflowsWithAcquisition(input).pipe(Effect.provide(WorkflowAcquisition.layer));
+export const planPrepared = (prepared: PreparedPlan, comparison?: GitComparison) =>
+  planWorkflowsWithAcquisition(prepared, comparison).pipe(Effect.provide(WorkflowAcquisition.layer));
+
+export const planWorkflowsFromInput = (input: unknown) =>
+  preparePlan(input).pipe(Effect.flatMap(planPrepared));

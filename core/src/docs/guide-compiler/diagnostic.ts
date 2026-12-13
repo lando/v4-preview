@@ -59,11 +59,14 @@ export const semanticError = (
     readonly prop: string;
     readonly name: string;
     readonly relatedDeclarationLine?: number;
+    readonly relatedSourcePath?: string;
   },
 ): never => {
-  const { variant, ...fields } = detail;
+  const { variant, relatedSourcePath, ...fields } = detail;
+  const sourcePath = scenario.caseSource?.path ?? guide.sourcePath;
   const variantLabel = variant?.pairs.map((pair) => `${pair.axis}=${pair.value}`).join(" ") ?? "";
   const corrections: Readonly<Record<string, string>> = {
+    "guide.scenario.duplicate-id": "Choose an id unique across the guide and its cases.",
     "guide.scenario.no-behavior":
       "Add a Run, Verify, or Fetch that asserts behavior on this selected path, or explicitly skip the cell. Fixtures, prose, cleanup, inspection, and inline output alone do not exercise behavior.",
     "guide.scenario.faults-e2e": 'Remove faults or use layer="scenario" to inject them in memory.',
@@ -107,13 +110,13 @@ export const semanticError = (
   const related =
     detail.relatedDeclarationLine === undefined
       ? ""
-      : ` Related declaration: ${guide.sourcePath}:${detail.relatedDeclarationLine}.`;
+      : ` Related declaration: ${relatedSourcePath ?? guide.sourcePath}:${detail.relatedDeclarationLine}.`;
   throw new GuideSemanticError({
     ...fields,
-    sourcePath: guide.sourcePath,
+    sourcePath,
     scenario: scenario.id,
     variant: variantLabel,
-    message: `${detail.code}: <${detail.component}> ${detail.prop} (${detail.name}) at ${guide.sourcePath}:${detail.line}, scenario ${scenario.id}, variant ${variantLabel || "default"}.${related}`,
+    message: `${detail.code}: <${detail.component}> ${detail.prop} (${detail.name}) at ${sourcePath}:${detail.line}, scenario ${scenario.id}, variant ${variantLabel || "default"}.${related}`,
     remediation: `${corrections[detail.code] ?? "Correct the conflicting names or variant declarations on this selected path."} Rerun bun run lint:guides and bun run codegen:guide-scenarios.`,
   });
 };

@@ -10,7 +10,7 @@ test.each([
   [0, 1],
   [1, 0],
   [1, 1],
-])("finalizes storage helpers when storage=%s and helper=%s", async (storageExit, helperExit) => {
+])("finalizes storage helpers when storage=%d and helper=%d", async (storageExit, helperExit) => {
   // Given an owned store whose namespace deletion can spawn another pause process.
   const root = await mkdtemp(join(tmpdir(), "perf-helper-"));
   const stores = await acquirePerformanceStores(root, "sample");

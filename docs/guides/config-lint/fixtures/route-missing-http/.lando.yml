@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.route@proxy.typo.0 landofile.route@services.web.routes.0
 name: route-missing-http
 services:
   web:

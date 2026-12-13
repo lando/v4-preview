@@ -31,7 +31,7 @@ export const cleanEnv = (root: string): NodeJS.ProcessEnv => {
     }
     if (key === "BUN_OPTIONS" || key.startsWith("LANDO_CONFIG__")) Reflect.deleteProperty(env, key);
   }
-  return env;
+  return { ...env, LANDO_CONFIG__TELEMETRY__ENABLED: "0" };
 };
 
 export const probeEnv = (env: NodeJS.ProcessEnv, tracePath: string, fail = false): NodeJS.ProcessEnv => ({
@@ -152,6 +152,11 @@ export const capturedTranscript = (output: string, renderer: "plain" | "json"): 
         .map((value) => JSON.stringify(value))
         .join("\n")
     : scrubPtyNoise(output);
+
+export const rendererInitCases = [
+  { renderer: "plain", args: ["init", "--renderer=plain"] },
+  { renderer: "json", args: ["init", "--renderer=json", "--recipe=node-postgres"] },
+] as const;
 
 export const expectMachineInit = (output: string, cwd: string): void => {
   const values = parseCapturedNdjson(output);

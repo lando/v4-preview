@@ -59,7 +59,6 @@ import { type RunResult, runSource } from "./subprocess-support.ts";
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 import "../../src/runtime/engine-composition.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 
 const providerId = ProviderId.make("lando");
 const shellRunnerLive = BunShellRunner.layer(() => {
@@ -201,7 +200,6 @@ const requiredStartServicesLayer = Layer.mergeAll(
     ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
   ),
   PrivateFileAccessService.layer,
-  TestLandofileLayers.layerTransactionGuard,
   LandoConfigService.layer,
   BunFileSystem.layer,
   GlobalAppServiceLayer.layer.pipe(

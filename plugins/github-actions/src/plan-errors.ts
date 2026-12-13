@@ -17,6 +17,7 @@ const reasons = [
   "empty-changed-files",
   "event-payload-unreadable",
   "event-payload-invalid",
+  "push-deletion-unsupported",
   "event-payload-conflict",
   "job-not-found",
   "matrix-requires-job",
@@ -52,7 +53,9 @@ const remedies: Record<PlanErrorReason, string> = {
     "Pass at least one changed file, or set noChangedFiles (--no-changed-files) when the diff is empty.",
   "event-payload-unreadable": "Point --event-path at a readable regular file of at most 256 KiB.",
   "event-payload-invalid":
-    "Make the --event-path file a UTF-8 JSON object whose ref, action, inputs, and schedule fields have the types GitHub sends.",
+    "Use a UTF-8 JSON event object with GitHub field types. Push tips must be commit IDs and created, deleted, and forced must be booleans.",
+  "push-deletion-unsupported":
+    "A deleted ref has no new tip to plan. Supply a push that creates or updates a ref.",
   "event-payload-conflict":
     "A flag disagrees with the --event-path payload. Remove the flag or change the payload so they agree.",
   "job-not-found": "Pass --job with the exact ID of a job declared in one of the inspected workflows.",

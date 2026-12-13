@@ -10,6 +10,7 @@ import {
 import { Cause, Effect, Exit } from "effect";
 
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const { source: nodePostgresRecipeSource, manifestYaml: nodePostgresRecipeYaml } =
   bundledRecipe("node-postgres");
@@ -64,6 +65,19 @@ describe("resolveRecipeRef — built-in (bundled) discovery", () => {
 });
 
 describe("resolveRecipeRef — local cwd discovery", () => {
+  test("a native home-relative recipe resolves under home, not a literal ~ in the working directory", async () => {
+    await withTempCwd(async (cwd) => {
+      const home = join(cwd, "home");
+      const ref = join("~", "starter");
+      const manifest = join(home, "starter", "recipe.yml");
+      await Bun.write(manifest, "id: starter\n");
+      await Bun.write(join(cwd, ref, "recipe.yml"), "id: starter\n");
+
+      const exit = await withEnvVar("HOME", home, () => runResolve(ref, cwd));
+      expect(exit).toMatchObject({ _tag: "Success", value: { source: manifest } });
+    });
+  });
+
   test("./relative path resolves recipe.yml under that directory", async () => {
     await withTempCwd(async (dir) => {
       const recipeDir = join(dir, "my-recipe");

@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.load@includes.0
 name: config-lint-tooling-include
 includes:
   - source: ./tasks/docs.yml

@@ -1,5 +1,5 @@
 import { LandofileNotFoundError } from "@lando/sdk/errors";
-import { LandofileService, ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
+import { LandofileService, StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { compileLandofileFile } from "./file-compile.ts";
 import {
@@ -86,7 +86,7 @@ const makeDiscoverLandofile = Effect.fn("LandofileService.discover")(function* (
   return yield* compileLandofileRoot(discovered.appRoot, discovered.filePath, { inputs });
 });
 
-export { assertReadableRoot } from "./load-context.ts";
+export { assertReadableRoot, ensureConsistentRoot, withConsistentRootRead } from "./load-context.ts";
 export {
   compileSelectedLandofileRoot,
   projectSelectedLandofileRootName,
@@ -97,10 +97,9 @@ export const layer = (inputs: LandofileRuntimeInputs) =>
   Layer.effect(
     LandofileService,
     Effect.gen(function* () {
-      const transactionGuard = yield* ManagedFileTransactionGuard;
       const stateStore = yield* StateStore;
       return LandofileService.of({
-        discover: makeDiscoverLandofile({ ...inputs, transactionGuard, stateStore }),
+        discover: makeDiscoverLandofile({ ...inputs, stateStore }),
       });
     }),
   );

@@ -72,6 +72,7 @@ If you are looking for a public surface or policy:
 | Forbidden runtime dependencies | 02 | §2.6 |
 | `@lando/core` package exports | 02 | §2.7 |
 | Runtime layers, dependency direction, and source layout | 03 | §3.1 + §3.3 |
+| Private `@lando/git` inspection and transports, `@lando/source-acquisition` Git locators and commit store | 03 + 12 + 21 | §3.3 + §12.8 + §23.3 |
 | Bootstrap levels and fast paths | 03 | §3.2 |
 | Core Effect service tags | 03 | §3.4 |
 | Host execution directory identity, environment snapshots, and PWD precedence | 03 | §3.4 |
@@ -154,6 +155,7 @@ If you are looking for a public surface or policy:
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
 | Six-layer Landofile merge, endpoint alias and filter-kind identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
+| Private overrides: per-user Git excludes, setup and uninstall ownership, start, lint and doctor warnings | 06 + 07 + 11 | §6.15 + §7.2 + §7.8 + §10.8 + §10.9 |
 | Compilation carrier and evaluation stages | 07 | §7.2.1 |
 | External file loading, expressions, and templates | 07 | §7.3 |
 | Landofile self-port scope, planner text rendering, and deferred list-form `extra_hosts` | 07 | §7.3.1 |
@@ -216,7 +218,7 @@ If you are looking for a public surface or policy:
 | Library compatibility and non-goals | 09 | §16.9 + §16.10 |
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
-| Plugin install, loading, trust, and updates | 10 | §9.6 + §9.7 |
+| Plugin install, loading, trust, Git commit pins and source-preserving updates | 10 | §9.6 + §9.7 |
 | `LandoPluginContext` capabilities | 10 | §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands | 10 | §9.10 |
@@ -309,7 +311,7 @@ If you are looking for a public surface or policy:
 | Local-development UX/performance and execution acceptance | 20 | §22.10 + §22.12 |
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
-| `apps:create`, `--add`, and the `meta:templates:*` commands | 21 | §23.2 |
+| `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands | 21 | §23.2 |
 | `SourceLocator` grammar and the reviewed source index | 21 | §23.3 |
 | Template manifest, questions, per-question flags, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
