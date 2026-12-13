@@ -33,6 +33,13 @@ export const renderScenarioTest = (
   );
   const cleanupFinalizers = finalizers.filter(Boolean).join("\n");
   const interruptible = body !== undefined || cleanupFinalizers !== "";
+  const teardownBudget = Math.max(1, Math.min(120_000, Math.floor(timeout / 4)));
+  const deadlineMs = body === undefined ? timeout - teardownBudget : timeout;
+  const hardTimeoutMs = body === undefined ? timeout : timeout + teardownBudget;
+  const timeoutError =
+    body === undefined
+      ? "The scenario ran out of time; its cleanup steps ran before the test timeout."
+      : "The case ran out of time.";
   const caseSetup =
     body === undefined
       ? ""
@@ -210,7 +217,7 @@ ${
   !interruptible
     ? ""
     : `  const controller = new AbortController();
-  // The first signal tears the app down; a second one terminates as usual.
+  // The first signal interrupts the case or triggers scenario cleanup.
   const interrupt = () => {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
@@ -223,7 +230,7 @@ ${
   const deadline = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, ${timeout - Math.min(120_000, Math.floor(timeout / 4))});
+  }, ${deadlineMs});
   try {
 `
 }${caseSetup}  const exit = await Effect.runPromiseExit(
@@ -239,7 +246,7 @@ ${variableSetup === "" ? "" : `${variableSetup}\n`}${cleanupFinalizers === "" ? 
 ${
   !interruptible
     ? ""
-    : `  if (timedOut) throw new Error("The scenario ran out of time; its cleanup steps ran before the test timeout.");
+    : `  if (timedOut) throw new Error(${JSON.stringify(timeoutError)});
 `
 }  if (Exit.isFailure(exit)) throw new Error(Cause.pretty(exit.cause), { cause: exit.cause });
   expect.hasAssertions();${
@@ -252,6 +259,6 @@ ${
     process.off("SIGTERM", interrupt);
   }`
   }
-}, ${timeout});
+}, ${hardTimeoutMs});
 ${skips === "" ? "" : `\n${skips}\n`}`;
 };

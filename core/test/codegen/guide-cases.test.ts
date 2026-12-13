@@ -35,7 +35,7 @@ provider: test
 `;
 const item = (id: string) => `{
   id: "${id}", layer: "scenario", reason: "Compare two version results", tags: ["check"],
-  timeout: 42000, run: context => context.runCli("version")
+  timeout: 42_000, run: context => context.runCli("version")
 }`;
 const moduleText = (...ids: string[]) =>
   `throw new Error("Never evaluate while discovering tests");\nexport const cases = [\n${ids.map(item).join(",\n")}\n];\n`;
@@ -60,6 +60,11 @@ test("compiles both kinds of companion as test-only variants without executing t
   expect(first).toContain("// @source: docs/guides/area/example.cases.ts:3\n// @source-end: 6");
   expect(first).toContain("// @render: false");
   expect(first).toContain("// @guide: demo");
+  expect(asts[0]?.scenarios.find((scenario) => scenario.id === "compare")?.timeout).toBe(42_000);
+  expect(first).toContain("}, 42000);");
+  expect(first).toContain("}, 52500);");
+  expect(first).toContain("The case ran out of time.");
+  expect(first).not.toContain("cleanup steps ran");
   expect(await emitGuideScenarioTests(await buildGuideScenarioAst(root), root)).toEqual(paths);
   expect(await Bun.file(generated).text()).toBe(first);
   const transcripts = await emitPublicTranscripts(asts, root);
