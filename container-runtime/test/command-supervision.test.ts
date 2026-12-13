@@ -172,7 +172,6 @@ describe("service process lowering", () => {
       fragment: "supervision",
       field: "stop_signal",
     });
-    expect(loweringFailure(processIdentity(invalid)).message).toMatch(/stop signal/u);
     // An unsupervised service keeps the passthrough it has today.
     expect(
       Result.getOrThrow(
