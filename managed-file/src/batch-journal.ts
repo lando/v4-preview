@@ -136,14 +136,16 @@ export interface OpenBatchJournalInput {
   readonly root: string;
   readonly userDataRoot: string;
   readonly createDirectory?: boolean;
+  readonly phase?: ManagedFileTransactionError["phase"];
   readonly privateFileAccess: PrivateFileAccess;
 }
 
 export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJournalInput) {
   const { root, userDataRoot, privateFileAccess } = input;
-  const boundary = yield* batchIO("inspect", () => realpathOrDeepestExisting(userDataRoot));
+  const phase = input.phase ?? (input.createDirectory ? "prepare" : "inspect");
+  const boundary = yield* batchIO(phase, () => realpathOrDeepestExisting(userDataRoot));
   const dir = managedStateDirForRoot(root, boundary);
-  yield* batchIO("inspect", () => ensurePrivateDirectory(dir, boundary, input.createDirectory));
+  yield* batchIO(phase, () => ensurePrivateDirectory(dir, boundary, input.createDirectory));
 
   const bucket = yield* makeStateStore({ privateFileAccess })
     .open({
@@ -163,7 +165,7 @@ export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJou
         });
       },
     })
-    .pipe(mapFailures((cause) => storeAwareBatchError("journal", "inspect", cause)));
+    .pipe(mapFailures((cause) => storeAwareBatchError("journal", phase, cause)));
 
   const inspectFile = Effect.gen(function* () {
     const stats = yield* batchIO("inspect", () => statMaybe(bucket.path));
