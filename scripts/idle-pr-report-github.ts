@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema";
 import { GitHubCliError, gh } from "./github-cli.ts";
-import type { Activity } from "./idle-pr-report-data.ts";
+import type { Activity, Evidence, PullEvidence } from "./idle-pr-report-data.ts";
 import {
+  MergeabilityPage,
   type Pull,
   PullDetails,
   PullPage,
@@ -52,6 +53,51 @@ async function graphql<S extends Schema.Decoder<unknown>>(
 }
 
 export type Repository = { readonly owner: string; readonly repo: string; readonly slug: string };
+
+async function lookupMergeability({ owner, repo }: Repository, numbers: readonly number[]) {
+  const fields = numbers.map(
+    (number) =>
+      `pr${number}: pullRequest(number: ${number}) { mergeable state headRefOid baseRefOid baseRefName }`,
+  );
+  const query = `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields.join("\n")} } }`;
+  const result = await optional(() => graphql(MergeabilityPage, query, { owner, repo }));
+  return result?.data.repository ?? null;
+}
+
+export async function refreshMergeability(
+  repo: Repository,
+  pulls: Evidence<PullEvidence>,
+  {
+    wait = Bun.sleep,
+    lookup = lookupMergeability,
+  }: {
+    readonly wait?: (ms: number) => Promise<void>;
+    readonly lookup?: typeof lookupMergeability;
+  } = {},
+): Promise<Evidence<PullEvidence>> {
+  // The initial PR listing is already capped. Wait once for GitHub's lazy calculation.
+  const pending = pulls.items.filter((pr) => pr.mergeability === "UNKNOWN").map((pr) => pr.number);
+  if (pending.length === 0) return pulls;
+  await wait(3_000);
+  const refreshed = await lookup(repo, pending);
+  if (refreshed === null) return pulls;
+  return {
+    ...pulls,
+    items: pulls.items.map((pr) => {
+      const current = refreshed[`pr${pr.number}`];
+      if (
+        pr.mergeability !== "UNKNOWN" ||
+        current?.state !== "OPEN" ||
+        current.mergeable === "UNKNOWN" ||
+        current.headRefOid !== pr.headSha ||
+        current.baseRefOid !== pr.recordedBaseSha ||
+        current.baseRefName !== pr.baseBranch
+      )
+        return pr;
+      return { ...pr, mergeability: current.mergeable };
+    }),
+  };
+}
 
 export async function openPulls({ owner, repo }: Repository) {
   const items: Pull[] = [];

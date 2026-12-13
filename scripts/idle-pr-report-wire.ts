@@ -8,6 +8,8 @@ const Repo = Struct({ nameWithOwner: Text });
 const Actor = Struct({ __typename: Text, login: Text });
 const NextPage = Struct({ hasNextPage: Bool, endCursor: NullOr(Text) });
 const PreviousPage = Struct({ hasPreviousPage: Bool, startCursor: NullOr(Text) });
+const Mergeable = Schema.Literals(["MERGEABLE", "CONFLICTING", "UNKNOWN"]);
+const PullState = Schema.Literals(["OPEN", "CLOSED", "MERGED"]);
 
 const Pull = Struct({
   number: Int,
@@ -20,7 +22,7 @@ const Pull = Struct({
   headRepository: NullOr(Repo),
   baseRefOid: Sha,
   baseRefName: Text,
-  mergeable: Schema.Literals(["MERGEABLE", "CONFLICTING", "UNKNOWN"]),
+  mergeable: Mergeable,
 });
 export type Pull = typeof Pull.Type;
 export const PullPage = Struct({
@@ -44,6 +46,23 @@ export const pullQuery = `
       }
     }
   }`;
+
+export const MergeabilityPage = Struct({
+  data: Struct({
+    repository: Schema.Record(
+      Text,
+      NullOr(
+        Struct({
+          mergeable: Mergeable,
+          state: PullState,
+          headRefOid: Sha,
+          baseRefOid: Sha,
+          baseRefName: Text,
+        }),
+      ),
+    ),
+  }),
+});
 
 const ClosingIssue = Struct({
   number: Int,
@@ -93,7 +112,7 @@ export const PullDetails = Struct({
       pullRequest: Struct({
         headRefOid: Sha,
         baseRefName: Text,
-        state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+        state: PullState,
         closingIssuesReferences: Schema.optionalKey(
           NullOr(Struct({ nodes: List(ClosingIssue), pageInfo: Struct({ hasNextPage: Bool }) })),
         ),

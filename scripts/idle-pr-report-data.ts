@@ -267,8 +267,17 @@ function classify(pr: PullEvidence, options: ReportClock) {
     if (idle === "idle") {
       return suggest(5, "revalidate", "Reproduce the premise on the current target, then run focused tests.");
     }
-    if (pr.mergeability === "UNKNOWN" || idle === "unknown" || ci.state === "unknown") {
-      return suggest(6, "verify-evidence", "Refresh or inspect the incomplete GitHub evidence.");
+    const incomplete = [
+      ...(pr.mergeability === "UNKNOWN" ? ["mergeability"] : []),
+      ...(idle === "unknown" ? ["timeline"] : []),
+      ...(ci.state === "unknown" ? ["CI"] : []),
+    ];
+    if (incomplete.length) {
+      return suggest(
+        6,
+        "verify-evidence",
+        `Refresh or inspect GitHub evidence for: ${incomplete.join(", ")}.`,
+      );
     }
     if (linkedIssues.state === "unlinked") {
       return suggest(7, "link-issue", "Use the PR template if a real closing issue exists.");

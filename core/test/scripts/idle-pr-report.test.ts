@@ -7,6 +7,7 @@ import {
   classifyPulls,
   classifyStack,
 } from "../../../scripts/idle-pr-report-data.ts";
+import { refreshMergeability } from "../../../scripts/idle-pr-report-github.ts";
 
 const complete = <T>(items: readonly T[] = []): Evidence<T> => ({ state: "complete", items });
 const head = "121d9422e0c389f19a8fcc9e53f36173f9ecc900";
@@ -142,6 +143,60 @@ test("unknown mergeability remains unknown even with successful exact-head CI", 
   });
   expect(row?.mergeability).toBe("UNKNOWN");
   expect(row?.next.action).toBe("verify-evidence");
+  expect(row?.next.text).toContain("mergeability");
+});
+
+test("verify-evidence names missing timeline and CI evidence without blaming known mergeability", () => {
+  const row = classify({
+    mergeability: "MERGEABLE",
+    timeline: { state: "truncated", items: [] },
+    headRuns: { state: "unknown", items: [] },
+  });
+  expect(row?.next.action).toBe("verify-evidence");
+  expect(row?.next.text).toContain("timeline, CI");
+  expect(row?.next.text).not.toContain("mergeability");
+});
+
+const repository = { owner: "lando", repo: "v4-preview", slug: "lando/v4-preview" };
+
+test.each(["MERGEABLE", "CONFLICTING", "UNKNOWN"] as const)(
+  "rechecks UNKNOWN once and reports %s",
+  async (mergeable) => {
+    const known = { ...pull, number: 2520, mergeability: "MERGEABLE" } as const;
+    const calls: (number | readonly number[])[] = [];
+    const result = await refreshMergeability(repository, complete([pull, known]), {
+      wait: async (ms) => {
+        calls.push(ms);
+      },
+      lookup: async (_repo, numbers) => {
+        calls.push(numbers);
+        return {
+          pr2519: {
+            mergeable,
+            state: "OPEN",
+            headRefOid: head,
+            baseRefOid: pull.recordedBaseSha,
+            baseRefName: "main",
+          },
+        };
+      },
+    });
+    expect(result.items.map((pr) => pr.mergeability)).toEqual([mergeable, "MERGEABLE"]);
+    expect(calls).toEqual([3000, [2519]]);
+  },
+);
+
+test("skips the wait and retry for a known mergeability result", async () => {
+  const pulls = complete([{ ...pull, mergeability: "MERGEABLE" }] satisfies PullEvidence[]);
+  const result = await refreshMergeability(repository, pulls, {
+    wait: async () => {
+      throw new Error("Unexpected delay");
+    },
+    lookup: async () => {
+      throw new Error("Unexpected lookup");
+    },
+  });
+  expect(result.items[0]?.mergeability).toBe("MERGEABLE");
 });
 
 test("a later successful target run makes a failing head a high-priority retest", () => {

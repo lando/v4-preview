@@ -2,7 +2,7 @@
 import { appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { type Issue, classifyPulls } from "./idle-pr-report-data.ts";
-import { IdlePrReportError } from "./idle-pr-report-github.ts";
+import { IdlePrReportError, refreshMergeability } from "./idle-pr-report-github.ts";
 import { collectPulls } from "./idle-pr-report-source.ts";
 
 const markdownText = (value: string): string =>
@@ -108,7 +108,8 @@ async function main(): Promise<void> {
   if (!Number.isSafeInteger(idleDays) || idleDays < 1)
     throw new IdlePrReportError("Use --idle-days with a positive integer.");
 
-  const pulls = await collectPulls({ owner, repo, slug });
+  const repository = { owner, repo, slug };
+  const pulls = await refreshMergeability(repository, await collectPulls(repository));
   const report = classifyPulls(pulls, { asOfMs: Date.now(), idleDays });
   const summary = process.env.GITHUB_STEP_SUMMARY;
   const markdown = renderMarkdown(report, slug);
