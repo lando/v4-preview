@@ -1,4 +1,5 @@
-import type { RecipeSource, RecipeSourceOption } from "@lando/sdk/schema";
+import type { RecipeSource } from "@lando/sdk/schema";
+import { mysqlFamilyOption } from "../source-database.ts";
 import { composerOption, composerTool, phpAppserver, phpOption, phpWebVariantsFor } from "../source-php.ts";
 import { wordpressPluginMountTarget, wordpressPluginSyncArgv } from "./stack.ts";
 
@@ -37,12 +38,6 @@ const wordpressPluginWebVariants = phpWebVariantsFor({
   edge: { appMount: pluginAppMount, mounts: [`${pluginSiteVolume}:ro`] },
 });
 
-const wordpressPluginDatabase = {
-  type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0"] },
-  default: "mariadb:11.4",
-  prompt: { message: "Database" },
-} as const satisfies RecipeSourceOption;
-
 export const source = {
   id: "wordpress-plugin",
   title: "WordPress plugin",
@@ -76,7 +71,7 @@ export const source = {
       default: "apache",
       prompt: { message: "Web server" },
     },
-    database: wordpressPluginDatabase,
+    database: mysqlFamilyOption,
     composer: composerOption,
   },
   config: {

@@ -91,7 +91,7 @@ See [Run scheduled jobs](/guides/services/schedule/) for users, timezones, and l
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `database` | `mariadb:11.4`, `postgres:16`, `sqlite` | `mariadb:11.4` |
+| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite` | `mariadb:11.4` |
 
 Lando keeps a block in `.env` with `DB_CONNECTION` for the chosen database. Each start
 appends the block if `.env` has none, updates it in place if its values changed, and
@@ -137,6 +137,19 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="database-version" render={false} reason="Resolve the edited server database without starting the app">
+    <Step name="init">
+      <Run command="lando init --recipe laravel --name=laravel-database --yes --answer=database=postgres:19 --answer=worker=true" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:19\"" } }} />
+    </Step>
+    <Step name="change-family">
+      <Run command="lando app:config:set recipe.options.database mariadb:11.8 --type=string" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"type":\\s*"mariadb:11\\.8"' } }} />
+      <Verify command="lando app:config get services.appserver.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+      <Verify command="lando app:config get services.worker.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
     </Step>
   </Scenario>
 

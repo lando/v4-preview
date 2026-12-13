@@ -47,7 +47,7 @@ const expected = {
       dotenv: {
         seed: ".env.example",
         values: {
-          DB_CONNECTION: "mysql",
+          DB_CONNECTION: '{{ startsWith(recipe.database, "postgres:") ? "pgsql" : "mysql" }}',
           DB_HOST: "database",
           DB_PORT: "{{ services.database.port }}",
           DB_DATABASE: "{{ services.database.creds.database }}",
@@ -112,10 +112,6 @@ describe("Laravel deterministic decomposition", () => {
         ...expected.services,
         appserver: {
           ...expected.services.appserver,
-          dotenv: {
-            seed: ".env.example",
-            values: { ...expected.services.appserver.dotenv.values, DB_CONNECTION: "pgsql" },
-          },
           schedule: [
             {
               name: "laravel-scheduler",
@@ -131,10 +127,7 @@ describe("Laravel deterministic decomposition", () => {
           command: "php artisan queue:work",
           restart: "unless-stopped",
           depends_on: ["cache", "database"],
-          dotenv: {
-            seed: ".env.example",
-            values: { ...expected.services.appserver.dotenv.values, DB_CONNECTION: "pgsql" },
-          },
+          dotenv: expected.services.appserver.dotenv,
           environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
         },
       },
@@ -222,7 +215,20 @@ describe("Laravel deterministic decomposition", () => {
     expect(laravelSnapshot.defaults).toEqual(defaults);
     expect(laravelSnapshot.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-      database: { kind: "enum", values: ["mariadb:11.4", "postgres:16", "sqlite"] },
+      database: {
+        kind: "enum",
+        values: [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "postgres:16",
+          "postgres:17",
+          "postgres:18",
+          "postgres:19",
+          "postgres:15",
+          "sqlite",
+        ],
+      },
       composer: { kind: "enum", values: ["2", "2.7.7"] },
       webroot: { kind: "string", pattern: "^[A-Za-z0-9._/-]+$" },
       worker: { kind: "boolean" },

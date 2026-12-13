@@ -1,4 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
+import { mysqlFamilyOption } from "../source-database.ts";
 import {
   composerOption,
   composerTool,
@@ -19,11 +20,7 @@ export const source = {
   tags: ["lamp", "php", "apache", "mariadb"],
   options: {
     php: phpOption,
-    database: {
-      type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0"] },
-      default: "mariadb:11.4",
-      prompt: { message: "Database" },
-    },
+    database: mysqlFamilyOption,
     composer: { ...composerOption, type: { kind: "enum", values: ["2", "2.7.7", false] } },
     webroot: webrootOption("."),
   },

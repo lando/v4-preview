@@ -221,6 +221,27 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
     );
   });
 
+  test.each([
+    ["postgres:16", "postgresql", "5432", "16&charset=utf8"],
+    ["postgres:19", "postgresql", "5432", "19&charset=utf8"],
+    ["mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
+    ["mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
+  ] as const)(
+    "plans the Symfony URL after overriding PostgreSQL 18 with %s",
+    async (database, driver, port, version) => {
+      await withTempCwd(async (dir) => {
+        const preview = await previewBuiltinRecipe("symfony", "symfony-edit", { database: "postgres:18" });
+        await writeFile(join(dir, ".lando.yml"), preview.text);
+        await writeFile(join(dir, ".lando.local.yml"), `recipe:\n  options:\n    database: ${database}\n`);
+
+        const plan = await planLandofile(await discoverFrom(dir));
+        expect(plan.services[ServiceName.make("appserver")]?.environment.DATABASE_URL).toBe(
+          `${driver}://lando:lando@database:${port}/symfony-edit?serverVersion=${version}`,
+        );
+      });
+    },
+  );
+
   for (const { recipe, sqlite } of [
     ...BUNDLED_RECIPES.map((recipe) => ({ recipe, sqlite: false })),
     ...BUNDLED_RECIPES.filter(({ id }) => ["laravel", "django", "rails"].includes(id)).map((recipe) => ({
