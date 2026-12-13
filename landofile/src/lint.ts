@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema, type Scope } from "effect";
 import { createIncludeResolutionSession } from "./include-session.ts";
+import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./lint-fragments.ts";
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
@@ -27,9 +28,10 @@ import { type SurvivingServiceType, survivingRootServiceTypes } from "./lint-sur
 import { appNameOf } from "./lint-violations.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
+import { checkLocalOverrideGit } from "./local-override-git.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
-import type { GitFileState, LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
+import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import { inspectLandofileRootLayers } from "./root-compile.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
@@ -38,6 +40,7 @@ import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
 
 export { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
 export { attributeEffectiveLintIssue, attributeLintIssue } from "./lint-source.ts";
+export { checkLocalOverrideGit } from "./local-override-git.ts";
 
 export const mergeLintFindings = (
   findings: ReadonlyArray<ConfigLintViolation>,
@@ -82,6 +85,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
 ): Effect.fn.Return<LandofileLintSnapshot, LandofileNotFoundError | LandofileFormConflictError, Scope.Scope> {
   const templates = options.templates ?? inputs?.templates;
   const { filePath: file } = yield* findDiscoveredLandofilePath(options.cwd);
+  let layers: readonly PresentLandofileLayer[] = [];
   let documents: readonly SourceDocument[] = [];
   let knownDocuments: ReadonlySet<SourceDocument> = new Set();
   let scope: "fragment" | "effective" = "fragment";
@@ -99,6 +103,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       dirname(file),
       templates === undefined ? inputs : { ...inputs, templates },
     );
+    layers = acquired.layers;
     recordedFailures = acquired.runtime.recorder?.failures ?? [];
     deferredRefusals = acquired.runtime.recorder?.deferredRefusals ?? [];
     documents = acquired.sources.map(({ source, layer }) => ({
@@ -262,12 +267,22 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     assembled?.value ?? composed,
     recordedFailures.length === 0 && blockedLoad === undefined,
   );
-  const gitFileStates = inputs?.ports.gitFileStates;
-  const gitStates =
-    literalFiles.length === 0 || gitFileStates === undefined
-      ? new Map<string, GitFileState>()
-      : yield* gitFileStates(dirname(file), [...new Set(literalFiles.map(({ source }) => source.file))]);
-  violations.push(...secretLiteralWarnings(literalFiles, gitStates, dirname(file)));
+  const { states, warnings } = yield* checkLocalOverrideGit(dirname(file), inputs?.ports.gitFileStates, {
+    layers,
+    credentialFiles: new Set(literalFiles.map(({ source }) => source.file)),
+  });
+  violations.push(...secretLiteralWarnings(literalFiles, states, dirname(file)));
+  for (const { file, layer, reason, message, suggestion } of warnings)
+    violations.push({
+      rule: "landofile.local-override-git",
+      reason,
+      severity: "warning",
+      path: [],
+      message,
+      suggestion,
+      scopes: ["fragment"],
+      source: { file, layer, path: [] },
+    });
   violations.push(
     ...deferredRefusals.map(({ error, source }) =>
       attributeLintIssue(
