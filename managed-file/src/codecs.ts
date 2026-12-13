@@ -7,6 +7,7 @@ import { ManagedFileError } from "@lando/sdk/errors";
 import { LandofileEmitError, emitLandofileYaml, parseLandofile } from "@lando/sdk/landofile";
 import type { FileFormat } from "@lando/sdk/schema";
 import { Effect, Predicate } from "effect";
+import { visit } from "jsonc-parser";
 
 /** The `ManagedFileService` operation a codec call is serving, used only to tag errors. */
 export type ManagedFileOperation = "plan" | "apply" | "remove" | "status" | "adopt" | "release";
@@ -19,6 +20,8 @@ export interface EncodeOptions {
 
 /** Options for {@link decode}. */
 export interface DecodeOptions {
+  /** Refuse JSON whose members or number tokens would change on re-encoding. */
+  readonly losslessJson?: boolean;
   /** Operation tag attached to any raised {@link ManagedFileError}. Defaults to `plan`. */
   readonly operation?: ManagedFileOperation;
 }
@@ -183,6 +186,36 @@ export const encode = (
   }
 };
 
+// JSON.parse silently collapses duplicate keys and rounds numbers. Inspect the
+// original tokens before using its result as the basis for an additive edit.
+function checkJsonForMerge(text: string) {
+  const objects: Set<string>[] = [];
+  visit(
+    text,
+    {
+      onObjectBegin: () => {
+        objects.push(new Set());
+      },
+      onObjectEnd: () => {
+        objects.pop();
+      },
+      onObjectProperty: (key) => {
+        const members = objects.at(-1);
+        if (!members || members.has(key)) throw new SyntaxError("Duplicate JSON member.");
+        members.add(key);
+      },
+      onLiteralValue: (value, offset, length) => {
+        if (typeof value === "number" && JSON.stringify(value) !== text.slice(offset, offset + length))
+          throw new SyntaxError("JSON number cannot be rewritten verbatim.");
+      },
+      onError: () => {
+        throw new SyntaxError("Invalid JSON.");
+      },
+    },
+    { disallowComments: true, allowTrailingComma: false },
+  );
+}
+
 /**
  * Decode existing on-disk content of the declared {@link FileFormat} back to a
  * structured value. `text`/`javascript`/`typescript` are returned verbatim,
@@ -203,7 +236,10 @@ export const decode = (
       return Effect.succeed(text);
     case "json":
       return Effect.try({
-        try: () => JSON.parse(text) as unknown,
+        try: () => {
+          if (opts.losslessJson) checkJsonForMerge(text);
+          return JSON.parse(text) as unknown;
+        },
         catch: (cause) =>
           new ManagedFileError({
             reason: "decode",

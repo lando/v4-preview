@@ -1,0 +1,95 @@
+---
+id: create-project
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [docs, cli, template]
+---
+
+# Create project files from a local template
+
+Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
+
+## Prepare the template
+
+Save this file as `starter/template.yml`. The second question appears only if you enable testing.
+
+```yaml fixture="local-template/starter/template.yml"
+id: starter
+title: Site starter
+description: Prepare a project readme.
+version: 1.0.0
+questions:
+  - name: testing
+    type: confirm
+    message: Include a test suite?
+    default: false
+  - name: suite
+    type: text
+    message: Which test suite?
+    when: "{{ answers.testing }}"
+    default: unit
+rules:
+  - match: example.txt.tmpl
+    render: false
+  - match: example.txt.tmpl
+    replace: true
+merges:
+  - path: package.json
+    format: json
+    set:
+      config:
+        theme: ocean
+  - path: package.json
+    format: json
+    set:
+      config:
+        locale: en-GB
+```
+
+Save the following two lines in `starter/files/README.md.tmpl`. Lando renders the expressions and drops the `.tmpl` suffix.
+
+```text fixture="local-template/starter/files/README.md.tmpl"
+# {{ destination.name }}
+{{ if answers.testing }}Run the {{ answers.suite }} tests.{{ end }}
+```
+
+Save this line in `starter/files/example.txt.tmpl`. For each of `render`, `replace` and `when`, Lando uses the last matching rule that specifies that setting. Here, `render: false` keeps the name and contents intact even though a later rule sets `replace`. Both additions to `package.json` apply in order.
+
+```text fixture="local-template/starter/files/example.txt.tmpl"
+literal {{ template.id }}
+```
+
+## Check the answers and create the files
+
+<Guide>
+  <Scenario id="local-files" render>
+    <Step name="questions">
+      <UseFixture name="local-template" />
+      <Run command="lando create ./starter --describe" />
+    </Step>
+    <Step name="preview">
+      <Run command="lando create ./starter my-site --testing --suite=browser --dry-run" />
+    </Step>
+    <Hidden reason="Validation accepts the same question flags as creation">
+      <Step name="validate">
+        <Verify command="lando templates:validate ./starter my-site --testing --suite=browser --yes --format=json" expect={{ stdout: { regex: "browser" } }} />
+      </Step>
+    </Hidden>
+    <Step name="write">
+      <Run command="lando create ./starter my-site --testing --suite=browser" />
+      <Verify file="local-template/my-site/README.md" expect={{ regex: "Run the browser tests" }} />
+      <Verify file="local-template/my-site/example.txt.tmpl" expect={{ regex: "literal .*template.id" }} />
+      <Verify file="local-template/my-site/package.json" expect={{ regex: "ocean" }} />
+      <Verify file="local-template/my-site/package.json" expect={{ regex: "en-GB" }} />
+    </Step>
+    <Hidden reason="Refuse a second creation without changing the readme">
+      <Step name="second-run">
+        <Verify command="lando create ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "TemplateConflictError" } }} />
+        <Verify file="local-template/my-site/README.md" expect={{ regex: "Run the browser tests" }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+</Guide>
+
+Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando reports `TemplateConflictError`. Choose another destination to keep the existing files.

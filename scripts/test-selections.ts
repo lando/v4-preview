@@ -176,6 +176,7 @@ export const TEST_SELECTIONS = [
     id: "compiled-template-rendering",
     paths: [
       "core/test/build/template-rendering-compiled.integration.test.ts",
+      "core/test/build/template-create-compiled.integration.test.ts",
       "core/test/build/recipe-support-files-compiled.integration.test.ts",
     ],
     jobs: builds,
