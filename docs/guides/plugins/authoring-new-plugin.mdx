@@ -41,7 +41,7 @@ The template is built into the CLI, not read from files on disk.
 | `src/index.ts` | Decoded `PluginManifest`, config, and `definePlugin` wired to the service layer |
 | `test/plugin.test.ts` | Manifest assertions and a greeting executed through Effect |
 | `tsconfig.json`, `README.md` | Strict TypeScript for source and tests, plus a one-page README |
-| `.gitignore` | Keeps installed `node_modules` and build output out of version control |
+| `.gitignore` | Keeps installed dependencies, build output, and local build state out of version control |
 | `vendor/lando-sdk-<digest>.tgz` | The SDK archive pinned by content and kept with your project |
 | `node_modules/` | The SDK, Effect, Bun declarations, and TypeScript the project checks and builds with |
 

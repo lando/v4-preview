@@ -1,4 +1,4 @@
-import { mkdir, open, rm } from "node:fs/promises";
+import { open, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { validatePluginManifest } from "@lando/engine/operations/plugin-install";
 
@@ -10,24 +10,22 @@ import {
   resolveCommandCompletion,
 } from "@lando/sdk/command-result";
 import { FileIoError, PluginManifestError } from "@lando/sdk/errors";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Schema } from "effect";
 import { preparePluginAuthoring } from "../../plugins/authoring-kit";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
-import {
-  PluginBuildMixedTreeError,
-  assertNoMixedTrees,
-  listOutputs,
-  outputDirectoryExists,
-} from "./plugin-build-files";
+import { PluginBuildMixedTreeError, assertNoMixedTrees } from "./plugin-build-files";
+import { publishPluginBuild } from "./plugin-build-output";
 import {
   commandError,
   declarationRootDir,
   declarationTsconfigContents,
   entriesFromExports,
   readPackageJson,
-  writeDistPackageJson,
+  writeArtifactPackageJson,
 } from "./plugin-build-package";
+import { checkBuildStage, openBuildStage } from "./plugin-build-stage";
 import { resolvePluginPackageRoot } from "./plugin-package-root";
 
 export { PluginBuildMixedTreeError };
@@ -35,6 +33,8 @@ export { PluginBuildMixedTreeError };
 export interface PluginBuildOptions {
   readonly cwd?: string;
   readonly execPath?: string;
+  /** A publish dry run may compile but must not recover a previous incomplete transaction. */
+  readonly recoverPending?: boolean;
 }
 
 export interface PluginBuildResult {
@@ -63,8 +63,13 @@ const declarationConfigError = (path: string, action: string, cause: unknown): F
     remediation: `Inspect ${path} and the plugin directory permissions, then retry the build.`,
   });
 
-export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: PluginBuildOptions = {}) {
-  const pluginRoot = yield* resolvePluginPackageRoot(options.cwd, "meta:plugin:build");
+const buildPlugin = Effect.fn("PluginBuild.build")(function* (options: PluginBuildOptions) {
+  const proposed = yield* resolvePluginPackageRoot(options.cwd, "meta:plugin:build");
+  const pluginRoot = yield* Effect.tryPromise({
+    try: () => realpath(proposed),
+    catch: () =>
+      commandError("Unable to resolve the plugin directory.", "Check the plugin directory, then retry."),
+  });
   const { manifest } = yield* Effect.tryPromise({
     try: () => validatePluginManifest(pluginRoot),
     catch: (cause) =>
@@ -108,14 +113,14 @@ export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: Pl
   const authoring = yield* preparePluginAuthoring(pluginRoot);
   const typescriptArgv =
     authoring.kind === "managed" ? ["run", "./node_modules/typescript/bin/tsc"] : ["x", "tsc"];
-  yield* Effect.promise(() => mkdir(join(pluginRoot, "dist"), { recursive: true }));
+  const stage = yield* openBuildStage(pluginRoot);
   const callerSubsystem = `plugin-authoring:meta:plugin:build:${manifest.name}`;
   const buildRoot = declarationRootDir(entries);
   const buildArgv = [
     "build",
     ...entries.map((entry) => entry.source),
     "--outdir",
-    "./dist",
+    stage.relative,
     "--root",
     buildRoot,
     "--target",
@@ -149,7 +154,7 @@ export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: Pl
   let declarationExitCode = 0;
   if (build.exitCode === 0) {
     const configContents = yield* Effect.tryPromise({
-      try: () => declarationTsconfigContents(pluginRoot, entries),
+      try: () => declarationTsconfigContents(pluginRoot, entries, stage.relative),
       catch: (cause) => declarationConfigError(join(pluginRoot, "tsconfig.json"), "read", cause),
     });
     const configName = declarationTsconfigName();
@@ -217,10 +222,23 @@ export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: Pl
     declarationExitCode = declarations.exitCode;
   }
   const exitCode = build.exitCode === 0 ? declarationExitCode : build.exitCode;
-  if (exitCode === 0) yield* Effect.promise(() => writeDistPackageJson(pluginRoot, pkg, entries));
-  const outputs = (yield* Effect.promise(() => outputDirectoryExists(pluginRoot)))
-    ? yield* Effect.promise(() => listOutputs(pluginRoot))
-    : [];
+  let outputs: readonly string[] = [];
+  if (exitCode === 0) {
+    yield* Effect.tryPromise({
+      try: async () => {
+        await checkBuildStage(stage);
+        await writeArtifactPackageJson(stage.path, pkg, entries);
+      },
+      catch: (cause) =>
+        new FileIoError({
+          message: "Unable to write the staged plugin package.json.",
+          path: join(stage.path, "package.json"),
+          cause,
+          remediation: "Check the plugin directory permissions, then rerun the build.",
+        }),
+    });
+    outputs = yield* publishPluginBuild(pluginRoot, stage, entries, options.recoverPending !== false);
+  }
   yield* publishOptionalEvent({
     _tag: "cli-meta:plugin:build-complete",
     pluginName: manifest.name,
@@ -239,6 +257,9 @@ export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: Pl
   };
   return completed;
 });
+
+export const pluginBuild = (options: PluginBuildOptions = {}) =>
+  buildPlugin(options).pipe(Effect.scoped, Effect.provide(PrivateFileAccessService.layer));
 
 export const renderPluginBuildResult = (result: PluginBuildResult): string =>
   [

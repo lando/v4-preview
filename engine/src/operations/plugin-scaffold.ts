@@ -241,7 +241,7 @@ const renderFiles = (input: PluginScaffoldInput): Readonly<Record<string, string
   "test/plugin.test.ts": renderTest(input.name),
   "tsconfig.json": renderTsconfig(),
   "README.md": renderReadme(input),
-  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n",
+  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n.lando-plugin-build/\n.lando-plugin-build.lck\n",
 });
 
 export const materializePluginScaffold = async (input: PluginScaffoldInput): Promise<PluginNewResult> => {

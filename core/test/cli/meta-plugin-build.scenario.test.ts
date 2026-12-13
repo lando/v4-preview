@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
@@ -12,6 +12,7 @@ import { authoringManifestPins } from "../../src/plugins/authoring-kit";
 import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
 import { withProcess } from "../_support/process-runner.ts";
 import { listTree } from "./_util/fs-tree.ts";
+import { bundleOutput, declarationOutput, emitPluginBuildOutput } from "./_util/plugin-build-emit";
 
 let root: string;
 
@@ -81,7 +82,7 @@ const writePlugin = async (dir: string, name = "@acme/lando-plugin-build") => {
 };
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "lando-plugin-build-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "lando-plugin-build-")));
 });
 
 afterEach(async () => {
@@ -99,15 +100,7 @@ describe("meta:plugin:build command", () => {
         pluginBuild({
           cwd: root,
           execPath: "/opt/bun",
-        }).pipe(
-          withProcess(async ({ cmd }) => {
-            if (cmd.includes("build"))
-              await writeFile(join(root, "dist", "index.js"), "export const ok = true;\n");
-            if (cmd.includes("tsc"))
-              await writeFile(join(root, "dist", "index.d.ts"), "export declare const ok = true;\n");
-            return { exitCode: 0 };
-          }),
-        ),
+        }).pipe(withProcess((spawn) => emitPluginBuildOutput(spawn))),
       );
       expect(result.outputs).toContain("dist/index.js");
     } finally {
@@ -130,11 +123,7 @@ describe("meta:plugin:build command", () => {
       }).pipe(
         withProcess(async ({ cmd, cwd }) => {
           spawns.push({ cmd, cwd });
-          if (cmd.includes("build"))
-            await writeFile(join(root, "dist", "index.js"), "export const ok = true;\n");
-          if (cmd.includes("tsc"))
-            await writeFile(join(root, "dist", "index.d.ts"), "export declare const ok = true;\n");
-          return { exitCode: 0 };
+          return emitPluginBuildOutput({ cmd, cwd });
         }),
         Effect.provide(recordingEventLayer(events)),
       ),
@@ -148,7 +137,7 @@ describe("meta:plugin:build command", () => {
       "build",
       "./src/index.ts",
       "--outdir",
-      "./dist",
+      expect.stringMatching(/^\.\/\.lando-plugin-build\.stage-[a-z0-9]+$/iu),
       "--root",
       "./src",
       "--target",
@@ -385,54 +374,75 @@ describe("meta:plugin:build command", () => {
     const result = await Effect.runPromise(
       pluginBuild({
         cwd: root,
-      }).pipe(withProcess(async () => ({ exitCode: 0 }))),
+      }).pipe(withProcess((spawn) => emitPluginBuildOutput(spawn))),
     );
     expect(result.exitCode).toBe(0);
     expect(await readFile(authoredPath, "utf8")).toBe(authoredContents);
     expect(await declarationConfigs()).toEqual([]);
   });
 
-  test("concurrent declaration builds only remove their own configs", async () => {
-    await writePlugin(root);
-    const firstStarted = Promise.withResolvers<void>();
-    const secondStarted = Promise.withResolvers<void>();
-    const firstSettled = Promise.withResolvers<{ readonly exitCode: number }>();
-    const secondSettled = Promise.withResolvers<{ readonly exitCode: number }>();
-    const paths: string[] = [];
-    const spawner = {
-      spawn: ({ cmd }: { readonly cmd: ReadonlyArray<string> }) => {
-        if (cmd.includes("build")) return Promise.resolve({ exitCode: 0 });
-        paths.push(declarationConfigPath(cmd));
-        if (paths.length === 1) {
-          firstStarted.resolve();
-          return firstSettled.promise;
+  test.each([false, true])(
+    "concurrent compilers keep output generations together (contention: %p)",
+    async (contend) => {
+      await writePlugin(root);
+      const firstStarted = Promise.withResolvers<void>();
+      const secondStarted = Promise.withResolvers<void>();
+      const firstSettled = Promise.withResolvers<{ readonly exitCode: number }>();
+      const secondSettled = Promise.withResolvers<{ readonly exitCode: number }>();
+      const paths: string[] = [];
+      const spawner = {
+        spawn: async (spawn: { readonly cmd: readonly string[]; readonly cwd: string }) => {
+          const { cmd } = spawn;
+          const generation = String(paths.length + 1);
+          await emitPluginBuildOutput(spawn, generation);
+          if (cmd.includes("build")) return { exitCode: 0 };
+          paths.push(declarationConfigPath(cmd));
+          if (paths.length === 1) {
+            firstStarted.resolve();
+            return firstSettled.promise;
+          }
+          secondStarted.resolve();
+          return secondSettled.promise;
+        },
+      };
+      const first = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
+      let second: Promise<Awaited<typeof first>> | undefined;
+      try {
+        await firstStarted.promise;
+        second = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
+        await secondStarted.promise;
+        expect(paths).toHaveLength(2);
+        expect(paths[0]).not.toBe(paths[1]);
+        expect(await declarationConfigs()).toHaveLength(2);
+        if (contend) {
+          firstSettled.resolve({ exitCode: 0 });
+          secondSettled.resolve({ exitCode: 0 });
+          expect((await Promise.all([first, second])).map((result) => result.exitCode)).toEqual([0, 0]);
+          const bundle = await readFile(join(root, "dist/index.js"), "utf8");
+          const declarations = await readFile(join(root, "dist/index.d.ts"), "utf8");
+          expect(bundle).toMatch(/ok = [12]/u);
+          expect(declarations).toContain(bundle.includes("ok = 1") ? "ok = 1" : "ok = 2");
+          expect(await declarationConfigs()).toEqual([]);
+          return;
         }
-        secondStarted.resolve();
-        return secondSettled.promise;
-      },
-    };
-    const first = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
-    let second: Promise<Awaited<typeof first>> | undefined;
-    try {
-      await firstStarted.promise;
-      second = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
-      await secondStarted.promise;
-      expect(paths).toHaveLength(2);
-      expect(paths[0]).not.toBe(paths[1]);
-      expect(await declarationConfigs()).toHaveLength(2);
-      firstSettled.resolve({ exitCode: 0 });
-      expect((await first).exitCode).toBe(0);
-      expect(await exists(paths[0] ?? "")).toBe(false);
-      expect(await exists(paths[1] ?? "")).toBe(true);
-      secondSettled.resolve({ exitCode: 0 });
-      expect((await second).exitCode).toBe(0);
-      expect(await declarationConfigs()).toEqual([]);
-    } finally {
-      firstSettled.resolve({ exitCode: 0 });
-      secondSettled.resolve({ exitCode: 0 });
-      await Promise.allSettled([first, ...(second === undefined ? [] : [second])]);
-    }
-  });
+        firstSettled.resolve({ exitCode: 0 });
+        expect((await first).exitCode).toBe(0);
+        expect(await readFile(join(root, "dist/index.js"), "utf8")).toContain("ok = 1");
+        expect(await readFile(join(root, "dist/index.d.ts"), "utf8")).toContain("ok = 1");
+        expect(await exists(paths[0] ?? "")).toBe(false);
+        expect(await exists(paths[1] ?? "")).toBe(true);
+        secondSettled.resolve({ exitCode: 0 });
+        expect((await second).exitCode).toBe(0);
+        expect(await readFile(join(root, "dist/index.js"), "utf8")).toContain("ok = 2");
+        expect(await readFile(join(root, "dist/index.d.ts"), "utf8")).toContain("ok = 2");
+        expect(await declarationConfigs()).toEqual([]);
+      } finally {
+        firstSettled.resolve({ exitCode: 0 });
+        secondSettled.resolve({ exitCode: 0 });
+        await Promise.allSettled([first, ...(second === undefined ? [] : [second])]);
+      }
+    },
+  );
 
   test.each([0, 7])("reports cleanup failure after declaration exit %i", async (exitCode) => {
     await writePlugin(root);
@@ -497,17 +507,19 @@ describe("meta:plugin:build command", () => {
         cwd: root,
         execPath: "/opt/bun",
       }).pipe(
-        withProcess(async ({ cmd }) => {
+        withProcess(async ({ cmd, cwd }) => {
           if (cmd.includes("build")) {
-            await mkdir(join(root, "dist", "src"), { recursive: true });
-            await mkdir(join(root, "dist", "lib"), { recursive: true });
-            await writeFile(join(root, "dist", "src", "index.js"), "export const ok = true;\n");
-            await writeFile(join(root, "dist", "lib", "tools.js"), "export const tool = true;\n");
+            const output = bundleOutput(cmd, cwd);
+            await mkdir(join(output, "src"), { recursive: true });
+            await mkdir(join(output, "lib"), { recursive: true });
+            await writeFile(join(output, "src", "index.js"), "export const ok = true;\n");
+            await writeFile(join(output, "lib", "tools.js"), "export const tool = true;\n");
           }
           if (cmd.includes("tsc")) {
             declarationConfig = JSON.parse(await readFile(declarationConfigPath(cmd), "utf8")) as unknown;
-            await writeFile(join(root, "dist", "src", "index.d.ts"), "export declare const ok: true;\n");
-            await writeFile(join(root, "dist", "lib", "tools.d.ts"), "export declare const tool: true;\n");
+            const output = await declarationOutput(cmd, cwd);
+            await writeFile(join(output, "src", "index.d.ts"), "export declare const ok: true;\n");
+            await writeFile(join(output, "lib", "tools.d.ts"), "export declare const tool: true;\n");
           }
           return { exitCode: 0 };
         }),
@@ -528,7 +540,9 @@ describe("meta:plugin:build command", () => {
         incremental: false,
         declaration: true,
         emitDeclarationOnly: true,
-        outDir: "./dist",
+        outDir: expect.stringMatching(/^\.\/\.lando-plugin-build\.stage-[a-z0-9]+$/iu),
+        declarationDir: expect.stringMatching(/^\.\/\.lando-plugin-build\.stage-[a-z0-9]+$/iu),
+        outFile: null,
         rootDir: ".",
         noEmit: false,
       },
@@ -568,8 +582,10 @@ describe("meta:plugin:build command", () => {
 
     expect(exit._tag).toBe("Failure");
     if (exit._tag === "Success") throw new Error("Expected pluginBuild to fail");
-    expect(JSON.stringify(exit.cause)).toContain("PluginBuildMixedTreeError");
-    expect(JSON.stringify(exit.cause)).toContain("src/dist");
+    expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+      _tag: "PluginBuildMixedTreeError",
+      path: join(root, "src", "dist"),
+    });
     expect(spawns).toEqual([]);
     expect(await exists(join(root, "dist", "package.json"))).toBe(false);
   });
