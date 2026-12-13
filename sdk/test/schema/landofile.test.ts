@@ -430,7 +430,7 @@ describe("LandofileShape — schema gate", () => {
 });
 
 describe("LandofileShape (MVP)", () => {
-  test.each([0, 70000, 1.5])("rejects service port %s outside the TCP port domain", (port) => {
+  test.each([0, 70000, 1.5])("rejects service port %d outside the TCP port domain", (port) => {
     const result = Schema.decodeUnknownResult(LandofileShape)({
       name: "port-test",
       services: { db: { type: "mysql", port } },
@@ -789,7 +789,7 @@ describe("LandofileShape — tooling: supported schema", () => {
     expect(decoded.tooling?.run?.flags?.loud?.boolean).toBe(true);
   });
 
-  test.each([-1, 0.5])("rejects argument order when it is %s", (order) => {
+  test.each([-1, 0.5])("rejects argument order when it is %d", (order) => {
     // Given
     const input = { tooling: { run: { args: { target: { order } } } } };
     // When

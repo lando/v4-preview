@@ -358,7 +358,7 @@ test.each([libpodLifecycleDialect, dockerLifecycleDialect])(
 );
 
 test.each([403, 409])(
-  "reconnects every remaining attachment for existing Docker containers (HTTP %s)",
+  "reconnects every remaining attachment for existing Docker containers (HTTP %d)",
   async (connectStatus) => {
     // Given
     const fake = networkApi({ existing: true, connectStatus });

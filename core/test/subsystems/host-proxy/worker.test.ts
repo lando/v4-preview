@@ -345,7 +345,7 @@ const listenControlServerForRecord = async <Record extends TestControlRecord>(
 const listenControlServer = async (root: string) => listenControlServerForRecord(workerRecord(root));
 
 describe("detached host-proxy worker manager", () => {
-  test.each([0, -1, 1.5])("rejects malformed worker pid %s", async (pid) => {
+  test.each([0, -1, 1.5])("rejects malformed worker pid %d", async (pid) => {
     // Given untrusted persisted control state.
     const root = await tempRoot();
     const path = join(root, "worker.json");

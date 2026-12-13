@@ -81,7 +81,7 @@ test.each(["live", "malformed", "redirect"] as const)(
   },
 );
 
-test.each([200, 503])("releases the scoped API request after status %s", async (status) => {
+test.each([200, 503])("releases the scoped API request after status %d", async (status) => {
   const fixture = makeObserveFixture();
   const signals: AbortSignal[] = [];
   const service = makeTraefikRouterService({

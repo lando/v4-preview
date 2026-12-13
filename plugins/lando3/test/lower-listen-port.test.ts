@@ -80,7 +80,7 @@ test.each([
   ]);
 });
 
-test.each([1, 65535])("accepts TCP listener boundary %s without planner validation", async (port) => {
+test.each([1, 65535])("accepts TCP listener boundary %d without planner validation", async (port) => {
   // Given
   const text = `services: {db: {type: postgres:17, environment: {PGPORT: "${port}"}}}`;
   // When

@@ -58,7 +58,7 @@ for (const boundary of ["TransportError", "DecodeError"] as const) {
 }
 
 test.each([408, 429, 500, 502, 503, 504, 404, 410, 401, 403, 407])(
-  "HTTP %s keeps its status and remediation category",
+  "HTTP %d keeps its status and remediation category",
   async (status) => {
     const client = HttpClient.make((request) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, new Response("failure", { status }))),

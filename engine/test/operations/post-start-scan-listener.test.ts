@@ -398,7 +398,7 @@ test("never reattributes an expected result", async () => {
 });
 
 test.each([3000, 9000])(
-  "shares one in-flight observation per service but skips port %s when mismatched",
+  "shares one in-flight observation per service but skips port %d when mismatched",
   async (port) => {
     // Given simultaneous failures on multiple URLs across two services.
     let observations = 0;
