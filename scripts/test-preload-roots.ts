@@ -70,7 +70,7 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
       conflict = inheritedFixtureInput(real);
       if (!conflict && statSync(real).isDirectory()) {
         if (unsetKeys.length === 0) return undefined;
-        root = mkdtempSync(join(real, "lando-test-roots-"));
+        root = mkdtempSync(join(lexical, "lando-test-roots-"));
       }
     } catch {
       // The configured path may be missing, dangling or unwritable.

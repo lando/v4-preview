@@ -322,6 +322,25 @@ describe("runner-owned test roots", () => {
     sourceCliTestTimeout(2),
   );
 
+  test("a clean symlinked temp directory keeps the configured path spelling", async () => {
+    using parent = tempDir("lando-preload-clean-link-");
+    const real = join(parent.path, "real");
+    const link = join(parent.path, "linked");
+    mkdirSync(real);
+    symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
+
+    const env = childEnv({ TMPDIR: link, TMP: link, TEMP: link });
+    const tree = await withRunnerOwnedTestRoots({ env, live: false }, async (child) => {
+      const tree = dirname(child.LANDO_USER_DATA_ROOT ?? "");
+      expect(dirname(tree)).toBe(link);
+      expect(child.TMPDIR).toBe(link);
+      expect(existsSync(tree)).toBe(true);
+      return tree;
+    });
+    expect(existsSync(tree)).toBe(false);
+    expect(existsSync(real)).toBe(true);
+  });
+
   test("a generic data root fills the caller-owned slot", async () => {
     using caller = tempDir("lando-runner-caller-");
     const env = childEnv({ LANDO_CONFIG__USER_DATA_ROOT: caller.path });
