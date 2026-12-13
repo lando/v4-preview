@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as Schema from "effect/Schema";
 import {
   type Evidence,
   type PullEvidence,
@@ -8,6 +9,7 @@ import {
   classifyStack,
 } from "../../../scripts/idle-pr-report-data.ts";
 import { refreshMergeability } from "../../../scripts/idle-pr-report-github.ts";
+import { AttemptJobs, PullDetails } from "../../../scripts/idle-pr-report-wire.ts";
 
 const complete = <T>(items: readonly T[] = []): Evidence<T> => ({ state: "complete", items });
 const head = "121d9422e0c389f19a8fcc9e53f36173f9ecc900";
@@ -49,6 +51,86 @@ const latestRun: Run = {
 };
 const classify = (override: Partial<PullEvidence> = {}) =>
   classifyPulls(complete([{ ...pull, ...override }]), clock).rows[0];
+
+const decodeTimeline = (committedDate: string) =>
+  Schema.decodeUnknownSync(PullDetails)({
+    data: {
+      repository: {
+        pullRequest: {
+          headRefOid: head,
+          baseRefName: "main",
+          state: "OPEN",
+          timelineItems: {
+            pageInfo: { hasPreviousPage: false, startCursor: null },
+            nodes: [
+              {
+                __typename: "PullRequestCommit",
+                commit: {
+                  oid: head,
+                  committedDate,
+                  additions: 1,
+                  deletions: 0,
+                  changedFilesIfAvailable: 1,
+                  parents: { totalCount: 1 },
+                },
+              },
+              {
+                __typename: "PullRequestReview",
+                submittedAt: "2026-11-27T03:29:37Z",
+                authorAssociation: "MEMBER",
+                author: null,
+              },
+              {
+                __typename: "IssueComment",
+                createdAt: "2026-11-27T03:29:37.125Z",
+                authorAssociation: "MEMBER",
+                author: null,
+              },
+            ],
+          },
+        },
+      },
+    },
+  }).data.repository.pullRequest.timelineItems.nodes;
+
+test.each([
+  ["2026-11-26T22:29:37.5-05:00", "commit", "2026-11-27T03:29:37.500Z"],
+  ["2026-11-26T22:29:37-05:00", "discussion", "2026-11-27T03:29:37.125Z"],
+] as const)("orders an offset commit at %s against UTC reviews and comments", (committedDate, kind, at) => {
+  const [commit, review, comment] = decodeTimeline(committedDate);
+  if (
+    commit?.__typename !== "PullRequestCommit" ||
+    review?.__typename !== "PullRequestReview" ||
+    review.submittedAt === null ||
+    comment?.__typename !== "IssueComment"
+  )
+    throw new Error("Expected a commit, submitted review, and comment");
+  const actor = { login: "reviewer", type: "User" };
+  const row = classify({
+    timeline: complete([
+      { kind: "commit", at: commit.commit.committedDate, sha: head, parents: 1, changed: true },
+      { kind: "review", at: review.submittedAt, actor, association: review.authorAssociation },
+      { kind: "comment", at: comment.createdAt, actor, association: comment.authorAssociation },
+    ]),
+  });
+  expect(row?.lastSubstantive).toEqual({ kind, at });
+});
+
+test.each(["2026-02-30T03:29:37Z", "2026-11-26T22:29:37-25:00", "2026-11-26T22:29:37"])(
+  "rejects invalid wire timestamp %s",
+  (timestamp) =>
+    expect(() =>
+      Schema.decodeUnknownSync(AttemptJobs)({ total_count: 1, jobs: [{ completed_at: timestamp }] }),
+    ).toThrow(Schema.SchemaError),
+);
+
+test("canonicalizes REST job completion timestamps as well as GraphQL timeline times", () => {
+  const jobs = Schema.decodeUnknownSync(AttemptJobs)({
+    total_count: 1,
+    jobs: [{ completed_at: "2026-11-27T08:59:37+05:30" }],
+  });
+  expect(jobs.jobs[0]?.completed_at).toBe("2026-11-27T03:29:37.000Z");
+});
 
 test("later base-sync merges and empty commits leave the idle clock at the last content commit", () => {
   const syncAt = "2026-11-30T10:32:00Z";

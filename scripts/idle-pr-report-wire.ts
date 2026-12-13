@@ -1,8 +1,33 @@
-import * as Schema from "effect/Schema";
+import { DateTime, Effect, Option, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
 const { Array: List, Boolean: Bool, Int, Literal, NullOr, String: Text, Struct, Union } = Schema;
 const Sha = Text.check(Schema.isPattern(/^[a-f0-9]{40}$/));
-const Instant = Text.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/));
+const Instant = Text.check(
+  Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/),
+).pipe(
+  Schema.decodeTo(
+    Text.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)),
+    SchemaTransformation.transformEffect({
+      decode: (input) => {
+        const instant = DateTime.make(input);
+        const wallTime = input.slice(0, 19);
+        const local = DateTime.make(`${wallTime}Z`);
+        // The date parser can roll an impossible wall date into the following month.
+        if (
+          Option.isNone(instant) ||
+          Option.isNone(local) ||
+          DateTime.formatIso(local.value).slice(0, 19) !== wallTime
+        ) {
+          return Effect.fail(
+            new SchemaIssue.InvalidValue({ message: "Expected a valid ISO-8601 timestamp." }, input),
+          );
+        }
+        return Effect.succeed(DateTime.formatIso(instant.value));
+      },
+      encode: (value) => Effect.succeed(value),
+    }),
+  ),
+);
 const Count = Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Repo = Struct({ nameWithOwner: Text });
 const Actor = Struct({ __typename: Text, login: Text });
