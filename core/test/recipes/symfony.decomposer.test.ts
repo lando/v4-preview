@@ -31,7 +31,7 @@ const expected = {
       port: 80,
       environment: {
         DATABASE_URL:
-          '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}',
+          'postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}&charset=utf8',
         REDIS_URL: "redis://cache:6379",
       },
       depends_on: ["database", "cache"],
@@ -97,7 +97,21 @@ describe("symfony decomposition", () => {
     // Then option values stay in provenance, not interpolated service fields.
     const provenance = { id: "symfony", version: "0.1.0", producer: symfonyProducer, options };
     expect<unknown>(result).toEqual({
-      fragment: { ...expected, recipe: provenance },
+      fragment: {
+        ...expected,
+        services: {
+          ...expected.services,
+          appserver: {
+            ...expected.services.appserver,
+            environment: {
+              ...expected.services.appserver.environment,
+              DATABASE_URL:
+                'mysql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}.0-MariaDB&charset=utf8mb4',
+            },
+          },
+        },
+        recipe: provenance,
+      },
       provenance,
     });
   });
