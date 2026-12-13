@@ -162,6 +162,10 @@ a clone.
       <Verify errorTag="RecipeSourceError" expect={{ regex: "--url requires --source=git or --source=tarball" }} />
       <Run command="lando init --name=demo --path=recipes/demo --format=json" expectExit={1} />
       <Verify errorTag="RecipeSourceError" expect={{ regex: "--path requires --source" }} />
+      <Run command="lando init --name=demo --id=drupal-10 --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--id requires --source=registry" }} />
+      <Run command="lando init --name=demo --checksum=sha256:abcd --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--checksum requires --source=tarball" }} />
     </Step>
     <Step name="same-destination-remains-free">
       <Run command="lando init --name=demo --no-interactive" />

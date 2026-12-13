@@ -28,6 +28,8 @@ export const parseInitSourceFlags = (flags: InitSourceFlags): ParsedInitSourceFl
       ["package", "--source=npm"],
       ["url", "--source=git or --source=tarball"],
       ["path", "--source"],
+      ["id", "--source=registry"],
+      ["checksum", "--source=tarball"],
     ] as const) {
       if (flags[flag] === undefined) continue;
       throw new RecipeSourceError({
