@@ -1,6 +1,7 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
 import { ROOT_ENV_VARIABLES, suppliedRootEnvVariables } from "@lando/paths/overlay";
 
 const rootEnvKeys = [
@@ -13,7 +14,11 @@ let created: string | undefined;
 
 type TestEnv = Readonly<Record<string, string | undefined>>;
 
-const hasIsolatedGitConfig = ({ GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME }: TestEnv): boolean => {
+const hasIsolatedGitConfig = (
+  { GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME }: TestEnv,
+  lexicalTemp: string,
+  realTemp: string,
+): boolean => {
   if (GIT_CONFIG_GLOBAL === undefined) return false;
   const root = dirname(GIT_CONFIG_GLOBAL);
   if (
@@ -22,10 +27,43 @@ const hasIsolatedGitConfig = ({ GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME }: TestEnv): 
     XDG_CONFIG_HOME !== join(root, "xdg")
   )
     return false;
-  const parent = dirname(root);
-  const temp = resolve(tmpdir());
-  // Live root retirement binds canonical paths even when TMPDIR is a symlink.
-  return parent === temp || parent === realpathSync(temp);
+  // A fallback may itself be TMPDIR; live roots may use its canonical spelling.
+  return [root, dirname(root)].some((path) => path === lexicalTemp || path === realTemp);
+};
+
+// Empty cwd fixtures need genuine root exhaustion, not a .lando.stop (which
+// changes remediation). Author imports also require no ambient node_modules.
+const inheritedFiles = [
+  ...LANDOFILE_BASENAMES.flatMap((name) => [`${name}.yml`, `${name}.ts`]),
+  ".lando.stop",
+  "node_modules",
+];
+
+const inheritedFixtureInput = (base: string): string | undefined => {
+  for (let dir = base; ; dir = dirname(dir)) {
+    const name = inheritedFiles.find((file) => existsSync(join(dir, file)));
+    if (name) return join(dir, name);
+    if (dir === dirname(dir)) return undefined;
+  }
+};
+
+const usableSystemTemp = (problem: string): string => {
+  const candidates =
+    process.platform === "win32"
+      ? [process.env.LOCALAPPDATA, process.env.SystemRoot].flatMap((base) =>
+          base ? [join(base, "Temp")] : [],
+        )
+      : ["/tmp", "/var/tmp"];
+  for (const base of candidates) {
+    try {
+      const real = realpathSync(base);
+      if (!inheritedFixtureInput(resolve(base)) && !inheritedFixtureInput(real))
+        return mkdtempSync(join(real, "lando-test-roots-"));
+    } catch {
+      // Try the next system temp directory if this one is unusable.
+    }
+  }
+  throw new Error(`${problem} No clean writable temporary directory found.`);
 };
 
 /**
@@ -38,8 +76,37 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
   const unsetKeys = rootEnvKeys.filter((key) =>
     key === "LANDO_SHELL_PROFILE" ? env[key] === undefined : !supplied.includes(key),
   );
-  if (unsetKeys.length === 0 && hasIsolatedGitConfig(env)) return undefined;
-  const root = mkdtempSync(join(resolve(tmpdir()), "lando-test-roots-"));
+  const base =
+    process.platform === "win32"
+      ? env.TEMP || env.TMP || tmpdir()
+      : env.TMPDIR || env.TMP || env.TEMP || tmpdir();
+  const lexical = resolve(base);
+  let conflict = inheritedFixtureInput(lexical);
+  let root: string | undefined;
+  if (!conflict) {
+    try {
+      const real = realpathSync(lexical);
+      conflict = inheritedFixtureInput(real);
+      if (!conflict && statSync(real).isDirectory()) {
+        if (unsetKeys.length === 0 && hasIsolatedGitConfig(env, lexical, real)) return undefined;
+        root = mkdtempSync(join(lexical, "lando-test-roots-"));
+      }
+    } catch {
+      // The configured path may be missing, dangling or unwritable.
+    }
+  }
+  if (!root) {
+    root = usableSystemTemp(
+      conflict
+        ? `Test fixtures would inherit ${conflict}.`
+        : `Cannot use the configured temp directory ${lexical}.`,
+    );
+    env.TMPDIR = root;
+    if (process.platform === "win32") {
+      env.TEMP = root;
+      env.TMP = root;
+    }
+  }
   const gitConfig = join(root, "gitconfig");
   // An explicit empty excludes path prevents shared setup from changing later Git classification.
   try {
