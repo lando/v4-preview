@@ -11,21 +11,34 @@ const possibleEntries = Array.from({ length: (1 << patterns.length) - 1 }, (_, i
   patterns.filter((_, bit) => (index + 1) & (1 << bit)),
 );
 
-// A scoped positive cannot guarantee coverage at every depth. A scoped exception can
-// break that guarantee wherever it applies, so conservatively check its basename too.
-// Git, not this projection, interprets the wildcards and decides which rule wins.
-const basenameRules = (content: string) =>
-  content
+// The root probes require basename coverage independent of any scoped positives. For
+// each path prefix with a negation, replay that scope (and only that scope) in a
+// synthetic directory, letting Git order and match the scoped and unscoped rules.
+const coverageProbe = (content: string) => {
+  const scopes = new Map<string, string>();
+  const rules = content
     .replace(/^\uFEFF/u, "")
     .split(/\r?\n/u)
     .flatMap((line) => {
       if (line.startsWith("#") || /\/ *$/u.test(line)) return [];
       const negated = line.startsWith("!");
-      const pattern = (negated ? line.slice(1) : line).replace(/^(?:\*{2,}\/)+/u, "");
-      if (!pattern.includes("/")) return [negated ? `!${pattern}` : pattern];
-      return negated ? [`!${pattern.slice(pattern.lastIndexOf("/") + 1)}`] : [];
-    })
-    .join("\n");
+      const pattern = (negated ? line.slice(1) : line).replace(/^(?:\*{2,}\/)+(?=[^/]*$)/u, "");
+      const slash = pattern.lastIndexOf("/");
+      const scope = pattern.slice(slash > 0 && pattern.startsWith("/") ? 1 : 0, slash + 1);
+      if (negated && scope && !scopes.has(scope)) scopes.set(scope, `scope-${scopes.size}`);
+      return [{ scope, basename: pattern.slice(slash + 1), prefix: negated ? "!" : "" }];
+    });
+  const projected = rules.flatMap(({ scope, basename, prefix }) => {
+    if (!scope) return [`${prefix}${basename}`];
+    const dir = scopes.get(scope);
+    return dir === undefined ? [] : [`${prefix}/${dir}/${basename}`];
+  });
+  // An ignored synthetic parent would hide an exception for reasons unrelated to
+  // its original scope. Paths are only queried, never created.
+  const dirs = [...scopes.values()];
+  const paths = [...patterns, ...dirs.flatMap((dir) => patterns.map((name) => `${dir}/${name}`))];
+  return { paths, rules: ["#", ...projected, ...dirs.map((dir) => `!/${dir}/`), ""].join("\n") };
+};
 
 const render = (owner: string, entries: readonly string[], separator: string) => {
   const body = `${entries.join("\n")}\n`;
@@ -110,8 +123,16 @@ export const inspectGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function
   if (Result.isFailure(read)) return { discoveredPath, plan: { status: "unsafe" } } as const;
   const { root, content, replace } = read.success;
   const planned = yield* Effect.gen(function* () {
-    const probe = yield* makeGitIgnoreProbe(found.probe, patterns);
-    const missingPatterns = (candidate: string) => probe(`#\n${basenameRules(candidate)}\n`);
+    const probe = yield* makeGitIgnoreProbe(found.probe);
+    const missingPatterns = (candidate: string) => {
+      const { rules, paths } = coverageProbe(candidate);
+      return probe(rules, paths).pipe(
+        Effect.map((missing) => {
+          const names = new Set(missing.map((path) => path.slice(path.lastIndexOf("/") + 1)));
+          return patterns.filter((name) => names.has(name));
+        }),
+      );
+    };
     const missing = yield* missingPatterns(content);
     const edit = yield* edits({ content, owner: sha256Hex(root), missing }, missingPatterns);
     return { missing, edit };

@@ -35,10 +35,11 @@ type GitIgnoreProbeHost = {
 };
 
 /** Evaluate supplied rules, never using the current repository or rereading the user's excludes file. */
-export const makeGitIgnoreProbe = Effect.fnUntraced(function* (
-  { runner, path, systemRoot }: GitIgnoreProbeHost,
-  basenames: readonly string[],
-) {
+export const makeGitIgnoreProbe = Effect.fnUntraced(function* ({
+  runner,
+  path,
+  systemRoot,
+}: GitIgnoreProbeHost) {
   const cwd = yield* Effect.acquireRelease(
     Effect.tryPromise(() => mkdtemp(join(tmpdir(), "lando-git-ignore-probe-"))),
     (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
@@ -65,16 +66,15 @@ export const makeGitIgnoreProbe = Effect.fnUntraced(function* (
   const initialized = yield* run(["init", "--quiet", "--template="]);
   if (initialized.exitCode !== 0) return yield* Effect.fail(undefined);
   const rules = join(cwd, ".gitignore");
-  const paths = basenames.map((name) => `${name}\0`).join("");
-  return (content: string) =>
+  return (content: string, paths: readonly string[]) =>
     Effect.gen(function* () {
       yield* Effect.tryPromise(() => writeFile(rules, content, { mode: 0o600 }));
-      const result = yield* run(["check-ignore", "--no-index", "-z", "--stdin"], paths);
+      const result = yield* run(["check-ignore", "--no-index", "-z", "--stdin"], `${paths.join("\0")}\0`);
       // Git exits 1 when none of the paths are ignored.
       if ((result.exitCode !== 0 && result.exitCode !== 1) || result.stderr !== "")
         return yield* Effect.fail(undefined);
       const ignored = new Set(result.stdout.split("\0"));
-      return basenames.filter((name) => !ignored.has(name));
+      return paths.filter((name) => !ignored.has(name));
     });
 });
 

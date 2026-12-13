@@ -125,15 +125,22 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
   });
 
   test.each([
-    ["!.lando.local.*", false],
-    ["!.lando.local.*", true],
-    ["!app/.lando.local.*", false],
-  ] as const)("repairs trailing %s (block entry removed: %s)", async (exception, removed) => {
+    ["!.lando.local.*", false, ".lando.local.yml"],
+    ["!.lando.local.*", true, ".lando.local.ts"],
+    ["!app/.lando.local.*", false, "app/.lando.local.yml"],
+    ["!app/.lando.local.*\nother/.lando.local.*", false, "app/.lando.local.yml"],
+    ["!**/app/.lando.local.*\napp/.lando.local.*", false, "nested/app/.lando.local.yml"],
+  ] as const)("repairs trailing %s (block entry removed: %s)", async (exception, removed, exposed) => {
     const file = await install();
     const installed = await readFile(file, "utf8");
     const userRules = `# keep my exception for other local files\n${exception}\n`;
     const changed = (removed ? installed.replace(".lando.local.ts\n", "") : installed) + userRules;
     await writeFile(file, changed);
+    const repo = join(home, "repo");
+    await mkdir(join(repo, "nested", "app"), { recursive: true });
+    const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, env: environment() });
+    expect(git(["init", "-q"]).exitCode).toBe(0);
+    expect(git(["check-ignore", "--quiet", "--", exposed]).exitCode).toBe(1);
     const diagnosis = await inspect();
     expect(diagnosis).toMatchObject({
       missing: [".lando.local.yml", ".lando.local.ts"],
@@ -143,11 +150,9 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
     expect(await readFile(file, "utf8")).toBe(changed);
 
     await install();
-    const repo = join(home, "repo");
-    await mkdir(join(repo, "app"), { recursive: true });
-    const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, env: environment() });
-    expect(git(["init", "-q"]).exitCode).toBe(0);
-    const paths = [".lando.local.yml", ".lando.local.ts", "app/.lando.local.yml", "app/.lando.local.ts"];
+    const paths = ["", "app/", "nested/app/"].flatMap((dir) =>
+      [".lando.local.yml", ".lando.local.ts"].map((name) => dir + name),
+    );
     const result = git(["check-ignore", "--", ...paths]);
     expect(result.stdout.toString().trimEnd().split("\n")).toEqual(paths);
     const repaired = await inspect();
@@ -155,6 +160,29 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
     expect(repaired.missing).toEqual([]);
     expect(repaired.install).toBeUndefined();
     expect(await Effect.runPromise(repaired.remove)).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(userRules);
+  });
+
+  test.each([
+    ["app/", "app/.lando.local.*"],
+    ["**/app/", "/**/app/.lando.local.[[:lower:]]*"],
+  ] as const)("leaves coverage unchanged when a positive counters %s", async (scope, positive) => {
+    const file = await install();
+    const userRules = `!${scope}.lando.local.*\n${positive}\n`;
+    const original = (await readFile(file, "utf8")) + userRules;
+    await writeFile(file, original);
+    const repo = join(home, "repo");
+    await mkdir(join(repo, "nested", "app"), { recursive: true });
+    const git = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, env: environment() });
+    expect(git(["init", "-q"]).exitCode).toBe(0);
+    const paths = [".lando.local.yml", "app/.lando.local.yml", "nested/app/.lando.local.yml"];
+    const result = git(["check-ignore", "--", ...paths]);
+    expect(result.stdout.toString().trimEnd().split("\n")).toEqual(paths);
+    const plan = await inspect();
+    expect(plan).toMatchObject({ missing: [], install: undefined });
+    if (plan.status !== "inspected" || !plan.remove) throw new Error("Missing owned removal");
+    expect(await readFile(file, "utf8")).toBe(original);
+    expect(await Effect.runPromise(plan.remove)).toBe(true);
     expect(await readFile(file, "utf8")).toBe(userRules);
   });
 
