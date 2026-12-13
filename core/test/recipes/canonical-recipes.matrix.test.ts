@@ -254,7 +254,6 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
       await withTempCwd(async (dir) => {
         const result = await initApp({
           cwd: dir,
-          full: false,
           recipe: recipeId,
           nonInteractive: true,
           answers,

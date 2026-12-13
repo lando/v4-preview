@@ -20,27 +20,6 @@ type InitCommandOptions = Omit<InitAppOptions, "privateFileAccess" | "recipeTsCo
   readonly trust: boolean;
 };
 
-export interface InitFlags {
-  readonly full: boolean;
-  readonly "agent-skills"?: boolean;
-  readonly name?: string;
-  readonly recipe?: string;
-  readonly source?: string;
-  readonly url?: string;
-  readonly id?: string;
-  readonly "registry-url"?: string;
-  readonly package?: string;
-  readonly path?: string;
-  readonly checksum?: string;
-  readonly answer?: ReadonlyArray<string>;
-  readonly option?: ReadonlyArray<string>;
-  readonly answers?: string;
-  readonly interactive?: boolean;
-  readonly "no-interactive"?: boolean;
-  readonly yes?: boolean;
-  readonly trust?: boolean;
-}
-
 export const initOptionsFromInput = (input: unknown, context?: CliInvocationContext): InitCommandOptions => {
   const destination = stringFlag(specArgsOf(input), "destination");
   const values = specFlagsOf(input);
@@ -57,7 +36,6 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
     "registry-url": stringFlag(values, "registry-url"),
     answer: stringArrayFlag(values, "answer"),
     option: stringArrayFlag(values, "option"),
-    full: booleanFlag(values, "full"),
     "agent-skills": booleanFlag(values, "agent-skills"),
     yes: booleanFlag(values, "yes"),
     trust: booleanFlag(values, "trust"),
@@ -69,7 +47,6 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
   const cwd = context?.cwd ?? process.cwd();
   return {
     cwd,
-    full: flags.full === true,
     agentSkills: flags["agent-skills"] === true,
     answers,
     ...(flags.answers === undefined ? {} : { answersFile: flags.answers }),

@@ -162,4 +162,22 @@ a clone.
       <Verify errorTag="RecipeSourceError" expect={{ regex: "Unsupported init source" }} />
     </Step>
   </Scenario>
+  <Scenario id="missing-source-selector" render={false} reason="Remote flags must not silently create an empty app">
+    <Step name="require-source">
+      <Run command="lando init --name=demo --package=example --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--package requires --source=npm" }} />
+      <Run command="lando init --name=demo --url=https://example.invalid/repo.git --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--url requires --source=git or --source=tarball" }} />
+      <Run command="lando init --name=demo --path=recipes/demo --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--path requires --source" }} />
+      <Run command="lando init --name=demo --id=drupal-10 --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--id requires --source=registry" }} />
+      <Run command="lando init --name=demo --checksum=sha256:abcd --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--checksum requires --source=tarball" }} />
+    </Step>
+    <Step name="same-destination-remains-free">
+      <Run command="lando init --name=demo --no-interactive" />
+      <Verify file="demo/.lando.yml" expect={{ regex: "id: empty" }} />
+    </Step>
+  </Scenario>
 </Guide>

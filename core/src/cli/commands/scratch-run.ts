@@ -19,7 +19,7 @@ import {
   ScratchAppError,
   type ScratchAppNotFoundError,
   ScratchRunTargetError,
-  type ScratchSourceUnresolvedError,
+  ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
@@ -154,14 +154,27 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
   const registry = yield* RuntimeProviderRegistry;
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const { handle, plan } = yield* deps.acquireWithPlan({
-        source: { kind: "recipe", ref: options.from ?? DEFAULT_SCRATCH_RUN_RECIPE },
-        isolate: options.mount ? "cwd" : "baked",
-        detached: false,
-        ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
-        ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
-        ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
-      });
+      const { handle, plan } = yield* deps
+        .acquireWithPlan({
+          source: { kind: "recipe", ref: options.from ?? DEFAULT_SCRATCH_RUN_RECIPE },
+          isolate: options.mount ? "cwd" : "baked",
+          detached: false,
+          ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
+          ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
+          ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+        })
+        .pipe(
+          mapFailures((cause) =>
+            cause instanceof ScratchSourceUnresolvedError
+              ? new ScratchSourceUnresolvedError({
+                  message: cause.message,
+                  source: cause.source,
+                  attempts: cause.attempts,
+                  remediation: `Check --from or try \`lando scratch:run --from ${DEFAULT_SCRATCH_RUN_RECIPE} -- pwd\`.`,
+                })
+              : cause,
+          ),
+        );
       const service = yield* resolveRunService(options.service, plan);
       const provider = yield* registry.select(plan).pipe(
         mapFailures(

@@ -50,7 +50,6 @@ for (const transport of ["inline", "file"] as const) {
         recipe,
         name: "secret-example",
         destination: join(root, "output"),
-        full: false,
         ...(transport === "file" ? { answersFile } : { answers: { token: value } }),
         privateFileAccess: ownerOnlyFileAccess,
         interaction: {
@@ -100,7 +99,6 @@ test.each(["inline", "file", "interactive"])(
         recipe,
         name: "secret-example",
         destination: join(root, "output"),
-        full: false,
         ...(transport === "file"
           ? { answersFile }
           : transport === "inline"
@@ -140,7 +138,6 @@ test("rejects raw input returned by an interactive host without exposing it", as
       recipe,
       name: "secret-example",
       destination: join(root, "output"),
-      full: false,
       privateFileAccess: ownerOnlyFileAccess,
       interaction: {
         promptAll: async () => ({ name: "secret-example", token: marker }),

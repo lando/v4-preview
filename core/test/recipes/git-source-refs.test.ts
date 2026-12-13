@@ -92,11 +92,11 @@ describe("recipe git ref propagation", () => {
               {
                 ...selector,
                 cwd: root,
-                full: false,
                 sources: session,
                 privateFileAccess: ownerOnlyFileAccess,
                 recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
               },
+              parseInitSourceFlags(selector),
               "recipe" in selector ? selector.recipe : selector.url,
               undefined,
             );

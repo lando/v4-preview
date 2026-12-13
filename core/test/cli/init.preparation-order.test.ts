@@ -62,7 +62,6 @@ files:
     const result = await initApp({
       cwd: root,
       recipe,
-      full: false,
       name: "ordered",
       destination: join(root, "output"),
       userDataRoot: join(root, "state"),
@@ -130,7 +129,6 @@ test("does not observe recipe assets when questionnaire cancellation rejects", a
     recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
     cwd: root,
     recipe,
-    full: false,
     privateFileAccess: ownerOnlyFileAccess,
     interaction: {
       promptAll: async () => {

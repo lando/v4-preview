@@ -138,4 +138,10 @@ lando run -- sh -c 'exit 7'
       <Verify command="lando run --from ./tool-runner-ts --trust --format=json -- busybox --help" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"busybox\",\\s*\"--help\"\\s*\\]" } }} />
     </Step>
   </Scenario>
+  <Scenario id="disposable-run-unknown-recipe" render={false} reason="An unresolved recipe should suggest a runnable command">
+    <Step name="retry-with-toolbox">
+      <Run command="lando scratch:run --from ./missing-recipe --format=json -- true" expectExit={1} />
+      <Verify errorTag="ScratchSourceUnresolvedError" expect={{ regex: "lando scratch:run --from toolbox -- " }} />
+    </Step>
+  </Scenario>
 </Guide>

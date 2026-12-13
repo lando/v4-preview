@@ -24,10 +24,26 @@ export interface ParsedInitSourceFlags {
 export const parseInitSourceFlags = (flags: InitSourceFlags): ParsedInitSourceFlags => {
   const source = flags.source;
   if (source === undefined || source.trim() === "") {
-    if (flags.recipe === undefined || !isGitRecipeRef(flags.recipe)) return {};
+    const gitRecipe = flags.recipe !== undefined && isGitRecipeRef(flags.recipe) ? flags.recipe : undefined;
+    for (const [flag, required] of [
+      ["package", "--source=npm"],
+      ["url", "--source=git or --source=tarball"],
+      ["path", "--source"],
+      ["id", "--source=registry"],
+      ["checksum", "--source=tarball"],
+    ] as const) {
+      if (flags[flag] === undefined || (flag === "path" && gitRecipe !== undefined)) continue;
+      throw new RecipeSourceError({
+        message: `lando init --${flag} requires ${required}.`,
+        source: `--${flag}`,
+        kind: "unsupported-source",
+        remediation: `Remove --${flag}.`,
+      });
+    }
+    if (gitRecipe === undefined) return {};
     return {
       source: "git",
-      ...parseGitRecipeLocator(flags.recipe),
+      ...parseGitRecipeLocator(gitRecipe),
       ...(flags.path === undefined ? {} : { path: flags.path }),
     };
   }

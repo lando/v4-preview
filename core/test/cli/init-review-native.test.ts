@@ -16,7 +16,6 @@ test("fully supplied init answers never invoke the review consumer", async () =>
       destination: join(root, "project"),
       recipe: "node-postgres",
       name: "supplied-app",
-      full: false,
       nonInteractive: false,
       userDataRoot: join(root, "data"),
       onPrepared: async () => {

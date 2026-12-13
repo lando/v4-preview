@@ -2399,7 +2399,7 @@ describe("lando start", () => {
     "scaffolds an app and starts it against the live Podman socket",
     async () => {
       await withTempCwd(async (dir) => {
-        const init = await runCli(["init", "--full", "--name=test-start"], dir);
+        const init = await runCli(["init", "--recipe=node-postgres", "--name=test-start"], dir);
         expect(init.exitCode).toBe(0);
 
         const result = await runCli(["start"], join(dir, "test-start"));
