@@ -6,14 +6,8 @@ const Instant = Text.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
 const Count = Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Repo = Struct({ nameWithOwner: Text });
 const Actor = Struct({ __typename: Text, login: Text });
-const Page = Struct({
-  hasNextPage: Bool,
-  endCursor: NullOr(Text),
-  hasPreviousPage: Bool,
-  startCursor: NullOr(Text),
-});
-const pageFields = "pageInfo { hasNextPage endCursor hasPreviousPage startCursor }";
-const repoFields = "nameWithOwner";
+const NextPage = Struct({ hasNextPage: Bool, endCursor: NullOr(Text) });
+const PreviousPage = Struct({ hasPreviousPage: Bool, startCursor: NullOr(Text) });
 
 const Pull = Struct({
   number: Int,
@@ -33,7 +27,7 @@ export const PullPage = Struct({
   data: Struct({
     repository: Struct({
       defaultBranchRef: NullOr(Struct({ name: Text })),
-      pullRequests: Struct({ nodes: List(Pull), pageInfo: Page }),
+      pullRequests: Struct({ nodes: List(Pull), pageInfo: NextPage }),
     }),
   }),
 });
@@ -42,10 +36,10 @@ export const pullQuery = `
     repository(owner: $owner, name: $repo) {
       defaultBranchRef { name }
       pullRequests(states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}, first: 25, after: $cursor) {
-        ${pageFields}
+        pageInfo { hasNextPage endCursor }
         nodes {
           number title isDraft author { login } createdAt headRefOid headRefName baseRefOid baseRefName mergeable
-          headRepository { ${repoFields} }
+          headRepository { nameWithOwner }
         }
       }
     }
@@ -101,9 +95,9 @@ export const PullDetails = Struct({
         baseRefName: Text,
         state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
         closingIssuesReferences: Schema.optionalKey(
-          NullOr(Struct({ nodes: List(ClosingIssue), pageInfo: Page })),
+          NullOr(Struct({ nodes: List(ClosingIssue), pageInfo: Struct({ hasNextPage: Bool }) })),
         ),
-        timelineItems: Struct({ nodes: List(TimelineItem), pageInfo: Page }),
+        timelineItems: Struct({ nodes: List(TimelineItem), pageInfo: PreviousPage }),
       }),
     }),
   }),
@@ -114,11 +108,12 @@ export const detailsQuery = `
       pullRequest(number: $number) {
         headRefOid baseRefName state
         closingIssuesReferences(first: 50) @include(if: $includeIssues) {
-          ${pageFields} nodes { number state repository { ${repoFields} } }
+          pageInfo { hasNextPage }
+          nodes { number state repository { nameWithOwner } }
         }
         timelineItems(last: 50, before: $cursor,
           itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT, HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_CHANGED_EVENT]) {
-          ${pageFields}
+          pageInfo { hasPreviousPage startCursor }
           nodes {
             __typename
             ... on PullRequestCommit { commit { oid committedDate additions deletions changedFilesIfAvailable parents(first: 1) { totalCount } } }

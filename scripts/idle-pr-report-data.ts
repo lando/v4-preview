@@ -1,8 +1,86 @@
-import { DAY_MS, type Run, type TargetCiEvidence, ciSummary, targetRecovery } from "./idle-pr-report-ci.ts";
+export type Evidence<T> = {
+  readonly state: "complete" | "truncated" | "unknown";
+  readonly items: readonly T[];
+};
 
-export type Evidence<T> =
-  | { readonly state: "complete" | "truncated"; readonly items: readonly T[] }
-  | { readonly state: "unknown"; readonly items: readonly T[] };
+const DAY_MS = 86_400_000;
+
+export type Run = {
+  readonly id: number;
+  readonly attempt: number;
+  readonly headSha: string;
+  readonly createdAt: string;
+  readonly status: string | null;
+  readonly conclusion: string | null;
+};
+
+export type FinishedRun = { readonly id: number; readonly headSha: string; readonly completedAt: string };
+type TargetCiEvidence = {
+  readonly failedCompletedAt: string | null;
+  readonly successes: Evidence<FinishedRun>;
+};
+
+const newestFirst = (a: Run, b: Run): number => b.createdAt.localeCompare(a.createdAt) || b.id - a.id;
+const needsApproval = (run: Run): boolean =>
+  run.status === "action_required" || run.conclusion === "action_required";
+
+function exactHeadRuns(headRuns: Evidence<Run>, sha: string): Run[] {
+  return headRuns.items.filter((run) => run.headSha === sha).sort(newestFirst);
+}
+
+const preferredRun = (runs: readonly Run[]) => runs.find((run) => !needsApproval(run)) ?? runs[0];
+
+export function selectHeadRun(headRuns: Evidence<Run>, sha: string) {
+  return preferredRun(exactHeadRuns(headRuns, sha));
+}
+
+function ciSummary(pr: PullEvidence, asOfMs: number) {
+  const exact = exactHeadRuns(pr.headRuns, pr.headSha);
+  const current = preferredRun(exact);
+  const previous = pr.branchRuns.items.filter((run) => run.headSha !== pr.headSha).sort(newestFirst)[0];
+
+  // The committer timestamp does not prove when this SHA became the PR head.
+  const headSeenAt =
+    [
+      ...exact.map((run) => run.createdAt),
+      ...pr.timeline.items.flatMap((event) =>
+        event.kind === "head-force-push" && event.sha === pr.headSha ? [event.at] : [],
+      ),
+    ]
+      .filter((date) => date >= pr.openedAt)
+      .sort()[0] ?? null;
+  const completed = exact.some(
+    (run) => run.status === "completed" && run.conclusion !== null && !needsApproval(run),
+  );
+  let overdue: boolean | "unknown" = "unknown";
+  if (completed || asOfMs - Date.parse(pr.openedAt) < DAY_MS) overdue = false;
+  else if (
+    pr.headRuns.state === "complete" &&
+    headSeenAt !== null &&
+    asOfMs - Date.parse(headSeenAt) >= DAY_MS
+  ) {
+    overdue = true;
+  }
+  const timing = { overdue, headSeenAt };
+  if (current) return { state: "head", run: current, ...timing } as const;
+  if (pr.headRuns.state !== "complete") return { state: "unknown", ...timing } as const;
+  if (previous) return { state: "stale", run: previous, ...timing } as const;
+  return { state: pr.branchRuns.state === "complete" ? "missing" : "unknown", ...timing } as const;
+}
+
+function targetRecovery(evidence: TargetCiEvidence | null, ci: ReturnType<typeof ciSummary>) {
+  if (ci.state !== "head" || ci.run.status !== "completed" || ci.run.conclusion !== "failure") {
+    return { state: "not-applicable" } as const;
+  }
+  if (evidence?.failedCompletedAt == null) return { state: "unknown" } as const;
+  const { failedCompletedAt, successes } = evidence;
+  const success = successes.items
+    .filter((run) => run.completedAt > failedCompletedAt)
+    .sort((a, b) => b.completedAt.localeCompare(a.completedAt))[0];
+  return success
+    ? ({ state: "likely-fixed-on-target", failedCompletedAt, success } as const)
+    : ({ state: successes.state === "complete" ? "no-newer-success" : "unknown" } as const);
+}
 
 export type Actor = { readonly login: string; readonly type: string };
 export type Activity =
@@ -142,11 +220,7 @@ function timelineSummary(timeline: Evidence<Activity>) {
 function classify(pr: PullEvidence, options: ReportClock) {
   const activity = timelineSummary(pr.timeline);
   const timestamp =
-    activity.lastSubstantive === null
-      ? pr.openedAt
-      : activity.lastSubstantive === "unknown"
-        ? null
-        : activity.lastSubstantive.at;
+    activity.lastSubstantive === "unknown" ? null : (activity.lastSubstantive?.at ?? pr.openedAt);
   const ageMs = timestamp === null ? null : Math.max(0, options.asOfMs - Date.parse(timestamp));
   const idle = ageMs === null ? "unknown" : ageMs >= options.idleDays * DAY_MS ? "idle" : "active";
   const ci = ciSummary(pr, options.asOfMs);
@@ -157,15 +231,20 @@ function classify(pr: PullEvidence, options: ReportClock) {
     items: issues.items,
   } as const;
   const next = (() => {
+    const suggest = <Action extends string>(priority: number, action: Action, text: string) => ({
+      priority,
+      action,
+      text,
+    });
     if (recovery.state === "likely-fixed-on-target") {
-      return {
-        priority: -1,
-        action: "retest-current-target",
-        text: "Re-test against the current target; a PR workflow rerun reuses the original merge commit.",
-      };
+      return suggest(
+        -1,
+        "retest-current-target",
+        "Re-test against the current target; a PR workflow rerun reuses the original merge commit.",
+      );
     }
     if (pr.automation.state === "blocked") {
-      return { priority: 0, action: "fix-automation", text: "Resolve the automation failure before review." };
+      return suggest(0, "fix-automation", "Resolve the automation failure before review.");
     }
     if (
       !pr.draft &&
@@ -174,51 +253,27 @@ function classify(pr: PullEvidence, options: ReportClock) {
         ci.state === "stale" ||
         (ci.state === "head" && ci.run.status === "completed" && ci.run.conclusion !== "success"))
     ) {
-      return { priority: 1, action: "check-ci", text: "Inspect or rerun ci on the exact head." };
+      return suggest(1, "check-ci", "Inspect or rerun ci on the exact head.");
     }
     if (pr.mergeability === "CONFLICTING") {
-      return {
-        priority: 2,
-        action: "resolve-conflicts",
-        text: "Reproduce on the target before resolving conflicts.",
-      };
+      return suggest(2, "resolve-conflicts", "Reproduce on the target before resolving conflicts.");
     }
     if (pr.stack.state === "merged" || pr.stack.state === "closed") {
-      return {
-        priority: 3,
-        action: "rebase-stack",
-        text: "Revalidate and retarget or rebase the stack as a unit.",
-      };
+      return suggest(3, "rebase-stack", "Revalidate and retarget or rebase the stack as a unit.");
     }
     if (pr.targetOverlap !== "not-applicable" && pr.targetOverlap.items.length > 0) {
-      return {
-        priority: 4,
-        action: "check-overlap",
-        text: "Reproduce on the target and check the overlapping paths.",
-      };
+      return suggest(4, "check-overlap", "Reproduce on the target and check the overlapping paths.");
     }
     if (idle === "idle") {
-      return {
-        priority: 5,
-        action: "revalidate",
-        text: "Reproduce the premise on the current target, then run focused tests.",
-      };
+      return suggest(5, "revalidate", "Reproduce the premise on the current target, then run focused tests.");
     }
     if (pr.mergeability === "UNKNOWN" || idle === "unknown" || ci.state === "unknown") {
-      return {
-        priority: 6,
-        action: "verify-evidence",
-        text: "Refresh or inspect the incomplete GitHub evidence.",
-      };
+      return suggest(6, "verify-evidence", "Refresh or inspect the incomplete GitHub evidence.");
     }
     if (linkedIssues.state === "unlinked") {
-      return {
-        priority: 7,
-        action: "link-issue",
-        text: "Use the PR template if a real closing issue exists.",
-      };
+      return suggest(7, "link-issue", "Use the PR template if a real closing issue exists.");
     }
-    return { priority: 8, action: "continue", text: "Keep the current review or draft plan." };
+    return suggest(8, "continue", "Keep the current review or draft plan.");
   })();
   return {
     ...metadata,

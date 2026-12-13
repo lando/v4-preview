@@ -72,15 +72,15 @@ A documentation change that works around Lando behavior needs the same proof. Li
 
 ### Revalidate an idle PR
 
-List the open PRs and what each one is waiting on. Sign in to GitHub CLI, then run this from the repository root:
+To see what each open PR is waiting on, sign in to GitHub CLI and run this from the repository root:
 
 ```bash
 bun run scripts/idle-pr-report.ts
 ```
 
-The report reads `lando/v4-preview`; set `GH_REPO` to read another repository. It lists up to 50 open PRs, marks the ones with no substantive change for three days, and puts blockers first. Pass `--idle-days <n>` to change the threshold and `--format=json` for machine output. The `idle-pr-report` workflow runs weekly and on manual dispatch. Open its job summary for the same report.
+The report reads up to 50 open PRs from `lando/v4-preview`, marks PRs idle after three days without a substantive change, and puts blockers first. Set `GH_REPO` to read another repository, `--idle-days <n>` to change the threshold, or `--format=json` for machine output. The `idle-pr-report` workflow publishes the same report in its job summary, weekly or on manual dispatch.
 
-The report is read-only. It never comments on, labels, closes, or edits a PR, and it does not try to reproduce anything. It summarizes GitHub state so you can choose what to pick up. It is not evidence for the [PR record](#record-pr-evidence).
+Use this read-only report to choose what to pick up. It does not change PRs, reproduce the problem, or replace [PR evidence](#record-pr-evidence).
 
 | Report field | What it tells you |
 | --- | --- |

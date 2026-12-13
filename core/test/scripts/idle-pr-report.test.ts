@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import type { Run } from "../../../scripts/idle-pr-report-ci.ts";
 import {
   type Evidence,
   type PullEvidence,
+  type Run,
   classifyAutomation,
   classifyPulls,
   classifyStack,

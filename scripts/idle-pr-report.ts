@@ -23,36 +23,34 @@ function renderMarkdown(report: ReturnType<typeof classifyPulls>, repo: string):
     const ci = run
       ? `${row.ci.state === "stale" ? "stale: " : ""}[${markdownText(run.conclusion ?? run.status ?? "unknown")} (${run.id})](${url}/actions/runs/${run.id})${row.ci.state === "stale" ? ` at \`${run.headSha}\`` : ""}`
       : row.ci.state;
-    const links = [
-      ...row.linkedIssues.items.map((issue) => issueLink(issue, repo)),
-      ...(row.linkedIssues.state === "unlinked" ? ["no linked issue"] : []),
-      ...(row.linkedIssues.state === "unknown" || row.linkedIssues.state === "truncated"
-        ? [row.linkedIssues.state]
-        : []),
-    ];
-    const signals = [
-      "number" in row.stack
-        ? `base PR [#${row.stack.number}](${url}/pull/${row.stack.number}) ${row.stack.state} (${markdownText(row.stack.branch)})`
-        : row.stack.state === "unknown"
-          ? "stack unknown"
-          : "",
-      "issue" in row.automation ? `automation failure ${issueLink(row.automation.issue, repo)}` : "",
-      row.automation.state === "unknown" ? "automation unknown" : "",
-      row.targetCi.state === "likely-fixed-on-target"
-        ? `likely fixed on target: [ci ${row.targetCi.success.id}](${url}/actions/runs/${row.targetCi.success.id}) succeeded later at \`${row.targetCi.success.headSha}\``
-        : row.targetCi.state === "unknown"
-          ? "newer target CI success unknown"
-          : "",
-      row.targetOverlap === "not-applicable"
-        ? ""
-        : row.targetOverlap.items.length
-          ? `${row.targetOverlap.state === "truncated" ? "at least " : ""}${row.targetOverlap.items.length} overlapping paths: ${row.targetOverlap.items.slice(0, 3).map(markdownText).join(", ")}`
-          : row.targetOverlap.state !== "complete"
-            ? "path overlap unknown"
-            : "",
-      ...row.limits.map((limit) => `truncated: ${limit}`),
-      ...(row.evidence.timeline === "unknown" ? ["timeline unknown"] : []),
-    ].filter(Boolean);
+    const links = row.linkedIssues.items.map((issue) => issueLink(issue, repo));
+    const issueState = row.linkedIssues.state;
+    if (issueState !== "linked") links.push(issueState === "unlinked" ? "no linked issue" : issueState);
+    const signals: string[] = [];
+    const { stack, automation, targetCi, targetOverlap } = row;
+    if ("number" in stack) {
+      signals.push(
+        `base PR [#${stack.number}](${url}/pull/${stack.number}) ${stack.state} (${markdownText(stack.branch)})`,
+      );
+    } else if (stack.state === "unknown") signals.push("stack unknown");
+    if ("issue" in automation) signals.push(`automation failure ${issueLink(automation.issue, repo)}`);
+    if (automation.state === "unknown") signals.push("automation unknown");
+    if (targetCi.state === "likely-fixed-on-target") {
+      const { id, headSha } = targetCi.success;
+      signals.push(
+        `likely fixed on target: [ci ${id}](${url}/actions/runs/${id}) succeeded later at \`${headSha}\``,
+      );
+    } else if (targetCi.state === "unknown") signals.push("newer target CI success unknown");
+    if (targetOverlap !== "not-applicable") {
+      const { state, items } = targetOverlap;
+      if (items.length) {
+        signals.push(
+          `${state === "truncated" ? "at least " : ""}${items.length} overlapping paths: ${items.slice(0, 3).map(markdownText).join(", ")}`,
+        );
+      } else if (state !== "complete") signals.push("path overlap unknown");
+    }
+    signals.push(...row.limits.map((limit) => `truncated: ${limit}`));
+    if (row.evidence.timeline === "unknown") signals.push("timeline unknown");
     return `| ${[
       `[#${row.number}](${url}/pull/${row.number}) ${markdownText(row.title)} (${markdownText(row.author ?? "unknown author")}${row.draft ? ", draft" : ""})`,
       row.lastSubstantive === "unknown"
