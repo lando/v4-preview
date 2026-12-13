@@ -24,7 +24,7 @@ import {
   resolveLogLevel,
 } from "./invocation-selections";
 
-export { type FailureMode, preCommandOutputMode, refusalOutputMode } from "./invocation-selections";
+export { type FailureMode, preCommandOutputMode } from "./invocation-selections";
 
 export interface InvocationFailureOutput {
   readonly globals: ReadonlyArray<string>;

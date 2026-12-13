@@ -8,7 +8,6 @@ import {
 import {
   CommandRegistrationError,
   type LandoCommandSpec,
-  embeddingExemptErrorForMeta,
   notImplementedErrorForMeta,
 } from "./spec/command-spec";
 
@@ -229,11 +228,6 @@ export const isBuiltInCommandImplemented = (commandId: string): boolean => {
 export const resolveBuiltInCommand = (token: string | undefined): BuiltInCommandEntry | undefined =>
   token === undefined ? undefined : builtInCommandIndex.byToken.get(token);
 
-export const loadBuiltInCommandSpec = (commandId: string): Promise<LandoCommandSpec | undefined> => {
-  const entry = builtInCommandCatalog[commandId];
-  return entry === undefined ? Promise.resolve(undefined) : entry.load();
-};
-
 export const loadAllBuiltInCommandSpecs = (): Promise<
   ReadonlyArray<{ readonly entry: BuiltInCommandEntry; readonly spec: LandoCommandSpec }>
 > => Promise.all(builtInCommandEntries.map(async (entry) => ({ entry, spec: await entry.load() })));
@@ -275,6 +269,3 @@ export const notImplementedErrorForCommand = (commandId: string): NotImplemented
       })
     : notImplementedErrorForMeta(entry.meta);
 };
-
-export const embeddingExemptErrorForCommand = (entry: BuiltInCommandEntry): NotImplementedError =>
-  embeddingExemptErrorForMeta(entry.meta);

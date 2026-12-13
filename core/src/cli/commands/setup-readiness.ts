@@ -15,7 +15,6 @@ export const SetupReadinessStep = Schema.Struct({
   remediation: Schema.optionalKey(Schema.String),
 });
 export type SetupReadinessStep = typeof SetupReadinessStep.Type;
-export type SetupReadinessStepStatus = SetupReadinessStep["status"];
 
 export const SetupReadinessRuntimeService = Schema.Struct({
   running: Schema.Boolean,

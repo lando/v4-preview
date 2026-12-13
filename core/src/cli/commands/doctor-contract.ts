@@ -52,7 +52,6 @@ export const DoctorSolution = Schema.Struct({
   command: Schema.optionalKey(Schema.String),
 });
 export type DoctorSolution = typeof DoctorSolution.Type;
-export type DoctorSolutionKind = DoctorSolution["kind"];
 
 export const DoctorRuntime = Schema.Struct({
   running: Schema.Boolean,

@@ -35,8 +35,8 @@ import { resolveHostnameTarget } from "./open-hostname";
 import { validateOpenSelection } from "./open-input";
 import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
 
-export type { OpenTarget, OpenTargetSelection } from "./open-targets";
-export { OpenTargetSchema, resolveOpenTargets } from "./open-targets";
+export type { OpenTarget } from "./open-targets";
+export { resolveOpenTargets } from "./open-targets";
 
 export const OpenLaunchOutcome = Schema.Literals(["opened", "printed", "headless-degraded"]);
 export type OpenLaunchOutcome = typeof OpenLaunchOutcome.Type;

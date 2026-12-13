@@ -2200,15 +2200,6 @@ export const HOST_PROXY_RUNLANDO_ALLOWLIST: ReadonlyArray<string> = Object.freez
     .sort((left, right) => left.localeCompare(right)),
 );
 
-const BUILT_IN_META_BY_TOKEN: ReadonlyMap<string, BuiltInCommandMeta> = new Map(
-  BUILT_IN_COMMAND_META.flatMap((meta) =>
-    [meta.id, ...resolveTopLevelAliases(meta)].map((token) => [token, meta] as const),
-  ),
-);
-
-export const resolveBuiltInMeta = (token: string | undefined): BuiltInCommandMeta | undefined =>
-  token === undefined ? undefined : BUILT_IN_META_BY_TOKEN.get(token);
-
 /** Read-only MCP tool metadata that replaces the write-capable `app:config` umbrella. */
 export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.freeze([
   {

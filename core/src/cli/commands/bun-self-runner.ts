@@ -51,7 +51,7 @@ export interface BunSelfXOptions extends BunSelfRunOptions {
 }
 export type BunSelfInstallOptions = Omit<BunSelfRunOptions, "argv" | "verb">;
 export const BUN_SELF_REENTRY_ENV = "LANDO_DISALLOW_BUN_BE_BUN_REENTRY" as const;
-export const BUN_BE_BUN_ENV = "BUN_BE_BUN" as const;
+const BUN_BE_BUN_ENV = "BUN_BE_BUN" as const;
 
 export const childEnv = (parent: NodeJS.ProcessEnv): Record<string, string> => ({
   ...Object.fromEntries(
