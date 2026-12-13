@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path/posix";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ServiceStartError } from "@lando/sdk/errors";
 import { type ServicePlan, mountTargetCovers } from "@lando/sdk/schema";
-import { Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import type { EngineHttpApi } from "../engine-api.ts";
 import { isSuccessStatus } from "../engine-api.ts";
 import {
@@ -80,6 +80,7 @@ export const seedServiceEnvironment = Effect.fnUntraced(function* (options: Seed
   )
     return;
 
+  const mtime = Math.floor((yield* Clock.currentTimeMillis) / 1000);
   const archive = yield* Effect.try({
     try: () => {
       const bytes = new TextEncoder().encode(encodeServiceEnvironmentSnapshot(environment));
@@ -89,6 +90,7 @@ export const seedServiceEnvironment = Effect.fnUntraced(function* (options: Seed
           name: basename(SERVICE_ENVIRONMENT_SNAPSHOT_TARGET),
           typeflag: "0",
           mode: 0o400,
+          mtime,
           uid: service.projectUser?.uid ?? 0,
           gid: service.projectUser?.gid ?? 0,
           size: bytes.length,
