@@ -47,9 +47,10 @@ export const mergeLintFindings = (
     const key = canonicalJson(finding);
     const previous = merged.get(key);
     const combined = new Set([...(previous?.scopes ?? []), ...(scopes ?? [])]);
+    const authored = previous?.displayPath ?? displayPath;
     merged.set(key, {
       ...finding,
-      ...(displayPath === undefined ? {} : { displayPath }),
+      ...(authored === undefined ? {} : { displayPath: authored }),
       ...(previous?.scopes === undefined && scopes === undefined
         ? {}
         : { scopes: (["fragment", "effective"] as const).filter((scope) => combined.has(scope)) }),

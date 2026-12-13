@@ -30,6 +30,17 @@ describe("mergeLintFindings", () => {
     expect(merged).toEqual([finding({ scopes: ["fragment", "effective"] }), second]);
   });
 
+  test("keeps the authored selector when an equivalent finding only has the indexed path", () => {
+    const path = ["services", "web", "schedule", 1, "every"];
+    const base = finding({ path, source: { file: "/app/.lando.yml", layer: "canonical", path } });
+    const displayPath = "services.web.schedule[name=report].every";
+    const authored = { ...base, displayPath };
+    const indexed = finding({ ...base, scopes: ["effective"] });
+    const combined = { ...base, displayPath, scopes: ["fragment", "effective"] };
+    expect(mergeLintFindings([authored, indexed])).toEqual([combined]);
+    expect(mergeLintFindings([indexed, authored])).toEqual([combined]);
+  });
+
   test("is idempotent when already merged findings are merged again", () => {
     // Given
     const xs = [finding(), finding({ scopes: ["effective"] }), finding({ message: "Another defect" })];
