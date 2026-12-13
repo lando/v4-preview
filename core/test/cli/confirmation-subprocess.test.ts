@@ -21,7 +21,6 @@ for (const command of ["rebuild", "destroy", "app:rebuild", "app:destroy"]) {
           LANDO_USER_CONF_ROOT: join(root, "conf"),
           LANDO_USER_DATA_ROOT: join(root, "data"),
           LANDO_USER_CACHE_ROOT: join(root, "cache"),
-          LANDO_TELEMETRY: "false",
           LANDO_HOST_PROXY_DEPTH: "1",
         },
       });

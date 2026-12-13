@@ -29,7 +29,7 @@ const command = cli === undefined ? sourceCli : [cli];
 
 const inheritedEnv = (): NodeJS.ProcessEnv => {
   const { BUN_BE_BUN: _bun, DOCKER_HOST: _docker, LANDO_PROVIDER: _provider, ...rest } = process.env;
-  return { ...rest, LANDO_TELEMETRY_ENABLED: "false" };
+  return rest;
 };
 
 const dockerHost = (socket: string): string => (socket.includes("://") ? socket : `unix://${socket}`);

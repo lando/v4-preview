@@ -58,6 +58,24 @@ const expectReleased = (tree: string): void => {
   rmSync(tree, { recursive: true, force: true });
 };
 
+test("the test preload overrides an inherited telemetry opt-in", () => {
+  using dir = tempDir("lando-preload-telemetry-");
+  const file = writeFixture(
+    dir.path,
+    "telemetry.test.ts",
+    `import { expect, test } from "bun:test";
+test("telemetry is disabled", () => {
+  expect(process.env.LANDO_CONFIG__TELEMETRY__ENABLED).toBe("0");
+});
+`,
+  );
+  const child = spawn([process.execPath, "test", file], {
+    ...process.env,
+    LANDO_CONFIG__TELEMETRY__ENABLED: "1",
+  });
+  expect(child.exitCode, child.output).toBe(0);
+});
+
 describe("test preload root teardown", () => {
   test.each([
     { name: "passing", passes: true, source: printRootSource },

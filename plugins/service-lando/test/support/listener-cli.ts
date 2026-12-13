@@ -66,7 +66,7 @@ export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: strin
     LANDO_SYSTEM_PLUGIN_ROOT: join(directory, "system-plugins"),
     LANDO_PROVIDER: "podman",
     DOCKER_HOST: `unix://${socketPath}`,
-    LANDO_TELEMETRY_ENABLED: "false",
+    LANDO_CONFIG__TELEMETRY__ENABLED: "0",
     LANDO_CONFIG__default_provider_id: "podman",
   };
   const cli = (argv: readonly string[], expectedExit = 0) => listenerCli({ root, env, argv, expectedExit });
