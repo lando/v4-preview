@@ -77,8 +77,8 @@ const base: Readonly<Record<string, Expected>> = {
   "app:share:list": listed(builtIn("app:share:list", via.canonical("app:share:list"))),
   start: listed(builtIn("app:start", via.fixed("start"))),
   run: listed(builtIn("apps:scratch:run", via.fixed("run"))),
+  create: listed(builtIn("apps:create", via.fixed("create"))),
   // A reserved name no registered built-in answers yet is still never a plugin's or a task's.
-  create: unlisted(unknown),
   "scratch:foo": unlisted(unknown),
   "ext:make": listed(plugin("ext:make", via.canonical("ext:make"))),
   ship: unlisted(unknown),
@@ -270,7 +270,7 @@ test.each(cases)(
 );
 
 test.each([
-  { token: "create", owner: "reserved for apps:create" },
+  { token: "create", owner: "apps:create" },
   { token: "scratch:foo", owner: "reserved for Lando's scratch commands" },
 ])(
   "$token names the built-in that reserves it and drops the plugin alias that claims it",
@@ -288,8 +288,13 @@ test.each([
     const catalog: { readonly result: { readonly pluginMetadata: { readonly diagnostics?: unknown } } } =
       JSON.parse((await runLando(fixture, ["help", "--format=json"])).stdout);
 
-    // Then each refuses it as unknown, naming the built-in that reserves it
+    // A registered name runs the built-in; an unregistered one names the reservation.
     for (const run of runs) {
+      if (token === "create") {
+        if (run === runs[0]) expect(JSON.parse(run.stdout).command).toBe(owner);
+        else expect(helpTargetVerdict(run)).toEqual(helpVerdict(builtIn(owner, via.fixed(token))));
+        continue;
+      }
       const envelope: { readonly error: { readonly _tag: string; readonly remediation: string } } =
         JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
       expect(envelope.error._tag).toBe("UnknownCommandError");
@@ -299,7 +304,7 @@ test.each([
     expect(catalog.result.pluginMetadata.diagnostics).toContainEqual(
       expect.objectContaining({
         _tag: "CommandAliasConflictError",
-        winner: { source: "core" },
+        winner: token === "create" ? { source: "built-in", commandId: owner } : { source: "core" },
         loser: expect.objectContaining({ commandId: "ext:make" }),
         message: expect.stringContaining(`Alias ${token} for ext:make`),
       }),

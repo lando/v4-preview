@@ -897,6 +897,37 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:create",
+    namespace: "apps",
+    summary: "Create a project from a files-only Git template.",
+    bootstrap: "plugins",
+    topLevelAlias: true,
+    aliases: ["create"],
+    onlineAcquisition: true,
+    helpGroup: "common",
+    args: {
+      template: Args.string({
+        description: "Git template locator with optional ref and subdirectory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+      destination: Args.string({
+        description: "New or empty directory (defaults to the template id).",
+        ignoreStdin: true,
+      }),
+    },
+    flags: {
+      describe: Flags.boolean({
+        description: "Show questions and file paths without applying the template.",
+      }),
+      "dry-run": Flags.boolean({ description: "Render and check files without writing the destination." }),
+      answer: Flags.string({ description: "Text answer in key=value form (repeatable).", multiple: true }),
+      "no-interactive": Flags.boolean({ description: "Never prompt for answers or consent." }),
+      yes: yesFlag("Use defaults and approve this files-only template once."),
+      trust: Flags.boolean({ description: "Approve this template for this invocation only." }),
+    },
+  },
+  {
     id: "apps:gc",
     namespace: "apps",
     summary: "Report or clean up user apps whose folders no longer exist.",

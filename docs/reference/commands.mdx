@@ -656,6 +656,30 @@ Flags:
 | `--service, -s` | Select a service whose storage to reset (repeatable). |
 | `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
+## `lando apps:create`
+
+Create a project from a files-only Git template.
+
+Aliases: `lando create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | New or empty directory (defaults to the template id). |
+| `template` | Git template locator with optional ref and subdirectory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--answer` | Text answer in key=value form (repeatable). |
+| `--describe` | Show questions and file paths without applying the template. |
+| `--dry-run` | Render and check files without writing the destination. |
+| `--no-interactive` | Never prompt for answers or consent. |
+| `--trust` | Approve this template for this invocation only. |
+| `--yes, -y` | Use defaults and approve this files-only template once. |
+
 ## `lando apps:gc`
 
 Report or clean up user apps whose folders no longer exist.
