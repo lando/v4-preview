@@ -19,6 +19,8 @@ import {
   runRelease,
 } from "../../../scripts/release";
 import { generateReleaseSboms } from "../../../scripts/release-sbom";
+import { kitAssetNames } from "../../src/plugins/authoring-kit/catalog.ts";
+import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
 
 type ReleaseStage = (typeof RELEASE_STAGES)[number];
@@ -43,6 +45,12 @@ const withReleaseFixtureRoot = async (run: (root: string) => Promise<void>): Pro
 const writeFixtureFile = async (root: string, path: string, content: string): Promise<void> => {
   await mkdir(dirname(join(root, path)), { recursive: true });
   await writeFile(join(root, path), content, "utf8");
+};
+
+// These stage tests mock compilation. The SBOM acceptance test uses a real executable.
+const writeSbomBinaryFixture = async (root: string) => {
+  const kit = await loadWorkspaceAuthoringKit({ target: "linux-x64" });
+  await writeFixtureFile(root, "dist/lando-linux-x64", kitAssetNames(kit.descriptor.digest).archive);
 };
 
 const writeInstallerPublishFixtureFiles = async (root: string): Promise<void> => {
@@ -1615,7 +1623,7 @@ describe("release orchestrator", () => {
           "scripts/install/trust/lando-release-cosign.pub",
           "fixture cosign root\n",
         );
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
         await withFixtureCwd(root, async () => {
@@ -1662,7 +1670,7 @@ describe("release orchestrator", () => {
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
         await writeFixtureFile(root, "dist/lando-linux-arm64", "linux-arm64 artifact");
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/lando-library-0.0.0.tgz", "library archive");
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
@@ -1713,7 +1721,7 @@ describe("release orchestrator", () => {
 
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/lando-library-4.0.0-beta.1.tgz", "library archive");
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
@@ -1824,7 +1832,7 @@ describe("release orchestrator", () => {
 
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(
           root,
           "dist/release-artifacts.json",
@@ -1861,7 +1869,7 @@ describe("release orchestrator", () => {
 
     test("SBOM generation can complete manifest entries created before stage 12", async () => {
       await withReleaseFixtureRoot(async (root) => {
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(
           root,
           "dist/release-artifacts.json",
@@ -1893,7 +1901,7 @@ describe("release orchestrator", () => {
 
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/orphan-sbom.cdx.json", sbom);
         await writeFixtureFile(
           root,
