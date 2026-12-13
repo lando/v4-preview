@@ -1,4 +1,3 @@
-import { TemplateRequirementError } from "@lando/sdk/errors";
 import {
   type ExpressionContext,
   type ExpressionNode,
@@ -34,6 +33,15 @@ export class TemplateManifestError extends Schema.TaggedError<TemplateManifestEr
     remediation: Schema.String,
   },
 ) {}
+
+class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
+  "TemplateRequirementError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export const invalidManifest = (issue: string, others: readonly string[] = []) =>
   new TemplateManifestError({
     message: `Invalid template.yml. ${issue}`,
