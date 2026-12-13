@@ -61,7 +61,7 @@ lando open --print
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
+| `appserver` | `php:8.4`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
@@ -306,7 +306,6 @@ lando exec appserver -- php -v
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"drupal\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -476,15 +475,15 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 
 ## Next
 
-- [Drupal recipe](../../../recipes/drupal/)
-- [Run the Drupal CMS recipe](../drupal-cms-workflow/)
+- [Drupal recipe](../../../recipes/drupal/README.mdx)
+- [Run the Drupal CMS recipe](./drupal-cms-workflow.mdx)
 - [Run the Drupal contrib recipe](./drupal-contrib-workflow.mdx)
-- [Change a Drupal stack after init](../drupal-stack-overrides/)
-- [Drupal multisite](../drupal-multisite/)
-- [Run Drupal tests with PHPUnit and headless Chrome](../drupal-testing/)
-- [Import and export app databases](../../tooling/db-import-export/)
-- [Debug PHP with Xdebug in PhpStorm](../../tooling/xdebug-phpstorm/)
-- [Add Mailpit](../../services/mailpit/)
-- [Compile PHP theme assets with Node](../../services/node-theme-assets/)
-- [Add PHP](../../services/php/)
-- [Add MariaDB](../../services/mariadb/)
+- [Change a Drupal stack after init](./drupal-stack-overrides.mdx)
+- [Drupal multisite](./drupal-multisite.mdx)
+- [Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx)
+- [Import and export app databases](../tooling/db-import-export.mdx)
+- [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)
+- [Add Mailpit](../services/mailpit.mdx)
+- [Compile PHP theme assets with Node](../services/node-theme-assets.mdx)
+- [Add PHP](../services/php.mdx)
+- [Add MariaDB](../services/mariadb.mdx)

@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { type AppPlan, PortablePath, mountTargetCovers } from "@lando/sdk/schema";
+import { type AppPlanBase, PortablePath, mountTargetCovers } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import {
   CONTAINER_HELPER_PROFILE_TARGET,
@@ -14,7 +14,7 @@ import type { ExecSupervisionOptions } from "./exec-supervision.ts";
 
 export const prepareContainerHelperMounts = Effect.fn("RuntimeProvider.prepareContainerHelperMounts")(
   function* (
-    plan: AppPlan,
+    plan: AppPlanBase,
     options: Pick<ExecSupervisionOptions, "ctx" | "resolveContainerHelper" | "helperTarget">,
   ) {
     if (Object.keys(plan.services).length === 0) return plan;
@@ -54,7 +54,7 @@ export const prepareContainerHelperMounts = Effect.fn("RuntimeProvider.prepareCo
       realization: "passthrough" as const,
     });
     const stub = bind(containerHelperProfileStubPath(helper), CONTAINER_HELPER_PROFILE_TARGET);
-    const services: AppPlan["services"] = Object.fromEntries(
+    const services: AppPlanBase["services"] = Object.fromEntries(
       Object.entries(plan.services).map(([name, service]) => [
         name,
         {

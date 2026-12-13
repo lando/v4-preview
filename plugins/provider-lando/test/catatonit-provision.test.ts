@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -229,6 +230,55 @@ describe("verified managed native init", () => {
       );
       expect(result._tag).toBe("Failure");
       expect(fixture.downloads()).toBe(0);
+    }));
+
+  test("missing runtimeBinDir fails without creating the directory", () =>
+    withRoot(async (root) => {
+      const fixture = catatonitFixture();
+      const missingDir = join(root, "runtime", "bin");
+      const result = await Effect.runPromise(
+        Effect.result(
+          ensureManagedCatatonit({
+            runtimeBinDir: missingDir,
+            cacheDir: join(root, "cache"),
+            arch: "x64",
+            package: fixture.pkg,
+            download: fixture.download,
+          }),
+        ),
+      );
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(result.failure.message).toBe(
+          "Managed runtime installation marker is missing; native init cannot guess a helper source.",
+        );
+      }
+      expect(fixture.downloads()).toBe(0);
+      expect(existsSync(join(root, "runtime"))).toBe(false);
+      expect(existsSync(missingDir)).toBe(false);
+    }));
+
+  test("unmarked runtimeBinDir is not chmodded before the marker check fails", () =>
+    withRoot(async (root) => {
+      const fixture = catatonitFixture();
+      const unmarkedDir = join(root, "unmarked-bin");
+      await mkdir(unmarkedDir, { recursive: true });
+      await chmod(unmarkedDir, 0o775);
+      const beforeMode = (await lstat(unmarkedDir)).mode & 0o777;
+      const result = await Effect.runPromise(
+        Effect.result(
+          ensureManagedCatatonit({
+            runtimeBinDir: unmarkedDir,
+            cacheDir: join(root, "cache"),
+            arch: "x64",
+            package: fixture.pkg,
+            download: fixture.download,
+          }),
+        ),
+      );
+      expect(result._tag).toBe("Failure");
+      expect(fixture.downloads()).toBe(0);
+      expect((await lstat(unmarkedDir)).mode & 0o777).toBe(beforeMode);
     }));
 
   test("helper-bearing runtime damage fails without Debian fallback", () =>

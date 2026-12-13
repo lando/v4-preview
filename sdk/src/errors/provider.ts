@@ -179,6 +179,32 @@ export class ServiceStorageResetError extends Schema.TaggedError<ServiceStorageR
   },
 ) {}
 
+/**
+ * A refused parked start. Every reason is a refusal before the start changes anything.
+ */
+export class ServiceParkError extends Schema.TaggedError<ServiceParkError>()("ServiceParkError", {
+  app: Schema.String,
+  reason: Schema.Literals([
+    "selection-required",
+    "companion",
+    "completion-intent",
+    "database",
+    "parked-dependency",
+    "parked-build-step",
+  ]).annotate({
+    description:
+      "Why the parked start was refused: no services were named, a named service is a generated companion of another service, runs to completion, holds a database or versioned data, or a service started normally depends on a parked service or its build step.",
+  }),
+  service: Schema.optionalKey(Schema.String).annotate({
+    description: "Service the refusal names, when one decided it.",
+  }),
+  dependency: Schema.optionalKey(Schema.String).annotate({
+    description: "Parked service that a normally started service depends on, for dependency refusals.",
+  }),
+  message: Schema.String,
+  remediation: Remediation,
+}) {}
+
 /** Post-apply readiness failure; the applied app remains available for diagnosis. */
 export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyError>()("ServiceNotReadyError", {
   message: Schema.String.annotate({ description: "Human-readable post-apply readiness failure." }),

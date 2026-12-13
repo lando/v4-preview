@@ -8,6 +8,7 @@ import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from ".
 import {
   POSTGRES_DATA as DATA_TARGET,
   applyDatabaseVersion,
+  databaseClientVersionMetadata,
   databaseVersionFeature,
 } from "./_data-version.ts";
 import {
@@ -29,12 +30,13 @@ import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from 
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
-const VERSIONS = ["15", "16", "17", "18"] as const;
+export const POSTGRES_VERSIONS = ["15", "16", "17", "18", "19"] as const;
 const ARTIFACTS = {
   "15": "postgres:15",
   "16": "postgres:16",
   "17": "postgres:17",
   "18": "postgres:18",
+  "19": "postgres:19",
 } as const;
 const DEFAULT_IMAGE = ARTIFACTS["16"];
 export const POSTGRES_LISTENER = {
@@ -183,7 +185,7 @@ export const postgresServiceType: ServiceType = {
   base: "lando",
   plannedPort: selectPort,
   extraArgsRemediation: configFileDbExtraArgsRemediation(Object.values(ARTIFACTS), "Postgres"),
-  versions: VERSIONS,
+  versions: POSTGRES_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,
@@ -193,6 +195,7 @@ export const postgresServiceType: ServiceType = {
       const creds = credsFor(input);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, POSTGRES_LISTENER);
+      const clientVersionMetadata = databaseClientVersionMetadata("postgres", input.service);
       return {
         base: "lando",
         connection: { family: "postgres", creds, port },
@@ -217,6 +220,7 @@ export const postgresServiceType: ServiceType = {
           creds,
           port,
         }),
+        ...(clientVersionMetadata === undefined ? {} : { metadata: clientVersionMetadata }),
       };
     });
   },

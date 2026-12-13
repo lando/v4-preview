@@ -4,7 +4,7 @@ import {
 } from "@lando/engine/cache/command-index-writer";
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
-import { type LandoRoots, resolveLandoRoots } from "@lando/paths";
+import { type ColdConfigSnapshot, type LandoRoots, resolveLandoRoots } from "@lando/paths";
 import type { CacheError, ConfigError, LandofileFormConflictError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -24,8 +24,11 @@ export interface ReadCliAppCommandCacheOptions extends ReadAppCommandCacheOption
 export const commandIndexRoots = Effect.fnUntraced(function* (
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
+  coldConfig?: ColdConfigSnapshot,
 ): Effect.fn.Return<LandoRoots | undefined, ConfigError> {
-  const resolved = yield* Effect.result(withConfigRootResolution(() => resolveLandoRoots({ env })));
+  const resolved = yield* Effect.result(
+    withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig })),
+  );
   if (Result.isSuccess(resolved)) return resolved.success;
   // Discovery normally skips Lando-managed directories, which needs the roots; skipping nothing is the safe side.
   const discovery = makeAppDiscoveryResolver({
@@ -43,7 +46,7 @@ export const readCliAppCommandCache = Effect.fnUntraced(function* (
   const invocation = yield* CliInvocation;
   const cwd = options.cwd ?? invocation.cwd;
   const env = options.env ?? invocation.env;
-  const roots = options.roots ?? (yield* commandIndexRoots(cwd, env));
+  const roots = options.roots ?? (yield* commandIndexRoots(cwd, env, invocation.coldConfig));
   if (roots === undefined) return { status: "missing" };
   const scoped = {
     ...options,

@@ -10,7 +10,6 @@ import {
   LANDO_DATA_ROOT_LABEL,
   PHYSICAL_VOLUME_LOCK_TIER,
   PortablePath,
-  ProviderId,
   ServiceName,
   type VolumeIdentity,
   type VolumeRef,
@@ -18,11 +17,11 @@ import {
   landoDependencyEnvironmentStoreName,
 } from "@lando/sdk/schema";
 import { EnvironmentValueResolver, StateStore, type StateStoreShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
-import { DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
@@ -39,42 +38,24 @@ const identity: VolumeIdentity = {
   ownerRoot: AbsolutePath.make("/owner"),
   origin: "created",
 };
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test"),
   name: "test",
   slug: "test",
   root: identity.ownerRoot,
-  provider: ProviderId.make("test"),
   identity: { appRoot: identity.ownerRoot, ownerKey: "owner" },
   services: {
-    [ServiceName.make("db")]: {
+    [ServiceName.make("db")]: makeServicePlanFixture({
       name: ServiceName.make("db"),
       type: "mysql",
-      provider: ProviderId.make("test"),
       artifact: { kind: "ref", ref: "mysql:8" },
-      environment: {},
       mounts: [
         { type: "volume", store: "data", target: PortablePath.make("/var/lib/mysql"), readOnly: false },
       ],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
   stores: [{ name: "data", scope: "service", kind: "data" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test.each(["created", "existing", "adopted", "replaced", "identity-less", "sibling-lookup-fails"] as const)(
   "apply evidence for %s volumes is fail-closed",
@@ -200,10 +181,11 @@ test("created-volume persistence reuses the active lifecycle volume lock", async
           lockCalls += 1;
         }).pipe(Effect.andThen(body)),
     };
-    const coordinatedPlan: AppPlan = {
+    const coordinatedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       stores: [{ name: "data", scope: "service", kind: "data" }],
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       id: "test",
       locateVolume: () =>
@@ -309,24 +291,19 @@ test.each([
 ] as const)(
   "activation and creation receipt lock $label at the activation tier",
   async ({ appId, root, storeName, expectedTier }) => {
-    const receiptPlan: AppPlan = {
+    const receiptPlan: AppPlan = makeAppPlanFixture({
       id: AppId.make(appId),
       name: appId,
       slug: appId,
       root,
-      provider: ProviderId.make("test"),
       identity: {
         appRoot: root,
         ownerKey: appIdentityKey("owner", root),
         dataRoot: AbsolutePath.make("/data/local"),
       },
       services: {},
-      routes: [],
       stores: [{ name: storeName, scope: "service", kind: "data" }],
-      fileSync: [],
-      metadata,
-      extensions: {},
-    };
+    });
     const fact: VolumeIdentity = {
       coordinationKey: JSON.stringify(["endpoint:test", storeName]),
       nativeName: storeName,

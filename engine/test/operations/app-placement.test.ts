@@ -3,7 +3,14 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { dockerEngineIdentity, podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { AppPlacementError, AppResolveError, FileSyncSelectionError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  ProviderId,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { AppPlanner, GlobalAppService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
@@ -183,7 +190,7 @@ test("observation reuses the applied plan instead of the newly selected provider
   const harness = makeHarness({ plannedApp: desired, appliedPlans: [applied] });
   try {
     const result = await Effect.runPromise(observedAppPlan(desired).pipe(Effect.provide(harness.layer)));
-    expect(result).toEqual(applied);
+    expect(result).toEqual(appliedPlanRecord(applied));
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });
   }

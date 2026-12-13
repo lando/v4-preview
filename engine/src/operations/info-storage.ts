@@ -7,10 +7,11 @@ import {
 } from "@lando/container-runtime/labels";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   type ObservedMount,
   type ServiceInfoMount,
   type ServicePlan,
+  fileSyncOwner,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
@@ -21,11 +22,13 @@ import {
 } from "../subsystems/host-proxy/transport-feature.ts";
 import { stripSshAgentOverlay } from "../subsystems/ssh-agent/overlay.ts";
 
-type PlannedMount = {
+export type PlannedMount = {
   readonly fact: ObservedMount;
   readonly realized: ObservedMount;
   readonly lifetime: ServiceInfoMount["lifetime"];
   readonly provenance: ServiceInfoMount["provenance"];
+  /** How a bind's source reaches the container when it is not bound directly. */
+  readonly delivery?: "file-sync" | "staged-copy";
 };
 
 const windowsSource = (source: string): boolean => /^[a-z]:[\\/]/iu.test(source) || source.startsWith("\\\\");
@@ -48,61 +51,12 @@ const lifetime = (type: ObservedMount["type"]): ServiceInfoMount["lifetime"] => 
   }
 };
 
-// A private copy (a file-mode bind or an inline file) is bound from a
-// content-addressed path, so neither its logical source nor its content appears.
-const plannedMount = (
-  plan: AppPlan,
+/** The service's user mounts, and the targets of the mounts Lando adds for its own integrations. */
+export const plannedInfoMounts = (
+  plan: AppPlanBase,
   service: ServicePlan,
-  mount: ServicePlan["mounts"][number],
-): Omit<PlannedMount, "provenance"> => {
-  switch (mount.type) {
-    case "bind": {
-      const fact: ObservedMount = {
-        type: "bind",
-        target: mount.target,
-        readOnly: mount.readOnly,
-        source: mount.source,
-      };
-      const realized: ObservedMount =
-        mount.realization === "accelerated" && mount.mountKey !== undefined
-          ? {
-              ...fact,
-              type: "volume",
-              source: fileSyncVolumeName(plan.name, String(service.name), mount.mountKey),
-            }
-          : mount.fileMode !== undefined
-            ? { type: "bind", target: mount.target, readOnly: mount.readOnly }
-            : fact;
-      return { fact, realized, lifetime: "retained" };
-    }
-    case "volume": {
-      const fact: ObservedMount = {
-        type: "volume",
-        target: mount.target,
-        readOnly: mount.readOnly,
-        source: mount.store,
-      };
-      return { fact, realized: fact, lifetime: "retained" };
-    }
-    case "tmpfs": {
-      const fact: ObservedMount = { type: "tmpfs", target: mount.target, readOnly: mount.readOnly };
-      return { fact, realized: fact, lifetime: "container" };
-    }
-    case "inline": {
-      const fact: ObservedMount = { type: "bind", target: mount.target, readOnly: mount.readOnly };
-      return { fact, realized: fact, lifetime: "retained" };
-    }
-    default:
-      return mount satisfies never;
-  }
-};
-
-export const projectServiceMounts = (
-  plan: AppPlan,
-  service: ServicePlan,
-  runtime?: Pick<ServiceRuntimeInfo, "mounts" | "labels">,
-): readonly ServiceInfoMount[] | undefined => {
-  const observation = runtime?.mounts;
+  runtime?: Pick<ServiceRuntimeInfo, "labels">,
+): { readonly planned: ReadonlyArray<PlannedMount>; readonly internalTargets: ReadonlySet<string> } => {
   const hostProxyActive =
     hostProxyContractDigest(service.extensions) !== undefined ||
     runtime?.labels?.[HOST_PROXY_CONTRACT_LABEL] !== undefined;
@@ -140,8 +94,61 @@ export const projectServiceMounts = (
   for (const mount of service.mounts) {
     if (mount.origin === "integration" || (mount.origin === undefined && internalTargets.has(mount.target)))
       continue;
-    planned.push({ ...plannedMount(plan, service, mount), provenance: mount.origin });
+    // An inline file is bound from a private copy, so neither its content nor a source appears.
+    const fact: ObservedMount = {
+      type: mount.type === "inline" ? "bind" : mount.type,
+      target: mount.target,
+      readOnly: mount.readOnly,
+      ...(mount.type === "bind"
+        ? { source: mount.source }
+        : mount.type === "volume"
+          ? { source: mount.store }
+          : {}),
+    };
+    const base = {
+      fact,
+      provenance: mount.origin,
+      lifetime: mount.type === "tmpfs" ? "container" : "retained",
+    } as const;
+    if (mount.type === "inline") {
+      planned.push({ ...base, delivery: "staged-copy", realized: fact });
+      continue;
+    }
+    planned.push(
+      mount.type === "bind" && mount.realization === "accelerated" && mount.mountKey !== undefined
+        ? {
+            ...base,
+            delivery: "file-sync",
+            realized: {
+              ...fact,
+              type: "volume",
+              source: fileSyncVolumeName(
+                plan.name,
+                fileSyncOwner(String(service.name), mount),
+                mount.mountKey,
+              ),
+            },
+          }
+        : mount.type === "bind" && mount.fileMode !== undefined
+          ? // The container binds a private content-addressed copy, so the logical source never matches.
+            {
+              ...base,
+              delivery: "staged-copy",
+              realized: { type: "bind", target: mount.target, readOnly: mount.readOnly },
+            }
+          : { ...base, realized: fact },
+    );
   }
+  return { planned, internalTargets };
+};
+
+export const projectServiceMounts = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  runtime?: Pick<ServiceRuntimeInfo, "mounts" | "labels">,
+): readonly ServiceInfoMount[] | undefined => {
+  const observation = runtime?.mounts;
+  const { planned, internalTargets } = plannedInfoMounts(plan, service, runtime);
   const observed = observation?.status === "present" ? observation.mounts : [];
   const matched = new Set<ObservedMount>();
   const result = planned.map(({ fact, realized, lifetime, provenance }): ServiceInfoMount => {

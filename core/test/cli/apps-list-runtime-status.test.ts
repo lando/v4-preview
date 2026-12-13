@@ -25,7 +25,8 @@ import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
-import { appsListStatusFromInput, listSpec } from "../../src/cli/command-specs/apps/list.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appsListStatusFromInput, listSpec } from "../../src/cli/command-specs/apps.ts";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
@@ -35,7 +36,6 @@ import {
   listServices,
   renderAppsListResult,
 } from "../../src/cli/commands/list.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { applyJqToRedactedJsonLine } from "../../src/cli/jq/eval.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";

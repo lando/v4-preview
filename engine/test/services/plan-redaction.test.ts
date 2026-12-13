@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AppPlan } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { AbsolutePath, AppId } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { registerPlanRedaction } from "../../src/services/plan-redaction.ts";
 
 test.each([
@@ -10,17 +11,12 @@ test.each([
   [{ OTHER_PASSWORD: "wordpress" }, "[redacted] wordpress-seo override-tail", []],
   [{ DB_PASSWORD: "override" }, "[redacted] wordpress-seo [redacted]-tail", ["override"]],
 ] as const)("registers lowered env %j without flattening plan tokens", async (env, expected, substring) => {
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: "tier-plan",
+  const plan = makeAppPlanFixture({
+    id: AppId.make("tier-plan"),
     name: "tier-plan",
     slug: "tier-plan",
-    root: "/tmp/tier-plan",
-    provider: "test",
+    root: AbsolutePath.make("/tmp/tier-plan"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
     extensions: {
       "@lando/core/effective-tooling": { tasks: { run: { env: { DB_PASSWORD: "wordpress" } } } },
     },

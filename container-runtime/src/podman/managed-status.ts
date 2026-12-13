@@ -1,5 +1,6 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ProviderStatus } from "@lando/sdk/services";
+import { isManagedPodmanSocketArg } from "./managed-invocation.ts";
 import { type RuntimeShutdownReceipt, shutdownReceiptProvesIdle } from "./runtime-shutdown.ts";
 
 export const MANAGED_RUNTIME_BUNDLE_MARKER = ".runtime-installed-version";
@@ -70,7 +71,7 @@ export const descendsFrom = (
 
 export const isManagedService = (argv: ReadonlyArray<string>, socketPath: string): boolean =>
   argv.some((arg, index) => arg === "system" && argv[index + 1] === "service") &&
-  argv.includes(`unix://${socketPath}`);
+  argv.some((arg) => isManagedPodmanSocketArg(arg, socketPath));
 
 /**
  * Matches provide positive diagnostic evidence only. Rewritten or empty argv,

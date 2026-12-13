@@ -1,47 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { appStepBatches, appSteps } from "../../src/services/build-app-plan.ts";
 
 const planWithSteps = (buildSteps: ReadonlyArray<unknown>): AppPlan => {
   const provider = ProviderId.make("test");
   const name = ServiceName.make("web");
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("app-build-plan"),
     name: "App build plan",
     slug: "app-build-plan",
     root: AbsolutePath.make("/tmp/app-build-plan"),
     provider,
     services: {
-      [name]: {
+      [name]: makeServicePlanFixture({
         name,
         type: "node",
         provider,
         artifact: { kind: "ref", ref: "node:22", digest: "sha256:first" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: {
-          resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-          source: "build-app-plan.test",
-          runtime: 4,
-        },
         extensions: { "@lando/core/service-features": { buildSteps } },
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-      source: "build-app-plan.test",
-      runtime: 4,
-    },
-    extensions: {},
-  };
+  });
 };
 
 describe("appSteps", () => {
@@ -150,13 +130,17 @@ describe("appSteps", () => {
     const first = planWithSteps([{ id: "install", phase: "app", command: { command: ["install"] } }]);
     const service = first.services[ServiceName.make("web")];
     if (service === undefined) throw new TypeError("web service fixture is missing");
-    const rebuilt: AppPlan = {
+    const rebuilt: AppPlan = makeAppPlanFixture({
       ...first,
       services: {
         ...first.services,
-        [service.name]: { ...service, artifact: { kind: "ref", ref: "node:22", digest: "sha256:second" } },
+        [service.name]: makeServicePlanFixture({
+          ...service,
+          artifact: { kind: "ref", ref: "node:22", digest: "sha256:second" },
+        }),
       },
-    };
+      primaryService: first.primaryService,
+    });
 
     // When
     const firstKey = appSteps(first)[0]?.step.buildKey;
@@ -205,7 +189,7 @@ describe("appSteps", () => {
   test("ignores malformed app steps without dropping valid app siblings", () => {
     // Given
     const plan = planWithSteps([
-      { id: "broken", phase: "app", command: ["not-a-provider-command"] },
+      { id: "broken", phase: "app", command: { argv: ["not-a-provider-command"] } },
       { id: "install", phase: "app", command: { command: ["npm", "install"] } },
     ]);
 
@@ -214,6 +198,26 @@ describe("appSteps", () => {
 
     // Then
     expect(steps.map(({ step }) => step.id)).toEqual(["web:app:install"]);
+  });
+
+  test("runs a feature's string app step through sh -c, as a build step's string command runs", () => {
+    const plan = planWithSteps([{ id: "trust", phase: "app", command: "update-ca-certificates && echo ok" }]);
+
+    const [appStep] = appSteps(plan);
+
+    expect(appStep?.command).toEqual({ command: ["sh", "-c", "update-ca-certificates && echo ok"] });
+  });
+
+  test("runs a feature's argv app step as that command", () => {
+    // Given: the argv form a service feature declares through the SDK
+    const plan = planWithSteps([{ id: "trust", phase: "app", command: ["sh", "-c", "true"], user: "root" }]);
+
+    // When
+    const [appStep] = appSteps(plan);
+
+    // Then
+    expect(appStep?.command).toEqual({ command: ["sh", "-c", "true"] });
+    expect(appStep?.step.command).toEqual(["sh", "-c", "true"]);
   });
 
   test("copies resolved container user onto the app BuildStep", () => {

@@ -6,7 +6,7 @@ import {
   manifestSetupFlagContributions,
 } from "@lando/engine/plugins/setup-flags";
 import type { PluginManifest } from "@lando/sdk/schema";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 import { BUNDLED_SETUP_FLAG_CONTRIBUTIONS } from "../../src/cli/generated/setup-plugin-flags.ts";
 
 const manifest = (name: string, flagNames: ReadonlyArray<string>): PluginManifest =>

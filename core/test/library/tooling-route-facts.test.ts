@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoRuntime, resolveApp } from "@lando/core";
-import { AbsolutePath, type AppPlan, ProviderId } from "@lando/core/schema";
+import { AbsolutePath, type AppliedAppPlan, ProviderId, appliedPlanRecord } from "@lando/core/schema";
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
@@ -34,7 +34,7 @@ test("an embedded app.tooling call resolves a script's route facts from the app 
         "\n",
       ),
     );
-    let applied: AppPlan | undefined;
+    let applied: AppliedAppPlan | undefined;
     const result = await withEnvVar("LANDO_PROVIDER", TestRuntimeProvider.id, () =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -75,7 +75,7 @@ test("an embedded app.tooling call resolves a script's route facts from the app 
           });
           return yield* Effect.gen(function* () {
             const app = yield* resolveApp({ root: AbsolutePath.make(root) });
-            applied = yield* app.plan;
+            applied = appliedPlanRecord(yield* app.plan);
             return yield* app.tooling("smoke");
           }).pipe(Effect.provide(layer), Effect.scoped);
         }),

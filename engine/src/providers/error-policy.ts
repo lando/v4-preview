@@ -27,6 +27,7 @@ export const withProviderErrorRedaction = (
     prepareFileSyncTargets,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
+    reconcileAppNetworks,
     resume,
     suspend,
     quiesceForFileSync,
@@ -36,6 +37,7 @@ export const withProviderErrorRedaction = (
     observeVolume,
     observeBoundVolume,
     adoptVolume,
+    runEphemeralService,
   } = runtime;
   const adapters = {
     isAvailable: effect(runtime.isAvailable),
@@ -86,6 +88,12 @@ export const withProviderErrorRedaction = (
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),
     apply: (plan, options) => effect(runtime.apply(plan, options)),
     restart: (target) => effect(runtime.restart(target)),
+    ...(reconcileAppNetworks === undefined
+      ? {}
+      : {
+          reconcileAppNetworks: (target, apps, aliases) =>
+            effect(reconcileAppNetworks.call(runtime, target, apps, aliases)),
+        }),
     ...(resume === undefined
       ? {}
       : { resume: (target, identity) => effect(resume.call(runtime, target, identity)) }),
@@ -101,6 +109,12 @@ export const withProviderErrorRedaction = (
     readAppEnvironment: (target, names) => effect(runtime.readAppEnvironment(target, names)),
     exec: (target, command) => effect(runtime.exec(target, command)),
     execStream: (target, command) => stream(runtime.execStream(target, command)),
+    ...(runEphemeralService === undefined
+      ? {}
+      : {
+          runEphemeralService: (target, command) =>
+            stream(runEphemeralService.call(runtime, target, command)),
+        }),
     run: (spec) => effect(runtime.run(spec)),
     runStream: (spec) => stream(runtime.runStream(spec)),
     importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) => effect(runtime.importVolume(spec)),

@@ -7,6 +7,7 @@ import { type PodmanApiClient, type PodmanServiceRunner, makeRuntimeProvider } f
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit } from "effect";
 import { catatonitFixture } from "./fixtures/catatonit.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const fakeServiceRunner: PodmanServiceRunner = {
   launch: () => Effect.succeed(4242),
@@ -23,6 +24,7 @@ describe("provider-lando runtime path resolution", () => {
     const observedSockets: string[] = [];
     const init = catatonitFixture();
     try {
+      await installLinuxRuntimeFixture(join(tempDir, "runtime", "bin"));
       const providerSocketPath = join(tempDir, "runtime", "run", "podman.sock");
       const providerPidPath = join(tempDir, "runtime", "run", "podman.pid");
       const podmanApiFactory = (socketPath: string): PodmanApiClient => {
@@ -74,6 +76,7 @@ describe("provider-lando runtime path resolution", () => {
     const observedSockets: string[] = [];
     const init = catatonitFixture();
     try {
+      await installLinuxRuntimeFixture(join(tempDir, "runtime", "bin"));
       const providerSocketPath = join(tempDir, "runtime", "run", "podman.sock");
       const providerPidPath = join(tempDir, "runtime", "run", "podman.pid");
       const podmanApiFactory = (socketPath: string): PodmanApiClient => {

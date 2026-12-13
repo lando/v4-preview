@@ -1,6 +1,6 @@
 import { resettableDatabaseMount } from "@lando/container-runtime/data-version-diagnostic";
 import { VolumeNotFoundError } from "@lando/sdk/errors";
-import { type AppPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { type SqlFamily, familyFromServiceType } from "./families.ts";
@@ -37,9 +37,9 @@ export const requireDatabaseMount = (
 };
 
 export const failedSeedResetTarget = (input: {
-  readonly applied: AppPlan;
+  readonly applied: AppPlanBase;
   readonly appliedSql: SqlPlan;
-  readonly desired: AppPlan;
+  readonly desired: AppPlanBase;
   readonly service: string;
   readonly store: string;
 }): Effect.Effect<string | undefined> => {

@@ -16,10 +16,12 @@ import {
 import {
   TestRuntimeProvider,
   type ToolingEngineContractHarness,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
   runToolingEngineContractSuite,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import { withToolingOutput } from "../../src/operations/tooling-output.ts";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
@@ -29,11 +31,6 @@ import * as ProviderExecToolingEngine from "../../src/services/tooling-engine";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const providerId = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "tooling-engine-contract.test",
-  runtime: 4 as const,
-};
 
 const stubCapabilities = {
   artifactBuild: false,
@@ -71,34 +68,19 @@ const stubCapabilities = {
 };
 
 const web = ServiceName.make("web");
-const baseServicePlan = (): ServicePlan => ({
-  name: web,
-  type: "node",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const baseServicePlan = (): ServicePlan =>
+  makeServicePlanFixture({ name: web, type: "node", provider: providerId });
 
-const makePlan = (): AppPlan => ({
-  id: AppId.make("tooling-engine-contract"),
-  name: "tooling-engine-contract",
-  slug: "tooling-engine-contract",
-  root: AbsolutePath.make("/tmp/tooling-engine-contract"),
-  provider: providerId,
-  services: { [web]: baseServicePlan() },
-  primaryService: web,
-  routes: [],
-  fileSync: [],
-  stores: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("tooling-engine-contract"),
+    name: "tooling-engine-contract",
+    slug: "tooling-engine-contract",
+    root: AbsolutePath.make("/tmp/tooling-engine-contract"),
+    provider: providerId,
+    services: { [web]: baseServicePlan() },
+    primaryService: web,
+  });
 
 interface RecordingProvider {
   readonly provider: RuntimeProviderShape;

@@ -1,3 +1,4 @@
+import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
@@ -155,14 +156,19 @@ export const acquireSmokeContainer = (
   input: {
     readonly operation: "run" | "health" | "resource-limits";
     readonly name: string;
-    readonly body: unknown;
+    readonly body: Readonly<Record<string, unknown>> & {
+      readonly HostConfig?: Readonly<Record<string, unknown>>;
+    };
   },
 ) =>
   Effect.acquireRelease(
     smokeApiRequest(deps, input.operation, {
       method: "POST",
       path: `/containers/create?name=${encodeURIComponent(input.name)}`,
-      body: input.body,
+      body: {
+        ...input.body,
+        HostConfig: { ...input.body.HostConfig, LogConfig: libpodLifecycleDialect.defaultLogConfig },
+      },
     }).pipe(
       Effect.flatMap((response) =>
         expectSmokeSuccess(

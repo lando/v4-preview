@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { compileServiceProbe } from "@lando/container-runtime/service-probe";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { PortablePath, ServiceName, normalizeAppSlug } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { rabbitmq3ServiceType, rabbitmqServiceType } from "../src/services/rabbitmq.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
 import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./support/live-app-scope.ts";
@@ -79,8 +79,8 @@ describe("RabbitMQ cookie-safe readiness", () => {
               ],
             };
             const plan = { ...composed, services: { [queue.name]: service } };
-            const readiness = compileServiceProbe(queue.readiness, plan, service);
-            const healthcheck = compileServiceProbe(queue.healthcheck, plan, service);
+            const readiness = Result.getOrThrow(compileServiceProbe(queue.readiness, plan, service));
+            const healthcheck = Result.getOrThrow(compileServiceProbe(queue.healthcheck, plan, service));
             if (readiness === undefined || healthcheck === undefined)
               throw new Error("Missing compiled probes");
             const app = yield* acquireLiveApp({ plan, socketPath });

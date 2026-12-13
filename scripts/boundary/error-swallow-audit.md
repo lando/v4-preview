@@ -125,7 +125,7 @@ core/src/cli/commands/update-plugins.ts: 3
 engine/src/planner/assemble.ts: 3
 engine/src/services/command-registry.ts: 3
 plugins/proxy-traefik/src/doctor-tls.ts: 3
-core/src/cli/command-specs/meta/setup-steps.ts: 2
+core/src/cli/commands/setup/setup-steps.ts: 2
 core/src/cli/commands/doctor-plugin-context.ts: 2
 core/src/cli/commands/doctor-proxy-check.ts: 2
 core/src/cli/commands/setup-readiness.ts: 2

@@ -12,7 +12,7 @@ import {
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
 import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
-import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -35,7 +35,11 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { DateTime, Effect, Option } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import {
+  type DesiredAppTarget,
+  type ResolvedAppTarget,
+  withTargetPlan,
+} from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { type PreparedRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
@@ -70,7 +74,6 @@ import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
-import { selectRebuildPlan } from "./service-selection.ts";
 import { convergeRemovedServices } from "./start-convergence.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
@@ -80,6 +83,7 @@ import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overl
 import { withApplyProgress, withGlobalStartProgress } from "./start-progress-phases.ts";
 import { retireUnusedSshAgentWorker } from "./start-ssh-agent.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
+import { withStepRelayHandoff } from "./step-relay-handoff.ts";
 import type { StopAppPreflight } from "./stop-internal.ts";
 
 export type StartAppError = SdkStartAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -111,13 +115,18 @@ const now = () => DateTime.nowUnsafe();
 export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
   ManagedFileTransactionGuard.pipe(Effect.flatMap((guard) => guard.ensureConsistent(String(target.root))));
 
-/** Verify saved accelerated ownership and clear a prior drain before init hooks can write. */
+/**
+ * Verify saved accelerated ownership and clear a prior drain before init hooks can write. A
+ * selected start passes the plan it will execute.
+ */
 export const preflightStartAppDrain = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   stopPreflight?: StopAppPreflight,
-  services?: readonly ServiceName[],
+  selected?: AppPlanBase,
 ) {
-  const execution = services === undefined ? target.plan : yield* selectRebuildPlan(target.plan, services);
+  const execution = selected ?? target.plan;
+  const services =
+    selected === undefined ? undefined : Object.values(selected.services).map(({ name }) => name);
   const bundle = yield* fileSyncBundle(execution);
   yield* validateDesiredFileSyncEngine(execution);
   if (bundle.kind === "accelerated") {
@@ -201,22 +210,28 @@ export const launchAdmittedApp = Effect.fnUntraced(function* (
     undefined,
     execution.certificates,
   );
-  yield* announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions });
-  return yield* activateAppLaunch({
-    admitted,
-    plan,
-    certificates,
-    options: resolvedOptions,
-    managed,
-    execution,
-  });
+  return yield* withStepRelayHandoff(
+    admitted.target.app,
+    announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions }).pipe(
+      Effect.andThen(
+        activateAppLaunch({
+          admitted,
+          plan,
+          certificates,
+          options: resolvedOptions,
+          managed,
+          execution,
+        }),
+      ),
+    ),
+  );
 });
 
 type DatabaseCredentialSession = Effect.Success<ReturnType<typeof openDatabaseCredentialSession>>;
 type PendingAcceleratedStart = Effect.Success<ReturnType<typeof prepareAcceleratedStart>>["pendingStart"];
 
 export const preflightAppLaunch = Effect.fnUntraced(function* (
-  target: ResolvedAppTarget,
+  target: DesiredAppTarget,
   provider: PreparedRuntimeProvider,
   services?: readonly ServiceName[],
   certificates?: PreparedCertificates,
@@ -284,7 +299,7 @@ export const preflightAppLaunch = Effect.fnUntraced(function* (
 });
 
 export const announceAppLaunch = Effect.fnUntraced(function* (input: {
-  readonly target: ResolvedAppTarget;
+  readonly target: DesiredAppTarget;
   readonly plan: AppPlan;
   readonly options: StartAppOptions;
   readonly services?: readonly ServiceName[];
@@ -486,7 +501,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
 });
 
 export const publishAppLaunchComplete = Effect.fnUntraced(function* (input: {
-  readonly target: ResolvedAppTarget;
+  readonly target: DesiredAppTarget;
   readonly plan: AppPlan;
   readonly services?: readonly ServiceName[];
 }) {
@@ -533,12 +548,12 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
   const builds = yield* BuildOrchestrator;
 
   yield* markStartMutation(target.plan);
-  return yield* withAcquiredStartOverlays({ ...target, plan }, overlays, {
+  return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), overlays, {
     provider,
     workerPlan: plan,
     reusePolicy: "exact",
     ...(managed === undefined ? {} : { managed }),
-    use: Effect.fnUntraced(function* (applyPlan, prepareGpgHome) {
+    use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       const builtPlan = yield* withBuildProvider(builds.build(applyPlan, execution.buildOptions), provider);
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       return yield* withGlobalConsumerAdmission(

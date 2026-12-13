@@ -1,0 +1,4 @@
+name: postgres-19
+services:
+  db:
+    type: postgres:19

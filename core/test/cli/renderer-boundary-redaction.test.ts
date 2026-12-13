@@ -6,7 +6,15 @@ import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { formatSummary } from "@lando/renderer/summary";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AppPlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  PortNumber,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report.ts";
 import { SetupNetworkTrustError } from "../../src/cli/commands/setup-network-trust.ts";
@@ -14,12 +22,10 @@ import { renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import { runWithRendererHandling, summaryPaintOptions } from "../../src/cli/renderer-boundary.ts";
 import { connections } from "./connection-fixtures";
 
-const planMeta = { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 } as const;
-
 const planService = (
   name: string,
   extra: {
-    readonly environment?: Readonly<Record<string, unknown>>;
+    readonly environment?: ServicePlan["environment"];
     readonly extensions?: Readonly<Record<string, unknown>>;
     readonly connection?: {
       readonly family: "mysql" | "mariadb" | "postgres" | "mongodb" | "mssql";
@@ -32,37 +38,27 @@ const planService = (
       };
     };
   } = {},
-) => ({
-  name,
-  type: "test",
-  provider: "test",
-  environment: extra.environment ?? {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: planMeta,
-  extensions: extra.extensions ?? {},
-  ...(extra.connection === undefined ? {} : { connection: extra.connection }),
-});
+) =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    environment: extra.environment ?? {},
+    extensions: extra.extensions ?? {},
+    ...(extra.connection === undefined
+      ? {}
+      : { connection: { ...extra.connection, port: PortNumber.make(extra.connection.port) } }),
+  });
 
 const decodePlan = (
   services: Readonly<Record<string, ReturnType<typeof planService>>>,
   committedLiteralDigests?: AppPlan["committedLiteralDigests"],
 ) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "proof",
+  makeAppPlanFixture({
+    id: AppId.make("proof"),
     name: "proof",
     slug: "proof",
-    root: "/tmp/proof",
-    provider: "test",
+    root: AbsolutePath.make("/tmp/proof"),
     services,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: planMeta,
-    extensions: {},
     ...(committedLiteralDigests === undefined ? {} : { committedLiteralDigests }),
   });
 

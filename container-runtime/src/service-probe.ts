@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EndpointRef,
   type HealthcheckPlan,
   PortNumber,
@@ -9,7 +9,6 @@ import {
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { CONTAINER_HELPER_ENGINE_EXECUTABLE } from "./container-helper.ts";
-import { ContainerPlanError } from "./container-plan-error.ts";
 
 const isPort = Schema.is(PortNumber);
 const isProbeUrl = Schema.is(ServiceProbeHttpUrl);
@@ -48,51 +47,72 @@ export const serviceProbeListener = (probe: HealthcheckPlan): EndpointRef | unde
 type ProbeService = Pick<ServicePlan, "name" | "endpoints"> &
   Partial<Pick<ServicePlan, "hostAliases" | "extensions">>;
 
+/** Why a probe cannot become an in-container command; `field` is the probe field to correct. */
+export interface ServiceProbeIssue {
+  readonly field: string;
+  readonly message: string;
+}
+
 export const compileServiceProbe = (
   probe: HealthcheckPlan,
-  plan?: Pick<AppPlan, "slug" | "networking">,
+  plan?: Pick<AppPlanBase, "slug" | "networking">,
   service?: ProbeService,
-): readonly string[] | undefined => {
-  if (probe.executionTarget === "host") return undefined;
+): Result.Result<readonly string[] | undefined, ServiceProbeIssue> => {
+  if (probe.executionTarget === "host") return Result.succeed(undefined);
   const issue = serviceProbeInputIssue(probe);
-  if (issue !== undefined) throw new ContainerPlanError(issue.message);
-  const resolveListener = (listener: EndpointRef) => {
+  if (issue !== undefined) return Result.fail(issue);
+  const resolveListener = (
+    listener: EndpointRef,
+  ): Result.Result<{ readonly host: string; readonly port: number }, ServiceProbeIssue> => {
     if (plan === undefined || service === undefined)
-      throw new ContainerPlanError("Listener probes require their application and service plan.");
+      return Result.fail({
+        field: "target",
+        message: "Listener probes require their application and service plan.",
+      });
     // Exposure overrides must not hide a port the service is still listening on.
     const target = serviceListenerTarget(plan, service, listener, { requireDeclared: false });
-    if (Result.isFailure(target)) throw new ContainerPlanError(target.failure.message);
-    return target.success;
+    return Result.isFailure(target)
+      ? Result.fail({ field: "target", message: target.failure.message })
+      : Result.succeed(target.success);
   };
   const timeout = String(probe.timeoutSeconds);
   switch (probe.kind) {
     case "none":
-      return undefined;
+      return Result.succeed(undefined);
     case "http":
-      return probe.url === undefined
-        ? undefined
-        : [CONTAINER_HELPER_ENGINE_EXECUTABLE, "probe-http", "--url", probe.url, "--timeout", timeout];
+      return Result.succeed(
+        probe.url === undefined
+          ? undefined
+          : [CONTAINER_HELPER_ENGINE_EXECUTABLE, "probe-http", "--url", probe.url, "--timeout", timeout],
+      );
     case "tcp": {
       const listener = serviceProbeListener(probe);
-      if (listener === undefined) return undefined;
-      const { host, port } = resolveListener(listener);
-      return [
-        CONTAINER_HELPER_ENGINE_EXECUTABLE,
-        "probe-tcp",
-        "--host",
-        host,
-        "--port",
-        String(port),
-        "--timeout",
-        timeout,
-      ];
+      if (listener === undefined) return Result.succeed(undefined);
+      return resolveListener(listener).pipe(
+        Result.map(({ host, port }) => [
+          CONTAINER_HELPER_ENGINE_EXECUTABLE,
+          "probe-tcp",
+          "--host",
+          host,
+          "--port",
+          String(port),
+          "--timeout",
+          timeout,
+        ]),
+      );
     }
     case "command": {
-      if (probe.command === undefined) return undefined;
+      if (probe.command === undefined) return Result.succeed(undefined);
       const command = typeof probe.command === "string" ? ["sh", "-c", probe.command] : [...probe.command];
-      if (probe.target === undefined) return command;
-      const { host, port } = resolveListener(probe.target);
-      return ["env", `LANDO_PROBE_HOST=${host}`, `LANDO_PROBE_PORT=${port}`, ...command];
+      if (probe.target === undefined) return Result.succeed(command);
+      return resolveListener(probe.target).pipe(
+        Result.map(({ host, port }) => [
+          "env",
+          `LANDO_PROBE_HOST=${host}`,
+          `LANDO_PROBE_PORT=${port}`,
+          ...command,
+        ]),
+      );
     }
   }
 };

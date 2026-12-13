@@ -189,7 +189,7 @@ describe("Linux runtime bundle verification", () => {
           runtimeRunDir: valueAfter("--runroot"),
           runtimeConfigDir: valueAfter("--config"),
           runtimeBinDir: dirname(binary),
-          providerSocketPath: socketUri.slice("unix://".length),
+          providerSocketPath: join(dirname(valueAfter("--runroot")), "podman.sock"),
         }),
       ]);
       expect(command?.at(-1)).toBe("--help");

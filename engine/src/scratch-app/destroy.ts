@@ -10,7 +10,7 @@ import {
   PreScratchDestroyEvent,
   PreStopEvent,
 } from "@lando/sdk/events";
-import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlanBase } from "@lando/sdk/schema";
 import {
   DataMover,
   EventService,
@@ -42,7 +42,7 @@ export interface ScratchReapInput {
   readonly id: string;
   readonly instanceRoot: AbsolutePath;
   readonly keepVolumes?: boolean;
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
   readonly materializationOnly?: boolean;
   readonly reason?: PreScratchDestroyEvent["reason"];
 }

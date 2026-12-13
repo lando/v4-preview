@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceRestorePointError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type SnapshotHandle,
   compareDataSeries,
   isIdleRunStatus,
@@ -25,7 +25,7 @@ const observeBounded = Effect.timeout("2 seconds");
 export type UndoCapture = Effect.Effect<string | undefined, ServiceRestorePointError>;
 
 export const captureRestorePoint = Effect.fn("AppActivation.captureRestorePoint")(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly upgrade: DataUpgrade;
   readonly provider: PreparedRuntimeProvider;
   readonly publication?: {

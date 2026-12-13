@@ -12,14 +12,18 @@ import {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Schema } from "effect";
-import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import {
   type LoadGlobalPlanResult,
   loadGlobalPlan,
   readGlobalLandofile,
-} from "../../src/operations/global-plan.ts";
+} from "../../src/global-app/catalog.ts";
+import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { appRootOf, documentsOf } from "../provenance-support.ts";
@@ -104,24 +108,14 @@ const withGlobalFiles = async <A>(
             const cwd = yield* discoveryCwd();
             expect(cwd).toBe(root);
             expect(landofile.document).toMatchObject({ name: "global", provider: "lando" });
-            return {
-              valueModel: 1 as const,
+            return makeExecutableAppPlanFixture({
               id: AppId.make("global"),
               name: landofile.document.name ?? "global",
               slug: "global",
               root: AbsolutePath.make(cwd),
               provider: landofile.document.provider ?? ProviderId.make("docker"),
               services: {},
-              routes: [],
-              stores: [],
-              fileSync: [],
-              extensions: {},
-              metadata: {
-                resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00Z"),
-                source: "test",
-                runtime: 4,
-              },
-            };
+            });
           }),
       }),
     ),

@@ -15,6 +15,7 @@ import {
   needsReviewServiceKey,
   rejectedComposeKey,
   rewrittenServiceKey,
+  unsupportedBuildSsh,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
 
@@ -53,7 +54,11 @@ export const lowerComposeFields = (
   };
   const reject = (key: string, relative: Lando3Path): void => {
     cursor.acceptNoOp(relative);
-    diagnostics.push(rejectedComposeKey({ ctx, relative, key }));
+    diagnostics.push(
+      key === "build.ssh"
+        ? unsupportedBuildSsh({ ctx, relative })
+        : rejectedComposeKey({ ctx, relative, key }),
+    );
     blocked = true;
   };
   const assignments = (input: unknown, relative: Lando3Path, policy: AssignmentPolicy) => {

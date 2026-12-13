@@ -13,26 +13,20 @@ import { makeRuntimeProvider } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { AbsolutePath, AppId, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Stream } from "effect";
 import { runScopedExit } from "./scope-helpers.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("testapp");
 const appRoot = AbsolutePath.make("/tmp/lando-no-plan-test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "no-plan.test",
-  runtime: 4 as const,
-};
 
-const node: ServicePlan = {
+const node: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("node"),
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
-
   mounts: [
     {
       type: "bind",
@@ -45,27 +39,17 @@ const node: ServicePlan = {
       realization: "passthrough",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Test App",
   slug: "testapp",
   root: appRoot,
   provider: providerId,
   services: { [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const makeMinimalFakeApi = (): PodmanApiClient => {
   const textEncoder = new TextEncoder();

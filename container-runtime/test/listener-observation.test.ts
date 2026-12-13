@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit, Fiber, Stream } from "effect";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { listenerDiagnostic } from "../src/listener-diagnostic.ts";
 import {
@@ -15,20 +16,13 @@ const header =
   "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
 const row = (address: string, port = "18EB", state = "0A") =>
   `0: ${address}:${port} ${"0".repeat(address.length)}:0000 ${state} 00000000:00000000 00:00000000 00000000 0 0 1\n`;
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("cache"),
   type: "redis",
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref", ref: "redis:7-alpine" },
-  environment: {},
-  mounts: [],
   endpoints: [{ kind: "internal", protocol: "tcp", port: 6380, primary: true }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 const expected = { service: "cache", port: 6380, transport: "tcp", basis: "primary-endpoint" } as const;
 const output = (stdout: string) =>
   Stream.make({ kind: "stdout" as const, chunk: new TextEncoder().encode(stdout) }, { exitCode: 1 });

@@ -11,6 +11,7 @@ const reasons = {
   "no-compatible-engine": "No compatible accelerator for this host and provider",
   "absent-app-mount": "No service mounts the project",
   "service-opt-out": "Acceleration disabled for the service",
+  "generated-job": "Lando binds this generated job's project directly",
   unknown: "Reason not recorded",
 } satisfies Readonly<Record<FileSyncPolicyReason, string>>;
 

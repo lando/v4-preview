@@ -4,8 +4,8 @@ import { editConfig, mutateConfig } from "@lando/engine/config-write/mutation";
 import { selectConfigValue } from "@lando/engine/config-write/selector";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
-import type { GlobalMutationServices } from "@lando/engine/global-app/mutation";
-import { readGlobalLandofile } from "@lando/engine/operations/global-plan";
+import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
+import type { GlobalMutationServices } from "@lando/engine/global-app/placement";
 import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type LandofileShape, validationIssue } from "@lando/sdk/schema";
@@ -102,6 +102,7 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
     subcommand: "set",
     key,
     value: outcome.value,
+    affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
     filePath,
@@ -129,7 +130,14 @@ export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(function* (
     { verb: "unset", dryRun },
     (attempt) => runUnsetVerb({ ...globalConfigDocument(filePath, "unset", attempt), key, dryRun }),
   );
-  return { subcommand: "unset", key, changed: outcome.changed, dryRun: outcome.dryRun, filePath };
+  return {
+    subcommand: "unset",
+    key,
+    affectedPaths: outcome.affectedPaths,
+    changed: outcome.changed,
+    dryRun: outcome.dryRun,
+    filePath,
+  };
 });
 
 export const globalConfigValidate = Effect.fn("GlobalConfig.validate")(function* (
@@ -193,6 +201,7 @@ export const renderGlobalConfigResult = (
         subcommand: result.subcommand,
         key: "key" in result ? result.key : undefined,
         changed: "changed" in result ? result.changed : undefined,
+        affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
         dryRun: "dryRun" in result ? result.dryRun : undefined,
         merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "global-app Landofile",

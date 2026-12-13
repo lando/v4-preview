@@ -61,7 +61,7 @@ export const renderPreCommandFailure = async (input: PreCommandFailureInput): Pr
         ...failure,
         ...(input.context === undefined ? {} : { sourceEnv: input.context.env }),
         redactor,
-        context: { commandId: input.commandId },
+        context: { commandId: input.commandId, coldConfig: input.context?.coldConfig },
         rendererMode: input.rendererMode,
         ...(input.usage === true ? { usage: true } : {}),
       }),

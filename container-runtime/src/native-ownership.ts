@@ -1,6 +1,6 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   LANDO_DATA_ROOT_LABEL,
   LANDO_SHARED_CROSS_APP_NETWORK,
   appIdentityKey,
@@ -77,7 +77,7 @@ export const coherentContainerOwnership = (
 
 /** Authorizes a planned service-container mutation from native labels plus its observed identity. */
 export const ownsServiceContainer = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   observation: {
     readonly containerId?: string;
     readonly nativeName?: string;
@@ -162,7 +162,7 @@ export const privateNetworkLabels = (resource: {
     : { [SCRATCH_LABEL]: "TRUE", [SCRATCH_ID_LABEL]: resource.scratchId }),
 });
 
-export const containerOwnershipLabels = (plan: AppPlan, service: string) => ({
+export const containerOwnershipLabels = (plan: AppPlanBase, service: string) => ({
   [APP_LABEL]: plan.id,
   [APP_ROOT_LABEL]: planAppIdentity(plan).appRoot,
   [SERVICE_LABEL]: service,
@@ -170,7 +170,7 @@ export const containerOwnershipLabels = (plan: AppPlan, service: string) => ({
   ...scratchLabelsForPlan(plan),
 });
 
-export const networkOwnershipLabels = (plan: AppPlan) => {
+export const networkOwnershipLabels = (plan: AppPlanBase) => {
   const scratchId = scratchLabelsForPlan(plan)[SCRATCH_ID_LABEL];
   return privateNetworkLabels({
     ...planAppIdentity(plan),
@@ -193,7 +193,7 @@ export const matchesPrivateNetworkLabels = (
   );
 };
 
-export const isSharedNetwork = (plan: Pick<AppPlan, "networking">, name: string): boolean =>
+export const isSharedNetwork = (plan: Pick<AppPlanBase, "networking">, name: string): boolean =>
   name === LANDO_SHARED_CROSS_APP_NETWORK || name === landoSharedNetworkName(plan);
 
 const refused = (

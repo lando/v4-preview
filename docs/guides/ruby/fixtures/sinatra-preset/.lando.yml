@@ -1,0 +1,9 @@
+name: sinatra-preset
+services:
+  web:
+    type: ruby:3.3
+    framework: sinatra
+  custom:
+    type: ruby:3.3
+    framework: sinatra
+    port: 8081

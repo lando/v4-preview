@@ -25,6 +25,7 @@ export interface VerifiedBuildFile extends ArtifactBuildContextFile {
 export const imageTarget = (acquisition: ServiceBuildAcquisition): string => {
   switch (acquisition.kind) {
     case "npm":
+    case "git":
       return acquisition.destination;
     case "file":
       return acquisition.path;
@@ -48,6 +49,7 @@ export const matchRealizedInputs = (
   for (const acquisition of acquisitions) {
     switch (acquisition.kind) {
       case "npm":
+      case "git":
         if (treesByName.get(acquisition.contextName)?.destination !== acquisition.destination)
           return undefined;
         break;

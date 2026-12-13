@@ -7,7 +7,7 @@ tags: [docs, tooling, database]
 
 # Import a SQL dump
 
-Prefer `lando db:import` from the bundled SQL plugin. It decompresses `.gz` and `.zst` dumps on the host. See [Import and export app databases](/guides/tooling/db-import-export/). For a plain SQL file, piping it into the database client works too.
+Prefer `lando db:import` from the bundled SQL plugin. It decompresses `.gz` and `.zst` dumps on the host. See [Import and export app databases](./db-import-export.mdx). For a plain SQL file, piping it into the database client works too.
 
 Start the database service, then run these commands from your app directory in a POSIX shell. `dump.sql` is a file on the host. Import executes the dump against the selected database and can change or replace existing data, so export a backup and verify the target before proceeding.
 

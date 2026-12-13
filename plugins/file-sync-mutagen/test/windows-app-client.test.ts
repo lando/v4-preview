@@ -5,20 +5,17 @@ import {
   type AppPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Exit } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Exit } from "effect";
 import { makePreparedWindowsMutagenAppClient } from "../src/windows-app-client.ts";
 
 const root = AbsolutePath.make("C:\\workspace\\app");
 const app = { kind: "user", id: AppId.make("windows-mounts"), root } as const;
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "windows-app-client", runtime: 4 } as const;
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make("lando"),
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -36,13 +33,7 @@ const service: ServicePlan = {
       mountKey: "mount-deadbeef",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 const session = {
   app,
   service: service.name,
@@ -52,19 +43,16 @@ const session = {
   mode: "two-way-safe",
   excludes: [".git"],
 } as const;
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app.id,
   name: "windows-mounts",
   slug: "windows-mounts",
   root,
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
   fileSync: [{ engineId: "mutagen", session }],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 const endpoint = {
   containerId: "verified-helper",
   volumeName: session.target.name,
@@ -93,14 +81,14 @@ test("binds a complete Windows target set using the accelerated bind identity, n
 
 test("rejects an accelerated bind without mountKey before preparing the Docker CLI", async () => {
   let prepared = false;
-  const missingKey: ServicePlan = {
+  const missingKey: ServicePlan = makeServicePlanFixture({
     ...service,
     mounts: service.mounts.map((mount) => {
       if (mount.type !== "bind") return mount;
       const { mountKey: _key, ...withoutKey } = mount;
       return withoutKey;
     }),
-  };
+  });
   const result = await Effect.runPromiseExit(
     makePreparedWindowsMutagenAppClient({
       ...options,

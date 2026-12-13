@@ -7,11 +7,15 @@ import { Effect, Result, Schema } from "effect";
 
 import {
   MANAGED_SOCKET_DATA_ROOT_SUFFIX,
+  findInvalidManagedSocketPathCharacters,
   makeManagedRuntimeSocketPathCheck,
   managedSocketMaxDataRootBytes,
   managedSocketPathForDataRoot,
+  managedSocketPathInvalidCharsError,
+  managedSocketPathInvalidCharsRemediation,
   managedSocketPathOverLimitError,
   managedSocketPathOverLimitRemediation,
+  validateManagedSocketPath,
   validateManagedSocketPathLength,
 } from "../src/managed-runtime-socket-path.ts";
 
@@ -26,6 +30,22 @@ const runCheck = (platform: HostPlatform, userDataRoot: string | undefined, prov
       stateDir: undefined,
     }),
   );
+
+const ALLOWED_SPECIAL_SEGMENTS = [
+  "a=b",
+  "a%b",
+  "a%20b",
+  "a#b",
+  "a$b",
+  "a b",
+  "a,b",
+  "a'b",
+  'a"b',
+  "a@b",
+  "a+b",
+  "a~b",
+  "café",
+] as const;
 
 describe("managed socket path limits", () => {
   test("max data root is 107 minus the fixed runtime socket suffix", () => {
@@ -74,6 +94,78 @@ describe("managed socket path limits", () => {
     const error = managedSocketPathOverLimitError({ socketPath });
 
     expect(error.details).toMatchObject({ bytes: 109, limit: 107, maxDataRootBytes: 83 });
+  });
+
+  test.each(ALLOWED_SPECIAL_SEGMENTS)(
+    "validateManagedSocketPath accepts allowed segment %s within byte limit",
+    (segment) => {
+      const root = `/tmp/lando-${segment}`;
+      const socketPath = managedSocketPathForDataRoot(root);
+
+      expect(Buffer.byteLength(root, "utf8")).toBeLessThanOrEqual(managedSocketMaxDataRootBytes);
+      expect(findInvalidManagedSocketPathCharacters(socketPath)).toEqual([]);
+      expect(validateManagedSocketPath(socketPath)).toBeUndefined();
+    },
+  );
+
+  test.each([
+    { label: "question-mark", segment: "a?b", expected: ["?"] },
+    { label: "colon", segment: "a:b", expected: [":"] },
+    { label: "nul", segment: "a\0b", expected: ["NUL"] },
+    { label: "lf", segment: "a\nb", expected: ["LF"] },
+    { label: "cr", segment: "a\rb", expected: ["CR"] },
+    { label: "combined-deduplicated", segment: "a?b:c?d\n\r\0:", expected: ["?", ":", "LF", "CR", "NUL"] },
+  ])("validateManagedSocketPath rejects forbidden $label character", ({ segment, expected }) => {
+    const socketPath = managedSocketPathForDataRoot(`/tmp/lando-${segment}`);
+
+    const error = validateManagedSocketPath(socketPath, { operation: "plan-setup" });
+
+    expect(error).toBeInstanceOf(ProviderUnavailableError);
+    expect(error?.providerId).toBe("lando");
+    expect(error?.operation).toBe("plan-setup");
+    expect(error?.message).toContain(expected.join(", "));
+    expect(error?.remediation).toBe(
+      "Set LANDO_USER_DATA_ROOT to a path without ?, :, NUL, or line breaks (at most 83 bytes), then rerun the command.",
+    );
+    expect(error?.remediation).toBe(managedSocketPathInvalidCharsRemediation());
+    expect(error?.details).toEqual({
+      socketPath,
+      invalidCharacters: expected,
+    });
+  });
+
+  test("managedSocketPathInvalidCharsError reports structured details and defaults", () => {
+    const socketPath = "/tmp/bad?root/runtime/run/podman.sock";
+
+    const error = managedSocketPathInvalidCharsError({ socketPath, invalidCharacters: ["?"] });
+
+    expect(error.providerId).toBe("lando");
+    expect(error.operation).toBe("setup");
+    expect(error.details).toEqual({ socketPath, invalidCharacters: ["?"] });
+  });
+
+  test("validateManagedSocketPath reports forbidden characters before byte length", () => {
+    const socketPath = `/${"a".repeat(106)}?x`;
+
+    const error = validateManagedSocketPath(socketPath);
+
+    expect(error?.details).toEqual({
+      socketPath,
+      invalidCharacters: ["?"],
+    });
+  });
+
+  test("validateManagedSocketPath still rejects over-limit paths with allowed characters", () => {
+    const socketPath = `/${"a".repeat(107)}`;
+
+    const error = validateManagedSocketPath(socketPath);
+
+    expect(error?.details).toEqual({
+      socketPath,
+      bytes: 108,
+      limit: 107,
+      maxDataRootBytes: 83,
+    });
   });
 });
 
@@ -135,6 +227,46 @@ describe("makeManagedRuntimeSocketPathCheck", () => {
       socketPath,
       limit: "107",
       maxDataRootBytes: "83",
+    });
+    const decoded = Schema.decodeUnknownResult(PluginDoctorReport, { onExcessProperty: "error" })(reports[0]);
+    expect(Result.isSuccess(decoded)).toBe(true);
+  });
+
+  test.each(ALLOWED_SPECIAL_SEGMENTS)(
+    "returns no reports for allowed special character segment %s",
+    async (segment) => {
+      const root = `/tmp/lando-${segment}`;
+
+      expect(await runCheck("linux", root)).toEqual([]);
+      expect(await runCheck("wsl", root)).toEqual([]);
+    },
+  );
+
+  test.each([
+    { label: "question-mark", root: "/tmp/lando?root", expected: "?" },
+    { label: "colon", root: "/tmp/lando:root", expected: ":" },
+    { label: "nul", root: "/tmp/lando\0root", expected: "NUL" },
+    { label: "lf", root: "/tmp/lando\nroot", expected: "LF" },
+    { label: "cr", root: "/tmp/lando\rroot", expected: "CR" },
+  ])("returns a valid fail report for forbidden $label character", async ({ root, expected }) => {
+    const socketPath = managedSocketPathForDataRoot(root);
+
+    const reports = await runCheck("linux", root);
+
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({
+      name: "managed-runtime-socket-path",
+      status: "fail",
+      severity: "error",
+    });
+    expect(reports[0]?.runtimeStatus).toContain(expected);
+    expect(reports[0]?.context).toEqual({
+      socketPath,
+      invalidCharacters: expected,
+    });
+    expect(reports[0]?.solutions[0]).toMatchObject({
+      kind: "manual",
+      description: managedSocketPathInvalidCharsRemediation(),
     });
     const decoded = Schema.decodeUnknownResult(PluginDoctorReport, { onExcessProperty: "error" })(reports[0]);
     expect(Result.isSuccess(decoded)).toBe(true);

@@ -1,25 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { AppId, AppPlan } from "@lando/sdk/schema";
-import { ContractFailure, TestUrlScanner, makeTestUrlScanner, runScannerContract } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import {
+  ContractFailure,
+  TestUrlScanner,
+  makeAppPlanFixture,
+  makeTestUrlScanner,
+  runScannerContract,
+} from "@lando/sdk/test";
+import { Effect } from "effect";
 
 describe("UrlScanner contract", () => {
   test("records options when a plan is passed to scan", async () => {
     // Given a scanner and an app plan.
     const scanner = makeTestUrlScanner();
     const appId = AppId.make("myapp");
-    const plan = Schema.decodeUnknownSync(AppPlan)({
+    const plan = makeAppPlanFixture({
       id: appId,
       name: "myapp",
-      slug: "myapp",
-      root: "/app",
-      provider: "docker",
+      root: AbsolutePath.make("/app"),
+      provider: ProviderId.make("docker"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata: { resolvedAt: "2026-06-14T00:00:00.000Z", source: ".lando.yml", runtime: 4 },
     });
     const options = { plan, urls: [] };
     // When scanning with that plan.

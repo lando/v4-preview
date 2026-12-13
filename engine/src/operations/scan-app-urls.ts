@@ -1,5 +1,5 @@
 import { observeTcpListener } from "@lando/container-runtime/listener-observation";
-import type { AppPlan, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, StartedService } from "@lando/sdk/schema";
 import { EventService, type RuntimeProviderShape, UrlScanner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { resolveScanRedactor } from "../subsystems/scanner/redactor.ts";
@@ -7,7 +7,7 @@ import { runPostStartScan, startupScanUrls } from "./post-start-scan.ts";
 import { type ScanTargetUrl, scanCheckId, selectScanTargets } from "./post-start-scan-outcome.ts";
 
 export interface ScanAppUrlsInput<E> {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly provider: Pick<RuntimeProviderShape, "execStream">;
   readonly services: readonly StartedService[];
   /**
@@ -19,15 +19,19 @@ export interface ScanAppUrlsInput<E> {
 }
 
 /**
- * The one scan entry: builds the targets of the given services, reads listener evidence through
- * the provider, and checks them. Without a `UrlScanner` in context it returns `undefined`.
+ * The one scan entry: builds the targets of the given services, except parked ones, reads listener
+ * evidence through the provider, and checks them. Without a `UrlScanner` in context it returns `undefined`.
  */
 export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAppUrlsInput<E>) {
   const scanner = yield* Effect.serviceOption(UrlScanner);
   if (Option.isNone(scanner)) return undefined;
   const { plan, provider } = input;
   const events = yield* EventService;
-  const urls = startupScanUrls(plan, input.services);
+  // A parked service runs Lando's holding process, so nothing it would serve is listening.
+  const urls = startupScanUrls(
+    plan,
+    input.services.filter((service) => service.parked !== true),
+  );
   const selected = input.select === undefined ? urls : yield* selectChecks(plan, urls, input.select);
   return yield* runPostStartScan({
     scanner: scanner.value,
@@ -43,7 +47,7 @@ export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAp
 });
 
 const selectChecks = Effect.fnUntraced(function* <E>(
-  plan: AppPlan,
+  plan: AppPlanBase,
   urls: ReadonlyArray<ScanTargetUrl>,
   select: NonNullable<ScanAppUrlsInput<E>["select"]>,
 ) {

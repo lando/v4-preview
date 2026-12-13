@@ -1,15 +1,13 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import type { OclifFlagDefinition } from "./compiled-argv";
-import { universalFormatFlagDefs } from "./format-flag-metadata";
-import { commandResultFormats } from "./format-flags";
 import { yesFlag } from "./spec/confirmation-flag";
+import { commandResultFormats, universalFormatFlagDefs } from "./spec/format-capabilities";
+import type { CliFlagDefinition } from "./spec/metadata";
 
-// Code generators import this before the command registry and its generated
-// tables exist, so it must stay free of runtime imports from the argv parser.
+// Code generators import this directly, so it stays free of runtime imports.
 export const pluginFlagDefinitions = (
   spec: Pick<ExecutableCommandSpec, "flags" | "streamingMode">,
-): Readonly<Record<string, OclifFlagDefinition>> => {
-  const flags: Record<string, OclifFlagDefinition> = { ...universalFormatFlagDefs };
+): Readonly<Record<string, CliFlagDefinition>> => {
+  const flags: Record<string, CliFlagDefinition> = { ...universalFormatFlagDefs };
   for (const [name, definition] of Object.entries(spec.flags ?? {})) {
     if (name === "yes") {
       flags[name] = yesFlag(definition.description);

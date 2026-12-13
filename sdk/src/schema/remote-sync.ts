@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { AppPlan } from "./app-plan.ts";
+import { AppPlanBase } from "./app-plan.ts";
 import { DataEndpoint, SnapshotHandle, VolumeRef } from "./data-transfer.ts";
 import { AppId, PortablePath, ServiceName } from "./primitives.ts";
 
@@ -118,7 +118,7 @@ export type DatasetArtifactFormat = typeof DatasetArtifactFormat.Type;
 
 export const DatasetContext = Schema.Struct({
   app: AppId,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: Schema.optionalKey(ServiceName),
   creds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   binding: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),

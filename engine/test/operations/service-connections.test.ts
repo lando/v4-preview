@@ -1,30 +1,22 @@
 import { expect, test } from "bun:test";
 import { publicationObservationFromInspect } from "@lando/container-runtime/podman/inspect";
-import { ProviderId, ServiceConnection, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime, Schema } from "effect";
+import { ServiceConnection, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Schema } from "effect";
 import {
   activeHostHttpAddresses,
   activeHostHttpUrls,
   projectServiceConnections,
 } from "../../src/operations/service-connections.ts";
 
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
-  provider: ProviderId.make("test"),
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-23T00:00:00Z"), source: "test", runtime: 4 },
   endpoints: [
     { kind: "internal", protocol: "http", port: 3000, name: "web", primary: true },
     { kind: "published", protocol: "http", port: 3000, publication: { hostPort: 8080 } },
     { kind: "published", protocol: "http", port: 3000, publication: {} },
   ],
-};
+});
 
 const connectionsFor = (input: Partial<Parameters<typeof projectServiceConnections>[0]>) =>
   projectServiceConnections({
@@ -52,14 +44,14 @@ test("retains stopped fixed and pending configured connections without active UR
 });
 
 test("preserves aliases while matching multiple actual bindings by IP and pinned host port", () => {
-  const planned: ServicePlan = {
+  const planned: ServicePlan = makeServicePlanFixture({
     ...service,
     endpoints: [
       { kind: "internal", protocol: "http", port: 3000, name: "z", primary: true },
       { kind: "published", protocol: "http", port: 3000, name: "a", publication: { hostPort: 8080 } },
       { kind: "published", protocol: "http", port: 3000, name: "z", publication: { bindAddress: "::1" } },
     ],
-  };
+  });
   const publications = publicationObservationFromInspect({
     NetworkSettings: {
       Ports: {
@@ -108,7 +100,7 @@ test.each([
 });
 
 test("does not promote opaque app_protocol or conflicting protocol groups into HTTP", () => {
-  const planned: ServicePlan = {
+  const planned: ServicePlan = makeServicePlanFixture({
     ...service,
     endpoints: [
       {
@@ -121,7 +113,7 @@ test("does not promote opaque app_protocol or conflicting protocol groups into H
       { kind: "internal", protocol: "http", port: 3000 },
       { kind: "internal", protocol: "https", port: 3000 },
     ],
-  };
+  });
   const rows = connectionsFor({ service: planned });
   expect(rows.map((row) => row.protocol)).toEqual(["tcp", "tcp", "tcp"]);
   expect(activeHostHttpUrls({ connections: rows, routes: [] })).toEqual([]);

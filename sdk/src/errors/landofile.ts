@@ -347,6 +347,8 @@ export class LandofileIncludeError extends Schema.TaggedError<LandofileIncludeEr
       "cycle",
       "max-depth",
       "subpath-invalid",
+      "auth",
+      "missing-executable",
     ]),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     path: Schema.optional(ValidationIssuePath).annotate({

@@ -1,7 +1,7 @@
 import { annotateFailureContext } from "@lando/sdk/command-result";
 import type { EventError, ServiceDataVersionError, ServiceRestorePointError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, ServiceName, SnapshotId } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName, SnapshotId } from "@lando/sdk/schema";
 import { DataMover, EventService, StateStore } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { DateTime, Effect, Exit, Option } from "effect";
@@ -23,7 +23,7 @@ export type PrepareUpgrade = Effect.Effect<
 
 export const withUpgradeRestorePoints =
   (input: {
-    readonly plan: AppPlan;
+    readonly plan: AppPlanBase;
     readonly provider: PreparedRuntimeProvider;
     readonly upgrades: readonly DataUpgrade[];
     readonly stoppedChecks: readonly DataUpgrade[];

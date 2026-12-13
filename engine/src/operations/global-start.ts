@@ -1,17 +1,16 @@
 import { routerEnabled } from "@lando/engine/config/router-config";
-import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { type LoadGlobalPlanError, installAndLoadGlobalPlan } from "@lando/engine/global-app/catalog";
+import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/placement";
 import {
   appliedGlobalRouterStartupPlan,
   recordGlobalRouterStartupPlan,
   routerBackingServices,
-} from "@lando/engine/global-app/router-admission";
+} from "@lando/engine/global-app/routing";
 import { captureGlobalStartupAdmission } from "@lando/engine/global-app/startup-admission";
 import { completeStartup } from "@lando/engine/lifecycle/startup-completion";
 import { collectObservedConnections, startedServices } from "@lando/engine/operations/connection-collector";
 import { includeAvailableDependencies } from "@lando/engine/operations/ensure-global-services";
 import { requireSelectableGlobalRouter } from "@lando/engine/operations/global-consumer-admission";
-import { installAndLoadGlobalPlan } from "@lando/engine/operations/global-install";
-import type { LoadGlobalPlanError } from "@lando/engine/operations/global-plan";
 import {
   prepareGlobalReplacement,
   reconcileGlobalSiblings,

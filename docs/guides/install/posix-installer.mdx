@@ -50,7 +50,7 @@ After installing, the script prints the channel, platform, and installed path, t
 eval "$(<installed-path> shellenv)"
 ```
 
-Add that line to your shell profile to keep `lando` available in new terminals. On a terminal, the installer then asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes`, or run `lando setup` later yourself. Set `LANDO_INSTALL_RUN_SETUP=1` to run setup without the prompt, or `LANDO_INSTALL_SKIP_SETUP=1` to skip it. Without a terminal, the installer skips setup and prints the command to run.
+Add that line to your shell profile to keep `lando` available in new terminals. It is written for sh, bash, zsh, and ksh; [Keep lando on PATH in new terminals](./path-and-setup.mdx#keep-lando-on-path-in-new-terminals) has the line for fish, csh, and tcsh. On a terminal, the installer then asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes`, or run `lando setup` later yourself. Set `LANDO_INSTALL_RUN_SETUP=1` to run setup without the prompt, or `LANDO_INSTALL_SKIP_SETUP=1` to skip it. Without a terminal, the installer skips setup and prints the command to run.
 
 Verify the result:
 

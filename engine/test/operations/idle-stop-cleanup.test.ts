@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { ProxyError } from "@lando/sdk/errors";
-import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { PathsService, RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -30,7 +30,11 @@ test.each(
       const applied =
         kind === "global"
           ? globalPlanAt(root)
-          : { ...plan, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } };
+          : appliedPlanRecord({
+              ...plan,
+              root,
+              identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+            });
       const app = { kind, id: applied.id, root };
       const directories = [
         paths.hostProxyRunDir(app.id, root),
@@ -66,12 +70,12 @@ test.each(
               ),
               Effect.asVoid,
             )
-          : stopAppForTarget({}, { plan: applied, root, app }).pipe(
+          : stopAppForTarget({}, { phase: "applied", plan: applied, root, app }).pipe(
               Effect.provideService(RouterService, router),
               Effect.provideService(PathsService, paths),
               Effect.provide(
                 makeHarness({
-                  plannedApp: applied,
+                  plannedApp: { ...applied, events: {} },
                   appliedPlans: [applied],
                   providerCanInspectFileSync: false,
                   providerOverrides: {

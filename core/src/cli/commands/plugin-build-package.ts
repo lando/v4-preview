@@ -1,6 +1,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, resolve } from "node:path";
 
+import { isPathWithin } from "@lando/paths";
 import { PluginManifestError } from "@lando/sdk/errors";
 
 export interface PackageJson {
@@ -76,7 +77,7 @@ const exportSource = (value: unknown): string | undefined => {
 const normalizeEntrypoint = (pluginRoot: string, source: string): string => {
   const absolute = resolve(pluginRoot, source);
   const rel = relative(pluginRoot, absolute);
-  if (rel.startsWith("..") || resolve(pluginRoot, rel) !== absolute) {
+  if (!isPathWithin(pluginRoot, absolute) || resolve(pluginRoot, rel) !== absolute) {
     throw commandError(
       `Plugin export ${source} escapes its package directory.`,
       "Keep package.json#exports entries inside the plugin package root.",

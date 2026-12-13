@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { type AppPlan, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
@@ -10,50 +11,52 @@ import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const names = ["frontend", "database", "api"] as const;
 const selected = [ServiceName.make("api"), ServiceName.make("frontend")];
-const policyPlan = (accelerated: boolean, changedService?: string): AppPlan => ({
-  ...plan,
-  identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-  services: Object.fromEntries(
-    names.map((name) => [
-      name,
-      withAppMount(
-        { ...web, name: ServiceName.make(name) },
-        {
-          ...appMount,
-          source: plan.root,
-          realization: accelerated ? "accelerated" : "passthrough",
-          mountKey: "app-mount",
-          includes: [],
-          excludes: name === changedService ? ["cache"] : [],
-        },
-      ),
-    ]),
-  ),
-  fileSync: accelerated
-    ? names.map((name) => ({
-        engineId: "mutagen",
-        session: {
-          ...session,
-          service: ServiceName.make(name),
-          target: { ...session.target, name: `${plan.name}-${name}-app-mount` },
-          excludes: name === changedService ? ["cache", ".git"] : [".git"],
-        },
-      }))
-    : [],
-  fileSyncPolicy: {
-    ...(accelerated ? { engineId: "mutagen" } : {}),
-    reason: accelerated ? "explicit-engine" : "native-provider",
+const policyPlan = (accelerated: boolean, changedService?: string): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
     services: Object.fromEntries(
       names.map((name) => [
         name,
-        {
-          mode: accelerated ? "accelerated" : "ordinary",
-          reason: accelerated ? "explicit-engine" : "native-provider",
-        },
+        withAppMount(
+          { ...web, name: ServiceName.make(name) },
+          {
+            ...appMount,
+            source: plan.root,
+            realization: accelerated ? "accelerated" : "passthrough",
+            mountKey: "app-mount",
+            includes: [],
+            excludes: name === changedService ? ["cache"] : [],
+          },
+        ),
       ]),
     ),
-  },
-});
+    fileSync: accelerated
+      ? names.map((name) => ({
+          engineId: "mutagen",
+          session: {
+            ...session,
+            service: ServiceName.make(name),
+            target: { ...session.target, name: `${plan.name}-${name}-app-mount` },
+            excludes: name === changedService ? ["cache", ".git"] : [".git"],
+          },
+        }))
+      : [],
+    fileSyncPolicy: {
+      ...(accelerated ? { engineId: "mutagen" } : {}),
+      reason: accelerated ? "explicit-engine" : "native-provider",
+      services: Object.fromEntries(
+        names.map((name) => [
+          name,
+          {
+            mode: accelerated ? "accelerated" : "ordinary",
+            reason: accelerated ? "explicit-engine" : "native-provider",
+          },
+        ]),
+      ),
+    },
+    primaryService: plan.primaryService,
+  });
 
 const runSelectedInfo = async (
   desired: AppPlan,
@@ -132,7 +135,7 @@ test.each([
 test("selected info retains app-level engine changes", async () => {
   // Given matching service facts but a different verified engine in the desired plan.
   const applied = policyPlan(true);
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...applied,
     fileSync: applied.fileSync.map((entry) => ({ ...entry, engineId: "replacement" })),
     fileSyncPolicy: {
@@ -141,7 +144,8 @@ test("selected info retains app-level engine changes", async () => {
       reason: "explicit-engine",
       services: applied.fileSyncPolicy?.services ?? {},
     },
-  };
+    primaryService: applied.primaryService,
+  });
   // When inspecting selected services.
   const { info } = await runSelectedInfo(desired, applied);
   // Then app-level policy evidence still participates in the comparison.
@@ -153,11 +157,11 @@ test("selected info retains app-level engine changes", async () => {
 test("unscoped info retains desired-only services in the policy comparison", async () => {
   // Given a new service present only in desired policy.
   const applied = policyPlan(false);
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...applied,
     services: {
       ...applied.services,
-      [ServiceName.make("worker")]: { ...web, name: ServiceName.make("worker") },
+      [ServiceName.make("worker")]: makeServicePlanFixture({ ...web, name: ServiceName.make("worker") }),
     },
     fileSyncPolicy: {
       reason: "native-provider",
@@ -166,7 +170,8 @@ test("unscoped info retains desired-only services in the policy comparison", asy
         worker: { mode: "absent", reason: "absent-app-mount" },
       },
     },
-  };
+    primaryService: applied.primaryService,
+  });
   // When no service filter is supplied.
   const { info } = await runSelectedInfo(desired, applied, []);
   // Then the app-wide desired addition remains visible and pending.
@@ -177,7 +182,7 @@ test("unscoped info retains desired-only services in the policy comparison", asy
 const api = ServiceName.make("api");
 const database = ServiceName.make("database");
 const frontend = ServiceName.make("frontend");
-const electedApi: AppPlan = { ...policyPlan(false), primaryService: api };
+const electedApi: AppPlan = makeAppPlanFixture({ ...policyPlan(false), primaryService: api });
 const { primaryService: _elected, ...unelected } = electedApi;
 
 const primaryCases: ReadonlyArray<readonly [string, AppPlan]> = [

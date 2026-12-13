@@ -18,6 +18,14 @@ export {
   DATABASE_PORT_ENV_KEY,
   LANDO_DB_ENV_KEYS,
 } from "./families.ts";
+export {
+  MSSQL_ERROR_LOG_ENV,
+  MSSQL_ERROR_LOG_PATH,
+  MSSQL_LOG_BOOT_STARTED,
+  MSSQL_LOG_READY,
+  MSSQL_LOG_RECOVERY_COMPLETE,
+  mssqlBootRecoveredFragment,
+} from "./mssql-boot.ts";
 export type { MysqlFamily, MysqlFamilyTool } from "./mysql-family-tools.ts";
 export {
   mysqlFamilyToolArgv,

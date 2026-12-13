@@ -13,18 +13,17 @@ import { AbsolutePath, ToolingInputRevision } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { appConfigDescribeSpec } from "../../src/cli/command-specs/app/config/describe.ts";
-import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
-import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild.ts";
-import { listSpec as typedListSpec } from "../../src/cli/command-specs/apps/list.ts";
-import { metaConfigSpec } from "../../src/cli/command-specs/meta/config.ts";
+import { appConfigDescribeSpec } from "../../src/cli/command-specs/app-config.ts";
+import { infoSpec, rebuildSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { listSpec as typedListSpec } from "../../src/cli/command-specs/apps.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { mcpRegistryFromBuiltIns, mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { defaultIdsOf } from "../../src/cli/commands/meta/mcp-registry.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
-import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const listSpec: LandoCommandSpec = typedListSpec;
 
@@ -435,7 +434,7 @@ describe("buildCatalog", () => {
 
 describe("scratch MCP tools", () => {
   const registry = mcpRegistryFromBuiltIns(
-    builtInCommandEntries.filter(({ spec }) => spec.id.startsWith("apps:scratch:")),
+    loadedBuiltIns.filter(({ spec }) => spec.id.startsWith("apps:scratch:")),
   );
   const startId = "apps:scratch:start";
   const runId = "apps:scratch:run";

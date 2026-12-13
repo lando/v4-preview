@@ -6,6 +6,7 @@ import {
   RecipeSourceError,
   causeMessage,
 } from "@lando/sdk/errors";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { gitCloneUrl, splitSourceRef } from "@lando/source-acquisition/locator";
 import { Effect } from "effect";
@@ -18,7 +19,7 @@ import { recipeTransportEvidence } from "../source-support";
 import { parseRecipeYaml } from "./parser";
 
 export interface RemoteParentContext {
-  readonly onWarn?: (message: string) => void | Promise<void>;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
   readonly sources: SourceSession;
   readonly signal?: AbortSignal;
   readonly registryUrl?: string;

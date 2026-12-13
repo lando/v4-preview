@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PublishedEndpoint } from "@lando/sdk/schema";
-import { containerPortBindings } from "../src/plan.ts";
+import { containerPortBindings } from "../src/service-create-request.ts";
 import { copyInspectHostPorts } from "../src/service-publish-ports.ts";
 
 const fixed: PublishedEndpoint = {

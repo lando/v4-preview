@@ -1,5 +1,5 @@
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AbsolutePath, AppId, type AppPlan, type ResourceOwnership } from "@lando/sdk/schema";
+import { type AbsolutePath, AppId, type AppPlanBase, type ResourceOwnership } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -10,7 +10,7 @@ import { Effect } from "effect";
 export const resolveScratchTeardown = Effect.fn("ScratchApp.resolveTeardown")(function* (input: {
   readonly id: string;
   readonly lookupRoot: AbsolutePath;
-  readonly plan?: AppPlan;
+  readonly plan?: AppPlanBase;
 }) {
   const providers = yield* RuntimeProviderRegistry;
   const id = AppId.make(input.id);

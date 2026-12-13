@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import {
   type AppPlan,
+  BUILD_PREPARE_EXTENSION_KEY,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
   type BindMountPlan,
   type MountPlan,
   PortablePath,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 import { paths, previousHome, runNotice, runTransition, withHome } from "./volume-transition-support.ts";
@@ -25,10 +28,12 @@ const vendorShadow = {
   target: PortablePath.make("/app/vendor"),
   readOnly: false,
 } as const satisfies MountPlan;
-const withMounts = (...mounts: readonly MountPlan[]): AppPlan => ({
-  ...plan,
-  services: { [web.name]: { ...web, mounts } },
-});
+const withMounts = (...mounts: readonly MountPlan[]): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: makeServicePlanFixture({ ...web, mounts }) },
+    primaryService: plan.primaryService,
+  });
 const shadowedVendor = withMounts({ ...appMount, excludes: ["vendor"] }, vendorShadow);
 
 test.each([
@@ -48,21 +53,26 @@ test.each([
   expect(appliedReads).toBe(0);
 });
 
+const localCaTrust = {
+  id: "lando.security:local-ca-trust",
+  phase: "app",
+  command: ["sh", "-c", "trust"],
+  advisory: { code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED", message: "m", remediation: "r" },
+};
+
 test.each([
-  ["app", false],
-  ["build", true],
-] as const)("a removed shadow keeps the warning with a %s-phase step", async (phase, advisesReinstall) => {
+  ["an app-phase step", [{ id: "install", phase: "app", command: { command: ["install"] } }], false],
+  ["a build-phase step", [{ id: "install", phase: "build", command: { command: ["install"] } }], true],
+  // The local CA install reinstalls nothing the volume held.
+  ["only an advisory app step", [localCaTrust], true],
+] as const)("a removed shadow keeps the warning with %s", async (_label, buildSteps, advisesReinstall) => {
   const desired = {
     ...plan,
     services: {
       [web.name]: {
         ...web,
         mounts: [appMount],
-        extensions: {
-          [SERVICE_FEATURES_EXTENSION_KEY]: {
-            buildSteps: [{ id: "install", phase, command: { command: ["install"] } }],
-          },
-        },
+        extensions: { [SERVICE_FEATURES_EXTENSION_KEY]: { buildSteps } },
       },
     },
   };
@@ -80,6 +90,47 @@ test.each([
     advisesReinstall ? "Rerun the dependency install or other setup the service needs there." : undefined,
   );
   expect(body).not.toContain("lando rebuild");
+});
+
+test("a removed shadow does not advise a reinstall when a prepare job runs on the new container", async () => {
+  const desired = {
+    ...plan,
+    services: {
+      [web.name]: {
+        ...web,
+        mounts: [appMount],
+        extensions: { [BUILD_PREPARE_EXTENSION_KEY]: { job: "web-prepare", digest: "abc" } },
+      },
+    },
+  };
+  const warnings = await runNotice(shadowedVendor, desired);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.remediation).toBeUndefined();
+});
+
+test("a removed shadow warns once for its service, not again for the service's prepare job", async () => {
+  const job = ServiceName.make("web-prepare");
+  const prepared = (mounts: readonly MountPlan[]): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      services: {
+        [web.name]: makeServicePlanFixture({ ...web, mounts }),
+        [job]: makeServicePlanFixture({
+          ...web,
+          name: job,
+          mounts,
+          extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: String(web.name), digest: "abc" } },
+        }),
+      },
+      primaryService: plan.primaryService,
+    });
+  const warnings = await runNotice(
+    prepared([{ ...appMount, excludes: ["vendor"] }, vendorShadow]),
+    prepared([appMount]),
+  );
+  expect(warnings.map((warning) => warning.context)).toEqual([
+    { service: String(web.name), target: vendorShadow.target, store: vendorShadow.store },
+  ]);
 });
 
 test.each([

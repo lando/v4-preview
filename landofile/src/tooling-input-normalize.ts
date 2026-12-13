@@ -61,6 +61,7 @@ export const inspectToolingInput = (authored: {
       required: flag.required ?? false,
       ...(flag.alias === undefined ? {} : { alias: flag.alias }),
       ...(flag.description === undefined ? {} : { description: flag.description }),
+      ...(flag.prompt === undefined ? {} : { prompt: flag.prompt }),
     };
     if (sensitive) {
       flags.push({ ...fields, sensitive: true, boolean: flag.boolean ?? false });
@@ -111,6 +112,7 @@ export const inspectToolingInput = (authored: {
       order,
       required: arg.required ?? false,
       ...(arg.description === undefined ? {} : { description: arg.description }),
+      ...(arg.prompt === undefined ? {} : { prompt: arg.prompt }),
     };
     args.push(
       sensitive
@@ -137,8 +139,8 @@ export const inspectToolingInput = (authored: {
       canonicalJson({
         // Bump for admission/forwarding changes that do not alter declaration fields.
         semanticsVersion: 1,
-        flags: flags.map(({ description: _, ...semantic }) => semantic),
-        args: args.map(({ description: _, ...semantic }) => semantic),
+        flags: flags.map(({ description: _, prompt: __, ...semantic }) => semantic),
+        args: args.map(({ description: _, prompt: __, ...semantic }) => semantic),
         acceptsArguments,
       }),
     ),

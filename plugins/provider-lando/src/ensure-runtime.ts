@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { readManagedLinuxBundleInstall } from "@lando/container-runtime/podman/managed-status-io";
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
@@ -22,7 +23,7 @@ import {
   verifyReplacedServiceTransition,
 } from "./linux-runtime-health.ts";
 import { reapStaleLinuxRuntime } from "./linux-runtime-reaper.ts";
-import { validateManagedSocketPathLength } from "./managed-runtime-socket-path.ts";
+import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth } from "./native-health-runtime.ts";
 import { ensureManagedNft } from "./nft-provision.ts";
 import {
@@ -40,7 +41,6 @@ import {
 } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
-import { readInstalledVersion } from "./runtime-extract.ts";
 import { writeLaunchState } from "./runtime-launch-state.ts";
 import { type PodmanMachineRunner, ensureMacOSPodmanMachine, ensureWindowsPodmanMachine } from "./setup.ts";
 
@@ -147,7 +147,7 @@ const mapLaunchLockError = (
 
 interface InstalledRuntime {
   /** Version marker of the runtime installed in the runtime bin directory, read once per ensure. */
-  readonly installedRuntimeVersion?: string | undefined;
+  readonly installedRuntimeVersion: string;
 }
 
 const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
@@ -237,59 +237,91 @@ const verifyRuntimeReachable = (deps: EnsureRuntimeDeps): Effect.Effect<void, Pr
     ),
   );
 
-const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(function* (
-  input: EnsureRuntimeDeps & LinuxRuntimeHealthDeps,
-): Effect.fn.Return<void, ProviderUnavailableError> {
-  const socketPathError = validateManagedSocketPathLength(input.socketPath);
-  if (socketPathError !== undefined) return yield* Effect.fail(socketPathError);
-  // Every owned launch records the installed version, and only a scheduler-bearing runtime opts
-  // its service in. An older runtime's launch identity stays unchanged, so it is never relaunched.
-  const installedRuntimeBinDir =
-    input.runtimeBinDir ?? (input.podmanBin.includes("/") ? dirname(input.podmanBin) : undefined);
-  const installedRuntimeVersion =
-    installedRuntimeBinDir === undefined ? undefined : yield* readInstalledVersion(installedRuntimeBinDir);
-  const serviceHealthchecks = runtimeSchedulesNativeHealth(installedRuntimeVersion);
-  const deps: EnsureRuntimeDeps & LinuxRuntimeHealthDeps & InstalledRuntime = {
-    ...input,
-    installedRuntimeVersion,
-    serviceHealthchecks,
-  };
-  const helpers = Effect.gen(function* () {
-    if (deps.catatonitProvision !== undefined) {
-      yield* ensureManagedCatatonit(deps.catatonitProvision);
-    }
-    const runtimeBinDir = deps.runtimeBinDir ?? deps.catatonitProvision?.runtimeBinDir;
-    if (runtimeBinDir !== undefined) {
-      yield* writeManagedRuntimeContainersConf({
-        runtimeBinDir,
-        runtimeConfigDir: deps.configDir,
-        serviceHealthchecks,
-      });
-    }
-    if (deps.nftProvision !== undefined) {
-      const runtimeBinDir = deps.podmanBin.includes("/")
-        ? deps.podmanBin.slice(0, deps.podmanBin.lastIndexOf("/"))
-        : undefined;
-      if (runtimeBinDir !== undefined) {
-        yield* ensureManagedNft({
-          runtimeBinDir,
-          download: deps.nftProvision.download,
-          cacheDir: deps.nftProvision.cacheDir,
-          platform: deps.platform,
-          arch: deps.nftProvision.arch ?? process.arch,
-        });
-      }
-    }
+const managedBundleNotInstalledError = (
+  podmanBin: string,
+  runtimeBinDir?: string,
+): ProviderUnavailableError =>
+  new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "setup",
+    message: "The managed runtime bundle is not installed.",
+    remediation: "Run `lando setup` to install the managed runtime.",
+    details: runtimeBinDir === undefined ? { podmanBin } : { podmanBin, runtimeBinDir },
   });
+
+const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(function* (
+  rawInput: EnsureRuntimeDeps,
+): Effect.fn.Return<void, ProviderUnavailableError> {
+  const socketPathError = validateManagedSocketPath(rawInput.socketPath);
+  if (socketPathError !== undefined) return yield* Effect.fail(socketPathError);
+  const privateRuntimeDir =
+    rawInput.privateRuntimeDir ?? (yield* resolveManagedRuntimeDir(dirname(rawInput.runRoot)));
+  const input: EnsureRuntimeDeps & LinuxRuntimeHealthDeps = { ...rawInput, privateRuntimeDir };
   const eligibility =
-    deps.delegatedScope === undefined
+    input.delegatedScope === undefined
       ? undefined
-      : delegatedLaunchEligibility(deps.platform, deps.delegatedScope);
+      : delegatedLaunchEligibility(input.platform, input.delegatedScope);
   const scope: PodmanServiceScope | undefined =
     eligibility?.eligible === true
       ? { systemdRun: eligibility.systemdRun, userRuntimeDir: eligibility.userRuntimeDir }
       : undefined;
   const repair = Effect.gen(function* () {
+    const installedRuntimeBinDir =
+      input.runtimeBinDir ?? (input.podmanBin.includes("/") ? dirname(input.podmanBin) : undefined);
+    if (installedRuntimeBinDir === undefined) {
+      return yield* Effect.fail(managedBundleNotInstalledError(input.podmanBin));
+    }
+    const install = yield* Effect.tryPromise({
+      try: () => readManagedLinuxBundleInstall(installedRuntimeBinDir, input.podmanBin),
+      catch: (cause) =>
+        new ProviderUnavailableError({
+          providerId: "lando",
+          operation: "setup",
+          message: "The managed runtime installation could not be inspected.",
+          remediation: "Restore read access to the managed runtime files or rerun `lando setup`.",
+          details: { podmanBin: input.podmanBin, runtimeBinDir: installedRuntimeBinDir },
+          cause,
+        }),
+    });
+    if (!install.installed) {
+      return yield* Effect.fail(managedBundleNotInstalledError(input.podmanBin, installedRuntimeBinDir));
+    }
+    // Every owned launch records the installed version, and only a scheduler-bearing runtime opts
+    // its service in. An older runtime's launch identity stays unchanged, so it is never relaunched.
+    const installedRuntimeVersion = install.version;
+    const serviceHealthchecks = runtimeSchedulesNativeHealth(installedRuntimeVersion);
+    const deps: EnsureRuntimeDeps & LinuxRuntimeHealthDeps & InstalledRuntime = {
+      ...input,
+      installedRuntimeVersion,
+      serviceHealthchecks,
+    };
+    const helpers = Effect.gen(function* () {
+      if (deps.catatonitProvision !== undefined) {
+        yield* ensureManagedCatatonit(deps.catatonitProvision);
+      }
+      const runtimeBinDir = deps.runtimeBinDir ?? deps.catatonitProvision?.runtimeBinDir;
+      if (runtimeBinDir !== undefined) {
+        yield* writeManagedRuntimeContainersConf({
+          runtimeBinDir,
+          runtimeConfigDir: deps.configDir,
+          serviceHealthchecks,
+        });
+      }
+      if (deps.nftProvision !== undefined) {
+        const runtimeBinDir = deps.podmanBin.includes("/")
+          ? deps.podmanBin.slice(0, deps.podmanBin.lastIndexOf("/"))
+          : undefined;
+        if (runtimeBinDir !== undefined) {
+          yield* ensureManagedNft({
+            runtimeBinDir,
+            download: deps.nftProvision.download,
+            cacheDir: deps.nftProvision.cacheDir,
+            platform: deps.platform,
+            arch: deps.nftProvision.arch ?? process.arch,
+          });
+        }
+      }
+    });
     yield* deps.setupProgress?.helpers(helpers) ?? helpers;
     if ((yield* linuxRuntimeIsHealthy(deps)) && !(yield* needsDelegatedRelaunch(deps, scope))) {
       const adopted =
@@ -401,8 +433,8 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
           );
     yield* deps.setupProgress?.readiness(readiness) ?? readiness;
   });
-  const launchAndReadiness = (deps.withLaunchLock?.(repair) ?? repair).pipe(
-    mapFailures((cause) => mapLaunchLockError(deps, cause)),
+  const launchAndReadiness = (input.withLaunchLock?.(repair) ?? repair).pipe(
+    mapFailures((cause) => mapLaunchLockError(input, cause)),
   );
   yield* launchAndReadiness;
 });
@@ -480,7 +512,5 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
         );
   }
 
-  const privateRuntimeDir =
-    deps.privateRuntimeDir ?? (yield* resolveManagedRuntimeDir(dirname(deps.runRoot)));
-  return yield* ensureLinuxRuntime({ ...deps, privateRuntimeDir });
+  return yield* ensureLinuxRuntime(deps);
 });

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/socket-url";
 
 import type { BundleCommandRunner } from "./assemble-runtime-bundle.ts";
 
@@ -243,7 +244,7 @@ export const verifyManagedLinuxPodman = async (
       "system",
       "service",
       "--time=0",
-      `unix://${socketPath}`,
+      managedPodmanSocketUrl(socketPath),
       "--help",
     ]);
   } catch (cause) {

@@ -3,7 +3,7 @@ import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-own
 import { unusedAppVolumeMatcher } from "@lando/container-runtime/planned-volume-proof";
 import type { StorageListResult } from "@lando/sdk/app";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type AppRef,
   LANDO_DATA_ROOT_LABEL,
   planAppIdentity,
@@ -39,7 +39,7 @@ const metadataLookup = { metadataOnly: true } as const;
  */
 export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function* (input: {
   readonly app: AppRef;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
 }) {
   const { app, plan } = input;
   const placement = yield* resolveAppPlacement(app, plan.provider);
@@ -112,7 +112,7 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
   );
 });
 
-const plannedStores = (plan: AppPlan): readonly Omit<Store, "presence">[] =>
+const plannedStores = (plan: AppPlanBase): readonly Omit<Store, "presence">[] =>
   plan.stores.map((store) => {
     const mounts = mountedVolumes(plan, store.name);
     const [first] = mounts;

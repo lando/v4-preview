@@ -234,11 +234,18 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     expect(web.healthcheck).toBeUndefined();
     expect(String(web.workingDirectory)).toBe("/app");
     expect(String(serviceAppMount(web)?.target)).toBe("/app");
+    // The default HTTPS route makes the service trust the local root, which is its only other bind.
     expect(
       web.mounts.filter(
         (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
       ),
-    ).toEqual([]);
+    ).toEqual([
+      expect.objectContaining({
+        type: "bind",
+        origin: "derived",
+        target: "/etc/lando/certs/lando-local-ca.pem",
+      }),
+    ]);
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.22");
     expect(web.environment.LANDO_APP_ROOT).toBe("/app");
     expect(web.environment.GOPATH).toBe("/go");

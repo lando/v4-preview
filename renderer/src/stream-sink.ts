@@ -26,14 +26,28 @@ import {
 } from "@lando/sdk/command-result";
 import type { CommandResultFormat } from "@lando/sdk/schema";
 import { Renderer, StreamFrameSink, type StreamFrameSinkFrame } from "@lando/sdk/services";
-import { Clock, Effect, type Fiber, Layer, Option, Scope, Semaphore } from "effect";
+import { Clock, DateTime, Effect, type Fiber, Layer, Option, Scope, Semaphore } from "effect";
 import { RendererHost } from "./host.ts";
 
 interface FramedMetadata {
   readonly _tag: "stdout" | "stderr";
-  readonly service?: string;
-  readonly source?: string;
+  readonly service?: string | undefined;
+  readonly source?: string | undefined;
 }
+
+/**
+ * One line of service output as text shows it, for live and collected output
+ * alike: `<service> <stream> [<source>]: <timestamp> <line>`. The timestamp is
+ * epoch milliseconds; one that is no valid instant is left out.
+ */
+export const labeledOutputLine = (label: FramedMetadata, line: string, timestamp?: number): string => {
+  const instant = timestamp === undefined ? Option.none() : DateTime.make(timestamp);
+  const text = Option.isNone(instant) ? line : `${DateTime.formatIso(instant.value)} ${line}`;
+  if (label.service === undefined) return text;
+  return label.source === undefined
+    ? `${label.service} ${label._tag}: ${text}`
+    : `${label.service} ${label._tag} [${label.source}]: ${text}`;
+};
 
 interface Channel {
   readonly frame: FramedMetadata;
@@ -89,7 +103,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
         redactor,
         ...common,
         // Text output prefixes each delivered chunk, so a record stays one line.
-        ...(format === "text" ? { maxPieceBytes: Number.MAX_SAFE_INTEGER } : {}),
+        ...(format === "text" ? { maxPieceBytes: Number.MAX_SAFE_INTEGER, trackTimestamps: true } : {}),
       });
     } else if (format === "json") {
       live = createLiveChannel({ kind: "bytes", redactor: bodyRedactor, ...common });
@@ -112,13 +126,6 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       : encodeStreamStderrFrame(options);
   };
 
-  const writeText = (channel: Channel, line: string): string =>
-    channel.frame.service === undefined
-      ? `${line}\n`
-      : channel.frame.source === undefined
-        ? `${channel.frame.service} ${channel.frame._tag}: ${line}\n`
-        : `${channel.frame.service} ${channel.frame._tag} [${channel.frame.source}]: ${line}\n`;
-
   const writeRaw = (channel: Channel, bytes: Uint8Array) =>
     bytes.length === 0
       ? Effect.void
@@ -133,10 +140,10 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       if (format === "json") {
         yield* renderer.output.stdout(`${yield* encodeFrame(channel, delivered.chunk)}\n`);
       } else {
-        // Record chunks carry their own terminator; the text prefix supplies it.
+        // Record chunks carry their own terminator; the labeled line gets it back.
         const line = delivered.chunk.endsWith("\n") ? delivered.chunk.slice(0, -1) : delivered.chunk;
         const output = channel.frame._tag === "stderr" ? renderer.output.stderr : renderer.output.stdout;
-        yield* output(writeText(channel, line));
+        yield* output(`${labeledOutputLine(channel.frame, line, delivered.timestamp)}\n`);
       }
       channel.live.shift();
     }
@@ -206,7 +213,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     }
     if (frame.kind === "record") {
       if (channel.live.kind !== "record") return;
-      channel.live.feed(frame.chunk);
+      channel.live.feed(frame.chunk, frame.timestamp);
       yield* drain(channel);
       return;
     }

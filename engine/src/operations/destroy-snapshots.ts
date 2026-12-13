@@ -1,6 +1,6 @@
 import {
   type AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type SnapshotInfo,
   appIdentityKey,
   planAppIdentity,
@@ -39,7 +39,7 @@ export const removeSnapshots = Effect.fn("AppOperation.removeSnapshots")(functio
 });
 
 export const scratchOwnedSnapshots = Effect.fn("AppOperation.scratchOwnedSnapshots")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
 ) {
   const mover = yield* DataMover;
   const snapshots = yield* mover.listSnapshots({ ownerKey: planAppIdentity(plan).ownerKey });

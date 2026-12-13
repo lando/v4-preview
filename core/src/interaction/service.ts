@@ -205,9 +205,9 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     isTtyStdin(stdin) && "isTTY" in stderr && stderr.isTTY === true;
   const id = deps.id ?? STDIO_INTERACTION_ID;
   const defaultMode: PromptMode = deps.defaultMode ?? "auto";
-  // One reader per service instance: buffered-ahead stdin survives across batches.
+  // One reader per service instance; it hands unread input back to stdin after every read.
   const lineReader: PromptLineReader = createLineReader(stdin);
-  // Serialize batches: the shared reader and its buffer are mutable single-stream state.
+  // Serialize batches: every batch reads the one stdin stream.
   const promptLock = Semaphore.makeUnsafe(1);
 
   const buildIo = (
@@ -260,6 +260,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
                   ...collect,
                   interactiveDriver: {
                     readRaw: (request) => driver.readRaw(request, signal),
+                    ...(driver.declines === undefined ? {} : { declines: driver.declines }),
                   },
                 };
           let settled = false;

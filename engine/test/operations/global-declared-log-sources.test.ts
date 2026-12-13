@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { AbsolutePath, LogSourceId, ServiceName } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-import { readGlobalLandofile } from "../../src/operations/global-plan.ts";
+import { readGlobalLandofile } from "../../src/global-app/catalog.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { globalPolicyFixture } from "./global-policy-fixture.ts";

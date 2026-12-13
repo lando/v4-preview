@@ -8,7 +8,7 @@ import {
   failOnFailedProvider,
   metaSnapshotsGcSpec,
   snapshotGcOptionsFromInput,
-} from "../../src/cli/command-specs/meta/snapshots/gc";
+} from "../../src/cli/command-specs/meta-basic";
 import { orphanedSnapshotsDoctor } from "../../src/cli/commands/doctor-orphaned-snapshots";
 import { renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc";
 

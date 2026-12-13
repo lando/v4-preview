@@ -1,0 +1,24 @@
+# lando-lint: expect-invalid lando3 tooling tasks that read their service from an option
+name: service-option-demo
+services:
+  web:
+    type: node:22
+  worker:
+    type: node:22
+tooling:
+  node-version:
+    service: :service
+    cmd: node --version
+    options:
+      service:
+        default: web
+        alias:
+          - s
+        describe: Run node in another service
+  node-env:
+    service: :host
+    cmd: env
+    options:
+      host:
+        default: web
+        describe: Print the environment of another service

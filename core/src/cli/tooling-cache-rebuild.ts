@@ -3,6 +3,7 @@ import {
   type AppCommandCacheReadResult,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
+import { activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { type DiscoveryOperation, currentDiscoveryOperation } from "@lando/landofile/operation-scope";
@@ -12,9 +13,8 @@ import { Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { refreshAppCache } from "./commands/app-cache-refresh";
-import { activeRendererMode, activeResultFormat, emitDiagnosticLine } from "./compiled-session";
+import { emitDiagnosticLine } from "./compiled-runtime";
 import { readConfigCliGlobals } from "./config-cli-globals";
-import { isMachineResultFormat } from "./format-flags";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 import type { ReadCliAppCommandCacheOptions } from "./tooling-command-cache";
 
@@ -64,21 +64,22 @@ const withSlowRebuildNotice = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   Effect.flatMap(CliInvocation, (invocation) =>
     // Progress belongs to an interactive terminal: piped stderr and machine output never gain a line.
-    enabled &&
-    invocation.io.isTTY === true &&
-    activeRendererMode() !== "json" &&
-    !isMachineResultFormat(activeResultFormat())
+    enabled && invocation.io.isTTY === true && activeRendererMode() !== "json"
       ? Effect.gen(function* () {
           const notice = yield* Effect.forkChild(
             Effect.sleep(SLOW_REBUILD_NOTICE_DELAY).pipe(
               // Routing can start before the configured renderer is applied, so a config-selected
               // json renderer is checked here, only once a rebuild is already slow. An unreadable
               // config skips this cosmetic line; the rebuild and the command report that error.
-              Effect.andThen(Effect.tryPromise(() => readConfigCliGlobals(invocation.env))),
+              Effect.andThen(
+                Effect.tryPromise(() => readConfigCliGlobals(invocation.env, invocation.coldConfig)),
+              ),
               Effect.flatMap((config) =>
                 config.renderer === "json"
                   ? Effect.void
-                  : Effect.promise(() => emitDiagnosticLine(slowRebuildNotice(receipt), invocation)),
+                  : Effect.promise(() =>
+                      emitDiagnosticLine(slowRebuildNotice(receipt), invocation, activeRendererMode()),
+                    ),
               ),
               Effect.catchTag("UnknownError", () => Effect.void),
             ),

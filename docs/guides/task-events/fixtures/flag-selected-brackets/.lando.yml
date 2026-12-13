@@ -1,0 +1,20 @@
+name: flag-selected-brackets
+primary: web
+services:
+  web:
+    type: node:22
+  worker:
+    type: node:22
+tooling:
+  build:
+    service: ":target"
+    flags:
+      target:
+        default: web
+        choices: [web, worker]
+    cmd: echo body
+events:
+  pre-build:
+    - cmd: echo before
+  post-build:
+    - cmd: echo after

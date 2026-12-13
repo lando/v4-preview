@@ -165,6 +165,19 @@ describe("Linux runtime bundle build engines", () => {
     expect(calls).toEqual([]);
   });
 
+  test("the Lando runtime percent-encodes special socket path characters in its --url argument", async () => {
+    await withLandoRuntime(async (paths) => {
+      const { runner, calls } = recordingRunner({ outputs: { info: "linux/amd64" } });
+      const engine = landoRuntimeBuildEngine(runner, {
+        runtimeBinDir: paths.runtimeBinDir,
+        providerSocketPath: "/tmp/lando dir/#100%25?q/podman.sock",
+      });
+
+      expect(await engine.probe()).toBe("linux/amd64");
+      expect(calls[0]?.[3]).toBe("unix:///tmp/lando%20dir/%23100%2525%3Fq/podman.sock");
+    });
+  });
+
   describe("engine selection", () => {
     const engine = (
       id: LinuxBundleBuildEngine["id"],

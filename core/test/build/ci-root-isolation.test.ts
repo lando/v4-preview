@@ -1,78 +1,68 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
+import * as Schema from "effect/Schema";
 
-import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
-import { renderNightlyWorkflow } from "../../../scripts/build-nightly-workflow.ts";
-import { renderProviderMatrixWorkflow } from "../../../scripts/build-provider-matrix-workflow.ts";
-
+const repoRoot = resolve(import.meta.dirname, "../../..");
 const rootKeys = Object.values(ROOT_ENV_VARIABLES);
 
-test.each([
-  {
-    workflow: renderCiWorkflow,
-    job: "provider-integration-linux-x64-runner",
-    before: "Prepare provider via lando setup",
-  },
-  {
-    workflow: renderCiWorkflow,
-    job: "provider-integration-windows-x64",
-    before: "Download current-commit Windows runtime bundle",
-  },
-  {
-    workflow: renderCiWorkflow,
-    job: "guide-scenarios-linux-x64-runner",
-    before: "Run generated guide scenarios",
-  },
-  {
-    workflow: renderCiWorkflow,
-    job: "guide-e2e-linux-x64-runner",
-    before: "Prepare provider via lando setup",
-  },
-  { workflow: renderCiWorkflow, job: "container-helper", before: "Set up Lando with Docker" },
-  {
-    workflow: renderNightlyWorkflow,
-    job: "provider-lando-e2e-linux-x64",
-    before: "Prepare provider via lando setup",
-  },
-  {
-    workflow: renderNightlyWorkflow,
-    job: "service-listeners-linux-x64",
-    before: "Prepare provider via lando setup",
-  },
-  {
-    workflow: renderNightlyWorkflow,
-    job: "published-manifest-setup-linux-x64",
-    before: "Prepare provider via lando setup",
-  },
-  {
-    workflow: renderNightlyWorkflow,
-    job: "mysql-arm-client-linux-arm64",
-    before: "Prepare provider via lando setup against the current-commit manifest",
-  },
-  {
-    workflow: renderNightlyWorkflow,
-    job: "file-sync-contract-linux-x64",
-    before: "Run file-sync contract matrix",
-  },
-  {
-    workflow: renderProviderMatrixWorkflow,
-    job: "provider-contracts",
-    before: "Prepare managed Lando provider",
-  },
-])("$job establishes four inherited roots before $before", ({ workflow, job, before }) => {
-  const block = workflow()
-    .split(/\n(?= {2}[\w-]+:)/)
-    .find((entry) => entry.startsWith(`  ${job}:`));
-  if (block === undefined) throw new Error(`Missing job: ${job}`);
-  const consumer = block.indexOf(before);
-  expect(consumer).toBeGreaterThan(0);
-  for (const key of rootKeys) {
-    const assignment = block.indexOf(`echo "${key}=$RUNNER_TEMP/`);
-    expect(assignment).toBeGreaterThan(0);
-    expect(assignment).toBeLessThan(consumer);
-    expect(block).toMatch(new RegExp(`echo "${key}=.*" >> "\\$GITHUB_ENV"`));
-    expect(block).not.toMatch(new RegExp(`^ +${key}:`, "m"));
-  }
-  expect(block).not.toContain("$HOME/.local/share/lando");
-  expect(block).not.toContain("$HOME/.cache/lando");
+const WorkflowJobs = Schema.Struct({
+  jobs: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      steps: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            name: Schema.optionalKey(Schema.String),
+            uses: Schema.optionalKey(Schema.String),
+            with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+            run: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
 });
+
+test("setup-ci composite action exports every isolated Lando root via GITHUB_ENV", async () => {
+  const action = await Bun.file(resolve(repoRoot, ".github/actions/setup-ci/action.yml")).text();
+  for (const key of rootKeys) {
+    expect(action).toMatch(new RegExp(`echo "${key}=\\$base/.*>> "\\$GITHUB_ENV"`));
+  }
+  expect(action).not.toContain("$HOME/.local/share/lando");
+  expect(action).not.toContain("$HOME/.cache/lando");
+});
+
+test.each([
+  { workflow: "ci.yml", job: "provider-integration-linux-x64-runner" },
+  { workflow: "ci.yml", job: "provider-integration-windows-x64" },
+  { workflow: "ci.yml", job: "guide-scenarios-linux-x64-runner" },
+  { workflow: "ci.yml", job: "guide-e2e-linux-x64-runner" },
+  { workflow: "ci.yml", job: "container-helper" },
+  { workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" },
+  { workflow: "nightly.yml", job: "service-listeners-linux-x64" },
+  { workflow: "nightly.yml", job: "published-manifest-setup-linux-x64" },
+  { workflow: "nightly.yml", job: "mysql-arm-client-linux-arm64" },
+  { workflow: "nightly.yml", job: "file-sync-contract-linux-x64" },
+  { workflow: "provider-matrix.yml", job: "provider-contracts" },
+])(
+  "$workflow:$job enables root isolation via setup-ci before running workload steps",
+  async ({ workflow, job }) => {
+    const parsed = Schema.decodeUnknownSync(WorkflowJobs)(
+      Bun.YAML.parse(await Bun.file(resolve(repoRoot, ".github/workflows", workflow)).text()),
+    );
+    const entry = parsed.jobs[job];
+    if (entry === undefined) throw new Error(`Missing job ${job} in ${workflow}`);
+    for (const key of rootKeys) {
+      expect(entry.env?.[key]).toBeUndefined();
+    }
+    const steps = entry.steps ?? [];
+    const setupIndex = steps.findIndex(
+      (step) => step.uses === "./.github/actions/setup-ci" && String(step.with?.["isolate-roots"]) === "true",
+    );
+    expect(setupIndex).toBeGreaterThanOrEqual(0);
+    // setup-ci runs right after checkout (index 1) before any workload or provider step.
+    expect(setupIndex).toBe(1);
+  },
+);

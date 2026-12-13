@@ -33,6 +33,8 @@ export const publishIfUnchanged = <EStale, EWrite>(options: {
   readonly file: string;
   readonly content: string;
   readonly snapshot: ConfigSnapshot;
+  /** Permission bits of the published file; the default leaves them to the umask. */
+  readonly mode?: number;
   readonly stale: () => EStale;
   readonly writeFailure: (cause: unknown) => EWrite;
 }): Effect.Effect<void, EStale | EWrite> =>
@@ -40,6 +42,7 @@ export const publishIfUnchanged = <EStale, EWrite>(options: {
     Effect.scoped(
       writeFileAtomicScoped(options.file, options.content, {
         createOnly: options.snapshot === undefined,
+        ...(options.mode === undefined ? {} : { mode: options.mode }),
         beforeCommit: async () => {
           if (!configSnapshotsMatch(options.snapshot, await readConfigSnapshotBytes(options.file)))
             throw new AtomicCommitAborted();

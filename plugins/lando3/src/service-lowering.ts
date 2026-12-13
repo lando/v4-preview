@@ -59,12 +59,11 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
   const nested = raw
     ? lowerComposeFields(service.services ?? {}, ctx, { basePath: ["services"] })
     : { patch: {}, diagnostics: [] };
-  const hooks = lowerBuildHooks(service, ctx, {
-    ...(typeof service.meUser === "string" ? { meUser: service.meUser } : {}),
-    hasComposeBuild:
-      overrides.patch.build !== undefined ||
-      (hasPlainObjectPrototype(nested.patch) && nested.patch.build !== undefined),
-  });
+  const hooks = lowerBuildHooks(
+    service,
+    ctx,
+    typeof service.meUser === "string" ? { meUser: service.meUser } : {},
+  );
   if (service.api === 4) return mergePatches(lowerApi4Service(service, ctx), hooks, overrides);
   if (raw) {
     return mergePatches(lowerRawService(service, ctx, nested), overrides, hooks);

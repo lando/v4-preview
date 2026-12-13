@@ -18,26 +18,27 @@ variables are derived from `port:` and must not disagree with it; ordinary
 host and framework environment defaults remain overridable.
 
 The table below lists the `framework:` values `@lando/service-lando` ships
-presets for today. Python, Ruby, and Go reject values outside their list; PHP
-and Node accept other names without adding a preset. The generated [service type version reference](../../docs/reference/service-types.mdx)
+presets for today. Only `php`, `python`, and `ruby` accept `framework:` (and
+each rejects values outside its list); every other service type rejects
+`framework:` because it has no framework presets. The generated [service type version reference](../../docs/reference/service-types.mdx)
 lists the shipped runtime matrix and pinned artifacts directly from ServiceType metadata.
 
 | Type       | Supported `framework:` values        | Notes                                                                                                                       |
 | ---------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `php`      | `wordpress`                          | Stock images include mysqli; `wordpress` installs checksum-verified WP-CLI, and sets `WP_CLI_ALLOW_ROOT=1`. Every stock PHP image gets `conf.d/10-lando-baseline.ini` (`memory_limit = 512M`, `post_max_size = 128M`, `upload_max_filesize = 100M`, CLI and web); `ini:` on the service overrides it: a flat map of php.ini directive names that Lando renders to `conf.d/zzz-landofile.ini`, read after every other ini file and applied by `lando restart` without an image rebuild. See [Change PHP settings](../../docs/guides/services/php-settings.mdx). Uses `webroot:` (relative to the app mount, default `.`) and `allowOverride:` (default `false`). Other framework names add no PHP preset. |
-| `node`     | `none`                               | Bare `node` uses a version inferred from `.nvmrc` and compatible `package.json` engines under optional `packageRoot`. Catalog Node types provision the exact Yarn or pnpm pin from the nearest declaring `package.json` and share npm and pnpm downloads across apps unless `packageCache: false`. A custom image or replacement Compose build owns its toolchain. Set `command:` to start a dev server; Node has no framework presets. |
+| `php`      | `wordpress`, `none`                  | Stock images include mysqli; `wordpress` installs checksum-verified WP-CLI, and sets `WP_CLI_ALLOW_ROOT=1`. Every stock PHP image gets `conf.d/10-lando-baseline.ini` (`memory_limit = 512M`, `post_max_size = 128M`, `upload_max_filesize = 100M`, CLI and web); `ini:` on the service overrides it: a flat map of php.ini directive names that Lando renders to `conf.d/zzz-landofile.ini`, read after every other ini file and applied by `lando restart` without an image rebuild. See [Change PHP settings](../../docs/guides/services/php-settings.mdx). Uses `webroot:` (relative to the app mount, default `.`) and `allowOverride:` (default `false`). |
+| `node`     | n/a                                  | Bare `node` uses a version inferred from `.nvmrc` and compatible `package.json` engines under optional `packageRoot`. Catalog Node types provision the exact Yarn or pnpm pin from the nearest declaring `package.json` and share npm and pnpm downloads across apps unless `packageCache: false`. A custom image or replacement Compose build owns its toolchain. Set `command:` to start a dev server; Node has no framework presets and rejects `framework:`. |
 | `python`   | `django`, `fastapi`, `flask`, `none` | Stock images include pinned `uv` across rebuilds; custom images own their toolchain. Framework presets set port (django/fastapi 8000, flask 5000) and environment defaults. |
-| `ruby`     | `rails`, `none`                      | `rails` defaults to `webroot: public`; `none` defaults to `.`. Set `webroot:` directly to override either context default. Rails also supplies development environment defaults. |
-| `go`       | `none`                               | Only `framework: none` is accepted. There are no presets for Echo, Fiber, Gin, Chi, or other Go web frameworks; author `port:`, `environment:`, and `command:` for them directly.    |
+| `ruby`     | `rails`, `sinatra`, `none`           | `rails` defaults to `webroot: public`; `sinatra` and `none` default to `.`. Sinatra uses port 4567; Rails and plain Ruby use 3000. Set `webroot:` or `port:` to override these defaults. Rails also supplies development environment defaults. |
+| `go`       | n/a                                  | Go has no framework presets (Echo, Fiber, Gin, Chi, or others) and rejects `framework:`. Lando sets `PORT` (default `8080`); author `port:`, `environment:`, and `command:` directly. |
 | `dotnet`   | n/a                                  | Uses the .NET SDK image, mounts the app at `/app`, and persists the NuGet package cache. |
 | `mssql`    | n/a                                  | Runs SQL Server Developer Edition with persistent database storage and `sqlcmd` tooling. |
 | `phpmyadmin` | n/a                                | Serves phpMyAdmin and wires it to app-local MySQL or MariaDB services unless `hosts:` is set. |
 | `adminer` | n/a | Serves Adminer and wires it to app-local PostgreSQL, MySQL, MariaDB, and declared SQLite files. |
 
-The data-store, search-engine, and webserver `ServiceType`s (`mariadb`,
+The data-store, search-engine, base, and webserver `ServiceType`s (`mariadb`,
 `mysql`, `mssql`, `postgres`, `mongodb`, `redis`, `valkey`, `memcached`, `rabbitmq`,
 `minio`, `localstack`, `mailpit`, `mailhog`, `solr`, `elasticsearch`, `opensearch`, `meilisearch`,
-`phpmyadmin`, `adminer`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `compose`) do not accept a `framework:` field.
+`phpmyadmin`, `adminer`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `lando`, `compose`) do not define framework presets and reject `framework:`.
 
 ## Authored web settings
 
@@ -53,13 +54,13 @@ Yarn Classic before 1.22.21 can still reject a conflicting project manifest.
 Global installs such as `pnpm add -g` and `yarn global` are outside the guarantee.
 An edited pin takes effect on the next converging `lando start`.
 
-Ruby resolves `webroot:` relative to `appMount.target` (default `/app`) or accepts an absolute container path. For example, `framework: rails` with `webroot: frontend/public` sets `LANDO_WEBROOT` and the Ruby extension webroot to `/app/frontend/public`. This does not change the working directory or start Rails; author `workingDirectory:` and `command:` as needed. With `appMount: false`, Ruby omits implicit context defaults. An explicit relative or absolute `webroot:` then fails planning unless another composed feature declares and handles it. Remove the authored root or enable the mount to use built-in Ruby context.
+Ruby resolves `webroot:` relative to `appMount.target` (default `/app`) or accepts an absolute container path. For example, `framework: rails` with `webroot: frontend/public` sets `LANDO_WEBROOT` and the Ruby extension webroot to `/app/frontend/public`. This does not change the working directory or start Rails; author `working_dir:` and `command:` as needed. With `appMount: false`, Ruby omits implicit context defaults. An explicit relative or absolute `webroot:` then fails planning unless another composed feature declares and handles it. Remove the authored root or enable the mount to use built-in Ruby context.
 
 Explicit `webroot:` requires a final feature whose `validateEffective` callback returns `webroot` in `handledServiceFields`. A `config.webroot` property alone does not claim support. The feature must use the root for its supported context or generated server configuration; the claim does not promise HTTP serving. If no active feature handles the field, planning rejects the authored root before cache lookup.
 
 Ruby, Python, and Go retain the direct-argv keep-alive command `tail -f /dev/null` until you author `command:`; authored `entrypoint:` is preserved too. Every type composing the `lando` base, including `type: lando` with a custom `image:`, enables native container init by default. The runtime's init is PID 1 and forwards stop signals to its direct child. Only `type: compose` (the `l337` base) leaves `init` to the provider default. Set `init: false` when the image supplies its own init or its process must own PID 1 signal handling and child reaping; an authored value always wins over the base default and over feature contributions.
 
-Apache serves the app root by default. Set `webroot:` to a path relative to it, such as `public`, or to an absolute container path to change the generated httpd document root. `APACHE_DOCUMENT_ROOT` and `LANDO_WEBROOT` get the resolved absolute path. An authored `APACHE_DOCUMENT_ROOT` environment value wins; an authored `command:` or `entrypoint:` owns its own Apache startup config.
+Apache serves the app root by default. Set `webroot:` to a path relative to it, such as `public`, or to an absolute container path to change the generated httpd document root. `APACHE_DOCUMENT_ROOT` and `LANDO_WEBROOT` get the resolved absolute path. Set `allowOverride: true` on a Lando-owned stock `httpd:2.4-alpine` service to switch the generated directory block to `AllowOverride All` and load `mod_rewrite` during the build (defaults to `false`). An authored `APACHE_DOCUMENT_ROOT` environment value wins; a custom `image:`, `build.context`, `command:`, or `entrypoint:` owns its Apache modules and configuration and rejects `allowOverride:`.
 
 With `appMount: false`, PHP, nginx, Apache, and static still accept an absolute document root for image-provided content, but suppress `LANDO_WEBROOT` app context. Their relative roots require an active mount. Tomcat's image-owned root configuration requires the Lando catalog image. With a custom Tomcat `image:` or `build.context` and no app mount, nothing uses `webroot:`, so omit it; an authored one fails planning as unused unless another composed feature handles it.
 
@@ -80,7 +81,7 @@ setup and startup across Apache, FPM, and CLI modes. Lando skips PHP-managed
 prerequisites, extension and Composer binary installs, database clients,
 WordPress tools/settings, and generated launchers. This applies even when the
 planner carries the stock PHP image reference alongside the contextual build.
-Additive `build.artifact` and `build.app` scripts alone keep stock setup.
+Additive `build.artifact`, `build.prepare`, and `build.app` scripts alone keep stock setup.
 Custom runtimes also omit PHP's implicit console aliases and file-log redirects; container stdout
 and stderr remain available, and authored log sources still apply.
 Explicit `composer.packages` still installs packages using the image's Composer;
@@ -144,11 +145,11 @@ does and does not cover:
 - PHP ships 8.1-8.6 on the official Hub bookworm tags. PHP uses explicit
   `webroot:` and `allowOverride:` parameters. Its WordPress preset installs
   WP-CLI on stock images without changing the webroot.
-- `go:<version>` accepts only `framework: none`. There are no Go framework
-  presets (Echo, Fiber, Gin, Chi).
+- `go:<version>` has no framework presets (Echo, Fiber, Gin, Chi) and rejects
+  `framework:`.
 - There are no standalone Drupal, Laravel, or Symfony service types. Those
-  frameworks run on `php:*`; the bundled recipes set `framework:` and the
-  webroot on the PHP service for you.
+  frameworks run on `php:*`; the bundled recipes configure the webroot,
+  `allowOverride`, extensions, and tooling on the PHP service for you.
 
 Plugins can contribute additional `ServiceType` implementations that
 compose with these presets through the feature priority list; a name collision

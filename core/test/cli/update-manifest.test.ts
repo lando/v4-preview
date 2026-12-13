@@ -27,7 +27,7 @@ import { ProcessRunner, StateStore, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { buildBugReport } from "../../src/cli/bug-report.ts";
-import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta/update.ts";
+import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 
 const encoder = new TextEncoder();
@@ -628,7 +628,7 @@ describe("update signed manifest", () => {
   test("malformed global config prevents selecting the default replay state path", async () => {
     const root = await makeTempRoot("lando-manifest-invalid-config-");
     const path = join(root, "config.yml");
-    await writeFile(path, "notes: |\n  not a root\n");
+    await writeFile(path, "notes:\n\tinvalid: not a root\n");
     const previousConf = process.env.LANDO_USER_CONF_ROOT;
     const previousData = process.env.LANDO_USER_DATA_ROOT;
     process.env.LANDO_USER_CONF_ROOT = root;

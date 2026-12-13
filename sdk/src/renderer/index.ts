@@ -153,6 +153,11 @@ export interface RendererIO extends RendererNarrationIO {
 
 export interface InteractivePromptDriver {
   readonly readRaw: (request: unknown, signal?: AbortSignal) => Promise<string>;
+  /**
+   * Prompt types the driver never renders. A batch holding one of them is asked through line
+   * input as a whole, so the driver and line input never read stdin in the same batch.
+   */
+  readonly declines?: (promptType: string) => boolean;
 }
 
 /**

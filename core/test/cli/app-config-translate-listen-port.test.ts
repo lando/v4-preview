@@ -25,6 +25,7 @@ test.each([
   ["postgres:15", "PGPORT", 5433],
   ["postgres:17", "PGPORT", 5433],
   ["postgres:18", "PGPORT", 5433],
+  ["postgres:19", "PGPORT", 5433],
   ["node:24", "PORT", 3000],
   ["node:26", "PORT", 3000],
   ["mssql:2022", "MSSQL_TCP_PORT", 1435],

@@ -3,26 +3,22 @@ import { chmod, chown, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/pr
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AbsolutePath, AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../../src/subsystems/host-proxy/worker-records.ts";
 import { reuseHostProxyWorker } from "../../../src/subsystems/host-proxy/worker-reuse.ts";
 import { workerStatePath, writeWorkerRecord } from "../../../src/subsystems/host-proxy/worker-state-file.ts";
 
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: app.id,
+const plan = makeAppPlanFixture({
+  id: AppId.make(app.id),
   name: "demo",
   slug: "demo",
   root: app.root,
-  provider: "lando",
+  provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "test", runtime: 4 },
 });
 
 for (const reusePolicy of ["exact", "adopt"] as const) {

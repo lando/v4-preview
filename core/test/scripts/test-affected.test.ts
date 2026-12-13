@@ -616,11 +616,7 @@ const printedUnitSelection = (changed: readonly string[]): readonly string[] => 
 };
 
 test("names the schema-contracts preset when a schema path changed", () => {
-  for (const path of [
-    "sdk/src/schema/landofile.ts",
-    "sdk/compatibility-exceptions/port-removal.json",
-    "scripts/schema-compatibility/internal-stores.ts",
-  ]) {
+  for (const path of ["sdk/src/schema/landofile.ts", "scripts/persisted-stores/internal-stores.ts"]) {
     const hint = printedUnitSelection([path]).find((line) => line.includes("schema-contracts"));
     expect(hint ?? "", path).toContain("bun run test:selection schema-contracts");
     expect(hint ?? "", path).toContain("bun run codegen");

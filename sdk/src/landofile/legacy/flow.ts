@@ -1,4 +1,4 @@
-import { YAML_REFERENCE_NAME_PATTERN } from "../yaml-references.ts";
+import { YAML_REFERENCE_NAME_PATTERN } from "../../yaml/reader.ts";
 import type { LegacyMappingEntry, LegacyNode, LegacyScalarNode } from "./contract.ts";
 import { parseQuotedScalar } from "./quoted-scalar.ts";
 import type { LegacyScanner } from "./scanner.ts";

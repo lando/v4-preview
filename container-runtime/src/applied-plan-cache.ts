@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import type { AppId, AppPlan, AppliedAppPlan, EngineIdentity, ProviderId } from "@lando/sdk/schema";
+import type { AppId, AppPlanBase, AppliedAppPlan, EngineIdentity, ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { mergeAppliedPlan } from "./plan.ts";
@@ -11,7 +11,7 @@ export interface AppliedPlanCacheOptions {
   readonly providerName: string;
   readonly engineIdentity?: EngineIdentity;
   readonly appliedPlanState?: PluginStateStore;
-  readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
   readonly load: (
     state: PluginStateStore,
     appId: AppId,
@@ -30,11 +30,8 @@ const LOCK_REMEDIATION = "Retry after the concurrent app operation completes.";
 export const makeAppliedPlanCache = (options: AppliedPlanCacheOptions) => {
   const plans = new Map<AppId, AppliedAppPlan>();
   const state = options.appliedPlanState;
-  const sanitize = (plan: AppliedAppPlan): AppliedAppPlan => {
-    if (options.sanitizeAppliedPlan === undefined) return plan;
-    const { events: _events, ...applied } = options.sanitizeAppliedPlan(plan);
-    return applied;
-  };
+  const sanitize = (plan: AppliedAppPlan): AppliedAppPlan =>
+    options.sanitizeAppliedPlan === undefined ? plan : options.sanitizeAppliedPlan(plan);
 
   const resolveMutationPlan = (
     appId: AppId,
@@ -52,7 +49,7 @@ export const makeAppliedPlanCache = (options: AppliedPlanCacheOptions) => {
     );
   };
   const rememberPlan = (
-    plan: AppPlan,
+    plan: AppPlanBase,
     mode: { readonly complete?: boolean } = {},
   ): Effect.Effect<void, AppliedPlanCacheError> => {
     const write = Effect.gen(function* () {

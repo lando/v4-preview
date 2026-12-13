@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
-import { HealthcheckRunner, type RuntimeProviderShape } from "@lando/sdk/services";
+import { HealthcheckRunner, type RuntimeProviderShape, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -141,4 +141,55 @@ test("an exit during a healthcheck reports the readiness reason and stopped exit
     },
   ]);
   expect(byTag(harness.events, "task.tree.complete")).toMatchObject([{ succeeded: 0, failed: 1 }]);
+});
+
+test("delayed readiness narrates a parked service as parked and never calls the app ready", async () => {
+  const slow = ServiceName.make("slow");
+  const planned = {
+    ...plan,
+    services: {
+      [web.name]: { ...web, parked: true as const },
+      [slow]: { ...web, name: slow, healthcheck: check },
+    },
+  };
+  const harness = makeHarness();
+  const parentId = startReadinessTreeId(String(plan.id));
+  const runner = HealthcheckRunner.of({
+    id: "timed",
+    run: (_check, _app, service) =>
+      Effect.sleep("1 second").pipe(Effect.as({ healthy: true, service, attempts: 1 })),
+  });
+  const provider = {
+    ...makeTestRuntimeProvider(),
+    inspect: (target) =>
+      target.service === web.name
+        ? Effect.succeed<ServiceRuntimeInfo>({
+            app: plan.id,
+            service: target.service,
+            providerId: plan.provider,
+            status: "running",
+            parked: true,
+            publications: { status: "unknown" },
+            // Started just now, so its wait outlasts the 100 ms before the tree opens.
+            lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
+          })
+        : running(target),
+  } satisfies RuntimeProviderShape;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        waitForServiceReadiness({ provider, plan: planned, services: [web.name, slow], runner }),
+      );
+      yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(harness.layer), Effect.provide(TestClock.layer())),
+  );
+  const rows = byTag(harness.events, "task.complete");
+  expect(rows.find((row) => row.taskId === `${parentId}:web`)).toMatchObject({
+    summary: "web (running, parked)",
+  });
+  expect(rows.every((row) => row.outcome === undefined)).toBe(true);
+  expect(byTag(harness.events, "task.tree.complete")).toMatchObject([
+    { parentId, succeeded: 2, failed: 0, summary: `${plan.name} checked; parked services` },
+  ]);
 });

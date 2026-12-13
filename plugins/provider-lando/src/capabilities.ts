@@ -95,7 +95,7 @@ export const linuxResourceControl = (platform: HostPlatform, host: DelegatedScop
  *
  * - `secrets` — content comes from top-level entries (`file`,
  *   `content`, `environment`, or `external`). Those entries survive only in
- *   `AppPlan.extensions.compose`; they are never normalized into provider
+ *   `AppPlanBase.extensions.compose`; they are never normalized into provider
  *   input, so there is no source content to mount.
  * - `profiles` — Compose starts a profiled service only when its profile is
  *   activated. Lando has no profile-activation surface, so declaring support
@@ -151,6 +151,9 @@ export const providerLandoCapabilitiesForPlatform = (
     composeKnobs: { supported: withheldResourceComposeKnobs },
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
+    // The Windows machine's published-port recovery proves router ownership from exactly one
+    // network, so the router cannot join app networks there yet.
+    ...(family === "win32" ? {} : { appNetworkAttach: true }),
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(family, containerTargets, "host.containers.internal"),

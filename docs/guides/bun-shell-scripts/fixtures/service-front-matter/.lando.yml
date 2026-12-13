@@ -1,1 +1,2 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@service
 name: scripts-svc

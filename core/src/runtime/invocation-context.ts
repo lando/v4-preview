@@ -1,3 +1,4 @@
+import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
 import type { LandoEvent, RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -5,6 +6,7 @@ import { Context, type Layer } from "effect";
 
 /** Host-owned resources for one CLI invocation. */
 export interface CliInvocationContext {
+  readonly coldConfig?: ColdConfigSnapshot;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;

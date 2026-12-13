@@ -10,11 +10,15 @@ import {
 import { Effect, Option, Schema } from "effect";
 import { withShellRedactionTokens } from "../services/shell-runner.ts";
 import { ToolingBooleanEnvironment } from "../services/tooling-input-environment.ts";
-import { admitToolingInput } from "./tooling-input-admission.ts";
+import { type AskMissingToolingInput, admitToolingInput } from "./tooling-input-admission.ts";
 
 export const prepareBunShellScript = Effect.fnUntraced(function* (
   script: DiscoveredBunShellScript,
-  options: { readonly input?: ToolingInvocationInput; readonly expectedInputRevision?: ToolingInputRevision },
+  options: {
+    readonly input?: ToolingInvocationInput;
+    readonly expectedInputRevision?: ToolingInputRevision;
+    readonly askMissingInput?: AskMissingToolingInput;
+  },
 ) {
   const metadata = yield* Effect.fromResult(normalizeBunShellScript(script));
   const admitted = yield* admitToolingInput(metadata, options);

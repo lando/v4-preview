@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
 
+import { COMMAND_WARNING_CODES } from "../sdk/src/schema/command-warning-codes.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -13,6 +14,7 @@ const SOURCES = [
   "plugins/service-lando/src/app-features/mailpit.ts",
   "plugins/service-lando/src/services/_creds-helpers.ts",
   "sdk/src/database-creds/families.ts",
+  "engine/src/planner/local-ca-trust.ts",
   "engine/src/subsystems/networking.ts",
   "engine/src/subsystems/host-proxy/transport-feature.ts",
 ] as const;
@@ -25,7 +27,8 @@ export const collectCoreServiceEnvKeys = async (): Promise<ReadonlyArray<string>
     const content = await Bun.file(resolve(REPO_ROOT, source)).text();
     for (const match of content.matchAll(CORE_ENV_KEY)) {
       const key = match[1] ?? match[2];
-      if (key !== undefined) keys.add(key);
+      // A source may name a warning code it reports; that is not an environment variable.
+      if (key !== undefined && !Object.hasOwn(COMMAND_WARNING_CODES, key)) keys.add(key);
     }
   }
   return [...keys].sort();

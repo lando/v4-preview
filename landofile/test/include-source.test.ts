@@ -54,9 +54,9 @@ describe("remote include source parsing", () => {
       );
     });
   }
-  test("version overrides the source suffix and npm identity includes the normalized fragment path", () => {
+  test("explicit path and version override inline values before validation", () => {
     // Given
-    const entry = { source: "npm:@acme/fragments@latest", path: "a\\web.yml", version: "next" };
+    const entry = { source: "npm:@acme/fragments/../old.yml@latest", path: "a\\web.yml", version: "next" };
     // When
     const parsed = parseNpmInclude(entry);
     // Then
@@ -67,6 +67,40 @@ describe("remote include source parsing", () => {
       requestedVersion: "next",
       path: "a/web.yml",
     });
-    expect(parseGitInclude({ source: "github:acme/r@v1", path: "php.yml", version: "v2" }).ref).toBe("v2");
+    expect(
+      parseGitInclude({ source: "github:acme/r/old.yml@a..b", path: "php.yml", version: "v2" }),
+    ).toMatchObject({
+      sourceId: "github:acme/r/php.yml",
+      ref: "v2",
+    });
+  });
+
+  test("separates the GitHub repository from a nested fragment and a branch containing a slash", () => {
+    expect(parseGitInclude({ source: "github:acme/r/base/./php.yml@topic/one" })).toEqual({
+      cloneUrl: "https://github.com/acme/r.git",
+      sourceId: "github:acme/r/base/php.yml",
+      path: "base/php.yml",
+      ref: "topic/one",
+    });
+  });
+
+  for (const name of ["fragments", "@acme/fragments"]) {
+    test(`separates npm package ${name} from the fragment before the version`, () => {
+      expect(parseNpmInclude({ source: `npm:${name}/base/php.yml@next` })).toEqual({
+        packageName: name,
+        packageSpec: `${name}@next`,
+        requestedVersion: "next",
+        sourceId: `npm:${name}/base/php.yml`,
+        path: "base/php.yml",
+      });
+    });
+  }
+
+  test("rejects missing or escaping fragments before ref validation", () => {
+    const invalid = expect.objectContaining({ _tag: "LandofileIncludeError", kind: "subpath-invalid" });
+    expect(() => parseGitInclude({ source: "github:acme/r@a..b" })).toThrow(invalid);
+    expect(() => parseGitInclude({ source: "git+ssh://git@example.test/team/r.git" })).toThrow(invalid);
+    expect(() => parseNpmInclude({ source: "npm:@acme/fragments@next" })).toThrow(invalid);
+    expect(() => parseNpmInclude({ source: "npm:fragments/../outside.yml" })).toThrow(invalid);
   });
 });

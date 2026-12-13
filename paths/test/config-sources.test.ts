@@ -103,8 +103,8 @@ test("keeps roots and effective config aligned without relocating discovery", ()
 
 test.each([
   "logLevel: none\nlogLevel: debug\nuserDataRoot: /hidden\n",
-  "notes: |\n  userDataRoot: /hidden\n",
-  "notes: >\n  userDataRoot: /hidden\n",
+  "notes: |2\n  userDataRoot: /hidden\n",
+  "notes: >2\n  userDataRoot: /hidden\n",
   'notes: "unterminated',
 ])("only higher-precedence roots can select state past a rejected file: %s", (bad) => {
   const input = fixture();
@@ -306,7 +306,7 @@ test("config discovery ignores an ambiguous data root", () => {
   const input = fixture();
   const root = input.rootOverrides?.userConfRoot ?? "";
   const env = { LANDO_USER_DATA_ROOT: "/one", LANDO_CONFIG__USER_DATA_ROOT: "/two" };
-  expect(resolveConfigDiscovery({ ...input.rootOverrides, env })).toEqual({
+  expect(resolveConfigDiscovery({ ...input, env })).toEqual({
     userConfRoot: root,
     configFile: join(root, "config.yml"),
   });
@@ -316,7 +316,7 @@ test("ambiguous discovery root prevents reading files from a fallback directory"
   const input = fixture();
   const env = { LANDO_CONFIG__USER_CONF_ROOT: "/one", LANDO_CONFIG__user_conf_root: "/two" };
   const rootOverrides = { ...input.rootOverrides, userConfRoot: "" };
-  expect(() => resolveConfigDiscovery({ ...rootOverrides, env })).toThrow(RejectedEnvRoot);
+  expect(() => resolveConfigDiscovery({ rootOverrides, env })).toThrow(RejectedEnvRoot);
   const stack = readGlobalConfigSources({ ...input, rootOverrides, env });
   expect(stack.map(({ layer }) => layer)).toEqual(["default", "env", "host"]);
   expect(() => resolveLandoRootsFromSources(stack, ["userConfRoot"])).toThrow(RejectedEnvRoot);
@@ -329,7 +329,7 @@ test("ambiguous discovery root prevents reading files from a fallback directory"
 });
 test.each([
   [String.raw`notes: "bad\q"`, "Invalid YAML escape or Unicode code point at line 1, column 12"],
-  ["notes: |", "Block scalars are not supported in config.yml at line 1, column 8"],
+  ["notes: |2", "Block scalar indentation indicators are not supported at line 1, column 8"],
 ])("reports the rejected config file and located category for %s", (yaml, category) => {
   const input = fixture();
   const file = join(input.rootOverrides?.userConfRoot ?? "", "config.yml");
@@ -344,9 +344,9 @@ test.each([
 test("invalid discovery root prevents fallback file acquisition", () => {
   const input = fixture();
   const env = { LANDO_CONFIG__USER_CONF_ROOT: "42" };
-  expect(() => resolveConfigDiscovery({ ...input.rootOverrides, userConfRoot: "", env })).toThrow(
-    InvalidConfigRoot,
-  );
+  expect(() =>
+    resolveConfigDiscovery({ rootOverrides: { ...input.rootOverrides, userConfRoot: "" }, env }),
+  ).toThrow(InvalidConfigRoot);
   const stack = readGlobalConfigSources({
     ...input,
     rootOverrides: { ...input.rootOverrides, userConfRoot: "" },

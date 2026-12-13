@@ -110,4 +110,4 @@ export const writeResultLine = (text: string): Effect.Effect<void> =>
 
 export const writeDiagnosticLine = (text: string): Effect.Effect<void> =>
   requireRenderer.pipe(Effect.flatMap((renderer) => renderer.output.stderr(`${text}\n`)));
-export { layerStreamFrameSink, makeStreamFrameSink } from "./stream-sink.ts";
+export { labeledOutputLine, layerStreamFrameSink, makeStreamFrameSink } from "./stream-sink.ts";

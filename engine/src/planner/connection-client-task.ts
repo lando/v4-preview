@@ -4,7 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { PlanReplanRequiredError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type LandofileShape,
   type ToolingTaskShape,
   appIdentityKey,
@@ -21,7 +21,7 @@ import { connectionClientsForPlan } from "./effective-tooling.ts";
  */
 export const readOwnAppliedPlan = Effect.fnUntraced(function* <E>(
   registry: RuntimeProviderRegistry["Service"],
-  plan: AppPlan,
+  plan: AppPlanBase,
   rootFailure: (cause: unknown) => E,
 ) {
   const root = AbsolutePath.make(yield* canonicalMissingAppRoot(plan.root).pipe(mapFailures(rootFailure)));
@@ -36,7 +36,7 @@ export const readOwnAppliedPlan = Effect.fnUntraced(function* <E>(
 });
 
 export const resolveConnectionClientTask = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly name: string;
   readonly task: ToolingTaskShape;
   readonly sites: InvocationProgram;

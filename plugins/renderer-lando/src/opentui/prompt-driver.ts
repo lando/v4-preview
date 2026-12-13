@@ -90,6 +90,7 @@ const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted 
 
 type OpenTuiPromptDriver = {
   readonly readRaw: (request: unknown, signal?: AbortSignal) => Promise<string>;
+  readonly declines: (promptType: string) => boolean;
 };
 
 export function createOpenTuiPromptDriver(): OpenTuiPromptDriver;
@@ -104,6 +105,7 @@ export function createOpenTuiPromptDriver(deps: OpenTuiPromptDriverDeps = {}): O
       renderer.start?.();
     });
   return {
+    declines: isDeclinedType,
     readRaw: async (request: unknown, signal?: AbortSignal): Promise<string> => {
       if (isAborted(signal)) throw makePromptCancelledError();
       const typedRequest = request as PromptDriverRequestLike;

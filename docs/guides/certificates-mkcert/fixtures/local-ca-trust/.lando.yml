@@ -1,0 +1,8 @@
+name: local-ca-trust
+services:
+  web:
+    type: node:22
+  edge:
+    type: compose
+    image: nginx:alpine
+    home: false

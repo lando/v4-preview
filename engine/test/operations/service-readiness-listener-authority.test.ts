@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { PortNumber } from "@lando/sdk/schema";
+import { CLONED_SERVICE_PROVENANCE_KEY, PortNumber } from "@lando/sdk/schema";
 import { REDACTED } from "@lando/sdk/secrets";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -51,9 +51,33 @@ test("omits listener authority when the process is not running", async () => {
   };
   const error = failureOf(await Effect.runPromiseExit(failReadiness(target, { reason: "not-running" })));
   expect(error.remediation).toBe(
-    "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`.",
+    "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`. To work in the container before its command works, for example to install what it needs, run `lando start -s web --park`.",
   );
 });
+
+test.each([
+  { name: "a service that can be parked", service: web, offered: true },
+  { name: "an already parked service", service: { ...web, parked: true as const }, offered: false },
+  {
+    name: "a generated companion",
+    service: {
+      ...web,
+      provenance: { [CLONED_SERVICE_PROVENANCE_KEY]: { feature: "schedule", from: "api" } },
+    },
+    offered: false,
+  },
+])(
+  "offers parking to get inside a service whose command exited only for $name",
+  async ({ service, offered }) => {
+    const target: ReadinessTarget = {
+      provider: TestRuntimeProvider,
+      plan: { ...plan, services: { [web.name]: service } },
+      service: web.name,
+    };
+    const error = failureOf(await Effect.runPromiseExit(failReadiness(target, { reason: "not-running" })));
+    expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
+  },
+);
 
 test("omits listener authority advice when provider inspection fails", async () => {
   // Given a service with listener authority.

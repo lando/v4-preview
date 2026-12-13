@@ -10,30 +10,19 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { runScoped } from "./scope-helpers.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("lando-build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-12T00:00:00Z"),
-  source: "provider-lando/build-artifact.test.ts",
-  runtime: 4 as const,
-};
 
-const servicePlan: ServicePlan = {
+const servicePlan: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: {
     "@lando/core/service-features": {
       buildSteps: [
@@ -41,21 +30,16 @@ const servicePlan: ServicePlan = {
       ],
     },
   },
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Lando Build App",
   slug: "lando-build-app",
   root: AbsolutePath.make("/tmp/lando-build-app"),
   provider: providerId,
   services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test("provider-lando buildArtifact uses the managed Podman build API seam", async () => {
   const requests: PodmanHttpRequest[] = [];

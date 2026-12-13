@@ -1,0 +1,9 @@
+name: build-steps-prepare
+primary: app
+services:
+  app:
+    type: "node:22"
+    command: node server.mjs
+    build:
+      prepare:
+        - node build.mjs

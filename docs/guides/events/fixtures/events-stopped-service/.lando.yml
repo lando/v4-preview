@@ -1,0 +1,12 @@
+name: events-stopped-service
+primary: web
+services:
+  web:
+    type: "node:22"
+events:
+  pre-stop:
+    - cmd: echo before-stop
+      service: web
+  pre-destroy:
+    - cmd: echo backup
+      service: web

@@ -11,11 +11,12 @@ import { ScratchRunTargetError } from "@lando/sdk/errors";
 import { CommandResultEnvelope, LandofileShape, StreamFrame, TunnelSession } from "@lando/sdk/schema";
 import { StreamFrameSink } from "@lando/sdk/services";
 import { Arbitrary, Effect, Option, Schema } from "effect";
-import { builtInCommandEntries, resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
+import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { compiledCommandTransportOptions } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { builtInSpec } from "../_support/built-in-specs.ts";
 
 const decodeEnvelope = (line: string): CommandResultEnvelope =>
   Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
@@ -36,11 +37,7 @@ const terminalEnvelope = (spec: LandoCommandSpec, lines: ReadonlyArray<string>):
   return Schema.decodeUnknownSync(CommandResultEnvelope)(terminal.envelope);
 };
 
-const specFor = (id: string): LandoCommandSpec => {
-  const spec = resolveBuiltInCommand(id)?.spec;
-  if (spec === undefined) throw new Error(`No landoSpec for command id ${id}`);
-  return spec;
-};
+const specFor = (id: string): LandoCommandSpec => builtInSpec(id);
 
 interface DeferredCommandsFixture {
   readonly commands: ReadonlyArray<{ readonly id: string }>;
@@ -91,13 +88,21 @@ const appConfigSuccessValues = new Map<string, AppConfigResult>([
       filePath: "/demo/.lando.yml",
       key: "name",
       value: "demo-app",
+      affectedPaths: ["name"],
       changed: true,
       dryRun: false,
     },
   ],
   [
     "app:config:unset",
-    { subcommand: "unset", filePath: "/demo/.lando.yml", key: "x-note", changed: true, dryRun: false },
+    {
+      subcommand: "unset",
+      filePath: "/demo/.lando.yml",
+      key: "x-note",
+      changed: true,
+      dryRun: false,
+      affectedPaths: ["x-note"],
+    },
   ],
   ["app:config:validate", { subcommand: "validate", filePath: "/demo/.lando.yml", valid: true, issues: [] }],
 ]);
@@ -120,6 +125,7 @@ const globalConfigSuccessValues = new Map<string, unknown>([
       subcommand: "set",
       key: "name",
       value: "global",
+      affectedPaths: ["name"],
       changed: true,
       dryRun: false,
       filePath: "/global/.lando.yml",
@@ -127,7 +133,14 @@ const globalConfigSuccessValues = new Map<string, unknown>([
   ],
   [
     "meta:global:config:unset",
-    { subcommand: "unset", key: "x-note", changed: true, dryRun: false, filePath: "/global/.lando.yml" },
+    {
+      subcommand: "unset",
+      key: "x-note",
+      changed: true,
+      dryRun: false,
+      filePath: "/global/.lando.yml",
+      affectedPaths: ["x-note"],
+    },
   ],
   [
     "meta:global:config:validate",
@@ -215,7 +228,7 @@ const testRuntimeLayerFor = (spec: LandoCommandSpec) => {
   }
 };
 
-const canonicalIds = builtInCommandEntries.map((entry) => entry.spec.id).sort();
+const canonicalIds = builtInCommandEntries.map((entry) => entry.id).sort();
 
 beforeEach(() => {
   process.exitCode = undefined;

@@ -3,13 +3,7 @@ import { createHash } from "node:crypto";
 import { compileInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import {
-  AbsolutePath,
-  AppId,
-  type CurrentExecutableAppPlan,
-  ProviderId,
-  type ToolingTaskShape,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type CurrentExecutableAppPlan, type ToolingTaskShape } from "@lando/sdk/schema";
 import {
   ProcessRunner,
   RuntimeProviderRegistry,
@@ -17,8 +11,8 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import {
   compileToolingInvocations,
   executeToolingInvocations,
@@ -39,20 +33,13 @@ const SOURCE = { path: `${ROOT}/.lando.yml`, task: "deploy" };
 const SECRET_A = "secret value with two  spaces *";
 const SECRET_B = "second secret *";
 
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("secret-bindings"),
   name: "secret-bindings",
   slug: "secret-bindings",
   root: AbsolutePath.make(ROOT),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  fileSync: [],
-  stores: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 
 const load = async (document: unknown) => {
   const compiled = await Effect.runPromise(

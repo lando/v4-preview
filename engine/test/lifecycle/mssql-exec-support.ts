@@ -17,6 +17,8 @@ const loginFailed = (user: string) => `${odbc} Login failed for user '${user}'..
 
 type MssqlState = {
   databaseExists: boolean;
+  /** Whether this boot's error log shows recovery; the default is a server that finished booting. */
+  bootRecovered?: boolean;
   /** A retained `lando_admin` that accepts logins only once `sa` has proved itself. */
   managed?: { ready: boolean; catalogReads: number };
   /** The `lando_admin` login adoption created, with the password it was created with. */
@@ -83,16 +85,11 @@ const sqlServer = (state: MssqlState) => {
     state.writes?.push(sql);
     return undefined;
   };
-  return (argv: readonly string[], env: Readonly<Record<string, string>>, input: string): ClientReply => {
-    if (argv[0] === "sh") {
-      state.sessions?.push("matched-probe");
-      const matched =
-        accepts("lando_admin", env.ADMIN_PASSWORD) &&
-        state.databaseExists &&
-        !recovering() &&
-        accepts("sa", env.PASSWORD);
-      return matched ? { stdout: "lando-matched\n" } : { exitCode: 1 };
-    }
+  const sqlcmd = (
+    argv: readonly string[],
+    env: Readonly<Record<string, string>>,
+    input: string,
+  ): ClientReply => {
     const user = argv[argv.indexOf("-U") + 1] ?? "";
     const database = argv[argv.indexOf("-d") + 1];
     state.sessions?.push(`${user}@${database}`);
@@ -117,6 +114,26 @@ const sqlServer = (state: MssqlState) => {
     if (state.managed && user === "sa" && input.includes("IS_SRVROLEMEMBER")) state.managed.ready = true;
     const rows = sqlStatements(input).flatMap((sql) => statement(user, sql) ?? []);
     return { stdout: rows.map((row) => `${row}\n`).join("") };
+  };
+  return (argv: readonly string[], env: Readonly<Record<string, string>>, input: string): ClientReply => {
+    if (argv[0] === "sh") {
+      state.sessions?.push("matched-probe");
+      const matched =
+        accepts("lando_admin", env.ADMIN_PASSWORD) &&
+        state.databaseExists &&
+        !recovering() &&
+        accepts("sa", env.PASSWORD);
+      // An absent `lando_admin` is a real sqlcmd refusal on stderr, not an empty miss.
+      return matched ? { stdout: "lando-matched\n" } : { stderr: loginFailed("lando_admin"), exitCode: 1 };
+    }
+    // A wrapped session is one exec: the shell runs sqlcmd and, on a refused login, reads the log.
+    const wrapped = argv[0] === "/bin/sh" && argv[3] === "lando-mssql-client";
+    const nonce = argv[4];
+    const reply = sqlcmd(wrapped ? argv.slice(5) : argv, env, input);
+    if (!wrapped || nonce === undefined) return reply;
+    const stderr = reply.stderr ?? "";
+    if (!stderr.includes("Login failed for user '") && !stderr.includes("Msg 18456,")) return reply;
+    return { ...reply, stderr: `${stderr}${nonce}=${state.bootRecovered === false ? 0 : 1}\n` };
   };
 };
 

@@ -2,6 +2,7 @@ import { validatePluginManifest } from "@lando/engine/operations/plugin-install"
 
 import { PluginManifestError } from "@lando/sdk/errors";
 import { DateTime, Effect, Schema } from "effect";
+import { preparePluginAuthoring } from "../../plugins/authoring-kit";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { resolvePluginPackageRoot } from "./plugin-package-root";
@@ -47,6 +48,7 @@ export const pluginTest = Effect.fn("PluginTest.test")(function* (options: Plugi
             remediation: `Check package.json in ${pluginRoot} and correct the reported manifest issues.`,
           }),
   });
+  yield* preparePluginAuthoring(pluginRoot);
   const { paths, forwarded } = splitPluginTestArgv(options.argv ?? []);
   const argv = ["test", ...paths, ...forwarded];
   const callerSubsystem = `plugin-authoring:meta:plugin:test:${manifest.name}`;

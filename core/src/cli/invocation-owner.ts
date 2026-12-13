@@ -1,25 +1,132 @@
-import { ToolingDisabledError } from "@lando/sdk/errors";
+import {
+  type BunShellScriptEmptyError,
+  type BunShellScriptFrontMatterError,
+  type CacheError,
+  type CommandAliasConflictError,
+  type CommandAliasTargetError,
+  type CommandAliasUnresolvedError,
+  type ConfigError,
+  type LandofileFormConflictError,
+  type NotImplementedError,
+  ToolingDisabledError,
+} from "@lando/sdk/errors";
+import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Effect, Exit } from "effect";
-import type { CliInvocationContext } from "../runtime/invocation-context";
-import { CliInvocation } from "../runtime/invocation-context";
+import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { builtInCommandNamespace } from "./built-in-command-facts";
 import { type BuiltInCommandEntry, resolveBuiltInCommand } from "./built-in-command-registry";
-import { flagDefinitionsForCommand } from "./compiled-argv";
-import { preCommandOutputMode } from "./failure-output";
-import { nonePolicy, specOwnerPolicy, specTailFor } from "./flag-claims";
+import { flagDefinitionsForCommand } from "./command-input";
+import { preCommandOutputMode, staticCommandTailGlobals } from "./failure-output";
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
-import type { InvocationHead } from "./invocation";
-import type {
-  InvocationOwner,
-  LoadedPluginRow,
-  ResolvedPluginRow,
-  ToolingRefusal,
-} from "./invocation-owner-policy";
-import type { PluginCommandCatalog } from "./plugin-command-catalog";
+import {
+  type InvocationHead,
+  NO_CLAIMS,
+  type OwnerPolicy,
+  nonePolicy,
+  specOwnerPolicy,
+  specTailFor,
+  toolingPolicy,
+} from "./invocation-parse";
+import type { PluginCommandCatalog, ResolvedPluginCommandRow } from "./plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
+import { pluginFlagDefinitions } from "./plugin-flag-definitions";
+import type { HelpTokenResolution } from "./token-resolution";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
-import { type ToolingRoute, resolveToolingRoute } from "./tooling-router";
+import type { BuiltInReach } from "./tooling-route";
+import { type NormalizedToolingRoute, type ToolingRoute, resolveToolingRoute } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
+
+export type ToolingRefusal =
+  | NonNullable<Effect.Success<ReturnType<typeof unavailableToolingError>>>
+  | ToolingDisabledError;
+
+type AliasResolutionFailure =
+  | CacheError
+  | ConfigError
+  | LandofileFormConflictError
+  | CommandAliasConflictError
+  | CommandAliasTargetError
+  | CommandAliasUnresolvedError
+  | BunShellScriptEmptyError
+  | BunShellScriptFrontMatterError
+  | NotImplementedError;
+
+type UnavailablePluginRow = { readonly unavailable: PluginCommandDiagnostic };
+export type ResolvedPluginRow = ResolvedPluginCommandRow | UnavailablePluginRow;
+export type LoadedPluginRow = ResolvedPluginCommandRow & { readonly spec: ExecutableCommandSpec };
+
+/** Who owns the token typed as the command name, decided once per invocation. */
+export type InvocationOwner =
+  | { readonly kind: "none" }
+  | { readonly kind: "help" }
+  | ({
+      readonly kind: "built-in";
+      readonly entry: BuiltInCommandEntry;
+    } & BuiltInReach)
+  | {
+      readonly kind: "tooling";
+      readonly route: NormalizedToolingRoute;
+      readonly refusal?: ToolingRefusal;
+    }
+  | {
+      readonly kind: "plugin";
+      readonly token: string;
+      readonly row: LoadedPluginRow;
+      readonly resolution: HelpTokenResolution;
+    }
+  | {
+      readonly kind: "plugin-unloaded";
+      readonly token: string;
+      readonly row: ResolvedPluginRow;
+    }
+  | {
+      readonly kind: "cache-miss";
+      readonly token: string;
+      readonly route: Extract<ToolingRoute, { readonly _tag: "cache-miss" }>;
+    }
+  | { readonly kind: "alias-disabled"; readonly token: string }
+  | { readonly kind: "route-failure"; readonly failure: AliasResolutionFailure; readonly policy: OwnerPolicy }
+  | { readonly kind: "unknown"; readonly token: string };
+
+const helpClaims: OwnerPolicy["claims"] = (token) =>
+  token === "--help" || token === "-h" || token === "--all" ? { takesNext: false } : undefined;
+
+/** The tokens each owner reads after its command name. Pure and synchronous. */
+export const ownerPolicy = (owner: InvocationOwner): OwnerPolicy => {
+  switch (owner.kind) {
+    case "help":
+      return { tail: "none", claims: helpClaims, reservedOutput: [] };
+    case "built-in":
+      return specOwnerPolicy(owner.entry.meta, flagDefinitionsForCommand(owner.entry.meta));
+    case "plugin":
+      return specOwnerPolicy(owner.row.spec, pluginFlagDefinitions(owner.row.spec));
+    case "plugin-unloaded":
+      return { tail: "all", claims: NO_CLAIMS, reservedOutput: [] };
+    case "tooling":
+      if (owner.refusal !== undefined) return nonePolicy(false);
+      switch (owner.route.availability._tag) {
+        case "Ready":
+          return toolingPolicy(owner.route.availability.input, {
+            ...(owner.route.availability.wrapper === true ? { wrapper: true as const } : {}),
+          });
+        case "Disabled":
+        case "Unavailable":
+          return nonePolicy(false);
+        default:
+          return owner.route.availability satisfies never;
+      }
+    case "none":
+    case "cache-miss":
+    case "alias-disabled":
+    case "unknown":
+      return { tail: "none", claims: NO_CLAIMS, reservedOutput: [] };
+    case "route-failure":
+      return owner.policy;
+    default:
+      return owner satisfies never;
+  }
+};
 
 export interface ResolveInvocationOwnerInput {
   readonly head: InvocationHead;
@@ -44,7 +151,7 @@ const resolveToolingRouteExit = async (
   const rebuildNotice =
     registered === undefined &&
     preCommandOutputMode({
-      argv: (await import("./failure-payload-stdout")).staticCommandTailGlobals(input.rawArgv, input.head),
+      argv: staticCommandTailGlobals(input.rawArgv, input.head),
       env: input.context.env,
       configRenderer: input.configRenderer,
     }).rendererMode !== "json";
@@ -104,7 +211,7 @@ export const resolveInvocationOwner = async (
   if (reserved.kind === "reserved" && reserved.reason === "help") return { kind: "help" };
 
   const registered = resolveBuiltInCommand(token);
-  if (registered !== undefined && registered.spec.id === token) {
+  if (registered !== undefined && registered.id === token) {
     return { kind: "built-in", entry: registered, resolution: canonicalResolution(token) };
   }
   // The global policy decides an alias no route claimed, as it does everywhere else.
@@ -135,10 +242,7 @@ export const resolveInvocationOwner = async (
     if (resolution._tag === "Failure") {
       // Version and config repair remain available even when app alias metadata cannot be read.
       const owner = resolution.failure._tag === "ConfigError" ? globalAliasOwner() : undefined;
-      if (
-        owner !== undefined &&
-        (owner.entry.spec.id === "meta:config" || owner.entry.spec.id === "meta:version")
-      )
+      if (owner !== undefined && (owner.entry.id === "meta:config" || owner.entry.id === "meta:version"))
         return owner;
       // A failed route still splits the tail as the command the token names would.
       const entry = (owner ?? globalAliasOwner())?.entry;
@@ -146,8 +250,8 @@ export const resolveInvocationOwner = async (
         kind: "route-failure",
         failure: resolution.failure,
         policy:
-          entry !== undefined && specTailFor(entry.spec) === "command"
-            ? specOwnerPolicy(entry.spec, flagDefinitionsForCommand(entry.spec))
+          entry !== undefined && specTailFor(entry.meta) === "command"
+            ? specOwnerPolicy(entry.meta, flagDefinitionsForCommand(entry.meta))
             : nonePolicy(false),
       };
     }
@@ -159,9 +263,6 @@ export const resolveInvocationOwner = async (
     throw hostProxyDenied("cli:route");
   }
 
-  // A route that does not claim the token leaves a built-in alias (bun, x, run)
-  // as the owner; a failed route still renders its own diagnostic. A cache miss never falls back to
-  // the built-in: routing only misses on an alias token whose policy remaps it to a task.
   if (route?._tag === "built-in")
     return {
       kind: "built-in",

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { RecipeMissingAnswerError } from "@lando/sdk/errors";
 import type { PromptBatchOptions, RecipeManifest, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
@@ -11,7 +12,6 @@ import { getRecipeCatalog } from "../../recipes/catalog";
 import { type PreparedRecipeInit, prepareRecipeInit } from "../../recipes/prepared-init";
 import type { PromptAnswers } from "../../recipes/prompts/index";
 import { readAnswersFile } from "../prompts/answer-flags";
-import { activeRendererMode } from "../renderer-mode-state";
 import { withAppNameDefault } from "./init-app-name";
 import { chromeForInitNamePrompt } from "./init-app-name-chrome";
 import { resolveInitDestination } from "./init-destination";

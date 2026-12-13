@@ -5,12 +5,12 @@ import { runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
+import type { HelpTokenResolution } from "../../../src/cli/cli-help.ts";
 import { readConfigCliGlobals } from "../../../src/cli/config-cli-globals.ts";
-import type { HelpTokenResolution } from "../../../src/cli/help-command-descriptor.ts";
 import type { HostProxyLandoCall } from "../../../src/cli/host-proxy/call-context.ts";
-import { resolveInvocationHead } from "../../../src/cli/invocation.ts";
+import type { InvocationOwner } from "../../../src/cli/invocation-owner.ts";
 import { resolveInvocationOwner } from "../../../src/cli/invocation-owner.ts";
-import type { InvocationOwner } from "../../../src/cli/invocation-owner-policy.ts";
+import { resolveInvocationHead } from "../../../src/cli/invocation-parse.ts";
 import { createPluginCommandCatalog } from "../../../src/cli/plugin-command-catalog.ts";
 import { runCli } from "../../../src/cli/run.ts";
 import { readCliAppCommandCache } from "../../../src/cli/tooling-command-cache.ts";
@@ -263,7 +263,7 @@ export const dispatchOwner = async (
 export const dispatchVerdict = (owner: InvocationOwner): Verdict | "help" | "none" => {
   switch (owner.kind) {
     case "built-in":
-      return builtIn(owner.entry.spec.id, owner.resolution);
+      return builtIn(owner.entry.id, owner.resolution);
     case "tooling":
       return owner.refusal === undefined
         ? task(owner.route.commandId, owner.route.resolution)

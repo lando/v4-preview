@@ -1,6 +1,6 @@
 import { canonicalJson } from "@lando/sdk/digest";
 import {
-  type AppPlan,
+  type AppPlanBase,
   CLONED_SERVICE_PROVENANCE_KEY,
   ServiceName,
   type ServicePlan,
@@ -37,7 +37,7 @@ const clonedByScheduleFeature = (service: ServicePlan): boolean => {
 };
 
 export const appliedSchedule = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   job: Pick<ResolvedScheduleJob, "service" | "sidecar">,
 ): AppliedSchedule => {
   const service = plan.services[ServiceName.make(job.sidecar)];

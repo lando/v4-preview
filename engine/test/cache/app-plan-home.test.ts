@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type CurrentExecutableAppPlan, ProviderId } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { deriveAppPlanCacheKey, readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 
@@ -19,20 +20,14 @@ for (const hostHome of ["/home/first", "/home/second"]) {
       planningRuntime: "fixed",
       hostHome: "/home/first",
     };
-    const plan: CurrentExecutableAppPlan = {
-      valueModel: 1,
+    const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
       id: AppId.make("home-key"),
       name: "home-key",
       slug: "home-key",
       root: AbsolutePath.make(input.appRoot),
       provider: ProviderId.make("lando"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "test", runtime: 4 },
-    };
+    });
     const location = { cacheRoot, appRoot: input.appRoot, appName: plan.name };
     try {
       await Effect.runPromise(

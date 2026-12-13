@@ -365,6 +365,35 @@ test("plannedFileSyncSessions yields undefined when an accelerated bind omits mo
   expect(plannedFileSyncSessions(plan)).toBeUndefined();
 });
 
+test("plannedFileSyncSessions gives a bind with a syncOwner no session of its own", () => {
+  const app = appBind([], [], { mountKey: "app-mount" });
+  const plan = {
+    name: "demo",
+    services: { web: { mounts: [app] }, "web-prepare": { mounts: [{ ...app, syncOwner: "web" }] } },
+  };
+  expect(plannedFileSyncSessions(plan)?.map(({ service, volumeName }) => [service, volumeName])).toEqual([
+    ["web", fileSyncVolumeName("demo", "web", "app-mount")],
+  ]);
+});
+
+test.each([
+  ["names a service without that accelerated bind", { mountKey: "app-mount", syncOwner: "db" }],
+  ["names a different mount key", { mountKey: "mount-deadbeef", syncOwner: "web" }],
+  ["names itself", { mountKey: "app-mount", syncOwner: "web-prepare" }],
+  ["names a service missing from the plan", { mountKey: "app-mount", syncOwner: "gone" }],
+])("plannedFileSyncSessions yields undefined when a syncOwner %s", (_label, owned) => {
+  const app = appBind([], [], { mountKey: "app-mount" });
+  const plan = {
+    name: "demo",
+    services: {
+      web: { mounts: [app] },
+      db: { mounts: [] },
+      "web-prepare": { mounts: [{ ...app, ...owned }] },
+    },
+  };
+  expect(plannedFileSyncSessions(plan)).toBeUndefined();
+});
+
 test.each(["excludes", "includes"] as const)("rejects negated %s at the entry path", (field) => {
   // Given a negated entry at the authoring boundary.
   const input = {

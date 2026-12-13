@@ -1,0 +1,7 @@
+name: app-lifecycle-create-config-secret
+services:
+  web:
+    type: node:22
+    command: node server.mjs cc-registered-value-4821
+    environment:
+      API_TOKEN: ${secret:CC_TOKEN}

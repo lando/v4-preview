@@ -237,7 +237,10 @@ describe("uninstall purge sync guard", () => {
   test("removes anonymous volumes with scoped Linux cleanup on managed", async () => {
     // Given: only the managed runtime is available, with containers under both Lando labels.
     const fixture = await withRuntime("ordinary");
-    mkdirSync(join(fixture.data, "runtime"), { recursive: true });
+    mkdirSync(join(fixture.data, "runtime", "bin"), { recursive: true });
+    writeFileSync(join(fixture.data, "runtime", "bin", "podman"), "fixture");
+    mkdirSync(join(fixture.data, "runtime", "storage"), { recursive: true });
+    writeFileSync(join(fixture.data, "runtime", "storage", "storage.lock"), "");
     try {
       const command = join(fixture.data, "runtime", "bin", "podman");
       const prefix = [

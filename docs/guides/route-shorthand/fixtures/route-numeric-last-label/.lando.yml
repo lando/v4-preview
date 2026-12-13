@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.route@services.app.routes.0.hostname
 name: route-numeric-last-label
 primary: app
 services:

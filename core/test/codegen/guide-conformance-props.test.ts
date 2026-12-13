@@ -77,6 +77,7 @@ describe("source-located guide prop boundary", () => {
     // Given
     const root = await mkdtemp(join(tmpdir(), "lando-prop-boundary-"));
     try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: root }).exitCode).toBe(0);
       await Bun.write(join(root, "guides/a.mdx"), document(scenario(step("<Run command={1 + 2} />"))));
       await Bun.write(join(root, "guides/b.mdx"), document(scenario(step("<UseFixture name={42} />"))));
       await Bun.write(join(root, "guides/c.mdx"), document(scenario(step("<Run command={ />"))));

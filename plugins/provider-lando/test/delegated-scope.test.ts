@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type DelegatedScopeHost,
   delegatedLaunchEligibility,
+  delegatedScopeRemediation,
   observeServicePlacement,
 } from "../src/delegated-scope.ts";
 
@@ -29,7 +30,7 @@ const fakeHost = (input: FakeHost = {}): DelegatedScopeHost => {
   const files = input.files ?? eligibleFiles;
   return {
     uid: () => ("uid" in input ? input.uid : 1000),
-    isExecutable: (path) => (input.executables ?? ["/usr/bin/systemd-run", "/usr/bin/env"]).includes(path),
+    isExecutable: (path) => (input.executables ?? ["/usr/bin/systemd-run", "/bin/sh"]).includes(path),
     exists: (path) => path in files,
     readText: (path) => files[path],
     ownerUid: (path) => input.owners?.[path],
@@ -44,14 +45,14 @@ describe("delegatedLaunchEligibility", () => {
       userRuntimeDir: "/run/user/1000",
     });
     expect(
-      delegatedLaunchEligibility("wsl", fakeHost({ executables: ["/bin/systemd-run", "/usr/bin/env"] })),
+      delegatedLaunchEligibility("wsl", fakeHost({ executables: ["/bin/systemd-run", "/bin/sh"] })),
     ).toMatchObject({ eligible: true, systemdRun: "/bin/systemd-run" });
   });
 
   test.each([
     ["darwin", fakeHost(), "unsupported-platform"],
     ["win32", fakeHost(), "unsupported-platform"],
-    ["linux", fakeHost({ executables: ["/usr/bin/env"] }), "missing-launcher"],
+    ["linux", fakeHost({ executables: ["/bin/sh"] }), "missing-launcher"],
     ["linux", fakeHost({ executables: ["/usr/bin/systemd-run"] }), "missing-launcher"],
     ["linux", fakeHost({ uid: undefined }), "no-user-manager"],
     ["linux", fakeHost({ files: without("/run/user/1000/systemd/private") }), "no-user-manager"],
@@ -63,6 +64,13 @@ describe("delegatedLaunchEligibility", () => {
     ],
   ] as const)("%s host is ineligible: %s", (platform, host, reason) => {
     expect(delegatedLaunchEligibility(platform, host)).toEqual({ eligible: false, reason });
+  });
+
+  test("missing-launcher remediation names systemd-run and /bin/sh instead of /usr/bin/env", () => {
+    const remediation = delegatedScopeRemediation("missing-launcher");
+    expect(remediation).toContain("systemd-run");
+    expect(remediation).toContain("/bin/sh");
+    expect(remediation).not.toContain("/usr/bin/env");
   });
 });
 

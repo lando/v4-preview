@@ -24,6 +24,7 @@ export interface ResolvedToolingCmdStepLeaf extends ResolvedLeafBase {
   readonly env?: import("@lando/sdk/schema").Environment;
   readonly user?: string;
   readonly dir?: PortablePath;
+  readonly ephemeral?: true;
 }
 
 export interface ResolvedToolingTaskStepLeaf extends ResolvedLeafBase {

@@ -1,7 +1,7 @@
 import { gateNodeId } from "@lando/container-runtime/dependency-gates";
 import type { ScheduleEdge, ScheduleGraph, ScheduleNode } from "@lando/container-runtime/dependency-schedule";
 
-import type { AppPlan, ServiceDependencyCondition, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceDependencyCondition, ServiceName } from "@lando/sdk/schema";
 
 import { type AppStep, appStepBatches } from "./build-app-plan.ts";
 
@@ -34,7 +34,7 @@ export const appStepNodeId = (id: string): string => `step:${id}`;
  * inside this graph, so it cannot participate in a cycle, which keeps the
  * step-only check complete.
  */
-export const buildAppGraph = (plan: AppPlan, steps: ReadonlyArray<AppStep>): AppBuildGraphPlan => {
+export const buildAppGraph = (plan: AppPlanBase, steps: ReadonlyArray<AppStep>): AppBuildGraphPlan => {
   const batchPlan = appStepBatches(steps);
   if (batchPlan._tag === "Cycle") return { _tag: "Cycle", edges: batchPlan.edges };
 

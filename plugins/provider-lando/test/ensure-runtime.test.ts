@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
@@ -23,6 +24,10 @@ import {
   type PodmanMachineRunner,
   type PodmanMachineStatus,
 } from "../src/setup.ts";
+import {
+  TEST_INSTALLED_RUNTIME_VERSION,
+  installLinuxRuntimeFixture,
+} from "./support/installed-runtime-fixture.ts";
 
 const unavailable = () =>
   new ProviderUnavailableError({
@@ -220,6 +225,12 @@ const paths = (dir: string) => ({
   privateRuntimeDir: PRIVATE_RUNTIME_DIR,
 });
 
+const installedPaths = async (dir: string, version?: string) => {
+  const p = paths(dir);
+  await installLinuxRuntimeFixture(join(dir, "bin"), version);
+  return p;
+};
+
 const canonicalEnv = (p: ReturnType<typeof paths>) => buildPodmanServiceArgs(p).env;
 
 const terminatedPidSet = (calls: ReadonlyArray<Call>): number[] =>
@@ -240,13 +251,13 @@ const expectPersistedPid = async (p: ReturnType<typeof paths>, pid: number) => {
 const expectPersistedLaunchState = async (
   p: ReturnType<typeof paths>,
   pid: number,
-  runtimeBundleVersion?: string,
+  runtimeBundleVersion: string = TEST_INSTALLED_RUNTIME_VERSION,
 ) => {
   await expectPersistedPid(p, pid);
   expect(JSON.parse(await readFile(`${p.pidPath}.launch.json`, "utf8"))).toEqual({
     pid,
     env: canonicalEnv(p),
-    ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
+    runtimeBundleVersion,
   });
 };
 
@@ -299,7 +310,7 @@ describe("ensureRuntime", () => {
   ])("private XDG transition with $label containers", async ({ inventory, expect: outcome }) => {
     const dir = await mkdtemp(join(tmpdir(), "lando-xdg-transition-"));
     try {
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const calls: Call[] = [];
       await writeFile(p.pidPath, "4321");
       await writeFile(
@@ -350,7 +361,7 @@ describe("ensureRuntime", () => {
   test("refuses to replace a live daemon from another private dir when its API is down", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-xdg-transition-"));
     try {
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const calls: Call[] = [];
       await writeFile(p.pidPath, "4321");
       await writeFile(
@@ -389,7 +400,7 @@ describe("ensureRuntime", () => {
       try {
         const calls: Call[] = [];
         const p = {
-          ...paths(dir),
+          ...(await installedPaths(dir)),
           socketPath: size === "multibyte" ? `/${"é".repeat(54)}` : `/${"a".repeat(size - 1)}`,
         };
         const result = await Effect.runPromise(
@@ -425,6 +436,62 @@ describe("ensureRuntime", () => {
     },
   );
 
+  test.each([
+    { label: "question-mark", segment: "bad?root", expected: ["?"] },
+    { label: "colon", segment: "bad:root", expected: [":"] },
+    { label: "newline", segment: "bad\nroot", expected: ["LF"] },
+  ])(
+    "rejects Linux managed data root containing $label before lock or launch with zero disk writes",
+    async ({ segment, expected }) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-ensure-bad-char-"));
+      const dataRoot = join(root, segment);
+      const runtimeRoot = join(dataRoot, "runtime");
+      const privateRuntimeDir = join(root, "private");
+      let locks = 0;
+      let pings = 0;
+      try {
+        const p = paths(runtimeRoot);
+        const result = await Effect.runPromise(
+          ensureRuntime({
+            ...p,
+            platform: "linux",
+            privateRuntimeDir,
+            podmanApi: {
+              info: Effect.die("must not call info for invalid socket path"),
+              ping: Effect.sync(() => {
+                pings += 1;
+              }),
+            },
+            serviceRunner: throwingLaunchRunner(),
+            withLaunchLock: (body) =>
+              Effect.sync(() => {
+                locks += 1;
+              }).pipe(Effect.andThen(body)),
+          }).pipe(Effect.result),
+        );
+
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure).toBeInstanceOf(ProviderUnavailableError);
+          expect(result.failure.providerId).toBe("lando");
+          expect(result.failure.operation).toBe("setup");
+          expect(result.failure.remediation).toContain("LANDO_USER_DATA_ROOT");
+          expect(result.failure.details).toEqual({
+            socketPath: p.socketPath,
+            invalidCharacters: expected,
+          });
+        }
+        expect(locks).toBe(0);
+        expect(pings).toBe(0);
+        expect(await readdir(root)).toEqual([]);
+        expect(existsSync(dataRoot)).toBe(false);
+        expect(existsSync(privateRuntimeDir)).toBe(false);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   test.each([true, false])(
     "an early child exit reports a redacted log and rootless classification (uidmap: %s)",
     async (hasUidmapTools) => {
@@ -432,7 +499,7 @@ describe("ensureRuntime", () => {
       const oldSecret = process.env.LANDO_TEST_SECRET_TOKEN;
       process.env.LANDO_TEST_SECRET_TOKEN = "early-exit-secret";
       try {
-        const p = paths(dir);
+        const p = await installedPaths(dir);
         const calls: Call[] = [];
         let pings = 0;
         const error = await Effect.runPromise(
@@ -497,7 +564,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
 
       await Effect.runPromise(
         ensureRuntime({
@@ -523,7 +590,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
 
       await Effect.runPromise(
         ensureRuntime({
@@ -546,7 +613,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
 
       await Effect.runPromise(
         ensureRuntime({
@@ -569,7 +636,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
       await writeLaunchState(p, 4321);
 
@@ -595,7 +662,7 @@ describe("ensureRuntime", () => {
     try {
       // Given: a live owned service predates the private XDG config root launch requirement.
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
       await writeFile(
         `${p.pidPath}.launch.json`,
@@ -633,7 +700,7 @@ describe("ensureRuntime", () => {
       // Given: an old owned service has only the legacy PID file, so its launch
       // env cannot prove the current CONTAINERS_CONF requirement was applied.
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
 
       // When: ensureRuntime sees the socket is already reachable.
@@ -660,7 +727,7 @@ describe("ensureRuntime", () => {
     try {
       // Given: the recorded owned service launch state includes the required env.
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
       await writeLaunchState(p, 4321);
 
@@ -689,7 +756,7 @@ describe("ensureRuntime", () => {
       // Given: setup recorded PATH as runtime/bin plus one host suffix, and this
       // process would prepend a different host PATH (guide e2e vs setup shell).
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const env = canonicalEnv(p) ?? {};
       const runtimeBin = env.PATH?.split(delimiter)[0];
       if (runtimeBin === undefined) throw new Error("expected managed PATH");
@@ -723,7 +790,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-bundle-upgrade-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
       await writeLaunchState(p, 4321, "1.0.0");
 
@@ -752,8 +819,7 @@ describe("ensureRuntime", () => {
       const calls: Call[] = [];
       const p = paths(dir);
       const runtimeBinDir = join(dir, "bin");
-      await mkdir(runtimeBinDir, { recursive: true });
-      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), "0.1.8\n");
+      await installLinuxRuntimeFixture(runtimeBinDir, "0.1.8");
       await writeFile(p.pidPath, "4321");
       await writeLaunchState(p, 4321);
 
@@ -785,8 +851,7 @@ describe("ensureRuntime", () => {
       const calls: Call[] = [];
       const p = paths(dir);
       const runtimeBinDir = join(dir, "bin");
-      await mkdir(runtimeBinDir, { recursive: true });
-      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), "0.1.9\n");
+      await installLinuxRuntimeFixture(runtimeBinDir, "0.1.9");
 
       await Effect.runPromise(
         ensureRuntime({
@@ -815,7 +880,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
 
       await Effect.runPromise(
@@ -839,7 +904,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
 
       await Effect.runPromise(
@@ -866,7 +931,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
 
       await Effect.runPromise(
         ensureRuntime({
@@ -889,7 +954,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-metadata-fail-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const metadataError = new ProviderUnavailableError({
         providerId: "lando",
         operation: "setup",
@@ -920,7 +985,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
       await writeFile(p.socketPath, "stale socket placeholder");
       // Launched under the current private runtime dir, so replacing it is ordinary recovery.
@@ -948,7 +1013,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
 
       await Effect.runPromise(
@@ -972,7 +1037,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       await writeFile(p.pidPath, "4321");
 
       await Effect.runPromise(
@@ -1000,7 +1065,7 @@ describe("ensureRuntime", () => {
         { stderr: "newuidmap: command not found" },
         "newuidmap: command not found",
       );
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const exit = await Effect.runPromiseExit(
         ensureRuntime({
           platform: "linux",
@@ -1039,7 +1104,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const launchError = new RuntimeLaunchError("boom", { stderr: "podman failed" }, "podman failed");
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const exit = await Effect.runPromiseExit(
         ensureRuntime({
           platform: "linux",
@@ -1068,7 +1133,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const exit = await Effect.runPromiseExit(
         ensureRuntime({
           platform: "linux",
@@ -1101,7 +1166,7 @@ describe("ensureRuntime", () => {
       // Given: libpod info is unavailable, but cheap libpod ping succeeds after launch.
       const calls: Call[] = [];
       const apiCalls: string[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const podmanApi: PodmanApiClient = {
         info: Effect.sync(() => apiCalls.push("info")).pipe(Effect.andThen(Effect.fail(unavailable()))),
         ping: Effect.sync(() => {
@@ -1135,7 +1200,7 @@ describe("ensureRuntime", () => {
     try {
       // Given: a launched service writes startup failure evidence before the API probe times out.
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const exit = await Effect.runPromiseExit(
         ensureRuntime({
           platform: "linux",
@@ -1168,7 +1233,7 @@ describe("ensureRuntime", () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));
     try {
       const calls: Call[] = [];
-      const p = paths(dir);
+      const p = await installedPaths(dir);
       const slow = apiReachableAfterAttempts(12);
 
       await Effect.runPromise(
@@ -1323,7 +1388,7 @@ describe("ensureRuntime", () => {
       // When
       const result = await Effect.runPromise(
         ensureRuntime({
-          ...paths(dir),
+          ...(await installedPaths(dir)),
           platform: "linux",
           arch: "x64",
           podmanApi: unreachableApi(),
@@ -1627,6 +1692,187 @@ describe("ensureRuntime", () => {
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("linux ensureRuntime without an installed bundle fails immediately and writes zero runtime artifacts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-ensure-uninstalled-"));
+    const runtimeRoot = join(root, "runtime");
+    const runtimeBinDir = join(runtimeRoot, "bin");
+    const cacheDir = join(root, "cache");
+    const privateRuntimeDir = join(root, "xdg", "lando-private");
+    let downloads = 0;
+    let generationWrites = 0;
+    let admissions = 0;
+    let pings = 0;
+    let locked = false;
+    let checkedUnderLock = false;
+    try {
+      const result = await Effect.runPromise(
+        ensureRuntime({
+          ...paths(runtimeRoot),
+          platform: "linux",
+          arch: "x64",
+          privateRuntimeDir,
+          runtimeBinDir,
+          podmanApi: {
+            info: Effect.die("must not call info when uninstalled"),
+            ping: Effect.sync(() => {
+              pings += 1;
+            }),
+          },
+          serviceRunner: throwingLaunchRunner(),
+          nftProvision: {
+            cacheDir,
+            arch: "x64",
+            download: () =>
+              Effect.sync(() => {
+                downloads += 1;
+              }).pipe(Effect.andThen(Effect.die("must not download nft when uninstalled"))),
+          },
+          catatonitProvision: {
+            runtimeBinDir,
+            cacheDir,
+            arch: "x64",
+            download: () =>
+              Effect.sync(() => {
+                downloads += 1;
+              }).pipe(Effect.andThen(Effect.die("must not download catatonit when uninstalled"))),
+          },
+          generationStore: {
+            get: Effect.succeed(null),
+            set: () =>
+              Effect.sync(() => {
+                generationWrites += 1;
+              }),
+          },
+          admit: Effect.sync(() => {
+            admissions += 1;
+          }),
+          withLaunchLock: (body) =>
+            Effect.acquireUseRelease(
+              Effect.sync(() => {
+                locked = true;
+                checkedUnderLock = true;
+              }),
+              () => body,
+              () =>
+                Effect.sync(() => {
+                  locked = false;
+                }),
+            ),
+        }).pipe(Effect.result),
+      );
+
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(ProviderUnavailableError);
+        expect(result.failure.providerId).toBe("lando");
+        expect(result.failure.operation).toBe("setup");
+        expect(result.failure.message).toBe("The managed runtime bundle is not installed.");
+        expect(result.failure.remediation).toBe("Run `lando setup` to install the managed runtime.");
+        expect(result.failure.details).toEqual({
+          podmanBin: join(runtimeBinDir, "podman"),
+          runtimeBinDir,
+        });
+      }
+      expect(checkedUnderLock).toBe(true);
+      expect(locked).toBe(false);
+      expect(downloads).toBe(0);
+      expect(generationWrites).toBe(0);
+      expect(admissions).toBe(0);
+      expect(pings).toBe(0);
+      expect(await readdir(root)).toEqual([]);
+      expect(existsSync(runtimeRoot)).toBe(false);
+      expect(existsSync(cacheDir)).toBe(false);
+      expect(existsSync(privateRuntimeDir)).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("linux ensureRuntime rejects non-executable podman or missing version marker without mutating disk", async () => {
+    for (const variant of ["non-executable", "missing-marker", "bare-podman-bin"] as const) {
+      const root = await mkdtemp(join(tmpdir(), `lando-ensure-${variant}-`));
+      const runtimeRoot = join(root, "runtime");
+      const runtimeBinDir = join(runtimeRoot, "bin");
+      const podmanBin = variant === "bare-podman-bin" ? "podman" : join(runtimeBinDir, "podman");
+      try {
+        if (variant === "non-executable") {
+          await installLinuxRuntimeFixture(runtimeBinDir);
+          await chmod(join(runtimeBinDir, "podman"), 0o644);
+        } else if (variant === "missing-marker") {
+          await mkdir(runtimeBinDir, { recursive: true, mode: 0o700 });
+          await writeFile(join(runtimeBinDir, "podman"), "#!/bin/sh\n", "utf8");
+          await chmod(join(runtimeBinDir, "podman"), 0o755);
+        }
+        const result = await Effect.runPromise(
+          ensureRuntime({
+            ...paths(runtimeRoot),
+            platform: "linux",
+            privateRuntimeDir: join(root, "private"),
+            ...(variant === "bare-podman-bin" ? {} : { runtimeBinDir }),
+            podmanBin,
+            podmanApi: unreachableApi(),
+            serviceRunner: throwingLaunchRunner(),
+          }).pipe(Effect.result),
+        );
+
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure).toBeInstanceOf(ProviderUnavailableError);
+          expect(result.failure.message).toBe("The managed runtime bundle is not installed.");
+          expect(result.failure.remediation).toBe("Run `lando setup` to install the managed runtime.");
+          expect(result.failure.details).toEqual(
+            variant === "bare-podman-bin" ? { podmanBin } : { podmanBin, runtimeBinDir },
+          );
+        }
+        expect(existsSync(join(runtimeRoot, "config"))).toBe(false);
+        expect(existsSync(join(runtimeRoot, "run"))).toBe(false);
+        expect(existsSync(join(root, "private"))).toBe(false);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("linux ensureRuntime fails closed when runtimeBinDir is unreadable (EACCES)", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const root = await mkdtemp(join(tmpdir(), "lando-ensure-eacces-"));
+    const runtimeRoot = join(root, "runtime");
+    const runtimeBinDir = join(runtimeRoot, "bin");
+    try {
+      await installLinuxRuntimeFixture(runtimeBinDir);
+      await chmod(runtimeBinDir, 0o000);
+      const result = await Effect.runPromise(
+        ensureRuntime({
+          ...paths(runtimeRoot),
+          platform: "linux",
+          privateRuntimeDir: join(root, "private"),
+          runtimeBinDir,
+          podmanApi: unreachableApi(),
+          serviceRunner: throwingLaunchRunner(),
+        }).pipe(Effect.result),
+      );
+
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(ProviderUnavailableError);
+        expect(result.failure.providerId).toBe("lando");
+        expect(result.failure.operation).toBe("setup");
+        expect(result.failure.message).toBe("The managed runtime installation could not be inspected.");
+        expect(result.failure.remediation).toBe(
+          "Restore read access to the managed runtime files or rerun `lando setup`.",
+        );
+        expect(result.failure.details).toEqual({
+          podmanBin: join(runtimeBinDir, "podman"),
+          runtimeBinDir,
+        });
+      }
+      expect(existsSync(join(runtimeRoot, "config"))).toBe(false);
+    } finally {
+      await chmod(runtimeBinDir, 0o700).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

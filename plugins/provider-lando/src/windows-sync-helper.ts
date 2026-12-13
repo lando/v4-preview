@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { decodeImageInspectDigest, parseImageReference } from "@lando/container-runtime/dialect";
+import {
+  decodeImageInspectDigest,
+  libpodLifecycleDialect,
+  parseImageReference,
+} from "@lando/container-runtime/dialect";
 import {
   type EngineHttpRequest,
   type PodmanApiClient,
@@ -494,6 +498,7 @@ export const ensureWindowsSyncHelper = (
             User: HELPER_USER,
             Labels: labelsFor(spec, digest, "helper", receipt.helperNonce),
             HostConfig: {
+              LogConfig: libpodLifecycleDialect.defaultLogConfig,
               Binds: [`${volumeName}:${TARGET_PATH}:rw`],
               NetworkMode: "none",
               RestartPolicy: { Name: "unless-stopped" },

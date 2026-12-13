@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { GlobalConfig, GlobalConfigView, JSON_SCHEMA_NAMES } from "@lando/sdk/schema";
+import { GlobalConfig, GlobalConfigView, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 test("public view keeps maps and drops unknown state when encoding loaded config", () => {
@@ -38,9 +38,8 @@ test("public view exposes the configured file-sync engine policy", () => {
   expect(Schema.encodeSync(GlobalConfigView)(loaded).defaultFileSyncEngine).toBe("passthrough");
 });
 
-test("public view participates in snapshot generation", () => {
-  // Given / When
-  const names = JSON_SCHEMA_NAMES;
-  // Then
-  expect(names).toContain("GlobalConfigView");
+test("public view generates a valid JSON Schema document", () => {
+  expect(getJsonSchemaWithDeprecations(GlobalConfigView).$schema).toBe(
+    "https://json-schema.org/draft/2020-12/schema",
+  );
 });

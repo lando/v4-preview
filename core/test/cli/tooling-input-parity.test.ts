@@ -30,6 +30,7 @@ import { emptyConfigServiceLayer } from "./agent-env-test-config.ts";
 const planFor = (landofile: LandofileShape): AppPlan =>
   attachEffectiveTooling(
     {
+      events: {},
       id: AppId.make("input-parity"),
       name: "input-parity",
       slug: "input-parity",

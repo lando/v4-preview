@@ -4,10 +4,10 @@ import { readBunShellScript } from "@lando/landofile/bun-sh-script";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
-export const resolveEventScriptTarget = Effect.fnUntraced(function* (name: string, plan: AppPlan) {
+export const resolveEventScriptTarget = Effect.fnUntraced(function* (name: string, plan: AppPlanBase) {
   const script = yield* readBunShellScript(String(plan.root), `${name.split(":").join("/")}.bun.sh`);
   if (script === undefined) return undefined;
   const metadata = yield* Effect.fromResult(normalizeBunShellScript(script));

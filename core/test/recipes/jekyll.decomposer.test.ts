@@ -79,12 +79,14 @@ describe("jekyll decomposition", () => {
           description: "Run the Jekyll CLI inside the builder service.",
           cmds: ["bundle exec jekyll"],
           wrapper: true,
+          whenStopped: "park",
         },
         bundle: {
           service: "builder",
           description: "Run Bundler inside the builder service.",
           cmds: ["bundle"],
           wrapper: true,
+          whenStopped: "park",
         },
       },
     });

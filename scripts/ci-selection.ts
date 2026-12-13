@@ -86,12 +86,13 @@ const affectsProviders = (path: string): boolean =>
   path === "docs/guides/tooling/db-creds-apply.mdx" ||
   path.startsWith("docs/guides/db-creds-apply/fixtures/mssql/") ||
   path === ".github/workflows/ci.yml" ||
+  path.startsWith(".github/actions/") ||
   TEST_SELECTIONS.some(
     (selection) =>
       selection.jobs.some(({ job }) => job === "provider-integration-linux-x64-runner") &&
       selectionMatches(selection, path),
   ) ||
-  /^scripts\/(?:_ci-selection-workflow|build-ci-workflow|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
+  /^scripts\/(?:ci-prepull-images|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
     path,
   );
 
@@ -131,14 +132,19 @@ const affectsArm64Planning = (path: string): boolean =>
 const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/src/cli/commands/agent-skills.ts",
   "core/src/cli/commands/recipe-init-schemas.ts",
+  "core/test/_support/git-http-server.ts",
+  "core/test/_support/git-recipe-http.ts",
+  "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
   "core/test/build/fixtures/host-execution-process.ts",
   "core/test/build/fixtures/opentui-acceptance-cleanup.ts",
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
   "core/test/build/fixtures/opentui-prompt.ts",
+  "core/test/build/fixtures/plugin-authoring-project.ts",
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
+  "core/test/plugins/fixtures/authoring-kit-fixture.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
@@ -150,12 +156,19 @@ const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$
 
 const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/operations/plugin-scaffold.ts" ||
+  path.startsWith("core/src/plugins/authoring-kit/") ||
+  /^core\/src\/cli\/commands\/plugin-(?:new(?:-scaffold|-publish)?|test|build(?:-files|-package)?|publish)\.ts$/u.test(
+    path,
+  ) ||
   NATIVE_LOCK_SOURCE.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
-  /^scripts\/(?:codegen|build-command-registry-manifest|build-compiled-binary|sanitize-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
+  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
     path,
   );
+
+const GUIDE_FIXTURE_DIGESTS_PATH = "landofile/test/fixtures/golden-corpus-digests.json";
 
 export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   const providerChanges = paths.some(affectsProviders);
@@ -170,7 +183,7 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
     return { profile: "providers", broad: false, reason: "provider or CI coverage path", ...changes };
   let profile: CiProfile = "docs";
   for (const path of paths) {
-    if (path.startsWith("docs/guides/")) {
+    if (path.startsWith("docs/guides/") || path === GUIDE_FIXTURE_DIGESTS_PATH) {
       profile = "guides";
       continue;
     }

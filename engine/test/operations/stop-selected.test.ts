@@ -9,7 +9,12 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RouterService, type RuntimeProviderShape, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRouterService } from "@lando/sdk/test";
+import {
+  TestFileSyncEngine,
+  TestRouterService,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Option } from "effect";
 
 import {
@@ -27,7 +32,7 @@ import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 import { writeAgentRelayWorker, writeHostProxyWorker } from "./start-worker-retirement-support.ts";
 
-const redis: ServicePlan = {
+const redis: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("redis"),
   type: "redis",
@@ -41,15 +46,15 @@ const redis: ServicePlan = {
       publication: {},
     },
   ],
-};
+});
 
-const worker: ServicePlan = {
+const worker: ServicePlan = makeServicePlanFixture({
   ...redis,
   name: ServiceName.make("worker"),
   type: "worker",
   command: ["worker"],
   endpoints: [],
-};
+});
 
 const route = {
   hostname: "web.test",
@@ -59,28 +64,32 @@ const route = {
   backend: { service: web.name, port: 3000, protocol: "http" as const },
 };
 
-const twoServicePlan = (): AppPlan => ({
-  ...plan,
-  routes: [route],
-  services: {
-    [web.name]: {
-      ...web,
-      routes: [{ index: 0 }],
-      dependsOn: [{ service: redis.name, condition: "service_started", required: true }],
+const twoServicePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    routes: [route],
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        routes: [{ index: 0 }],
+        dependsOn: [{ service: redis.name, condition: "service_started", required: true }],
+      }),
+      [redis.name]: redis,
     },
-    [redis.name]: redis,
-  },
-});
+    primaryService: plan.primaryService,
+  });
 
 /** Two planned services whose selected start does not close over the other. */
-const independentServicePlan = (): AppPlan => ({
-  ...plan,
-  routes: [route],
-  services: {
-    [web.name]: { ...web, routes: [{ index: 0 }] },
-    [worker.name]: worker,
-  },
-});
+const independentServicePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    routes: [route],
+    services: {
+      [web.name]: makeServicePlanFixture({ ...web, routes: [{ index: 0 }] }),
+      [worker.name]: worker,
+    },
+    primaryService: plan.primaryService,
+  });
 
 const runtimeFor = (plannedApp: AppPlan, service: ServiceName): ServiceRuntimeInfo => ({
   app: plannedApp.id,
@@ -339,20 +348,22 @@ describe("selected app stop", () => {
   });
 
   test("retires a shared worker only when its last user stops", async () => {
-    const plannedApp: AppPlan = {
-      ...twoServicePlan(),
+    const base = twoServicePlan();
+    const plannedApp = makeAppPlanFixture({
+      ...base,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           routes: [{ index: 0 }],
           extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" } },
-        },
-        [redis.name]: {
+        }),
+        [redis.name]: makeServicePlanFixture({
           ...redis,
           extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" } },
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
     const selected = runSelectedStop(plannedApp, { services: [redis.name] });
     const app = { kind: "user" as const, id: plannedApp.id, root: plannedApp.root };
     const recordPath = await writeAgentRelayWorker(selected.harness, app, "ssh");
@@ -368,17 +379,19 @@ describe("selected app stop", () => {
   });
 
   test("leaves a host-proxy worker in place while a sibling still uses it", async () => {
-    const plannedApp: AppPlan = {
-      ...twoServicePlan(),
+    const base = twoServicePlan();
+    const plannedApp = makeAppPlanFixture({
+      ...base,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           routes: [{ index: 0 }],
           extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-        },
+        }),
         [redis.name]: redis,
       },
-    };
+      primaryService: base.primaryService,
+    });
     const selected = runSelectedStop(plannedApp, { services: [redis.name] });
     const app = { kind: "user" as const, id: plannedApp.id, root: plannedApp.root };
     const recordPath = await writeHostProxyWorker(selected.harness, app);
@@ -478,11 +491,15 @@ describe("selected app stop", () => {
       backend: { ...route.backend, service: worker.name },
     };
     const base = independentServicePlan();
-    const plannedApp: AppPlan = {
+    const plannedApp: AppPlan = makeAppPlanFixture({
       ...base,
       routes: [route, workerRoute],
-      services: { ...base.services, [worker.name]: { ...worker, routes: [{ index: 1 }] } },
-    };
+      services: {
+        ...base.services,
+        [worker.name]: makeServicePlanFixture({ ...worker, routes: [{ index: 1 }] }),
+      },
+      primaryService: base.primaryService,
+    });
     const selected = runSelectedStop(plannedApp, { services: [worker.name] });
     const published: string[][] = [];
     try {
@@ -510,11 +527,12 @@ describe("selected app stop", () => {
     ["outside", redis.name],
   ] as const) {
     test(`refuses selected stop while an accelerated start's scope is ${scope} the selection`, async () => {
-      const plannedApp: AppPlan = {
+      const plannedApp: AppPlan = makeAppPlanFixture({
         ...acceleratedPlan,
         routes: [route],
         services: { ...acceleratedPlan.services, [redis.name]: redis },
-      };
+        primaryService: acceleratedPlan.primaryService,
+      });
       const selected = runSelectedStop(plannedApp, { services: [selection] });
       try {
         await Effect.runPromise(
@@ -663,7 +681,12 @@ describe("selected app stop", () => {
   });
 
   test("publishes no routes for an app with routing disabled", async () => {
-    const plannedApp: AppPlan = { ...twoServicePlan(), router: { enabled: false } };
+    const base = twoServicePlan();
+    const plannedApp = makeAppPlanFixture({
+      ...base,
+      router: { enabled: false },
+      primaryService: base.primaryService,
+    });
     let applied = 0;
     const selected = runSelectedStop(plannedApp, {
       services: [web.name],
@@ -735,6 +758,7 @@ describe("selected app stop", () => {
       health: _health,
       healthCheckedAt: _healthCheckedAt,
       exitCode: _exitCode,
+      parked: _parked,
       ...webRuntime
     } = runtimeFor(plannedApp, web.name);
     const containers = new Map<string, ServiceRuntimeInfo>([

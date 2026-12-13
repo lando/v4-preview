@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { AppPlan, landoNetworkingPlan } from "@lando/sdk/schema";
-import { Effect, Result, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, landoNetworkingPlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
@@ -161,6 +162,11 @@ test("Podman bring-down removes the private network named in the realized plan",
   expect(requests).toEqual([
     "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dsite%22%5D%7D",
     "GET /networks/lando-vm-aabbccddeeff-112233445566",
+    // The global router still attached to the app network would block its removal.
+    `GET /containers/json?${new URLSearchParams({
+      all: "true",
+      filters: JSON.stringify({ label: ["dev.lando.app=global"], network: ["observed-private-network"] }),
+    })}`,
     "DELETE /networks/observed-private-network",
   ]);
 });
@@ -169,18 +175,13 @@ test.each([dockerLifecycleDialect, libpodLifecycleDialect])(
   "$engine leaves shared-only networks untouched on teardown",
   async (dialect) => {
     const requests: string[] = [];
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      id: "global",
+    const plan = makeAppPlanFixture({
+      id: AppId.make("global"),
       name: "global",
       slug: "global",
-      root: "/global",
-      provider: "docker",
+      root: AbsolutePath.make("/global"),
+      provider: ProviderId.make("docker"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      extensions: {},
-      metadata: { runtime: 4, resolvedAt: "2026-10-21T00:00:00Z", source: "test" },
       networking: landoNetworkingPlan({
         slug: "global",
         serviceNames: [],

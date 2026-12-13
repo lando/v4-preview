@@ -6,10 +6,10 @@ import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { EventService, OnlineAcquisition, Renderer } from "@lando/sdk/services";
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
+import { builtInCommandEntries, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { type CliInvocationSnapshot, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import * as McpExecutor from "../../src/mcp-command-executor.ts";
 import { makeTestEventService } from "../../src/testing/test-runtime-events.ts";
 
@@ -43,13 +43,14 @@ const lifecycle = Effect.fnUntraced(function* <A, E, R>(body: Effect.Effect<A, E
 test("only the eleven acquisition commands declare onlineAcquisition and project it to the registry", () => {
   expect(
     builtInCommandEntries
-      .filter(({ spec }) => spec.onlineAcquisition === true)
-      .map(({ spec }) => spec.id)
+      .filter(({ meta }) => meta.onlineAcquisition === true)
+      .map(({ id }) => id)
       .sort(),
   ).toEqual(expected);
-  const projected: ReadonlyArray<string> = Object.values(COMMAND_REGISTRY_MANIFEST.commands)
-    .filter(({ spec }) => "onlineAcquisition" in spec && spec.onlineAcquisition === true)
-    .map(({ spec }) => spec.id)
+  const projected: ReadonlyArray<string> = BUILT_IN_COMMAND_META.filter(
+    (meta) => meta.onlineAcquisition === true,
+  )
+    .map((meta) => meta.id)
     .sort();
   expect(projected).toEqual(expected);
 });
@@ -107,22 +108,19 @@ test.each([
     );
     const observed: boolean[] = [];
     const executor = makeEventCommandExecutor(context, [
-      {
-        spec: {
-          id: child,
-          namespace: "meta",
-          summary: "Context witness",
-          bootstrap: "none",
-          resultSchema: Schema.Boolean,
-          run: () =>
-            Effect.gen(function* () {
-              const value = yield* OnlineAcquisition;
-              observed.push(value);
-              return value;
-            }),
-        },
-        status: { kind: "implemented" },
-      },
+      builtInEntryForSpec({
+        id: child,
+        namespace: "meta",
+        summary: "Context witness",
+        bootstrap: "none",
+        resultSchema: Schema.Boolean,
+        run: () =>
+          Effect.gen(function* () {
+            const value = yield* OnlineAcquisition;
+            observed.push(value);
+            return value;
+          }),
+      }),
     ]);
     const values = await Effect.runPromise(
       lifecycle(

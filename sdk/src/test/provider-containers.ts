@@ -42,8 +42,16 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
       readonly containerId: string;
     }
   >();
+  // Containers created parked, as the real providers' creation label records it.
+  const parkedContainers = new Set<string>();
   let generation = 0;
   const key = (target: ServiceSelector) => JSON.stringify([target.app, target.service]);
+  const observe = <C extends { readonly status: "running" | "exited"; readonly containerId: string }>(
+    container: C,
+  ) =>
+    container.status === "running" && parkedContainers.has(container.containerId)
+      ? { ...container, parked: true as const }
+      : container;
   const inspect = Effect.fn("RuntimeProvider.inspect")((target: ServiceSelector, operation = "inspect") =>
     Effect.suspend(() => {
       const container = containers.get(key(target));
@@ -57,7 +65,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
               remediation: `Add service ${target.service} to the Landofile or correct the service name, then re-run the command.`,
             }),
           )
-        : Effect.succeed(container);
+        : Effect.succeed(observe(container));
     }),
   );
   const restart = (target: ServiceSelector) =>
@@ -129,13 +137,22 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
           }
         }
         const now = yield* Clock.currentTimeMillis;
-        if (current === undefined) generation += 1;
-        const containerId = current?.containerId ?? `test-container-${generation}`;
+        const parked = service.parked === true;
+        // Switching between parked and normal recreates the container, as bring-up does.
+        const reused =
+          current !== undefined && parkedContainers.has(current.containerId) === parked ? current : undefined;
+        if (current !== undefined && reused === undefined) {
+          volumes.forget(current.containerId);
+          parkedContainers.delete(current.containerId);
+        }
+        if (reused === undefined) generation += 1;
+        const containerId = reused?.containerId ?? `test-container-${generation}`;
+        if (parked) parkedContainers.add(containerId);
         createdVolumes.push(
           ...volumes.attach({ plan, service, containerId, environment: environments.get(service.name) }),
         );
         const completesOnStart = completes.has(service.name);
-        changed ||= current?.status !== "running";
+        changed ||= reused?.status !== "running";
         containers.set(key(target), {
           app: plan.id,
           appRoot: plan.identity?.appRoot ?? plan.root,
@@ -145,8 +162,8 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
           status: completesOnStart ? "exited" : "running",
           ...(completesOnStart ? { exitCode: 0 } : {}),
           lastStartedAt:
-            current?.status === "running"
-              ? current.lastStartedAt
+            reused?.status === "running"
+              ? reused.lastStartedAt
               : DateTime.toDateUtc(DateTime.makeUnsafe(now)),
           publications: { status: "unknown" },
           labels: {
@@ -187,6 +204,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         if (options.containers === "remove") {
           containers.delete(id);
           volumes.forget(container.containerId);
+          parkedContainers.delete(container.containerId);
           receipts.push({ ...receipt, action: "removed" });
         } else if (container.status === "running") {
           containers.set(id, { ...container, status: "exited" });
@@ -229,6 +247,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
       if (disposition === "remove") {
         containers.delete(id);
         volumes.forget(containerId);
+        parkedContainers.delete(containerId);
         return Effect.succeed({ service, containerId, action: "removed" });
       }
       if (current.status !== "running")
@@ -245,9 +264,9 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     bringDownObserved,
     list: (filter: Parameters<RuntimeProviderShape["list"]>[0]) =>
       Effect.sync(() =>
-        [...containers.values()].filter(
-          (container) => filter.app === undefined || container.app === filter.app,
-        ),
+        [...containers.values()]
+          .filter((container) => filter.app === undefined || container.app === filter.app)
+          .map(observe),
       ),
   };
 };

@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
-import { resolveConfigDiscovery } from "@lando/paths";
-import { type ConfigLayer, configRecord, readGlobalConfigSources } from "@lando/paths/config-sources";
+import { acquireColdConfig, resolveConfigDiscovery } from "@lando/paths";
+import { type ConfigLayer, configRecord } from "@lando/paths/config-sources";
 import { Effect, Result } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
@@ -19,20 +19,22 @@ export const decodeConfigStack = Effect.fnUntraced(function* (
   });
 });
 
-export const configSourceStack = Effect.fnUntraced(function* (file?: string) {
+export const configDiscoveryFile = (inputs: typeof GlobalConfigSources.Service) =>
+  resolveConfigDiscovery(inputs).configFile;
+
+export const configSourceStack = Effect.fnUntraced(function* (
+  file?: string,
+  acquisition: "fresh" | "invocation" = "fresh",
+) {
   const inputs = yield* GlobalConfigSources;
   return yield* withConfigRootResolution(() => {
-    const path = resolveConfigDiscovery({
-      ...inputs.rootOverrides,
-      env: inputs.env,
-      host: inputs.host,
-      sources: inputs.sources,
-    }).configFile;
-    return readGlobalConfigSources(
-      file === undefined || file === path
-        ? inputs
-        : { ...inputs, rootOverrides: { ...inputs.rootOverrides, userConfRoot: dirname(file) } },
-    );
+    return acquireColdConfig({
+      ...inputs,
+      ...(file !== undefined && file !== configDiscoveryFile(inputs)
+        ? { rootOverrides: { ...inputs.rootOverrides, userConfRoot: dirname(file) } }
+        : {}),
+      coldConfig: acquisition === "invocation" ? inputs.coldConfig : undefined,
+    }).layers;
   });
 });
 

@@ -39,7 +39,7 @@ const DEGRADATION_NOTICE = "OpenTUI prompts degraded to line input for this proc
 const UNAVAILABLE_ERROR_NAME = "OpenTuiPromptUnavailableError";
 let openTuiPromptDriverAvailable = true;
 
-const isCi = (env: NodeJS.ProcessEnv): boolean => {
+export const isCi = (env: NodeJS.ProcessEnv): boolean => {
   const value = env.CI;
   return value !== undefined && value !== "" && value !== "false" && value !== "0";
 };
@@ -63,6 +63,7 @@ const degradeOpenTuiPrompts = async (gate: InteractiveDriverGate, cause: unknown
 };
 
 const adaptDriver = (raw: InteractivePromptDriver, gate: InteractiveDriverGate): PromptDriver => ({
+  declines: (type) => !openTuiPromptDriverAvailable || raw.declines?.(type) === true,
   readRaw: async (request, signal) => {
     if (!openTuiPromptDriverAvailable) throw unavailableError();
     try {

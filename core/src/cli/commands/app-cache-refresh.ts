@@ -8,6 +8,7 @@ import {
   effectiveCommandAliasPolicy,
   globalCommandAliasPolicy,
 } from "@lando/engine/commands/global-alias-policy";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
@@ -45,9 +46,8 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { loadUserLandofile } from "../app-resolution";
+import { BUILT_IN_COMMAND_IDS } from "../built-in-command-meta";
 import { commandAliasRegistrationError } from "../command-alias-policy";
-import { BUILT_IN_COMMAND_IDS } from "../generated/command-ids";
 import { isToolingDiagnostic } from "../tooling-unavailable";
 
 export interface AppCacheRefreshOptions {

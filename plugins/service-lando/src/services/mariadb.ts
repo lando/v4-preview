@@ -24,6 +24,7 @@ import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from ".
 import {
   MYSQL_DATA as DATA_TARGET,
   applyDatabaseVersion,
+  databaseClientVersionMetadata,
   databaseVersionFeature,
   stockDatabaseImage,
 } from "./_data-version.ts";
@@ -43,7 +44,7 @@ import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from 
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
-const VERSIONS = ["10.11", "11.4", "11.8"] as const;
+export const MARIADB_VERSIONS = ["10.11", "11.4", "11.8"] as const;
 const ARTIFACTS = {
   "10.11": "mariadb:10.11",
   "11.4": "mariadb:11.4",
@@ -214,7 +215,7 @@ export const mariadbServiceType: ServiceType = {
   base: "lando",
   plannedPort: selectPort,
   extraArgsRemediation: configFileDbExtraArgsRemediation(CATALOG_IMAGES, "MariaDB"),
-  versions: VERSIONS,
+  versions: MARIADB_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,
@@ -224,6 +225,7 @@ export const mariadbServiceType: ServiceType = {
       const creds = mariadbCreds(input, input.service);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, MARIADB_LISTENER);
+      const clientVersionMetadata = databaseClientVersionMetadata("mariadb", input.service);
       return {
         base: "lando",
         connection: { family: "mariadb", creds, port },
@@ -249,6 +251,7 @@ export const mariadbServiceType: ServiceType = {
           creds,
           port,
         }),
+        ...(clientVersionMetadata === undefined ? {} : { metadata: clientVersionMetadata }),
       };
     });
   },

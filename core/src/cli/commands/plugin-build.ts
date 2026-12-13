@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/command-result";
 import { FileIoError, PluginManifestError } from "@lando/sdk/errors";
 import { Cause, DateTime, Effect, Exit, Schema } from "effect";
+import { preparePluginAuthoring } from "../../plugins/authoring-kit";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import {
@@ -102,6 +103,11 @@ export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: Pl
             path: join(pluginRoot, "src"),
           }),
   });
+  // A Lando-managed project builds with the compiler and declarations this build provides,
+  // so the declaration step never resolves a registry package or a host PATH entry.
+  const authoring = yield* preparePluginAuthoring(pluginRoot);
+  const typescriptArgv =
+    authoring.kind === "managed" ? ["run", "./node_modules/typescript/bin/tsc"] : ["x", "tsc"];
   yield* Effect.promise(() => mkdir(join(pluginRoot, "dist"), { recursive: true }));
   const callerSubsystem = `plugin-authoring:meta:plugin:build:${manifest.name}`;
   const buildRoot = declarationRootDir(entries);
@@ -168,7 +174,7 @@ export const pluginBuild = Effect.fn("PluginBuild.build")(function* (options: Pl
             }),
           );
           return yield* bunSelfRun({
-            argv: ["x", "tsc", "--project", configName],
+            argv: [...typescriptArgv, "--project", configName],
             cwd: pluginRoot,
             verb: "build",
             callerSubsystem,

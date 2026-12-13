@@ -3,6 +3,7 @@ import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import {
+  MYSQL_CATALOG_SOCKET,
   MYSQL_CONFIG_TARGET,
   MYSQL_FEATURE_ID,
   mysqlServiceFeature,
@@ -16,6 +17,7 @@ nativeListenPortSuite({
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
   serverCommand: "mysqld",
+  idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`],
   reservedPorts: [33060],
 });
 
@@ -207,7 +209,7 @@ describe("mysql ServiceType", () => {
     const plan = await planMysqlService({ type: "mysql" });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([]);
-    expect(plan.command).toBeUndefined();
+    expect(plan.command).toEqual(["mysqld", "--socket=/var/run/mysqld/mysqld.sock"]);
     expect(plan.entrypoint).toBeUndefined();
   });
 

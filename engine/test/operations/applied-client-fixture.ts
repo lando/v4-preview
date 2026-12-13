@@ -3,7 +3,7 @@ import type { AppliedStateVersionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   type CurrentExecutableAppPlan,
   type DatabaseConnection,
   GlobalConfig,
@@ -11,6 +11,7 @@ import {
   ProviderId,
   ServiceName,
   type ToolingTaskShape,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -22,7 +23,12 @@ import {
   RuntimeProviderRegistry,
   type ServiceType,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
@@ -88,37 +94,29 @@ export const appliedClientFixture = (
   const plannedService = input.inherited?.plan.services[ServiceName.make("database")];
   if (input.inherited !== undefined && plannedService === undefined)
     throw new TypeError("Inherited client fixture requires its actual planned database service.");
-  const service = plannedService ?? {
-    name: ServiceName.make("database"),
-    type: "postgres",
-    serviceTypeId: "postgres",
-    provider: ProviderId.make("test"),
-    environment: {},
-    connection: desired,
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    extensions: {},
-    metadata,
-  };
+  const service =
+    plannedService ??
+    makeServicePlanFixture({
+      name: ServiceName.make("database"),
+      type: "postgres",
+      serviceTypeId: "postgres",
+      provider: ProviderId.make("test"),
+      connection: desired,
+      metadata,
+    });
   if (service.connection === undefined)
     throw new TypeError("Inherited client fixture requires a canonical database connection.");
-  const base: CurrentExecutableAppPlan = input.inherited?.plan ?? {
-    valueModel: 1,
-    id: AppId.make("applied-client"),
-    name: "applied-client",
-    slug: "applied-client",
-    root: AbsolutePath.make(process.cwd()),
-    provider: service.provider,
-    services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata,
-  };
+  const base: CurrentExecutableAppPlan =
+    input.inherited?.plan ??
+    makeExecutableAppPlanFixture({
+      id: AppId.make("applied-client"),
+      name: "applied-client",
+      slug: "applied-client",
+      root: AbsolutePath.make(process.cwd()),
+      provider: service.provider,
+      services: { [service.name]: service },
+      metadata,
+    });
   const generated = clientFactory(service.name, desired);
   const desiredPlan =
     input.inherited?.plan ??
@@ -143,8 +141,10 @@ export const appliedClientFixture = (
   const appliedServiceTypeId =
     input.appliedServiceTypeId === null ? undefined : (input.appliedServiceTypeId ?? service.serviceTypeId);
   const { serviceTypeId: _declaration, ...serviceWithoutDeclaration } = service;
-  const applied: AppPlan = {
-    ...base,
+  // Applied evidence intentionally accepts invalid declarations for refusal tests.
+  const recordedBase = appliedPlanRecord(base);
+  const applied: AppliedAppPlan = {
+    ...recordedBase,
     id: input.applied === "id" ? AppId.make("other") : base.id,
     root: input.applied === "root" ? AbsolutePath.make("/other") : base.root,
     provider: input.applied === "provider" ? ProviderId.make("other") : base.provider,

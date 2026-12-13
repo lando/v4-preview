@@ -53,7 +53,7 @@ const EventStepTail = {
 const EventCmdFields = {
   service: Schema.optionalKey(Schema.String).annotateKey({
     description:
-      "Service that runs this cmd step, or :host for the host Bun Shell. Omitted uses the app primary service.",
+      "Service that runs this cmd step, or :host for the host Bun Shell. Omitted uses the bracketed task's resolved container service, if any, otherwise the app primary service.",
   }),
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory for this cmd step inside the target service or on the host.",
@@ -61,6 +61,10 @@ const EventCmdFields = {
   env: Schema.optionalKey(ToolingEnvironment),
   user: Schema.optionalKey(Schema.String).annotateKey({
     description: "User this cmd step runs as inside the target service.",
+  }),
+  ephemeral: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description:
+      "When true, runs this cmd step in a temporary container created from the target service's image, mounts, environment, and user, then removes it. The service and its peers are not started, so the step works in pre-start and post-stop. Not allowed with service :host or in post-destroy.",
   }),
 };
 

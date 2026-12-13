@@ -4,6 +4,13 @@ services:
   web:
     type: "node:22"
     port: 3000
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:3000/ready
+      intervalSeconds: 2
+      timeoutSeconds: 10
+      retries: 90
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
     depends_on:

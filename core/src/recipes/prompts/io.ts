@@ -6,7 +6,6 @@
  * byte-for-byte. Production code uses {@link createStdioPromptIO}.
  */
 
-import { ReadStream } from "node:tty";
 import { writePromptToStream } from "@lando/renderer/io";
 
 import { PromptCancelledError } from "./driver";
@@ -58,18 +57,17 @@ export interface PromptIO {
 }
 
 /**
- * A line-buffered reader over a Node Readable.
- *
- * Buffers chunks across calls so consecutive `readLine` invocations
- * receive consecutive lines from the same upstream stream.
- */
-/**
- * Line-buffered reader over a Node Readable that survives across `readLine`
- * calls. A single instance must be reused by every prompt batch reading the same
- * stream so input buffered ahead of a newline is never stranded between batches.
+ * Line reader over a Node Readable. It keeps no input between reads: bytes after a
+ * line go back to the stream, so input typed or pasted ahead reaches each question
+ * in order, whichever reader asks it.
  */
 export interface PromptLineReader {
   readonly readLine: (signal?: AbortSignal) => Promise<string>;
+  /**
+   * Read a line typed with echo off: Enter arrives as `\r`, backspace (0x7f / 0x08)
+   * edits, and Ctrl-C (0x03) cancels with `PromptCancelledError`.
+   */
+  readonly readSecretLine: (signal?: AbortSignal) => Promise<string>;
 }
 
 type ReadableEndedStream = NodeJS.ReadableStream & { readonly readableEnded: boolean };
@@ -77,24 +75,70 @@ type ReadableEndedStream = NodeJS.ReadableStream & { readonly readableEnded: boo
 const hasReadableEnded = (stream: NodeJS.ReadableStream): stream is ReadableEndedStream =>
   "readableEnded" in stream && typeof stream.readableEnded === "boolean";
 
+/** A line taken from the front of the buffer, or a cancelled secret, and what follows it. */
+type Taken =
+  | { readonly kind: "line"; readonly line: string; readonly rest: string; readonly endedWithCr: boolean }
+  | { readonly kind: "cancelled"; readonly rest: string };
+
+/**
+ * The line before the first Enter at `index`, which a raw-mode `\r` ends as much as a cooked `\n`.
+ * The `\n` of a `\r\n` in the same buffer belongs to that Enter.
+ */
+const endLine = (line: string, buffer: string, index: number): Taken => {
+  const rest = buffer.slice(index + 1);
+  return buffer.charAt(index) === "\r" && rest.startsWith("\n")
+    ? { kind: "line", line, rest: rest.slice(1), endedWithCr: false }
+    : { kind: "line", line, rest, endedWithCr: buffer.charAt(index) === "\r" };
+};
+
+const takeLine = (buffer: string): Taken | undefined => {
+  const end = buffer.search(/[\r\n]/u);
+  return end === -1 ? undefined : endLine(buffer.slice(0, end), buffer, end);
+};
+
+const takeSecretLine = (buffer: string): Taken | undefined => {
+  const characters: string[] = [];
+  let index = 0;
+  // Code points, so one backspace erases a whole astral character.
+  for (const ch of buffer) {
+    if (ch === "\n" || ch === "\r") return endLine(characters.join(""), buffer, index);
+    if (ch === "\x03") return { kind: "cancelled", rest: buffer.slice(index + ch.length) };
+    if (ch === "\x7f" || ch === "\b") characters.pop();
+    else characters.push(ch);
+    index += ch.length;
+  }
+  return undefined;
+};
+
 export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReader => {
-  let buffer = "";
   let done = false;
 
-  const readLine = (signal?: AbortSignal): Promise<string> => {
-    const bufferedNewline = buffer.indexOf("\n");
-    if (bufferedNewline !== -1) {
-      const line = buffer.slice(0, bufferedNewline);
-      buffer = buffer.slice(bufferedNewline + 1);
-      stream.pause();
-      return Promise.resolve(line.endsWith("\r") ? line.slice(0, -1) : line);
+  const text = (chunk: Buffer | string | null): string =>
+    chunk === null ? "" : typeof chunk === "string" ? chunk : chunk.toString("utf8");
+
+  /**
+   * Hand bytes after the line back to the stream, so whichever reader asks next (this one or a
+   * prompt driver reading stdin itself) sees them. A `\n` already waiting behind an ending `\r`
+   * belongs to that Enter; a `\n` that arrives later is the next answer.
+   */
+  const giveBack = (taken: Taken): void => {
+    let rest = taken.rest;
+    if (taken.kind === "line" && taken.endedWithCr && rest === "") {
+      rest = text(stream.read());
+      if (rest.startsWith("\n")) rest = rest.slice(1);
     }
+    if (rest !== "") stream.unshift(Buffer.from(rest, "utf8"));
+  };
+
+  const read = (
+    take: (input: string) => Taken | undefined,
+    tail: (input: string) => string,
+    signal?: AbortSignal,
+  ): Promise<string> => {
     if (hasReadableEnded(stream) && stream.readableEnded) done = true;
     if (done) {
-      const tail = buffer;
-      buffer = "";
       stream.pause();
-      return Promise.resolve(tail);
+      return Promise.resolve(tail(""));
     }
     if (signal?.aborted === true) {
       stream.pause();
@@ -102,6 +146,7 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
     }
 
     return new Promise<string>((resolve, reject) => {
+      let buffer = "";
       let settled = false;
       const cleanup = (): void => {
         if (settled) return;
@@ -113,20 +158,20 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
         stream.pause();
       };
       const onData = (chunk: Buffer | string): void => {
-        buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-        const newlineIndex = buffer.indexOf("\n");
-        if (newlineIndex === -1) return;
-        const line = buffer.slice(0, newlineIndex);
-        buffer = buffer.slice(newlineIndex + 1);
+        buffer += text(chunk);
+        const taken = take(buffer);
+        if (taken === undefined) return;
+        // Detach first: `read()` emits the chunk it returns, and `unshift` must not loop back here.
         cleanup();
-        resolve(line.endsWith("\r") ? line.slice(0, -1) : line);
+        giveBack(taken);
+        if (taken.kind === "cancelled")
+          reject(new PromptCancelledError("Prompt cancelled by user (Ctrl-C)."));
+        else resolve(taken.line);
       };
       const onEnd = (): void => {
         done = true;
-        const tail = buffer;
-        buffer = "";
         cleanup();
-        resolve(tail);
+        resolve(tail(buffer));
       };
       const onError = (cause: unknown): void => {
         cleanup();
@@ -134,6 +179,8 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
       };
       const onAbort = (): void => {
         cleanup();
+        // An unanswered partial line stays readable for the next question.
+        if (buffer !== "") stream.unshift(Buffer.from(buffer, "utf8"));
         reject(new PromptCancelledError("Prompt aborted."));
       };
 
@@ -145,8 +192,28 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
     });
   };
 
-  return { readLine };
+  return {
+    readLine: (signal) => read(takeLine, (rest) => rest, signal),
+    readSecretLine: (signal) =>
+      read(
+        takeSecretLine,
+        (rest) => {
+          const taken = takeSecretLine(`${rest}\n`);
+          return taken?.kind === "line" ? taken.line : "";
+        },
+        signal,
+      ),
+  };
 };
+
+/** A terminal stdin that can turn echo and line editing off. */
+type RawModeStream = NodeJS.ReadableStream & {
+  readonly isRaw: boolean;
+  readonly setRawMode: (mode: boolean) => unknown;
+};
+
+const canSetRawMode = (stream: NodeJS.ReadableStream): stream is RawModeStream =>
+  "setRawMode" in stream && typeof stream.setRawMode === "function";
 
 interface StdioPromptIOOptions {
   readonly stdin?: NodeJS.ReadableStream;
@@ -174,13 +241,15 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
     if (!secret) {
       return reader.readLine(signal);
     }
-    if (isTTY && stdin instanceof ReadStream) {
+    if (isTTY && canSetRawMode(stdin)) {
       const wasRaw = stdin.isRaw;
       try {
         stdin.setRawMode(true);
-        return await readRawLineSilently(stdin, signal);
+        return await reader.readSecretLine(signal);
       } finally {
         stdin.setRawMode(wasRaw);
+        // Raw mode did not echo the Enter that ended the line.
+        stderr.write("\n");
       }
     }
     return reader.readLine(signal);
@@ -194,36 +263,6 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
     },
     isTTY,
   };
-};
-
-/**
- * Read a single line from a raw-mode TTY without echoing characters
- * back to the terminal. Returns the entered line on `\n` or `\r`.
- * Handles backspace (0x7f / 0x08) by trimming the buffer.
- */
-const readRawLineSilently = async (stdin: ReadStream, signal?: AbortSignal): Promise<string> => {
-  let line = "";
-  const iterator = (stdin as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
-  while (true) {
-    const { value: chunk, done } = await raceAbort(iterator.next(), signal);
-    if (done) return line;
-    const text = chunk.toString("utf8");
-    for (const ch of text) {
-      const code = ch.charCodeAt(0);
-      if (ch === "\n" || ch === "\r") {
-        return line;
-      }
-      if (code === 0x7f || code === 0x08) {
-        line = line.slice(0, -1);
-        continue;
-      }
-      if (code === 0x03) {
-        // Ctrl-C: cancel the prompt; the caller maps this to InteractionCancelledError.
-        throw new PromptCancelledError("Prompt cancelled by user (Ctrl-C).");
-      }
-      line += ch;
-    }
-  }
 };
 
 /** A `PromptIO` implementation that pulls scripted answers from memory. */

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { parseLandofile } from "@lando/sdk/landofile";
 import type { ValidationIssue } from "@lando/sdk/schema";
-import { Effect, Predicate, Result } from "effect";
+import { Effect, Result } from "effect";
+import { landofileSyntax } from "../../src/config-write/document.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
 
 const source = `services:
@@ -26,10 +26,7 @@ const document = () => {
     io: {
       file: "/app/.lando.yml",
       readText: Effect.succeed(source),
-      parse: (content: string) =>
-        parseLandofile({ content, file: "/app/.lando.yml", cwd: "/app" }).pipe(
-          Effect.map((tree) => (Predicate.isObject(tree) && !Array.isArray(tree) ? tree : {})),
-        ),
+      syntax: landofileSyntax("/app/.lando.yml"),
       configCommand: "lando app:config",
       decode: (): Result.Result<undefined, readonly ValidationIssue[]> => Result.succeed(undefined),
       writeText: (_file: string, text: string) => Effect.sync(() => void writes.push(text)),

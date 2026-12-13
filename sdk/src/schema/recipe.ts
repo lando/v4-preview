@@ -113,20 +113,32 @@ export type RecipeRequires = typeof RecipeRequires.Type;
 /** Recipe manifest — the parsed `recipe.yml`. */
 export const RecipeManifest = Schema.Struct({
   id: RecipeId,
-  title: Schema.String,
-  description: Schema.String,
+  title: Schema.String.annotate({ description: "Human-readable recipe title." }),
+  description: Schema.String.annotate({ description: "Short summary of what this recipe sets up." }),
   version: RecipeVersion,
   extends: Schema.optionalKey(
     Schema.String.annotate({
       description: "Parent recipe id or path flattened into this recipe before validation.",
     }),
   ),
-  deprecated: Schema.optionalKey(DeprecationNotice),
-  authors: Schema.optionalKey(Schema.Array(Schema.String)),
-  tags: Schema.optionalKey(Schema.Array(Schema.String)),
-  requires: Schema.optionalKey(RecipeRequires),
-  prompts: Schema.optionalKey(Schema.Array(RecipePrompt)),
-  files: Schema.optionalKey(Schema.Array(RecipeFile)),
+  deprecated: Schema.optionalKey(DeprecationNotice).annotate({
+    description: "Optional deprecation notice for this recipe.",
+  }),
+  authors: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Recipe authors or maintainers.",
+  }),
+  tags: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Searchable classification tags for this recipe.",
+  }),
+  requires: Schema.optionalKey(RecipeRequires).annotate({
+    description: "Plugin and runtime requirements for this recipe.",
+  }),
+  prompts: Schema.optionalKey(Schema.Array(RecipePrompt)).annotate({
+    description: "Interactive prompts collected during recipe initialization.",
+  }),
+  files: Schema.optionalKey(Schema.Array(RecipeFile)).annotate({
+    description: "Files materialized when initializing from this recipe.",
+  }),
   messages: Schema.optionalKey(
     Schema.Array(RecipeMessage).annotate({
       description: "Ordered next-step messages shown after publication.",
@@ -143,6 +155,8 @@ export const RecipeManifest = Schema.Struct({
       description: "Ordered declarative edges from earlier versioned identities to this one.",
     }),
   ),
+}).annotate({
+  description: "Compiled runtime manifest describing a Lando recipe, its prompts, files, and snapshot.",
 });
 export type RecipeManifest = typeof RecipeManifest.Type;
 

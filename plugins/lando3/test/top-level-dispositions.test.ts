@@ -124,6 +124,10 @@ test.each([...dropped])("drops global %s once without blocking authoring output"
   expect(result.diagnostics[0]?.remediation).toBeTruthy();
   if (key === "channel")
     expect(result.diagnostics[0]?.remediation).toContain("lando update --channel stable|next|dev");
+  if (key === "engineConfig") {
+    for (const variable of ["DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"])
+      expect(result.diagnostics[0]?.remediation).toContain(variable);
+  }
   expect(result.outputs[0]?.fragment).toEqual({ name: "demo" });
 });
 

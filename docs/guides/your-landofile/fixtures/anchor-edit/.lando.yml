@@ -1,0 +1,5 @@
+name: shared
+x-base: &base # web defaults
+  image: alpine
+services:
+  web: *base

@@ -468,6 +468,15 @@ describe("RuntimeProvider contract", () => {
     );
   });
 
+  test("fails with ContractFailure when appNetworkAttach is declared without its operations", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, appNetworkAttach: true },
+    } as typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "appNetworkAttach requires reconcileAppNetworks");
+  });
+
   test("fails with ContractFailure when provider identity is empty", async () => {
     const provider = { ...TestRuntimeProvider, displayName: "" } as typeof TestRuntimeProvider;
 

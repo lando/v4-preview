@@ -33,6 +33,7 @@ const withBrowserDatabase = async (
     const bin = join(harness.root, "path");
     const systemBundle = join(harness.root, "system.pem");
     await mkdir(nssdb, { recursive: true });
+    await writeFile(join(nssdb, "cert9.db"), "");
     await mkdir(bin, { recursive: true });
     for (const tool of ["certutil", "certutil.exe", "powershell.exe"]) {
       await writeFile(join(bin, tool), "");

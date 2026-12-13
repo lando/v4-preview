@@ -7,48 +7,32 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { type ResourceInventory, makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 
 const root = AbsolutePath.make("/apps/source");
 const providerId = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-  source: "test",
-  runtime: 4 as const,
-};
 
-const planFor = (id: string, stores: AppPlan["stores"] = []): AppPlan => ({
-  id: AppId.make(id),
-  name: id,
-  slug: id,
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
-      type: "compose",
-      provider: providerId,
-      artifact: { kind: "ref", ref: "alpine:3.20" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
+const planFor = (id: string, stores: AppPlan["stores"] = []): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {
+      [ServiceName.make("web")]: makeServicePlanFixture({
+        type: "compose",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.20" },
+      }),
     },
-  },
-  stores,
-  routes: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+    stores,
+  });
 
 test("retiring a mixed inventory keeps the source member and deletes the file on last removal", async () => {
   const store = makeResourceOwnershipStore(

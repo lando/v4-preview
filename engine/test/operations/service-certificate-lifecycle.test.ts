@@ -6,8 +6,8 @@ import { makeLandoPaths } from "@lando/paths";
 import { CaError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AppPlan, CertificateName, PortablePath } from "@lando/sdk/schema";
 import { CertificateAuthority, PathsService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
   type ServiceCertificatePaths,
@@ -61,19 +61,20 @@ const withCertificates = async (
       realization: "passthrough" as const,
       origin: "service" as const,
     });
-    const certsPlan: AppPlan = {
+    const certsPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           certs: { cn: CertificateName.make("web.test-start.internal"), sans: [], caId: "fake" },
           mounts: [
             bind(leaf.certPath, "/etc/lando/certs/leaf/web.crt"),
             bind(leaf.keyPath, "/etc/lando/certs/leaf/web.key"),
           ],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     await body({
       certsPlan,
       ownerDir: serviceCertificatesOwnerDir(paths.certsDir, ownerKey),

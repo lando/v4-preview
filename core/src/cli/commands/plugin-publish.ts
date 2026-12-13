@@ -4,6 +4,7 @@ import { hostConfigReadPolicy } from "@lando/engine/services/config";
 import { RedactionService } from "@lando/redaction/service";
 import { PluginManifestError, RecipeSourceError } from "@lando/sdk/errors";
 import { DateTime, Effect, Schema } from "effect";
+import { validatePluginAuthoring } from "../../plugins/authoring-kit";
 import { type NpmRegistryConfig, loadNpmRegistryConfig } from "../../recipes/npm-registry-config";
 import { publishWithCredential } from "./npm-publish-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
@@ -180,6 +181,9 @@ export const pluginPublish = Effect.fn("PluginPublish.publish")(function* (
     }
 
     const sources = entries.map((entry) => entry.source);
+    // Reusing a fresh `dist/` skips build and test, so the project pins and the vendored
+    // SDK are validated here instead: a replaced archive never reaches a publish.
+    yield* validatePluginAuthoring(pluginRoot);
     const stale = yield* Effect.promise(() => isArtifactStale(pluginRoot, sources));
     let rebuilt = false;
     if (stale) {

@@ -109,7 +109,7 @@ test("retained preflight rejects a mismatched initial plan before build", async 
   const result = await Effect.runPromiseExit(
     startApp({}, { ...target, plan: staleInitialPlan }).pipe(
       Effect.provideService(BuildOrchestrator, {
-        build: () => Effect.succeed(acceleratedPlan),
+        build: (plan) => Effect.succeed({ ...plan, fileSync: acceleratedPlan.fileSync }),
         buildApp: () => Effect.void,
       }),
       Effect.provide(harness.layer),

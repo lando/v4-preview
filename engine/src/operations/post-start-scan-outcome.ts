@@ -1,7 +1,13 @@
 import { listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { expectedTcpListener } from "@lando/container-runtime/listener-observation";
 import { trustRemediation } from "@lando/http-client/transport-failure";
-import type { AppPlan, EndpointRef, ListenerObservation, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type {
+  AppPlanBase,
+  EndpointRef,
+  ListenerObservation,
+  ServiceName,
+  ServicePlan,
+} from "@lando/sdk/schema";
 import type { ScanEndpoint, ScanFailureCause, ScanVerdict } from "@lando/sdk/services";
 import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { routerMarkerCause } from "../subsystems/scanner/classify.ts";
@@ -43,7 +49,7 @@ export const scanCheckId = (
 // Use address text so an unparseable HTTP URL still gets a diagnostic.
 export const selectScanTargets = (
   urls: ReadonlyArray<ScanTargetUrl>,
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
 ): ReadonlyArray<ScanTargetUrl> =>
   urls.filter(
     (target) =>

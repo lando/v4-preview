@@ -8,7 +8,9 @@
  *   - `--checksum=<hash>` supplied → SHA-256 is REQUIRED; mismatch fails before extract.
  *   - no checksum → warn/confirm via onUnverified; decline aborts with checksum-unverified.
  */
+
 import { RecipeSourceError } from "@lando/sdk/errors";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 
 import type { ResolvedRecipe } from "./source";
@@ -23,7 +25,7 @@ export interface ResolveTarballRecipeSourceOptions {
   /** Aborts in-flight acquisition when the caller is cancelled. */
   readonly signal?: AbortSignal;
   /** Emitted once with the computed SHA-256 when no `--checksum` was supplied. */
-  readonly onWarn?: (message: string) => void | Promise<void>;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
   /**
    * Interactive confirmation for the unverified-checksum case. Returning false
    * aborts. Absent ⇒ warn-only (`--yes`/non-interactive).
@@ -88,9 +90,13 @@ export const resolveTarballRecipeSource = async (
       },
       {
         onUnverified: async (sha256) => {
-          await options.onWarn?.(
-            `No --checksum supplied for tarball recipe ${displaySource(options.url)}; downloaded SHA-256 is ${sha256}. Pass --checksum=<sha256> to verify the archive on future runs.`,
-          );
+          const source = displaySource(options.url);
+          await options.onWarn?.({
+            code: "LANDO_RECIPE_CHECKSUM_UNVERIFIED",
+            message: `No --checksum supplied for tarball recipe ${source}; downloaded SHA-256 is ${sha256}.`,
+            remediation: `Pass --checksum=${sha256} to verify the archive on future runs.`,
+            context: { source, sha256 },
+          });
           if (options.confirmUnverified !== undefined) {
             const confirmed = await options.confirmUnverified(sha256);
             if (!confirmed) {

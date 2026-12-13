@@ -555,7 +555,8 @@ describe("OCLIF-free default entry", () => {
     expect(visited.size).toBeGreaterThan(1);
     expect(visited.has(resolve(stateStoreSrc, "service.ts"))).toBe(true);
     expect(visited.has(resolve(coreSrc, "cli/built-in-command-registry.ts"))).toBe(true);
-    expect(visited.has(resolve(coreSrc, "cli/command-specs/app/rebuild.ts"))).toBe(true);
+    expect(visited.has(resolve(coreSrc, "cli/built-in-command-meta.ts"))).toBe(true);
+    expect(visited.has(resolve(coreSrc, "cli/command-specs/app-lifecycle.ts"))).toBe(false);
 
     if (violations.length > 0) {
       const report = violations.map((violation) => formatViolation("@lando/core", violation)).join("\n\n");

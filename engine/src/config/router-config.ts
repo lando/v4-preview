@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   DEFAULT_ROUTER_HTTPS_PORTS,
   DEFAULT_ROUTER_HTTP_PORTS,
   type InstallationRouterConfig,
@@ -82,7 +82,7 @@ export const routerEnabledFrom = (
  * or hands out a shared-router hostname asks this instead of re-resolving
  * precedence; plans persisted before the field existed default to enabled.
  */
-export const routerEnabled = (plan: Pick<AppPlan, "router">): boolean => plan.router?.enabled ?? true;
+export const routerEnabled = (plan: Pick<AppPlanBase, "router">): boolean => plan.router?.enabled ?? true;
 
 export const extractRouterPins = (landofileRouter: RouterConfig | undefined): RouterPin => ({
   ...(landofileRouter?.httpPort === undefined ? {} : { httpPort: landofileRouter.httpPort }),

@@ -464,6 +464,53 @@ describe("lintLandofile", () => {
     }
   });
 
+  test.each([
+    [
+      "a listed step",
+      "      app:\n        - run: composer install\n          sources:\n            - git: /srv/tool.git\n              path: /opt/tool\n",
+      "services.app.build.app[0].sources",
+    ],
+    [
+      "a single step",
+      "      app:\n        run: composer install\n        sources:\n          - git: /srv/tool.git\n            path: /opt/tool\n",
+      "services.app.build.app.sources",
+    ],
+    [
+      "a prepare step",
+      "      prepare:\n        - run: make\n          sources:\n            - git: /srv/tool.git\n              path: /opt/tool\n",
+      "services.app.build.prepare[0].sources",
+    ],
+  ])("sources on %s of build.app or build.prepare points at build.artifact", async (_case, build, path) => {
+    await write(`name: myapp\nservices:\n  app:\n    build:\n${build}`);
+    const exit = await lint(dir);
+    expect(Exit.isSuccess(exit)).toBe(true);
+    if (Exit.isSuccess(exit)) {
+      expect(exit.value.valid).toBe(false);
+      const violation = exit.value.violations.find((entry) => formatValidationIssuePath(entry.path) === path);
+      expect(violation?.suggestion).toContain("build.artifact");
+    }
+  });
+
+  test.each([
+    ["https://deploy:s3cr3t-canary@github.com/acme/tool.git", "credential helper"],
+    ["https://s3cr3t-canary@github.com/acme/tool.git", "credential helper"],
+    ["../s3cr3t-canary/tool.git", "absolute path"],
+  ])("a git source %s fails lint without echoing it", async (git, suggestion) => {
+    await write(
+      `name: myapp\nservices:\n  app:\n    image: alpine:3\n    build:\n      artifact:\n        - run: make\n          sources:\n            - git: ${git}\n              path: /opt/tool\n`,
+    );
+    const exit = await lint(dir);
+    expect(Exit.isSuccess(exit)).toBe(true);
+    if (Exit.isSuccess(exit)) {
+      expect(exit.value.valid).toBe(false);
+      const violation = exit.value.violations.find(
+        (entry) => formatValidationIssuePath(entry.path) === "services.app.build.artifact[0].sources[0].git",
+      );
+      expect(violation?.suggestion).toContain(suggestion);
+      expect(JSON.stringify(exit.value)).not.toContain("s3cr3t-canary");
+    }
+  });
+
   test("a malformed YAML file folds into a violation (valid:false), not a hard crash", async () => {
     await write(":\n  - broken\n::::\n");
     const exit = await lint(dir);

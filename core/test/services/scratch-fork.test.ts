@@ -25,6 +25,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppRouteOwner,
   type ProviderCapabilities,
   ProviderId,
@@ -71,7 +72,12 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { RuntimeCwd } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { makeStateStore } from "@lando/state-store/service";
@@ -255,7 +261,7 @@ const makeScratchForkLayer = (
   options: {
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
-    readonly onSelect?: (target: AppPlan | ProviderId | undefined) => void;
+    readonly onSelect?: (target: AppPlanBase | ProviderId | undefined) => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
     readonly onProcessRun?: (input: Parameters<typeof ProcessRunner.Service.run>[0]) => void;
@@ -1022,7 +1028,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await withTempProject(dependency === "routes" ? routedForkLandofile : forkLandofile, async (dir) => {
         const applied: AppPlan[] = [];
         const globalRoot = AbsolutePath.make(join(makeLandoPaths().roots.userDataRoot, "global"));
-        const globalPlan: AppPlan = {
+        const globalPlan: AppPlan = makeAppPlanFixture({
           id: AppId.make("global"),
           name: "global",
           slug: "global",
@@ -1030,12 +1036,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           identity: { appRoot: globalRoot, ownerKey: "global-owner" },
           provider: ProviderId.make("docker"),
           services: {},
-          stores: [],
-          routes: [],
-          fileSync: [],
-          extensions: {},
-          metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
-        };
+        });
         const result = await Effect.runPromise(
           Effect.flatMap(ScratchAppService, (service) =>
             Effect.scoped(

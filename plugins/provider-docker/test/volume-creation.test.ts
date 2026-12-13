@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("creation"),
   name: "creation",
   slug: "creation",
@@ -12,12 +12,8 @@ const plan: AppPlan = {
   provider: ProviderId.make("docker"),
   identity: { appRoot: AbsolutePath.make("/owner"), ownerKey: appIdentityKey("owner", "/owner") },
   services: {},
-  routes: [],
   stores: [{ name: "data", scope: "app", kind: "data" }],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-};
+});
 const Request = Schema.Struct({
   Name: Schema.String,
   Labels: Schema.Record(Schema.String, Schema.String),

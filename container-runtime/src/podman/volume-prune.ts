@@ -1,5 +1,5 @@
 import type { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../engine-api.ts";
@@ -15,7 +15,7 @@ export interface LandoVolumeFilterOptions {
   readonly ownerKey: string;
   readonly volumeClasses?: ReadonlyArray<VolumeSelectorClass>;
   /** Narrow to a single store scope (e.g. `"app"`) in addition to the app label. */
-  readonly scope?: AppPlan["stores"][number]["scope"];
+  readonly scope?: AppPlanBase["stores"][number]["scope"];
 }
 
 export const volumeSelectorValue = (args: {
@@ -23,7 +23,7 @@ export const volumeSelectorValue = (args: {
   readonly appId: string;
   readonly ownerKey: string;
   readonly volumeClass: VolumeSelectorClass;
-  readonly scope?: AppPlan["stores"][number]["scope"];
+  readonly scope?: AppPlanBase["stores"][number]["scope"];
 }): string =>
   args.scope === undefined
     ? `${args.providerId}:${args.appId}:${args.ownerKey}:${args.volumeClass}`

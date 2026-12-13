@@ -8,6 +8,7 @@ import { LogSourceStream } from "./log-source.ts";
 import { BindMountPlan } from "./mounts.ts";
 import { PortablePath, ProjectUserExplanation, ServiceProjectUser } from "./primitives.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
+import { ServiceCreateConfig } from "./service-create-config.ts";
 import { ServiceInfoMount } from "./service-mount.ts";
 import { ServiceRoute } from "./service-route.ts";
 
@@ -57,9 +58,18 @@ export const ServiceContainerChange = Schema.Struct({
     description: "What apply did to the service container: kept, started in place, replaced, or created.",
   }),
   reason: Schema.optionalKey(
-    Schema.Literals(["reconcile", "config", "publish-port", "bind-source", "network", "host-port"]).annotate({
+    Schema.Literals([
+      "reconcile",
+      "config",
+      "park",
+      "unpark",
+      "publish-port",
+      "bind-source",
+      "network",
+      "host-port",
+    ]).annotate({
       description:
-        "Why an existing container was replaced: reconcile, create-config drift, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
+        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
     }),
   ),
   anonymousVolumes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -77,7 +87,15 @@ export const StartedService = Schema.Struct({
   container: Schema.optionalKey(ServiceContainerChange).annotate({
     description: "What apply did to this service's container; absent when the provider does not report it.",
   }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
+  }),
   ...addressFields,
+}).annotate({
+  identifier: "StartedService",
+  title: "Started Service",
+  description: "Service startup result with scoped connection evidence.",
 });
 export type StartedService = typeof StartedService.Type;
 
@@ -153,13 +171,17 @@ export const ServiceInfo = Schema.Struct({
   listenerAuthority: Schema.optionalKey(ListenerAuthority).annotate({
     description: "Planned listener ownership and configuration advice, without claiming an observation.",
   }),
-  app: Schema.String,
-  service: Schema.String,
-  api: Schema.Literal(4),
-  type: Schema.String,
-  provider: Schema.String,
-  primary: Schema.Boolean,
+  app: Schema.String.annotate({ description: "Application identifier." }),
+  service: Schema.String.annotate({ description: "Service name within the application." }),
+  api: Schema.Literal(4).annotate({ description: "Lando service API version." }),
+  type: Schema.String.annotate({ description: "Service type identifier." }),
+  provider: Schema.String.annotate({ description: "Container runtime provider identifier." }),
+  primary: Schema.Boolean.annotate({ description: "Whether this service is the app's primary service." }),
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The provider reports the container running Lando's holding process in place of the service's own; `lando start` runs the service's own process again.",
+  }),
   removedFromLandofile: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The Landofile no longer defines this service; the next whole-app `lando start` removes its container if still present.",
@@ -220,6 +242,9 @@ export const ServiceInfo = Schema.Struct({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
   }),
+  createConfig: Schema.optionalKey(ServiceCreateConfig),
+}).annotate({
+  description: "Observed and planned status, endpoints, mounts, and credentials for one service.",
 });
 export type ServiceInfo = typeof ServiceInfo.Type;
 

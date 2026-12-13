@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { APP_LABEL, SCRATCH_LABEL, VOLUME_OWNER_LABEL } from "@lando/container-runtime/labels";
 import { makeLandoPaths } from "@lando/paths";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import {
   type HostInventory,
   deduplicateObservedServices,
@@ -87,9 +87,9 @@ export const mergeAppsListEntries = (entries: ReadonlyArray<AppsListEntry>): App
   return [...byIdentity.values()];
 };
 
-const isScratchPlan = (plan: AppPlan): boolean => "@lando/core/scratch" in plan.extensions;
+const isScratchPlan = (plan: AppPlanBase): boolean => "@lando/core/scratch" in plan.extensions;
 
-export const persistedEntriesFromPlans = (plans: ReadonlyArray<AppPlan>): AppsListEntry[] =>
+export const persistedEntriesFromPlans = (plans: ReadonlyArray<AppPlanBase>): AppsListEntry[] =>
   plans.map((plan) => ({
     appId: String(plan.id),
     appName: plan.name,

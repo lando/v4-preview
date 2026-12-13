@@ -17,7 +17,6 @@ import {
   ResolvedPluginInput,
   type ResolvedPluginInput as ResolvedPluginInputType,
 } from "@lando/sdk/schema";
-import type { RootOverrides } from "@lando/sdk/services";
 import { Layer, Result, Schema } from "effect";
 
 import type { LoggerMode } from "../logging/service.ts";
@@ -191,14 +190,4 @@ export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined)
   };
 };
 
-type GlobalConfigOverrides = typeof GlobalConfigOverrides.Type;
-
-export const rootOverridesFromConfig = (config: GlobalConfigOverrides | undefined): RootOverrides => {
-  if (config === undefined) return {};
-  return {
-    ...(config.userConfRoot === undefined ? {} : { userConfRoot: config.userConfRoot }),
-    ...(config.userCacheRoot === undefined ? {} : { userCacheRoot: config.userCacheRoot }),
-    ...(config.userDataRoot === undefined ? {} : { userDataRoot: config.userDataRoot }),
-    ...(config.systemPluginRoot === undefined ? {} : { systemPluginRoot: config.systemPluginRoot }),
-  };
-};
+export { runtimeConfigInputs } from "./config-inputs.ts";

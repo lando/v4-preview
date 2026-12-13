@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   PreparedFileSyncTarget,
   type PreparedFileSyncTarget as PreparedFileSyncTargetType,
 } from "@lando/sdk/schema";
@@ -18,7 +18,7 @@ const mismatch = (engineId: string, message: string) =>
 
 /** Reject any target set that could direct a planned session to another volume. */
 export const verifyPreparedFileSyncTargets = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   targets: ReadonlyArray<PreparedFileSyncTargetType>,
 ): Effect.fn.Return<void, FileSyncStartError> {
   const bundle = yield* fileSyncBundle(plan);

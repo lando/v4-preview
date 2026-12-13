@@ -8,7 +8,7 @@ import { type ToolingInputDeclaration, type ToolingInvocationInput, ToolingResul
 import { createRedactor } from "@lando/sdk/secrets";
 import type { RegisteredCommand } from "@lando/sdk/services";
 import { Effect, Option, Predicate, Schema } from "effect";
-import { toolingRunHelp } from "../../tooling-run-help";
+import { toolingRunHelp } from "../../cli-help";
 
 const invocationFromMaps = (declaration: ToolingInputDeclaration, input: unknown): ToolingInvocationInput => {
   const maps = Predicate.isObject(input) ? input : {};

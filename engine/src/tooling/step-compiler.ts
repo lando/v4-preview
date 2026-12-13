@@ -62,6 +62,7 @@ const cmdLeaf = (
   ...("dir" in step && step.dir !== undefined ? { dir: String(step.dir) } : {}),
   ...("env" in step && step.env !== undefined ? { env: step.env } : {}),
   ...("user" in step && step.user !== undefined ? { user: step.user } : {}),
+  ...("ephemeral" in step && step.ephemeral === true ? { ephemeral: true as const } : {}),
 });
 
 const taskLeaf = (

@@ -11,7 +11,6 @@ import {
   type AppPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import {
@@ -22,7 +21,12 @@ import {
   type StateBucketSpec,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as FileStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Layer } from "effect";
 import {
@@ -41,19 +45,11 @@ const provider = {
   version: "1.0.0",
   platform: "linux",
 } satisfies RuntimeProviderShape;
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: provider.id,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-02T00:00:00Z"), source: "canonical", runtime: 4 },
-  extensions: {},
-};
+});
 const key = (input: ServicePlan) => Effect.runPromise(buildKeyForService(provider, input));
 
 test("hashes independently specified UTF-16 bytes for provider environment tuples in app-step keys", () => {
@@ -114,14 +110,14 @@ test("sorts build-arg tuples by UTF-16 and preserves literal secret-looking argu
   try {
     await writeFile(join(root, "Dockerfile"), "FROM alpine\n");
     const contentDigest = await buildContextContentDigest(root);
-    const input: ServicePlan = {
+    const input: ServicePlan = makeServicePlanFixture({
       ...service,
       artifact: {
         kind: "build",
         context: AbsolutePath.make(root),
         args: { a: "embedded ${secret:TOKEN}", B: "${secret:TOKEN}", "2": "two", "10": "ten" },
       },
-    };
+    });
     const fingerprint = await key(input);
     expect(fingerprint).toBe(
       sha256Hex(
@@ -222,19 +218,16 @@ test("does not skip the provider when a version-1 persisted build result has the
       ),
     );
     const layer = Layer.mergeAll(dependencies, AppBuildOrchestrator.layer.pipe(Layer.provide(dependencies)));
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       id: AppId.make("scratch-canonical"),
       name: "scratch-canonical",
       slug: "scratch-canonical",
       root: AbsolutePath.make(root),
       provider: provider.id,
       services: { [service.name]: input },
-      routes: [],
-      stores: [],
-      fileSync: [],
       metadata: service.metadata,
-      extensions: {},
-    };
+      primaryService: undefined,
+    });
     await Effect.runPromise(
       Effect.gen(function* () {
         const bucket = yield* openArtifactBuildResults(yield* StateStore);

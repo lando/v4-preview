@@ -35,7 +35,7 @@ import {
 import {
   AbsolutePath,
   type AppId,
-  type AppPlan,
+  type AppPlanBase,
   type DataEndpoint,
   type DataTransferProgress,
   type DataTransferResult,
@@ -1735,7 +1735,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
       const redaction = yield* Effect.serviceOption(RedactionService);
       const events = yield* makeEvents(eventService, redaction);
       const persistence = { paths, stateStore, providerRegistry, privateFileAccess };
-      const refuseForeignEngine = (provider: RuntimeProviderShape, record: AppPlan | undefined) => {
+      const refuseForeignEngine = (provider: RuntimeProviderShape, record: AppPlanBase | undefined) => {
         const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [record] });
         return mismatch === undefined ? Effect.void : Effect.fail(mismatch);
       };
@@ -1767,11 +1767,11 @@ export const layerWithPrivateFileAccess: Layer.Layer<
               uninspected ??= inspected.failure;
               continue;
             }
-            const plan: AppPlan | undefined = inspected.success.plans.find(
+            const plan: AppPlanBase | undefined = inspected.success.plans.find(
               (plan) => plan.provider === id && (volume ? planDataId(plan) : plan.id) === app,
             );
             if (plan !== undefined) {
-              const recorded: AppPlan | undefined = yield* providerRegistry.readAppliedPlanStrict(plan);
+              const recorded: AppPlanBase | undefined = yield* providerRegistry.readAppliedPlanStrict(plan);
               if (
                 recorded !== undefined &&
                 recorded.provider === id &&

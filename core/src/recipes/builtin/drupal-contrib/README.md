@@ -35,7 +35,7 @@ If the sync reports a mismatch, set `recipe.options.project` and
 
 ## Generated services
 
-- `appserver`: `php:8.4` by default, `framework: drupal`, webroot `/app/web`,
+- `appserver`: `php:8.4` by default, webroot `/app/web`,
   the `site` volume at `/app`, and the extension mounted under it.
 - `database`: MariaDB by default, with MySQL and PostgreSQL options.
 - `chrome`: Selenium standalone Chromium for FunctionalJavascript tests.

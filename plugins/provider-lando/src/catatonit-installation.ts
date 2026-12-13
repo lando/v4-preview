@@ -1,5 +1,6 @@
 import { chmod, lstat, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { readManagedBundleMarker } from "@lando/container-runtime/podman/managed-status-io";
 
 import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -14,20 +15,10 @@ import {
   decodeCatatonitIdentity,
   managedCatatonitIdentityPath,
   managedCatatonitNoticesDir,
-  runtimeInstalledVersionPath,
   serializeCatatonitIdentity,
 } from "./catatonit-pins.ts";
 
-export const readInstalledRuntimeVersion = async (runtimeBinDir: string): Promise<string | undefined> => {
-  try {
-    const content = await readFile(runtimeInstalledVersionPath(runtimeBinDir), "utf8");
-    const version = content.trim();
-    return version.length > 0 ? version : undefined;
-  } catch (cause) {
-    if (isErrnoCode(cause, "ENOENT")) return undefined;
-    throw cause;
-  }
-};
+export const readInstalledRuntimeVersion = readManagedBundleMarker;
 
 export const isUsableManagedCatatonit = async (path: string, pkg: CatatonitPackage): Promise<boolean> => {
   try {

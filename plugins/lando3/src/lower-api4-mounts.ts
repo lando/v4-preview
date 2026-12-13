@@ -107,8 +107,8 @@ export const lowerApi4Mounts = (service: V4Wire, ctx: ServiceLoweringContext): L
       cursor.acceptNoOp(relative);
       report(
         [...relative, "scope"],
-        "Lando 4 does not support global data storage",
-        "Use scope: app to keep the data per app, or keep this app on Lando 3.",
+        "Lando 4 does not share a data store across apps.",
+        'Replace the refused entry with a cache (`kind: cache` with its own `key`) for rebuildable data, or a host bind (`mounts: ["~/shared:/shared"]`) for data that must survive. See Share storage across apps in the storage guide for both examples. Use `scope: app` or `scope: service` to keep the data with this app.',
         unsupportedServiceKey,
       );
       return;

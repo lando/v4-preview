@@ -140,6 +140,8 @@ test.each([
   ["includes: !reset\n", "directive"],
   ["other: &list [.lando/first.yml]\nincludes: *list # list\n", "aliases"],
   ["other: &list [.lando/new.yml]\nincludes: *list # list\n", "aliases"],
+  ["includes: &list [.lando/first.yml]\nother: *list\n", "Anchors"],
+  ["includes: &list [.lando/new.yml]\nother: *list\n", "Anchors"],
   ["defaults: &defaults\n  includes: [.lando/new.yml]\n<<: *defaults\n", "merge keys"],
 ])("fails closed on unsupported authored syntax in %s", async (source, reason) => {
   expect(await prepare(source)).toMatchObject({

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { parseLandofile } from "@lando/landofile/parser";
 import { configEditRecoveryDir } from "@lando/paths";
 import {
   type AppLockTimeoutError,
@@ -11,21 +10,18 @@ import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Predicate, Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import {
   appConfigFileAtRoot,
   mutableAppConfigText,
   resolveAppConfigFile,
 } from "../config-write/app-config-file.ts";
+import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
-import {
-  type ValueType,
-  emitConfigYaml,
-  writeValidationErrorFromIssues,
-} from "../config-write/write-core.ts";
+import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import {
   findDiscoveredLandofilePath,
   loadLandofileLayers,
@@ -100,23 +96,9 @@ const appConfigDocument = <ERead, EWrite, RRead>(
     readText: verb === "edit" ? Effect.succeed(attempt.text) : mutableAppConfigText(file, attempt.text, verb),
     configCommand: "lando app:config",
     schema: "LandofileShape" as const,
-    parse: (content: string) =>
-      parseLandofile({ file, content, cwd: appRoot }).pipe(
-        Effect.flatMap((value) =>
-          Predicate.isObject(value) && !Array.isArray(value)
-            ? Effect.succeed(value)
-            : Effect.fail(
-                writeValidationErrorFromIssues({
-                  file,
-                  issues: [validationIssue([], "Expected a Landofile mapping.")],
-                }),
-              ),
-        ),
-      ),
+    syntax: landofileSyntax(file, appRoot),
     // A rejected candidate is a validation result; discovery, I/O, and sibling-layer
     // parse failures stay fatal so inference never mistakes them for a wrong type.
-    decode: (next: unknown) =>
-      Effect.fromResult(emitConfigYaml({ file, value: next })).pipe(Effect.flatMap(validateText)),
     validateText,
     writeText: attempt.writeText,
   };
@@ -149,6 +131,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
     key,
     value,
     filePath: store.file,
+    affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
   };
@@ -169,6 +152,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   );
   return {
     subcommand: "unset" as const,
+    affectedPaths: outcome.affectedPaths,
     key,
     filePath: store.file,
     changed: outcome.changed,

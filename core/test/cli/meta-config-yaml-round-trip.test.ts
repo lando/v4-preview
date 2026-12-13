@@ -4,7 +4,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { yamlRoundTripRecord } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 
-import { metaConfigSpec } from "../../src/cli/command-specs/meta/config.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 

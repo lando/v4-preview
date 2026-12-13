@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadGlobalPlan } from "@lando/engine/operations/global-plan";
+import { loadGlobalPlan } from "@lando/engine/global-app/catalog";
 import { globalStart } from "@lando/engine/operations/global-start";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { consumeSites } from "@lando/landofile/compiled-sites";
@@ -76,6 +76,7 @@ const fixture = () =>
               services: { custom: { depends_on: [{ service: "global" }] } },
             });
             return {
+              events: {},
               valueModel: 1 as const,
               id: AppId.make("global"),
               name: "global",

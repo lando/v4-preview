@@ -9,9 +9,9 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import { override, reset } from "@lando/sdk/landofile";
-import { AbsolutePath, AppPlan, ServiceName } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Redacted, Schema } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Redacted } from "effect";
 import {
   type LandofileRedactionValues,
   collectAuthoredRedactionTokens as collectAuthoredRedactionTokensWithProvenance,
@@ -27,8 +27,6 @@ const collectAuthoredRedactionTokens = (document: unknown) =>
 const collectLandofileRedactionTokens = (document: unknown, provenance?: LandofileProvenance) =>
   collectAuthoredRedactionTokensWithProvenance(document, provenance);
 
-const planMeta = { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 } as const;
-
 test.each([collectLandofileRedactionTokens, collectAuthoredRedactionTokens])(
   "collects weak secret env keys in tooling steps and events (%#)",
   (collect) => {
@@ -43,7 +41,7 @@ test.each([collectLandofileRedactionTokens, collectAuthoredRedactionTokens])(
 const planService = (
   name: string,
   extra: {
-    readonly environment?: Readonly<Record<string, unknown>>;
+    readonly environment?: ServicePlan["environment"];
     readonly extensions?: Readonly<Record<string, unknown>>;
     readonly connection?: {
       readonly family: "mysql" | "mariadb" | "postgres" | "mongodb" | "mssql";
@@ -57,38 +55,27 @@ const planService = (
     };
     readonly dotenv?: { readonly file: string; readonly values: Readonly<Record<string, string>> };
   } = {},
-) => ({
-  name,
-  type: "test",
-  provider: "test",
-  environment: extra.environment ?? {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: planMeta,
-  extensions: extra.extensions ?? {},
-  ...(extra.dotenv === undefined ? {} : { dotenv: extra.dotenv }),
-  ...(extra.connection === undefined ? {} : { connection: extra.connection }),
-});
+) =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    environment: extra.environment ?? {},
+    extensions: extra.extensions ?? {},
+    ...(extra.dotenv === undefined ? {} : { dotenv: extra.dotenv }),
+    ...(extra.connection === undefined ? {} : { connection: extra.connection }),
+  });
 
 const decodePlan = (
   services: Readonly<Record<string, ReturnType<typeof planService>>>,
   committedLiteralDigests?: AppPlan["committedLiteralDigests"],
 ) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "proof",
+  makeAppPlanFixture({
+    id: AppId.make("proof"),
     name: "proof",
     slug: "proof",
-    root: "/tmp/proof",
-    provider: "test",
+    root: AbsolutePath.make("/tmp/proof"),
     services,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: planMeta,
-    extensions: {},
+    primaryService: undefined,
     ...(committedLiteralDigests === undefined ? {} : { committedLiteralDigests }),
   });
 
@@ -191,18 +178,12 @@ test("plan collection recognizes camelCase names in projected env and compose la
 });
 
 test("retained invocations read current containers again instead of caching registration", async () => {
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: "retained-output",
+  const plan = makeAppPlanFixture({
+    id: AppId.make("retained-output"),
     name: "retained-output",
     slug: "retained-output",
-    root: "/tmp/retained-output",
-    provider: "test",
-    services: { web: planService("web", {}) },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
-    extensions: {},
+    root: AbsolutePath.make("/tmp/retained-output"),
+    services: { [ServiceName.make("web")]: planService("web", {}) },
   });
   const redaction = makeRedactionService();
   let reads = 0;

@@ -38,6 +38,8 @@ export interface BuildStepOutputInput {
   readonly providerId: string;
   readonly userDataRoot: string;
   readonly redaction: BuildRedaction;
+  /** Keep the output in the transcript only, for a step that runs outside the task tree. */
+  readonly quiet?: true;
 }
 
 interface PendingLine {
@@ -63,6 +65,7 @@ export const openBuildStepOutput = Effect.fnUntraced(function* (
     tail.push(displayed);
     if (tail.length > TAIL_LINES) tail.shift();
     yield* transcript.append(encoder.encode(`${safe}\n`));
+    if (input.quiet === true) return;
     yield* input.events.publish(
       TaskDetailEvent.make({
         taskId: input.taskId,

@@ -1,25 +1,21 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
-import { AppPlan, PortablePath, ProviderId } from "@lando/sdk/schema";
-import { Effect, Exit, Schema, Stream } from "effect";
+import { AbsolutePath, AppId, PortablePath, ProviderId } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Stream } from "effect";
 import { makeProviderPlanState } from "../src/provider-assembly.ts";
 import { runtimeDiagnosticContext } from "../src/redact.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
-const plan = Schema.decodeSync(AppPlan)({
-  id: "fixture",
+const plan = makeAppPlanFixture({
+  id: AppId.make("fixture"),
   name: "fixture",
   slug: "fixture",
-  root: "/fixture",
-  provider: "test",
+  root: AbsolutePath.make("/fixture"),
   services: {},
-  routes: [],
   stores: [{ name: "data", scope: "app", kind: "data" }],
-  fileSync: [],
-  extensions: {},
-  identity: { appRoot: "/fixture", ownerKey: "fixture-owner" },
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/fixture/.lando.yml", runtime: 4 },
+  identity: { appRoot: AbsolutePath.make("/fixture"), ownerKey: "fixture-owner" },
 });
 const cases: ReadonlyArray<{
   readonly name: string;

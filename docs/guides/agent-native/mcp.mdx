@@ -325,7 +325,7 @@ are safe. Values remain literal, not expressions or secret-provider references.
 
 This does not redact arbitrary files or external logs written by the script,
 nor does it protect values your client records before sending them. Test with
-fake values, as in [Mark sensitive inputs](../../tooling/bun-shell-scripts/#mark-sensitive-inputs).
+fake values, as in [Mark sensitive inputs](../tooling/bun-shell-scripts.mdx#mark-sensitive-inputs).
 
 ## Read streamed command output
 
@@ -479,7 +479,7 @@ needs its own `--allow db:snapshots` entry.
 
 One session can work on several apps. Every tool accepts an `appPath` argument
 next to `flags` and `args`. Set it to a directory inside the app you want; a
-relative path resolves against the directory `lando mcp` was started in. This
+relative path resolves against the directory `lando mcp` was started in. A relative database dump path resolves from the call’s `appPath`, not the directory of the MCP server. This
 call reads the app in `../shop` while the session runs in another app:
 
 ```json

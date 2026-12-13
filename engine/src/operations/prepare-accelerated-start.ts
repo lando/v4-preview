@@ -1,5 +1,5 @@
 import { FileSyncStartError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
@@ -11,7 +11,7 @@ import { verifyPreparedFileSyncTargets } from "./prepared-file-sync-targets.ts";
 import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 
 export const prepareAcceleratedStart = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: RuntimeProviderShape,
   execution: {
     readonly app: AppRef;

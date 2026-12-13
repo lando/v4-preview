@@ -34,3 +34,53 @@ test("concurrent trust changes from separate store handles all persist", async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an explicitly trusted authoring root includes ordinary dot-prefixed descendants", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lando-trust-dot-child-"));
+  const store = makePluginTrustStore(join(dir, "plugin-trust.yml"));
+  const root = join(dir, "authoring");
+  try {
+    await Effect.runPromise(store.trustAuthoringRoot(root));
+    expect(await Effect.runPromise(store.isAuthoringRootTrusted(join(root, "..workspace")))).toBe(true);
+    expect(await Effect.runPromise(store.isAuthoringRootTrusted(join(dir, "other")))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("escaped authoring roots round-trip without accumulating escapes on rewrites", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-trust-escaped-"));
+  const path = join(root, "plugin-trust.yml");
+  const store = makePluginTrustStore(path);
+  const authoringRoot = join(root, 'authoring\\with"quote');
+  try {
+    await Effect.runPromise(store.trustAuthoringRoot(authoringRoot));
+    const original = await Bun.file(path).text();
+    expect((await Effect.runPromise(store.read)).trustedAuthoringRoots).toEqual([authoringRoot]);
+
+    await Effect.runPromise(store.trustPlugin("@acme/plugin"));
+    await Effect.runPromise(store.untrustPlugin("@acme/plugin"));
+    expect(await Bun.file(path).text()).toBe(original);
+    expect((await Effect.runPromise(store.read)).trustedAuthoringRoots).toEqual([authoringRoot]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a malformed trust file fails with the located YAML problem", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-trust-malformed-"));
+  const path = join(root, "plugin-trust.yml");
+  await Bun.write(path, 'trustedPlugins:\n  - "@acme/one"\n    extra: value\n');
+  try {
+    const error = await Effect.runPromise(Effect.flip(makePluginTrustStore(path).read));
+    expect(error).toMatchObject({
+      _tag: "ConfigError",
+      message: expect.stringMatching(
+        /^Malformed plugin trust YAML: Malformed YAML indentation at line 3, column 5/,
+      ),
+      remediation: expect.stringContaining("trustedPlugins/trustedAuthoringRoots"),
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

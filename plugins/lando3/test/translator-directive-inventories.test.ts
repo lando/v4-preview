@@ -65,13 +65,13 @@ test.each(["events", "endpoints", "member endpoints"])(
         ],
       }),
     );
-    // Then events name the real service; proxy routes stay numeric and do not rewrite endpoints.
+    // Then lifecycle events name the service and task brackets inherit it; proxy routes stay numeric.
     const fragment = result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment;
     if (!isPlainRecord(fragment)) throw new Error("Expected a local mapping fragment");
     if (inventory === "events") {
       expect(fragment?.events).toEqual({
         "post-start": [{ cmd: "echo ready", service: "appserver" }],
-        "post-audit": [{ cmd: "echo audited", service: "appserver" }],
+        "post-audit": [{ cmd: "echo audited" }],
       });
       return;
     }

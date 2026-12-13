@@ -2,10 +2,10 @@ import { basename } from "node:path";
 import type { ConfigLintViolation } from "@lando/sdk/schema";
 import type { Effect } from "effect";
 import { LANDOFILE_LAYER_POSITIONS } from "./layers.ts";
-import { sourceCoordinates } from "./lint-source.ts";
 import type { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { SourceDocument } from "./provenance.ts";
 import type { inspectLandofileRootLayers } from "./root-compile.ts";
+import { knownCoordinates, sourceCoordinates } from "./source-coordinates.ts";
 
 type LoadError = Exclude<
   | Effect.Error<ReturnType<typeof finalizeLandofile>>
@@ -70,8 +70,7 @@ export const loadFailureViolation = (
     message: error.message,
     ...(error._tag === "LandofileParseError" && error.sourcePath === undefined
       ? {
-          ...(error.line === undefined ? {} : { line: error.line }),
-          ...(error.column === undefined ? {} : { column: error.column }),
+          ...knownCoordinates(error),
           ...(error.duplicateKey === undefined ? {} : { duplicateKey: error.duplicateKey }),
         }
       : retained === undefined || path.length === 0

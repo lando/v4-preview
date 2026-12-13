@@ -22,6 +22,7 @@ const scenario = (body: string, attrs = 'layer="e2e"') =>
 const withRepo = async <A>(files: Readonly<Record<string, string>>, use: (root: string) => Promise<A>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-container-command-lint-"));
   try {
+    expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: root }).exitCode).toBe(0);
     for (const [path, value] of Object.entries(files)) {
       const dest = join(root, path);
       await mkdir(dirname(dest), { recursive: true });

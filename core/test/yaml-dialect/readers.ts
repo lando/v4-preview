@@ -87,11 +87,5 @@ export const errAfter =
   (input) =>
     locate(input, prefix, true);
 
-/** An error that names its line but no column. */
-export const errLine =
-  (line: number): Expected =>
-  (input) =>
-    located(input, line, undefined);
-
 export const resolveExpected = (expected: Expected, input: string): Outcome =>
   typeof expected === "function" ? expected(input) : expected;

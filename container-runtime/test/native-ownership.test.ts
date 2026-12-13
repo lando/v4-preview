@@ -8,7 +8,8 @@ import {
   appIdentityKey,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import {
   coherentContainerOwnership,
@@ -24,60 +25,47 @@ import { bringDown } from "../src/podman/bring-down.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
 import { privateNetworkLabels } from "../src/resource-cleanup.ts";
 
-const metadata = { source: "ownership-test", runtime: 4 as const, resolvedAt: DateTime.makeUnsafe(0) };
 const web = ServiceName.make("web");
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("owned"),
   name: "owned",
   slug: "owned",
   root: AbsolutePath.make("/owned"),
   provider: ProviderId.make("docker"),
   services: {
-    [web]: {
+    [web]: makeServicePlanFixture({
       name: web,
       type: "node",
       provider: ProviderId.make("docker"),
       artifact: { kind: "ref", ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata,
-    },
+    }),
   },
   networking: {
     perAppBridge: { name: "private", driver: "bridge" },
     sharedNetworkMembership: { name: "shared", aliases: {} },
   },
-  stores: [],
-  routes: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-};
+});
 const service = plan.services[web];
 if (service === undefined) throw new TypeError("Missing fixture service");
-const ownedLabels = commonContainerLabels(plan, service);
-const globalPlan: AppPlan = {
+const ownedLabels = Result.getOrThrow(commonContainerLabels(plan, service));
+const globalPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   id: AppId.make("global"),
   name: "global",
   slug: "global",
   root: AbsolutePath.make("/home/me/.lando/global"),
   provider: ProviderId.make("lando"),
-};
-const scratchPlan: AppPlan = {
+  primaryService: plan.primaryService,
+});
+const scratchPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   id: AppId.make("scratch-demo"),
   name: "scratch-demo",
   slug: "scratch-demo",
   root: AbsolutePath.make("/tmp/scratch-demo"),
   extensions: { "@lando/core/scratch": { id: "scratch-demo" } },
-};
+  primaryService: plan.primaryService,
+});
 
 test.each([
   { name: "native ownership", labels: ownedLabels, containerId: "owned-id", service: "web", owned: true },
@@ -199,7 +187,7 @@ test("legitimate global and scratch service containers pass the shared predicate
     throw new TypeError("Missing fixture service");
 
   expect(
-    serviceContainerOwnershipLabels(commonContainerLabels(globalPlan, globalService), {
+    serviceContainerOwnershipLabels(Result.getOrThrow(commonContainerLabels(globalPlan, globalService)), {
       app: "global",
       appRoot: "/home/me/.lando/global",
       service: "web",
@@ -210,11 +198,11 @@ test("legitimate global and scratch service containers pass the shared predicate
     ownsServiceContainer(globalPlan, {
       containerId: "global-id",
       service: "web",
-      labels: commonContainerLabels(globalPlan, globalService),
+      labels: Result.getOrThrow(commonContainerLabels(globalPlan, globalService)),
     }),
   ).toBe(true);
 
-  const scratchLabels = commonContainerLabels(scratchPlan, scratchService);
+  const scratchLabels = Result.getOrThrow(commonContainerLabels(scratchPlan, scratchService));
   expect(scratchLabels["dev.lando.scratch"]).toBe("TRUE");
   expect(
     serviceContainerOwnershipLabels(scratchLabels, {
@@ -425,7 +413,7 @@ for (const name of ["shared", "lando_bridge_network"]) {
   test(`bring-down never deletes shared network ${name} disguised as private`, async () => {
     // Given
     const fake = fakeApi(new Map([[`/networks/${name}`, { Id: "shared-id", Labels: networkLabels }]]));
-    const disguised: AppPlan = {
+    const disguised: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {},
       networking: {
@@ -433,7 +421,8 @@ for (const name of ["shared", "lando_bridge_network"]) {
         perAppBridge: { name, driver: "bridge" },
         sharedNetworkMembership: { name: "shared", aliases: {} },
       },
-    };
+      primaryService: plan.primaryService,
+    });
     // When
     await Effect.runPromise(bringDown(disguised, { api: fake.api, ctx }));
     // Then
@@ -443,13 +432,14 @@ for (const name of ["shared", "lando_bridge_network"]) {
   test(`bring-up never labels or deletes shared network ${name} disguised as private`, async () => {
     // Given
     const calls: EngineHttpRequest[] = [];
-    const disguised: AppPlan = {
+    const disguised: AppPlan = makeAppPlanFixture({
       ...plan,
       networking: {
         perAppBridge: { name, driver: "bridge" },
         sharedNetworkMembership: { name: "shared", aliases: {} },
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const api: EngineHttpApi = {
       request: (request) =>
         Effect.sync(() => {
@@ -592,7 +582,10 @@ test("inspectOwnedNativeId accepts a scratch plan's own container", async () => 
     new Map([
       [
         `/containers/${name}/json`,
-        { Id: "scratch-container", Config: { Labels: commonContainerLabels(scratchPlan, scratchService) } },
+        {
+          Id: "scratch-container",
+          Config: { Labels: Result.getOrThrow(commonContainerLabels(scratchPlan, scratchService)) },
+        },
       ],
     ]),
   );
@@ -611,7 +604,11 @@ test("inspectOwnedNativeId accepts a scratch plan's own container", async () => 
 test("inspectOwnedNativeId accepts an unlabeled legacy container only with this root's receipt", async () => {
   // Given: a container created before data-root labels, now planned under a scoped data root.
   const dataRoot = AbsolutePath.make("/data/local");
-  const scoped: AppPlan = { ...plan, identity: { ...planAppIdentity(plan), dataRoot } };
+  const scoped: AppPlan = makeAppPlanFixture({
+    ...plan,
+    identity: { ...planAppIdentity(plan), dataRoot },
+    primaryService: plan.primaryService,
+  });
   const name = "lando-ownership--web";
   const fake = fakeApi(
     new Map([[`/containers/${name}/json`, { Id: "legacy-container", Config: { Labels: ownedLabels } }]]),

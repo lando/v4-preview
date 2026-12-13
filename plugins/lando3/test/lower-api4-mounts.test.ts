@@ -240,18 +240,21 @@ describe("API-4 mount normalization", () => {
     ]);
     expect(result.diagnostics).toMatchObject([{ kind: "dropped", keyPath: path("storage", 0, "scope") }]);
   });
-  test("rejects global data storage rather than emitting a planning failure", () => {
+  test("rejects global data storage and names a cache or a host bind", async () => {
     // Given / When
     const result = lowerApi4Mounts({ storage: [{ target: "/data", scope: "global" }] }, ctx);
     // Then
     expect(result.patch).toEqual({});
-    expect(result.diagnostics).toMatchObject([
-      {
-        kind: "unsupported",
-        keyPath: path("storage", 0, "scope"),
-        remediation: expect.stringContaining("scope: app"),
-      },
-    ]);
+    const [diagnostic] = result.diagnostics;
+    expect(diagnostic?.kind).toBe("unsupported");
+    expect(diagnostic?.keyPath).toEqual(path("storage", 0, "scope"));
+    // The offered host bind must match the storage guide's executable example and fixture.
+    const offered = /mounts: \["([^"]+)"\]/u.exec(diagnostic?.remediation ?? "")?.[1];
+    expect(typeof offered).toBe("string");
+    const guide = await Bun.file(
+      new URL("../../../docs/guides/storage/fixtures/share-storage/.lando.yml", import.meta.url),
+    ).text();
+    expect(guide).toContain(`- "${offered}"`);
   });
   test.each([
     [{ mounts: [{ source: "./a" }] }, "dropped", ["mounts", 0]],

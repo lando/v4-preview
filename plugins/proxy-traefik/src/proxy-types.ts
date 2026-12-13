@@ -2,6 +2,7 @@ import type { observeTlsPeer } from "@lando/http-client/tls-peer";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { PortNumber, PublicationObservation, ServiceName, StartedService } from "@lando/sdk/schema";
 import type {
+  AppNetworkReconcile,
   CertificateAuthorityShape,
   EventService,
   GlobalAppService,
@@ -46,6 +47,9 @@ export interface ProxyGlobalApp {
   readonly observePublishPorts?: Context.Service.Shape<typeof GlobalAppService>["observePublishPorts"];
   readonly ensureProviderReady?: Effect.Effect<void, unknown>;
   readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, unknown>;
+  readonly reconcileAppNetworks?: (
+    service: ServiceName,
+  ) => Effect.Effect<AppNetworkReconcile | undefined, unknown>;
   readonly occupiedPublishPorts?: (
     ports: ReadonlyArray<PortNumber>,
   ) => Effect.Effect<ReadonlyArray<PortNumber>, unknown>;

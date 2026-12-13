@@ -4,7 +4,7 @@ import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AbsolutePath,
   type AppId,
-  type AppPlan,
+  type AppPlanBase,
   type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
@@ -118,7 +118,10 @@ export const makeResourceOwnershipStore = (
       : load(root).pipe(
           Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
         );
-  const prepare = Effect.fn("ResourceOwnership.prepare")(function* (plan: AppPlan, previous?: AppPlan) {
+  const prepare = Effect.fn("ResourceOwnership.prepare")(function* (
+    plan: AppPlanBase,
+    previous?: AppPlanBase,
+  ) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
     if (

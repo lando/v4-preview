@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.appserver.type landofile.service@services.database.type
 name: old-versions
 services:
   appserver:

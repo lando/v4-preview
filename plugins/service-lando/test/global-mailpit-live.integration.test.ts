@@ -12,7 +12,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Clock, DateTime, Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Clock, Effect, Schema } from "effect";
 import globalMailpit from "../src/global-services/mailpit.ts";
 import { MAILPIT_IMAGE, MAILPIT_SMTP_PORT, MAILPIT_WEB_PORT } from "../src/mailpit-constants.ts";
 
@@ -31,68 +32,45 @@ const mailpitHostPort = portProbe.port;
 portProbe.stop(true);
 if (mailpitHostPort === undefined) throw new Error("No free loopback port was assigned.");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-30T00:00:00Z"),
-  source: "global-mailpit-live.integration.test",
-  runtime: 4 as const,
-};
-
 const appPlan = (slug: string, service: ServicePlan): CurrentExecutableAppPlan =>
-  CurrentExecutableAppPlan.make({
-    valueModel: 1,
-    id: AppId.make(slug),
-    name: slug,
-    slug,
-    root: AbsolutePath.make(`/tmp/lando-${slug}`),
+  CurrentExecutableAppPlan.make(
+    makeExecutableAppPlanFixture({
+      id: AppId.make(slug),
+      name: slug,
+      slug,
+      root: AbsolutePath.make(`/tmp/lando-${slug}`),
+      provider: providerId,
+      services: { [service.name]: service },
+      primaryService: undefined,
+    }),
+  );
+
+const mailpitService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("mailpit"),
+    type: "compose",
     provider: providerId,
-    services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
+    artifact: { kind: "ref", ref: MAILPIT_IMAGE },
+    endpoints: [
+      { kind: "internal", port: MAILPIT_SMTP_PORT, protocol: "tcp", name: "smtp" },
+      {
+        kind: "published",
+        port: MAILPIT_WEB_PORT,
+        protocol: "http",
+        name: "web",
+        publication: { bindAddress: "127.0.0.1", hostPort: mailpitHostPort },
+      },
+    ],
   });
 
-const mailpitService = (): ServicePlan => ({
-  name: ServiceName.make("mailpit"),
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: MAILPIT_IMAGE },
-  environment: {},
-  mounts: [],
-  endpoints: [
-    { kind: "internal", port: MAILPIT_SMTP_PORT, protocol: "tcp", name: "smtp" },
-    {
-      kind: "published",
-      port: MAILPIT_WEB_PORT,
-      protocol: "http",
-      name: "web",
-      publication: { bindAddress: "127.0.0.1", hostPort: mailpitHostPort },
-    },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
-
 // Prove SMTP reaches the explicitly addressed Mailpit service across app networks.
-const senderService = (): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "compose",
-  provider: providerId,
-  artifact: { kind: "ref", ref: SENDER_IMAGE },
-  command: ["sleep", "infinity"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const senderService = (): ServicePlan =>
+  makeServicePlanFixture({
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: SENDER_IMAGE },
+    command: ["sleep", "infinity"],
+  });
 
 const smtpPayload = [
   "HELO web.shop.internal",

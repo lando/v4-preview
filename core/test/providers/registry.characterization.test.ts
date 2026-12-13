@@ -4,7 +4,7 @@ import "../../src/runtime/engine-composition.ts";
 import * as RuntimeProviderRegistryLayer from "@lando/engine/providers/registry";
 import { makeLandoPaths } from "@lando/paths";
 import { PluginLoadError } from "@lando/sdk/errors";
-import { GlobalConfig, PluginManifest, ProviderId } from "@lando/sdk/schema";
+import { GlobalConfig, PluginManifest, ProviderId, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ConfigService,
@@ -84,7 +84,10 @@ const buildDependencyLayer = (
     Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
   );
   return Layer.mergeAll(
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+    ),
     Layer.succeed(ConfigService, configService),
     Layer.succeed(PluginRegistry, pluginRegistryService),
     Layer.succeed(Downloader, Downloader.of(downloaderHandle.service)),

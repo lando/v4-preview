@@ -342,13 +342,14 @@ test.each([1, 2])(
   "destroy recovers the applied plan when the desired cache misses a v%i frame",
   async (desiredPlanVersion) => {
     await withDestroyFixture({ desiredPlanVersion, appliedPlan: true }, async (f) => {
+      const applied = f.receipt();
       // When explicit destroy completes.
       await runDestroy(f);
       // Then teardown owns the applied plan: snapshots go and events carry it.
       expect(f.removed).toEqual([`${f.id}-snapshot`]);
       expect(f.calls).toContain("destroy:true");
       for (const _tag of ["pre-scratch-destroy", "post-scratch-destroy"])
-        expect(f.events.find((event) => event._tag === _tag)).toMatchObject({ plan: f.plan });
+        expect(f.events.find((event) => event._tag === _tag)).toMatchObject({ plan: applied });
       expect(f.events.find((event) => event._tag === "post-destroy")).toMatchObject({
         evidence: "applied",
         outcome: "destroyed",
@@ -363,6 +364,7 @@ test.each([1, 2])(
 test("GC recovers the applied plan when the desired cache misses a v4 frame", async () => {
   // The old cache and the provider's applied receipt describe different plans.
   await withDestroyFixture({ skipDesiredPlan: true, appliedPlan: true }, async (f) => {
+    const applied = f.receipt();
     await seedScratchPlan(f.instanceRoot, { ...f.plan, name: "superseded-scratch" }, 4);
     const result = await Effect.runPromise(
       Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
@@ -371,7 +373,7 @@ test("GC recovers the applied plan when the desired cache misses a v4 frame", as
     expect(f.removed).toEqual([`${f.id}-snapshot`]);
     expect(f.events.at(-1)).toMatchObject({
       reason: "gc",
-      plan: f.plan,
+      plan: applied,
       retainedArtifacts: { snapshots: "none" },
     });
   });

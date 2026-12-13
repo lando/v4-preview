@@ -18,7 +18,7 @@
  *
  * The invariant: the selector's owner key is derived from the same owner the
  * proof label records, `appIdentityKey("owner", owner)` — for an app root, the
- * derivation the planner uses to stamp `AppPlan.identity`. Both labels are
+ * derivation the planner uses to stamp `AppPlanBase.identity`. Both labels are
  * emitted together by {@link volumeOwnershipLabels}, so the pair cannot drift.
  *
  * A plan that carries no `identity` is migrated here, at read time, from
@@ -36,7 +36,7 @@
  */
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   PHYSICAL_VOLUME_LOCK_TIER,
   type PhysicalVolumeLockTier,
   appIdentityKey,
@@ -64,7 +64,7 @@ export const VOLUME_SELECTOR_LABEL = "dev.lando.volume-selector";
 export const GLOBAL_CACHE_OWNER = AbsolutePath.make("/.lando/global-cache");
 const GLOBAL_CACHE_APP = "@global-cache";
 
-export const isGlobalCacheStore = (store: Pick<AppPlan["stores"][number], "scope" | "kind">) =>
+export const isGlobalCacheStore = (store: Pick<AppPlanBase["stores"][number], "scope" | "kind">) =>
   store.scope === "global" && store.kind === "cache";
 
 export const ownedVolumeLockTier = (appId: string, shared: boolean): PhysicalVolumeLockTier | undefined =>
@@ -158,8 +158,8 @@ export const coherentVolumeOwnership = (
 
 /** The ownership label pair for one store; neither label is ever written without the other. */
 export const volumeOwnershipLabels = (
-  plan: Pick<AppPlan, "id" | "provider" | "root" | "identity">,
-  store: AppPlan["stores"][number],
+  plan: Pick<AppPlanBase, "id" | "provider" | "root" | "identity">,
+  store: AppPlanBase["stores"][number],
 ): Readonly<Record<string, string>> => {
   if (isGlobalCacheStore(store)) return sharedCacheOwnershipLabels(plan.provider);
   const ownership = planAppIdentity(plan);
@@ -177,7 +177,7 @@ export const volumeOwnershipLabels = (
 
 /** The selector filters that read back exactly what {@link volumeOwnershipLabels} wrote. */
 export const planVolumeFilters = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   volumeClasses: ReadonlyArray<VolumeSelectorClass>,
 ): VolumeFilterMap =>
   buildLandoVolumeFilters(planDataId(plan), {

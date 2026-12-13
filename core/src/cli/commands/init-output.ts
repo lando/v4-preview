@@ -1,8 +1,7 @@
-import { RedactionService } from "@lando/redaction/service";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { Renderer } from "@lando/sdk/services";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { CliInvocation } from "../../runtime/invocation-context";
 import { renderAgentSkillsResult } from "./agent-skills";
 import type { InitAppResult } from "./init";
 import { renderInitReviewNext } from "./init-review";
@@ -14,14 +13,8 @@ export const renderInitCompletion = (result: InitAppResult, reviewed: boolean): 
     ...(result.agentSkills === undefined ? [] : [renderAgentSkillsResult(result.agentSkills)]),
   ].join("\n");
 
+/** Recipe acquisition reports through plain callbacks; publish each warning in the invocation's context. */
 export const makeInitWarning = Effect.fnUntraced(function* () {
-  const renderer = yield* Renderer;
-  const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-  return (line: string) => {
-    const text = redactor.redactString(line);
-    return Effect.runPromise(
-      renderer.id === "json" ? renderer.message.warn(text) : renderer.output.stderr(`${text}\n`),
-    );
-  };
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  return (warning: LandoCommandWarning) => run(publishCommandWarnings([warning]));
 });

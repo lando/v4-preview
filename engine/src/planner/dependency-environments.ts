@@ -3,6 +3,8 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/pro
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  BuildPrepareJob,
   CLONED_SERVICE_PROVENANCE_KEY,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   type DependencyEnvironmentIntent,
@@ -21,6 +23,7 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
+import { buildPrepareJobConsumer } from "./build-prepare.ts";
 import { dnsNameClaims } from "./dns-name-validation.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY, serviceFeatureBuildSteps } from "./extensions.ts";
 import { routeHostnameEnvKeys } from "./route-hostname-env.ts";
@@ -279,17 +282,25 @@ export const createDependencyEnvironments = (input: {
   return { prepare, finish, stores, consumers };
 };
 
-export const withDependencyEnvironmentJobs = (
+/**
+ * The selected services plus the generated jobs (environment and prepare) they wait on. A
+ * selected prepare job brings its service: the job runs only for that service.
+ */
+export const withGeneratedJobs = (
   services: Readonly<Record<string, ServicePlan>>,
   selected: readonly string[],
 ) => {
   const names = new Set(selected);
   for (const service of selected) {
+    const consumer = buildPrepareJobConsumer(services[service]);
+    if (consumer !== undefined && services[consumer] !== undefined) names.add(consumer);
+  }
+  for (const service of [...names]) {
     for (const { service: dependency } of services[service]?.dependsOn ?? []) {
+      const extensions = services[dependency]?.extensions;
       if (
-        Schema.is(DependencyEnvironmentJob)(
-          services[dependency]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY],
-        )
+        Schema.is(DependencyEnvironmentJob)(extensions?.[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]) ||
+        Schema.is(BuildPrepareJob)(extensions?.[BUILD_PREPARE_JOB_EXTENSION_KEY])
       )
         names.add(dependency);
     }

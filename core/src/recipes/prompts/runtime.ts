@@ -50,11 +50,32 @@ const applyPhpComposerCompat = (
   return effectivePrompt;
 };
 
+/**
+ * The driver for every question of the batch, or none. The driver and line input each read stdin,
+ * so a batch that line input must ask in part (a declined type, or a select or confirm that may be
+ * left unanswered) is asked through line input as a whole.
+ */
+const batchDriver = (options: CollectPromptsOptions, asks: boolean): PromptDriver | undefined => {
+  const driver = options.interactiveDriver;
+  if (driver === undefined || !asks || options.io?.isTTY !== true) return driver;
+  const answers = options.answers ?? {};
+  // An editor question opens its own editor before either reader, so it does not decide.
+  const asked = options.prompts.filter(
+    (prompt) => !Object.hasOwn(answers, prompt.name) && prompt.type !== "editor",
+  );
+  const lineOnly = asked.some(
+    (prompt) =>
+      driver.declines?.(prompt.type) === true ||
+      (canOmitAnswer(prompt) && (prompt.type === "select" || prompt.type === "confirm")),
+  );
+  return lineOnly ? undefined : driver;
+};
+
 export const collectPrompts = async (options: CollectPromptsOptions): Promise<PromptAnswers> => {
   const { prompts, answers = {}, yes = false, nonInteractive = false, cwd = process.cwd(), io } = options;
   const interactive = !nonInteractive && io !== undefined;
-  const driver = options.interactiveDriver;
   const editorRunner = options.editorRunner ?? createDefaultEditorRunner();
+  const driver = batchDriver(options, interactive && !yes);
   const resolved = new Map<string, PromptAnswer>();
   for (const prompt of prompts) {
     const supplied = Object.hasOwn(answers, prompt.name) ? answers[prompt.name] : undefined;

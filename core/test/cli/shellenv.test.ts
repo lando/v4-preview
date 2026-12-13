@@ -3,14 +3,19 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
+import { inspectShellenvBlocks, landoShellenvBlock } from "@lando/engine/host/shell-profile";
 import { installRecordOwnsDestination } from "@lando/engine/install/record";
 import { makeLandoPaths } from "@lando/paths";
 
 import {
+  type ShellenvShell,
   defaultShellenvShell,
+  renderCshShellenv,
+  renderFishShellenv,
   renderPosixShellenv,
   renderPowerShellShellenv,
   renderShellenv,
+  shellProfileShellenvShell,
   shellenvBinDir,
   shellenvCurrentExecutablePath,
 } from "../../src/cli/commands/shellenv.ts";
@@ -95,8 +100,8 @@ describe.skipIf(!["linux", "win32"].includes(process.platform) || process.arch !
 describe("shellenv executable detection", () => {
   test.each([
     ["userDataRoot: private-first\nuserDataRoot: private-last\n", /line 2, column 1.*line 1, column 1/],
-    ["notes: |\n  userDataRoot: private-body\n", /line 1, column 8/],
-    ["notes: >\n  userDataRoot: private-body\n", /line 1, column 8/],
+    ["notes:\n\tuserDataRoot: private-body\n", /line 2, column 1/],
+    ["notes: [private-body\n", /line 1, column 8/],
   ] as const)(
     "cold and dispatched shellenv emit no shell code for rejected configuration: %s",
     async (yaml, location) => {
@@ -180,7 +185,14 @@ describe("shellenv executable detection", () => {
     });
   }
 
-  for (const shellArgs of [[], ["--shell=posix"], ["--shell=powershell"]]) {
+  for (const [shellArgs, shell] of [
+    [[], defaultShellenvShell()],
+    [["--shell=posix"], "posix"],
+    [["--shell=powershell"], "powershell"],
+    [["--shell=fish"], "fish"],
+    [["--shell=csh"], "csh"],
+    [["--shell=tcsh"], "csh"],
+  ] as ReadonlyArray<readonly [ReadonlyArray<string>, ShellenvShell]>) {
     test(`source dispatch retains data-root bin through ${shellArgs[0] ?? "the fast path"}`, async () => {
       const root = await mkdtemp(join(tmpdir(), "lando-source-shellenv-"));
       try {
@@ -194,11 +206,6 @@ describe("shellenv executable detection", () => {
             LANDO_USER_CONF_ROOT: join(root, "conf"),
           },
         );
-        const shell = shellArgs[0]?.endsWith("powershell")
-          ? "powershell"
-          : shellArgs.length === 0
-            ? defaultShellenvShell()
-            : "posix";
         expect(result.exitCode).toBe(0);
         expect(result.stdout.trim()).toBe(renderShellenv(shell, root));
         expect(result.stdout).toContain(paths.binDir);
@@ -208,6 +215,32 @@ describe("shellenv executable detection", () => {
       }
     });
   }
+
+  test.skipIf(process.platform === "win32").each([
+    ["/usr/bin/fish", "fish"],
+    ["/bin/tcsh", "csh"],
+    ["/bin/ksh", "posix"],
+  ] as const)("cold and dispatched shellenv print the syntax of SHELL=%s", async (userShell, shell) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-shellenv-user-shell-"));
+    try {
+      const env = {
+        SHELL: userShell,
+        LANDO_USER_DATA_ROOT: root,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+      };
+      const cli = [process.execPath, resolve(coreRoot, "bin/lando.ts"), "shellenv"];
+      const cold = await runCommand(cli, root, env);
+      const dispatched = await runCommand([...cli, "--format=json"], root, env);
+
+      expect(cold.exitCode).toBe(0);
+      expect(cold.stdout.trim()).toBe(renderShellenv(shell, root));
+      expect(dispatched.exitCode).toBe(0);
+      expect(JSON.parse(dispatched.stdout).result).toBe(renderShellenv(shell, root));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("shellenv default shell", () => {
@@ -219,6 +252,43 @@ describe("shellenv default shell", () => {
     expect(defaultShellenvShell("win32", { SHELL: "C:\\Program Files\\Git\\bin\\bash.exe" })).toBe("posix");
     expect(defaultShellenvShell("linux", {})).toBe("posix");
     expect(defaultShellenvShell("darwin", {})).toBe("posix");
+  });
+
+  test("follows the user's shell outside Windows", () => {
+    expect(defaultShellenvShell("linux", { SHELL: "/usr/bin/fish" })).toBe("fish");
+    expect(defaultShellenvShell("darwin", { SHELL: "/opt/homebrew/bin/fish" })).toBe("fish");
+    expect(defaultShellenvShell("linux", { SHELL: "/bin/csh" })).toBe("csh");
+    expect(defaultShellenvShell("darwin", { SHELL: "/bin/tcsh" })).toBe("csh");
+    expect(defaultShellenvShell("linux", { SHELL: "/bin/ksh" })).toBe("posix");
+    expect(defaultShellenvShell("darwin", { SHELL: "/bin/zsh" })).toBe("posix");
+  });
+
+  test.each([
+    ["/home/me/.config/fish/config.fish", "fish"],
+    ["/home/me/.config/fish/conf.d/lando.fish", "fish"],
+    ["/home/me/.cshrc", "csh"],
+    ["/home/me/.tcshrc", "csh"],
+    ["/home/me/.login", "csh"],
+    ["/home/me/.profile", "posix"],
+    ["/home/me/.zshrc", "posix"],
+    ["/home/me/dotfiles/fish", "posix"],
+    ["/home/me/.cshrc.local", "csh"],
+    ["/home/me/.tcshrc.mine", "csh"],
+    ["/home/me/.login.d", "csh"],
+    ["/home/me/.cshrcx", "posix"],
+    ["/home/me/.logins", "posix"],
+  ] as const)("a LANDO_SHELL_PROFILE of %s takes %s syntax whatever $SHELL is", (profile, syntax) => {
+    for (const shell of ["/bin/zsh", "/usr/bin/fish", "/bin/tcsh"]) {
+      expect(shellProfileShellenvShell("linux", { SHELL: shell, LANDO_SHELL_PROFILE: profile })).toBe(syntax);
+    }
+  });
+
+  test("without LANDO_SHELL_PROFILE the profile syntax follows $SHELL", () => {
+    expect(shellProfileShellenvShell("linux", { SHELL: "/usr/bin/fish", LANDO_SHELL_PROFILE: "" })).toBe(
+      "fish",
+    );
+    expect(shellProfileShellenvShell("darwin", { SHELL: "/bin/tcsh" })).toBe("csh");
+    expect(shellProfileShellenvShell("linux", { SHELL: "/bin/bash" })).toBe("posix");
   });
 });
 
@@ -331,6 +401,140 @@ describe("shellenv snippet rendering", () => {
     expect(snippet).toContain("_lando_shellenv_path='/tmp/Lando User'\"'\"'s Data/bin'");
   });
 
+  test("escapes fish paths with spaces, single quotes, and backslashes", () => {
+    const snippet = renderFishShellenv(String.raw`/tmp/Lando User's \Data`);
+    expect(snippet).toContain(String.raw`set -gx LANDO_USER_DATA_ROOT '/tmp/Lando User\'s \\Data'`);
+    expect(snippet).toContain(String.raw`set -l _lando_shellenv_path '/tmp/Lando User\'s \\Data/bin'`);
+  });
+
+  test("escapes csh paths with spaces, single quotes, and history characters", () => {
+    const snippet = renderCshShellenv("/tmp/Lando User's Data!");
+    expect(snippet).toContain(String.raw`setenv LANDO_USER_DATA_ROOT '/tmp/Lando User'\''s Data\!';`);
+    expect(snippet).toContain(String.raw`set path = ( '/tmp/Lando User'\''s Data\!/bin' $path:q );`);
+  });
+
+  const hostileRoot = String.raw`/tmp/Lando User's $Data [x] \y!z`;
+  const hostileBin = `${hostileRoot}/bin`;
+  const pathCases = ["/a:/b", "/a:DIR:/b", "DIR:/a:/b", "/a:DIR:/b:DIR"].map((initial) =>
+    initial.replaceAll("DIR", hostileBin),
+  );
+  const runShell = async (cmd: Array<string>, path: string | undefined) => {
+    const proc = Bun.spawn(cmd, {
+      env: path === undefined ? {} : { PATH: path },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    return { exitCode, stdout, stderr };
+  };
+
+  const fish = Bun.which("fish");
+  test.skipIf(fish === null).each(pathCases)(
+    "fish promotes one selected directory and preserves other PATH elements with %s",
+    async (initialPath) => {
+      const snippet = renderFishShellenv(hostileRoot);
+      const result = await runShell(
+        [
+          fish as string,
+          "--no-config",
+          "-c",
+          `${snippet}\n${snippet}\nprintf '%s\\n' "$PATH" $LANDO_USER_DATA_ROOT (set -n | string match '_lando_*')`,
+        ],
+        initialPath,
+      );
+      expect(result).toEqual({
+        exitCode: 0,
+        stderr: "",
+        stdout: `${[hostileBin, ...initialPath.split(":").filter((entry) => entry !== hostileBin)].join(":")}\n${hostileRoot}\n`,
+      });
+    },
+  );
+
+  // A pattern-safe root takes the `!~` check; a root holding `[` takes the first-entry fallback.
+  const patternSafeRoot = String.raw`/tmp/Lando User's $Data {x} \y!z`;
+  for (const name of ["tcsh", "csh"]) {
+    const csh = Bun.which(name);
+    const loadCsh = async (root: string, initialPath: string | undefined) => {
+      const directory = await mkdtemp(join(tmpdir(), "lando-shellenv-csh-"));
+      try {
+        const file = join(directory, "shellenv.csh");
+        await writeFile(file, `${renderCshShellenv(root)}\n`);
+        const show = 'set echo_style = none; echo "$PATH"; echo "$LANDO_USER_DATA_ROOT"';
+        return await Promise.all(
+          [`source ${file}`, `eval "\`/bin/cat ${file}\`"`].map((load) =>
+            runShell([csh as string, "-f", "-c", `${load}; ${load}; ${show}`], initialPath),
+          ),
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    };
+    const casesFor = (root: string) =>
+      ["/a:/b", "/a:DIR:/b", "DIR:/a:/b", "/a:DIR:/b:DIR", "/a:DIRx:/b:xDIR"].map((initial) =>
+        initial.replaceAll("DIR", `${root}/bin`),
+      );
+    test.skipIf(csh === null).each(casesFor(patternSafeRoot))(
+      `${name} adds the selected directory only when PATH lacks it, sourced or evaluated, with %s`,
+      async (initialPath) => {
+        const bin = `${patternSafeRoot}/bin`;
+        const expected = initialPath.split(":").includes(bin) ? initialPath : `${bin}:${initialPath}`;
+        for (const result of await loadCsh(patternSafeRoot, initialPath)) {
+          expect(result).toEqual({ exitCode: 0, stderr: "", stdout: `${expected}\n${patternSafeRoot}\n` });
+        }
+      },
+    );
+    test.skipIf(csh === null)(
+      `${name} exports PATH with the selected directory when PATH is unset`,
+      async () => {
+        const bin = `${patternSafeRoot}/bin`;
+        for (const result of await loadCsh(patternSafeRoot, undefined)) {
+          const [path] = result.stdout.split("\n");
+          expect(result.exitCode).toBe(0);
+          expect(path?.split(":")[0]).toBe(bin);
+          expect(path?.split(":").filter((entry) => entry === bin)).toHaveLength(1);
+        }
+      },
+    );
+    test.skipIf(csh === null).each(casesFor(hostileRoot))(
+      `${name} puts a directory holding glob characters first unless it already is, with %s`,
+      async (initialPath) => {
+        const expected = initialPath.startsWith(`${hostileBin}:`)
+          ? initialPath
+          : `${hostileBin}:${initialPath}`;
+        for (const result of await loadCsh(hostileRoot, initialPath)) {
+          expect(result).toEqual({ exitCode: 0, stderr: "", stdout: `${expected}\n${hostileRoot}\n` });
+        }
+      },
+    );
+  }
+
+  for (const name of ["ksh", "ksh93", "mksh"]) {
+    const ksh = Bun.which(name);
+    test.skipIf(ksh === null).each(pathCases)(
+      `${name} runs the POSIX snippet and promotes one selected directory with %s`,
+      async (initialPath) => {
+        const snippet = renderPosixShellenv(hostileRoot);
+        const result = await runShell(
+          [
+            ksh as string,
+            "-c",
+            `${snippet}\n${snippet}\nprint -r -- "$PATH"\nprint -r -- "$LANDO_USER_DATA_ROOT"`,
+          ],
+          initialPath,
+        );
+        expect(result).toEqual({
+          exitCode: 0,
+          stderr: "",
+          stdout: `${[hostileBin, ...initialPath.split(":").filter((entry) => entry !== hostileBin)].join(":")}\n${hostileRoot}\n`,
+        });
+      },
+    );
+  }
+
   test("escapes PowerShell paths with spaces and single quotes", () => {
     expect(renderPowerShellShellenv("C:/Users/Lando User's Data")).toBe(
       "$Env:LANDO_USER_DATA_ROOT = 'C:/Users/Lando User''s Data'\n" +
@@ -412,6 +616,36 @@ describe("shellenv snippet rendering", () => {
         }
       },
     );
+  }
+});
+
+describe("shellenv profile blocks", () => {
+  for (const shell of ["posix", "fish", "csh"] as const) {
+    test.each([
+      "/opt/lando",
+      "/tmp/Lando User's $Data [x]",
+      String.raw`/tmp/back\slash\!bang!`,
+      String.raw`/tmp/quote\'d`,
+      "/tmp/Lando\nData",
+      "/tmp/it's\n!new\\\nline\n",
+    ])(`uninstall reads back the data root %p from the ${shell} block setup writes`, (root) => {
+      const block = landoShellenvBlock(renderShellenv(shell, root));
+
+      expect(inspectShellenvBlocks(`before\n${block}\nafter\n`, (decoded) => decoded === root)).toEqual({
+        content: "before\nafter\n",
+        found: true,
+        stripped: true,
+        manual: false,
+        foreignRoots: [],
+      });
+      expect(inspectShellenvBlocks(`${block}\n`, () => false)).toEqual({
+        content: `${block}\n`,
+        found: true,
+        stripped: false,
+        manual: false,
+        foreignRoots: [root],
+      });
+    });
   }
 });
 

@@ -12,15 +12,14 @@
 import { type FramedLine, makeLineFramer } from "@lando/sdk/log-follow";
 import { type Redactor, type TieredRedactionValues, createPayloadRedactor } from "@lando/sdk/secrets";
 import { type LineStreamRedactorOptions, createLineStreamRedactor } from "./line-hold.ts";
-import { applyExpiryOverrideToLineHold, createPayloadExpiryGuard } from "./payload-expiry-guard.ts";
+import { createLineProvenance } from "./line-provenance.ts";
+import {
+  type ExpiryShadowOverride,
+  applyExpiryOverrideToLineHold,
+  createPayloadExpiryGuard,
+} from "./payload-expiry-guard.ts";
 
 export * from "./line-hold.ts";
-
-const countNewlines = (text: string): number => {
-  let count = 0;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) count += 1;
-  return count;
-};
 
 /** The value layer over whole text, so a registered value split across lines stays masked. */
 const valueSafeText = (scope: OutputRedactionScope, text: string): string => {
@@ -36,10 +35,9 @@ const valueSafeText = (scope: OutputRedactionScope, text: string): string => {
  * Redact lines that arrive already split, as one stream in order. The value
  * layer runs over the joined lines first, then the line-stream. Entry `i` of the
  * result is the safe text published at line `i`'s position, or `undefined` when
- * redaction merged line `i` into the line released before it. A held block that
- * redacts to fewer lines keeps its first positions, so lines after the block
- * keep theirs. A registered value that spans lines merges them before the
- * line-stream runs; positions then follow the merged lines in order.
+ * redaction absorbed line `i` into the line released before it. Both held
+ * pattern blocks and registered values retain the first contributing record's
+ * position; later surviving lines keep their own.
  */
 export const redactLineSequence = (
   scope: OutputRedactionScope,
@@ -47,66 +45,47 @@ export const redactLineSequence = (
   options?: LineStreamRedactorOptions,
 ): ReadonlyArray<string | undefined> => {
   if (lines.length === 0) return [];
-  const valueSafe = valueSafeText(scope, lines.join("\n")).split("\n");
-  const stream = createLineStreamRedactor(scope.redactor, options);
-  const output: Array<string | undefined> = [];
-  let blockStart = 0;
-  const place = (released: readonly string[], blockEnd: number): void => {
-    for (let index = blockStart; index < blockEnd; index += 1) output.push(released[index - blockStart]);
-    blockStart = blockEnd;
+  const provenance = createLineProvenance();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const payload = createPayloadRedactor(scope.payloadValues, provenance.observeSpan);
+  const input = encoder.encode(lines.join("\n"));
+  let offset = 0;
+  for (const [index, line] of lines.entries()) {
+    let end = input.length;
+    if (index < lines.length - 1) {
+      end = input.indexOf(10, offset) + 1;
+      for (let newline = line.indexOf("\n"); newline >= 0; newline = line.indexOf("\n", newline + 1)) {
+        end = input.indexOf(10, end) + 1;
+      }
+    }
+    provenance.register(end - offset, index);
+    offset = end;
+  }
+  const safeWrite = payload.write(input);
+  const sources = provenance.observeOutput(safeWrite);
+  const safeFlush = payload.flush();
+  sources.push(...provenance.observeOutput(safeFlush), provenance.finishLine());
+  const valueSafe = (decoder.decode(safeWrite, { stream: true }) + decoder.decode(safeFlush)).split("\n");
+  const releasedSources: Array<number | undefined> = [];
+  const stream = createLineStreamRedactor(scope.redactor, {
+    ...options,
+    onReleaseSource: (source) => releasedSources.push(source),
+  });
+  const result: Array<string | undefined> = Array.from({ length: lines.length });
+  const place = (released: readonly string[]): void => {
+    released.forEach((text, index) => {
+      const source = releasedSources[index];
+      if (source === undefined) return;
+      const previous = result[source];
+      result[source] = previous === undefined ? text : `${previous}\n${text}`;
+    });
+    releasedSources.length = 0;
   };
   valueSafe.forEach((line, index) => {
-    // A line released while a value was suppressed belongs to the line that
-    // carried its closer, not to the lines that were dropped inside it.
-    const wasSuppressing = stream.suppressing();
-    const released = stream.push(line);
-    if (wasSuppressing) {
-      while (output.length < index) output.push(undefined);
-      if (released.length > 0) place(released, index + 1);
-      else {
-        output.push(undefined);
-        blockStart = index + 1;
-      }
-      return;
-    }
-    if (released.length > 0) place(released, index + 1);
+    place(stream.push(line, { source: sources[index] }));
   });
-  place(stream.flush(), valueSafe.length);
-  let hasEmbeddedNewline = false;
-  for (const line of lines) {
-    if (line.includes("\n")) {
-      hasEmbeddedNewline = true;
-      break;
-    }
-  }
-  if (!hasEmbeddedNewline) {
-    while (output.length < lines.length) output.push(undefined);
-    return output;
-  }
-  const counts = lines.map((line) => countNewlines(line) + 1);
-  const totalPhysical = counts.reduce((sum, count) => sum + count, 0);
-  if (valueSafe.length < totalPhysical) {
-    for (let index = 0; index < lines.length; index += 1) {
-      const entry = lines[index];
-      if (entry?.includes("\n")) {
-        const singleCount = countNewlines(valueSafeText(scope, entry)) + 1;
-        counts[index] = Math.min(counts[index] ?? 1, singleCount);
-      }
-    }
-  }
-  const result: Array<string | undefined> = [];
-  let offset = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    const count = counts[index] ?? 1;
-    const end = Math.min(offset + count, output.length);
-    const parts: string[] = [];
-    for (let slot = offset; slot < end; slot += 1) {
-      const item = output[slot];
-      if (item !== undefined) parts.push(item);
-    }
-    offset = end;
-    result.push(parts.length === 0 ? undefined : parts.join("\n"));
-  }
+  place(stream.flush());
   return result;
 };
 
@@ -143,7 +122,7 @@ interface OutputLineRedactorOptions extends LineStreamRedactorOptions {
 
 export interface OutputLineRedactor {
   /** Feed raw bytes; returns the lines that are safe to publish now. */
-  readonly write: (bytes: Uint8Array) => readonly string[];
+  readonly write: (bytes: Uint8Array, source?: number) => readonly string[];
   /** End the stream, releasing everything still held. */
   readonly end: () => readonly string[];
   /** Earliest deadline of either layer, or `undefined` when nothing is held. */
@@ -168,9 +147,18 @@ export const createOutputLineRedactor = (
   scope: OutputRedactionScope,
   options?: OutputLineRedactorOptions,
 ): OutputLineRedactor => {
-  const payload = createPayloadRedactor(scope.payloadValues);
+  const provenance = options?.onReleaseSource === undefined ? undefined : createLineProvenance();
+  const payload = createPayloadRedactor(scope.payloadValues, provenance?.observeSpan);
   const framer = makeLineFramer(options?.maxLineBytes);
-  const lines = createLineStreamRedactor(scope.redactor, options);
+  const releasedSources: Array<number | undefined> = [];
+  const lines = createLineStreamRedactor(scope.redactor, {
+    ...options,
+    ...(provenance === undefined ? {} : { onReleaseSource: (source) => releasedSources.push(source) }),
+  });
+  const publishSources = (): void => {
+    for (const source of releasedSources) options?.onReleaseSource?.(source);
+    releasedSources.length = 0;
+  };
   const expiryGuard = createPayloadExpiryGuard();
   const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const timeBound = options?.timeBound;
@@ -208,23 +196,47 @@ export const createOutputLineRedactor = (
   };
   const earliest = (left: number | undefined, right: number | undefined): number | undefined =>
     left === undefined ? right : right === undefined ? left : Math.min(left, right);
-  const release = (framed: readonly FramedLine[], heldSince?: number): string[] =>
-    framed.flatMap((line) =>
+  const release = (
+    framed: readonly FramedLine[],
+    heldSince?: number,
+    sources?: readonly (number | undefined)[],
+  ): string[] =>
+    framed.flatMap((line, index) =>
       lines.push(line.text, {
         truncated: line.truncated,
+        source: sources?.[index],
         ...(heldSince === undefined ? {} : { heldSince }),
       }),
     );
+  const releaseOverride = (
+    override: ExpiryShadowOverride,
+    consume: () => boolean,
+    source: number | undefined,
+  ): readonly string[] => {
+    const before = releasedSources.length;
+    const wasSuppressing = lines.suppressing();
+    const out = applyExpiryOverrideToLineHold(lines, override, consume, (line) => {
+      releasedSources.push(source);
+      return line;
+    });
+    if (wasSuppressing) {
+      // The override replaces any released suppression remainder with one sentinel.
+      releasedSources.length = before;
+      if (out.length > 0) releasedSources.push(source);
+    }
+    return out;
+  };
   const releasePostWrite = (safeBytes: Uint8Array, heldSince?: number): string[] => {
+    const sources = provenance?.observeOutput(safeBytes);
     if (!expiryGuard.isActive()) {
       updatePrefixFromBytes(safeBytes);
-      return release(framer.feed(safeBytes), heldSince);
+      return release(framer.feed(safeBytes), heldSince, sources);
     }
     const decoded = textDecoder.decode(safeBytes, { stream: true });
     const newline = decoded.indexOf("\n");
     if (newline < 0) {
       expiryGuard.appendAfterExpiry(decoded);
-      return release(framer.feed(safeBytes), heldSince);
+      return release(framer.feed(safeBytes), heldSince, sources);
     }
     expiryGuard.appendAfterExpiry(decoded.slice(0, newline));
     const override = expiryGuard.finishLine(scope.redactor, lines);
@@ -234,16 +246,16 @@ export const createOutputLineRedactor = (
       currentLinePrefix = currentLinePrefix.slice(currentLinePrefix.length - MAX_LINE_PREFIX);
     }
     const framed = framer.feed(safeBytes);
-    if (override === undefined || framed.length === 0) return release(framed, heldSince);
+    if (override === undefined || framed.length === 0) return release(framed, heldSince, sources);
     const first = framed[0];
     const out = [
-      ...applyExpiryOverrideToLineHold(
-        lines,
+      ...releaseOverride(
         override,
-        () => first !== undefined && release([first], heldSince).length > 0,
+        () => first !== undefined && release([first], heldSince, sources).length > 0,
+        sources?.[0],
       ),
     ];
-    if (framed.length > 1) out.push(...release(framed.slice(1), heldSince));
+    if (framed.length > 1) out.push(...release(framed.slice(1), heldSince, sources?.slice(1)));
     return out;
   };
   const deadline = (): number | undefined => earliest(lines.deadline(), payloadDeadline());
@@ -260,17 +272,21 @@ export const createOutputLineRedactor = (
       if (expiry.bytes.length > 0) {
         expiryGuard.onExpire(currentLinePrefix, expiry.heldNewline);
         if (expiry.heldNewline) currentLinePrefix = "";
-        released.push(...release(framer.feed(expiry.bytes), heldSince));
-        if (expiry.heldNewline) released.push(...release(framer.flush(), heldSince));
+        released.push(
+          ...release(framer.feed(expiry.bytes), heldSince, provenance?.observeOutput(expiry.bytes)),
+        );
+        if (expiry.heldNewline)
+          released.push(...release(framer.flush(), heldSince, [provenance?.finishLine()]));
       }
       payloadHoldStart = payload.holdsPending() ? nowMs : undefined;
     }
     const lineDue = lines.deadline();
     if (lineDue !== undefined && nowMs >= lineDue) released.push(...lines.expire());
+    publishSources();
     return released;
   };
   return {
-    write: (bytes) => {
+    write: (bytes, source) => {
       const deadlineMs = deadline();
       const nowMs = now();
       // A write after the deadline fails the expired hold closed first, so a
@@ -281,32 +297,37 @@ export const createOutputLineRedactor = (
       // so a line hold its bytes open keeps the same start instead of buying a
       // second full window.
       const heldSince = payloadHoldStart;
+      provenance?.register(bytes.length, source);
       const safeBytes = payload.write(bytes);
       expiryGuard.recordWrite(bytes, payload.retainedBytes());
       released.push(...releasePostWrite(safeBytes, heldSince));
+      provenance?.discardCommitted(payload.retainedBytes());
       refreshPayloadHold();
+      publishSources();
       return released;
     },
     end: () => {
       const safeFlush = payload.flush();
       const released = [...releasePostWrite(safeFlush)];
       const remaining = framer.flush();
+      const sources = [provenance?.finishLine()];
       if (remaining.length > 0 && expiryGuard.isActive()) {
         const override = expiryGuard.finishLine(scope.redactor, lines);
         if (override !== undefined) {
           released.push(
-            ...applyExpiryOverrideToLineHold(lines, override, () => release(remaining).length > 0),
+            ...releaseOverride(override, () => release(remaining, undefined, sources).length > 0, sources[0]),
           );
         } else {
-          released.push(...release(remaining));
+          released.push(...release(remaining, undefined, sources));
         }
       } else {
-        released.push(...release(remaining));
+        released.push(...release(remaining, undefined, sources));
       }
       released.push(...lines.flush());
       expiryGuard.reset();
       currentLinePrefix = "";
       refreshPayloadHold();
+      publishSources();
       return released;
     },
     deadline,

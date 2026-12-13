@@ -1,5 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import {
+  DOCKER_TLS_FILES,
+  type DockerTlsMaterial,
+  readDockerTlsMaterial,
+} from "@lando/container-runtime/docker/tls";
 import { sha256Hex } from "@lando/sdk/digest";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
@@ -16,9 +21,20 @@ export type DockerEndpointSource =
   | { readonly kind: "context"; readonly name: string }
   | { readonly kind: "default" };
 
+/**
+ * How a client reaches the engine; a TLS endpoint always carries the material it needs. `plain`
+ * means no client certificate material: an `https://` host still connects over TLS, unauthenticated.
+ */
+export type DockerTransport =
+  | { readonly kind: "plain" }
+  | { readonly kind: "tls"; readonly material: DockerTlsMaterial };
+
+export const PLAIN_DOCKER_TRANSPORT: DockerTransport = { kind: "plain" };
+
 export interface DockerEndpoint {
   readonly host: string;
   readonly source: DockerEndpointSource;
+  readonly transport: DockerTransport;
 }
 
 const UnsupportedDockerEndpointReason = Schema.Literals([
@@ -26,9 +42,11 @@ const UnsupportedDockerEndpointReason = Schema.Literals([
   "invalid-metadata",
   "no-docker-endpoint",
   "unsupported-endpoint",
-  "tls",
+  "skip-tls-verify",
+  "tls-files",
 ]);
 type UnsupportedDockerEndpointReason = typeof UnsupportedDockerEndpointReason.Type;
+type UnsupportedContextReason = Exclude<UnsupportedDockerEndpointReason, "skip-tls-verify" | "tls-files">;
 
 export class UnsupportedDockerEndpointError extends Schema.TaggedError<UnsupportedDockerEndpointError>()(
   "UnsupportedDockerEndpointError",
@@ -65,6 +83,9 @@ export interface ResolveDockerHostOptions {
   readonly env: Env;
   readonly dockerHost?: string;
 }
+
+// The Docker CLI turns on TLS when these are set at all: an untrimmed, nonempty test.
+const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
 
 // The Docker CLI treats an empty variable as unset.
 const nonEmpty = (value: string | undefined): string | undefined => {
@@ -136,7 +157,7 @@ const canonicalHost = (host: string): string => {
     : host;
 };
 
-const unsupportedMessage = (name: string, reason: UnsupportedDockerEndpointReason, host: string): string => {
+const unsupportedMessage = (name: string, reason: UnsupportedContextReason, host: string): string => {
   switch (reason) {
     case "not-found":
       return `Docker context "${name}" was not found.`;
@@ -151,37 +172,81 @@ const unsupportedMessage = (name: string, reason: UnsupportedDockerEndpointReaso
         ? `Docker context "${name}" has an endpoint the docker provider cannot parse.`
         : `Docker context "${name}" uses the ${scheme}:// scheme, which the docker provider cannot connect to.`;
     }
-    case "tls":
-      return `Docker context "${name}" connects over TLS, which the docker provider does not support.`;
   }
 };
 
+const selectAnotherContext = (context: SelectedContext): string =>
+  context.selectedBy === "DOCKER_CONTEXT"
+    ? "Unset DOCKER_CONTEXT or point it at a context whose endpoint is a local socket or a TCP endpoint"
+    : "Run `docker context use <name>` for a context whose endpoint is a local socket or a TCP endpoint";
+
 const unsupportedContext = (
   context: SelectedContext,
-  reason: UnsupportedDockerEndpointReason,
+  reason: UnsupportedContextReason,
   host = "",
-): UnsupportedDockerEndpointError => {
-  const select =
-    context.selectedBy === "DOCKER_CONTEXT"
-      ? "Unset DOCKER_CONTEXT or point it at a context whose endpoint is a local socket or plain TCP host"
-      : "Run `docker context use <name>` for a context whose endpoint is a local socket or plain TCP host";
-  return new UnsupportedDockerEndpointError({
+): UnsupportedDockerEndpointError =>
+  new UnsupportedDockerEndpointError({
     source: { kind: "context", name: context.name },
     reason,
     message: unsupportedMessage(context.name, reason, host),
-    remediation: `${select}, or set DOCKER_HOST to the engine socket, then retry. \`docker context ls\` lists the contexts.`,
+    remediation: `${selectAnotherContext(context)}, or set DOCKER_HOST to the engine socket, then retry. \`docker context ls\` lists the contexts.`,
   });
-};
 
-const dockerHostTls = () =>
+// Placeholders only: the endpoint can carry credentials.
+const contextUpdate = (name: string, skipVerify: boolean): string =>
+  `\`docker context update ${name} --docker "host=<endpoint>,ca=<ca.pem>,cert=<cert.pem>,key=<key.pem>${skipVerify ? ",skip-tls-verify=false" : ""}"\``;
+
+const contextSkipsTlsVerify = (context: SelectedContext): UnsupportedDockerEndpointError =>
+  new UnsupportedDockerEndpointError({
+    source: { kind: "context", name: context.name },
+    reason: "skip-tls-verify",
+    message: `Docker context "${context.name}" skips verifying the engine's TLS certificate, and the docker provider always verifies it.`,
+    remediation: `Run ${contextUpdate(context.name, true)} with the engine's CA and this client's certificate and key, or ${selectAnotherContext(context).replace(/^\w/u, (first) => first.toLowerCase())}, then retry.`,
+  });
+
+const contextTlsFiles = (context: SelectedContext, problem: string): UnsupportedDockerEndpointError =>
+  new UnsupportedDockerEndpointError({
+    source: { kind: "context", name: context.name },
+    reason: "tls-files",
+    message: `Docker context "${context.name}" connects over TLS, but ${problem}.`,
+    remediation: `Run ${contextUpdate(context.name, false)} with the engine's CA and this client's certificate and key, then retry.`,
+  });
+
+const dockerHostSkipsTlsVerify = () =>
   new UnsupportedDockerEndpointError({
     source: { kind: "DOCKER_HOST" },
-    reason: "tls",
+    reason: "skip-tls-verify",
     message:
-      "DOCKER_HOST asks for TLS (DOCKER_TLS_VERIFY or DOCKER_TLS is set), and the docker provider does not support TLS client certificates.",
+      "DOCKER_TLS asks for TLS without verifying the engine's certificate, and the docker provider always verifies it.",
     remediation:
-      "Set DOCKER_HOST to the engine's local socket or a plain TCP endpoint and unset DOCKER_TLS_VERIFY and DOCKER_TLS, then retry.",
+      "Set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), then retry.",
   });
+
+const dockerHostTlsFiles = (problem: string) =>
+  new UnsupportedDockerEndpointError({
+    source: { kind: "DOCKER_HOST" },
+    reason: "tls-files",
+    message: `DOCKER_HOST asks for TLS (DOCKER_TLS_VERIFY is set), but ${problem}.`,
+    remediation:
+      "Set DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), the files `docker --tlsverify` uses, then retry.",
+  });
+
+const tlsTransport = (material: DockerTlsMaterial): DockerTransport => ({ kind: "tls", material });
+
+/** Whether a context's TLS store holds TLS files; a store that cannot be inspected is a failure. */
+const contextUsesTlsFiles = (tlsDir: string): Result.Result<boolean, string> => {
+  try {
+    const entries = readdirSync(tlsDir);
+    return Result.succeed(DOCKER_TLS_FILES.some((file) => entries.includes(file)));
+  } catch (cause) {
+    const code = typeof cause === "object" && cause !== null ? Reflect.get(cause, "code") : undefined;
+    return code === "ENOENT"
+      ? Result.succeed(false)
+      : Result.fail(
+          `its TLS store ${tlsDir} cannot be inspected (${typeof code === "string" ? code : "unknown error"})`,
+        );
+  }
+};
 
 const readContextEndpoint = (
   context: SelectedContext,
@@ -199,18 +264,46 @@ const readContextEndpoint = (
     return Result.fail(unsupportedContext(context, "no-docker-endpoint"));
   }
   const source = { kind: "context", name: context.name } as const;
-  if (isSocketHost(host)) return Result.succeed({ host: canonicalHost(host), source });
-  if (host.startsWith("https://")) return Result.fail(unsupportedContext(context, "tls", host));
-  if (!host.startsWith("tcp://") && !host.startsWith("http://")) {
+  if (isSocketHost(host)) {
+    return Result.succeed({ host: canonicalHost(host), source, transport: PLAIN_DOCKER_TRANSPORT });
+  }
+  if (!host.startsWith("tcp://") && !host.startsWith("http://") && !host.startsWith("https://")) {
     return Result.fail(unsupportedContext(context, "unsupported-endpoint", host));
   }
+  if (endpoint.SkipTLSVerify === true) return Result.fail(contextSkipsTlsVerify(context));
   // TLS files live beside the metadata store, never in meta.json, and apply only to TCP endpoints.
   const tlsDir = join(configDir, "contexts", "tls", digest, "docker");
-  const usesTls =
-    endpoint.SkipTLSVerify === true ||
-    ["ca.pem", "cert.pem", "key.pem"].some((file) => existsSync(join(tlsDir, file)));
-  if (usesTls) return Result.fail(unsupportedContext(context, "tls", host));
-  return Result.succeed({ host, source });
+  const storeHasFiles = contextUsesTlsFiles(tlsDir);
+  if (Result.isFailure(storeHasFiles)) return Result.fail(contextTlsFiles(context, storeHasFiles.failure));
+  if (!host.startsWith("https://") && !storeHasFiles.success) {
+    return Result.succeed({ host, source, transport: PLAIN_DOCKER_TRANSPORT });
+  }
+  return Result.match(readDockerTlsMaterial(tlsDir), {
+    onSuccess: (material) => Result.succeed({ host, source, transport: tlsTransport(material) }),
+    onFailure: (problem) => Result.fail(contextTlsFiles(context, problem)),
+  });
+};
+
+/** The Docker CLI's TLS for a TCP `DOCKER_HOST`: files from `DOCKER_CERT_PATH`, else the config dir. */
+const dockerHostTls = (
+  platform: HostPlatform,
+  env: Env,
+): Result.Result<DockerTransport, UnsupportedDockerEndpointError> => {
+  // The Docker CLI verifies whenever DOCKER_TLS_VERIFY is set, even to "0".
+  if (!isSet(env.DOCKER_TLS_VERIFY)) {
+    return isSet(env.DOCKER_TLS)
+      ? Result.fail(dockerHostSkipsTlsVerify())
+      : Result.succeed(PLAIN_DOCKER_TRANSPORT);
+  }
+  const certPath = env.DOCKER_CERT_PATH;
+  const directory = isSet(certPath) ? certPath : dockerConfigDir(platform, env);
+  if (directory === undefined) {
+    return Result.fail(dockerHostTlsFiles("neither DOCKER_CERT_PATH nor a home directory is set"));
+  }
+  return Result.match(readDockerTlsMaterial(directory), {
+    onSuccess: (material) => Result.succeed(tlsTransport(material)),
+    onFailure: (problem) => Result.fail(dockerHostTlsFiles(problem)),
+  });
 };
 
 /**
@@ -223,7 +316,7 @@ export const resolveDockerHost = (
 ): Result.Result<DockerEndpoint, UnsupportedDockerEndpointError> => {
   const { env, platform } = options;
   const resolved = (host: string, source: DockerEndpointSource) =>
-    Result.succeed({ host: canonicalHost(host), source });
+    Result.succeed({ host: canonicalHost(host), source, transport: PLAIN_DOCKER_TRANSPORT });
   if (options.dockerHost !== undefined) return resolved(options.dockerHost, { kind: "option" });
   const family = hostPlatformFamily(platform);
   const windowsTestSocket = nonEmpty(env.LANDO_TEST_WINDOWS_DOCKER_SOCKET);
@@ -234,11 +327,9 @@ export const resolveDockerHost = (
   if (testSocket !== undefined) return resolved(testSocket, { kind: "LANDO_TEST_DOCKER_SOCKET" });
   const dockerHost = nonEmpty(env.DOCKER_HOST);
   if (dockerHost !== undefined) {
-    // The Docker CLI turns TLS on for a TCP DOCKER_HOST when either variable is nonempty.
-    const asksForTls =
-      nonEmpty(env.DOCKER_TLS_VERIFY) !== undefined || nonEmpty(env.DOCKER_TLS) !== undefined;
-    if (asksForTls && dockerHost.startsWith("tcp://")) return Result.fail(dockerHostTls());
-    return resolved(dockerHost, { kind: "DOCKER_HOST" });
+    const source = { kind: "DOCKER_HOST" } as const;
+    if (!dockerHost.startsWith("tcp://")) return resolved(dockerHost, source);
+    return Result.map(dockerHostTls(platform, env), (transport) => ({ host: dockerHost, source, transport }));
   }
   const home = nonEmpty(env.HOME);
   if (family === "linux" && home !== undefined && env.LANDO_DOCKER_DESKTOP === "1") {

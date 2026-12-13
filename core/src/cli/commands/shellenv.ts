@@ -1,39 +1,74 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, win32 } from "node:path";
-import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
+import { type PathInputs, makeLandoPaths, resolveLandoRoots } from "@lando/paths";
 
-export type ShellenvShell = "posix" | "powershell";
+/** A snippet syntax. `posix` covers sh, bash, zsh, and ksh; `csh` covers csh and tcsh. */
+export type ShellenvShell = "posix" | "powershell" | "fish" | "csh";
 
-export const shellenvDataRoot = (env: NodeJS.ProcessEnv = process.env): string =>
-  resolveLandoRoots({ env }, ["userDataRoot"]).userDataRoot;
+export const shellenvDataRoot = (inputs: PathInputs = {}): string =>
+  resolveLandoRoots(inputs, ["userDataRoot"]).userDataRoot;
 
 export const defaultShellenvShell = (
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
 ): ShellenvShell => {
-  if (platform !== "win32") return "posix";
-  if (/^(?:MINGW(?:32|64)|UCRT64|CLANG64|MSYS)$/u.test(env.MSYSTEM ?? "")) return "posix";
   const shell = env.SHELL?.split(/[\\/]/u)
     .at(-1)
     ?.toLowerCase()
     .replace(/\.exe$/u, "");
+  if (platform !== "win32") {
+    if (shell === "fish") return "fish";
+    return shell === "csh" || shell === "tcsh" ? "csh" : "posix";
+  }
+  if (/^(?:MINGW(?:32|64)|UCRT64|CLANG64|MSYS)$/u.test(env.MSYSTEM ?? "")) return "posix";
   return shell === "sh" || shell === "bash" || shell === "zsh" ? "posix" : "powershell";
+};
+
+/**
+ * The syntax of the PATH block setup writes. A file named by `LANDO_SHELL_PROFILE` is read by the
+ * shell its name implies, whatever `$SHELL` says: `*.fish` is fish, `.cshrc`, `.tcshrc` and
+ * `.login`, alone or with a suffix such as `.cshrc.local`, are csh, and any other file is POSIX.
+ * Without the override, `$SHELL` decides.
+ */
+export const shellProfileShellenvShell = (
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): ShellenvShell => {
+  const override = env.LANDO_SHELL_PROFILE;
+  if (override === undefined || override === "") return defaultShellenvShell(platform, env);
+  const name = override.split(/[\\/]/u).at(-1) ?? "";
+  if (name.endsWith(".fish")) return "fish";
+  return /^\.(?:t?cshrc|login)(?:\..+)?$/u.test(name) ? "csh" : "posix";
 };
 
 const posixQuote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 const powerShellQuote = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 
-export const normalizeShellenvShell = (value: string | undefined): ShellenvShell => {
+const fishQuote = (value: string): string => `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+
+// csh and tcsh expand `!` history references inside single quotes, in scripts too.
+const cshQuote = (value: string): string =>
+  `'${value.replaceAll("'", "'\\''").replaceAll("!", "\\!").replaceAll("\n", "\\\n")}'`;
+
+export const normalizeShellenvShell = (
+  value: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ShellenvShell => {
   switch (value) {
     case "powershell":
     case "pwsh":
       return "powershell";
     case "posix":
       return "posix";
+    case "fish":
+      return "fish";
+    case "csh":
+    case "tcsh":
+      return "csh";
     default:
-      return defaultShellenvShell();
+      return defaultShellenvShell(process.platform, env);
   }
 };
 
@@ -131,7 +166,7 @@ export const shellenvBinDir = (
   userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
-  const paths = makeLandoPaths({ userDataRoot });
+  const paths = makeLandoPaths({ userDataRoot, sources: { user: false, env: false } });
   const file = paths.installRecordFile;
   try {
     const recordStat = lstatSync(file, { throwIfNoEntry: false });
@@ -220,11 +255,66 @@ export const renderPowerShellShellenv = (
   return `$Env:LANDO_USER_DATA_ROOT = ${powerShellQuote(userDataRoot)}\n$Env:PATH = (@(${binDir}) + @($Env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ ${comparison} ${binDir} })) -join [IO.Path]::PathSeparator`;
 };
 
+export const renderFishShellenv = (
+  userDataRoot = shellenvDataRoot(),
+  currentExecutablePath = shellenvCurrentExecutablePath(),
+): string => {
+  const binDir = fishQuote(shellenvBinDir(userDataRoot, currentExecutablePath));
+  return [
+    `set -gx LANDO_USER_DATA_ROOT ${fishQuote(userDataRoot)}`,
+    `set -l _lando_shellenv_path ${binDir}`,
+    "for _lando_shellenv_entry in $PATH",
+    `    if test "$_lando_shellenv_entry" != ${binDir}`,
+    "        set _lando_shellenv_path $_lando_shellenv_path $_lando_shellenv_entry",
+    "    end",
+    "end",
+    "set -gx PATH $_lando_shellenv_path",
+    "set -e _lando_shellenv_path",
+    "set -e _lando_shellenv_entry",
+  ].join("\n");
+};
+
+/**
+ * Each statement fits one line and ends in `;` because csh joins the lines of a command
+ * substitution before `eval` reads them, which rules out a csh loop. The directory is put first
+ * unless `:$PATH:` already holds it somewhere, so sourcing never adds a second copy, and no other
+ * program runs. tcsh still expands a quoted `*`, `?` or `[` in a `!~` pattern (csh does not), so for a
+ * directory holding one the snippet only checks the first entry and may leave a later copy.
+ */
+export const renderCshShellenv = (
+  userDataRoot = shellenvDataRoot(),
+  currentExecutablePath = shellenvCurrentExecutablePath(),
+): string => {
+  const dir = shellenvBinDir(userDataRoot, currentExecutablePath);
+  const binDir = cshQuote(dir);
+  return [
+    `setenv LANDO_USER_DATA_ROOT ${cshQuote(userDataRoot)};`,
+    ...(/[*?[]/u.test(dir)
+      ? [
+          `if ( $#path == 0 ) set path = ( ${binDir} );`,
+          `if ( "$path[1]" != ${binDir} ) set path = ( ${binDir} $path:q );`,
+        ]
+      : [
+          // csh keeps its default path without exporting PATH; setting path exports it.
+          "if ( ! $?PATH ) set path = ( $path:q );",
+          `if ( ":\${PATH}:" !~ *${cshQuote(`:${dir}:`)}* ) set path = ( ${binDir} $path:q );`,
+        ]),
+  ].join("\n");
+};
+
 export const renderShellenv = (
   shell: ShellenvShell = defaultShellenvShell(),
   userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
-): string =>
-  shell === "powershell"
-    ? renderPowerShellShellenv(userDataRoot, currentExecutablePath)
-    : renderPosixShellenv(userDataRoot, currentExecutablePath);
+): string => {
+  switch (shell) {
+    case "powershell":
+      return renderPowerShellShellenv(userDataRoot, currentExecutablePath);
+    case "fish":
+      return renderFishShellenv(userDataRoot, currentExecutablePath);
+    case "csh":
+      return renderCshShellenv(userDataRoot, currentExecutablePath);
+    case "posix":
+      return renderPosixShellenv(userDataRoot, currentExecutablePath);
+  }
+};

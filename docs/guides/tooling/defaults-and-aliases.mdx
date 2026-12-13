@@ -33,6 +33,8 @@ Save the Landofile and start the services before executing the tasks. Lando read
 
 Here, `build` uses every default. `lint` targets `worker`, runs from `/app/tools`, and replaces `APP_ENV`, while still inheriting `MODE`. A task's `dir` is the working directory inside its target service. Lando does not resolve it against the host app directory.
 
+`whenStopped` can't go in `toolingDefaults`. Set it on each task that should start a stopped service [parked](../services/park-a-service.mdx#let-a-tool-run-before-its-service-can-start).
+
 <Guide>
   <Scenario id="apply-and-override-tooling-defaults" render>
     <Step name="scaffold">

@@ -1,15 +1,14 @@
 import { dirname } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { BunShellScriptFrontMatterError, LandofileParseError, NotImplementedError } from "@lando/sdk/errors";
+import { BunShellScriptFrontMatterError, NotImplementedError } from "@lando/sdk/errors";
 import {
   BunShellScriptFrontMatter,
   type ConfigLintViolation,
-  validationIssue,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { sourceCoordinates } from "./lint-source.ts";
 import { parseLandofile } from "./parser.ts";
+import { knownCoordinates, sourceCoordinates } from "./source-coordinates.ts";
 import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 export const FRONT_MATTER_REMEDIATION = `Wrap the front-matter in \`# ---\` markers, prefix every line with \`# \`, and use only ${Object.keys(BunShellScriptFrontMatter.fields).join(", ")}.`;
@@ -63,14 +62,18 @@ const findRegion = (lines: readonly string[]): FrontMatterRegion | "missing" | "
   return "malformed";
 };
 
-export const bunShellFrontMatterCoordinates = (content: string, path: readonly (string | number)[]) => {
+const frontMatterCoordinates = (content: string) => {
+  const source = { form: "yaml" as const, content };
+  return (path: readonly (string | number)[]) => {
+    const location = sourceCoordinates(source, path);
+    return location.column === undefined ? {} : { line: location.line, column: location.column + 2 };
+  };
+};
+export const bunShellFrontMatterCoordinates = (content: string) => {
   const region = findRegion(content.split(/\r?\n/));
-  if (typeof region === "string") return {};
-  const location = sourceCoordinates(
-    { form: "yaml", content: "\n".repeat(region.start + 1) + region.body.join("\n") },
-    path,
-  );
-  return { ...location, ...(location.column === undefined ? {} : { column: location.column + 2 }) };
+  return typeof region === "string"
+    ? () => ({})
+    : frontMatterCoordinates("\n".repeat(region.start + 1) + region.body.join("\n"));
 };
 
 export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
@@ -79,7 +82,10 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{
   readonly frontMatter?: BunShellScriptFrontMatter;
   /** The parsed block, when YAML parsing succeeded, for aggregating independent findings. */
-  readonly document?: unknown;
+  readonly yaml?: {
+    readonly document: Record<string, unknown>;
+    readonly coordinates: ReturnType<typeof frontMatterCoordinates>;
+  };
   readonly problems: readonly BunShellFrontMatterProblem[];
 }> {
   const region = findRegion(content.split(/\r?\n/));
@@ -116,34 +122,34 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
     cwd: dirname(scriptPath),
     content: contentYaml,
     coordinates: { space: "authored", columnOffset: 2 },
-  }).pipe(
-    mapFailures((cause) => {
-      const location =
-        cause.line === undefined || cause.duplicateKey !== undefined
-          ? ""
-          : `line ${cause.line}${cause.column === undefined ? "" : `, column ${cause.column}`}: `;
-      return new BunShellScriptFrontMatterError({
-        message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
-        path: scriptPath,
-        issues: [validationIssue([], `${location}${cause.message}`)],
-        remediation: FRONT_MATTER_REMEDIATION,
-        cause,
-      });
-    }),
-    Effect.result,
-  );
+  }).pipe(Effect.result);
   if (parsedResult._tag === "Failure") {
-    const error = parsedResult.failure;
-    const cause = error.cause;
+    const cause = parsedResult.failure;
+    const position = knownCoordinates(cause);
+    const location =
+      cause.line === undefined || cause.duplicateKey !== undefined
+        ? ""
+        : `line ${cause.line}${cause.column === undefined ? "" : `, column ${cause.column}`}: `;
+    const error = new BunShellScriptFrontMatterError({
+      message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
+      path: scriptPath,
+      issues: [
+        {
+          path: [],
+          source: { layer: "script", file: scriptPath, path: [] },
+          message: `${location}${cause.message}`,
+          ...position,
+        },
+      ],
+      remediation: FRONT_MATTER_REMEDIATION,
+      cause,
+    });
     return {
       problems: [
         {
           ...problem(error, [], "invalid-yaml"),
-          ...(cause instanceof LandofileParseError && cause.line !== undefined ? { line: cause.line } : {}),
-          ...(cause instanceof LandofileParseError && cause.column !== undefined
-            ? { column: cause.column }
-            : {}),
-          ...(cause instanceof LandofileParseError && cause.duplicateKey !== undefined
+          ...position,
+          ...(cause.duplicateKey !== undefined
             ? { duplicateKey: cause.duplicateKey, message: cause.message, suggestion: cause.remediation }
             : {}),
         },
@@ -151,19 +157,19 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
     };
   }
   const parsed = parsedResult.success;
+  const coordinates = frontMatterCoordinates(contentYaml);
   const problems: BunShellFrontMatterProblem[] = [];
-  if (typeof parsed === "object" && parsed !== null) {
-    for (const unsupported of Object.keys(parsed).filter((key) => UNSUPPORTED_KEYS.has(key))) {
-      const error = new NotImplementedError({
-        message: `.bun.sh front-matter field "${unsupported}:" at ${scriptPath} is not supported.`,
-        commandId: "landofile.parse",
-        remediation: "Remove the field from the .bun.sh front-matter; this surface is not supported.",
-      });
-      problems.push({
-        ...problem(error, [unsupported], "unsupported-key"),
-        ...bunShellFrontMatterCoordinates(content, [unsupported]),
-      });
-    }
+  for (const unsupported of Object.keys(parsed)) {
+    if (!UNSUPPORTED_KEYS.has(unsupported)) continue;
+    const error = new NotImplementedError({
+      message: `.bun.sh front-matter field "${unsupported}:" at ${scriptPath} is not supported.`,
+      commandId: "landofile.parse",
+      remediation: "Remove the field from the .bun.sh front-matter; this surface is not supported.",
+    });
+    problems.push({
+      ...problem(error, [unsupported], "unsupported-key"),
+      ...coordinates([unsupported]),
+    });
   }
   const decoded = yield* Schema.decodeUnknownEffect(BunShellScriptFrontMatter)(parsed, {
     onExcessProperty: "error",
@@ -178,6 +184,7 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
           : validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." })
       ).map((issue) => ({
         ...issue,
+        ...coordinates(issue.path),
         reason: issue.reason ?? "invalid-front-matter",
         suggestion: (issue.reason === undefined ? undefined : issue.suggestion) ?? FRONT_MATTER_REMEDIATION,
         source: { layer: "script" as const, file: scriptPath, path: issue.path },
@@ -198,12 +205,12 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
         ...problem(decoded.failure, issue.path, issue.reason ?? "invalid-front-matter"),
         message: issue.message,
         suggestion: issue.suggestion ?? decoded.failure.remediation,
-        ...bunShellFrontMatterCoordinates(content, issue.path),
+        ...knownCoordinates(issue),
       });
     }
   }
   return {
-    document: parsed,
+    yaml: { document: parsed, coordinates },
     ...(decoded._tag === "Success" ? { frontMatter: decoded.success } : {}),
     problems,
   };

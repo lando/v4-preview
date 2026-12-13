@@ -1,0 +1,8 @@
+name: app-lifecycle-create-config-labels
+services:
+  web:
+    type: node:22
+    command: node server.mjs
+    labels:
+      com.example.team: web
+      dev.lando.service: not-web

@@ -8,6 +8,7 @@ import {
 } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
 
+import { type ServiceAddressObservation, serviceStateSummary } from "./connection-collector.ts";
 import { applyTreeId, startGlobalTreeId, startRoutesTreeId } from "./start-progress.ts";
 
 export const withApplyProgress = <A, E, R>(input: {
@@ -15,7 +16,7 @@ export const withApplyProgress = <A, E, R>(input: {
   readonly plan: { readonly id: string; readonly name: string };
   readonly services: ReadonlyArray<{ readonly name: unknown }>;
   readonly work: Effect.Effect<A, E, R>;
-  readonly rows: (result: A) => ReadonlyArray<{ readonly name: string; readonly state: string }>;
+  readonly rows: (result: A) => ReadonlyArray<ServiceAddressObservation>;
 }): Effect.Effect<A, E, R> => {
   const tree = makeTaskTree(input.events, {
     parentId: applyTreeId(String(input.plan.id)),
@@ -35,7 +36,7 @@ export const withApplyProgress = <A, E, R>(input: {
         }
         const result = yield* input.work;
         for (const service of input.rows(result)) {
-          yield* active.completeTask(service.name, `${service.name} (${service.state})`);
+          yield* active.completeTask(service.name, serviceStateSummary(service));
         }
         return result;
       }),

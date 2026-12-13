@@ -18,9 +18,9 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { ConfigService, PathsService, ShellRunner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import {
   startHostProxyRunLandoSession,
@@ -46,54 +46,39 @@ const prepareCacheRoots: string[] = [];
 const tempDirs: string[] = [];
 const previousComposition = globalThis.__landoEngineCompositionInputs;
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00.000Z"),
-  source: "start-host-proxy.test",
-  runtime: 4 as const,
-};
-
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
 
-const servicePlan = (eligible: boolean): ServicePlan => ({
-  name: ServiceName.make("appserver"),
-  type: "node",
-  provider: ProviderId.make("lando"),
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: AbsolutePath.make("/srv/apps/demo"),
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
-});
+const servicePlan = (eligible: boolean): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("appserver"),
+    type: "node",
+    provider: ProviderId.make("lando"),
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: AbsolutePath.make("/srv/apps/demo"),
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+      },
+    ],
+    extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
+  });
 
 const planFor = (eligible: boolean): AppPlan => {
   const service = servicePlan(eligible);
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
     root: AbsolutePath.make("/srv/apps/demo"),
     provider: ProviderId.make("lando"),
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const capabilitiesFor = (

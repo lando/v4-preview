@@ -6,8 +6,10 @@ import {
 } from "@lando/landofile/compiled-sites";
 import {
   type ToolingInputSubject,
+  type UnansweredToolingInput,
   bindToolingInput,
   lowerToolingInput,
+  unansweredToolingInput,
   validateToolingInputRevision,
 } from "@lando/landofile/tooling-input";
 import { toolingInputRedactionTokens } from "@lando/landofile/tooling-input-redaction";
@@ -15,23 +17,38 @@ import type { ToolingNormalizationSource } from "@lando/landofile/tooling-normal
 import { normalizeToolingTask, toolingCompileResult } from "@lando/landofile/tooling-normalize";
 import { RedactionService } from "@lando/redaction/service";
 import { projectToolingDiagnostic } from "@lando/sdk/command-result";
-import { ToolingCompileError, ToolingDisabledError } from "@lando/sdk/errors";
+import { ToolingCompileError, ToolingDisabledError, type ToolingInputError } from "@lando/sdk/errors";
 import type {
   ParsedPendingSite,
   ToolingInputDeclaration,
   ToolingInputRevision,
+  ToolingInputValues,
   ToolingInvocationInput,
   ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Option, Result } from "effect";
 
+/**
+ * Collects values for declared inputs that ask for one and that the invocation left out. Only a
+ * caller that owns an interactive terminal supplies it, for the invocation it was asked to run:
+ * events, MCP, and library calls never ask. An input it returns no value for stays omitted.
+ */
+export type AskMissingToolingInput = (request: {
+  readonly subject: ToolingInputSubject;
+  readonly unanswered: UnansweredToolingInput;
+}) => Effect.Effect<ToolingInputValues, ToolingInputError>;
+
 export const admitToolingInput = Effect.fnUntraced(function* (
   target: ToolingInputSubject & {
     readonly input: ToolingInputDeclaration;
     readonly disabled: boolean;
   },
-  options: { readonly input?: ToolingInvocationInput; readonly expectedInputRevision?: ToolingInputRevision },
+  options: {
+    readonly input?: ToolingInvocationInput;
+    readonly expectedInputRevision?: ToolingInputRevision;
+    readonly askMissingInput?: AskMissingToolingInput;
+  },
 ) {
   const invocation: ToolingInvocationInput = options.input ?? { _tag: "RawArgv", argv: [] };
   const redactionTokens = toolingInputRedactionTokens([target.input], invocation);
@@ -47,8 +64,20 @@ export const admitToolingInput = Effect.fnUntraced(function* (
       }),
     );
   yield* Effect.fromResult(validateToolingInputRevision(target, target.input, options.expectedInputRevision));
-  const values = yield* Effect.fromResult(bindToolingInput(target, target.input, invocation));
-  return { invocation, values, redactionTokens };
+  if (options.askMissingInput === undefined) {
+    const values = yield* Effect.fromResult(bindToolingInput(target, target.input, invocation));
+    return { invocation, values, redactionTokens };
+  }
+  const unanswered = yield* Effect.fromResult(unansweredToolingInput(target, target.input, invocation));
+  const answers =
+    unanswered.flags.length + unanswered.args.length === 0
+      ? { flags: {}, args: {} }
+      : yield* options.askMissingInput({ subject: target, unanswered });
+  // An answer is supplied input: protect a sensitive one before binding can report on it.
+  const answered = toolingInputRedactionTokens([target.input], { _tag: "NamedMaps", ...answers });
+  if (Option.isSome(redaction)) yield* redaction.value.registerValues(answered);
+  const values = yield* Effect.fromResult(bindToolingInput(target, target.input, invocation, answers));
+  return { invocation, values, redactionTokens: [...new Set([...redactionTokens, ...answered])] };
 });
 
 export const protectSuppliedValues = Effect.fnUntraced(function* (input: ToolingInvocationInput | undefined) {
@@ -90,6 +119,7 @@ export const admitToolingTask = Effect.fnUntraced(function* (input: {
   readonly source: ToolingNormalizationSource & { readonly task: string };
   readonly input?: ToolingInvocationInput;
   readonly expectedInputRevision?: ToolingInputRevision;
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly sites?: readonly ParsedPendingSite[];
   readonly placementSites?: readonly ParsedPendingSite[];
 }) {

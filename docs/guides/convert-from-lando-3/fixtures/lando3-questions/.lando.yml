@@ -1,0 +1,41 @@
+# lando-lint: expect-invalid lando3 tooling questions translation input
+name: questions-demo
+services:
+  web:
+    type: node:22
+tooling:
+  word:
+    service: web
+    cmd: /app/word.sh
+    options:
+      word:
+        passthrough: true
+        alias:
+          - w
+        describe: Print what the word is
+        interactive:
+          type: input
+          message: What is the word?
+          default: bird
+          weight: 600
+      environment:
+        describe: Where to print it
+        default: dev
+        interactive:
+          type: list
+          message: Choose an environment
+          choices: [dev, test, live]
+      zone:
+        describe: Which zone to print in
+        interactive:
+          type: input
+          message: Which zone?
+          weight: 100
+      backup:
+        boolean: true
+        default: false
+        interactive:
+          type: confirm
+          message: Back up first?
+          default: true
+          weight: 700

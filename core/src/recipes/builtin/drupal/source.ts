@@ -45,7 +45,7 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("drupal"),
+        ...phpAppserver(),
         ...scaffold("11", false).services.appserver,
       },
       database: { type: "{{ recipe.database }}" },

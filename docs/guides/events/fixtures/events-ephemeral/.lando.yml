@@ -1,0 +1,14 @@
+name: events-ephemeral
+primary: web
+services:
+  web:
+    type: "node:22"
+events:
+  pre-start:
+    - cmd: npm ci
+      service: web
+      ephemeral: true
+  post-stop:
+    - cmd: rm -rf .cache/build
+      service: web
+      ephemeral: true

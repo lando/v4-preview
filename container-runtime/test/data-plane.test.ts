@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type DataPlaneApiClient, makeProviderDataPlane } from "@lando/container-runtime/data-plane";
+import { dockerLifecycleDialect, libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { makeRedactionService } from "@lando/redaction/service";
 import { failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -30,29 +32,6 @@ const stdinBytes = (value: string): AsyncIterable<Uint8Array> => ({
     yield bytes(value);
   },
 });
-
-const _collectAsyncBytes = async (input: AsyncIterable<Uint8Array> | undefined): Promise<Uint8Array> => {
-  const chunks: Uint8Array[] = [];
-  if (input !== undefined) for await (const chunk of input) chunks.push(chunk);
-  const output = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output;
-};
-
-const multiplexedFrame = (stream: "stdout" | "stderr", payload: Uint8Array): Uint8Array => {
-  const frame = new Uint8Array(8 + payload.byteLength);
-  frame[0] = stream === "stdout" ? 1 : 2;
-  new DataView(frame.buffer).setUint32(4, payload.byteLength, false);
-  frame.set(payload, 8);
-  return frame;
-};
-
-const _multiplexedStdoutFrame = (payload: Uint8Array): Uint8Array => multiplexedFrame("stdout", payload);
-const _multiplexedStderrFrame = (payload: Uint8Array): Uint8Array => multiplexedFrame("stderr", payload);
 
 const appId = AppId.make("app-id");
 const serviceName = ServiceName.make("web");
@@ -173,23 +152,14 @@ describe("snapshot artifact removal", () => {
     expect(requests).toBe(0);
   });
 });
-const plan = {
+const plan = makeAppPlanFixture({
   id: appId,
   name: "App Name",
   slug: "app-slug",
   root: AbsolutePath.make("/tmp/app"),
   provider: providerId,
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: "2026-06-30T00:00:00Z" as never,
-    source: "data-plane test",
-    runtime: 4,
-  },
-  extensions: {},
-} satisfies AppPlan;
+});
 
 const makeWitnessVolumeApi = (
   initialGeneration = adoptedGeneration,
@@ -629,11 +599,12 @@ describe("provider data plane", () => {
       capabilities: { volumeSnapshot: "none" },
       redactor: passthroughRedactor,
     });
-    const ownedPlan = {
+    const ownedPlan = makeAppPlanFixture({
       ...plan,
       identity: { appRoot: AbsolutePath.make("/canonical/app"), ownerKey: "canonical-app" },
       stores: [{ name: "data", scope: "app" as const, kind: "data" as const }],
-    } satisfies AppPlan;
+      primaryService: plan.primaryService,
+    });
     const spec = {
       owner: { app: appId, plan: ownedPlan },
       image: "alpine:3.20",
@@ -747,11 +718,12 @@ describe("provider data plane", () => {
       capabilities: { volumeSnapshot: "none" },
       redactor: passthroughRedactor,
     });
-    const ownedPlan: AppPlan = {
+    const ownedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       identity: { appRoot: AbsolutePath.make("/canonical/app"), ownerKey: "canonical-app" },
       stores: [{ name: "data", scope: "app", kind: "data" }],
-    };
+      primaryService: plan.primaryService,
+    });
     // When
     await Effect.runPromise(
       Effect.scoped(
@@ -818,6 +790,35 @@ describe("provider data plane", () => {
     });
   });
 
+  test.each([
+    [libpodLifecycleDialect, { Type: "k8s-file", Config: { "max-size": "30m" } }],
+    [dockerLifecycleDialect, { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } }],
+  ] as const)(
+    "caps the log of a streamed helper and leaves a read-back helper's log to the engine (%j)",
+    async (dialect, logConfig) => {
+      // Given
+      const bodies: unknown[] = [];
+      const engine = new FakeEngine();
+      engine.observers.set("container.create", (request) => bodies.push(request.body));
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        dialect,
+        api: engine.api,
+        capabilities: { volumeSnapshot: "none" },
+        redactor: passthroughRedactor,
+      });
+      const spec = { image: "alpine:3.20", command: ["true"], remove: true };
+      // When
+      await Effect.runPromise(Effect.scoped(provider.runStream(spec).pipe(Stream.runDrain)));
+      await Effect.runPromise(Effect.scoped(provider.run({ ...spec, captureStdout: true })));
+      // Then
+      const [streamed, readBack] = bodies;
+      expect(streamed).toHaveProperty("HostConfig.LogConfig", logConfig);
+      expect(readBack).toHaveProperty("HostConfig");
+      expect(readBack).not.toHaveProperty("HostConfig.LogConfig");
+    },
+  );
+
   test("adopts an existing ephemeral volume without treating submitted labels as observed", async () => {
     // Given: the daemon reports that the declared volume already exists.
     const requests: Array<{ readonly path: string; readonly body?: unknown }> = [];
@@ -831,11 +832,12 @@ describe("provider data plane", () => {
       capabilities: { volumeSnapshot: "none" },
       redactor: passthroughRedactor,
     });
-    const ownedPlan = {
+    const ownedPlan = makeAppPlanFixture({
       ...plan,
       identity: { appRoot: adoptedOwnerRoot, ownerKey: "canonical-app" },
       stores: [{ name: "data", scope: "app" as const, kind: "data" as const }],
-    } satisfies AppPlan;
+      primaryService: plan.primaryService,
+    });
 
     // When: an ephemeral helper mounts the pre-existing declared store.
     await Effect.runPromise(

@@ -31,7 +31,7 @@ export const source = {
     runtime: 4,
     primary: "appserver",
     services: {
-      appserver: { ...phpAppserver("none"), allowOverride: true, port: 80, routes: defaultRoutes },
+      appserver: { ...phpAppserver(), allowOverride: true, port: 80, routes: defaultRoutes },
       database: { type: "{{ recipe.database }}" },
     },
     tooling: { php: phpTool },

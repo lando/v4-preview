@@ -134,7 +134,6 @@ expect(modes).toEqual(["full", "baked", "cwd"]);`}
       />
     </Step>
   </Scenario>
-</Guide>
 
 ## Deterministic runtime
 
@@ -173,11 +172,227 @@ runServiceCompositionContract replays service type resolution and requires stabl
 
 runServiceFeatureContract validates service feature requires entries, deterministic drafts and endpoint declarations, and storage, mount, and extension intents without realization decisions. Endpoint declarations run through `declareEndpoints` with immutable facts, not application mutators. Features may validate their final inherited configuration through `validateEffective` before declaration. Test field claims, typed issues, and both omitted and explicit empty endpoint lists; an endpoint override must not turn invalid feature input into a successful plan.
 
-runAppFeatureContract validates app feature global service requirements, deterministic endpoint declarations limited to selected services, and proves activatedBy misses are no-op paths when expectNoActivation is set.
-
 runHttpClientContract accepts an optional timeout probe so HttpClient implementations prove timeoutMs aborts and reaps hung request or stream connections without leaking sockets.
 
 makeTestHttpClient records fetchInitForNetwork output with injected host roots so HttpClient contract tests can assert network.ca.trustHost merges default roots with custom CAs or fails closed when disabled.
+
+### Test an app feature
+
+`runAppFeatureContract` runs one app feature against the service facts you seed. It fails with a `ContractFailure` that names the broken guarantee.
+
+It uses the same activation, selector, and conflict rules the planner uses. A `fromConfig` selector reads the app name and root, each service's normalized configuration, `env` (the environment snapshot, empty by default), and `config` (the feature configuration). A selector failure becomes a contract failure.
+
+The contract also checks global service requirements and deterministic endpoint declarations. It runs an active feature twice. Both passes must record the same mutator calls with the same arguments, queue the same clone requests, and agree on every write. Set `outcome` to state what the seeded services should make the feature do:
+
+| `outcome` | The contract requires |
+| --- | --- |
+| `contributes` (default) | Activation and selection match at least one seeded service, and the feature mutates a selected service, queues a clone, or declares an endpoint. |
+| `inactive` | Activation matches no seeded service. The contract does not call `declareEndpoints` or `apply`, because planning never runs an inactive feature. |
+| `active-no-op` | Activation and selection match, but the feature declares no endpoint, mutates no service, and queues no clone. |
+
+Use `active-no-op` for a valid configuration that has nothing to do, and cover the feature's positive path in a separate `contributes` run. This plugin test checks a feature that adds a scheduler companion only for services with jobs:
+
+<Scenario id="app-feature-contract-outcomes">
+  <Step name="check-each-outcome">
+    <Run
+      runtime="library"
+      code={`const { runAppFeatureContract } = yield* Effect.promise(() => import("@lando/sdk/test"));
+const scheduler: import("@lando/sdk/services").AppFeatureDefinition = {
+  id: "example.scheduler",
+  priority: 100,
+  selectors: { types: ["php"] },
+  apply: (ctx) =>
+    Effect.sync(() => {
+      for (const service of ctx.selected)
+        if ((service.normalizedConfig.schedule ?? []).length > 0)
+          ctx.addClonedService({ from: service.serviceName, name: service.serviceName + "-scheduler", command: ["crond", "-f"] });
+    }),
+};
+const scheduled = [{ serviceName: "web", serviceType: "php", normalizedConfig: { type: "php", schedule: [{ name: "tick", every: "@hourly", run: "true" }] } }];
+const unscheduled = [{ serviceName: "web", serviceType: "php" }];
+yield* runAppFeatureContract({ feature: scheduler, services: scheduled });
+yield* runAppFeatureContract({ feature: scheduler, services: unscheduled, outcome: "active-no-op" });
+const missed = yield* Effect.exit(runAppFeatureContract({ feature: scheduler, services: unscheduled }));
+expect(Exit.isFailure(missed) && Cause.pretty(missed.cause)).toContain("app feature mutates at least one selected service draft");
+const inactive = yield* Effect.exit(runAppFeatureContract({ feature: scheduler, services: unscheduled, outcome: "inactive" }));
+expect(Exit.isFailure(inactive) && Cause.pretty(inactive.cause)).toContain("app feature activation matches no seeded service");`}
+      displayCode={`import { expect, test } from "bun:test";
+import { Effect } from "effect";
+import { runAppFeatureContract } from "@lando/sdk/test";
+import { scheduler } from "../src/scheduler.ts";
+
+test("a service with jobs gets a scheduler companion", () =>
+  Effect.runPromise(
+    runAppFeatureContract({
+      feature: scheduler,
+      services: [{
+        serviceName: "web",
+        serviceType: "php",
+        normalizedConfig: { type: "php", schedule: [{ name: "tick", every: "@hourly", run: "true" }] },
+      }],
+    }),
+  ));
+
+test("an app without jobs gets nothing", () =>
+  Effect.runPromise(
+    runAppFeatureContract({
+      feature: scheduler,
+      services: [{ serviceName: "web", serviceType: "php" }],
+      outcome: "active-no-op",
+    }),
+  ));`}
+    />
+  </Step>
+</Scenario>
+
+<Scenario id="app-feature-contract-selection">
+  <Step name="evaluate-from-config-and-reject-a-divergent-command">
+    <Run
+      runtime="library"
+      code={`const { runAppFeatureContract } = yield* Effect.promise(() => import("@lando/sdk/test"));
+const services = [
+  { serviceName: "web", serviceType: "php" },
+  { serviceName: "worker", serviceType: "php" },
+];
+const fromConfig: import("@lando/sdk/services").AppFeatureDefinition = {
+  id: "example.from-config",
+  priority: 100,
+  selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) =>
+        ctx.addClonedService({
+          from: service.service.serviceName,
+          name: service.service.serviceName + "-scheduler",
+          command: ["crond", "-f"],
+        }),
+      ),
+    ),
+};
+const recorded: Array<{ from: string }> = [];
+yield* runAppFeatureContract({
+  feature: fromConfig,
+  services,
+  env: { SCHEDULE_TARGET: "web" },
+  onRecordedClones: (clones) => recorded.push(...clones),
+});
+expect(recorded.map((clone) => clone.from)).toEqual(["web"]);
+const divergent: import("@lando/sdk/services").AppFeatureDefinition = {
+  id: "example.divergent-command",
+  priority: 100,
+  selectors: { types: ["php"] },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) => {
+        service.setCommand(["crond", "-f"]);
+        service.setCommand(["sleep", "infinity"]);
+      }),
+    ),
+};
+const failed = yield* Effect.exit(runAppFeatureContract({ feature: divergent, services }));
+expect(Exit.isFailure(failed) && Cause.pretty(failed.cause)).toContain(
+  "app feature mutations are idempotent (no divergent writes)",
+);`}
+      displayCode={`import { expect, test } from "bun:test";
+import { Effect, Exit } from "effect";
+import type { AppFeatureDefinition } from "@lando/sdk/services";
+import { runAppFeatureContract } from "@lando/sdk/test";
+
+const services = [
+  { serviceName: "web", serviceType: "php" },
+  { serviceName: "worker", serviceType: "php" },
+];
+
+// Clones a scheduler for each service the SCHEDULE_TARGET variable names.
+const fromConfig: AppFeatureDefinition = {
+  id: "example.from-config",
+  priority: 100,
+  selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
+  apply: (ctx) =>
+    Effect.sync(() =>
+      ctx.forEachSelected((service) =>
+        ctx.addClonedService({
+          from: service.service.serviceName,
+          name: service.service.serviceName + "-scheduler",
+          command: ["crond", "-f"],
+        }),
+      ),
+    ),
+};
+
+test("a fromConfig selector picks only the service named in the environment", async () => {
+  const recorded: string[] = [];
+  await Effect.runPromise(
+    runAppFeatureContract({
+      feature: fromConfig,
+      services,
+      env: { SCHEDULE_TARGET: "web" },
+      onRecordedClones: (clones) => recorded.push(...clones.map((clone) => clone.from)),
+    }),
+  );
+  expect(recorded).toEqual(["web"]);
+});
+
+test("two different commands for one service are a conflict", async () => {
+  const divergent: AppFeatureDefinition = {
+    id: "example.divergent-command",
+    priority: 100,
+    selectors: { types: ["php"] },
+    apply: (ctx) =>
+      Effect.sync(() =>
+        ctx.forEachSelected((service) => {
+          service.setCommand(["crond", "-f"]);
+          service.setCommand(["sleep", "infinity"]);
+        }),
+      ),
+  };
+  const exit = await Effect.runPromiseExit(runAppFeatureContract({ feature: divergent, services }));
+  expect(Exit.isFailure(exit)).toBe(true);
+});`}
+    />
+  </Step>
+</Scenario>
+
+### Build plan fixtures
+
+For pure tests that need an `AppPlan` or `ServicePlan`, import `makeAppPlanFixture`, `makeExecutableAppPlanFixture`, and `makeServicePlanFixture` from `@lando/sdk/test` instead of writing the plan by hand. When the plan's fields change, the fixtures change with them and your tests don't.
+
+The app plan defaults to one primary `web` service, empty events and collections, and fixed metadata. Overrides replace whole fields rather than deep-merging. A custom `services` map replaces the default service, and the plan keeps `web` as its primary only when that map has one. Pass `primaryService` to elect another, or `primaryService: undefined` for a plan with none. Each map key must match its service's `name`.
+
+Every maker checks its result against the plan schema and throws an error that names the invalid field. By default the fixtures carry no image or command, so they don't describe a service a provider can start. `makeAppPlanFixture` also leaves out the executable-plan marker; use `makeExecutableAppPlanFixture` when the code under test requires a plan that is eligible for creation. Keep a hand-written plan when its exact shape is what the test asserts, such as a stored historical plan or a serialization case.
+
+Use `makeAppliedAppPlanFixture` for a provider's recorded plan, which has no `events` field and can carry an `engineIdentity`.
+
+<Scenario id="plan-fixtures">
+  <Step name="build-a-two-service-plan">
+    <Run
+      runtime="library"
+      code={`const { makeAppPlanFixture, makeAppliedAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } = yield* Effect.promise(() => import("@lando/sdk/test"));
+const { ServiceName } = yield* Effect.promise(() => import("@lando/sdk/schema"));
+const web = makeServicePlanFixture();
+const db = makeServicePlanFixture({ name: ServiceName.make("db"), type: "mariadb" });
+const plan = makeAppPlanFixture({ services: { [web.name]: web, [db.name]: db } });
+expect(plan.primaryService).toBe(web.name);
+expect(Object.keys(plan.services)).toEqual(["web", "db"]);
+expect(plan.events).toEqual({});
+expect(plan.valueModel).toBeUndefined();
+expect(makeAppPlanFixture({ services: { [db.name]: db } }).primaryService).toBeUndefined();
+expect(makeAppPlanFixture({ primaryService: undefined }).primaryService).toBeUndefined();
+expect(makeExecutableAppPlanFixture().valueModel).toBe(1);
+expect("events" in makeAppliedAppPlanFixture()).toBe(false);
+expect(() => makeAppPlanFixture({ services: { [web.name]: db } })).toThrow('services key "web" holds service "db"');
+expect(() => makeServicePlanFixture({ type: 42 as unknown as string })).toThrow(/Invalid service plan fixture: .*type/s);`}
+      displayCode={`import { ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+
+const web = makeServicePlanFixture();
+const db = makeServicePlanFixture({ name: ServiceName.make("db"), type: "mariadb" });
+const plan = makeAppPlanFixture({ services: { [web.name]: web, [db.name]: db } });
+console.log(plan.primaryService);         // "web"
+console.log(Object.keys(plan.services));  // ["web", "db"]`}
+    />
+  </Step>
+</Scenario>
 
 ## Tool provisioning extraction limits
 
@@ -260,3 +475,5 @@ Backoff, jitter, and timeout are driven through Effect Clock and Schedule so att
 runProbe returns lastError verbatim on non-green terminal outcomes; callers redact through RedactionService before events or transcripts.
 
 sdk/test/probe/run-probe.test.ts locks terminal ProbeResult semantics including zero-timeout and post-success lastError clearing.
+
+</Guide>

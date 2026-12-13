@@ -56,7 +56,7 @@ describe("Compose build-key totality", () => {
       const input = { artifact: "x", [authoredKey]: buildValue(matrixKey) };
       for (const options of decodeOptions) {
         const result = Schema.decodeUnknownResult(BuildBlock)(input, options);
-        expect(Result.isFailure(result)).toBe(true);
+        expect(Result.isSuccess(result)).toBe(disposition === "normalized");
         if (!Result.isFailure(result)) continue;
         // Raw formatter consumers still learn which key failed.
         expect(
@@ -65,9 +65,7 @@ describe("Compose build-key totality", () => {
             .join("\n"),
         ).toContain(authoredKey);
         expect(validationIssuesFromCause(result.failure, { input })).toMatchObject([
-          disposition === "normalized"
-            ? { path: [], reason: "build.mixed-families" }
-            : { path: [authoredKey], reason: "build.unsupported-key" },
+          { path: [authoredKey], reason: "build.unsupported-key" },
         ]);
 
         const composeOnlyResult = Schema.decodeUnknownResult(BuildBlock)(

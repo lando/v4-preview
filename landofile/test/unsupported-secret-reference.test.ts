@@ -10,7 +10,7 @@ test.each([
     path: ["services", "app", "build", "args", "TOKEN"],
     extra: " Build arguments can be recorded in image history.",
     suggestion:
-      "For runtime use, set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add an events.post-start step with service app, env.TOKEN set to the reference, and $TOKEN in its cmd; it runs in the started container.",
+      "Set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add a step to services.app.build.app and write $TOKEN in it; the step runs in the started container and reads it from the container environment.",
   },
   {
     path: ["services", "app", "build", "artifact", 0],
@@ -44,6 +44,12 @@ test.each([
   },
   {
     path: ["services", "app", "build", "app", 0],
+    extra: "",
+    suggestion:
+      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+  },
+  {
+    path: ["services", "app", "build", "prepare", 0],
     extra: "",
     suggestion:
       "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
@@ -111,13 +117,13 @@ test.each([
     path: ["services", "app", "build", "dockerfile_inline"],
     extra: " Dockerfile instructions run before secrets resolve and can be recorded in image history.",
     suggestion:
-      "For runtime use, set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add an events.post-start step with service app, env.TOKEN set to the reference, and $TOKEN in its cmd; it runs in the started container.",
+      "Set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add a step to services.app.build.app and write $TOKEN in it; the step runs in the started container and reads it from the container environment.",
   },
   {
     path: ["services", "app", "build", "dockerfile_inline"],
     extra: " Dockerfile instructions run before secrets resolve and can be recorded in image history.",
     suggestion:
-      "For runtime use, set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add an events.post-start step with service app, env.TOKEN set to the reference, and $TOKEN in its cmd; it runs in the started container.",
+      "Set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add a step to services.app.build.app and write $TOKEN in it; the step runs in the started container and reads it from the container environment.",
   },
   {
     path: ["services", "app", "command"],
@@ -349,7 +355,7 @@ test.each([
   );
   expect(diagnostic.suggestion).toContain(`services.app.environment.${name}`);
   expect(diagnostic.suggestion).toContain(`$${name}`);
-  if (buildArgument) expect(diagnostic.suggestion).toContain(`env.${name}`);
+  if (buildArgument) expect(diagnostic.suggestion).toContain("services.app.build.app");
 });
 
 test.each([

@@ -48,6 +48,7 @@ const sourceOperation = (
     case "offline-miss":
     case "cache":
     case "auth":
+    case "missing-executable":
     case "fetch-failed":
       return phase === "resolve" ? "resolve" : "download";
     default: {

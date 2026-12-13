@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { withGlobalMutation } from "@lando/engine/global-app/placement";
 import { ManagedFileTransactionGuard } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 

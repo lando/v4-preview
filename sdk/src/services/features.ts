@@ -14,6 +14,7 @@
 import { type Effect, Schema } from "effect";
 
 import type { ServiceFeatureError } from "../errors/index.ts";
+import { BuildGitSource } from "../schema/artifacts.ts";
 import type {
   ArtifactBuildSpec,
   ArtifactRef,
@@ -45,7 +46,7 @@ import type { ServiceTypeHostFacts } from "./plugins.ts";
  * through a file-sync engine is decided later by core's finalization stage.
  */
 export type ServiceMountIntent =
-  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "origin">
+  | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "syncOwner" | "origin">
   | Omit<TmpfsMountPlan, "origin">
   | Omit<InlineMountPlan, "origin">;
 
@@ -68,18 +69,32 @@ export const ServiceCaFileDescriptor = Schema.Struct({
 export type ServiceCaFileDescriptor = typeof ServiceCaFileDescriptor.Type;
 
 /**
- * A build step a feature declares. `ServicePlan` carries no build-step slot;
- * the draft retains build-step intent for the build-orchestration
- * consumer. Provider-neutral: a feature never names a provider here.
+ * The warning an app-phase step reports instead of failing. Lando adds the step's exit status or
+ * provider failure to `message`.
  */
+export const ServiceBuildStepAdvisory = Schema.Struct({
+  code: Schema.Literal("LANDO_SERVICE_CA_TRUST_NOT_INSTALLED"),
+  message: Schema.String,
+  remediation: Schema.String,
+});
+export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
+
 /**
- * A declaration that the planned service user must own a mounted data tree.
- * Filesystem-free: it names principals, never paths on the host.
+ * Who owns a mounted data tree. Filesystem-free: it names principals, never
+ * paths on the host.
+ *
+ * - `planned-user`: the planned service user owns the tree. `seededOwners`
+ *   names the principals the type's own image already gives the target to,
+ *   which a fresh volume inherits and which therefore need no preparation.
+ * - `each-writer`: the feature provides the image directory as `0:0`, mode
+ *   `1777`, so each writer can create its own directory. The planner restores
+ *   the root only after recursively changing ownership of an enclosing tree.
  */
-export interface DataStoreOwnershipIntent {
-  /** Principals the service type's own image already gives the target to. */
-  readonly seededOwners: ReadonlyArray<string>;
-}
+export const DataStoreOwnershipIntent = Schema.Union([
+  Schema.Struct({ owner: Schema.Literal("planned-user"), seededOwners: Schema.Array(Schema.String) }),
+  Schema.Struct({ owner: Schema.Literal("each-writer") }),
+]);
+export type DataStoreOwnershipIntent = typeof DataStoreOwnershipIntent.Type;
 
 /** Image directories created without executing image binaries or changing its user. */
 export const ServiceBuildDirectoryCommand = Schema.Struct({
@@ -142,9 +157,27 @@ const FileBuildAcquisition = Schema.Struct({
   executable: Schema.Boolean,
 });
 
-export const ServiceBuildAcquisition = Schema.Union([NpmBuildAcquisition, FileBuildAcquisition]);
+/**
+ * One git repository fetched on the host, its `.git` directory removed, and copied to `destination` in
+ * the image. A full commit `ref` pins the tree; a tag, branch, or absent ref is resolved on each build.
+ */
+const GitBuildAcquisition = Schema.Struct({
+  kind: Schema.Literal("git"),
+  // The authored locator rules, so no plan-carried locator can hold a credential.
+  url: BuildGitSource.fields.git,
+  ref: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))),
+  contextName: BuildAcquisitionContextName,
+  destination: BuildAcquisitionImagePath,
+});
+
+export const ServiceBuildAcquisition = Schema.Union([
+  NpmBuildAcquisition,
+  FileBuildAcquisition,
+  GitBuildAcquisition,
+]);
 export type ServiceBuildAcquisition = typeof ServiceBuildAcquisition.Type;
 
+/** Provider-neutral build intent retained on the feature draft for build orchestration. */
 export interface ServiceBuildStepIntent {
   /** Optional stable id for ordering/dedup by the build orchestrator. */
   readonly id?: string;
@@ -165,6 +198,12 @@ export interface ServiceBuildStepIntent {
   readonly acquisitions?: ReadonlyArray<ServiceBuildAcquisition>;
   /** Step ids this step depends on, if any. */
   readonly dependsOn?: ReadonlyArray<string>;
+  /**
+   * App phase only: Lando runs the step quietly before the build phase, outside its progress
+   * output and dependency gates. A failure never fails the start; Lando reports only this
+   * warning and runs the step again on the next start.
+   */
+  readonly advisory?: ServiceBuildStepAdvisory;
 }
 
 /**
@@ -223,14 +262,11 @@ export interface ServiceFeatureContext {
   /** Add or overwrite a provider-neutral service plan extension. */
   addExtension(key: string, value: unknown): void;
   /**
-   * Add a data-store mount, optionally declaring that the planned service user
-   * has to own the mounted tree.
+   * Add a data-store mount, optionally declaring who owns the mounted tree.
    *
-   * A feature states the requirement; planning decides whether the planned user
-   * can be given that ownership and refuses before any provider action when it
-   * cannot. `seededOwners` names the principals the type's own image already
-   * gives the target to, which a fresh volume inherits and which therefore need
-   * no preparation.
+   * For `each-writer`, the feature prepares the shared root in its image.
+   * For `planned-user`, planning decides whether the planned user can be given
+   * that ownership and refuses before any provider action when it cannot.
    */
   addStorage(storage: Omit<VolumeMountPlan, "type" | "origin">, ownership?: DataStoreOwnershipIntent): void;
   /** Add a service dependency. */

@@ -23,7 +23,9 @@ export interface ResolvedRecipeDeclaration<Value> extends RecipeDeclaration<Valu
   readonly evaluation: "declarative" | "typescript";
 }
 
-export type ResolvedAuthoredSource = ResolvedRecipeDeclaration<RecipeSource>;
+export interface ResolvedAuthoredSource extends ResolvedRecipeDeclaration<RecipeSource> {
+  readonly authoredYaml?: { readonly form: "plain-yaml"; readonly content: string };
+}
 
 export interface ResolvedRecipeEntry<Value> extends ResolvedRecipeDeclaration<Value> {
   readonly declaration: ResolvedAuthoredSource;

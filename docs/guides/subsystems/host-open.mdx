@@ -77,23 +77,30 @@ Lando recreates a host-proxy service's container only when what the container se
 
 Moving or deleting the app directory ends its host-proxy session. If you move the app and still need host callbacks, run `lando start` from its new directory.
 
-Starting an app with host-proxy-enabled services needs a host-proxy transport session. If that session cannot start, `lando start` can fail with `HostProxyTransportUnavailableError`. `lando doctor` checks the RPC transport separately from [host DNS resolution](./host-dns.mdx): its `provider` section reports `host-proxy-transport`, `host-proxy-state`, and `host-proxy-allowlist` checks.
-
-Run doctor on the host to inspect those checks. A stale generated allowlist produces a `host-proxy-allowlist` warning even without an active session; a current allowlist produces no finding. Transport checks apply when a worker is expected:
+If `open` or `xdg-open` can't reach the host, or `lando start` fails with `HostProxyTransportUnavailableError`, run this on the host:
 
 <Guide>
-  <Scenario id="inspect-host-proxy-allowlist" render>
+  <Scenario id="doctor-without-host-proxy-worker" render>
     <Step name="inspect">
       <Run runtime="library" displayCode="lando doctor --format=json" code={`const run = yield* context.runCli(["doctor", "--format=json"]);
 const report = JSON.parse(run.stdout);
 expect(report.apiVersion).toBe("v4");
 expect(report.result.checks).toEqual(expect.any(Array));
+expect(report.result.checks).toContainEqual(
+  expect.objectContaining({ section: "provider", name: "selected-provider", status: "pass" }),
+);
 expect(report.result.checks).not.toContainEqual(
-  expect.objectContaining({ name: "host-proxy-allowlist" }),
+  expect.objectContaining({ name: expect.stringMatching(/^host-proxy-/u) }),
 );`} />
     </Step>
   </Scenario>
 </Guide>
+
+In `result.checks`, look for entries with `section: "provider"`. Doctor checks host-proxy sessions separately from [host DNS resolution](./host-dns.mdx). With no saved worker record for your app, there's no transport check for it.
+
+- `host-proxy-transport` reports whether the host proxy is reachable. If doctor says the worker stopped, run `lando start` from the app directory and retry the callback.
+- `host-proxy-state` warns that Lando can't read the saved worker state or that it's malformed. Inspect the path in `context.statePath`.
+- When the provider is idle, doctor skips the reachability probe. For a local Unix socket, `host-proxy-privacy` still checks the directory permissions. A pass here doesn't mean the worker is reachable.
 
 If the detached worker cannot start, the error names its log at `<userCacheRoot>/logs/host-proxy-worker-<appId>.log`. An observed worker exit includes its exit code and a redacted stderr tail. Payload delivery failures, readiness timeouts, closed stdout, and invalid readiness frames also name the log; a worker still alive after the bounded wait has no reported exit code. Logs are owner-only (`0600` on POSIX, a private ACL on Windows), and Lando creates the logs directory with mode `0700`. Worker outer-failure output is redacted before it reaches the log, and tails are redacted before entering errors.
 

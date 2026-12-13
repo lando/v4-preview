@@ -9,17 +9,24 @@ const joinItems = (items: ReadonlyArray<string>): string =>
 const replacementReason = (reason: ServiceContainerChange["reason"]): string => {
   switch (reason) {
     case "config":
-      return "its configuration changed";
+      return "because its configuration changed";
+    case "park":
+      return "to park it";
+    case "unpark":
+      return "to run its own command";
     case "publish-port":
-      return "its published ports changed";
+      return "because its published ports changed";
     case "bind-source":
-      return "a mounted host path changed";
+      return "because a mounted host path changed";
     case "network":
-      return "it was missing a network";
+      return "because it was missing a network";
     case "host-port":
-      return "its host port was taken";
+      return "because its host port was taken";
+    case "reconcile":
+    case undefined:
+      return "because it was recreated on request";
     default:
-      return "it was recreated on request";
+      return reason satisfies never;
   }
 };
 
@@ -29,7 +36,7 @@ const anonymousVolumeNotice = (volumes: ReadonlyArray<string>): string =>
     : `Its anonymous volumes at ${joinItems(volumes)} went with it; declare those paths under storage: to keep their data.`;
 
 const replacedNotice = (name: string, change: ServiceContainerChange): string =>
-  `Lando replaced ${name}'s container because ${replacementReason(change.reason)}.${
+  `Lando replaced ${name}'s container ${replacementReason(change.reason)}.${
     change.anonymousVolumes === undefined || change.anonymousVolumes.length === 0
       ? ""
       : ` ${anonymousVolumeNotice(change.anonymousVolumes)}`

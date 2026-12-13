@@ -33,7 +33,7 @@ describe("initApp destination", () => {
     await withTempDir("lando-init-invalid-config-", async (cwd) => {
       const path = join(cwd, "config.yml");
       const destination = join(cwd, "not-created");
-      await Bun.write(path, "notes: |\n  not a root\n");
+      await Bun.write(path, "notes:\n\tinvalid: not a root\n");
       await withEnvVar("LANDO_USER_CONF_ROOT", cwd, () =>
         withEnvVar("LANDO_USER_DATA_ROOT", "", async () => {
           await expect(

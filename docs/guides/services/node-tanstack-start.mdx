@@ -13,7 +13,7 @@ You need Lando 4 with a [ready provider](../setup/provider-auto-setup.mdx) and n
 
 Run the commands from the app directory on your host. Use a new directory and a disposable database: the scaffold can overwrite matching files, and the schema commands change the database.
 
-## Start Node and Postgres
+## Write the Landofile
 
 ```sh
 mkdir tanstack-start-demo
@@ -29,6 +29,13 @@ services:
   web:
     type: "node:22"
     port: 3000
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:3000/ready
+      intervalSeconds: 2
+      timeoutSeconds: 10
+      retries: 90
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
     depends_on:
@@ -38,16 +45,20 @@ services:
     type: "postgres:18"
 ```
 
+`web` runs the app's `dev` script: `:node-install-run` installs packages, then runs `dev` each time the container starts. `readiness` makes `lando start` wait until `/ready` answers inside `web`. Neither the script nor the route exists yet, and you won't run `lando start` until they do.
+
+## Check Node and Postgres
+
 ```sh
 lando app:config:lint
-lando start
+lando npm --version
 lando exec web -- node --version
 lando psql -c 'SELECT version();'
 ```
 
 Look for Node 22.12 or later in the 22.x line and PostgreSQL 18. The `node:22` tag selects the Node 22 line, and the scaffold's Vite 8 requires at least 22.12 within that line.
 
-`web` starts idle, so its URL doesn't serve the app yet. The bundled Node service provides `lando npm` and `lando npx` and runs them in `/app` inside `web`. The Postgres service provides `lando psql` with its credentials.
+The bundled Node service provides `lando npm` and `lando npx` and runs them in `/app` inside `web`. When `web` isn't running, they start it [parked](./park-a-service.mdx): the container is up with your app mounted, but the `dev` script doesn't run. Lando prints a notice on stderr when that happens. `database` starts normally first, because `web` depends on it, so the Postgres service's `lando psql` works too. `web` stays parked, and its URL doesn't serve anything, until you run `lando start`.
 
 ## Scaffold the app
 
@@ -89,7 +100,7 @@ export default defineConfig({
 
 ## Create the table and add a row
 
-`condition: service_healthy` waits for Postgres before `web` starts, but it doesn't create the app's tables. Use `db:push` to apply the schema directly to this disposable database. If you need SQL migration files to review and commit, [use migrations instead](#use-migration-files-instead), before running `db:push`.
+`condition: service_healthy` waits for Postgres before `web` starts, parked or not, but it doesn't create the app's tables. Use `db:push` to apply the schema directly to this disposable database. If you need SQL migration files to review and commit, [use migrations instead](#use-migration-files-instead), before running `db:push`.
 
 ```sh
 lando npm run db:push
@@ -159,7 +170,7 @@ export default defineConfig({
 
 `host` lets Lando's proxy reach Vite. `port` matches the Landofile and `strictPort` keeps Vite from silently picking another port. You don't need an `allowedHosts` entry for this URL: [Lando supplies the service's hostname to Vite](./node.mdx#run-a-vite-dev-server).
 
-Create `src/routes/ready.ts`. This route answers without querying Postgres, so you can start the app before applying the schema on a fresh database:
+Create `src/routes/ready.ts`. The Landofile's readiness check requests it, and it answers without querying Postgres, so the app can start before the schema exists on a fresh database:
 
 ```ts fixture="tanstack-start-demo/files/ready.ts.txt"
 import { createFileRoute } from '@tanstack/react-router'
@@ -175,40 +186,18 @@ export const Route = createFileRoute('/ready')({
 
 ## Serve the app
 
-Replace `.lando.yml` with this version. It keeps the same database settings, starts the `dev` script, and checks `/ready` inside `web`:
-
-```yaml fixture="tanstack-start-demo/files/lando.serve.yml.txt"
-name: tanstack-start-demo
-primary: web
-services:
-  web:
-    type: "node:22"
-    port: 3000
-    command: [":node-install-run", "dev"]
-    readiness:
-      kind: http
-      url: http://localhost:3000/ready
-      intervalSeconds: 2
-      timeoutSeconds: 10
-      retries: 90
-    environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
-    depends_on:
-      database:
-        condition: service_healthy
-  database:
-    type: "postgres:18"
-```
+Start the app:
 
 ```sh
-lando app:config:lint
 lando start
 lando info
 ```
 
+`lando start` replaces the parked `web` container with one that runs the Landofile's `command`, then waits for `/ready`.
+
 Open the `web` URL from `lando info`, including any port it shows. The home page should list `Ship the guide`. That checks that the proxy reaches Vite and the server function can read Postgres. The `/ready` probe by itself doesn't check the database schema.
 
-`:node-install-run` installs packages, then runs `dev` each time the container starts. Use `lando stop` to stop the app. Vite gets the stop signal even though the package manager started it; see [Stop a service cleanly](./stop-cleanly.mdx).
+Use `lando stop` to stop the app. Vite gets the stop signal even though the package manager started it; see [Stop a service cleanly](./stop-cleanly.mdx).
 
 ## Check the production build
 
@@ -239,7 +228,7 @@ The query should succeed and return no rows until you insert one. Commit the mig
 
 ## Restore packages after a fresh clone
 
-Commit the served Landofile, app source, `package.json`, and `package-lock.json`. In a fresh clone, run `lando start` with the Landofile unchanged. The launcher installs packages into Lando's `node_modules` volume, and the dev server generates the route tree.
+Commit the Landofile, app source, `package.json`, and `package-lock.json`. In a fresh clone, run `lando start`. The launcher installs packages into Lando's `node_modules` volume, and the dev server generates the route tree.
 
 Open `/ready` at the `web` URL to check that the server answers. Before opening the home page with an empty database, apply the project's schema: [run `db:push` for this disposable app](#create-the-table-and-add-a-row), or [apply your committed migrations](#use-migration-files-instead).
 
@@ -248,7 +237,7 @@ Open `/ready` at the `web` URL to check that the server answers. Before opening 
 If your editor can't save a scaffolded file, see [Who owns your app files](./file-ownership.mdx) to check how your provider handles ownership.
 
 <Guide>
-  <Scenario id="reader-path" render={false} reason="Check the starter Landofile and the bundled Node tooling without starting containers">
+  <Scenario id="reader-path" render={false} reason="Check the Landofile and that Node tooling parks web before the first start">
     <Step name="scaffold">
       <UseFixture name="tanstack-start-demo" />
     </Step>
@@ -259,34 +248,45 @@ If your editor can't save a scaffolded file, see [Who owns your app files](./fil
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{\\s*\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ services\\.database\\.creds\\.password \\}\\}@database:5432/" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"command\":\\s*\\[" } } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\"\\s*,\\s*\"dev\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\\{[^}]*\"kind\":\\s*\"http\"[^}]*\"url\":\\s*\"http://localhost:3000/ready\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npm\"" } }} />
       <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npx\"" } }} />
     </Step>
-  </Scenario>
-
-  <Scenario id="dev-server-command" render={false} reason="Check the served Landofile and its readiness probe without starting containers">
-    <Step name="confirm-command">
-      <UseFixture name="tanstack-start-demo" />
-      <Run runtime="library" displayCode="" code={`const app = join(context.testDir, "tanstack-start-demo");
-yield* Effect.promise(() => Bun.write(join(app, ".lando.yml"), Bun.file(join(app, "files", "lando.serve.yml.txt"))));
-lastRun = yield* context.runCli("lando app:config:lint --format=json");
-expect(lastRun.stdout).toMatch(/"valid":\s*true/);
-lastRun = yield* context.runCli("lando app:config --format=json");
-expect(lastRun.stdout).toMatch(/"command":\s*\[\s*":node-install-run"\s*,\s*"dev"\s*\]/);
-expect(lastRun.stdout).not.toMatch(/__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS/);
-expect(lastRun.stdout).toMatch(/"condition":\s*"service_healthy"/);
-expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url":\s*"http:\/\/localhost:3000\/ready"/);`} />
+    <Step name="tools-before-start">
+      <Verify command="lando --format=json npm --version" expect={{ stdout: { regex: "\"started\":\\[[^\\]]*\"web\"[^\\]]*\\][\\s\\S]*\"parked\":\\[\"web\"\\]" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[^}]*\"status\":\\s*\"running\",\\s*\"parked\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"database\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+      <Verify command="lando --format=json npx --version" expect={{ stdout: { not: { regex: "\"parked\":" } } }} />
+      <Run command="lando psql -c 'SELECT version();'" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify event="post-start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 
-  <Scenario id="scaffold-and-serve" layer="e2e" timeout={1200000} render={false} reason="Scaffold TanStack Start live, render a Postgres row, and serve again with empty volumes">
+  <Scenario id="scaffold-and-serve" layer="e2e" timeout={1200000} render={false} reason="Scaffold TanStack Start live before the first start, render a Postgres row, and serve again with empty volumes">
     <Step name="scaffold">
       <UseFixture name="tanstack-start-demo" />
       <Run command="lando app:config:lint" />
-      <Run command="lando start" />
+      <Run command="lando npm --version" />
       <Verify command="lando exec web -- node --version" expect={{ stdout: { regex: "^v22[.](1[2-9]|[2-9][0-9]|[0-9]{3,})[.]" } }} />
       <Verify command="lando psql -c 'SELECT version();'" expect={{ stdout: { regex: "PostgreSQL 18[.]" } }} />
+    </Step>
+    <Hidden reason="Confirm the first Node tool parked web and left database running normally">
+      <Step name="parked">
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[^}]*\"status\":\\s*\"running\",\\s*\"parked\":\\s*true" } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"database\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+      </Step>
+    </Hidden>
+    <Step name="scaffold-app">
       <Run command="lando npx --yes @tanstack/cli@0.72.0 create tanstack-start-demo --target-dir . --force --blank --add-ons drizzle --package-manager npm --no-git --no-intent -y" />
       <Verify command="lando npm ls --depth=0" expect={{ stdout: { regex: "^(?=[\\s\\S]*drizzle-orm@)(?=[\\s\\S]*drizzle-kit@)(?=[\\s\\S]*\\bpg@)" } }} />
     </Step>
@@ -301,16 +301,14 @@ expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url"
       <Run command={`lando psql -c "INSERT INTO todos (title) VALUES ('Ship the guide');"`} />
       <Verify command="lando psql -c 'SELECT id, title FROM todos;'" expect={{ stdout: { regex: "Ship the guide" } }} />
     </Step>
-    <Hidden reason="Copy the page's routes, Vite config, and served Landofile from fixtures">
+    <Hidden reason="Copy the page's routes and Vite config from fixtures">
       <Step name="app-files">
         <Run command="lando exec web -- cp /app/files/index.tsx.txt /app/src/routes/index.tsx" />
         <Run command="lando exec web -- cp /app/files/ready.ts.txt /app/src/routes/ready.ts" />
         <Run command="lando exec web -- cp /app/files/vite.config.ts.txt /app/vite.config.ts" />
-        <Run command="lando exec web -- cp /app/files/lando.serve.yml.txt /app/.lando.yml" />
       </Step>
     </Hidden>
     <Step name="serve">
-      <Run command="lando app:config:lint" />
       <Run command="lando start" />
       <Run command="lando info" />
     </Step>

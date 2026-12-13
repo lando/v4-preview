@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { detectLandofileTags, parseLandofile, parseLegacyLandofile } from "@lando/sdk/landofile";
+import { parseLandofile, parseLegacyLandofile } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 
 const file = "/app/.lando.yml";
@@ -179,14 +179,5 @@ describe("Landofile flow collections", () => {
       Effect.result(parseLandofile({ file, content: "value: [a}, b]", cwd: "/app" })),
     );
     expect(result).toMatchObject({ _tag: "Failure", failure: { line: 1, column: 10 } });
-  });
-
-  test("a stray flow closer does not hide a later Compose tag", () => {
-    // Given
-    const content = "value: [a}, !reset]\n";
-    // When
-    const occurrences = detectLandofileTags({ content, file });
-    // Then
-    expect(occurrences).toEqual([{ tag: "!reset", line: 1, column: 13 }]);
   });
 });

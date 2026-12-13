@@ -3,16 +3,13 @@ import { Result } from "effect";
 
 /** Why the source editor refused an edit, as a stable code; the message says it for people. */
 export type UnsupportedEditReason =
-  | "tabs-or-document-marker"
-  | "uncertain-indentation"
   | "uncertain-syntax"
-  | "duplicate-key"
   | "tag-or-merge-key"
+  | "merged-key"
   | "anchor-or-alias"
   | "flow-collection"
   | "scalar-parent"
   | "block-scalar-parent"
-  | "bare-item-marker"
   | "sparse-index"
   | "anchor-in-subtree"
   | "unrepresentable-value"
@@ -23,6 +20,8 @@ export interface UnsupportedEdit {
   readonly message: string;
   /** The path prefix where the editor stopped; empty for the document root or the whole document. */
   readonly path: ValidationIssuePath;
+  readonly suggestion?: (configCommand: string) => string;
+  readonly definitionPath?: ValidationIssuePath;
 }
 
 export const unsupported = (

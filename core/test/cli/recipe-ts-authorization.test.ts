@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta/recipes/validate.ts";
+import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
 

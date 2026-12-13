@@ -9,7 +9,6 @@ test.each([
   [{ environment: { "EXAMPLE=": "value" } }, ["environment", "EXAMPLE="], "environment.equals-in-name"],
   [{ environment: { FOO: null } }, ["environment", "FOO"], "environment.null-value"],
   [{ build: { dockerfileInline: "FROM alpine" } }, ["build", "dockerfileInline"], "key.renamed"],
-  [{ build: { context: ".", app: "echo ok" } }, ["build"], "build.mixed-families"],
   [
     { build: { dockerfile: "Dockerfile", dockerfile_inline: "FROM alpine" } },
     ["build"],

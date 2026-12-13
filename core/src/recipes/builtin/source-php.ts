@@ -59,9 +59,9 @@ export const phpTool = {
   wrapper: true,
 } as const;
 
-export const phpAppserver = (framework: string) => ({
+export const phpAppserver = (framework?: "wordpress") => ({
   type: "php:{{ recipe.php }}",
-  framework,
+  ...(framework === undefined ? {} : { framework }),
   webroot: "{{ recipe.webroot }}",
   composer: "{{ recipe.composer }}",
   depends_on: ["database"],

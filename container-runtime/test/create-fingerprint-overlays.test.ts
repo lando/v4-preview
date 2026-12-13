@@ -6,43 +6,28 @@ import {
   type BindMountPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import { HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { commonContainerLabels } from "../src/plan.ts";
 
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "overlay-goldens", runtime: 4 as const };
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make("podman"),
   artifact: { kind: "ref", ref: "alpine:3" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("overlay-goldens"),
   name: "overlay-goldens",
   slug: "overlay-goldens",
   root: AbsolutePath.make("/host/app"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 const bind = (target: string): BindMountPlan => ({
   type: "bind",
   source: "/session/one",
@@ -99,7 +84,7 @@ test("preserves literal v4 create identities across overlay integration evidence
   const fingerprints = Object.fromEntries(
     Object.entries(overlays).map(([name, selected]) => [
       name,
-      commonContainerLabels(plan, selected)[CREATE_CONFIG_LABEL],
+      Result.getOrThrow(commonContainerLabels(plan, selected))[CREATE_CONFIG_LABEL],
     ]),
   );
   // Then existing persisted identities remain byte-identical.
@@ -120,10 +105,12 @@ test("fingerprints source identity only when a bind defines it", () => {
     createHostPath: false,
   };
   const fingerprint = (sourceIdentity?: string) =>
-    commonContainerLabels(plan, {
-      ...service,
-      mounts: [{ ...mount, ...(sourceIdentity === undefined ? {} : { sourceIdentity }) }],
-    })[CREATE_CONFIG_LABEL];
+    Result.getOrThrow(
+      commonContainerLabels(plan, {
+        ...service,
+        mounts: [{ ...mount, ...(sourceIdentity === undefined ? {} : { sourceIdentity }) }],
+      }),
+    )[CREATE_CONFIG_LABEL];
   // When inode identity is introduced or replaced.
   const absent = fingerprint();
   const original = fingerprint("2049:9007199254740993");

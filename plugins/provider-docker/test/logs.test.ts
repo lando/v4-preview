@@ -15,47 +15,30 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { type LogChunk, RuntimeProvider } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Option, Stream } from "effect";
 
 const appId = AppId.make("myapp");
 const serviceName = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
 const textEncoder = new TextEncoder();
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-21T00:00:00Z"),
-  source: "docker-logs.test",
-  runtime: 4 as const,
-};
 
-const makeService = (): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "-e", "console.log('ready')"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const makeService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "-e", "console.log('ready')"],
+  });
 
-const makePlan = (): AppPlan => ({
-  id: appId,
-  name: "My App",
-  slug: "myapp",
-  root: AbsolutePath.make("/tmp/lando-docker-logs-app"),
-  provider: providerId,
-  services: { [serviceName]: makeService() },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    root: AbsolutePath.make("/tmp/lando-docker-logs-app"),
+    provider: providerId,
+    services: { [serviceName]: makeService() },
+  });
 
 const rawConsole = (line: string): Uint8Array => textEncoder.encode(`2026-05-17T12:00:00.000Z ${line}\n`);
 

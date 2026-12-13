@@ -11,6 +11,7 @@ import {
   landoSharedCrossAppNetworkName,
   planAppIdentity,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
@@ -117,10 +118,11 @@ const endpoints = {
   "lando-networks_private": { Aliases: ["web.networks.internal", "private-web"] },
   "sibling net": { Aliases: ["web.networks.internal", "public-web"] },
 };
-const scratchPlan: AppPlan = {
+const scratchPlan: AppPlan = makeAppPlanFixture({
   ...networkPlan,
   extensions: { "@lando/core/scratch": { id: networkPlan.id } },
-};
+  primaryService: networkPlan.primaryService,
+});
 
 test.each([libpodLifecycleDialect, dockerLifecycleDialect])(
   "$engine creates scratch bridge and authored networks with complete proof, then removes observed IDs",
@@ -513,10 +515,10 @@ test.each([libpodLifecycleDialect, dockerLifecycleDialect])(
     // Given
     const web = networkPlan.services[ServiceName.make("web")];
     if (web === undefined) throw new TypeError("Missing web fixture");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...networkPlan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           endpoints: [
             {
@@ -526,9 +528,10 @@ test.each([libpodLifecycleDialect, dockerLifecycleDialect])(
               publication: { bindAddress: "127.0.0.1" },
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: networkPlan.primaryService,
+    });
     const fake = networkApi({ retryStart: true });
     // When
     await Effect.runPromise(

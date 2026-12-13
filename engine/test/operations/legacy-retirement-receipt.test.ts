@@ -7,6 +7,7 @@ import {
   PortablePath,
   ServiceName,
   type ServiceShutdownObservation,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
@@ -43,7 +44,7 @@ test.each(["destroy", "renamed-destroy"] as const)(
       status: "running" as const,
       lastUpdatedAt: DateTime.makeUnsafe("2026-09-23T00:00:00Z"),
     };
-    harness.applied[0] = { ...stale, services: { [worker.name]: worker } };
+    harness.applied[0] = appliedPlanRecord({ ...stale, services: { [worker.name]: worker } });
     const observed: ServiceShutdownObservation = {
       appId: stale.id,
       providerId: stale.provider,

@@ -14,20 +14,25 @@ import { DEFAULT_IMAGE as MEMCACHED_IMAGE } from "../plugins/service-lando/src/s
 import { STATIC_SERVER_IMAGES } from "../plugins/service-lando/src/services/static.ts";
 import { DEFAULT_IMAGE as VALKEY_IMAGE } from "../plugins/service-lando/src/services/valkey.ts";
 
+export const STOCK_DEFAULT_SERVICE_IMAGES: Readonly<Record<string, string>> = {
+  apache: APACHE_IMAGE,
+  localstack: LOCALSTACK_IMAGE,
+  mailhog: MAILHOG_IMAGE,
+  mailpit: MAILPIT_IMAGE,
+  memcached: MEMCACHED_IMAGE,
+  // The standalone nginx service and static:nginx currently share this stock image.
+  nginx: STATIC_SERVER_IMAGES.nginx,
+  "static:caddy": STATIC_SERVER_IMAGES.caddy,
+  traefik: TRAEFIK_IMAGE,
+  valkey: VALKEY_IMAGE,
+};
+
 export const stockArtifactReferences = (): readonly string[] => {
   const catalog = [...serviceTypes.values()].flatMap(({ artifacts }) => Object.values(artifacts ?? {}));
   if (catalog.length === 0) throw new Error("Bundled service artifact catalog is empty");
 
   const defaults = [
-    APACHE_IMAGE,
-    LOCALSTACK_IMAGE,
-    MAILHOG_IMAGE,
-    MAILPIT_IMAGE,
-    MEMCACHED_IMAGE,
-    TRAEFIK_IMAGE,
-    VALKEY_IMAGE,
-    // The standalone nginx service and static:nginx currently share this stock image.
-    ...Object.values(STATIC_SERVER_IMAGES),
+    ...Object.values(STOCK_DEFAULT_SERVICE_IMAGES),
     ...SUPPORTED_PHP_VERSIONS.flatMap((version) => PHP_VIA_MODES.map((via) => phpImageFor(version, via))),
   ];
 

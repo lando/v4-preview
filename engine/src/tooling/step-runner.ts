@@ -31,6 +31,7 @@ const ResolvedCmd = Schema.Struct({
   dir: Schema.optionalKey(PortablePath),
   user: Schema.optionalKey(Schema.String),
   env: Schema.optionalKey(Environment),
+  ephemeral: Schema.optionalKey(Schema.Literal(true)),
 });
 const ResolvedTask = Schema.Struct({
   ...Base,

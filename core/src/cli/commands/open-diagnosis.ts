@@ -1,10 +1,10 @@
 import { routerEnabled } from "@lando/engine/config/router-config";
 import { effectiveRoutePath } from "@lando/engine/operations/connection-url";
 import { OpenTargetUnresolvedError } from "@lando/sdk/errors";
-import { type AppPlan, type RoutePlan, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
+import { type AppPlanBase, type RoutePlan, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
 import { type OpenTarget, type OpenTargetSelection, resolveOpenTargets } from "./open-targets";
 
-const knownServices = (plan: AppPlan) => Object.values(plan.services).map(({ name }) => String(name));
+const knownServices = (plan: AppPlanBase) => Object.values(plan.services).map(({ name }) => String(name));
 const knownServicesText = (services: readonly string[]) =>
   `Known services: ${services.join(", ") || "none"}.`;
 const ENABLE_ROUTER = "Set `router:` `enabled: true` in your Landofile to publish the declared routes";
@@ -12,7 +12,7 @@ const CHOOSE_LISTENER =
   "For multiple HTTP listeners, pass the route hostname to `lando open` or mark the intended HTTP endpoint primary: true, then rerun `lando open`.";
 
 export const diagnoseUnresolvedOpenTarget = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: OpenTargetSelection,
   connections: readonly StartedService[],
 ): OpenTargetUnresolvedError => {
@@ -68,7 +68,7 @@ const routeHostnames = (routes: readonly RoutePlan[]): string =>
   [...new Set(routes.map(({ hostname }) => hostname))].join(", ") || "none";
 
 export const diagnoseUnresolvedHostname = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   hostname: string,
   failure: HostnameResolutionFailure,
 ): OpenTargetUnresolvedError => {
@@ -115,7 +115,7 @@ export const diagnoseUnresolvedHostname = (
 };
 
 export const diagnoseBrowserRoute = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   { hostname, url }: OpenTarget,
   pathPrefix: string,
 ): OpenTargetUnresolvedError | undefined => {

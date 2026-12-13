@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CREATE_CONFIG_LABEL } from "@lando/container-runtime/create-fingerprint";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
-import { PortablePath } from "@lando/sdk/schema";
+import { PortablePath, appliedPlanRecord } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
 import { layer as sanitizerLayer } from "../../src/subsystems/host-proxy/plan-sanitizer-live.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -72,13 +72,17 @@ for (const mode of ["host", "sidecar"] as const) {
             return (yield* AppPlanSanitizer).sanitizeForPersistence(result);
           }).pipe(Effect.provide(sanitizerLayer)),
         );
-        expect(persisted).toEqual(input);
+        expect(persisted).toEqual(appliedPlanRecord(input));
         const appliedService = result.services[web.name];
         const plannedService = input.services[web.name];
         if (appliedService === undefined || plannedService === undefined)
           throw new TypeError("Missing service");
-        const appliedFingerprint = commonContainerLabels(result, appliedService)[CREATE_CONFIG_LABEL];
-        const plannedFingerprint = commonContainerLabels(input, plannedService)[CREATE_CONFIG_LABEL];
+        const appliedFingerprint = Result.getOrThrow(commonContainerLabels(result, appliedService))[
+          CREATE_CONFIG_LABEL
+        ];
+        const plannedFingerprint = Result.getOrThrow(commonContainerLabels(input, plannedService))[
+          CREATE_CONFIG_LABEL
+        ];
         expect(appliedFingerprint === plannedFingerprint).toBe(!present);
       } finally {
         await rm(home, { recursive: true, force: true });

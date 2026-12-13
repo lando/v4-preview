@@ -45,15 +45,16 @@ export const containerHelperDelivery = (helper: ContainerHelperArtifact) => {
   };
 };
 
-/** Whether inspected mounts hold the read-only helper directory bind from `containerHelperDelivery`. */
-export const hasContainerHelperMount = (
-  mounts: ReadonlyArray<{ readonly Source?: string; readonly Destination: string; readonly RW?: boolean }>,
-  delivery: { readonly source: string; readonly target: string },
-): boolean =>
-  mounts.some(
-    (mount) =>
-      mount.Destination === delivery.target && mount.Source === delivery.source && mount.RW === false,
-  );
+/**
+ * The host source Lando requested for the helper directory bind, when this service carries it.
+ * `prepareContainerHelperMounts` is the only producer of that integration bind.
+ */
+export const containerHelperBindSource = (mounts: ReadonlyArray<MountPlan>): string | undefined => {
+  for (const mount of mounts)
+    if (mount.type === "bind" && mount.origin === "integration" && mount.target === CONTAINER_HELPER_TARGET)
+      return mount.source;
+  return undefined;
+};
 
 export type ContainerHelperArch = "x64" | "arm64";
 
@@ -123,6 +124,11 @@ export const CONTAINER_HELPER_SCHEDULER = "lando-scheduler";
 
 export const CONTAINER_HELPER_SCHEDULER_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_SCHEDULER);
 
+// A parked container's holder; like `service-run`, a role link only a helper that knows `park` publishes.
+export const CONTAINER_HELPER_PARK = "lando-park";
+
+export const CONTAINER_HELPER_PARK_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_PARK);
+
 export const containerHelperCommandShim = (name: string): string =>
   `#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${containerHelperCommandEngine(name)} "$@"\n`;
 
@@ -134,6 +140,10 @@ export const containerHelperCommandMounts = (helper: ContainerHelperArtifact) =>
     source: containerHelperCommandMount(helper, name),
     target: `/usr/local/bin/${name}`,
   }));
+
+/** Whether apply has bound the helper directory into the service, so its role links can run. */
+export const hasContainerHelperBind = (mounts: ReadonlyArray<MountPlan>): boolean =>
+  containerHelperBindSource(mounts) !== undefined;
 
 /**
  * The mount strictly above a Lando file bind such as `/usr/local/bin/<name>` or the

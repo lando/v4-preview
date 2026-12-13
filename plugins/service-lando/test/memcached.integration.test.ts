@@ -14,8 +14,8 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
-
 import { memcachedServiceType } from "../src/services/memcached.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -109,20 +109,18 @@ describe("memcached service type — live integration: text protocol set/get", (
           serviceName: "cache",
           metadata,
         });
-        const plan = CurrentExecutableAppPlan.make({
-          valueModel: 1,
-          id: appId,
-          name: "Memcached Integration App",
-          slug: "memcachedinttest",
-          root: appRoot,
-          provider: providerId,
-          services: { [cache.name]: cache },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: cache.metadata,
-          extensions: {},
-        });
+        const plan = CurrentExecutableAppPlan.make(
+          makeExecutableAppPlanFixture({
+            id: appId,
+            name: "Memcached Integration App",
+            slug: "memcachedinttest",
+            root: appRoot,
+            provider: providerId,
+            services: { [cache.name]: cache },
+            metadata: cache.metadata,
+            primaryService: undefined,
+          }),
+        );
 
         const api = makePodmanApiClient(socketPath);
         try {

@@ -47,24 +47,31 @@ test.each([
   });
 });
 
-test("rejects mixed image and app build intent before producing invalid Lando 4", async () => {
+test("converts image build intent and an app hook into one valid Lando 4 build block", async () => {
   await withFixture(async ({ root, run, translators }) => {
     // Given
     await rm(join(root, ".lando.recipe.yml"));
     await rm(join(root, ".lando.local.yml"));
+    const file = join(root, ".lando.yml");
     await Bun.write(
-      join(root, ".lando.yml"),
+      file,
       "name: mixed-build\nservices: {web: {api: 4, type: lando, image: {imagefile: 'FROM alpine:3.21'}, build: {app: 'echo ready'}}}\n",
     );
     // When
     const translated = await Effect.runPromise(
       run({ translators: translators.map((entry) => (entry.id === "lando3" ? translator : entry)) }),
     );
-    // Then
     if (translated.mode !== "preview") throw new Error("Expected translation preview");
-    expect(translated.diagnostics).toContainEqual(
-      expect.objectContaining({ kind: "unsupported", keyPath: ["services", "web", "build"] }),
-    );
+    const target = translated.targets[0];
+    if (target === undefined) throw new Error("Missing translated Landofile");
+    await Bun.write(file, target.content);
+    const lint = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(bundledCatalog)));
+    // Then
+    expect(translated.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
     expect(translated.diagnostics.filter(({ message }) => message.startsWith("Unclaimed"))).toEqual([]);
+    expect(target.content).toContain("dockerfile_inline");
+    expect(target.content).toContain("echo ready");
+    expect(lint.valid).toBe(true);
+    expect(lint.violations).toEqual([]);
   });
 });

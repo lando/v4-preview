@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -15,8 +15,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect, Schema } from "effect";
-
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
@@ -27,13 +27,7 @@ const appId = AppId.make(fixtureId);
 const serviceName = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-20T00:00:00Z"),
-  source: "provider-docker/command-supervision.integration.test.ts",
-  runtime: 4 as const,
-};
-
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
@@ -43,37 +37,24 @@ const service: ServicePlan = {
     "-c",
     "trap 'echo stopped SIGTERM; exit 0' TERM; touch /tmp/ready; while :; do sleep 0.2; done",
   ],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: { "@lando/core/command-supervision": "service-run" },
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Command Supervision",
   slug: fixtureId,
   root: AbsolutePath.make(join(tmpdir(), fixtureId)),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const makeProviderLayer = () =>
   providerLayer({
     platform: "linux",
     env: {},
     resolveContainerHelper: resolveBuiltContainerHelperForTest,
-    dockerApi: makeDockerApiClient(dockerHost ?? ""),
+    dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
     appliedPlanState: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(tmpdir(), `docker-command-supervision-${crypto.randomUUID()}`)),

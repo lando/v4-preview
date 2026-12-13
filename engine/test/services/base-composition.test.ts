@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { serviceFeatures } from "@lando/service-lando";
 import { Cause, Effect, Option, Schema } from "effect";
@@ -95,7 +95,7 @@ describe("lando base composition", () => {
     ).not.toContainEqual({ id: "lando.security:trust-store" });
   });
 
-  test("preserves the configured CA bundle after boot and security compose", async () => {
+  test("keeps the trust-store step and CA bundle variables after boot and security compose", async () => {
     const input = inputFor("lando");
     const security = serviceFeatures.get("lando.security");
     if (security === undefined) throw new Error("lando.security feature missing");
@@ -112,7 +112,6 @@ describe("lando base composition", () => {
           config: {
             injectCa: true,
             cas: [{ path: "/host/corp.pem", digest: DIGEST }],
-            bundlePath: "/host/ca-bundle.pem",
           },
         },
       ],
@@ -142,14 +141,7 @@ describe("lando base composition", () => {
       ],
     });
     expect(plan.environment.LANDO_CA_BUNDLE).toBe("/etc/lando/certs/ca-bundle.pem");
-    expect(plan.mounts).toContainEqual({
-      origin: "service",
-      type: "bind",
-      source: "/host/ca-bundle.pem",
-      target: PortablePath.make("/etc/lando/certs/ca-bundle.pem"),
-      readOnly: true,
-      realization: "passthrough",
-    });
+    expect(plan.mounts.some((mount) => mount.target === "/etc/lando/certs/ca-bundle.pem")).toBe(false);
   });
 
   test("carries the LANDO_* identity env via lando.env", async () => {

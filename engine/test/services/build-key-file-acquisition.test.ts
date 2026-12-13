@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import type { ServicePlan } from "@lando/sdk/schema";
 import type { ServiceBuildAcquisition } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { buildKeyForService } from "../../src/services/build-key.ts";
 
 type FileAcquisition = Extract<ServiceBuildAcquisition, { readonly kind: "file" }>;
@@ -17,27 +17,14 @@ const pinned: FileAcquisition = {
 };
 
 const key = (acquisition: FileAcquisition) => {
-  const service: ServicePlan = {
-    name: ServiceName.make("web"),
+  const service: ServicePlan = makeServicePlanFixture({
     type: "php:8.3",
-    provider: ProviderId.make("test"),
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: {
-      resolvedAt: DateTime.makeUnsafe("2026-12-06T00:00:00.000Z"),
-      source: "build-key-file-acquisition.test",
-      runtime: 4,
-    },
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [{ id: "tool", phase: "build", command: "tool --version", acquisitions: [acquisition] }],
       },
     },
-  };
+  });
   return Effect.runPromise(buildKeyForService(TestRuntimeProvider, service));
 };
 

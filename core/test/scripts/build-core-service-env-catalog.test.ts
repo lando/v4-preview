@@ -30,3 +30,15 @@ test("Given bare core environment properties, when collecting the catalog, then 
   // Then
   expect(keys).toEqual(expect.arrayContaining(expectedKeys));
 });
+
+test("Given a source that names a warning code it reports, when collecting the catalog, then the code is not reserved", async () => {
+  // Given: lando.security names LANDO_SERVICE_CA_TRUST_NOT_INSTALLED beside the LANDO_CA_* variables it sets
+
+  // When
+  const keys = await collectCoreServiceEnvKeys();
+
+  // Then
+  expect(keys).toContain("LANDO_CA_BUNDLE");
+  expect(keys).toContain("LANDO_LOCAL_CA_CERT");
+  expect(keys).not.toContain("LANDO_SERVICE_CA_TRUST_NOT_INSTALLED");
+});

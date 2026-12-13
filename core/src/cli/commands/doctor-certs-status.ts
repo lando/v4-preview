@@ -21,7 +21,7 @@ export type CertsDoctorStatus =
       readonly id: string;
       /** Whether the system trust store holds the root. */
       readonly trusted: boolean;
-      /** Every store the authority manages, with location, detail, and remediation redacted. */
+      /** Every store the authority manages, with name, location, detail, and remediation redacted. */
       readonly trustStores: ReadonlyArray<TrustStoreStatus>;
       /** Why the stores could not be read; `trustStores` is empty then. */
       readonly trustStoresDetail?: string;
@@ -96,8 +96,9 @@ const isCaError = (error: unknown): error is CaError =>
 
 const redactStore =
   (redact: (value: string) => string) =>
-  ({ location, detail, remediation, ...store }: TrustStoreStatus): TrustStoreStatus => ({
+  ({ name, location, detail, remediation, ...store }: TrustStoreStatus): TrustStoreStatus => ({
     ...store,
+    name: redact(name),
     ...(location === undefined ? {} : { location: redact(location) }),
     ...(detail === undefined ? {} : { detail: redact(detail) }),
     ...(remediation === undefined ? {} : { remediation: redact(remediation) }),

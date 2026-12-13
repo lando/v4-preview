@@ -98,6 +98,15 @@ The preview lists the provider's changes, trusting the local CA in the system st
       <Verify command="lando setup --dry-run --skip-provider --skip-proxy --skip-install-ca --format=json" expect={{ stdout: { regex: "state.:.not-needed" } }} />
     </Step>
   </Scenario>
+  <Scenario id="shellenv-prints-each-shell-syntax" render={false} reason="lando shellenv prints the PATH snippet in the syntax --shell names.">
+    <Step name="shellenv">
+      <Run command="lando shellenv --shell=fish" expectExit={0} />
+      <Verify command="lando shellenv --shell=fish --format=json" expect={{ stdout: { regex: "set -gx LANDO_USER_DATA_ROOT '" } }} />
+      <Verify command="lando shellenv --shell=csh --format=json" expect={{ stdout: { regex: "setenv LANDO_USER_DATA_ROOT '" } }} />
+      <Verify command="lando shellenv --shell=tcsh --format=json" expect={{ stdout: { regex: "setenv LANDO_USER_DATA_ROOT '" } }} />
+      <Verify command="lando shellenv --shell=posix --format=json" expect={{ stdout: { regex: "export LANDO_USER_DATA_ROOT='" } }} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## When setup needs administrator access
@@ -127,6 +136,45 @@ lando setup --yes --no-interactive
 
 `--no-interactive` on its own approves no privileged change; add `--yes` for that. Enabling lingering keeps a systemd user manager running after you log out and after a reboot, so `--yes` does not approve it either. Setup asks about it separately in a terminal; in automation, pass `--enable-linger`. When your session has a runtime directory (`/run/user/<uid>` or `XDG_RUNTIME_DIR`), lingering is recommended: without it, setup skips lingering and says how to enable it later. When your session has none, as on a host you reach only through `su` or a service account, the managed runtime cannot start without lingering, so setup requires it. In a terminal its question says so, and answering no stops setup with `HostChangeDeclinedError`. A run with `--yes` but without `--enable-linger`, or any run that cannot ask, stops with `HostChangeConsentRequiredError`. Its remediation names `--enable-linger`, the `sudo loginctl enable-linger <user>` command, and logging in through a session with pam_systemd, such as a desktop or SSH login. Either way setup stops before it downloads or changes anything, and `lando setup --dry-run --yes --no-interactive` lists lingering as `required` and `blocked`, with `--enable-linger` in its `approvedBy`.
 
-Setup writes the PATH block to your shell profile as you, never as root. It picks `LANDO_SHELL_PROFILE` when set, otherwise the profile for your `$SHELL`. If it cannot write that file, setup fails with `ShellProfileIntegrationError` naming the path, and leaves the file alone.
+## Keep lando on PATH in new terminals
 
-`lando shellenv` prints a profile snippet for the current shell. Use `--shell=powershell` in PowerShell or `--shell=posix` in a POSIX shell. A manually installed compiled binary adds its own directory when there is no install record. An installer-managed copy uses the verified directory from its install record. The profile commands above keep your chosen directory first on PATH.
+On Linux, macOS, and WSL, `lando setup` in a terminal adds a PATH block to the startup file of your login shell, in that shell's syntax. It reads the shell from `$SHELL`:
+
+| `$SHELL` | File setup writes | Syntax |
+| --- | --- | --- |
+| bash | `~/.bashrc` | POSIX |
+| zsh | `~/.zshrc` | POSIX |
+| ksh, ksh93 | the file `$ENV` names when it is a plain absolute path, otherwise `~/.kshrc` | POSIX |
+| mksh | the file `$ENV` names when it is a plain absolute path, otherwise `~/.mkshrc` | POSIX |
+| fish | `~/.config/fish/config.fish`, or `$XDG_CONFIG_HOME/fish/config.fish` when that variable is set | fish |
+| csh | `~/.cshrc` | csh |
+| tcsh | `~/.tcshrc` when it exists, otherwise `~/.cshrc` | csh |
+| anything else | `~/.profile` | POSIX |
+
+Set `LANDO_SHELL_PROFILE` to make setup write another file. The shell that reads that file decides its syntax, so setup takes the syntax from the file name, not from `$SHELL`: a name ending in `.fish` gets fish syntax; `.cshrc`, `.tcshrc`, and `.login`, alone or followed by a suffix such as `.cshrc.local`, get csh syntax; any other file gets POSIX syntax. Setup writes as you, never as root. If it cannot write the file, setup fails with `ShellProfileIntegrationError` naming the path, and leaves the file alone. A run with `--skip-shell-integration` or `--no-interactive` does not touch your profile, and neither does setup on Windows.
+
+The block sits between the lines `# >>> LANDO4 shellenv >>>` and `# <<< LANDO4 shellenv <<<`. When the block in that file is out of date, for example after you installed `lando` into another directory, the next `lando setup` replaces it where it stands. It does not add a second block, and it changes nothing when the block is current. Setup only replaces a block written for the Lando data root it is setting up, and everything between those two lines belongs to Lando. Setup adds no block, and leaves the file unchanged, when the file holds only blocks for another data root, a block whose data root it cannot read, markers that do not pair up, or this data root's block in another shell's syntax. It then warns with `LANDO_SHELL_PROFILE_NOT_WRITTEN`, naming the file and the reason, and `lando doctor` reports the shell profile step as unavailable until a later `lando setup` succeeds. `lando uninstall --purge` removes the block from the same file; see [Shell profile entries](../setup/uninstall-and-purge.mdx#shell-profile-entries).
+
+`lando shellenv` prints the same snippet, so you can load it yourself. Without `--shell`, it prints the syntax of your `$SHELL`, or PowerShell on Windows. To put `lando` on PATH in the terminal you have open, run the line for your shell. In bash, zsh, ksh, or sh:
+
+```sh
+eval "$(lando shellenv)"
+```
+
+In fish:
+
+```sh
+lando shellenv | source
+```
+
+In csh or tcsh:
+
+```sh
+eval "`lando shellenv`"
+```
+
+`$SHELL` names your login shell. If you started a different shell from it, pass that shell's syntax with `--shell`: `posix` (sh, bash, zsh, and ksh), `fish`, `csh` (also spelled `tcsh`), or `powershell` (also spelled `pwsh`). For example, `lando shellenv --shell=fish | source`.
+
+The POSIX, fish, and PowerShell snippets move Lando's directory to the front of PATH and drop any other copy of it, keeping your other entries in order. The csh snippet puts the directory first only when PATH does not already hold it, so it never adds a second copy and leaves your PATH alone when Lando's directory is already on it. When that directory's path holds `*`, `?`, or `[`, the csh snippet only checks whether it is already first.
+
+A manually installed compiled binary adds its own directory when there is no install record. An installer-managed copy uses the verified directory from its install record. The profile commands above keep your chosen directory first on PATH.

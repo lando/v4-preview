@@ -294,3 +294,12 @@ test("the last check time accompanies only an observed native verdict", () => {
   const disabled = { ...web, healthcheck: { ...probe, kind: "none" as const } };
   expect(projectNativeHealth(disabled, "healthy", "native")).not.toHaveProperty("checkedAt");
 });
+
+test("info reports a service parked only when the provider observes it parked", async () => {
+  // Given / When
+  const parked = await observe([web], { status: "running", parked: true });
+  const running = await observe([web], { status: "running" });
+  // Then
+  expect(parked.result.services[0]).toMatchObject({ status: "running", parked: true });
+  expect(running.result.services[0]?.parked).toBeUndefined();
+});

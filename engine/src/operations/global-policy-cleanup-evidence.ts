@@ -1,5 +1,5 @@
 import { GlobalAppError } from "@lando/sdk/errors";
-import { type AppPlan, isActiveRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, isActiveRunStatus } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import type { GlobalResolution } from "../global-app/resolution.ts";
 
@@ -13,7 +13,7 @@ export const dependencyError = (blockers: ReadonlyArray<string>): GlobalAppError
 
 export const confirmedMissingGlobalService = (
   row: ServiceRuntimeInfo,
-  plan: AppPlan,
+  plan: AppPlanBase,
   root: string,
 ): boolean =>
   row.app === plan.id &&
@@ -27,12 +27,12 @@ export const confirmedMissingGlobalService = (
   row.publications?.status === "missing";
 
 export const classifyGlobalCleanupInventory = (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly root: string;
   readonly observations: ReadonlyArray<ServiceRuntimeInfo>;
   readonly candidate: GlobalResolution;
   readonly selected: ReadonlySet<string>;
-  readonly dependencyBlockers: (plan: AppPlan) => ReadonlyArray<string>;
+  readonly dependencyBlockers: (plan: AppPlanBase) => ReadonlyArray<string>;
 }) => {
   const { plan, root, observations, candidate, selected } = input;
   const names = new Set(Object.values(plan.services).map((service) => String(service.name)));

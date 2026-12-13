@@ -3,8 +3,8 @@
  *
  * Lando 4 validates event names against its lifecycle and the app's
  * effective tooling, so an event Lando 3 would never have fired is dropped
- * rather than emitted. Every step names its service: a bare Lando 3 command
- * ran in the bracketed task's service, or for lifecycle events in the app's
+ * rather than emitted. Bracket steps inherit the task's service when possible;
+ * otherwise bare Lando 3 commands explicitly name the app's
  * default service (first primary API-4 service, first API-3 service, first
  * Compose service, then `appserver`).
  */
@@ -19,6 +19,45 @@ const LIFECYCLE = new Set(
     `post-${event}`,
   ]),
 );
+
+// Lando 3 started a stopped service to run an event command. Lando 4 event steps never start one:
+// in these events the step runs in a one-off container of the service instead.
+const ONE_OFF_EVENTS = new Set(["pre-start", "post-stop"]);
+const TEARDOWN_PRE_EVENTS = new Set(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"]);
+
+/** Fields a converted container step needs in its lifecycle event, after reporting the change. */
+const lifecycleStepFields = (
+  event: string,
+  service: string,
+  path: ReadonlyArray<string | number>,
+  report: Report,
+): { readonly ephemeral?: true } => {
+  if (ONE_OFF_EVENTS.has(event)) {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 runs it in a one-off container of ${service} (ephemeral: true), with the same image, mounts, environment, and user, but without ${service}'s own process or its peers.`,
+      `If the command needs a running ${service} or another service, such as a database, move it to ${event === "pre-start" ? "post-start" : "pre-stop"}.`,
+    );
+    return { ephemeral: true };
+  }
+  if (event === "post-destroy") {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 runs post-destroy after removing ${service}, so the step fails.`,
+      `Move the command to pre-destroy, or set service: ":host" if it does not need the container.`,
+    );
+  } else if (TEARDOWN_PRE_EVENTS.has(event)) {
+    report(
+      "needs-review",
+      path,
+      `Lando 3 started ${service} to run this command; Lando 4 skips the step with a warning when ${service} is not running.`,
+      `Start the app before ${event.slice(4)} when this step must run, or set service: ":host" if it does not need the container.`,
+    );
+  }
+  return {};
+};
 
 export interface EventLoweringInput {
   readonly services: unknown;
@@ -90,7 +129,8 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         "Review the event's commands and their order.",
       );
     }
-    const fallback = (bracketed ? input.tasks.get(tool)?.service : undefined) ?? appDefault;
+    const taskService = bracketed ? input.tasks.get(tool)?.service : undefined;
+    const inheritsTaskService = bracketed && (taskService !== undefined || input.inheritedTools.has(tool));
     const lowered: Record<string, unknown>[] = [];
     steps.forEach((step: unknown, index) => {
       const stepPath = [...path, index];
@@ -116,7 +156,11 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
             "Add a separate step for this service if it should run.",
           );
         }
-        lowered.push({ cmd, service });
+        lowered.push({
+          cmd,
+          service,
+          ...(lifecycle ? lifecycleStepFields(event, service, stepPath, report) : {}),
+        });
         return;
       }
       const cmd = lowerText(step, stepPath, report);
@@ -131,13 +175,21 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         }
         return;
       }
-      lowered.push({ cmd, service: fallback });
+      if (inheritsTaskService) {
+        lowered.push({ cmd });
+        return;
+      }
       report(
         "generated",
         stepPath,
-        `Lando 3 ran this command in ${fallback}; the step now names that service.`,
+        `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
+      lowered.push({
+        cmd,
+        service: appDefault,
+        ...(lifecycle ? lifecycleStepFields(event, appDefault, stepPath, report) : {}),
+      });
     });
     if (lowered.length > 0) events[event] = lowered;
   }

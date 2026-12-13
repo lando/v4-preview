@@ -5,7 +5,7 @@ import {
   type SqlCredentialMember,
   type SqlCredentialTargetError,
 } from "@lando/sdk/errors";
-import type { AppPlan, DatabaseConnection, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, DatabaseConnection, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import type { ApplyOptions, ApplyResult } from "@lando/sdk/services";
 import { catalogCandidate } from "../operations/database-convergence/catalog.ts";
 import { connectionChanged } from "../operations/database-credentials.ts";
@@ -48,7 +48,7 @@ export type CredentialAttempt =
   | { readonly kind: "unproven-build" };
 
 export const activationDatabaseTargets = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   retained: readonly ServicePlan[],
 ): ReadonlyMap<ServiceName, DatabaseTarget> => {
   const targets = new Map<ServiceName, DatabaseTarget>();

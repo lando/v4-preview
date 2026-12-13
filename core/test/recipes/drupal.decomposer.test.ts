@@ -70,7 +70,6 @@ describe("drupal decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "drupal",
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
           allowOverride: true,
@@ -130,7 +129,6 @@ describe("drupal decomposition", () => {
     expect(Object.keys(services).sort()).toEqual(["appserver", "database", "edge"]);
     expect(services.appserver).toEqual({
       type: "php:{{ recipe.php }}",
-      framework: "drupal",
       via: "fpm",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",

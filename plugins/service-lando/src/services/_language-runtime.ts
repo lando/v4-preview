@@ -31,13 +31,13 @@ export interface LanguageFrameworkPreset extends ListenerContract {
 }
 
 interface LanguageFeatureConfig<V extends string, F extends string> {
-  readonly framework: F;
+  readonly framework?: F;
   readonly version: V;
   readonly port: number;
   readonly webroot?: string;
 }
 
-interface LanguageRuntimeSpec<V extends string, F extends string> {
+interface LanguageRuntimeSpec<V extends string, F extends string = never> {
   readonly language: string;
   readonly displayName: string;
   readonly versions: readonly V[];
@@ -45,6 +45,8 @@ interface LanguageRuntimeSpec<V extends string, F extends string> {
   readonly artifactFor: (version: V) => string;
   readonly frameworks: readonly F[];
   readonly presets: Readonly<Record<F, LanguageFrameworkPreset>>;
+  readonly defaultPreset?: LanguageFrameworkPreset;
+  readonly noFrameworkRemediation?: string;
   readonly baseEnv: Readonly<Record<string, string>>;
   readonly mountExcludes: readonly string[];
   readonly includeWebrootInFeatureConfig: boolean;
@@ -63,10 +65,26 @@ interface LanguageRuntimeSpec<V extends string, F extends string> {
 export const APP_MOUNT_TARGET = "/app";
 const DEFAULT_KEEP_ALIVE = ["tail", "-f", "/dev/null"] as const;
 
-export const makeLanguageRuntime = <V extends string, F extends string>(spec: LanguageRuntimeSpec<V, F>) => {
-  const frameworkFor = (raw: string | undefined) =>
-    spec.frameworks.find((candidate) => candidate === (raw ?? "none"));
-  const validateFramework = (raw: string | undefined): F => {
+export const makeLanguageRuntime = <V extends string, F extends string = never>(
+  spec: LanguageRuntimeSpec<V, F>,
+) => {
+  const hasFrameworks = spec.frameworks.length > 0;
+  const presetFor = (framework: F | undefined): LanguageFrameworkPreset => {
+    if (framework !== undefined) return spec.presets[framework];
+    if (spec.defaultPreset !== undefined) return spec.defaultPreset;
+    throw new Error(`${spec.displayName} language runtime requires defaultPreset when frameworks is empty.`);
+  };
+  const frameworkFor = (raw: string | undefined): F | undefined =>
+    hasFrameworks ? spec.frameworks.find((candidate) => candidate === (raw ?? "none")) : undefined;
+  const validateFramework = (raw: string | undefined): F | undefined => {
+    if (!hasFrameworks) {
+      if (raw === undefined) return undefined;
+      throw new ServiceConfigIssue(
+        ["framework"],
+        `${spec.displayName} has no framework presets (got "${raw}").`,
+        spec.noFrameworkRemediation ?? `Remove framework: from this ${spec.displayName} service.`,
+      );
+    }
     const framework = frameworkFor(raw);
     if (framework !== undefined) return framework;
     throw new ServiceConfigIssue(
@@ -91,16 +109,17 @@ export const makeLanguageRuntime = <V extends string, F extends string>(spec: La
   const applyFeature = (ctx: ServiceFeatureContext): void => {
     const service = ctx.normalizedConfig;
     const { framework, version, port, webroot } = spec.configFor(ctx);
+    const preset = presetFor(framework);
     ctx.setArtifact({ kind: "ref", ref: service.image ?? spec.artifactFor(version) });
-    const env = { ...spec.baseEnv, ...spec.presets[framework].hostDefaults };
-    for (const [key, value] of spec.presets[framework].env ?? []) env[key] = value;
-    for (const variable of spec.presets[framework].variables) env[variable] = String(port);
+    const env = { ...spec.baseEnv, ...preset.hostDefaults };
+    for (const [key, value] of preset.env ?? []) env[key] = value;
+    for (const variable of preset.variables) env[variable] = String(port);
     addEnvRecord(ctx, env);
-    ctx.setListenerAuthority(applicationAuthority(spec.presets[framework], port, service));
+    ctx.setListenerAuthority(applicationAuthority(preset, port, service));
     ctx.setCommand(service.command ?? [...DEFAULT_KEEP_ALIVE]);
     applyAuthoredProcessFields(ctx, ["user", "entrypoint"]);
     ctx.addExtension(spec.extensionKey, {
-      framework,
+      ...(framework === undefined ? {} : { framework }),
       version,
       port,
       ...(service.appMount === false || webroot === undefined ? {} : { webroot }),
@@ -113,14 +132,16 @@ export const makeLanguageRuntime = <V extends string, F extends string>(spec: La
     priority: spec.priority,
     validateEffective: serviceFeatureValidateEffective(spec.featureId, (ctx) => {
       const { framework, port, webroot } = spec.configFor(ctx);
-      assertListenerConfig(ctx.normalizedConfig, { ...spec.presets[framework], port });
+      assertListenerConfig(ctx.normalizedConfig, { ...presetFor(framework), port });
+      const handlesWebroot =
+        spec.includeWebrootInFeatureConfig &&
+        ctx.normalizedConfig.appMount !== false &&
+        webroot !== undefined;
       return {
-        handledServiceFields:
-          spec.includeWebrootInFeatureConfig &&
-          ctx.normalizedConfig.appMount !== false &&
-          webroot !== undefined
-            ? ["webroot"]
-            : [],
+        handledServiceFields: [
+          ...(hasFrameworks ? (["framework"] as const) : []),
+          ...(handlesWebroot ? (["webroot"] as const) : []),
+        ],
       };
     }),
     declareEndpoints: (ctx) =>
@@ -137,8 +158,11 @@ export const makeLanguageRuntime = <V extends string, F extends string>(spec: La
     base: "lando",
     extraArgsRemediation: LANGUAGE_EXTRA_ARGS_REMEDIATION,
     plannedPort: (service) => {
+      if (!hasFrameworks) {
+        return service.framework === undefined ? plannedPort(service, presetFor(undefined)) : undefined;
+      }
       const framework = frameworkFor(service.framework);
-      return framework === undefined ? undefined : plannedPort(service, spec.presets[framework]);
+      return framework === undefined ? undefined : plannedPort(service, presetFor(framework));
     },
     versions: spec.versions,
     artifacts: spec.artifacts,
@@ -148,7 +172,7 @@ export const makeLanguageRuntime = <V extends string, F extends string>(spec: La
       serviceTypeResolve(`${spec.language}:${version}`, spec.resolveFallback(version), () => {
         const resolvedVersion = validateVersion(input.service.type, version);
         const framework = validateFramework(input.service.framework);
-        const preset = spec.presets[framework];
+        const preset = presetFor(framework);
         const endpointPort = plannedPort(input.service, preset);
         const webroot =
           spec.includeWebrootInFeatureConfig && input.service.appMount !== false
@@ -167,7 +191,7 @@ export const makeLanguageRuntime = <V extends string, F extends string>(spec: La
             {
               id: spec.featureId,
               config: {
-                framework,
+                ...(framework === undefined ? {} : { framework }),
                 version: resolvedVersion,
                 port: endpointPort,
                 ...webroot,

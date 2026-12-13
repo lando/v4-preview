@@ -363,6 +363,28 @@ describe("mergeResolutionOverParent", () => {
     expect(merged.generatedCertificateEndpoint).toEqual(expected);
   });
 
+  test("keeps the generated-listener association when a child adds steps to the parent's Dockerfile build", () => {
+    // Given
+    const build = { context: ".", dockerfile: "Dockerfile" };
+    const parent: ServiceTypeResolution = {
+      base: "lando",
+      normalizedConfig: { build } as ServiceConfig,
+      features: [],
+      generatedCertificateEndpoint: { port: 443 },
+    };
+    const child: ServiceTypeResolution = {
+      base: "lando",
+      normalizedConfig: { build: { ...build, app: ["composer install"] } } as ServiceConfig,
+      features: [],
+    };
+
+    // When
+    const merged = mergeResolutionOverParent(parent, child);
+
+    // Then
+    expect(merged.generatedCertificateEndpoint).toEqual({ port: 443 });
+  });
+
   test("revokes inherited TLS listener ownership when an unchanged command gets a different prefix", () => {
     const parent: ServiceTypeResolution = {
       base: "lando",

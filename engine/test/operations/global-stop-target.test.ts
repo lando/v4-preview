@@ -247,7 +247,7 @@ test.each(["yaml", "typescript"])("keeps pre-stop files on the %s target", async
     }
     expect(await readFile(join(configuredRoot, ".lando.yml"), "utf8")).toBe(configuredOverlay);
     expect(await readFile(join(configuredRoot, ".lando.dist.yml"), "utf8")).toBe(configuredDist);
-    expect(await readdir(configuredRoot)).toEqual([".lando.dist.yml", ".lando.yml"]);
+    expect((await readdir(configuredRoot)).toSorted()).toEqual([".lando.dist.yml", ".lando.yml"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

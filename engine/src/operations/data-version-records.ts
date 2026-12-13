@@ -1,6 +1,6 @@
 import { dataHelperImage } from "@lando/container-runtime/data-plane";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ServiceDataVersion,
   type VolumeMountPlan,
   parseDataVersionRecords,
@@ -63,7 +63,7 @@ export const prepareSnapshotHelper = (provider: RuntimeProviderShape) =>
 
 export const readOfflineVersion = Effect.fn("AppActivation.readOfflineDatabaseVersion")(function* (input: {
   readonly provider: RuntimeProviderShape;
-  readonly appliedPlan: AppPlan;
+  readonly appliedPlan: AppPlanBase;
   readonly mount: VolumeMountPlan;
   readonly contract: ServiceDataVersion;
 }): Effect.fn.Return<OfflineVersion> {

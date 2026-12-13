@@ -124,6 +124,7 @@ describe("Landofile events", () => {
       const proc = Bun.spawn({
         cmd: [process.execPath, cliEntry, "app:config:lint", "--format=json"],
         cwd: dir,
+        env: { ...process.env },
         stdout: "pipe",
         stderr: "pipe",
       });

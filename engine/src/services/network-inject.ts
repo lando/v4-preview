@@ -10,14 +10,16 @@ import { validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, LandoPaths } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
+import type { RouteTrust } from "../planner/local-ca-trust.ts";
+
 const CERTIFICATE_PEM_PATTERN = /^(?:\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\s*)+$/u;
 export const SECURITY_FEATURE_ID = "lando.security" as const;
 
 interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
   readonly injectProxy: boolean;
+  readonly localCaTrust: boolean;
   readonly cas: ReadonlyArray<{ readonly path: string; readonly digest: string }>;
-  readonly bundlePath?: string;
   readonly proxy?: NetworkTrustPlan["proxy"];
 }
 
@@ -31,6 +33,7 @@ interface ResolveSecurityFeatureInput {
   readonly globalCas: ReadonlyArray<LoadedCaPem>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly paths?: LandoPaths | undefined;
+  readonly routeTrust: RouteTrust;
 }
 
 const validationError = (input: ResolveSecurityFeatureInput, message: string): LandofileValidationError =>
@@ -182,14 +185,24 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
   });
   const landofileCaPaths = resolved.landofileCaPaths ?? [];
   const hasCaInputs = resolved.caPaths.length > 0 || landofileCaPaths.length > 0;
+  // Hostnames the router answers stay off a configured proxy.
+  const proxy = resolved.injectProxy
+    ? {
+        proxy: {
+          ...resolved.proxy,
+          noProxy: [...new Set([...resolved.proxy.noProxy, ...input.routeTrust.noProxy])],
+        },
+      }
+    : {};
   if (!hasCaInputs) {
     return {
       id: SECURITY_FEATURE_ID,
       config: {
         injectCa: false,
         injectProxy: resolved.injectProxy,
+        localCaTrust: input.routeTrust.localCa,
         cas: [],
-        ...(resolved.injectProxy ? { proxy: resolved.proxy } : {}),
+        ...proxy,
       },
     };
   }
@@ -218,25 +231,15 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
         ),
       );
   }
-  const bundleDigest = sha256Hex(cas.map((ca) => ca.digest).join(""));
-  const bundlePath = join(cacheDirectory, `ca-bundle-${bundleDigest}.pem`);
-  const bundle = cas.map((ca) => (ca.pem.endsWith("\n") ? ca.pem : `${ca.pem}\n`)).join("");
-  yield* input.fileSystem
-    .writeAtomic(bundlePath, bundle)
-    .pipe(
-      mapFailures((cause) =>
-        validationError(input, `could not write its app-cache CA bundle: ${cause.message}`),
-      ),
-    );
 
   return {
     id: SECURITY_FEATURE_ID,
     config: {
       injectCa: cas.length > 0,
       injectProxy: resolved.injectProxy,
+      localCaTrust: input.routeTrust.localCa,
       cas: cas.map(({ path, digest }) => ({ path, digest })),
-      bundlePath,
-      ...(resolved.injectProxy ? { proxy: resolved.proxy } : {}),
+      ...proxy,
     },
   };
 });

@@ -5,7 +5,7 @@ description: Reproduce CI checks locally and inspect their failure artifacts.
 
 # CI runbook
 
-Use this runbook to reproduce a failing CI job and find its diagnostics. Run commands from the repository root with the Bun version pinned in `.bun-version`. A clean checkout or new worktree needs `bun run bootstrap`, which runs `bun install`, `bun run codegen`, and the SDK build, then restores the container helper when another checkout already built it for the same sources. Tests that compile or run the container helper need that helper; see [In-container helper](#in-container-helper) to build it.
+Use this runbook to reproduce a failing CI job and find its diagnostics. Run commands from the repository root with the Bun version pinned in `.bun-version`. A clean checkout or new worktree needs `bun run bootstrap`, which runs `bun install` and `bun run codegen` (including SDK declarations), then restores the container helper when another checkout already built it for the same sources. Tests that compile or run the container helper need that helper; see [In-container helper](#in-container-helper) to build it.
 
 For a pre-PR check, use `bun run gate:pr` as described in the root repository instructions. To investigate a specific failure, go directly to [static checks](#static-checks), [generated schema checks](#generated-schema-and-bundled-codegen-gates), [guide scenarios](#guide-e2e-smoke-subset), or the [docs build](#docs-build). Live provider sections have additional host prerequisites; do not run their setup commands as part of a static-only check.
 
@@ -43,7 +43,7 @@ Complete these mandatory per-PR review requirements, with a row for each platfor
 - [ ] Scenario and recipe suites pass on all six platforms listed above as broader review evidence. The automated recipe jobs run on Linux x64; guide-scenario platform coverage follows the selected profile.
 - [ ] Linux x64 unit tests, e2e smoke, and gating performance suites pass. Performance evidence includes startup and first-output budgets plus compiled renderer whole-process exit duration, piped and under a PTY; the TTY median must not exceed the piped median by more than 150 ms.
 - [ ] Separately measured Linux x64 compiled tooling against an actual running app meets the end-to-end budgets of < 600 ms cold and < 250 ms hot, including provider exec. Record the command, app, provider, binary identity, cold/hot timings, and provider request counts. A host-only tooling benchmark pass does not satisfy this row.
-- [ ] Tests, TypeScript typecheck, Biome/lint, codegen pure drift, schema compatibility, schema/docs generation, and docs build pass. Pure drift success does not establish semantic gate success.
+- [ ] Tests, TypeScript typecheck, Biome/lint, codegen pure drift, schema/docs generation, and docs build pass. Pure drift success does not establish semantic gate success.
 - [ ] Provider, plugin-abstraction, library API, machine-output, deprecation, redaction, managed-file, coexistence, scenario, recipe, and executable-guide contracts pass.
 - [ ] Guide lint, coverage, public transcripts, source-mapper, and guide component-schema gates pass.
 - [ ] Shared boundary gates and command, service, event, deprecation, export, and package-DAG registry drift checks pass.
@@ -81,13 +81,13 @@ Ready pull requests select the highest profile needed by their changed paths:
 | Profile | Changes | Work |
 | --- | --- | --- |
 | `docs` | Markdown/MDX under `docs/`, except `docs/guides/`; site files under `docs/public/`, `docs/src/`, and `docs/test/` | Linux static checks and the docs build |
-| `guides` | Anything under `docs/guides/`, including fixtures | Docs work plus Linux and Windows x64 guide scenarios, live Linux `@smoke`, and their build prerequisites |
+| `guides` | Anything under `docs/guides/`, including fixtures, and `landofile/test/fixtures/golden-corpus-digests.json` | Docs work plus Linux and Windows x64 guide scenarios, Linux guide fixture parity tests, live Linux `@smoke` plus changed guides' e2e scenarios, and their build prerequisites |
 | `runtime` | Other code, recipes, tests, configuration, lockfiles, and unknown paths | Guide work plus the complete unit shards, isolation regressions, and performance budgets |
-| `providers` | Provider and container-runtime paths, service-lando, provider contracts, or the CI selection and generation files | Runtime work plus live Linux x64 provider integration |
+| `providers` | Provider and container-runtime paths, service-lando, provider contracts, `.github/workflows/ci.yml`, local actions, or CI selection and runner scripts | Runtime work plus live Linux x64 provider integration |
 
 Mixed changes select the highest profile: `docs`, `guides`, `runtime`, then `providers`. An empty comparison selects `runtime`; unavailable comparison history selects `providers`. A Git command failure fails selection. Deleted and renamed paths count too. The path rules live in `scripts/ci-selection.ts`. `bun test --changed` is a local convenience, not the merge gate.
 
-The merge queue's `merge_group` event compares the merge group's base and head SHAs using the same path rules as `pull_request`, but caps `providers` at `runtime`, including when comparison history is unavailable. Lower profiles and broad coverage are unchanged. Live Linux x64 provider integration is the longest CI lane, so normal queue runs leave it to pull requests and pushes to `main`. The queue still checks combined changes through unit tests, guides, and schema compatibility. A live-only interaction between merged pull requests is caught by broad coverage on `main`.
+The merge queue's `merge_group` event compares the merge group's base and head SHAs using the same path rules as `pull_request`, but caps `providers` at `runtime`, including when comparison history is unavailable. Lower profiles and broad coverage are unchanged. Live Linux x64 provider integration is the longest CI lane, so normal queue runs leave it to pull requests and pushes to `main`. The queue still checks combined changes through unit tests, guides, and schema artifact checks. A live-only interaction between merged pull requests is caught by broad coverage on `main`.
 
 The queue also runs `container-helper-arm64` and `guide-scenarios-linux-arm64` whenever its profile is `guides` or `runtime`, so an arm64-only guide failure removes the entry from the queue instead of reaching `main`. PRs at `guides` or higher run both jobs when changed paths affect architecture-sensitive planning: host-architecture-sensitive service types, planner and provider capability resolution, app cache refresh, related SDK and scenario provider code, or the SQL Server guide and its fixtures. If comparison history is unavailable, CI selects both jobs. The final `ci` check accepts skips only when those jobs are not selected. The other arm64 and macOS guide platforms stay broad-only.
 
@@ -95,9 +95,25 @@ Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.
 
 First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
 
-Nobody watches a push run on `main`, so its `report-failure` job files failures as an issue. It waits for every job the `ci` check validates, plus `ci` and `deploy-docs`, and reports any of them whose result is not `success` or `skipped`. It uses the same shared reporter as nightly and the maintenance workflows: it comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report. Only the reporter receives `issues: write` (with `actions: read` to quote job logs). A runner lost before its first step is reported too, even though CI reruns that attempt automatically.
+For pushes to `main`, the `report-failure` job in `ci.yml` waits for every job the `ci` check validates, plus `ci` and `deploy-docs`. It reports any result other than `success` or `skipped`, including a runner lost before its first step, even though CI reruns that attempt automatically. It comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report.
+
+Only the reporter receives `issues: write` (with `actions: read` to quote job logs). If you change how failures are reported, check the separate `report-failure` jobs in `ci.yml`, `nightly.yml`, and `_maintenance.yml`.
 
 General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build on Ubuntu 24.04 for their older glibc baseline. The focused install/use/uninstall lifecycle also keeps Ubuntu 24.04 coverage without duplicating the broad test suite.
+
+## Request live guides before review
+
+You can run the [live guide shards](#guide-e2e-smoke-subset) early on an open draft from this repository targeting `main`. The draft needs the repository’s `setup-ci` and `setup-linux-provider` actions and `scripts/ci-prepull-images.ts`. If your branch predates them, update it from `main` first. Sign in to GitHub CLI with write access. In a trusted checkout of Lando 4, replace `123` with your draft number and run the command below.
+
+```bash
+bun run ci-defer 123
+```
+
+The command replaces a standalone `CI-Defer: live-guides` line in the PR description or adds the checklist at the end. Expand **Run optional CI early** for the listed commit. Check **Live guides** to request Linux smoke tests and eligible changed guides. Required CI still runs when you mark the draft ready. The merge queue and CI on `main` stay unchanged.
+
+Follow **View Live guides in PR checks** and open **Check optional CI request** for the run link. Checking the box again links to the original run while its request artifact is retained. To retry a failed or canceled run, keep the box checked and choose **Re-run all jobs** on the original run. Both the original requester and the person retrying need write access.
+
+Unchecking a box leaves an active run alone. To stop it, cancel the optional run in Actions. After a push, run the command again to refresh the commit and clear the box. If you changed the generated text, remove the section including its surrounding HTML comments and run the command again.
 
 ## Static checks
 
@@ -119,7 +135,7 @@ bun run check:runtime-bundle-manifest
 
 Only the Linux x64 static cell runs `bun run typecheck`, including on broad runs. It runs TypeScript 7's `tsc -b` over the whole project graph, including the aggregate test project and the `scripts/` project. The other cells still run the portable gates and applicable host checks.
 
-`bun run codegen:check` regenerates the full ordered codegen catalog and checks catalog-owned outputs, including committed workflows, for drift. Deprecation checks run through `bun run lint`. Dependency audits run separately and never block pull requests.
+`bun run codegen:check` regenerates the catalog outputs and checks them for drift. Edit workflows and local actions directly in `.github/workflows/` and `.github/actions/`. Run `bun test core/test/build/workflow-job-env-contexts.test.ts` to check action pins and local references. Dependency audits run separately and never block pull requests.
 
 `bun run check:boundaries` runs every boundary rule with one file walk and one TypeScript parse per file shared across rules; module edges come from that same parse, while rules may run their own AST visitors. Rule definitions remain in `scripts/boundary/rules/`. Debug one rule with `bun run scripts/check-boundaries.ts <rule-id>`. The per-rule `scripts/check-*.ts` shims remain programmatic test APIs, not package scripts. Replace `<rule-id>` with a rule from the [boundary inventory](../../scripts/boundary/README.md).
 
@@ -137,7 +153,7 @@ Every other test a workflow step runs is a named selection in `scripts/test-sele
 bun run test:selection providers-core-live-2
 ```
 
-The runner starts Bun once with exact paths: listed files, the files a glob matches, and `./dir` for a tree so Bun keeps its own file order. To run a new integration suite in CI, add it to a selection, emit `bun run test:selection <id>` from the workflow generator, and run `bun run codegen`.
+The runner starts Bun once with exact paths: listed files, the files a glob matches, and `./dir` for a tree so Bun keeps its own file order. To run a new integration suite in CI, add it to a selection in `scripts/test-selections.ts`. Make sure the declared job runs `bun run test:selection <id>` with that selection's ID, then run `bun run check:test-ownership`.
 
 Inspect ownership without starting tests:
 
@@ -157,8 +173,10 @@ bun run scripts/test-shards.ts --list
 | `RAW_BUN_TEST` | A workflow step runs `bun test` directly |
 | `UNKNOWN_LOCATION` | A test file sits outside workspace `test/` trees and `scripts/` |
 | `MANUAL_SELECTED`, `MANUAL_STALE` | A `MANUAL_TESTS` entry is also selected, or no longer exists |
+| `EXPECTED_SKIPS_STALE` | An `EXPECTED_SKIPS` entry names a test file that no longer exists |
+| `RESULTS_NOT_UPLOADED` | A job that runs a selection or a unit shard has no `Upload test results` step |
 
-`MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage.
+`MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage. The [CI skip report](#find-tests-that-never-run-in-ci) lists the cases no sampled job ran, and each job's [per-test results](#read-per-test-results) show what it skipped.
 
 Bun 1.4 `--parallel --no-isolate` was tried on the shard runtime and rejected because compiled-binary tests race on a shared outfile. The static matrix emits a `static-checks-scope` notice instead of pretending path-sensitive test layers ran on every platform. Full cross-platform static test portability is outside this matrix.
 
@@ -172,6 +190,44 @@ bun run test:unit:shard 4/4
 ```
 
 In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Raise a test timeout only when comparable history on healthy runners shows that the test itself has become slower and the extra time is justified. If many comparable files slow down together, rerun the job or investigate runner capacity instead. A single slow file or a timeout alone does not establish the cause.
+
+### Read per-test results
+
+Every CI job that runs a selection or a unit shard uploads a `test-results-<job>-<index>` artifact: one JUnit XML report per Bun run, named for the selection ID (`unit.xml` for a shard). Each test case carries its file, line, full name, and whether it passed, failed, was skipped, or is a todo. Download a run's reports instead of reading its log:
+
+```bash
+gh run download <run id> --pattern 'test-results-*' --dir results
+```
+
+Reports from pull request runs are kept for 3 days, and from other runs for 15. To list what one run never ran, such as your pull request's latest CI run:
+
+```bash
+GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --run <run id>
+```
+
+To write the same reports locally, set `LANDO_TEST_RESULTS_DIR` before running a selection or a shard:
+
+```bash
+LANDO_TEST_RESULTS_DIR=$PWD/.local/test-results bun run test:selection library
+```
+
+On a pull request, the advisory `untested-changes` job reads every report in the run and adds a warning on each test your change added or edited that no job ran. A typical cause is a `test.skipIf` whose prerequisite no job provides. The job never blocks the merge. To run the same check before you push, point it at local reports:
+
+```bash
+GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --results .local/test-results --changed-since origin/main
+```
+
+It compares the working tree, including untracked files, with its merge base on `origin/main`. It warns only when every selection that owns the file wrote a report, so run the owning selections, or `bun run test:unit` for unit files, first.
+
+`.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that runs a selection; `check:test-ownership` reports `RESULTS_NOT_UPLOADED` until you do:
+
+```yaml
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+```
 
 ### Inspect test history
 
@@ -255,7 +311,7 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
 
-Whenever the changed set touches `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
+Whenever the changed set touches `sdk/src/schema/` or `scripts/persisted-stores/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
 A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
 
@@ -283,7 +339,7 @@ The selector treats each test preload configured in `bunfig.toml`, and every mod
 
 The selector follows static and statically evaluable imports, re-exports, and `require` calls through workspace exports. A data import, such as a JSON file, selects the tests that import it. A string literal in a test-tree file that names a repository source file, such as `"core/bin/lando.ts"`, `"../../bin/lando.ts"`, the tail of `` `${repo}/core/bin/lando.ts` ``, or the literal segments of `join(repo, "core", "bin", "lando.ts")`, counts as an edge too, because the test may run that file in a child process or read it. It also uses fixture path references as a heuristic, including sibling files in a fixture app directory. Changes to package manifests, TypeScript configuration, Bun configuration, the lockfile, or the Bun version select every shard-eligible test, preserving the shard exclusions. Computed imports, unresolved local modules, runtime file reads, and other generated or configuration effects can leave gaps; import paths through barrels can also select extra tests. Prior import edges are reconstructed only for the changed source paths supplied. If you use `--file` for a deleted module but omit a rewritten importer, that historical edge may be missing. Review the uncertain and unmatched lists before relying on a narrow result. The CI profile still runs its full selected shards.
 
-Heavy meta-suites that re-run generators or other test files (`core/test/scripts/codegen-ci.test.ts`, `core/test/build/linux-acceptance-criteria-10-14.test.ts`) run in the nightly `nightly-tier-unit-tests-linux-x64` job instead of per-PR shards; per-PR workflow drift is covered by `bun run codegen:check` in `static-checks-platform`.
+Heavy meta-suites that re-run other test files (`core/test/build/linux-acceptance-criteria-10-14.test.ts`) run in the nightly `nightly-tier-unit-tests-linux-x64` job instead of per-PR shards; per-PR codegen drift is covered by `bun run codegen:check` in `static-checks-platform`.
 
 ### Test root isolation
 
@@ -292,6 +348,17 @@ Every repository runner that starts `bun test` owns the Lando roots of its test 
 Runners that forward `SIGINT` and `SIGTERM` (`test:selection`, `test:affected --run`, `dev:guides`, and the guide-scenario wrapper) still remove the tree after the interrupted child exits. Interrupting the other runners can leave it.
 
 A bare `bun test <path>` has no runner, so the test preload creates the tree, and only a serial run on Linux removes it, after the last file's `afterAll`. `--parallel`, `--isolate`, `--rerun-each`, `--bail`, and hard signals leave it. Other hosts always leave it: Bun hides `--isolate` and `--rerun-each` from `process.argv` there, so the preload cannot tell when removal is safe.
+
+### Rerun a failing property test
+
+Tests that call `checkProperty` from `test/property.ts` use a fixed seed, so rerunning the file on the same commit generates the same inputs. Set `LANDO_PROPERTY_SEED` to any string to run a different deterministic set:
+
+```bash
+bun test ./sdk/test/yaml/scalar-policy.test.ts
+LANDO_PROPERTY_SEED=7 bun test ./sdk/test/yaml/scalar-policy.test.ts
+```
+
+On failure, the test looks for a simpler input that still fails. Share the commit, the exact command (including any `LANDO_PROPERTY_SEED` value), the `Shrunk input`, and the `Replay` token. The token records the failure and how the input shrank. To reproduce it, rerun the command rather than using the token as the seed.
 
 ## Dependency maintenance
 
@@ -304,7 +371,7 @@ Renovate proposes updates early on Mondays, Central time, and waits until a rele
 - Bun and Effect upgrades wait until you approve them on the Dependency Dashboard. A Bun PR moves `.bun-version`, `constraints.bun` in the Renovate configuration, every `engines.bun`, and `@types/bun` together. Finish it by updating the [runtime-bundle builder pins](#update-the-builder-pins), `BUN_LICENSE_PIN` in `scripts/compiled-binary-notices.ts`, and the Bun version the contributor docs name. For Effect, follow the [Effect upgrade checks](#effect-upgrade-checks).
 - `@opentui/core` stays on 0.8.0 until upstream ships a native build without FFmpeg.
 
-Every action a generated workflow uses is pinned once in `.github/actions/pins.yml`, as a full commit labeled with its release: `owner/repo@<commit> # vX.Y.Z`. Generators read that file through `scripts/action-pins.ts`, and `core/test/build/action-pins.test.ts` fails when a committed workflow uses an action any other way. Renovate moves a pin in that file and in every committed workflow in one PR, writing the same text the generators write, so `codegen:check` passes without a regeneration step. It also proposes a fix when a pin's commit stops matching its release tag. Renovate never edits runner labels, job containers, or action inputs. To add an action or move a pin yourself, edit its line in `pins.yml` and run `bun run codegen`.
+Every third-party action in `.github/workflows/*.yml` and `.github/actions/*/action.yml` is pinned to a full commit SHA labeled with its release: `owner/repo@<commit> # vX.Y.Z`. `core/test/build/workflow-job-env-contexts.test.ts` fails when a workflow or local composite action uses an unpinned third-party action or a broken local reference. Renovate moves pins directly in the workflows and local composite actions, and also proposes a fix when a pin's commit stops matching its release tag. Renovate never edits runner labels, job containers, or action inputs. To add an action or move a pin yourself, edit the YAML directly.
 
 If a dependency update changes a committed generated file, `codegen:check` fails on the Renovate PR. Run `bun run codegen` on that branch and push the result.
 
@@ -316,9 +383,11 @@ Only the trusted audit reporting job receives `issues: write`. Serialized runs p
 
 ### Review stock image updates
 
-The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary. It reports stock images older than 90 days and images whose age it could not determine. The report is advisory: age is not a security verdict, and a registry failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
+The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary or the bot-owned `Stock artifact freshness report` issue. It reports stock images older than 90 days, images whose age it could not determine, catalog versions or pinned defaults that are end-of-life or within 90 days of end-of-life, and active newer upstream product cycles from `endoflife.date` for mapped stock service catalogs and versioned defaults. Node, Tomcat, and Xdebug stay out of the upstream lifecycle list because they have their own bump workflows. For `nginx`, only even-minor stable branches count; for `mssql`, top-level SQL Server engine cycles map to their four-digit year labels; when a catalog key pins a deeper image tag (such as `meilisearch` or `elasticsearch`), the canary checks that pinned tag version as well. When an `endoflife.date` product tracks active LTS cycles at or above the catalog, the canary prefers LTS; otherwise it reports the newest active cycle per major among cycles newer than the catalog. Warnings are grouped to one annotation per category so GitHub's step annotation cap does not hide upstream findings. If an upstream cycle lookup fails, the canary emits one warning, marks the unchecked products in the summary instead of printing `None.`, and still publishes the image age report.
 
-The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag.
+Only the serialized default-branch workflow job receives `issues: write` and passes `--reconcile-issue`. It maintains one bot-owned `Stock artifact freshness report` issue, updating it only when the actionable findings fingerprint changes (ignoring day-count drift), reopening it when findings recur, preserving it without overwriting or closing on major upstream or total-registry lookup outages, and closing it only when every image and upstream check is clean with no lookup failures. Running `bun run scripts/stock-artifact-age-canary.ts` locally without `--reconcile-issue` is read-only. The report is advisory: age is not a security verdict, and a registry or upstream-feed failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
+
+The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag, and it verifies registry config blobs against their SHA-256 digest before reading their creation timestamp.
 
 For a stock image bump, confirm the new reference exists for each supported container architecture, then start an isolated app and exercise the service over its normal protocol. For a stateful service, write data on the old image, rebuild with the new one, and verify that the same data is readable. Record the versions, provider, and result in the PR. A passing plan test proves the selected reference, not that the image starts or can open existing data.
 
@@ -327,6 +396,40 @@ For a stock image bump, confirm the new reference exists for each supported cont
 Open the `CI timing report` issue or the latest `ci-timing-report` workflow summary for the last 24 hours and seven days of `ci.yml` runs. Both show per-job queue and run p50/p90, the share of workflow runs retried, runner-job minutes spent on cancelled attempts, and the slowest job executions. Queue time is measured from job creation to start, not necessarily time spent waiting solely for a runner.
 
 The report runs daily on the default branch and can be dispatched there from Actions. It counts previous attempts of rerun workflows and updates the same bot-owned issue body without posting comments. If GitHub's API cannot supply complete data after retries, the workflow fails without replacing the issue with partial numbers.
+
+## Find tests that never run in CI
+
+Open the `CI skip report` issue, or the latest `ci-skip-report` workflow summary, to see the tests that no sampled CI job ran. Test ownership proves a job selects each test file, but it cannot see a case that `test.skipIf`, a platform guard, or a missing opt-in variable skips in every job that reaches it. This report finds those cases from the jobs' [per-test results](#read-per-test-results).
+
+The workflow reads the last 14 days of `main`. For each workflow that runs Bun tests, it takes one run per day, the one that uploaded the most results, and reads every report in it, including reports from jobs that failed. A test is identified by its file and its full printed name, including `describe` blocks.
+
+| Section | Meaning |
+| --- | --- |
+| Stopped running | Ran earlier in the window, then was skipped on at least two later days. Start here: something changed recently. |
+| New and never ran | First reported in the last three days and skipped every time, such as a new test behind a gate no job opens. |
+| Never ran | Skipped in every collected report, and every selection that owns the file reported it. The issue counts these per file; the summary lists each one. |
+| Unknown | Skipped and never ran, but a selection that owns the file reported no results for it. The table names those selections. |
+| Stale allowlist | An `EXPECTED_SKIPS` entry that no longer covers a test skipped more recently than it ran, or whose tests no report included. |
+
+For each finding, make a job run the test: supply the prerequisite, move the file to a selection whose job has it, or delete a case no host can run. If the skip is intended, add an entry to `EXPECTED_SKIPS` in `scripts/test-ownership.ts`:
+
+```ts
+export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [
+  { file: "<test file>", name: "<describe> > <test>", reason: "<why no CI job runs it>" },
+];
+```
+
+Omit `name` to cover every skipped test in the file. `check:test-ownership` reports `EXPECTED_SKIPS_STALE` when an entry's file is gone.
+
+The report runs daily on the default branch and can be dispatched there from Actions. It opens the bot-owned issue when there are findings, updates it in place, closes it when a run that read every listed run finds nothing, and reopens it when findings return. A run with unreadable results says so in its notes and leaves the issue open. Each run also uploads the whole report as JSON in the `ci-skip-report` artifact.
+
+To preview the report without touching the issue:
+
+```bash
+GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --print
+```
+
+The report goes to stdout and a one-line count to stderr. Add `--window-days <n>` to read a different number of days, `--run <run id>` to read one run, `--results <dir>` to read reports on disk, `--changed-since <rev>` to keep only tests on lines changed since that revision, or `--json <path>` to also write the report as JSON.
 
 ## Tell a skipped gate from a failed one
 
@@ -350,63 +453,24 @@ The `schema-snapshot` job checks both the generated schema artifacts and bundled
 bun run codegen
 ```
 
-After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain` and runs `bun run check:schema-compatibility`. The checkout needs full Git history (`fetch-depth: 0`) because the compatibility checker resolves the base ref.
+After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain`.
 
-A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
+A schema change also reaches tests outside the SDK package: the schema snapshot tests and the persisted-store contract suites under `core/test/build/`. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/` or `scripts/persisted-stores/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
 
 ```bash
 bun run codegen
 bun run test:selection schema-contracts
-bun run check:schema-compatibility
 ```
 
 The preset is a local aid. It claims no CI ownership; `check:test-ownership` admits only prerequisite-free tests the shards already own, and `bun run test:affected` prints the same command as a hint when its changed set touches those paths.
 
-The checker creates a detached temporary worktree at that commit, installs its dependencies from `bun.lock` with `bun install --frozen-lockfile`, runs its codegen catalog to materialize the base schemas, then removes the worktree and underlying OS temp directory.
-
-Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. The checker resolves that ref to one commit, prints it in the summary line (`base=<ref>@<commit>`), and reads the base schemas, store versions, and exceptions there. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings.
-
-Each exception file in `sdk/compatibility-exceptions/` contains a `justification` and `changes`. Names must start with a lowercase letter or digit, contain only lowercase letters, digits, `.`, `_`, and `-`, and end in `.json`; any other `*.json` name fails the check. An approval matches the exact `fingerprint`, `changeKind`, `surface`, and `path`. The fingerprint identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions.
-
-An approval accepts only changes made since the base. A location already approved at the base accepts nothing, even if you move it to another file or change its justification, so a merged exception never approves a later change. A file can contain both live and inherited locations. When a finding is the exact change at the exact location that a base file already approves, the gate reports `BLOCKED` and names that file; land its removal on the base branch before approving the finding again.
-
-When the gate reports findings that need review, run:
-
-```bash
-git fetch origin main
-bun run codegen
-bun run fix:compat-exceptions
-```
-
-The fix command uses the same base as the check, so fetch it and regenerate the schemas first, as above. It writes one draft for changes that need review, excluding blocked findings and rejected reviews, with an empty `justification` and applicable `persistedState` references. Fill in only the justification: until then, the draft accepts nothing. Rerun the command after further schema edits to update the draft.
-
-The command deletes stale drafts and justified files whose path and parsed content match the base. It never edits a justified file. If a write target is no longer a draft or a delete target's content changes during the run, the command stops before applying any edits; rerun it.
-
-`REJECTED REVIEW` names an existing exception that a persisted-store check refused. Correct its `persistedState` or bump the store version, as the finding directs. Unused live exceptions, partly inherited files, and stale drafts warn rather than fail the gate. A pull request ahead of yours in the merge queue can make an exception unnecessary; you can delete it if it is no longer needed.
-
 In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order.
 
-An open PR that added entries to the old `sdk/compatibility-exceptions.json` hits a one-time merge conflict because that file is deleted. Resolve it by deleting the file, then run `bun run fix:compat-exceptions` and copy your justifications into the draft it writes:
-
-```bash
-git rm sdk/compatibility-exceptions.json
-bun run fix:compat-exceptions
-bun run check:schema-compatibility
-```
-
-A family is skipped only when the base commit predates its generator (`scripts/build-schema-snapshot.ts` for SDK and command schemas, `scripts/build-persisted-schema-snapshot.ts` for internal stores). The summary reports per-family skip counts.
-
-For non-persisted schemas, adding values to a proven literal or union set is compatible on inputs and breaking on outputs. Removing values reverses that result. The checker can follow those changes through unchanged object fields, list items, record values (`additionalProperties`), and matching `anyOf` arms. It leaves changes it cannot prove, and changes on strict surfaces without a declared direction, for review.
-
-`scripts/schema-compatibility/internal-stores.ts` registers each internal StateStore bucket's exact decode schema and version constant. The gate regenerates `dist/persisted-schemas/`; to regenerate only those artifacts, run `bun run scripts/build-persisted-schema-snapshot.ts`.
-
-For a proven literal or union widening on a persisted surface, bump each affected store's version above its baseline. That is enough for an input if the gate can verify every version advance. Output and strict surfaces also require a reviewed exception. If the gate cannot determine a baseline, record a reviewed exception even for an input. If the current version is missing, determine it before the gate can accept the exception. Widening needs no payload rewrite, but the store must still read records with older version stamps.
-
-For a narrowing or an unproven change, bump the version and implement the migration in the bucket owner. Whenever a persisted change needs an exception, include the current version of every affected store in `persistedState`, for example `{ "store": "<store-id>", "version": <new-version> }`. If you wrote a migration, explain it in `justification`. The gate checks the version and exception, not whether the store can read older records.
+`scripts/persisted-stores/internal-stores.ts` registers each internal StateStore bucket's exact decode schema and version constant. `core/test/build/persisted-store-roundtrip.test.ts` checks that every registered store decodes and round-trips its wire fixture through `encode -> decode`.
 
 `core/test/build/persisted-store-registration.test.ts` keeps that registry complete. It finds every durable bucket spec in shipped source, meaning an object literal with `key`, `schema`, and `version` whose `root` is not `"userCache"`, and fails with `file:line` until the spec is registered through its entry's `source` or listed with a reason in `UNREGISTERED_DURABLE_BUCKETS`. An entry that no longer matches a spec fails too. Each registered store declares `lifecycle` as a `defineTransitions` table, an obligation table, `"observed"`, `"none"`, or a map from enum field paths to those declarations. The test fails when a `status`, `phase`, or `state` enum sits in a `"none"` store or outside the field map, and when a table never names a value the schema can store.
 
-That fixture is the job's only porcelain path; modifying, deleting, or regenerating it as untracked fails the gate. The SDK schema and command-result schema trees, including both indexes, are ignored derived outputs validated by regeneration and semantic comparison rather than by git status. The job regenerates the command reference (`bun run codegen:command-registry-manifest` then `bun run codegen:command-reference`) and verifies `docs/reference/commands.mdx` with `git diff --exit-code`. It then regenerates the Compose key matrix (`bun run codegen:compose-key-matrix`) and applies the same check to `docs/reference/compose-key-matrix.mdx`. Other focused codegen checks run `bun run codegen:bundled-plugins`, `bun run codegen:bundled-recipes`, and `bun run codegen:mutagen-versions`.
+That fixture is the job's only porcelain path; modifying, deleting, or regenerating it as untracked fails the gate. The SDK schema and command-result schema trees, including both indexes, are ignored derived outputs validated by regeneration and semantic comparison rather than by git status. The job regenerates the command reference (`bun run codegen:command-reference`) and verifies `docs/reference/commands.mdx` with `git diff --exit-code`. It then regenerates the Compose key matrix (`bun run codegen:compose-key-matrix`) and applies the same check to `docs/reference/compose-key-matrix.mdx`. Other focused codegen checks run `bun run codegen:bundled-plugins`, `bun run codegen:bundled-recipes`, and `bun run codegen:mutagen-versions`.
 
 ## Update the paired Tomcat catalog
 
@@ -425,13 +489,13 @@ Regenerate and run the focused checks:
 ```bash
 bun run codegen:tomcat-catalog
 bun run codegen:service-type-reference
-bun test plugins/service-lando/test/tomcat.test.ts plugins/service-lando/test/tomcat-port.test.ts core/test/scripts/tomcat-update.test.ts core/test/scripts/tomcat-catalog.test.ts core/test/build/tomcat-bump-workflow.test.ts
+bun run test:selection tomcat-bump
 LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/test/tomcat-config.integration.test.ts
 ```
 
 Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test builds and starts each major at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
 
-Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit only paired inputs and the generated workflow, not the derived catalog. The daily/dispatch `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, runs focused unit checks before proposing, then explicitly dispatches `ci.yml` on the proposal branch. That CI run includes service-lando live integration tests; the workflow does not auto-merge.
+Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, runs the same test selection, then dispatches `ci.yml` on the proposal branch. That CI run includes service-lando live integration tests. The workflow does not auto-merge.
 
 ## Update the Xdebug pins
 
@@ -455,27 +519,24 @@ The daily `xdebug-bump` workflow builds only changed pins before it opens or upd
 
 ## Extend the internal maintenance workflows
 
-`scripts/maintenance-workflow.ts` renders the shared envelope used by `build-tomcat-bump-workflow.ts`, `build-compose-vendor-bump-workflow.ts`, `build-node-releases-bump-workflow.ts`, and `build-xdebug-bump-workflow.ts`. It owns schedule/manual dispatch, concurrency, the `main` guard, reviewed action pins, frozen install, bot authentication, merge-based rolling-branch reconciliation, owned-path no-op detection and staging, commit/push, PR create-or-edit, explicit `ci.yml` dispatch, and failure issues scoped by `GH_REPO`. It never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. Together they own the `main` guard, frozen install, bot authentication, merge-based rolling-branch reconciliation, owned-path no-op detection and staging, commit/push, PR create-or-edit, optional `ci.yml` dispatch, and failure issues scoped by `GH_REPO`. They never force-push or auto-merge.
 
 The `report-failure` job runs after every run that was not cancelled as a whole, and it is the only job with `issues: write`; it also gets `actions: read` to read job logs. It reports every job whose result is not `success` or `skipped`, so a timeout (reported as `cancelled`), a lost runner (`abandoned`), and any result GitHub adds later all count. When nothing failed, it exits without touching issues. Otherwise it searches open issues in `GH_REPO` for the title `<workflow name> automation failure`, keeps only exact title matches, comments on the oldest match, and files a new issue only when none is open. The issue or comment links the run and lists the failed jobs, marking them `(timed out or cancelled)` or with their result name, such as `(abandoned)`. For up to five failed jobs it then names the step that failed and quotes the last 30 log lines up to where the first failed step exited (or the last error, for a job that was cut off), with timestamps, colors, group markers, and blank lines removed and long lines cut. GitHub has already masked secrets in those logs. Each request has a 20-second limit and at most eight logs are tried, so the report always has time to file. When the jobs or a log cannot be read, or GitHub rejects the quoted body, the report is filed with just the run link and failed jobs.
 
 The automation owns the PR title and the body text between `<!-- maintenance-report:start -->` and `<!-- maintenance-report:end -->`. A marker counts only when it starts a line, so a sentence can quote one. Text outside the markers survives every run, so put review notes and `Closes #N` lines there. The section ends at the first end marker and starts at the nearest start marker above it. If no start marker comes before the first end marker, the next run replaces the whole body with the marked report.
 
-Each consumer supplies its identity, schedule, branch, owned paths, and two trusted repository-authored shell hooks. `prepare` runs after branch reconciliation and may exit successfully when discovery finds nothing to do. The envelope then checks both working-tree and pending-branch owned-path differences. `checkAndReport` runs before any publication and must set `TITLE` (also the commit message) and `BODY_FILE`. Hook failures stop publication.
+Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. The runner then checks both working-tree and pending-branch owned-path differences. `check-and-report` runs before any publication and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Hook failures stop publication.
 
 Owned-path detection includes staged and untracked outputs. Commits include only owned paths, even when a hook stages an unrelated file.
 
 Tomcat keeps paired candidate validation in `update:tomcat`, captures the `main` baseline, runs codegen and focused candidate checks, and reports baseline changes. Compose keeps stable-tag selection through `selectNewerComposeGoTag`, skips schema fetching when current without a pending bump, reconciles pending bumps even without a newer tag, and reports schema-key differences with a versioned title. Compose also runs `check:compose-coverage`, only to report: the report leads with any key paths that still need a disposition, and a failing gate never blocks the proposal. Classification stays with a person.
 
-To add another internal consumer, keep discovery, updating, checks, and reporting in its generator's local hooks; declare only paths it owns. Reuse the envelope rather than adding pipeline modes or a public configuration surface. Keep each real generator in `scripts/codegen-catalog.ts`; the shared renderer is not a generator entry. Regenerate YAML through the consumer generator, never by hand.
-
-Run the bounded shell coverage with:
+To add another internal consumer, create a small caller workflow under `.github/workflows/` that calls `./.github/workflows/_maintenance.yml` with only the paths it owns and its local hooks. Verify workflow syntax, pinning, and test bindings with:
 
 ```bash
-bun test core/test/build/maintenance-workflow.test.ts core/test/build/maintenance-workflow-renderer.test.ts core/test/build/tomcat-bump-workflow.test.ts core/test/build/compose-vendor-bump-workflow.test.ts
+bun test core/test/build/workflow-job-env-contexts.test.ts
+bun run check:test-ownership
 ```
-
-The POSIX behavioral tests use Bash, Git, and jq. `core/test/build/support/maintenance-workflow-harness.ts` exports isolated real-Git/local-bare-remote fixtures with fake GitHub and domain I/O, plus extracted generated scripts for driver or PTY checks. It changes no global Git configuration or process cwd. Native shell cases skip Windows; YAML checks remain portable.
 
 ### Finish a Compose bump
 
@@ -627,6 +688,18 @@ Replace both example paths with your compiled binaries. The runner starts fresh 
 
 The JSON identifies each binary by path, byte size, and SHA-256 after timing finishes. It also records the runner's Bun version, host OS, architecture and kernel, and before/after CPU load and available Linux cgroup or pressure readings. Record the Bun compiler version used to build each binary separately; the runner cannot infer that provenance. Processes use isolated Lando roots without warmups or retries. The OS page cache remains unmanaged, so these are not cold-disk measurements. Inspect load and pressure evidence before attributing a difference to code.
 
+### Compare a change on a noisy host
+
+If a stored baseline fails on your machine, time the base and candidate in alternating order instead. Build `core/dist/lando` in both worktrees. From the candidate worktree, replace `../base` with the path to the base worktree:
+
+```bash
+bun run bench:paired --base '["../base/core/dist/lando","shellenv"]' \
+  --candidate '["./core/dist/lando","shellenv"]' \
+  --expect-stdout LANDO_USER_DATA_ROOT --budget-ms 5 --control
+```
+
+Each side gets fresh Lando roots and a new process per run. Commands are JSON argv arrays, so the timing covers the executable and not a shell. A positive delta means the candidate took longer. `pass` (exit 0) means the upper 95% confidence bound on the mean paired delta is within budget; `fail` (1) means even the lower bound exceeds it. Otherwise the result is `inconclusive` (2). The base-against-base control also makes the result inconclusive if its interval extends outside ±half the budget. Rerun with more pairs, for example `--pairs 120` instead of the default 60. This is a local comparison, not a replacement for CI budgets.
+
 ## Workflow performance history
 
 The `workflow-performance` workflow times real workflows end to end with the compiled binary on the `linux-x64` and `linux-arm64` managed-runtime readiness cells. Start-class lanes are cold first start, warm stop/start, no-op start (`noop-start`), and unchanged rebuild. Heavy lanes are MySQL and PostgreSQL import and snapshot restore, plus the Drupal and Rails journeys. Every sample gets fresh Lando roots and owned app identities. Its images are pre-pulled and the global services its app needs are started before timing, so cold start measures the app's own startup rather than image downloads or the one-time global service build.
@@ -653,7 +726,7 @@ Each job restores the current-commit runtime bundle from the same Actions cache 
 
 ## npm dev package publishing
 
-The generated GitHub release workflow does **not** publish npm. It only publishes unsigned `v4.0.0-dev.N` GitHub prerelease binaries. `scripts/prepare-npm-dev-packages.ts` rewrites checkout versions to `4.0.0-dev.N` and the `dev` tag. Live npm dev package publishing is the manual `scripts/release.ts` orchestrator. That orchestrator uses npm trusted publishing through GitHub OIDC (`id-token: write`) and does not use a local `NPM_TOKEN` or `NODE_AUTH_TOKEN` path.
+`.github/workflows/release.yml` publishes unsigned `v4.0.0-dev.N` GitHub prerelease binaries, **not** npm packages. `scripts/prepare-npm-dev-packages.ts` rewrites checkout versions to `4.0.0-dev.N` and the `dev` tag. Live npm dev package publishing is the manual `scripts/release.ts` orchestrator. That orchestrator uses npm trusted publishing through GitHub OIDC (`id-token: write`) and does not use a local `NPM_TOKEN` or `NODE_AUTH_TOKEN` path.
 
 The package job builds workspace artifacts first:
 
@@ -664,7 +737,6 @@ bun run --filter='@lando/container-runtime' build
 bun run --filter='@lando/state-store' build
 bun run --filter='@lando/landofile' build
 bun run --filter='@lando/core' typecheck
-bun run --filter='@lando/core' build:manifest
 ```
 
 Packaging plan: `@lando/sdk`, `@lando/container-runtime`, `@lando/state-store`, `@lando/landofile`, `@lando/core`, and each bundled plugin package are published to the npm `dev` tag at the same `4.0.0-dev.N` version. The manual orchestrator rewrites temporary checkout `workspace:*` dependency ranges to that exact dev version before the dry-run and real publish.
@@ -707,7 +779,7 @@ bun run test:selection services-lando-package-installs
 
 Setup needs `/run/user/$(id -u)` (owned by you, mode 0700) or an `XDG_RUNTIME_DIR` with the same properties as the base for the runtime's private directory; it does not use that base directly.
 
-Any manual `podman` command against the managed runtime must join the service's private runtime directory. The service records it in `$LANDO_USER_DATA_ROOT/runtime/run/podman.pid.launch.json` under `.env.XDG_RUNTIME_DIR`; read it with `jq` and export it as `XDG_RUNTIME_DIR` before the command, as above and as the generated workflows do through `landoManagedPodmanRuntimeDirCommands` in `scripts/build-ci-workflow.ts`. A different `XDG_RUNTIME_DIR` makes Podman start a second rootless user namespace and pause process against the same `--root` storage, which corrupts the running service's view of its containers.
+Any manual `podman` command against the managed runtime must join the service's private runtime directory. The service records it in `$LANDO_USER_DATA_ROOT/runtime/run/podman.pid.launch.json` under `.env.XDG_RUNTIME_DIR`; read it with `jq` and export it as `XDG_RUNTIME_DIR` before the command, as above and as the CI workflows and `scripts/ci-prepull-images.ts` do. A different `XDG_RUNTIME_DIR` makes Podman start a second rootless user namespace and pause process against the same `--root` storage, which corrupts the running service's view of its containers.
 
 To run the nginx route, compensation failure, and service certificate suites against a Podman bridge, use a compiled CLI and leave Lando root overrides, `LANDO_TEST_USE_REAL_ROOTS`, and `LANDO_TEST_NGINX_PRIVATE` unset. If the bridge runs in another VM or WSL distro, set `TMPDIR` to a directory both sides can access at the same path so Podman can bind-mount the fixtures.
 
@@ -857,11 +929,19 @@ exclude a document that has a Landofile-specific key such as `services` or `tool
 For an intentionally invalid fixture, put `# lando-lint: expect-invalid REASON`
 on its first physical line. A UTF-8 BOM before the comment and CRLF line endings
 are accepted. Leading blank lines or license comments make the marker misplaced
-and produce `guide.fixture.landofile-marker-placement`. Every marker asserts a
+and produce `guide.fixture.landofile-marker-placement`. A marker asserts a
 native authoring failure; its reason never selects another dialect, even when it
 starts with `lando3`. A body that validates produces
 `guide.fixture.landofile-unexpected-valid`. Keep the negative body invalid rather
 than hiding it behind a skip.
+
+A full Landofile that decodes but deliberately fails `lando app:config:lint`
+uses `# lando-lint: expect-invalid app:config:lint <rule>@<path> ...` instead,
+listing each distinct error rule and field path (`@.` for none). It must still
+pass schema checks. The fixture lint/plan parity suite fails when its error
+rules or paths change, and `lint:guides` reports
+`guide.fixture.landofile-marker-scope` when the marker sits on a fragment. See
+[Register a new fixture](./guide-authoring.md#register-a-new-fixture).
 
 Only a standalone `nolint` fence metadata token opts out. A title such as
 `title="nolint-example.yaml"` or a quoted value containing `nolint` does not.
@@ -870,7 +950,7 @@ Only a standalone `nolint` fence metadata token opts out. A title such as
 
 `bun run check:guide-drift` fails when a change touches a source path that `scripts/guides/home-guides.ts` assigns to a feature, and touches neither that feature's home guide nor a file under the guide's `docs/guides/<guide-id>/fixtures/` directory. A deleted or renamed-away path that several features' patterns still match counts for every one of them, so each of their home guides has to change. [Register coverage](./guide-authoring.md#register-coverage) covers the map and how to satisfy the gate.
 
-In CI the gate is the `Check guide drift` step of the `guide-scenarios-<platform>` jobs. It runs on `pull_request` events only, so a merge-queue run does not execute it. Editing the pull request body does not start a new run: after you add or change a skip line, re-run the job that hosts the step (`guide-scenarios-<platform>`, or `guide-scenarios-linux-x64-runner` on Linux x64). The step passes the pull request's base and head SHAs as `GUIDE_DRIFT_BASE_SHA` and `GUIDE_DRIFT_HEAD_SHA`, reads the pull request body with `gh pr view`, and exports it as `GUIDE_DRIFT_PR_BODY`. The step reads these inputs differently:
+In CI the gate is the `Check guide drift` step of the `guide-scenarios-<platform>` jobs. It runs on `pull_request` events only, so a merge-queue run does not execute it. Editing the pull request body does not start a new run: after you add or change a skip line, re-run the job that hosts the step (`guide-scenarios-<platform>`, or `guide-scenarios-linux-x64-runner` on Linux x64). A cell that runs as several legs (see [Guide e2e smoke subset](#guide-e2e-smoke-subset)) runs the step in every leg, so re-run all of its failed legs. The step passes the pull request's base and head SHAs as `GUIDE_DRIFT_BASE_SHA` and `GUIDE_DRIFT_HEAD_SHA`, reads the pull request body with `gh pr view`, and exports it as `GUIDE_DRIFT_PR_BODY`. The step reads these inputs differently:
 
 | Input | Where it comes from |
 | --- | --- |
@@ -894,7 +974,13 @@ It compares the merge base of `HEAD` and `origin/main` with the files on disk. T
 
 ## Guide e2e smoke subset
 
-The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64. PRs changing architecture-sensitive planning paths and merge-queue runs of those profiles add Linux arm64 (see [the CI tier table](#choose-the-ci-tier)). Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs. Each job runs the full `bun run codegen` (there is no standalone guide-scenario codegen step; `core/test/build/ci-workflow.test.ts` asserts one is absent), validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the source-mapped guide scenario wrapper so failures annotate the MDX source.
+The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64. PRs changing architecture-sensitive planning paths and merge-queue runs of those profiles add Linux arm64 (see [the CI tier table](#choose-the-ci-tier)). Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs.
+
+Each job uses `.github/actions/setup-ci` with `codegen: 'true'` to run `bun run codegen`, which includes guide scenarios. The job validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the guide scenario wrapper so failures annotate the MDX source. The Linux x64 job also runs `bun run test:selection guide-fixtures` (golden corpus, provenance invariant, Landofile schema parity, and fixture lint/plan parity), so guide fixture and digest changes are validated without widening the PR to full `runtime` unit shards. The macOS Intel job selects `--non-live`, which leaves out files whose scenarios are all e2e and would only be skipped.
+
+Windows x64 and macOS Intel run two shards each. Windows arm64 runs three. Each shard passes `--shard=<i>/<n>` to the wrapper. Bun distributes the selected files round-robin in path order, so each file runs in exactly one shard. A failed shard fails the platform job and the `ci` check.
+
+When a platform's p90 exceeds 75% of its 30-minute cap, increase the shard count in `.github/workflows/ci.yml` rather than raising `timeout-minutes`. In that job, extend `strategy.matrix.shard` and set the denominator in `--shard=<i>/<n>` to the new number of entries. Each extra shard uses another runner.
 
 The wrapper runs scenario-layer files in isolated Bun worker processes, using the available CPU count up to eight workers by default. Set `--parallel=N` to choose a worker count. For ordinary (non-live) runs every worker shares one wrapper-owned Lando root tree, removed after the child is reaped (see [test root isolation](#test-root-isolation)). Tests within a worker remain serial by default (`--max-concurrency=1`). Runs with `LANDO_GUIDE_E2E=1` or a test-name pattern containing `[e2e]` force one worker and one test at a time, including when concurrency flags are supplied, because those scenarios share a real Podman socket.
 
@@ -908,7 +994,7 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 `bun run check:public-transcripts` is also a standalone clean-tree gate. When `dist/transcripts/public/guides` is empty after `bun run clean` or on a fresh clone, the command deterministically emits the public transcript corpus before checking its inventory. Existing or partially populated corpora are checked without regeneration, so missing-artifact diagnostics remain actionable. The generated corpus is gitignored and must not be committed.
 
-The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. With `--shard=<i>/<n>`, it splits them the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. A scenario with no recorded duration uses the median of the recorded ones. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set; regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. On `pull_request` and `merge_group` runs, CI also passes `--include-changed` with `CI_BASE_SHA` (`HEAD^1` on `pull_request`, or `merge_group.base_sha`) and `CI_HEAD_SHA`, which adds Linux-eligible non-`@smoke` `[e2e]` scenarios for guides affected by the diff. To keep shards inside the 30-minute job cap, scenarios whose authored timeout exceeds 10 minutes (`600000` ms) or that require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`) are deferred to nightly with a `guide-e2e-changed` notice; when more than 6 eligible extra scenarios are affected, the wrapper skips all extra scenarios with a notice and runs `@smoke` only. If comparison history cannot be resolved, it emits a warning and falls back to `@smoke` only; non-git failures and missing generated files still fail closed. With `--shard=<i>/<n>`, it splits them the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. An untimed `@smoke` file uses the median of the recorded `@smoke` ones, and an extra changed-guide scenario weighs at least that median or a quarter of its authored timeout so slower scenarios balance onto lighter shards. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set (extra changed scenarios never mask a stale timing entry); regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
 
 Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
 
@@ -956,23 +1042,25 @@ LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun run test:selection nightly-provide
 
 Failures upload `provider-lando-e2e-diagnostics-linux-x64` with the Podman service log, the guide internal transcripts, and recent journal output. The job has a 90-minute timeout, including room for six additional Composer install scenarios at about three minutes each.
 
-On scheduled nightly runs on `main`, `report-failure` waits for every other job and reports every job whose result is not `success` or `skipped`, even when other dependencies were skipped. It uses the same shared step as the maintenance workflows, so a timeout is listed as `(timed out or cancelled)` and a lost runner as `(abandoned)`. A run with no failed job and a run cancelled as a whole file nothing. It searches open issues for the exact title `nightly automation failure`, comments on the oldest match, and creates an issue assigned to `AaronFeledy` only when none is open. The issue or comment names the failed jobs, links the workflow run, and quotes the failing step's last log lines for up to five failed jobs. Only the reporter receives `issues: write` (with `actions: read` to read those logs); the workflow keeps `contents: read`. Manual dispatches and runs on other branches do not file reports.
+On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
+
+The reporter searches open issues for the exact title `nightly automation failure`, comments on the oldest match, and creates an issue assigned to `AaronFeledy` only when none is open. The issue or comment names the failed jobs, links the workflow run, and quotes the failing step's last log lines for up to five failed jobs. Only the reporter receives `issues: write` (with `actions: read` to read those logs); the workflow keeps `contents: read`.
 
 ## Nightly source-store acceptance
 
-The nightly workflow runs compiled source-store acceptance on `linux-x64`, `darwin-arm64`, and `windows-x64`. Each `source-store-acceptance-<platform>` job downloads the current run's container helper, rebuilds the command registry manifest, compiles that platform's CLI the same way `build-<platform>` does in `ci`, points `LANDO_TEST_COMPILED_CLI` at the binary (including the Windows `.exe`), and runs `core/test/build/source-store-acceptance.integration.test.ts`. Every job checks `git --version`; the Windows job also requires `git-http-backend` under `git --exec-path` because the suite serves bare repos through Git's CGI backend. The ownership inventory assigns this suite to the nightly source-store jobs, so PR unit shards exclude it.
+The nightly workflow runs compiled source-store acceptance on `linux-x64`, `darwin-arm64`, and `windows-x64`. Each `source-store-acceptance-<platform>` job downloads the current run's container helper, compiles that platform's CLI the same way `build-<platform>` does in `ci`, points `LANDO_TEST_COMPILED_CLI` at the binary (including the Windows `.exe`), and runs `core/test/build/source-store-acceptance.integration.test.ts`. Every job checks `git --version`; the Windows job also requires `git-http-backend` under `git --exec-path` because the suite serves bare repos through Git's CGI backend. The ownership inventory assigns this suite to the nightly source-store jobs, so PR unit shards exclude it.
 
 ## Provider matrix
 
 The `provider-matrix` workflow runs weekly, on manual dispatch, on pull request when provider-matrix or Docker exec paths change, and automatically after the runtime-bundle publisher successfully repins the committed runtime-bundle manifest on `main`. The publisher dispatch uses the GitHub Actions API (`gh workflow run provider-matrix.yml --ref main`) because its manifest-repin push uses `github.token` and does not trigger another `push:` workflow.
 
-Pull requests build the container helper and run `provider-contracts-docker-latest`, not the full matrix. That job selects the `docker-engine-linux-latest` cell to test exec file permissions against the current Docker Engine. The job-level `if` filters by event name, not `matrix.cell`, because GitHub evaluates it before expanding the matrix.
+Pull requests build the container helper and run `provider-contracts-docker-latest`, not the full matrix. Changes to `.github/actions/setup-ci/action.yml` also trigger these jobs because both use that action. The Docker job selects the `docker-engine-linux-latest` cell to test exec file permissions against the current Docker Engine. The job-level `if` filters by event name, not `matrix.cell`, because GitHub evaluates it before expanding the matrix.
 
 Cells cover Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack surfaces, plus the Lando-managed Podman 6 runtime. Native machine lifecycle cells separately cover managed Lando and system Podman machines on macOS and Windows. The matrix is structured provider acceptance, not advisory contract-only coverage. Each cell writes a JSON report with a `passed`, `failed`, or `skipped` outcome; release-blocking cells fail the workflow when they fail or skip. Advisory desktop-only cells still emit a `::notice` skip on GitHub-hosted runners so maintainers can mirror them on prepared self-hosted runners.
 
 The native machine cells are advisory because GitHub-hosted macOS and Windows runners do not provide a dependable nested-virtualization contract. Prepared runners opt in with `LANDO_TEST_PROVIDER_LANDO_MACHINE_LIFECYCLE=1` or `LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE=1`; `LANDO_TEST_PODMAN_COMMAND` may select the prepared Podman binary. Missing opt-in, unsupported hosts, and absent Podman tooling produce structured skips. Once opted in with tooling present, start/stop/restart/destroy failures are recorded as failed cells, never passes. The Docker Engine, Lando-managed Linux, and system Podman 6 Linux cells remain release-blocking.
 
-Every cell regenerates derived sources before acceptance so plugin tests can import generated bundled modules. The system Podman 6 Linux cell installs Podman from the Homebrew `podman` formula (Podman >= 6.0.0 with Netavark v2, Aardvark-dns v2, `passt`/pasta, `crun`, and `conmon`) because Ubuntu 24.04 apt ships Podman 4.9.x. The install and `podman --version` floor assertion steps live in `scripts/ci-podman-install.ts`. The cell starts the API service with an `oom_score_adj` floor of 100, matching the systemd user manager that runs `podman.socket`. This makes CI catch exec regressions that only appear under that floor, such as crun 1.31 with Podman before 6.2.1. The `docker-engine-linux-latest` cell runs on `ubuntu-26.04` and installs unpinned `docker-ce` from Docker's apt repository. It then asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed: a missing, skipped, or failed check fails the job even though the cell is not marked release-blocking. Keep this cell out of required status checks until it has a record of passing on `main`.
+Every cell regenerates derived sources before acceptance so plugin tests can import generated bundled modules. The system Podman 6 Linux cell installs Podman from the Homebrew `podman` formula (Podman >= 6.0.0 with Netavark v2, Aardvark-dns v2, `passt`/pasta, `crun`, and `conmon`) because Ubuntu 24.04 apt ships Podman 4.9.x. The install and `podman --version` floor assertion steps live in `.github/workflows/provider-matrix.yml`. The cell starts the API service with an `oom_score_adj` floor of 100, matching the systemd user manager that runs `podman.socket`. This makes CI catch exec regressions that only appear under that floor, such as crun 1.31 with Podman before 6.2.1. The `docker-engine-linux-latest` cell runs on `ubuntu-26.04` and installs unpinned `docker-ce` from Docker's apt repository. It then asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed: a missing, skipped, or failed check fails the job even though the cell is not marked release-blocking. Keep this cell out of required status checks until it has a record of passing on `main`.
 
 Release-blocking installable cells run the relevant provider contract suite plus live acceptance checks for setup readiness, app bring-up/bring-down, exec, logs, inspect/health, image resolution, and volume cleanup:
 
@@ -1007,7 +1095,7 @@ If assembly reports a Bun pin mismatch, install and run the Bun version committe
 
 ### Update the builder pins
 
-Each toolchain version is an `ARG` at the top of `scripts/runtime-bundle-builder/Dockerfile`: `GO_VERSION`, `RUST_VERSION`, and `BUN_VERSION`. Change a version together with its image digest on the matching `FROM` line; the Rust toolchain path and the in-build version checks read the same `ARG`. `BUN_VERSION` must equal `.bun-version`, and the assembler refuses to build when they differ, so change both in one reviewed toolchain update. The signed snapshot is `UBUNTU_SNAPSHOT` in `scripts/runtime-bundle-builder/prerequisites.sh`, and the Noble base image must predate it; `core/test/build/runtime-bundle-supply-chain.test.ts` checks that ordering. Verify component and license SHA-256 values before updating `plugins/provider-lando/runtime-bundle-sources.json`. Then regenerate workflows and run `bun run codegen:check` and the focused bundle tests.
+Each toolchain version is an `ARG` at the top of `scripts/runtime-bundle-builder/Dockerfile`: `GO_VERSION`, `RUST_VERSION`, and `BUN_VERSION`. Change a version together with its image digest on the matching `FROM` line; the Rust toolchain path and the in-build version checks read the same `ARG`. `BUN_VERSION` must equal `.bun-version`, and the assembler refuses to build when they differ, so change both in one reviewed toolchain update. The signed snapshot is `UBUNTU_SNAPSHOT` in `scripts/runtime-bundle-builder/prerequisites.sh`, and the Noble base image must predate it; `core/test/build/runtime-bundle-supply-chain.test.ts` checks that ordering. Verify component and license SHA-256 values before updating `plugins/provider-lando/runtime-bundle-sources.json`. Then run `bun run codegen:check` and the focused bundle tests.
 
 ### Change a carried source patch
 
@@ -1035,7 +1123,7 @@ CI downloads the x64 archive into provider integration and guide scenarios. Nigh
 
 Compile smoke and relocated-binary smoke do not satisfy live `lando setup` or `lando doctor`. Live host readiness is a separate gate.
 
-The generated workflow is `.github/workflows/platform-readiness.yml`, produced by `scripts/build-platform-readiness-workflow.ts`. Do not hand-edit the YAML.
+The workflow is `.github/workflows/platform-readiness.yml`.
 
 `platform-readiness` runs on a schedule from `main`, never on pull requests. Maintainers can manually dispatch it from any branch in this repository to check readiness before merging. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`.
 
@@ -1063,7 +1151,7 @@ CI/release platform id `windows-x64` is not the runtime host key `win32-x64`. Ke
 
 The live Drupal recipe path is a separate gate from compile smoke and from linux-x64 guide e2e `@smoke`.
 
-The generated workflow is `.github/workflows/drupal-journey.yml`, produced by `scripts/build-drupal-journey-workflow.ts`. Do not hand-edit the YAML. The gate script is `scripts/drupal-journey.ts`.
+The workflow is `.github/workflows/drupal-journey.yml`. The gate script is `scripts/drupal-journey.ts`.
 
 The live path is `lando init --recipe drupal`, `lando start` (first start scaffolds Drupal and Drush), and `lando info`. It checks `lando drush --version` and `lando dr --version`, installs a site with `lando drush site:install` against MariaDB, checks that `lando drush status --field=uri` is one of the app URLs `lando info` lists, runs `lando dr cache:rebuild` on the installed site, then runs `lando destroy -y`. It runs on all six compile targets.
 
@@ -1077,7 +1165,7 @@ Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_RO
 
 The live Rails recipe path is a separate gate from compile smoke and from linux-x64 guide e2e `@smoke`.
 
-The generated workflow is `.github/workflows/rails-journey.yml`, produced by `scripts/build-rails-journey-workflow.ts`. Do not hand-edit the YAML. The gate script is `scripts/rails-journey.ts`.
+The workflow is `.github/workflows/rails-journey.yml`. The gate script is `scripts/rails-journey.ts`.
 
 The live path is `lando init --recipe rails`, `lando start`, `lando info`, README tooling (`lando rails` / `lando bundle`), then `lando destroy -y`. It runs on all six compile targets.
 
@@ -1099,7 +1187,13 @@ Do not run this purge scenario on a workstation or shared runtime. Isolated Land
 
 ## Platform acceptance
 
-Live evidence covers all six compile targets, not Linux x64 only. Compile smoke is not acceptance. Live `lando setup` and `lando doctor` run in `platform-readiness`. The Drupal canonical journey runs in `drupal-journey`. The Rails canonical journey runs in `rails-journey`. Each generated workflow covers all six compile targets. Darwin and Windows cells are fail-closed self-hosted `lando-virt` jobs; a missing runner is an error, not a skip. Main, manual CI, and PRs changing the root `.bun-version` run the broad hosted matrix; other PRs select their smaller path-based profile. Nightly cron owns full provider-lando e2e on Linux x64; the weekly provider matrix owns cross-engine acceptance coverage.
+Compile smoke is not acceptance. Each of these workflows covers all six compile targets:
+
+- Live `lando setup` and `lando doctor` run in `platform-readiness`.
+- The Drupal canonical journey runs in `drupal-journey`.
+- The Rails canonical journey runs in `rails-journey`.
+
+Darwin and Windows cells use self-hosted `lando-virt` jobs, where a missing runner is an error, not a skip. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64. The weekly provider matrix owns cross-engine acceptance coverage.
 
 ## Docs build
 
@@ -1139,7 +1233,6 @@ Approve the Effect update on Renovate's Dependency Dashboard. The pin lives in t
 ```bash
 bun run bootstrap
 bun run codegen:check
-bun run check:schema-compatibility
 bun run typecheck
 bun run test:selection effect-upgrade
 bun run dev:guides docs/guides/agent-native/mcp.mdx --once

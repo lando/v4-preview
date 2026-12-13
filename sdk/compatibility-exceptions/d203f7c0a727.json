@@ -1,0 +1,201 @@
+{
+  "justification": "Additive widening of the service build block on top of build steps beside a Dockerfile and build.prepare: a build.artifact object step accepts an optional sources list of git repositories (git, ref, path), and ArtifactBuildScript is published for that step form. build.app and build.prepare steps are unchanged and every Landofile valid before decodes to the same value; outputs that echo a Landofile carry sources only when the author wrote it.",
+  "changes": [
+    {
+      "fingerprint": "sha256:1137ec5553367b3442fd86f547ab2a87cab1e601b470e0354b62ce35375370e9",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:22b9ff640d85d93dc0ce4e22e89f102817a72463716585a5bc1b18e02ec30cf3",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:4a0799afcbf5ac83b26a5f0ff068654ec211d9051b25effe48bf45bc240749f2",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:6600e222d1729954ce152b6fcd7e76dcba21a45bafe4e1f2effe4dfbfdb2a152",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:725690c7a2ea875b5404b5c363e5d3c7dc68a33f5401433566e0652faef5a4f3",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:7cb480a0d06ada0740d92944998649c8edc43bf7943788814183c70caf1142ee",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:94bfd0192d04a91f3f52b6239195d77f660d71500a2fd182939a2522fdbf5803",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9c350fd4eebe04a10e7f7d86539298597af448881036c3a3c3337b763b48aae7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9f381deac9e8472cd961df3ddd630212a5ca1c1c0881dac315312c23084e6515",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:d434150cb2617cf04d882c5df0a0476560bcc5b202eef996c46267894a062d36",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:e1be1c01a2fe792fd8fbb562cd3e8b588b03f93005e6d25c46e06018dc288baf",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:e6a2686390a7550f32b1b6dee8e5596a846a35449780ddf81144044e6f48a974",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:MinIOServiceConfig",
+          "path": "$.build.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfig",
+          "path": "$.build.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfigInput",
+          "path": "$.build.anyOf"
+        }
+      ]
+    }
+  ]
+}

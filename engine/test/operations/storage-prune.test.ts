@@ -25,7 +25,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
@@ -44,10 +44,12 @@ import {
   webStore,
 } from "./storage-reset-app-support.ts";
 
-const without = (...names: readonly string[]): AppPlan => ({
-  ...desired,
-  stores: desired.stores.filter(({ name }) => !names.includes(name)),
-});
+const without = (...names: readonly string[]): AppPlan =>
+  makeAppPlanFixture({
+    ...desired,
+    stores: desired.stores.filter(({ name }) => !names.includes(name)),
+    primaryService: desired.primaryService,
+  });
 
 const pruneFixture = (options: Parameters<typeof fixture>[0] = {}) => {
   const provider = options.provider ?? resetProvider();
@@ -88,17 +90,18 @@ test("removes only unused volumes of this app root and keeps planned and agent r
     { name: "agent-relay", scope: "service", kind: "data" },
     { name: "other-root", scope: "service", kind: "data" },
   ];
-  const prior: AppPlan = {
+  const prior: AppPlan = makeAppPlanFixture({
     ...desired,
     services: {
       ...desired.services,
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         mounts: [volumeMount(webStore, "/data"), ...extra.map(({ name }) => volumeMount(name, `/${name}`))],
-      },
+      }),
     },
     stores: [...desired.stores, ...extra],
-  };
+    primaryService: desired.primaryService,
+  });
   const provider = makeTestRuntimeProvider({
     volumeLabels: (app, store, generation) => ({
       ...volumeCreationLabels(

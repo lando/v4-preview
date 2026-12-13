@@ -3,20 +3,20 @@ import { ToolingInputRevision } from "@lando/sdk/schema";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import {
-  type CommandHelpEntry,
   type CommandHelpOptions,
+  type CommandHelpSpec,
   type ToolingHelpEntry,
   renderCommandHelp,
   renderToolingHelp,
 } from "../../src/cli/cli-help.ts";
-import { commandStructureExample } from "../../src/cli/compiled-argv.ts";
-import { builtInCommandNames } from "../../src/cli/help-names.ts";
+import { builtInCommandNames } from "../../src/cli/cold-help.ts";
+import { commandStructureExample } from "../../src/cli/command-input.ts";
 import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
 /** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
-const renderHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions) =>
-  renderCommandHelp(entry, builtInCommandNames(entry.spec.id), options);
+const renderHelp = (spec: CommandHelpSpec, options?: CommandHelpOptions) =>
+  renderCommandHelp(spec, builtInCommandNames(spec.id), options);
 
 /** Help for a task reached by its own name and its canonical id. */
 const renderTask = (entry: ToolingHelpEntry) =>
@@ -25,7 +25,7 @@ const renderTask = (entry: ToolingHelpEntry) =>
 const requireBuiltIn = (token: string) => {
   const entry = resolveBuiltInCommand(token);
   if (entry === undefined) throw new Error(`expected built-in command ${token}`);
-  return entry;
+  return entry.meta;
 };
 
 const sectionBody = (text: string, heading: string): string => {
@@ -50,18 +50,15 @@ const flagRows = (text: string): ReadonlyArray<string> =>
 describe("renderCommandHelp", () => {
   test("renders value syntax, aliases, descriptions, and descriptionless choices from flag metadata", () => {
     const help = renderHelp({
-      spec: {
-        id: "app:example",
-        summary: "Example command.",
-        flags: {
-          enabled: Flags.boolean({ char: "e", description: "Enable processing." }),
-          count: Flags.integer({ description: "Number of results." }),
-          target: Flags.string({ char: "t", description: "Target name." }),
-          mode: Flags.string({ options: ["local", "remote"] }),
-          label: Flags.string({ multiple: true, description: "Repeat for each label." }),
-        },
+      id: "app:example",
+      summary: "Example command.",
+      flags: {
+        enabled: Flags.boolean({ char: "e", description: "Enable processing." }),
+        count: Flags.integer({ description: "Number of results." }),
+        target: Flags.string({ char: "t", description: "Target name." }),
+        mode: Flags.string({ options: ["local", "remote"] }),
+        label: Flags.string({ multiple: true, description: "Repeat for each label." }),
       },
-      status: { kind: "implemented" },
     });
 
     expect(flagRows(help)).toEqual([
@@ -80,7 +77,8 @@ describe("renderCommandHelp", () => {
     const rows = flagRows(help);
 
     expect(rows).toContain("--follow, -f Stream new log lines until interrupted.");
-    expect(rows).toContain("--service, -s <value> Filter logs to a single planned service.");
+    expect(rows).toContain("--service, -s <value> Filter logs to a specific planned service (repeatable).");
+    expect(rows).toContain("--timestamps, -t Show each line's timestamp in text output.");
     expect(rows).toContain("--tail <integer> Show last N lines per service.");
     expect(rows).toContain(
       "--since <value> Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
@@ -111,19 +109,21 @@ describe("renderCommandHelp", () => {
     expect(commandStructureExample("app:exec")).toBe(
       "lando exec [--service SERVICE | SERVICE] -- [COMMAND...]",
     );
-    expect(commandStructureExample("app:start")).toBe("lando start [--service SERVICE]");
+    expect(commandStructureExample("app:start")).toBe("lando start [--service SERVICE] [--park]");
     expect(commandStructureExample("app:stop")).toBe("lando stop [--service SERVICE]");
   });
 
-  test("exec attaches stdin only through an explicit interactive flag", () => {
+  test("exec declares an explicit keyboard attach and its opt-out", () => {
     // Given
     const entry = requireBuiltIn("app:exec");
 
     // When
-    const interactive = entry.spec.flags?.interactive;
+    const interactive = entry.flags?.interactive;
+    const noInteractive = entry.flags?.["no-interactive"];
 
-    // Then
-    expect(interactive).toMatchObject({ type: "boolean", char: "i", default: false });
+    // Then `-i` stays an explicit attach, and the terminal default has its own opt-out.
+    expect(interactive).toMatchObject({ type: "boolean", char: "i" });
+    expect(noInteractive).toMatchObject({ type: "boolean" });
   });
 
   test("uses the typeable name in USAGE instead of the canonical id", () => {
@@ -253,14 +253,10 @@ describe("renderCommandHelp", () => {
 
   test("renders spec.examples when the command declares them", () => {
     // Given a command help source that includes examples
-    const entry = {
-      spec: {
-        id: "app:example",
-        summary: "Example command.",
-        topLevelAlias: true,
-        examples: ["lando example --watch", "lando example ./src"] as const,
-      },
-      status: { kind: "implemented" as const },
+    const entry: CommandHelpSpec = {
+      id: "app:example",
+      summary: "Example command.",
+      examples: ["lando example --watch", "lando example ./src"] as const,
     };
 
     // When per-command help is rendered
@@ -294,7 +290,7 @@ describe("renderCommandHelp", () => {
     const help = renderHelp(entry);
 
     // Then STATUS carries the deferral summary
-    const summary = entry.spec.deferred?.summary;
+    const summary = entry.unavailable?.summary;
     if (summary === undefined) throw new Error("expected meta:events:follow to carry a deferral plan");
     expect(sectionBody(help, "STATUS")).toContain(summary);
   });

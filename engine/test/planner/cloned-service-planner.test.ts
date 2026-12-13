@@ -480,6 +480,57 @@ describe("cloned services in a planned app", () => {
     expect(failure.value.remediation).toContain("taken");
   });
 
+  const canary = "s3cr3t-canary";
+  const credentialedStep: ServiceBuildStepIntent = {
+    id: "feature.tool",
+    phase: "build",
+    command: ["make", "-C", "/opt/tool"],
+    acquisitions: [
+      {
+        kind: "git",
+        url: `https://deploy:${canary}@git.example.test/tool.git`,
+        contextName: "feature-tool",
+        destination: "/opt/tool",
+      },
+    ],
+  };
+  test.each([
+    [
+      "addBuildStep",
+      {
+        id: "test.step",
+        priority: 500,
+        selectors: { names: ["web"] },
+        apply: (ctx) =>
+          Effect.sync(() => {
+            ctx.forEachSelected((service) => service.addBuildStep(credentialedStep));
+          }),
+      } satisfies AppFeatureDefinition,
+    ],
+    [
+      "addClonedService extraBuildSteps",
+      cloneFeature({ ...cloneRequest, extraBuildSteps: [credentialedStep] }),
+    ],
+  ] as const)(
+    "an app feature's %s git acquisition with credentials fails planning",
+    async (_path, feature) => {
+      // Given an app feature that declares a credentialed git source
+      const document = { name: "clones", services: { web: { type: "cloned:3.22" } } };
+
+      // When
+      const exit = await Effect.runPromiseExit(
+        planWithClone(document, feature, { ...TestRuntimeProvider.capabilities, artifactBuild: true }),
+      );
+
+      // Then planning fails before any plan holds the locator, without repeating it
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag !== "Failure") return;
+      const rendered = `${JSON.stringify(exit.cause)} ${Cause.pretty(exit.cause)}`;
+      expect(rendered).toContain("feature.tool declares a source acquisition");
+      expect(rendered).not.toContain(canary);
+    },
+  );
+
   test("clones carry no log sources and keep their own extra build steps last", async () => {
     const extraStep: ServiceBuildStepIntent = {
       id: "clone.extra",

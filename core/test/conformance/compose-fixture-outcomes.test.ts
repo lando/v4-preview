@@ -10,9 +10,9 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/core/schema";
-import { deterministicMetadata } from "@lando/engine/services/draft";
 import type { ComposeDispositionMatch } from "@lando/landofile/compose/rejections";
 import { analyzeComposeDispositions } from "@lando/landofile/compose/rejections";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { ComposeFixtureOutcomeError } from "./compose-fixture-outcome-values.ts";
 import { assertFixtureServiceOutcomes, materializeFixtureEnvFiles } from "./compose-fixture-outcomes.ts";
@@ -31,34 +31,22 @@ const missingOutcomeContext = (serviceConfig: Readonly<Record<string, unknown>> 
     name: "vacuity",
     services: { web: { type: "compose", image: "alpine:3", ...serviceConfig } },
   });
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: AppId.make("vacuity"),
     name: "vacuity",
     slug: "vacuity",
     root: AbsolutePath.make("/tmp/vacuity"),
     provider,
     services: {
-      [serviceName]: {
+      [serviceName]: makeServicePlanFixture({
         name: serviceName,
         type: "compose",
         provider,
         artifact: { kind: "ref", ref: "alpine:3" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: deterministicMetadata,
         extensions: { compose: {} },
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: deterministicMetadata,
-    extensions: {},
-  };
+  });
   return { appRoot: "/tmp/vacuity", landofile, plan };
 };
 

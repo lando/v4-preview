@@ -60,17 +60,29 @@ describe("docker-endpoint doctor check", () => {
     expect(decodes(report)).toBe(true);
   });
 
-  test("fails with remediation when the active context uses TLS", async () => {
+  test("passes for a context with TLS files", async () => {
     const config = dockerConfig()
       .context("remote", { Host: "tcp://remote.example:2376" }, ["ca.pem", "cert.pem", "key.pem"])
       .current("remote");
     const [report] = await run({ DOCKER_CONFIG: config.dir });
     expect(report).toMatchObject({
+      status: "pass",
+      context: { endpoint: "tcp://remote.example:2376", source: "context", contextName: "remote" },
+    });
+    expect(decodes(report)).toBe(true);
+  });
+
+  test("fails with remediation when the active context is missing a TLS file", async () => {
+    const config = dockerConfig()
+      .context("remote", { Host: "tcp://remote.example:2376" }, ["ca.pem", "cert.pem"])
+      .current("remote");
+    const [report] = await run({ DOCKER_CONFIG: config.dir });
+    expect(report).toMatchObject({
       status: "fail",
       severity: "error",
-      context: { source: "context", contextName: "remote", reason: "tls" },
+      context: { source: "context", contextName: "remote", reason: "tls-files" },
     });
-    expect(report?.solutions[0]?.description).toContain("docker context use");
+    expect(report?.solutions[0]?.description).toContain("docker context update remote");
     expect(decodes(report)).toBe(true);
   });
 });

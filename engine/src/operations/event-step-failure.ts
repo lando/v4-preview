@@ -13,6 +13,11 @@ import {
 } from "@lando/sdk/errors";
 import { Predicate } from "effect";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
+import {
+  containerUnavailableAdvice,
+  idleContainerState,
+  isContainerUnavailableEvent,
+} from "./event-step-availability.ts";
 import { eventStepFile } from "./event-step-identity.ts";
 
 type EventStepSource = "host" | "project";
@@ -25,6 +30,8 @@ interface StepIdentity {
   readonly kind: "cmd" | "task" | "command";
   readonly source: EventStepSource | undefined;
   readonly service?: string | undefined;
+  /** Service a step without its own `service` runs in: the app's primary service. */
+  readonly defaultService?: string | undefined;
   /** True when the step's command was handed to Bun Shell on the host. */
   readonly hostShell?: boolean;
 }
@@ -53,6 +60,23 @@ const wrappedRemediation = (error: unknown): string | undefined =>
 
 const processExitCode = (error: unknown): number | undefined =>
   Predicate.hasProperty(error, "exitCode") && typeof error.exitCode === "number" ? error.exitCode : undefined;
+
+/**
+ * A provider's "not running" refusal tells the user to start the app, which cannot help a step in
+ * an event that runs while its service is down. Name where the step belongs instead.
+ */
+const idleTargetAdvice = (step: StepIdentity, error: unknown): string | undefined => {
+  if (
+    !isContainerUnavailableEvent(step.event) ||
+    !Predicate.isTagged(error, "ServiceExecError") ||
+    !Predicate.hasProperty(error, "details") ||
+    !idleContainerState(error.details)
+  )
+    return undefined;
+  const refused = Predicate.hasProperty(error, "service") ? String(error.service) : undefined;
+  const service = step.service ?? step.defaultService ?? refused;
+  return service === undefined ? undefined : containerUnavailableAdvice(step.event, service).suggestion;
+};
 
 /** The remediation for a step that ran and failed, or failed outside Lando's own refusals. */
 export const stepRetryRemediation = (label: string, hostShell: boolean): string =>
@@ -137,7 +161,7 @@ export const eventStepFailure = (
   if (refusedBeforeStart(error))
     return projectRefusal({ message: error.message, remediation: error.remediation });
   const exitCode = processExitCode(error);
-  const wrapped = wrappedRemediation(error);
+  const wrapped = idleTargetAdvice(step, error) ?? wrappedRemediation(error);
   const remediation =
     error instanceof ToolingDisabledError
       ? redactor.redactString(error.remediation)

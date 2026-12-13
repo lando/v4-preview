@@ -17,7 +17,11 @@ export const sourceCliTestTimeout = (spawns: number): number => spawns * SOURCE_
 
 type ProcessFixture = {
   readonly root: string;
-  readonly env: Record<string, string | undefined>;
+  /**
+   * Defaults to the live `process.env`. Bun's own spawn default is the environment at process
+   * start, which lacks the isolated Lando roots the test preload sets afterwards.
+   */
+  readonly env?: Record<string, string | undefined> | undefined;
   readonly deadlineMs?: number;
 };
 
@@ -105,7 +109,7 @@ export const runProcess = async (
   const proc = Bun.spawn({
     cmd: [...command],
     cwd: fixture.root,
-    env: fixture.env,
+    env: fixture.env ?? { ...process.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

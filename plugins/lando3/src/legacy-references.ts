@@ -54,13 +54,6 @@ const commandFindings = (text: string): readonly Finding[] => {
         if (has("-s|--service"))
           review("Legacy lando rebuild scopes a service.", "Use lando rebuild --service <svc>.");
         break;
-      case "logs":
-        if (has("-t|--timestamps"))
-          review(
-            "Lando 4 logs has no timestamps flag.",
-            "Use lando logs --service <svc> without -t/--timestamps.",
-          );
-        break;
       case "version":
         if (has("--all|-a|--component|-c"))
           review(

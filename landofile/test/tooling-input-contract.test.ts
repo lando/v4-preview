@@ -89,16 +89,16 @@ test.each(mismatchCases)("refuses $label without disclosing declaration values",
   }
 });
 
-test("accepts descriptions and body changes when input semantics match", () => {
+test("accepts description, prompt, and body changes when input semantics match", () => {
   // Given
   const expected = normalize({
     cmd: "old",
     flags: { mode: { description: "old" } },
-    args: { first: { description: "old" } },
+    args: { first: { description: "old", prompt: { message: "old?" } } },
   });
   const task = normalize({
     cmd: "new",
-    flags: { mode: { description: "new" } },
+    flags: { mode: { description: "new", prompt: { message: "new?" } } },
     args: { first: { description: "new" } },
   });
   // When

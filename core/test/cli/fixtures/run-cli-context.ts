@@ -1,6 +1,6 @@
+import { activeLogLevel, activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
-import { activeResultFormat, getActiveCommandInvocation } from "../../../src/cli/compiled-session.ts";
 import { runCli } from "../../../src/cli/index.ts";
 import { makeScenarioProvider } from "../../../src/testing/scenario-provider.ts";
 
@@ -25,8 +25,8 @@ for (const argv of [
   const io = createBufferedRendererIO({ stdin: "host input" });
   const statuses: number[] = [];
   const controller = new AbortController();
-  const format = activeResultFormat();
-  const invocation = getActiveCommandInvocation();
+  const renderer = activeRendererMode();
+  const logLevel = activeLogLevel();
   await runCli({
     argv,
     rootUrl: "",
@@ -55,7 +55,7 @@ for (const argv of [
       },
     },
   });
-  sessionRestored &&= activeResultFormat() === format && getActiveCommandInvocation() === invocation;
+  sessionRestored &&= activeRendererMode() === renderer && activeLogLevel() === logLevel;
   outputs.push({ stdout: io.stdout(), stderr: io.stderr(), statuses });
 }
 const after = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode ?? 0 };

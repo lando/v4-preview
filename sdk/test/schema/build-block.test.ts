@@ -83,9 +83,12 @@ describe("BuildBlock", () => {
     ]);
   });
 
-  test("fails a mixed family block naming both families and the offending keys", () => {
+  test("preserves both script phases alongside a Dockerfile", () => {
     // Given / When / Then
-    expectLandofileFailure({ context: ".", app: ["echo"] }, ["context", "app"]);
+    expectAccepted(
+      { dockerfile: "Dockerfile", artifact: "echo artifact", app: ["echo app"] },
+      { context: ".", dockerfile: "Dockerfile", artifact: "echo artifact", app: ["echo app"] },
+    );
   });
 
   test("fails every mixed Lando and rejected Compose build-key shape before excess keys can be dropped", () => {
@@ -185,6 +188,7 @@ describe("BuildBlock", () => {
       { context: ".", dockerfile_inline: "FROM alpine" },
       "./docker",
       { artifact: ["echo artifact"], app: "echo app" },
+      { dockerfile_inline: "FROM alpine", artifact: "echo artifact", app: "echo app" },
     ] as const;
 
     for (const fixture of fixtures) {
@@ -204,12 +208,15 @@ describe("BuildBlock", () => {
     }
   });
 
-  test("the canonical union is structurally exclusive", () => {
+  test("the canonical union preserves steps alongside context", () => {
     // Given
     const BuildBlockCanonical = Schema.toType(BuildBlock);
 
     // When / Then
-    expect(() => Schema.decodeUnknownSync(BuildBlockCanonical)({ artifact: ["x"], context: "." })).toThrow();
+    expect(Schema.decodeUnknownSync(BuildBlockCanonical)({ artifact: ["x"], context: "." })).toEqual({
+      artifact: ["x"],
+      context: ".",
+    });
     expect(
       Schema.decodeUnknownSync(BuildBlockCanonical)({ context: "." }, { onExcessProperty: "ignore" }),
     ).toEqual({ context: "." });

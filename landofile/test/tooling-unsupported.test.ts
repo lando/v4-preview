@@ -64,6 +64,7 @@ describe("rejectUnsupportedToolingFeatures — supported authoring keys", () => 
               boolean: false,
               default: "a",
               required: true,
+              prompt: { message: "Which one?" },
             },
           },
         },
@@ -83,7 +84,7 @@ describe("rejectUnsupportedToolingFeatures — supported authoring keys", () => 
       tooling: {
         build: {
           args: {
-            a: { order: 0, choices: ["a"] },
+            a: { order: 0, choices: ["a"], prompt: { message: "Which one?" } },
           },
         },
       },
@@ -249,7 +250,7 @@ test("scans every refused key with typed authored paths (#2211)", () => {
       t: {
         deps: ["other"],
         sources: ["src"],
-        flags: { loud: { type: "boolean", prompt: true } },
+        flags: { loud: { type: "boolean", hidden: true } },
         args: { who: { type: "string" } },
         cmds: [{ task: "other", defer: true }, {}],
         vars: { D: { default: "hi", prompt: true, raw: true } },
@@ -262,7 +263,7 @@ test("scans every refused key with typed authored paths (#2211)", () => {
     ["tooling", "t", "deps"],
     ["tooling", "t", "sources"],
     ["tooling", "t", "flags", "loud", "type"],
-    ["tooling", "t", "flags", "loud", "prompt"],
+    ["tooling", "t", "flags", "loud", "hidden"],
     ["tooling", "t", "args", "who", "type"],
     ["tooling", "t", "cmds", 0, "task"],
     ["tooling", "t", "cmds", 0, "defer"],

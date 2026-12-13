@@ -20,7 +20,7 @@ import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, posix, sep } from "node:path";
 
 import { isErrnoCode, safeFileIoError } from "@lando/sdk/errors";
-import type { AppPlan, BindMountPlan, MountPlan } from "@lando/sdk/schema";
+import type { AppPlanBase, BindMountPlan, MountPlan } from "@lando/sdk/schema";
 import { Context, Effect, Layer } from "effect";
 
 /** The parts of a planned service this module reads. */
@@ -195,7 +195,7 @@ const createFile = async (path: string): Promise<void> => {
 };
 
 export const prepareHostMountPoints = Effect.fn("HostMountPoints.prepare")(function* (
-  plan: Pick<AppPlan, "services">,
+  plan: Pick<AppPlanBase, "services">,
 ) {
   const directories = hostMountDirectories(Object.values(plan.services));
   if (directories.length === 0) return;
@@ -223,7 +223,7 @@ export class HostMountPoints extends Context.Service<
   HostMountPoints,
   {
     readonly prepare: (
-      plan: Pick<AppPlan, "services">,
+      plan: Pick<AppPlanBase, "services">,
     ) => Effect.Effect<void, ReturnType<typeof safeFileIoError>>;
   }
 >()("@lando/engine/HostMountPoints") {

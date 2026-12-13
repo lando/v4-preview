@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  detectLandofileTags,
-  emitLandofileYaml,
-  override,
-  parseLandofile,
-  reset,
-} from "@lando/sdk/landofile";
+import { emitLandofileYaml, override, parseLandofile, reset } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 
 const file = "/app/.lando.yml";
@@ -223,12 +217,6 @@ describe("next-line Landofile flow collections", () => {
     expect(failure("value: !reset\n  [1]\n").message).toMatch(/populated/);
     expect(failure("value: !reset\n  {a: 1}\n").message).toMatch(/block mapping/);
     failure("value:\n  [!reset]\n");
-  });
-
-  test("detects standalone flow tags and skips block scalar bodies", () => {
-    expect(
-      detectLandofileTags({ file, content: "value:\n  [a}, !reset]\nliteral: |\n  [!override]\n" }),
-    ).toEqual([{ tag: "!reset", line: 2, column: 8 }]);
   });
 
   test("keeps __proto__ as an own property", () => {

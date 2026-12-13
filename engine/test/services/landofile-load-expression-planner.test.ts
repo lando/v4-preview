@@ -41,7 +41,12 @@ test("plans discovered load and import CA expressions through AppPlanner", async
 
     // Then
     const service = plan.services[ServiceName.make("web")];
-    expect(service?.mounts.filter((mount) => String(mount.target).includes("lando-")).length).toBe(2);
+    // Each expression injects one CA file; the local root binds that the default HTTPS route adds are not CA inputs.
+    expect(
+      service?.mounts.filter((mount) =>
+        String(mount.target).startsWith("/usr/local/share/ca-certificates/lando-"),
+      ).length,
+    ).toBe(2);
     expect(service?.extensions["@lando/core/service-features"]).toBeDefined();
   });
 });

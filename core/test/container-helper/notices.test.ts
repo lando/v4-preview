@@ -39,7 +39,6 @@ test("release refuses a prebuilt helper artifact without its license", async () 
         target: "binary",
         throughStage: "2-container-helper",
         env: { LOCAL_REHEARSAL: "1", LANDO_CONTAINER_HELPER_DIR: root },
-        deprecationGate: async () => ({ ok: true, offenders: [] }),
         manifestGate: async () => ({ ok: true, violations: [] }),
         runner: { spawn: async () => {}, shell: async () => {} },
         logger: () => {},

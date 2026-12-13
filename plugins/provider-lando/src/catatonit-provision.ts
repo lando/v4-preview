@@ -1,8 +1,8 @@
-import { chmod, lstat, mkdir } from "node:fs/promises";
+import { chmod, lstat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 import { sha256Hex } from "@lando/sdk/digest";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
 import { Effect } from "effect";
 
@@ -149,8 +149,15 @@ export const ensureManagedCatatonit = Effect.fn("ProviderLando.ensureManagedCata
     try: async () => {
       if (!isAbsolute(options.runtimeBinDir))
         throw new DebianArchiveError("Managed catatonit requires an absolute runtime bin directory.");
-      await mkdir(options.runtimeBinDir, { recursive: true, mode: 0o700 });
-      const info = await lstat(options.runtimeBinDir);
+      const missingMarkerMessage =
+        "Managed runtime installation marker is missing; native init cannot guess a helper source.";
+      let info: Awaited<ReturnType<typeof lstat>>;
+      try {
+        info = await lstat(options.runtimeBinDir);
+      } catch (cause) {
+        if (isErrnoCode(cause, "ENOENT")) throw provisionError(missingMarkerMessage);
+        throw cause;
+      }
       if (
         !info.isDirectory() ||
         info.isSymbolicLink() ||
@@ -160,14 +167,10 @@ export const ensureManagedCatatonit = Effect.fn("ProviderLando.ensureManagedCata
           "Managed runtime bin directory must be owner-controlled and not symlinked.",
         );
       }
-      if ((info.mode & 0o022) !== 0) await chmod(options.runtimeBinDir, info.mode & 0o755);
       // Caller holds the parent launch/setup lock; re-read the on-disk marker here.
       const installedVersion = await readInstalledRuntimeVersion(options.runtimeBinDir);
-      if (installedVersion === undefined) {
-        throw provisionError(
-          "Managed runtime installation marker is missing; native init cannot guess a helper source.",
-        );
-      }
+      if (installedVersion === undefined) throw provisionError(missingMarkerMessage);
+      if ((info.mode & 0o022) !== 0) await chmod(options.runtimeBinDir, info.mode & 0o755);
       return await assessPreparedState(options.runtimeBinDir, path, pkg, installedVersion);
     },
     catch: (cause) =>

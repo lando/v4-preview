@@ -31,14 +31,20 @@ export const source = {
         description: "Run the Jekyll CLI inside the builder service.",
         cmds: ["bundle exec jekyll"],
         wrapper: true,
+        whenStopped: "park",
       },
       bundle: {
         service: "builder",
         description: "Run Bundler inside the builder service.",
         cmds: ["bundle"],
         wrapper: true,
+        whenStopped: "park",
       },
     },
   },
-  messages: [{ text: "Run 'lando start' inside the new app directory to serve the Jekyll site." }],
+  messages: [
+    {
+      text: "Inside the new app directory, create the site and install its gems with 'lando bundle' and 'lando jekyll', which work before the first start, then run 'lando start' to serve the Jekyll site.",
+    },
+  ],
 } as const satisfies RecipeSource;

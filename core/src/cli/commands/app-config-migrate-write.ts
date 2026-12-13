@@ -85,9 +85,9 @@ export const writeRecipeMigration = Effect.fnUntraced(function* ({
         }),
     ),
   );
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
-  const env = (yield* CliInvocation).env;
-  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env }));
+  const { env, coldConfig } = yield* CliInvocation;
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: env });
+  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
   yield* makeManagedFileTransactions({
     journalRoot: () => roots.userDataRoot,
     privateFileAccess,

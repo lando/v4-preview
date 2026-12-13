@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, GlobalConfig, PortablePath } from "@lando/sdk/schema";
 import { ConfigService, EnvironmentValueResolver, StateStore } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
+import { TestRouterService, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { selectPreparedProvider } from "../../src/providers/prepared.ts";
@@ -16,12 +16,13 @@ const mount = {
   origin: "service" as const,
   readOnly: false,
 };
-const recorded: AppPlan = {
+const recorded: AppPlan = makeAppPlanFixture({
   ...plan,
   identity: { appRoot: plan.root, ownerKey: "owner" },
-  services: { [web.name]: { ...web, mounts: [mount] } },
+  services: { [web.name]: makeServicePlanFixture({ ...web, mounts: [mount] }) },
   stores: [{ name: "web-data", scope: "app", kind: "data" }],
-};
+  primaryService: plan.primaryService,
+});
 const configLayer = Layer.succeed(
   ConfigService,
   ConfigService.of({

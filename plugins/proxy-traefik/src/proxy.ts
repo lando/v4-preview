@@ -92,6 +92,7 @@ import {
 export { renderTraefikDynamicConfig } from "./routing.ts";
 
 const TRAEFIK_PROXY_ID = "traefik";
+const TRAEFIK_SERVICE = ServiceName.make(TRAEFIK_PROXY_ID);
 const ROUTER_IDENTITY = {
   id: TRAEFIK_PROXY_ID,
   capabilities: { wildcardHostnames: true, tls: true, pathPrefixes: true },
@@ -487,6 +488,18 @@ export const makeTraefikRouterService = (
         },
         mapFailures((cause) => proxyError("route removal", cause)),
       ),
+      // The global app reads the applied apps inside this lock, so concurrent operations cannot
+      // apply an older picture of which apps exist.
+      reconcileAppNetworks: Effect.fn("RouterService.reconcileAppNetworks")(
+        () =>
+          guardRouterMutation(
+            Effect.suspend(
+              () =>
+                dependencies.globalApp.reconcileAppNetworks?.(TRAEFIK_SERVICE) ?? Effect.succeed(undefined),
+            ),
+          ),
+        mapFailures((cause) => proxyError("app network membership", cause)),
+      )(),
       status: Effect.fn("RouterService.status")(
         function* () {
           return yield* persistedStatus(dependencies);

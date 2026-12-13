@@ -7,6 +7,8 @@ import type {
 import type { ComposeKeyRejectedError, LandofileLoadExpressionError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type LoadScopedLandofile,
   type ServiceCreds,
   ServiceInfoConsistent,
@@ -37,6 +39,7 @@ import { hostProxyPlanExtension } from "../subsystems/host-proxy/plan-extension.
 import { hostProxyEligibleServices } from "../subsystems/host-proxy/worker-service-plan.ts";
 import { collectObservedConnections, collectPlanObservations } from "./connection-collector.ts";
 import { isSameInfoAppliedStateFailure, observeInfoAppliedState } from "./info-applied-state.ts";
+import { type InfoCreateConfigSource, projectCreateConfig } from "./info-create-config.ts";
 import { projectFileSyncInfo } from "./info-file-sync.ts";
 import { infoLogSources } from "./info-log-sources.ts";
 import { projectServiceObservation } from "./info-probes.ts";
@@ -75,7 +78,7 @@ const credsFromService = (service: ServicePlan): InfoAppService["creds"] => {
 };
 
 const serviceInfoMetadata = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   capabilities: RuntimeProviderShape["capabilities"],
 ): Omit<InfoAppService, "status" | "health" | "readiness" | "connections" | "routes"> => {
@@ -125,16 +128,17 @@ const unknownFileSyncPolicy = {
 // out-of-band plan resolvers (global-app commands) reuse this without pulling
 // user-Landofile resolution into their bootstrap layer.
 export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
-  plan: AppPlan,
-  completionPlan: AppPlan = plan,
+  plan: AppPlanBase,
+  completionPlan: AppPlanBase = plan,
   options: {
-    readonly plannedPolicy?: AppPlan | null;
+    readonly plannedPolicy?: AppPlanBase | null;
     readonly appName?: string;
     readonly desiredOnly?: ReadonlySet<string>;
     readonly removedFromLandofile?: ReadonlySet<string>;
     readonly requested?: InfoAppOptions["services"];
     readonly kind?: "user" | "global";
-    readonly resolvedApplied?: AppPlan | null;
+    readonly resolvedApplied?: AppPlanBase | null;
+    readonly createConfig?: InfoCreateConfigSource;
   } = {},
 ): Effect.fn.Return<InfoAppResult, InfoAppError, RuntimeProviderRegistry> {
   const registry = yield* RuntimeProviderRegistry;
@@ -145,6 +149,13 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
   );
   const provider = yield* registry.select(plan);
   yield* requireOwningEngine(provider, options.kind ?? "user", [applied]);
+  const createConfig = options.createConfig;
+  const describingProvider =
+    createConfig === undefined ||
+    createConfig.desired === null ||
+    createConfig.desired.provider === plan.provider
+      ? provider
+      : yield* registry.select(createConfig.desired);
   const observingProvider: RuntimeProviderShape =
     appliedStateIssue === undefined
       ? provider
@@ -216,6 +227,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
+      ...(observed.runtime.parked === true ? { parked: true as const } : {}),
       ...(options.removedFromLandofile?.has(row.name) ? { removedFromLandofile: true as const } : {}),
       ...(desiredOnly && observed.state === "stopped" && observed.runtime.status !== "absent"
         ? { status: "unknown" as const }
@@ -226,6 +238,9 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
       ...(mounts === undefined ? {} : { mounts }),
       ...(appMount === undefined ? {} : { appMount }),
       ...(stop === undefined ? {} : { stop }),
+      ...(createConfig === undefined
+        ? {}
+        : { createConfig: projectCreateConfig(createConfig, describingProvider, row.name) }),
     });
   });
 
@@ -262,12 +277,14 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
 ): Effect.fn.Return<InfoAppResult, InfoAppError, InfoAppServices> {
   const landofileService = yield* LandofileService;
 
-  let plan: AppPlan;
+  let plan: AppPlan | AppliedAppPlan;
+  let desiredPlan: AppPlan | undefined;
   let landofile: LoadScopedLandofile | undefined;
   const resolution = target === undefined ? yield* resolveInfoTarget : undefined;
   const observedTarget = target ?? resolution?.target;
   if (observedTarget !== undefined) {
     plan = observedTarget.plan;
+    desiredPlan = observedTarget.phase === "applied" ? undefined : observedTarget.plan;
     if (options?.deep === true) {
       landofile =
         observedTarget.landofile ?? (yield* loadUserLandofileAt(landofileService, observedTarget.root));
@@ -283,6 +300,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     landofile = resolution?.landofile;
     if (landofile === undefined) ({ plan, landofile } = yield* planDesiredApp);
     else plan = yield* planLoadedApp(landofile, { capabilities: "available" });
+    desiredPlan = plan;
   }
 
   const resolvedApplied =
@@ -291,15 +309,15 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
       : (resolution.target?.plan ?? (resolution.exact && resolution.root === plan.root ? null : undefined));
   const observedPlan =
     resolvedApplied === undefined ? yield* observedAppPlan(plan, true) : (resolvedApplied ?? plan);
-  let desired: AppPlan | null = target?.plan ?? plan;
-  if (observedTarget !== undefined && target === undefined) {
-    desired =
-      landofile === undefined
-        ? null
-        : yield* planLoadedApp(landofile, { capabilities: "available" }).pipe(
-            Effect.catch(() => Effect.succeed(null)),
-          );
-  }
+  // Info shows the desired plan when this invocation has one; otherwise it replans the current
+  // Landofile, and reports no desired policy when that Landofile cannot plan.
+  const desired: AppPlan | null =
+    desiredPlan ??
+    (landofile === undefined
+      ? null
+      : yield* planLoadedApp(landofile, { capabilities: "available" }).pipe(
+          Effect.catch(() => Effect.succeed(null)),
+        ));
   const desiredOnly = new Set(
     Object.keys(desired?.services ?? {}).filter((name) => !Object.hasOwn(observedPlan.services, name)),
   );
@@ -311,7 +329,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
   const { primaryService: _appliedPrimary, ...observedFields } = observedPlan;
   // Exec, tooling, and events target the desired election, so info reports that one.
   const primaryService = desired === null ? observedPlan.primaryService : desired.primaryService;
-  const combined: AppPlan = {
+  const combined: AppPlanBase = {
     ...observedFields,
     ...(primaryService === undefined ? {} : { primaryService }),
     services:
@@ -325,6 +343,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     removedFromLandofile,
     requested: options?.services,
     ...(resolvedApplied === undefined ? {} : { resolvedApplied }),
+    ...(options?.createConfig === true ? { createConfig: { desired } } : {}),
   });
   if (options?.deep !== true) return result;
   const agentEnv = yield* resolveAgentEnvAudit(landofile?.document.agentEnv, process.env);

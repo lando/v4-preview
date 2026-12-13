@@ -5,6 +5,7 @@ import { numberText } from "../yaml/index.ts";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
+import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -112,6 +113,10 @@ export const RouteObjectInput = Schema.Struct({
   ).annotateKey({
     description: "Ordered provider-neutral route filters; names identify filters across layers.",
   }),
+}).annotate({
+  identifier: "RouteObjectInput",
+  title: "Route Object Input",
+  description: "Expanded authored route with optional ordered filters.",
 });
 export type RouteObjectInput = typeof RouteObjectInput.Type;
 
@@ -810,7 +815,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     framework: Schema.optionalKey(Schema.String).annotate({
       description:
-        "Language or recipe framework preset (for example drupal, laravel, fastapi, rails, or none) that supplies overridable defaults.",
+        "Framework preset selected by the service type (php, python, or ruby; for example fastapi, rails, sinatra, or wordpress). Presets supply overridable defaults; they do not start application servers.",
     }),
     packageRoot: Schema.optionalKey(Schema.String).annotate({
       description:
@@ -832,7 +837,8 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         "Webroot-relative directories that hold user uploads. Lando never runs PHP from them. Each path may use a single-segment '*' and cannot be a bare '*', start or end with '/', contain empty, '.' or '..' segments, contain '**', or include server metacharacters.",
     }),
     allowOverride: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Whether an Apache-backed service enables .htaccess overrides for its webroot.",
+      description:
+        "Whether an Apache service (apache or php with via: apache) enables .htaccess overrides for its webroot.",
     }),
     composer: Schema.optionalKey(
       Schema.Union([Schema.Literal(false), Schema.String, PhpComposerConfig]),
@@ -1027,6 +1033,10 @@ export const ToolingStepShape = Schema.Struct({
   user: Schema.optionalKey(Schema.String).annotateKey({
     description: "User this step runs as; overrides the task user.",
   }),
+  whenStopped: Schema.optionalKey(ToolingWhenStopped).annotateKey({
+    description:
+      "What Lando does when this step's service is not running; overrides the task's `whenStopped`.",
+  }),
   env: Schema.optionalKey(ToolingEnvironment).annotateKey({
     description: "Environment overlaid on the task environment for this step.",
   }),
@@ -1045,6 +1055,7 @@ export type ToolingStepShape = typeof ToolingStepShape.Type;
  * - `arguments: false` — reject caller-supplied positional arguments.
  * - `wrapper:` — mark a thin wrapper around one CLI tool.
  * - `dir:` — task working directory.
+ * - `whenStopped:` — `start` (default) or `park` a service that is not running.
  * - `env:` — task environment overrides.
  * - `vars:` — literals and `{ sh: <command> }` only; caller vars win.
  *
@@ -1097,6 +1108,10 @@ export const ToolingTaskShape = Schema.Struct({
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory used when the tooling task runs.",
   }),
+  whenStopped: Schema.optionalKey(ToolingWhenStopped).annotateKey({
+    description:
+      "What Lando does when the task's service is not running: `start` (default) starts it with its prerequisites; `park` starts it parked, its container running Lando's holding process instead of the service's own, for tools that install or build what that process needs. A running service is used as it is.",
+  }),
   env: Schema.optionalKey(ToolingEnvironment).annotateKey({
     description: "Environment variables applied to this tooling task after app-wide tooling defaults.",
   }),
@@ -1104,7 +1119,11 @@ export const ToolingTaskShape = Schema.Struct({
     description: "Task-local variables, overriding include and app-wide tooling variables.",
   }),
   deprecated: Schema.optionalKey(DeprecationNotice),
-}).pipe(Schema.annotateEncoded({ landoAuthoredInput: "ToolingTaskShape" }));
+})
+  .annotate({
+    description: "Structured tooling task declaration in a Landofile or tooling include.",
+  })
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "ToolingTaskShape" }));
 export type ToolingTaskShape = typeof ToolingTaskShape.Type;
 
 const TOOLING_TASK_FORMS = {

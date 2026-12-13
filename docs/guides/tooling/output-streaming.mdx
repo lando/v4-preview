@@ -23,7 +23,7 @@ lando composer install < /dev/null
 
 Redirected input still reaches the command as plain bytes, with no terminal in between, so `lando psql < dump.sql` runs the dump and exits.
 
-Interrupting an active non-PTY container command with `SIGINT` or `SIGTERM`, say from an editor task or a CI step that runs `lando npm run dev`, stops the command and everything it started, waits for them to exit, and exits `130` or `143`. The port the dev server held is free for the next run. Processes a command backgrounds on purpose keep running after a normal exit, as with `docker exec`. See [Interrupt a command](../cli/exec.mdx#interrupt-a-command).
+Interrupting an active container command with `SIGINT` or `SIGTERM`, say from an editor task or a CI step that runs `lando npm run dev`, stops the command and everything it started, waits for them to exit, and exits `130` or `143`. The port the dev server held is free for the next run. Processes a command backgrounds on purpose keep running after a normal exit, as with `docker exec`. See [Interrupt a command](../cli/exec.mdx#interrupt-a-command).
 
 The tree has a parent task for the command and one child for the run. It reports an exit code for an observed command failure, not for an interruption or a failure that prevented the command from starting. Command output does not ride that tree as per-line `task.detail` events. Host and container tools share one sink: bytes print as they arrive, value-only redacted and byte-exact, including a last line with no trailing newline.
 

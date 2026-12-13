@@ -1,6 +1,12 @@
+import {
+  type CoerceResult,
+  choiceLabel,
+  enforceMultiSelectBounds,
+  validateTypedAnswer,
+} from "@lando/scaffold/prompt-validation";
 import type { PromptAnswer, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import { canOmitAnswer, promptDefaultRaw } from "./answer-resolution.ts";
-import { choiceLabel, coerceAnswer } from "./coerce.ts";
+import { coerceAnswer } from "./coerce.ts";
 import {
   PromptCancelledError,
   type PromptChrome,
@@ -9,7 +15,6 @@ import {
 } from "./driver.ts";
 import type { EditorRunner } from "./editor-command.ts";
 import type { PromptIO } from "./io.ts";
-import { type CoerceResult, enforceMultiSelectBounds, validateTypedAnswer } from "./validation.ts";
 
 const defaultHint = (prompt: RecipePrompt): string => {
   if (canOmitAnswer(prompt)) return "(optional; blank to skip)";

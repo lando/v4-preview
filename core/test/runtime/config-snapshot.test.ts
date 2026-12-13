@@ -2,11 +2,62 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { acquireColdConfig } from "@lando/paths";
 import { PluginManifest } from "@lando/sdk/schema";
 import { ConfigService, PathsService, PluginTrustStore, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
+
+test("runtime preparation uses the invocation environment rather than the snapshot's environment", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-runtime-env-"));
+  try {
+    const env = { LANDO_USER_CONF_ROOT: root, LANDO_CONFIG__ROUTER__HTTP_PORT: "8111" };
+    const { coldConfig } = acquireColdConfig({ env });
+    const config = await Effect.runPromise(
+      Effect.flatMap(ConfigService, (service) => service.load).pipe(
+        Effect.provide(makeLandoRuntime({ bootstrap: "minimal" })),
+        Effect.provideService(CliInvocation, {
+          ...processInvocationContext(),
+          env: { ...env, LANDO_CONFIG__ROUTER__HTTP_PORT: "8112" },
+          coldConfig,
+        }),
+      ),
+    );
+    expect(config.router?.httpPort).toBe(8112);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  { user: true, port: 8112 },
+  { user: false, port: undefined },
+])("runtime uses its own config directory and user source policy ($user)", async ({ user, port }) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-runtime-request-"));
+  try {
+    const env = { LANDO_USER_CONF_ROOT: join(root, "entry") };
+    const userConfRoot = join(root, "runtime");
+    await Bun.write(join(env.LANDO_USER_CONF_ROOT, "config.yml"), "router:\n  httpPort: 8111\n");
+    await Bun.write(join(userConfRoot, "config.yml"), "router:\n  httpPort: 8112\n");
+    const { coldConfig } = acquireColdConfig({ env });
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const config = yield* (yield* ConfigService).load;
+        return { root: (yield* PathsService).roots.userConfRoot, port: config.router?.httpPort };
+      }).pipe(
+        Effect.provide(
+          makeLandoRuntime({ bootstrap: "minimal", config: { userConfRoot }, configSources: { user } }),
+        ),
+        Effect.provideService(CliInvocation, { ...processInvocationContext(), env, coldConfig }),
+      ),
+    );
+    expect(result).toEqual({ root: userConfRoot, port });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("app runtime acquires config once and pins reads after the source changes", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-config-snapshot-"));

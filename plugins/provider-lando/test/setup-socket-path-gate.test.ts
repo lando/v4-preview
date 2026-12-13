@@ -11,6 +11,7 @@ import { makeRuntimeProvider } from "../src/index.ts";
 import {
   managedSocketMaxDataRootBytes,
   managedSocketPathForDataRoot,
+  managedSocketPathInvalidCharsRemediation,
   managedSocketPathOverLimitRemediation,
 } from "../src/managed-runtime-socket-path.ts";
 
@@ -97,4 +98,43 @@ describe("provider-lando host-change planning managed socket path gate", () => {
 
     expect(proposals).toEqual([]);
   });
+
+  test.each([
+    { label: "question-mark", userDataRoot: "/tmp/lando?bad", expected: ["?"] },
+    { label: "colon", userDataRoot: "/tmp/lando:bad", expected: [":"] },
+  ])(
+    "fails before downloads when the Linux managed data root contains $label",
+    async ({ userDataRoot, expected }) => {
+      const socketPath = managedSocketPathForDataRoot(userDataRoot);
+      const downloads: string[] = [];
+      const provider = await managedProvider(userDataRoot, "linux", downloads);
+
+      const exit = await Effect.runPromiseExit(planHostChanges(provider));
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isSuccess(exit)) return;
+      const failure = Cause.findErrorOption(exit.cause);
+      if (failure._tag === "None") throw new Error("expected a tagged failure");
+      const error = failure.value;
+      if (!(error instanceof ProviderUnavailableError)) throw new Error(`unexpected ${String(error)}`);
+      expect(error.operation).toBe("plan-setup");
+      expect(error.remediation).toBe(managedSocketPathInvalidCharsRemediation());
+      expect(error.details).toEqual({
+        socketPath,
+        invalidCharacters: expected,
+      });
+      expect(downloads).toEqual([]);
+    },
+  );
+
+  test.each(["/tmp/lando?bad", "/tmp/lando:bad"])(
+    "skips the forbidden-character socket gate on darwin managed hosts (%s)",
+    async (userDataRoot) => {
+      const provider = await managedProvider(userDataRoot, "darwin");
+
+      const proposals = await Effect.runPromise(planHostChanges(provider));
+
+      expect(proposals).toEqual([]);
+    },
+  );
 });

@@ -30,10 +30,8 @@ export const ConfigLintViolation = Schema.Struct({
   message: Schema.String,
   /** Likely fix, such as the closest allowed key or a Compose disposition. */
   suggestion: Schema.optionalKey(Schema.String),
-  /** 1-based source line for diagnostics that can be located. */
-  line: Schema.optionalKey(Schema.Number),
-  /** 1-based source column for diagnostics that can be located. */
-  column: Schema.optionalKey(Schema.Number),
+  line: ValidationIssue.fields.line,
+  column: ValidationIssue.fields.column,
   duplicateKey: Schema.optionalKey(DuplicateMappingKey).annotate({
     description: "Both keys' positions when a YAML mapping repeats a key.",
   }),

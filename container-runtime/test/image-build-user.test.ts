@@ -13,35 +13,24 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("image-build-user-app");
 const serviceName = ServiceName.make("web");
 const baseTag = "sha256:base-image";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00Z"),
-  source: "image-build-user.test.ts",
-  runtime: 4 as const,
-};
 
 const buildWithInspection = (
   request: (
     entry: ContainerBuildHttpRequest,
   ) => Effect.Effect<ContainerBuildHttpResponse, ProviderUnavailableError>,
 ) => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "node",
     provider: providerId,
     artifact: { kind: "ref", ref: "debian:12" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [
@@ -54,20 +43,15 @@ const buildWithInspection = (
         ],
       },
     },
-  };
-  const plan: AppPlan = {
+  });
+  const plan: AppPlan = makeAppPlanFixture({
     id: appId,
     name: "Image Build User App",
     slug: "image-build-user-app",
     root: AbsolutePath.make("/tmp/image-build-user-app"),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   return buildContainerArtifact(
     {
       app: appId,

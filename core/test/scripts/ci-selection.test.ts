@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
-import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import {
   CI_JOB_TIERS,
@@ -21,6 +20,9 @@ import {
 } from "../../../scripts/test-selection-files.ts";
 import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
 
+const readCiWorkflow = (): Promise<string> =>
+  Bun.file(resolve(import.meta.dirname, "../../../.github/workflows/ci.yml")).text();
+
 // A pull_request run classifies the same paths outside the merge queue.
 const pullRequest = (paths: readonly string[]) => ({ ...selectPaths(paths), mergeQueue: false });
 
@@ -34,11 +36,13 @@ describe("CI selection", () => {
     ["docs/test/sidebar.test.ts", "docs"],
     ["docs/guides/start.mdx", "guides"],
     ["docs/guides/start/fixtures/input.json", "guides"],
+    ["landofile/test/fixtures/golden-corpus-digests.json", "guides"],
     ["docs/guides/tooling/db-creds-apply.mdx", "providers"],
     ["docs/guides/db-creds-apply/fixtures/mssql/.lando.yml", "providers"],
     ["recipes/drupal/README.mdx", "runtime"],
     ["docs/astro.config.ts", "runtime"],
-    ["scripts/build-ci-workflow.ts", "providers"],
+    [".github/workflows/ci.yml", "providers"],
+    [".github/actions/setup-ci/action.yml", "providers"],
     ["scripts/test-ownership.ts", "providers"],
     ["scripts/test-selections.ts", "providers"],
     ["scripts/run-test-selection.ts", "providers"],
@@ -151,6 +155,17 @@ describe("CI selection", () => {
     expect(selectPaths(["docs/guides/start.mdx", "docs/intro.md"]).profile).toBe("guides");
     expect(selectPaths(["docs/intro.md", "scripts/tool.ts"]).profile).toBe("runtime");
     expect(selectPaths([])).toMatchObject({ profile: "runtime", reason: "empty diff" });
+  });
+
+  test("selects guides without unit shards when updating a guide fixture and its golden digest", () => {
+    const selection = pullRequest([
+      "docs/guides/start.mdx",
+      "docs/guides/start/fixtures/demo/.lando.yml",
+      "landofile/test/fixtures/golden-corpus-digests.json",
+    ]);
+    expect(selection).toMatchObject({ profile: "guides", broad: false });
+    expect(jobSelected("guides", selection)).toBe(true);
+    expect(jobSelected("runtime", selection)).toBe(false);
   });
 
   test("selects guides without unit shards when adding a guide and its sidebar entry", () => {
@@ -441,7 +456,7 @@ describe("CI selection", () => {
     }
   });
 
-  test("generates the final gate and explicit selection on every required job", () => {
+  test("maintains the final gate and explicit selection on every required job", async () => {
     const workflow = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -452,7 +467,7 @@ describe("CI selection", () => {
           }),
         ),
       }),
-    )(Bun.YAML.parse(renderCiWorkflow()));
+    )(Bun.YAML.parse(await readCiWorkflow()));
     expect(workflow.jobs.ci?.if).toContain("!cancelled()");
     expect(workflow.jobs.ci?.needs).toEqual([
       "selection",
@@ -466,7 +481,7 @@ describe("CI selection", () => {
     expect(workflow.jobs["build-linux-x64"]?.if).toContain("!failure()");
   });
 
-  test("runs SQL Server activation only in the Linux providers matrix cell for provider changes", () => {
+  test("runs SQL Server activation only in the Linux providers matrix cell for provider changes", async () => {
     const { jobs } = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Struct({
@@ -481,7 +496,7 @@ describe("CI selection", () => {
           }),
         }),
       }),
-    )(Bun.YAML.parse(renderCiWorkflow()));
+    )(Bun.YAML.parse(await readCiWorkflow()));
     const step = jobs["provider-integration-linux-x64-runner"].steps.find(({ run }) =>
       run?.includes("test:selection providers-mssql-activation"),
     );
@@ -511,12 +526,12 @@ describe("CI selection", () => {
     ),
   )(
     "executes the %o graph without cascading policy-intended skips",
-    ({ profile, mergeQueue, arm64PlanningChanges }) => {
+    async ({ profile, mergeQueue, arm64PlanningChanges }) => {
       const jobs = Schema.decodeUnknownSync(
         Schema.Struct({
           jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optional(Schema.String) })),
         }),
-      )(Bun.YAML.parse(renderCiWorkflow())).jobs;
+      )(Bun.YAML.parse(await readCiWorkflow())).jobs;
       const docs = ["static-checks-platform", "docs-build"];
       const guides = [
         ...docs,
@@ -596,12 +611,12 @@ describe("CI selection", () => {
 
   test.each(["failure", "cancelled", "skipped"])(
     "blocks builds when a selected static matrix is %s",
-    (result) => {
+    async (result) => {
       const { jobs } = Schema.decodeUnknownSync(
         Schema.Struct({
           jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optionalKey(Schema.String) })),
         }),
-      )(Bun.YAML.parse(renderCiWorkflow()));
+      )(Bun.YAML.parse(await readCiWorkflow()));
       const expression = jobs["build-linux-x64"]?.if?.slice(3, -2);
       expect(expression).toBeDefined();
       const evaluate = new Function("needs", "always", "cancelled", "failure", `return ${expression}`);
@@ -622,7 +637,7 @@ describe("CI selection", () => {
     },
   );
 
-  test("validates each real gating job directly from the terminal ci job", () => {
+  test("validates each real gating job directly from the terminal ci job", async () => {
     const { jobs } = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -634,7 +649,7 @@ describe("CI selection", () => {
           }),
         ),
       }),
-    )(Bun.YAML.parse(renderCiWorkflow()));
+    )(Bun.YAML.parse(await readCiWorkflow()));
     const gate = jobs.ci;
     const required = Object.keys(jobs).filter(
       (id) =>
@@ -647,7 +662,7 @@ describe("CI selection", () => {
     expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");
   });
 
-  test("typechecks only on the Linux x64 static cell for every selected profile", () => {
+  test("typechecks only on the Linux x64 static cell for every selected profile", async () => {
     const jobs = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -663,7 +678,7 @@ describe("CI selection", () => {
           }),
         ),
       }),
-    )(Bun.YAML.parse(renderCiWorkflow())).jobs;
+    )(Bun.YAML.parse(await readCiWorkflow())).jobs;
     expect(jobs["static-checks-platform"]?.steps.find((step) => step.run === "bun run typecheck")).toEqual({
       name: "Typecheck",
       run: "bun run typecheck",
@@ -716,10 +731,19 @@ describe("platform build path selection", () => {
     "core/test/build/opentui-compiled-acceptance.integration.test.ts",
     "core/test/build/renderer-output-compiled.integration.test.ts",
     "core/test/build/fixtures/opentui-loader-probe-preload.ts",
+    "core/test/build/fixtures/plugin-authoring-project.ts",
+    "core/src/plugins/authoring-kit/install.ts",
+    "engine/src/operations/plugin-scaffold.ts",
+    "core/src/cli/commands/plugin-new.ts",
+    "core/src/cli/commands/plugin-new-scaffold.ts",
+    "core/src/cli/commands/plugin-new-publish.ts",
+    "core/src/cli/commands/plugin-test.ts",
+    "core/src/cli/commands/plugin-build.ts",
+    "core/src/cli/commands/plugin-publish.ts",
     "scripts/codegen.ts",
-    "scripts/build-command-registry-manifest.ts",
+    "scripts/codegen-catalog.ts",
+    "scripts/build-sdk-declarations.ts",
     "scripts/build-compiled-binary.ts",
-    "scripts/sanitize-compiled-binary.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {
@@ -747,8 +771,8 @@ describe("platform build path selection", () => {
   test.each([
     ["docs/page.md", "docs"],
     ["plugins/provider-lando/src/provider.ts", "providers"],
-    ["core/test/build/nightly-workflow.test.ts", "runtime"],
-    ["core/test/build/maintenance-workflow-renderer.test.ts", "runtime"],
+    ["core/test/build/workflow-job-env-contexts.test.ts", "runtime"],
+    ["core/test/build/ci-root-isolation.test.ts", "runtime"],
   ])("keeps %s non-broad", (path, profile) => {
     expect(selectPaths([path])).toMatchObject({ profile, broad: false });
   });

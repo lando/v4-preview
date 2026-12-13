@@ -1,0 +1,12 @@
+# lando-lint: expect-invalid lando3 api 4 storage scope spelling
+name: global-storage-demo
+services:
+  utils:
+    api: 4
+    type: lando
+    image: alpine:3.21
+    home: false
+    app-mount: /app
+    storage:
+      - dest: /models
+        scope: global

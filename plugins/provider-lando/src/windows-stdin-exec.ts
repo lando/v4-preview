@@ -7,7 +7,7 @@ import { withoutPodmanRedirectsDefined } from "@lando/container-runtime/podman/m
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import { ServiceExecError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk, ExecResult, ExecTarget, ProcessRunner } from "@lando/sdk/services";
 import type { Context } from "effect";
 import { type Effect, Stream } from "effect";
@@ -25,7 +25,7 @@ export const windowsStdinExecSpawnEnv = (
 type Runner = Context.Service.Shape<typeof ProcessRunner>;
 
 export const windowsStdinExecArgs = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   connectionName: string,
@@ -42,7 +42,7 @@ export const windowsStdinExecArgs = (
 ];
 
 export const windowsStdinExec = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   input: { readonly podmanBin: string; readonly connectionName: string; readonly processRunner: Runner },
@@ -71,7 +71,7 @@ export const windowsStdinExec = (
     );
 
 export const windowsStdinExecStream = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   input: { readonly podmanBin: string; readonly connectionName: string; readonly processRunner: Runner },

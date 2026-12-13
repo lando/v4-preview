@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
+import { resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
+import { GitChangeError, discoverChanges } from "../git-changes.ts";
+import { selectAffectedGuides } from "../guides/affected-guides.ts";
+import type { HomeGuideEntry } from "../guides/home-guide-registry.ts";
 import { MissingLiveTestBinaryError, type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
 import { rewriteScenarioSourceMappedOutput } from "./scenario-source-mapper.ts";
@@ -16,8 +20,27 @@ export const liveOutputEnabled = (env: Readonly<Record<string, string | undefine
   env[LIVE_OUTPUT_ENV] === "1";
 
 export const SMOKE_E2E_FLAG = "--smoke-e2e";
+export const INCLUDE_CHANGED_FLAG = "--include-changed";
+export const MAX_CHANGED_E2E_SCENARIOS = 6;
+export const MAX_CHANGED_E2E_SCENARIO_TIMEOUT_MS = 600_000;
 const NON_LIVE_FLAG = "--non-live";
 const SMOKE_E2E_TEST_NAME_PATTERN = "--test-name-pattern=@smoke.*\\[e2e\\]";
+const E2E_TEST_NAME_PATTERN = "--test-name-pattern=\\[e2e\\]";
+
+// Scenarios that need per-scenario host setup nightly supplies (such as CURL_CA_BUNDLE
+// against the local mkcert root when `lando setup` ran with `--skip-install-ca`).
+const CHANGED_E2E_NIGHTLY_ONLY_REASONS: Readonly<Record<string, string>> = {
+  [`${GENERATED_GUIDES}/bun-shell-scripts/smoke-published-url.test.ts`]:
+    "requires nightly's CURL_CA_BUNDLE trust for host curl against local HTTPS",
+};
+
+export interface ExpandGuideSelectionOptions {
+  readonly onNotice?: (line: string) => void;
+  readonly maxChangedE2e?: number;
+  readonly maxChangedE2eTimeoutMs?: number;
+  /** Test seam: forwarded to `selectAffectedGuides`. */
+  readonly entries?: readonly HomeGuideEntry[];
+}
 
 // scripts/guides/test-render.ts writes these header lines at the top of every generated scenario.
 export const isSmokeE2eScenario = (header: string): boolean =>
@@ -39,7 +62,8 @@ const collectScenarioFiles = async (
   selected: (prefix: string) => boolean,
 ): Promise<readonly string[]> => {
   const files: string[] = [];
-  for await (const path of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
+  for await (const rawPath of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
+    const path = rawPath.replaceAll("\\", "/");
     if (selected(await Bun.file(join(root, path)).slice(0, 2048).text())) files.push(path);
   }
   return files.sort();
@@ -50,17 +74,162 @@ export const collectSmokeE2eFiles = (root: string): Promise<readonly string[]> =
 
 const asPathArgs = (files: readonly string[]): readonly string[] => files.map((file) => `./${file}`);
 
+type Shard = { readonly flag: string; readonly index: number; readonly count: number };
+
+const takeShard = (
+  args: ReadonlyArray<string>,
+  selection: string,
+): { readonly shard: Shard | undefined; readonly rest: ReadonlyArray<string> } => {
+  const flags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
+  if (flags.length > 1) throw new Error(`Pass only one --shard for ${selection}.`);
+  const flag = flags[0];
+  const rest = args.filter((arg) => arg !== flag);
+  if (flag === undefined) return { shard: undefined, rest };
+  const spec = /^--shard=([1-9]\d*)\/([1-9]\d*)$/.exec(flag);
+  const index = Number(spec?.[1]);
+  const count = Number(spec?.[2]);
+  if (spec === null || index > count) {
+    throw new Error(`${selection} takes --shard=<i>/<n> with 1 <= i <= n; got ${flag}`);
+  }
+  return { shard: { flag, index, count }, rest };
+};
+
+const isUnavailableHistoryError = (error: GitChangeError): boolean =>
+  error.exitCode === 1 &&
+  !/not a git repository/i.test(error.stderr) &&
+  (error.command.startsWith("git rev-parse ") || error.command.startsWith("git merge-base "));
+
+interface ChangedNonSmokeE2eResult {
+  readonly files: readonly string[];
+  readonly weights: ReadonlyMap<string, number>;
+}
+
+const collectChangedNonSmokeE2eFiles = async (
+  root: string,
+  smokeFiles: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  emitGlobalNotice: boolean,
+  options: ExpandGuideSelectionOptions = {},
+): Promise<ChangedNonSmokeE2eResult> => {
+  const empty: ChangedNonSmokeE2eResult = { files: [], weights: new Map() };
+  const base = env.CI_BASE_SHA?.trim() ?? "";
+  const head = env.CI_HEAD_SHA?.trim() ?? "";
+  if (base === "" && head === "") return empty;
+  if (base === "" || head === "") {
+    throw new Error(`${INCLUDE_CHANGED_FLAG} requires both CI_BASE_SHA and CI_HEAD_SHA, or neither.`);
+  }
+  let changed: Awaited<ReturnType<typeof discoverChanges>>;
+  try {
+    changed = await discoverChanges(root, { kind: "commits", base, head });
+  } catch (error) {
+    if (!(error instanceof GitChangeError)) throw error;
+    if (isUnavailableHistoryError(error)) {
+      if (emitGlobalNotice) {
+        options.onNotice?.(
+          `::warning title=guide-e2e-changed::Could not resolve diff between CI_BASE_SHA and CI_HEAD_SHA (${error.command} exited ${error.exitCode}); running @smoke scenarios only.`,
+        );
+      }
+      return empty;
+    }
+    throw new GitChangeError({
+      message: error.message,
+      command: error.command,
+      exitCode: error.exitCode,
+      stderr: error.stderr,
+      remediation:
+        "Ensure this runs inside a git checkout with full history (fetch-depth: 0) and valid CI_BASE_SHA and CI_HEAD_SHA commit references.",
+    });
+  }
+  if (changed.paths.length === 0) return empty;
+  const selection = await selectAffectedGuides({
+    root,
+    changed: changed.paths,
+    hostPlatform: resolveHostGuidePlatform(env),
+    ...(options.entries === undefined ? {} : { entries: options.entries }),
+  });
+  if (selection.diagnostics.length > 0) {
+    throw new Error(
+      `${INCLUDE_CHANGED_FLAG} could not resolve affected guides:\n${selection.diagnostics
+        .map((diagnostic) => `  ${diagnostic.code}: ${diagnostic.message}`)
+        .join("\n")}`,
+    );
+  }
+  const smokeSet = new Set(smokeFiles);
+  const candidates = new Map<string, number>();
+  for (const guide of selection.guides) {
+    for (const variant of guide.variants) {
+      if (variant.layer !== "e2e" || variant.skip !== undefined) continue;
+      if (smokeSet.has(variant.generatedFile)) continue;
+      const existing = candidates.get(variant.generatedFile);
+      if (existing === undefined || variant.timeoutMs > existing) {
+        candidates.set(variant.generatedFile, variant.timeoutMs);
+      }
+    }
+  }
+  if (candidates.size === 0) return empty;
+  const maxTimeoutMs = options.maxChangedE2eTimeoutMs ?? MAX_CHANGED_E2E_SCENARIO_TIMEOUT_MS;
+  const eligible: Array<{ readonly file: string; readonly timeoutMs: number }> = [];
+  const deferred: string[] = [];
+  for (const [file, timeoutMs] of [...candidates.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const nightlyReason = CHANGED_E2E_NIGHTLY_ONLY_REASONS[file];
+    if (nightlyReason !== undefined) {
+      deferred.push(`${file} (${nightlyReason})`);
+      continue;
+    }
+    if (timeoutMs > maxTimeoutMs) {
+      deferred.push(`${file} (timeout ${timeoutMs}ms > ${maxTimeoutMs}ms)`);
+      continue;
+    }
+    eligible.push({ file, timeoutMs });
+  }
+  if (deferred.length > 0 && emitGlobalNotice) {
+    options.onNotice?.(
+      `::notice title=guide-e2e-changed::Deferring ${deferred.length} changed non-@smoke [e2e] scenario(s) to nightly: ${deferred.join(", ")}`,
+    );
+  }
+  if (eligible.length === 0) return empty;
+  const missing: string[] = [];
+  for (const { file } of eligible) {
+    if (!(await Bun.file(join(root, file)).exists())) missing.push(file);
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `${INCLUDE_CHANGED_FLAG} selected generated scenario file(s) missing on disk: ${missing.join(", ")}. Run \`bun run codegen\` first.`,
+    );
+  }
+  const maxChanged = options.maxChangedE2e ?? MAX_CHANGED_E2E_SCENARIOS;
+  if (eligible.length > maxChanged) {
+    if (emitGlobalNotice) {
+      options.onNotice?.(
+        `::notice title=guide-e2e-changed::Skipping ${eligible.length} changed non-@smoke [e2e] scenarios (cap: ${maxChanged}); nightly covers the full [e2e] sweep.`,
+      );
+    }
+    return empty;
+  }
+  return {
+    files: eligible.map(({ file }) => file),
+    weights: new Map(eligible.map(({ file, timeoutMs }) => [file, Math.round(timeoutMs / 4)])),
+  };
+};
+
 export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
   root: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  options: ExpandGuideSelectionOptions = {},
 ): Promise<ReadonlyArray<string>> => {
   const nonLive = args.includes(NON_LIVE_FLAG);
-  if (!nonLive && !args.includes(SMOKE_E2E_FLAG)) return args;
+  const smokeE2e = args.includes(SMOKE_E2E_FLAG);
+  const includeChanged = args.includes(INCLUDE_CHANGED_FLAG);
+  if (includeChanged && (!smokeE2e || nonLive)) {
+    throw new Error(`${INCLUDE_CHANGED_FLAG} can only be used with ${SMOKE_E2E_FLAG}.`);
+  }
+  if (!nonLive && !smokeE2e) return args;
   if (nonLive) {
-    if (args.length !== 1 || env.LANDO_GUIDE_E2E === "1") {
+    const { shard, rest } = takeShard(args, NON_LIVE_FLAG);
+    if (rest.length !== 1 || env.LANDO_GUIDE_E2E === "1") {
       throw new Error(
-        `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone without LANDO_GUIDE_E2E=1.`,
+        `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone (apart from --shard) without LANDO_GUIDE_E2E=1.`,
       );
     }
     const files = await collectScenarioFiles(root, (prefix) => !hasExplicitE2eLayer(prefix));
@@ -69,33 +238,56 @@ export const expandGuideSelection = async (
         `${NON_LIVE_FLAG} found no non-live scenarios under ${GENERATED_GUIDES}; run bun run codegen first.`,
       );
     }
-    return asPathArgs(files);
+    if (shard === undefined) return asPathArgs(files);
+    // Bun deals the files round-robin and passes a leg it deals none, which would hide a skipped leg.
+    if (files.length < shard.count) {
+      throw new Error(
+        `${NON_LIVE_FLAG} found ${files.length} non-live scenarios for ${shard.count} shards; lower the shard count`,
+      );
+    }
+    return [...asPathArgs(files), shard.flag];
   }
-  const shardFlags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
-  if (shardFlags.length > 1) throw new Error(`Pass only one --shard for ${SMOKE_E2E_FLAG}.`);
-  const shardFlag = shardFlags[0];
-  const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG && arg !== shardFlag);
-  const files = await collectSmokeE2eFiles(root);
-  if (files.length === 0) {
+  const { shard, rest: bunArgs } = takeShard(
+    args.filter((arg) => arg !== SMOKE_E2E_FLAG && arg !== INCLUDE_CHANGED_FLAG),
+    SMOKE_E2E_FLAG,
+  );
+  const smokeFiles = await collectSmokeE2eFiles(root);
+  if (smokeFiles.length === 0) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found no @smoke [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
     );
   }
-  if (shardFlag === undefined) return [...asPathArgs(files), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
-  const spec = /^--shard=([1-9]\d*)\/([1-9]\d*)$/.exec(shardFlag);
-  const index = Number(spec?.[1]);
-  const count = Number(spec?.[2]);
-  if (spec === null || index > count) {
-    throw new Error(`${SMOKE_E2E_FLAG} takes --shard=<i>/<n> with 1 <= i <= n; got ${shardFlag}`);
+  const emitGlobalNotice = shard === undefined || shard.index === 1;
+  const changedExtra = includeChanged
+    ? await collectChangedNonSmokeE2eFiles(root, smokeFiles, env, emitGlobalNotice, options)
+    : { files: [], weights: new Map<string, number>() };
+  const extraFiles = changedExtra.files;
+  if (shard === undefined) {
+    if (extraFiles.length > 0) {
+      options.onNotice?.(
+        `::notice title=guide-e2e-changed::Including ${extraFiles.length} changed non-@smoke [e2e] scenario(s): ${extraFiles.join(", ")}`,
+      );
+    }
+    const allFiles = [...smokeFiles, ...extraFiles].sort();
+    const pattern = extraFiles.length > 0 ? E2E_TEST_NAME_PATTERN : SMOKE_E2E_TEST_NAME_PATTERN;
+    return [...asPathArgs(allFiles), pattern, ...bunArgs];
   }
-  // A shard with no files would hide a skipped leg.
-  if (files.length < count) {
+  // A shard with no @smoke files would hide a skipped leg even if changed guides added extras.
+  if (smokeFiles.length < shard.count) {
     throw new Error(
-      `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${count} shards; lower the shard count`,
+      `${SMOKE_E2E_FLAG} found ${smokeFiles.length} @smoke [e2e] scenarios for ${shard.count} shards; lower the shard count`,
     );
   }
-  const selected = await selectSmokeE2eShard(files, root, { index, count });
-  return [...asPathArgs(selected), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
+  const selected = await selectSmokeE2eShard(smokeFiles, root, shard, extraFiles, changedExtra.weights);
+  const smokeSet = new Set(smokeFiles);
+  const shardExtra = selected.filter((file) => !smokeSet.has(file));
+  if (shardExtra.length > 0) {
+    options.onNotice?.(
+      `::notice title=guide-e2e-changed::Including ${shardExtra.length} changed non-@smoke [e2e] scenario(s) in shard ${shard.index}/${shard.count}: ${shardExtra.join(", ")}`,
+    );
+  }
+  const pattern = shardExtra.length > 0 ? E2E_TEST_NAME_PATTERN : SMOKE_E2E_TEST_NAME_PATTERN;
+  return [...asPathArgs(selected), pattern, ...bunArgs];
 };
 
 // Response.text() owns the buffered read: a hand-rolled getReader() loop over a
@@ -193,7 +385,11 @@ const runTests = async (
 
 const main = async (): Promise<never> => {
   const cwd = process.cwd();
-  const args = await expandGuideSelection(Bun.argv.slice(2), cwd);
+  const args = await expandGuideSelection(Bun.argv.slice(2), cwd, process.env, {
+    onNotice: (line) => {
+      process.stdout.write(`${line}\n`);
+    },
+  });
   const live = process.env.LANDO_GUIDE_E2E === "1";
   let exitCode = 1;
   try {

@@ -3,8 +3,8 @@ import { layer as makeProviderLayer } from "@lando/provider-podman";
 import { ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect, Stream } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { withPing } from "./podman-api-fixtures.ts";
 
 const libpodInfo = (podman: string) => ({
@@ -22,39 +22,21 @@ const libpodInfo = (podman: string) => ({
 const app = AppId.make("crun-advisory");
 const service = ServiceName.make("app");
 const provider = ProviderId.make("podman");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-11-28T00:00:00Z"),
-  source: "provider-podman/crun-exec-advisory.test.ts",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "crun-advisory",
   slug: "crun-advisory",
   root: AbsolutePath.make("/tmp/crun-advisory"),
   provider,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "compose",
       provider,
       artifact: { kind: "ref", ref: "alpine:3.20" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 // What rootless Podman 6.0.1 with crun 1.31 writes when the user manager raised its oom_score_adj floor.
 const denialFrame = (() => {

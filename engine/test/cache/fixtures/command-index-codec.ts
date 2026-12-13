@@ -12,12 +12,18 @@ import {
 export const input = Result.getOrThrowWith(
   normalizeToolingInput("deploy", {
     flags: {
-      environment: { alias: "e", choices: ["dev", "prod"], default: "dev", description: "Environment" },
+      environment: {
+        alias: "e",
+        choices: ["dev", "prod"],
+        default: "dev",
+        description: "Environment",
+        prompt: { message: "Which environment?" },
+      },
       force: { boolean: true, default: false },
       token: { sensitive: true },
     },
     args: {
-      target: { order: 0, required: true, choices: ["web", "worker"] },
+      target: { order: 0, required: true, choices: ["web", "worker"], prompt: { message: "Which target?" } },
       count: { order: 1, default: 2, description: "Count" },
     },
   }),

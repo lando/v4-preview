@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { RecipeExtendsError, RecipeManifestValidationError, type RecipeSourceError } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { type LandoCommandWarning, validationIssue } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import type {
@@ -23,7 +23,7 @@ import { readRemoteParent } from "./parent-source";
 export const MAX_RECIPE_EXTENDS_DEPTH = 3;
 
 export interface FlattenRecipeContext {
-  readonly onWarn?: (message: string) => void | Promise<void>;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
   readonly hops: number;
   readonly chain: readonly string[];
   /** Required when any hop may resolve a remote parent (git/npm/registry). */
@@ -121,6 +121,9 @@ const flattenRaw = Effect.fnUntraced(function* (
     value,
     origin,
     evaluation,
+    ...(origin.kind === "directory" && evaluation === "declarative" && ctx.content !== undefined
+      ? { authoredYaml: { form: "plain-yaml", content: ctx.content } }
+      : {}),
     evidence: {
       contentDigest: `sha256:${sha256Hex(canonicalJson(portableSource))}`,
       ...(ctx.content === undefined ? {} : { rawDigest: `sha256:${sha256Hex(ctx.content)}` }),

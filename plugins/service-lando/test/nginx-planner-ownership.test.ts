@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildProviderCapabilities } from "@lando/container-runtime/capabilities";
 import { createConfigFingerprint } from "@lando/container-runtime/create-fingerprint";
 import { ServiceName } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { NGINX_DEFAULT_IMAGE } from "../src/services/default-images.ts";
 import { acquireTempAppRoot } from "./support/live-app-scope.ts";
 import { planOwnershipFixture, requireWeb } from "./support/php-ownership-stack.ts";
@@ -116,8 +116,10 @@ describe("stock nginx ownership through AppPlanner", () => {
         ]);
       }).pipe(Effect.scoped),
     );
-    const fingerprint = createConfigFingerprint(stock, requireWeb(stock), {});
-    expect(createConfigFingerprint(replay, requireWeb(replay), {})).toBe(fingerprint);
-    expect(createConfigFingerprint(optedOut, requireWeb(optedOut), {})).not.toBe(fingerprint);
+    const fingerprint = Result.getOrThrow(createConfigFingerprint(stock, requireWeb(stock), {}));
+    expect(Result.getOrThrow(createConfigFingerprint(replay, requireWeb(replay), {}))).toBe(fingerprint);
+    expect(Result.getOrThrow(createConfigFingerprint(optedOut, requireWeb(optedOut), {}))).not.toBe(
+      fingerprint,
+    );
   });
 });

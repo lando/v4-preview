@@ -1,7 +1,7 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
 
-export const ownedNetworkInspection = (plan: AppPlan, name: string) => ({
+export const ownedNetworkInspection = (plan: AppPlanBase, name: string) => ({
   Id: `id-${name}`,
   Name: name,
   Driver:

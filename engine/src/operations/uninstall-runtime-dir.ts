@@ -14,9 +14,11 @@ import {
   prepareLaunchedManagedRuntimeDir,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { isErrnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect } from "effect";
 
+import { inspectManagedDirState } from "../install/uninstall-runtime";
 import { leftoverUninstallRuntimeDirError } from "./uninstall-runtime-error";
 
 const DELETED_EXE_SUFFIX = " (deleted)";
@@ -281,6 +283,24 @@ export const runManagedPodmanUnshareRm = async (
 
 const defaultRemove = (path: string): Promise<void> => rm(path, { recursive: true, force: true });
 
+const lstatEntry = async (
+  path: string,
+): Promise<
+  | { readonly kind: "present"; readonly info: Awaited<ReturnType<typeof lstat>> }
+  | { readonly kind: "absent" }
+  | { readonly kind: "error"; readonly cause: unknown }
+> => {
+  try {
+    return { kind: "present", info: await lstat(path) };
+  } catch (cause) {
+    if (isErrnoCode(cause, "ENOENT")) return { kind: "absent" };
+    return { kind: "error", cause };
+  }
+};
+
+const isSymlink = (entry: Awaited<ReturnType<typeof lstatEntry>>): boolean =>
+  entry.kind === "present" && entry.info.isSymbolicLink();
+
 export interface RemoveRuntimeDirDeps {
   readonly unshareRm?: (
     command: string,
@@ -333,36 +353,69 @@ export const defaultRemoveRuntimeDir = async (
     process.platform === "linux" ? await (deps.resolvePrivateRuntimeDir ?? defaultResolve)(path) : undefined;
   let privateRuntimeDir = launchedRuntimeDir;
 
+  const cleanupPrivateRuntimeDirs = async (): Promise<void> => {
+    // `unshare` may have started a pause in the current private dir; the service's own may differ.
+    for (const dir of new Set([launchedRuntimeDir, privateRuntimeDir])) {
+      if (dir === undefined) continue;
+      await terminatePause(dir);
+      await removePrivate(dir);
+    }
+  };
+
   await terminate(path);
+
+  if (isSymlink(await lstatEntry(path))) {
+    // Unlink only the symlink itself (including broken symlinks where existsSync is false);
+    // never follow it into external storage or run managed unshare against it.
+    let removeFailure: unknown;
+    try {
+      await removeTree(path);
+    } catch (cause) {
+      removeFailure = cause;
+    }
+    const remaining = await lstatEntry(path);
+    if (remaining.kind !== "absent") {
+      throw leftoverUninstallRuntimeDirError(
+        path,
+        () => false,
+        removeFailure ?? (remaining.kind === "error" ? remaining.cause : undefined),
+      );
+    }
+    await cleanupPrivateRuntimeDirs();
+    await terminate(path);
+    return;
+  }
+
   await chmodTreeUserWritable(path);
 
   const managedPodman = join(path, "bin", "podman");
   let unshareFailure: unknown;
   if (process.platform === "linux" && exists(managedPodman)) {
-    const prepare = deps.preparePrivateRuntimeDir ?? defaultPrepare;
     const storage = join(path, "storage");
-    if (exists(storage)) {
-      privateRuntimeDir = await prepare(path);
-      const storageInvocation = managedPodmanUnshareRmInvocation(path, storage, {
-        hostEnv,
-        privateRuntimeDir,
-      });
-      try {
-        await unshareRm(storageInvocation.command, storageInvocation.args, storageInvocation.env);
-      } catch (cause) {
-        unshareFailure = cause;
-      }
-    }
-    if (exists(path)) {
-      privateRuntimeDir = await prepare(path);
-      const invocation = managedPodmanUnshareRmInvocation(path, path, {
-        hostEnv,
-        privateRuntimeDir,
-      });
-      try {
-        await unshareRm(invocation.command, invocation.args, invocation.env);
-      } catch (cause) {
-        unshareFailure = cause;
+    const storageEntry = await lstatEntry(storage);
+    // Never follow a symlinked runtime/storage into external storage or unshare-remove absent storage.
+    if (storageEntry.kind !== "absent" && !isSymlink(storageEntry)) {
+      const storageState = await inspectManagedDirState(storage);
+      if (storageState.kind === "non-empty" || storageState.kind === "uninspectable") {
+        const prepare = deps.preparePrivateRuntimeDir ?? defaultPrepare;
+        const runUnshareOn = async (target: string): Promise<void> => {
+          privateRuntimeDir = await prepare(path);
+          const invocation = managedPodmanUnshareRmInvocation(path, target, {
+            hostEnv,
+            privateRuntimeDir,
+          });
+          try {
+            await unshareRm(invocation.command, invocation.args, invocation.env);
+          } catch (cause) {
+            unshareFailure = cause;
+          }
+        };
+        if (exists(storage)) {
+          await runUnshareOn(storage);
+        }
+        if (exists(path)) {
+          await runUnshareOn(path);
+        }
       }
     }
   }
@@ -378,12 +431,6 @@ export const defaultRemoveRuntimeDir = async (
     throw leftoverUninstallRuntimeDirError(path, exists, unshareFailure);
   }
 
-  // `unshare` may have started a pause in the current private dir; the service's own may differ.
-  for (const dir of new Set([launchedRuntimeDir, privateRuntimeDir])) {
-    if (dir === undefined) continue;
-    await terminatePause(dir);
-    await removePrivate(dir);
-  }
-
+  await cleanupPrivateRuntimeDirs();
   await terminate(path);
 };

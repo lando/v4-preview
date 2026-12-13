@@ -6,6 +6,7 @@
  */
 
 import { RecipeSourceError } from "@lando/sdk/errors";
+import { COMMAND_WARNING_CODES, type LandoCommandWarning } from "@lando/sdk/schema";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { isLiteralGitRef } from "@lando/source-acquisition/locator";
 
@@ -16,7 +17,7 @@ import { normalizeRecipeSubpath, resolveRecipeManifest } from "./source-support"
 export interface ResolveGitRecipeSourceOptions {
   readonly url: string;
   readonly ref?: string;
-  readonly onWarn?: (message: string) => void | Promise<void>;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
   readonly path?: string;
   readonly sources: SourceSession;
   /** Aborts in-flight acquisition when the caller is cancelled. */
@@ -69,10 +70,16 @@ export const resolveGitRecipeSource = async (
         ...(options.onWarn === undefined
           ? {}
           : {
-              onStaleFallback: (commit: string) =>
-                options.onWarn?.(
-                  `Could not refresh git recipe ${displaySource(options.url)}@${options.ref ?? "HEAD"}; using cached commit ${commit}.`,
-                ),
+              onStaleFallback: (commit: string) => {
+                const source = displaySource(options.url);
+                const ref = options.ref ?? "HEAD";
+                return options.onWarn?.({
+                  code: "LANDO_RECIPE_SOURCE_STALE",
+                  message: `Could not refresh git recipe ${source}@${ref}; using cached commit ${commit}.`,
+                  remediation: COMMAND_WARNING_CODES.LANDO_RECIPE_SOURCE_STALE.remediation,
+                  context: { source, ref, commit },
+                });
+              },
             }),
       },
     ),

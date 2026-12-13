@@ -15,7 +15,7 @@ import { type Report, lowerText } from "./lowering-report.ts";
 
 /** What the events lowerer needs to know about one converted task. */
 export interface LoweredTask {
-  /** Service a bare event command inherits: the fixed service, or the dynamic flag default. */
+  /** Task-level service selector, not a flag's default value. */
   readonly service: string | undefined;
 }
 
@@ -142,8 +142,8 @@ const DROPPED_TASK_KEYS: Readonly<Record<string, readonly [string, string]>> = {
     "Move the examples into the task description or project documentation.",
   ],
   interactive: [
-    "Lando 4 tooling does not prompt for input.",
-    "Pass values as flags or arguments, or give them defaults.",
+    "Lando 3 read interactive on a task's options; on the task itself it asked nothing.",
+    "To ask for a value in Lando 4, add prompt.message to a flag or arg.",
   ],
 };
 
@@ -157,33 +157,46 @@ const lowerTask = (
   const task: Record<string, unknown> = {};
   const options = hasPlainObjectPrototype(entry.options) ? entry.options : {};
   let service: string | undefined;
-  let serviceFlag: { readonly source: string; readonly target: string } | undefined;
-  if (typeof entry.service === "string" && entry.service.startsWith(":")) {
-    const flag = entry.service.slice(1);
+  const serviceFlags = new Map<string, string>();
+  const lowerService = (target: string, targetPath: Lando3Path): string | undefined => {
+    if (!target.startsWith(":")) return target;
+    const flag = target.slice(1);
     const option = options[flag];
     if (!hasPlainObjectPrototype(option) || option.boolean === true || option.type === "boolean") {
       report(
         "unsupported",
-        [...path, "service"],
-        `service: ${entry.service} reads the service from option ${flag}, which this task does not declare as a value option.`,
+        targetPath,
+        `service: ${target} reads the service from option ${flag}, which this task does not declare as a value option.`,
         `Declare a ${flag} option, or set a fixed service before converting.`,
       );
       return undefined;
     }
-    serviceFlag = { source: flag, target: flag === "host" ? "host-service" : flag };
-    task.service = `:${serviceFlag.target}`;
-    report(
-      "needs-review",
-      [...path, "service"],
-      flag === "host"
-        ? 'The host option became the host-service flag, because service: ":host" runs on the host in Lando 4. Lando 4 also forwards the flag to the command as --host-service=<value>.'
-        : `service: ${entry.service} reads the service from the ${flag} flag. Lando 4 also forwards the flag to the command as --${flag}=<value>.`,
-      "Check that the command tolerates the forwarded flag.",
-    );
-    service = typeof option.default === "string" ? option.default : undefined;
-  } else if (typeof entry.service === "string") {
-    task.service = entry.service;
-    service = entry.service;
+    const renamed = flag === "host" ? "host-service" : flag;
+    if (flag === "host") {
+      if (Object.hasOwn(options, renamed)) {
+        report(
+          "unsupported",
+          targetPath,
+          "The host option cannot become host-service because the task also declares a host-service option.",
+          "Rename the host-service option before converting.",
+        );
+        return undefined;
+      }
+      report(
+        "needs-review",
+        targetPath,
+        'The host option became the host-service flag, because service: ":host" runs on the host in Lando 4.',
+        "Pass --host-service where you passed --host.",
+      );
+    }
+    serviceFlags.set(flag, renamed);
+    return `:${renamed}`;
+  };
+  if (typeof entry.service === "string") {
+    const target = lowerService(entry.service, [...path, "service"]);
+    if (target === undefined) return undefined;
+    task.service = target;
+    service = target;
   } else if (entry.service !== undefined) {
     report(
       "unsupported",
@@ -207,10 +220,22 @@ const lowerTask = (
       "Review the generated cmd.",
     );
   }
-  const [first] = commands;
+  const loweredCommands: Step[] = [];
+  for (const [index, step] of commands.entries()) {
+    if (step.service === undefined) loweredCommands.push(step);
+    else {
+      const targetPath = Array.isArray(entry.cmd)
+        ? [...path, "cmd", index, step.service]
+        : [...path, "cmd", step.service];
+      const target = lowerService(step.service, targetPath);
+      if (target === undefined) return undefined;
+      loweredCommands.push({ cmd: step.cmd, service: target });
+    }
+  }
+  const [first] = loweredCommands;
   if (commands.length === 1 && first !== undefined && first.service === undefined) task.cmd = first.cmd;
   else {
-    task.cmds = commands.map((step) => (step.service === undefined ? step.cmd : { ...step }));
+    task.cmds = loweredCommands.map((step) => (step.service === undefined ? step.cmd : { ...step }));
     report(
       "needs-review",
       [...path, "cmd"],
@@ -240,7 +265,7 @@ const lowerTask = (
     task.disabled = entry.disabled;
     report("rewritten", [...path, "disabled"], "disabled moved to the task.", "Review the disabled task.");
   }
-  const flags = lowerFlags(options, [...path, "options"], report, serviceFlag);
+  const flags = lowerFlags(options, [...path, "options"], report, serviceFlags);
   if (flags !== undefined) task.flags = flags;
   const args = lowerPositionals(positionalTokens, entry.positionals, path, report);
   if (args === "invalid") return undefined;

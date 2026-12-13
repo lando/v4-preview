@@ -8,8 +8,47 @@ export const LANDO_SECURITY_FEATURE_PRIORITY = 1100;
 const CA_BUNDLE_PATH = "/etc/lando/certs/ca-bundle.pem" as const;
 const CA_DIRECTORY_PATH = "/etc/lando/certs" as const;
 const CA_TRUST_INPUT_DIRECTORY = "/usr/local/share/ca-certificates" as const;
-const TRUST_STORE_COMMAND =
-  "set -e; mkdir -p /etc/lando/certs; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-*.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi; cat /usr/local/share/ca-certificates/lando-*.crt > /etc/lando/certs/ca-bundle.pem";
+const INJECTED_CA_FILES = `${CA_TRUST_INPUT_DIRECTORY}/lando-*.crt` as const;
+/** The consolidated bundle each distribution's trust-store tool maintains. */
+const SYSTEM_CA_BUNDLES = [
+  "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Alpine, Arch
+  "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
+  "/etc/ssl/ca-bundle.pem", // openSUSE
+] as const;
+// Prints each certificate once: the trust-store tool usually copies the injected CAs into the system bundle.
+const UNIQUE_CERTIFICATES_AWK =
+  '{sub(/\\r$/,"")} /-----BEGIN CERTIFICATE-----/{n=0;k="";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}';
+/** Installs CA files already placed in the trust input directory into the system trust store. */
+const installTrustStore = (files: string): string =>
+  `if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp ${files} /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi`;
+// SSL_CERT_FILE and REQUESTS_CA_BUNDLE replace a tool's default roots, so the bundle they name carries
+// the image's public roots as well as the injected CAs. An image with no system bundle has no public
+// roots to keep; a system bundle that is present but unreadable fails the build instead.
+const TRUST_STORE_COMMAND = [
+  "set -e",
+  `mkdir -p ${CA_DIRECTORY_PATH}`,
+  installTrustStore(INJECTED_CA_FILES),
+  `roots=; for bundle in ${SYSTEM_CA_BUNDLES.join(" ")}; do if [ -e "$bundle" ] || [ -L "$bundle" ]; then roots=$bundle; break; fi; done`,
+  `if [ -z "$roots" ]; then echo 'No system CA bundle found; ${CA_BUNDLE_PATH} holds only the injected CAs.' >&2; fi`,
+  `awk '${UNIQUE_CERTIFICATES_AWK}' \${roots:+"$roots"} ${INJECTED_CA_FILES} > ${CA_BUNDLE_PATH}`,
+].join("; ");
+
+/** The copy of the local Lando root that planning binds into every service of an app that trusts it. */
+const LOCAL_CA_PATH = `${CA_DIRECTORY_PATH}/lando-local-ca.pem` as const;
+const LOCAL_CA_TRUST_INPUT = `${CA_TRUST_INPUT_DIRECTORY}/lando-local-ca.crt` as const;
+// Runs in the created container, so the root never enters an image. It installs the mounted root the
+// way the build step installs injected CAs, and adds it to the injected bundle when the image has one,
+// because SSL_CERT_FILE and REQUESTS_CA_BUNDLE name that bundle instead of the system store. An image
+// without either trust-store tool has no store to update; the mount and variables are all it gets, so
+// the step succeeds there and only a failed install fails it.
+const LOCAL_CA_TRUST_COMMAND = [
+  "set -e",
+  "command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0",
+  `mkdir -p ${CA_TRUST_INPUT_DIRECTORY}`,
+  `cp ${LOCAL_CA_PATH} ${LOCAL_CA_TRUST_INPUT}`,
+  installTrustStore(LOCAL_CA_TRUST_INPUT),
+  `if [ -f ${CA_BUNDLE_PATH} ]; then awk '${UNIQUE_CERTIFICATES_AWK}' ${CA_BUNDLE_PATH} ${LOCAL_CA_PATH} > ${CA_BUNDLE_PATH}.lando-new && mv ${CA_BUNDLE_PATH}.lando-new ${CA_BUNDLE_PATH}; fi`,
+].join("; ");
 
 const CaDescriptor = Schema.Struct({
   path: Schema.String,
@@ -29,8 +68,9 @@ const ProxyConfig = Schema.Struct({
 const LandoSecurityFeatureConfigSchema = Schema.Struct({
   injectCa: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => true))),
   injectProxy: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => false))),
+  /** The app serves HTTPS routes or generated leaves, so planning binds the local Lando root here. */
+  localCaTrust: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => false))),
   cas: Schema.Array(CaDescriptor).pipe(Schema.withDecodingDefaultKey(Effect.sync(() => []))),
-  bundlePath: Schema.optionalKey(Schema.String),
   proxy: Schema.optionalKey(ProxyConfig),
 });
 type LandoSecurityFeatureConfig = typeof LandoSecurityFeatureConfigSchema.Type;
@@ -43,14 +83,6 @@ const applyCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureC
       type: "bind",
       source: ca.path,
       target: PortablePath.make(`${CA_TRUST_INPUT_DIRECTORY}/lando-${ca.digest}.crt`),
-      readOnly: true,
-    });
-  }
-  if (config.bundlePath !== undefined) {
-    ctx.addMount({
-      type: "bind",
-      source: config.bundlePath,
-      target: PortablePath.make(CA_BUNDLE_PATH),
       readOnly: true,
     });
   }
@@ -82,6 +114,21 @@ const applyCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureC
   });
 };
 
+const applyLocalCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureConfig): void => {
+  if (!config.localCaTrust) return;
+  ctx.addBuildStep({
+    id: "lando.security:local-ca-trust",
+    phase: "app",
+    command: ["sh", "-c", LOCAL_CA_TRUST_COMMAND],
+    user: "root",
+    advisory: {
+      code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+      message: `Service ${ctx.serviceName} could not add the local Lando CA to its system trust store.`,
+      remediation: `Clients in ${ctx.serviceName} that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with \`lando logs --build\`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert "$LANDO_LOCAL_CA_CERT"). Lando tries again on the next start.`,
+    },
+  });
+};
+
 const applyProxyIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureConfig): void => {
   if (!config.injectProxy || config.proxy === undefined) return;
 
@@ -98,6 +145,7 @@ export const landoSecurityFeature: ServiceFeatureDefinition = {
     Effect.sync(() => {
       const config = ctx.config as LandoSecurityFeatureConfig;
       applyCaIntent(ctx, config);
+      applyLocalCaIntent(ctx, config);
       applyProxyIntent(ctx, config);
     }),
 };

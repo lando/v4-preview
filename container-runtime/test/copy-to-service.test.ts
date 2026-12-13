@@ -3,8 +3,9 @@ import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeProviderDataPlane } from "@lando/container-runtime/data-plane";
-import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { FakeEngine } from "./support/fake-engine.ts";
 
@@ -36,23 +37,13 @@ test("keeps copy-in tar framing valid when the source grows before upload", asyn
     capabilities: { volumeSnapshot: "none" },
     redactor: passthroughRedactor,
   });
-  const plan = {
+  const plan = makeAppPlanFixture({
     id: app,
     name: "App Name",
     slug: "app-slug",
     root: AbsolutePath.make(root),
-    provider: ProviderId.make("test"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: {
-      resolvedAt: "2026-09-14T00:00:00Z" as never,
-      source: "copy race test",
-      runtime: 4,
-    },
-    extensions: {},
-  } satisfies AppPlan;
+  });
 
   await Effect.runPromise(
     provider.copyToService(
@@ -86,23 +77,13 @@ test("fails copy-in when the source shrinks before upload", async () => {
     capabilities: { volumeSnapshot: "none" },
     redactor: passthroughRedactor,
   });
-  const plan = {
+  const plan = makeAppPlanFixture({
     id: app,
     name: "App Name",
     slug: "app-slug",
     root: AbsolutePath.make(root),
-    provider: ProviderId.make("test"),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: {
-      resolvedAt: "2026-09-14T00:00:00Z" as never,
-      source: "copy race test",
-      runtime: 4,
-    },
-    extensions: {},
-  } satisfies AppPlan;
+  });
 
   const exit = await Effect.runPromiseExit(
     provider.copyToService(

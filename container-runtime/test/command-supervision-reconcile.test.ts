@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { commonContainerLabels } from "../src/plan.ts";
 import {
@@ -35,7 +35,7 @@ test("a replacement resolves the image before it stops and removes the predecess
   // replaced, and the replacement is authorized.
   const fake = fakeApi(plan, {
     existing: [containerName(service)],
-    existingLabels: commonContainerLabels(plan, service),
+    existingLabels: Result.getOrThrow(commonContainerLabels(plan, service)),
   });
   await Effect.runPromise(bringUp(plan, { api: fake.api, ctx, reconcile: true }));
   const imageIndex = fake.requests.findIndex((request) => request.path.startsWith("/images/"));
@@ -80,16 +80,14 @@ test("a forced-pull recovery reads the image it will create from again", async (
 test("host-port recovery after a forced pull creates from the pulled image", async () => {
   const service = servicePlan({
     command: "node server.mjs",
-    endpoints: [
-      { kind: "published", protocol: "tcp", port: 3000, primary: true, publication: { hostIp: "127.0.0.1" } },
-    ],
+    endpoints: [{ kind: "published", protocol: "tcp", port: 3000, primary: true, publication: {} }],
   });
   const plan = planFor(service);
   let entrypoint = "first-entrypoint.sh";
   // A stale predecessor is replaced, its create forces a pull, and its start hits a taken port.
   const fake = fakeApi(plan, {
     existing: [containerName(service)],
-    existingLabels: commonContainerLabels(plan, service),
+    existingLabels: Result.getOrThrow(commonContainerLabels(plan, service)),
     firstCreateMissingImage: true,
     firstStartBindRejection: true,
     image: () => ({
@@ -129,9 +127,7 @@ test("an unusable stop signal fails before any existing container is touched", a
   const name = containerName(service);
   const fake = fakeApi(planFor(service), { existing: [name] });
   const failure = await Effect.runPromise(Effect.flip(bringUp(planFor(service), { api: fake.api, ctx })));
-  expect(failure).toMatchObject({ _tag: "ServiceStartError", service: "web", operation: "bringUp.create" });
-  expect(fake.requests.some((request) => request.method === "DELETE")).toBe(false);
-  expect(fake.requests.some((request) => request.path.endsWith("/stop"))).toBe(false);
-  expect(fake.requests.some((request) => request.path.startsWith("/containers/create?"))).toBe(false);
+  expect(failure).toMatchObject({ _tag: "ProviderConfigError", operation: "supervision.preflight" });
+  expect(fake.requests).toEqual([]);
   expect(fake.containers.get(name)?.id).toBe(`id-${name}`);
 });

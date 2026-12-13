@@ -99,4 +99,6 @@ export interface PromptChrome {
  */
 export interface PromptDriver {
   readonly readRaw: (request: PromptDriverRequest, signal?: AbortSignal) => Promise<string>;
+  /** Prompt types the driver never renders; a batch holding one is asked through line input. */
+  readonly declines?: (type: string) => boolean;
 }

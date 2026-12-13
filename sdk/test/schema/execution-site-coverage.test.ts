@@ -131,6 +131,8 @@ test.each([
   [["services", "web", "build", "app", "run"], "build-app", ["run"]],
   [["services", "web", "build", "app", 0, "run"], "build-app", [0, "run"]],
   [["services", "web", "build", "app", "user"], "build-app", ["user"]],
+  [["services", "web", "build", "prepare"], "build-prepare", []],
+  [["services", "web", "build", "prepare", 0, "run"], "build-prepare", [0, "run"]],
   [["services", "web", "build", "artifact"], "build-artifact", []],
   [["services", "web", "build", "artifact", 0], "build-artifact", [0]],
   [["services", "web", "build", "artifact", "run"], "build-artifact", ["run"]],

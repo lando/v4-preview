@@ -5,8 +5,8 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { EventService, type EventServiceShape, type LandoEvent, Renderer } from "@lando/sdk/services";
 import { Context, Effect, Queue, Schema, Stream } from "effect";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { execSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 
@@ -73,10 +73,7 @@ const withPlugin = (context: Context.Context<unknown>, spec: ExecutableCommandSp
     hostContext: Context.empty(),
   });
 
-const builtInEntry = (spec: LandoCommandSpec): BuiltInCommandEntry => ({
-  spec,
-  status: { kind: "implemented" },
-});
+const builtInEntry = (spec: LandoCommandSpec): BuiltInCommandEntry => builtInEntryForSpec(spec);
 
 describe("event command executor regressions", () => {
   test("plugin render receives ordered positional argv and redacted structured input", async () => {

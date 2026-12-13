@@ -4,15 +4,14 @@
  */
 
 import { type CommandAliasPolicy, commandAliasPolicyFromConfig } from "@lando/engine/commands/alias-policy";
+import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import {
   type ColdSetting,
   type ConfigLayer,
   type InvalidConfigFile,
   type InvalidConfigRoot,
   type RejectedEnvRoot,
-  coldSettings,
   configRecord,
-  readGlobalConfigSources,
 } from "@lando/paths/config-sources";
 import { type RejectedEnvSetting, rejectedEnvSettingAffects } from "@lando/paths/overlay";
 import type { GlobalConfig } from "@lando/sdk/schema";
@@ -38,9 +37,9 @@ export type AliasPolicyFailure =
 
 export const readConfigCliGlobals = async (
   env: Readonly<Record<string, string | undefined>> = process.env,
+  coldConfig?: ColdConfigSnapshot,
 ): Promise<ConfigCliGlobals> => {
-  const stack = readGlobalConfigSources({ env, sources: { user: true, env: true } });
-  const setting = coldSettings(stack);
+  const { layers: stack, setting } = acquireColdConfig({ env, coldConfig });
   const known = (path: readonly string[]): unknown => {
     const result = setting(path);
     return result._tag === "known" ? result.value : undefined;

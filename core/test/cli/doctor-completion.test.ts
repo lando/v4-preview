@@ -6,7 +6,7 @@ import { CommandResultEnvelope, GlobalConfig, ProviderId, StreamFrame } from "@l
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor";
 import { doctor } from "../../src/cli/commands/doctor";
 import type { DoctorReport } from "../../src/cli/commands/doctor-contract";
 import { makeDoctorReport } from "../../src/cli/commands/doctor-report";

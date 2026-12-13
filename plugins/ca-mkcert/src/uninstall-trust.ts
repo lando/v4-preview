@@ -13,6 +13,7 @@
  */
 import { X509Certificate, createHash } from "node:crypto";
 import { type Dirent, existsSync, readFileSync, readdirSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
@@ -29,7 +30,7 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import { discoverNssDatabases } from "./nss-databases.ts";
+import { discoverNssDatabases, linuxUninstallNssTargets } from "./nss-databases.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -85,21 +86,32 @@ interface Host {
   readonly access: LocalCaHostAccess;
 }
 
-const nssDatabases = ({ platform, access }: Host): ReadonlyArray<string> => {
+const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<string>> => {
+  if (platform === "win32") return [];
   const home = access.env.HOME;
   if (home === undefined || home === "") return [];
   const profiles = (dir: string) => access.listDirs(dir).map((name) => posix.join(dir, name));
-  const candidates =
-    platform === "darwin"
-      ? profiles(posix.join(home, "Library", "Application Support", "Firefox", "Profiles"))
-      : [
-          posix.join(home, ".pki", "nssdb"),
-          posix.join(home, "snap", "chromium", "current", ".pki", "nssdb"),
-          "/etc/pki/nssdb",
-          ...profiles(posix.join(home, ".mozilla", "firefox")),
-          ...profiles(posix.join(home, "snap", "firefox", "common", ".mozilla", "firefox")),
-        ];
+  if (platform === "darwin") {
+    return profiles(posix.join(home, "Library", "Application Support", "Firefox", "Profiles")).filter((dir) =>
+      access.exists(posix.join(dir, "cert9.db")),
+    );
+  }
+  const targets = await linuxUninstallNssTargets(home, access.env);
+  const candidates = [...targets.databases, ...targets.firefoxRoots.flatMap(profiles)];
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
+};
+
+const dedupeNssDirs = async (dirs: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+  const keys = await Promise.all(dirs.map((dir) => realpath(dir).catch(() => posix.join(dir, "."))));
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const [index, dir] of dirs.entries()) {
+    const key = keys[index] ?? dir;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(dir);
+  }
+  return unique;
 };
 
 const systemStoreCommands = (
@@ -157,11 +169,15 @@ const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pe
     if (!(cause instanceof Error)) throw cause;
     return `${posix.join(caroot, ROOT_FILE)} is not a readable certificate, so Lando cannot name its trust entries. Remove it from your trust stores with your OS tools. ${finish}`;
   }
-  // mkcert's own databases, plus the ones Lando's setup writes (such as Chromium's XDG database).
-  const written = yield* Effect.promise(() =>
-    discoverNssDatabases(host.access.env, host.platform === "wsl" ? "linux" : host.platform),
+  // Directory scan covers missing/malformed profiles.ini and legacy paths; discoverNssDatabases adds nested/absolute profiles.
+  const [scanned, written] = yield* Effect.promise(() =>
+    Promise.all([
+      nssDatabases(host),
+      discoverNssDatabases(host.access.env, host.platform === "wsl" ? "linux" : host.platform),
+    ]),
   );
-  const nss = [...new Set([...nssDatabases(host), ...written.map(({ dir }) => dir)])].map((dir) =>
+  const dirs = yield* Effect.promise(() => dedupeNssDirs([...scanned, ...written.map(({ dir }) => dir)]));
+  const nss = dirs.map((dir) =>
     run(`${dir.startsWith("/etc/") ? "sudo " : ""}certutil -D -d ${quote(`sql:${dir}`)} -n '${ca.nickname}'`),
   );
   const brew = (yield* Effect.promise(() => locateBundles(host.access.env, host.platform))).map(

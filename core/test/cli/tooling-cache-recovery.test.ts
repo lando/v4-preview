@@ -11,12 +11,11 @@ import { LandofileLoadError, LandofileValidationError } from "@lando/sdk/errors"
 import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
+import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-help.ts";
 import { commandView } from "../../src/cli/command-catalog.ts";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/help-catalog.ts";
-import { redactHelpText } from "../../src/cli/help-redaction.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
+import { HelpCatalogResult, buildHelpCatalog, redactHelpText } from "../../src/cli/help-catalog.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { toolingMetadataStatus } from "../../src/cli/tooling-cache-status.ts";
 import { readCliAppCommandCache } from "../../src/cli/tooling-command-cache.ts";
@@ -348,11 +347,13 @@ test.each(states)("direct help adapter reports the %s lookup failure", async (st
     state,
     async (cwd, cacheRoot) => {
       // Given
-      const runtime = pathToFileURL(join(import.meta.dirname, "../../src/cli/compiled-runtime.ts")).href;
-      const help = pathToFileURL(join(import.meta.dirname, "../../src/cli/run-help.ts")).href;
-      const program = `import { setActiveRendererMode, setActiveResultFormat } from ${JSON.stringify(runtime)};
+      const selections = pathToFileURL(
+        join(import.meta.dirname, "../../src/cli/invocation-selections.ts"),
+      ).href;
+      const help = pathToFileURL(join(import.meta.dirname, "../../src/cli/help-dispatch.ts")).href;
+      const program = `import { DEFAULT_CLI_OUTPUT_SELECTION } from ${JSON.stringify(selections)};
       import { dispatchHelpTarget } from ${JSON.stringify(help)};
-      setActiveRendererMode("json"); setActiveResultFormat("json"); await dispatchHelpTarget("app:absent");`;
+      await dispatchHelpTarget("app:absent", undefined, undefined, undefined, { ...DEFAULT_CLI_OUTPUT_SELECTION, rendererMode: "json", resultFormat: "json" });`;
       // When
       const child = Bun.spawn([process.execPath, "-e", program], {
         cwd,

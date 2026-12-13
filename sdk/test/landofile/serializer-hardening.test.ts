@@ -3,6 +3,7 @@ import {
   LandofileEmitError,
   emitLandofileYaml,
   emitLandofileYamlEither,
+  override,
   parseLandofile,
 } from "@lando/sdk/landofile";
 import { Effect } from "effect";
@@ -237,6 +238,43 @@ describe("Landofile serializer hardening — sortKeys option", () => {
       parseLandofile({ file: ".lando.yml", content: yaml, cwd: "/tmp" }),
     );
     expect(parsed).toEqual(value);
+  });
+
+  test("sortKeys:true keeps a tooling task's flags and args in declaration order", () => {
+    // Given: flags are asked, and args without `order` are read, in declaration order.
+    const tooling = {
+      deploy: {
+        flags: { zone: { prompt: { message: "Zone?" } }, alpha: { boolean: true } },
+        args: { target: {}, mode: {} },
+        cmd: "deploy",
+      },
+      pinned: override({ flags: { b: {}, a: {} } }),
+    };
+    // When
+    const yaml = emitLandofileYaml({ tooling, name: "app" }, { sortKeys: true });
+    // Then: everything else is still sorted, including the keys inside each flag.
+    expect(yaml).toBe(
+      [
+        "name: app",
+        "tooling:",
+        "  deploy:",
+        "    args:",
+        "      target: {}",
+        "      mode: {}",
+        "    cmd: deploy",
+        "    flags:",
+        "      zone:",
+        "        prompt:",
+        '          message: "Zone?"',
+        "      alpha:",
+        "        boolean: true",
+        "  pinned: !override",
+        "    flags:",
+        "      b: {}",
+        "      a: {}",
+        "",
+      ].join("\n"),
+    );
   });
 
   test("emitLandofileYamlEither accepts the sortKeys option", () => {

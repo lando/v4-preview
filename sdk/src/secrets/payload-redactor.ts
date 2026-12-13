@@ -43,9 +43,13 @@ export interface PayloadRedactor {
  * iterable until its generation changes. Registrations apply prospectively,
  * including to the held tail, but cannot retract bytes already delivered.
  * Retained input is at most the longest value, never a chunk.
+ * The optional span observer reports the absolute source byte offset and
+ * emitted byte count for copied spans and replacement sentinels, in output
+ * order. It carries no payload bytes and does not run for a suppressed tail.
  */
 export const createPayloadRedactor = (
   getValues: () => Iterable<string> | TieredRedactionValues,
+  onOutputSpan?: (sourceOffset: number, outputBytes: number, copied: boolean) => void,
 ): PayloadRedactor => {
   const encoder = new TextEncoder();
   const replacement = encoder.encode(REDACTED);
@@ -56,12 +60,14 @@ export const createPayloadRedactor = (
   let coveredUntil = 0;
   let previousByte: number | undefined;
   let redactions = 0;
+  let inputOffset = 0;
 
   const expire = (): PayloadExpiry => {
     if (pending.length <= coveredUntil) return { bytes: new Uint8Array(0), heldNewline: false };
     // Only the newly committed region decides whether the framer's partial
     // line can never complete, because an earlier expiry already released it.
     const heldNewline = pending.includes(10, coveredUntil);
+    onOutputSpan?.(inputOffset + coveredUntil, replacement.length, false);
     coveredUntil = pending.length;
     redactions += 1;
     return { bytes: replacement, heldNewline };
@@ -80,6 +86,8 @@ export const createPayloadRedactor = (
     }
     if (matcher.empty && pending.length === 0) {
       if (chunk.length > 0) previousByte = chunk[chunk.length - 1];
+      onOutputSpan?.(inputOffset, chunk.length, true);
+      inputOffset += chunk.length;
       return chunk;
     }
     const input = pending.length === 0 ? chunk : new Uint8Array(pending.length + chunk.length);
@@ -106,6 +114,8 @@ export const createPayloadRedactor = (
       if (match.end > index) {
         if (index >= coveredUntil) {
           pieces.push(input.subarray(start, index), replacement);
+          onOutputSpan?.(inputOffset + start, index - start, true);
+          onOutputSpan?.(inputOffset + index, replacement.length, false);
           redactions += 1;
         }
         coveredUntil = Math.max(coveredUntil, match.end);
@@ -113,6 +123,8 @@ export const createPayloadRedactor = (
       }
     }
     const tail = input.subarray(start, index);
+    onOutputSpan?.(inputOffset + start, tail.length, true);
+    inputOffset += index;
     if (index > 0) previousByte = input[index - 1];
     coveredUntil = Math.max(0, coveredUntil - index);
     if (pieces.length === 0) return tail;

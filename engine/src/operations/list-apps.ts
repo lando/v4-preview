@@ -230,7 +230,7 @@ const isOwnedResourceMatch = (entry: AppsListEntry, resource: OwnedAppResource):
 const listAppsInternal = Effect.fnUntraced(function* <E, R>(
   options: ListServicesOptions,
   pruneCandidate?: PruneCandidate<E, R>,
-): Effect.fn.Return<ListServicesResult, CacheError | E | LandoCommandError, ConfigService | R> {
+): Effect.fn.Return<ListServicesResult, CacheError | E | LandoCommandError, ConfigService | RuntimeCwd | R> {
   const configService = yield* ConfigService;
   const scopedEnv = (yield* resolveScopedHostEnv()) ?? {};
   const existingPaths = yield* Effect.serviceOption(PathsService);
@@ -385,12 +385,10 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
 
       const listed = options.includeScratch === true ? apps : apps.filter((app) => app.scratch !== true);
       const pathFilter = options.path;
-      const runtimeCwd = yield* Effect.serviceOption(RuntimeCwd);
-      const cwd = Option.isSome(runtimeCwd) ? runtimeCwd.value : process.cwd();
       const pathMatched =
         pathFilter === undefined
           ? listed
-          : yield* filterAppsByPath(listed, pathFilter, cwd, scopedEnv).pipe(
+          : yield* filterAppsByPath(listed, pathFilter, yield* RuntimeCwd, scopedEnv).pipe(
               Effect.provide(AppsListPathResolver.layer),
             );
       const statusFilter = options.status;
@@ -427,7 +425,7 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
 export const listApps = Effect.fn("AppsList.listApps")(
   (
     options: ListServicesOptions = {},
-  ): Effect.Effect<ListServicesResult, CacheError | LandoCommandError, ConfigService> =>
+  ): Effect.Effect<ListServicesResult, CacheError | LandoCommandError, ConfigService | RuntimeCwd> =>
     listAppsInternal<never, never>(options),
 );
 
@@ -437,7 +435,7 @@ export const listAppsWithPrune = Effect.fn("AppsList.listAppsWithPrune")(functio
 ): Effect.fn.Return<
   ListServicesResult,
   AppLockTimeoutError | CacheError | LandoCommandError | StateStoreError,
-  ConfigService | FileSystem | PrivateFileAccessService | StateStore
+  ConfigService | FileSystem | PrivateFileAccessService | StateStore | RuntimeCwd
 > {
   const privateFileAccess = yield* PrivateFileAccessService;
   const stateStore = yield* StateStore;

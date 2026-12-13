@@ -17,7 +17,7 @@ import { ConfigService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Result } from "effect";
 import { BuiltInCommandCatalog } from "../../../../src/cli/built-in-command-catalog-service.ts";
 import { builtInCommandEntries } from "../../../../src/cli/built-in-command-registry.ts";
-import { metaMcpSpec } from "../../../../src/cli/command-specs/meta/mcp.ts";
+import { metaMcpSpec } from "../../../../src/cli/command-specs/meta-mcp.ts";
 import {
   type McpCommandRegistry,
   classifyMcpServeStartup,
@@ -32,6 +32,7 @@ import { MCP_BUILT_IN_COMMAND_FACTS } from "../../../../src/cli/commands/meta/mc
 import { runCli } from "../../../../src/cli/index.ts";
 import { serviceLayer } from "../../../../src/mcp-command-executor";
 import { CliInvocation } from "../../../../src/runtime/invocation-context";
+import { loadedBuiltIns } from "../../../_support/built-in-specs.ts";
 import {
   atApp,
   storageTestApp,
@@ -60,7 +61,7 @@ const registry: McpCommandRegistry = {
 
 const appConfigUnsafeIds = APP_CONFIG_MCP_UNSAFE_IDS;
 
-const fullRegistry = (): McpCommandRegistry => mcpRegistryFromBuiltIns(builtInCommandEntries);
+const fullRegistry = (): McpCommandRegistry => mcpRegistryFromBuiltIns(loadedBuiltIns);
 
 const resetId = "app:storage:reset";
 
@@ -381,10 +382,7 @@ describe("native meta:mcp dispatch", () => {
 describe("metaMcpSpec", () => {
   test("runs the real programmatic list operation from the injected built-in catalog", async () => {
     // Given
-    const catalogLayer = Layer.succeed(
-      BuiltInCommandCatalog,
-      BuiltInCommandCatalog.of({ entries: builtInCommandEntries }),
-    );
+    const catalogLayer = BuiltInCommandCatalog.layerWith(builtInCommandEntries);
     const input = { argv: [], args: {}, flags: { list: true }, parsedArgv: [] };
 
     // When

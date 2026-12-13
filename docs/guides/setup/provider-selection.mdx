@@ -72,17 +72,70 @@ The `docker-endpoint` check reports the socket in `context.endpoint` and what ch
 
 If the engine behind that socket stops, Lando's error names the command that starts it again, such as `colima start` or `orb start`.
 
-Lando cannot connect through a context that uses TLS or `ssh://`, or to a TCP `DOCKER_HOST` with `DOCKER_TLS_VERIFY` set. Doctor and `lando start` fail with the context name or `DOCKER_HOST` before sending anything. Select a context whose endpoint is a local socket, or set `DOCKER_HOST` to the engine's socket, then retry.
+Lando cannot connect through an `ssh://` context. Doctor and `lando start` fail with the context name before sending anything. Select a context whose endpoint is a local socket, or set `DOCKER_HOST` to the engine's socket, then retry.
+
+## Connect to a Docker engine that requires TLS
+
+If your engine listens on TCP with `--tlsverify`, give Lando the same files `docker --tlsverify` uses: the CA that signed the engine's certificate (`ca.pem`) and your client certificate and key (`cert.pem`, `key.pem`). Lando checks the engine's certificate against `ca.pem` and presents your certificate, so both sides are verified.
+
+Use the Docker CLI's environment variables:
+
+```sh
+export DOCKER_HOST=tcp://127.0.0.1:2376
+export DOCKER_TLS_VERIFY=1
+export DOCKER_CERT_PATH=$HOME/.docker/engine-certs
+lando doctor --provider=docker --format=json
+```
+
+Or a Docker context that stores the same files:
+
+```sh
+docker context create tls-engine --docker "host=tcp://127.0.0.1:2376,ca=$HOME/.docker/engine-certs/ca.pem,cert=$HOME/.docker/engine-certs/cert.pem,key=$HOME/.docker/engine-certs/key.pem"
+docker context use tls-engine
+lando doctor --provider=docker --format=json
+```
+
+Without `DOCKER_CERT_PATH`, Lando looks for the three files in `DOCKER_CONFIG`, or in `.docker` in your home directory, as the Docker CLI does. The `docker-endpoint` check passes once it can read all three. It reads them before any connection, so a missing or unreadable file fails doctor and `lando start` with the file's path and nothing is sent to the engine. An empty, malformed, or mismatched file fails the same way, naming the file but never printing its contents. When the engine's certificate does not verify against `ca.pem`, or the engine answers your certificate with a refusal, the error says which side failed and names the directory the files came from. If the connection ends during the handshake without saying why, the error lists both certificate checks and the endpoint to recheck.
+
+Lando does not skip certificate checks for a `tcp://` `DOCKER_HOST` or a context. A context created with `skip-tls-verify=true`, or `DOCKER_TLS` set without `DOCKER_TLS_VERIFY`, fails with a remediation instead of connecting.
+
+The engine must share this machine's files and loopback. A daemon on this machine, or in a VM that mounts your home directory the way Docker Desktop and Colima do, works. Lando bind-mounts your project and its own helper files from paths on this machine, reports published ports on `localhost`, and has containers reach back to this machine for tooling. An engine on another computer accepts the connection and builds images, then containers fail to start, mount empty directories where your project should be, or show URLs that point at the wrong machine. The same holds for a plain TCP endpoint.
 
 <Guide>
-  <Scenario id="docker-context-endpoint" render={false} reason="Docker context selection and TLS refusal">
+  <Scenario id="docker-context-endpoint" render={false} reason="Docker context selection and TLS endpoint resolution">
     <Step name="current-context">
       <UseFixture name="docker-context" />
       <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^context colima unix:///home/me/\\.colima/default/docker\\.sock\\s*$" } }} />
     </Step>
     <Step name="tls-context">
       <UseFixture name="docker-context-tls" />
-      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.contextName + " " + .context.reason'`} env={{ DOCKER_CONFIG: "./docker-context-tls", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail context remote-tls tls\\s*$" } }} />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context-tls", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^pass context remote-tls tcp://203\\.0\\.113\\.10:2376\\s*$" } }} />
+    </Step>
+    <Step name="tls-missing-key">
+      <UseFixture name="docker-certs-missing-key" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.reason + " " + .runtimeStatus'`} env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-missing-key", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail DOCKER_HOST tls-files .*key\\.pem does not exist" } }} />
+    </Step>
+    <Step name="tls-malformed-key">
+      <UseFixture name="docker-certs-malformed-key" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.reason + " " + .runtimeStatus'`} env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-key", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail tls-files .*key\\.pem is not a valid PEM private key" } }} />
+      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-key", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { not: { regex: "TEFORE8tRklYVFVSRS1NQUxGT1JNRUQtS0VZLU1VU1QtTk9ULUxFQUs=|PRIVATE KEY" } }, stderr: { not: { regex: "TEFORE8tRklYVFVSRS1NQUxGT1JNRUQtS0VZLU1VU1QtTk9ULUxFQUs=|PRIVATE KEY" } } }} />
+      <Verify command="lando doctor --provider=docker --section provider --format=json --debug --trace" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-key", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*(?:TEFORE8tRklYVFVSRS1NQUxGT1JNRUQtS0VZLU1VU1QtTk9ULUxFQUs=|PRIVATE KEY))[\\s\\S]*key\\.pem is not a valid PEM private key" }, stderr: { not: { regex: "TEFORE8tRklYVFVSRS1NQUxGT1JNRUQtS0VZLU1VU1QtTk9ULUxFQUs=|PRIVATE KEY" } } }} />
+    </Step>
+    <Step name="tls-malformed-ca">
+      <UseFixture name="docker-certs-malformed-ca" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.reason + " " + .runtimeStatus'`} env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-ca", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail tls-files .*ca\\.pem is not a valid PEM certificate" } }} />
+      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-ca", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } }, stderr: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } } }} />
+      <Verify command="lando doctor --provider=docker --section provider --format=json --debug --trace" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-ca", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*(?:pOJoMdOxonIwWWbn|PRIVATE KEY))[\\s\\S]*ca\\.pem is not a valid PEM certificate" }, stderr: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } } }} />
+    </Step>
+    <Step name="tls-malformed-cert">
+      <UseFixture name="docker-certs-malformed-cert" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.reason + " " + .runtimeStatus'`} env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-cert", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail tls-files .*cert\\.pem is not a valid PEM certificate" } }} />
+      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-cert", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } }, stderr: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } } }} />
+      <Verify command="lando doctor --provider=docker --section provider --format=json --debug --trace" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-cert", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*(?:pOJoMdOxonIwWWbn|PRIVATE KEY))[\\s\\S]*cert\\.pem is not a valid PEM certificate" }, stderr: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } } }} />
+    </Step>
+    <Step name="tls-skip-verify">
+      <UseFixture name="docker-context-skip-verify" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.contextName + " " + .context.reason'`} env={{ DOCKER_CONFIG: "./docker-context-skip-verify", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail context insecure-tls skip-tls-verify\\s*$" } }} />
     </Step>
   </Scenario>
 </Guide>

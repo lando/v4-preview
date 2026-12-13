@@ -99,9 +99,10 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // start and restart results list the services removed from the Landofile (about 220 bytes each),
   // stop --service lists servicesKeptRunning, the default app:check tool returns the same URL
   // check rows start does (about 4.2 KB), each envelope's warnings carry structured issues
-  // (about 130 bytes each), and the read-only github-actions:list and github-actions:plan tools
-  // add about 9.3 KB together.
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(110_000);
+  // (about 130 bytes each), the read-only github-actions:list and github-actions:plan tools
+  // add about 9.3 KB together, and app:config:get/view share the app:config result union whose
+  // set/unset branches carry affectedPaths (about 844 bytes together).
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(112_000);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

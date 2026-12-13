@@ -7,6 +7,7 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 
 const dataTarget = PortablePath.make("/var/lib/mysql");
 const store = "version-test-data";
@@ -16,42 +17,45 @@ const digest = `sha256:${"1".repeat(64)}`;
 export const versionedService = (
   base: ServicePlan,
   input: { readonly image: string; readonly store?: string; readonly upgrade?: "in-place" | "unsupported" },
-): ServicePlan => ({
-  ...base,
-  serviceTypeId: `mariadb:${input.image}`,
-  artifact: { kind: "ref", ref: `mariadb:${input.image}`, digest },
-  mounts: [
-    ...base.mounts,
-    { type: "volume", target: dataTarget, store: input.store ?? store, readOnly: false },
-  ],
-  dataVersion: {
-    target: dataTarget,
-    label: "MariaDB",
-    series: {
-      image: input.image,
-      depth: 2,
-      records: [
-        {
-          path: PortablePath.make(`${dataTarget}/mariadb_upgrade_info`),
-          pattern: String.raw`^(\d+\.\d+\.\d+)`,
-        },
-      ],
-      upgrade: input.upgrade ?? "in-place",
+): ServicePlan =>
+  makeServicePlanFixture({
+    ...base,
+    serviceTypeId: `mariadb:${input.image}`,
+    artifact: { kind: "ref", ref: `mariadb:${input.image}`, digest },
+    mounts: [
+      ...base.mounts,
+      { type: "volume", target: dataTarget, store: input.store ?? store, readOnly: false },
+    ],
+    dataVersion: {
+      target: dataTarget,
+      label: "MariaDB",
+      series: {
+        image: input.image,
+        depth: 2,
+        records: [
+          {
+            path: PortablePath.make(`${dataTarget}/mariadb_upgrade_info`),
+            pattern: String.raw`^(\d+\.\d+\.\d+)`,
+          },
+        ],
+        upgrade: input.upgrade ?? "in-place",
+      },
+      refusals: [],
     },
-    refusals: [],
-  },
-});
+  });
 
 export const versionedPlan = (
   plan: AppPlan,
   base: ServicePlan,
   image: string,
   upgrade: "in-place" | "unsupported" = "in-place",
-): AppPlan => ({
-  ...plan,
-  services: { ...plan.services, [base.name]: versionedService(base, { image, upgrade }) },
-  stores: [...plan.stores, { kind: "data", scope: "service", name: store }],
-});
+): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    services: { ...plan.services, [base.name]: versionedService(base, { image, upgrade }) },
+    stores: [...plan.stores, { kind: "data", scope: "service", name: store }],
+    primaryService: plan.primaryService,
+  });
 
 export const databaseRuntime = (plan: AppPlan, service: ServicePlan["name"]) =>
   ({

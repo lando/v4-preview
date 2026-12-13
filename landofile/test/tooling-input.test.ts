@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { type ToolingInvocationInput, ToolingTaskShape } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { bindToolingInput, lowerToolingInput, resolveServiceRef } from "../src/tooling-input.ts";
+import {
+  bindToolingInput,
+  lowerToolingInput,
+  resolveServiceRef,
+  unansweredToolingInput,
+} from "../src/tooling-input.ts";
 import { type ToolingServiceRef, normalizeToolingTask } from "../src/tooling-normalize.ts";
 
 const normalize = (authored: typeof ToolingTaskShape.Encoded) =>
@@ -234,6 +239,113 @@ describe("lossless admission", () => {
     const values = Result.getOrThrow(bind({ flags: { loud: { boolean: true } } }, { _tag: "RawArgv", argv }));
     // Then
     expect(values.flags).toEqual(argv.length === 0 ? {} : { loud: argv.at(-1) !== "--loud=false" });
+  });
+});
+
+describe("inputs that ask for a value", () => {
+  const authored = {
+    flags: {
+      word: { alias: "w", default: "bird", prompt: { message: "What is the word?" } },
+      loud: { boolean: true, prompt: { message: "Shout it?" } },
+      quiet: { boolean: true },
+    },
+    args: {
+      target: { required: true, choices: ["dev", "prod"], prompt: { message: "Which environment?" } },
+      label: {},
+    },
+  };
+  const unanswered = (invocation: ToolingInvocationInput) => {
+    const task = normalize(authored);
+    return Result.map(unansweredToolingInput(task, task.input, invocation), ({ flags, args }) => ({
+      flags: flags.map(({ name, prompt }) => [name, prompt.message]),
+      args: args.map(({ name, prompt }) => [name, prompt.message]),
+    }));
+  };
+
+  test("lists only the prompt-bearing inputs the invocation left out, in declaration order", () => {
+    // Given / When
+    const none = Result.getOrThrow(unanswered({ _tag: "RawArgv", argv: [] }));
+    const flag = Result.getOrThrow(unanswered({ _tag: "RawArgv", argv: ["-w", "fox"] }));
+    const all = Result.getOrThrow(unanswered({ _tag: "RawArgv", argv: ["--word=", "--loud=false", "dev"] }));
+    const named = Result.getOrThrow(unanswered({ _tag: "NamedMaps", flags: { loud: true }, args: {} }));
+    // Then
+    expect(none).toEqual({
+      flags: [
+        ["word", "What is the word?"],
+        ["loud", "Shout it?"],
+      ],
+      args: [["target", "Which environment?"]],
+    });
+    expect(flag.flags).toEqual([["loud", "Shout it?"]]);
+    expect(all).toEqual({ flags: [], args: [] });
+    expect(named).toEqual({
+      flags: [["word", "What is the word?"]],
+      args: [["target", "Which environment?"]],
+    });
+  });
+
+  test.each([
+    { label: "unknown flag", argv: ["--other"] },
+    { label: "invalid choice", argv: ["staging"], field: "target" },
+    { label: "malformed boolean", argv: ["--quiet=1"], field: "quiet" },
+  ])("refuses $label before anything is asked", ({ argv, field }) => {
+    // Given / When
+    const result = unanswered({ _tag: "RawArgv", argv });
+    // Then
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ToolingInputError", ...(field === undefined ? {} : { field }) },
+    });
+  });
+
+  test("still refuses a missing required input that does not ask", () => {
+    // Given
+    const task = normalize({
+      flags: { word: { prompt: { message: "Word?" } }, token: { required: true } },
+    });
+    // When
+    const result = unansweredToolingInput(task, task.input, { _tag: "RawArgv", argv: [] });
+    // Then
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingInputError", field: "token" } });
+  });
+
+  test("binds answers below supplied values and above defaults", () => {
+    // Given
+    const task = normalize(authored);
+    const answers = { flags: { word: "fox", loud: false }, args: { target: "prod" } };
+    // When
+    const asked = Result.getOrThrow(
+      bindToolingInput(task, task.input, { _tag: "RawArgv", argv: [] }, answers),
+    );
+    const supplied = Result.getOrThrow(
+      bindToolingInput(task, task.input, { _tag: "RawArgv", argv: ["--word=owl", "--loud", "dev"] }, answers),
+    );
+    const skipped = Result.getOrThrow(
+      bindToolingInput(
+        task,
+        task.input,
+        { _tag: "RawArgv", argv: [] },
+        { flags: {}, args: { target: "dev" } },
+      ),
+    );
+    // Then
+    expect(asked).toEqual({ flags: { word: "fox", loud: false }, args: { target: "prod" } });
+    expect(supplied).toEqual({ flags: { word: "owl", loud: true }, args: { target: "dev" } });
+    expect(skipped).toEqual({ flags: { word: "bird" }, args: { target: "dev" } });
+  });
+
+  test.each([
+    { label: "a choice outside the declaration", answers: { flags: {}, args: { target: "canary" } } },
+    { label: "a string for a switch", answers: { flags: { loud: "canary" }, args: { target: "dev" } } },
+    { label: "no answer for a required input", answers: { flags: {}, args: {} } },
+  ])("holds answers to the declaration: $label", ({ answers }) => {
+    // Given
+    const task = normalize(authored);
+    // When
+    const result = bindToolingInput(task, task.input, { _tag: "RawArgv", argv: [] }, answers);
+    // Then
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingInputError", tool: "run" } });
+    expect(JSON.stringify(result)).not.toContain("canary");
   });
 });
 

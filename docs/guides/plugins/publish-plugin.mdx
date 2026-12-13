@@ -20,6 +20,10 @@ lando meta:plugin:publish --dry-run
 Confirm that the command exits successfully and lists the artifact you intend
 to release. This verifies the dry run, not a registry publication.
 
+A dry run from a clone without `node_modules` restores the local authoring kit
+from the same Lando installation, then rebuilds and retests before it lists the
+package.
+
 If the rebuild or retest that runs first exits nonzero, publication stops with
 `PluginPublishValidationError` before anything is published. Fix the build or
 test, or run [test or build directly](./test-and-build-plugin.mdx) to see the
@@ -39,6 +43,8 @@ lando meta:plugin:publish --dry-run --no-test
 `--tag` defaults to `latest`. Empty or whitespace tags fail.
 
 `--no-test` skips the retest. A stale `dist/package.json` still triggers `meta:plugin:build`.
+With a current `dist/`, a dry run with `--no-test` validates the SDK pin and reads
+the existing artifact without preparing the compiler or running tests.
 
 ## Where publish credentials come from
 
@@ -108,6 +114,11 @@ from the plugin root:
 ```sh
 lando meta:plugin:publish --tag latest --format=json
 ```
+
+Before it contacts a registry, publish checks the local SDK pin against the
+Lando that is running. If the pinned archive does not match, the command fails
+without publishing, names the expected and running pin, and leaves your source
+files alone.
 
 A successful publication reports `ok: true` and `result.published: true` in the
 JSON envelope. A registry rejection leaves `published: false` and returns a

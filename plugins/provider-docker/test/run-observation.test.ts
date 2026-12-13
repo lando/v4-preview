@@ -1,48 +1,24 @@
 import { expect, test } from "bun:test";
 import { type DockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const name = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-27T00:00:00Z"),
-  source: "test",
-  runtime: 4,
-} as const;
-const service = {
+const service = makeServicePlanFixture({
   name,
   type: "lando",
   provider: providerId,
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata,
-  endpoints: [],
-} as const satisfies ServicePlan;
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("run-observation"),
   name: "run-observation",
   slug: "run-observation",
   root: AbsolutePath.make("/tmp/run-observation"),
   provider: providerId,
   services: { [name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-};
+});
 
 const providerFor = (
   state: object | undefined,
@@ -172,4 +148,30 @@ test("Docker list inspects the listed container id, not its possibly reused name
   // Then the mount/publication inspection addressed the id the row reports.
   expect(row?.containerId).toBe("cid-1");
   expect(paths.at(-1)).toBe("/containers/cid-1/json");
+});
+
+test.each([
+  ["running", true],
+  ["exited", false],
+] as const)("Docker reports a %s container created parked as parked: %p", async (listState, parked) => {
+  const labels = { "dev.lando.app": plan.id, "dev.lando.service": name, "dev.lando.parked": "true" };
+  const api: DockerApiClient = {
+    info: Effect.succeed({}),
+    request: (input) =>
+      Effect.succeed({
+        status: 200,
+        body: input.path.startsWith("/containers/json")
+          ? JSON.stringify([{ Id: "c", Names: ["/c"], State: listState, Labels: labels }])
+          : JSON.stringify({ Id: "c", State: { Status: listState }, Config: { Labels: labels } }),
+      }),
+  };
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+  );
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  const inspected = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
+  for (const observed of [row, inspected]) {
+    expect(observed?.status).toBe(listState);
+    expect(observed !== undefined && "parked" in observed && observed.parked === true).toBe(parked);
+  }
 });

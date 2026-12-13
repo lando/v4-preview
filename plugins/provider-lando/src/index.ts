@@ -53,7 +53,7 @@ import type { LogFileAccess } from "@lando/sdk/log-follow";
 import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   ProviderId,
@@ -331,10 +331,10 @@ const makeNoPlanError = noPlanErrorFactory({
   providerId: LANDO_CTX.providerId,
   implementer: "The provider",
   remediation:
-    "Run `lando start` (or `lando app:start`) to start the app, then retry. Alternatively, pass an AppPlan directly via `target.plan`.",
+    "Run `lando start` (or `lando app:start`) to start the app, then retry. Alternatively, pass an AppPlanBase directly via `target.plan`.",
 });
 
-const reapPlanExecConmons = (runtimeBinDir: string | undefined, plan: AppPlan): Effect.Effect<number> =>
+const reapPlanExecConmons = (runtimeBinDir: string | undefined, plan: AppPlanBase): Effect.Effect<number> =>
   runtimeBinDir === undefined
     ? Effect.succeed(0)
     : reapLingeringExecConmons({
@@ -350,7 +350,7 @@ const readFreshPlanForTeardown = Effect.fnUntraced(function* (input: {
   readonly target: Parameters<RuntimeProviderShape["bringDown"]>[0];
   readonly requireReceipt: boolean;
   readonly resolveCachedPlan: CachedPlanResolver;
-}): Effect.fn.Return<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError> {
+}): Effect.fn.Return<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError> {
   const { providerId, state, target, requireReceipt, resolveCachedPlan } = input;
   if (state === undefined) {
     if (!requireReceipt) return target.plan ?? (yield* resolveCachedPlan(target.app));
@@ -440,7 +440,7 @@ export interface ProviderLayerOptions {
   readonly userDataRoot?: string;
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
-  readonly sanitizeAppliedPlan: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan: (plan: AppPlanBase) => AppPlanBase;
 }
 
 interface RuntimeProviderServiceControls {

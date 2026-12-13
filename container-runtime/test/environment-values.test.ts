@@ -5,8 +5,9 @@ import {
   SecretStoreUnavailableError,
 } from "@lando/sdk/errors";
 import { AppPlan, CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
-import { containerCreateBodyFragment, mergeAppliedPlan } from "../src/plan.ts";
+import { Effect, Result, Schema } from "effect";
+import { mergeAppliedPlan } from "../src/plan.ts";
+import { containerCreateBodyFragment } from "../src/service-create-request.ts";
 import { ctx, fakeEngine, legacyPlan, plan, service, withService } from "./fixtures/environment-values.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -147,7 +148,10 @@ test.each(["TOKEN", "URL"])(
 
 test("a service variable name containing = fails before any resolution or resource mutation", async () => {
   // Given
-  const desired = withService({ ...service, environment: { "EXAMPLE=": "value-canary" } });
+  const desired = {
+    ...plan,
+    services: { [service.name]: { ...service, environment: { "EXAMPLE=": "value-canary" } } },
+  };
   const fake = fakeEngine();
   let resolutions = 0;
   // When
@@ -176,10 +180,12 @@ test("direct create payload keeps dotted names and = in values but refuses = in 
   const assignable = { ...service, environment: { "app.mode-name": "a=b" } };
   const ambiguous = { ...service, environment: { "EXAMPLE=": "value" } };
   // When / Then
-  expect(containerCreateBodyFragment(withService(assignable), assignable).Env).toEqual(["app.mode-name=a=b"]);
-  expect(() => containerCreateBodyFragment(withService(ambiguous), ambiguous)).toThrow(
-    PlanReplanRequiredError,
-  );
+  expect(Result.getOrThrow(containerCreateBodyFragment(withService(assignable), assignable)).Env).toEqual([
+    "app.mode-name=a=b",
+  ]);
+  expect(() =>
+    containerCreateBodyFragment({ ...plan, services: { [ambiguous.name]: ambiguous } }, ambiguous),
+  ).toThrow(PlanReplanRequiredError);
 });
 
 test("direct create payload cannot bypass legacy eligibility even with a concrete environment", () => {

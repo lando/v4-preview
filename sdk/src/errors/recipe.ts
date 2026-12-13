@@ -81,6 +81,7 @@ export class RecipeSourceError extends Schema.TaggedError<RecipeSourceError>()("
     "missing-id",
     "recipe-not-found",
     "registry-invalid",
+    "missing-executable",
   ]),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}

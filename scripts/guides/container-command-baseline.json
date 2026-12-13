@@ -9,7 +9,6 @@
     "lando exec -- echo hello world",
     "lando exec --cwd /srv/app -- pwd",
     "lando exec --user www-data -- whoami",
-    "lando exec -i -- cat",
     "lando exec -s db -- psql",
     "lando exec appserver -- echo hello world",
     "lando exec appserver -- tar -c -I zstd -f - -C /app/web/sites/default/files .",
@@ -204,12 +203,8 @@
   "docs/guides/recipes/jekyll-workflow.mdx": [
     "lando build-prod",
     "lando bundle add jekyll-sitemap --group jekyll_plugins",
-    "lando bundle install",
     "lando bundle update",
-    "lando jekyll --version",
-    "lando jekyll build",
-    "lando jekyll build --drafts",
-    "lando jekyll new . --force --skip-bundle"
+    "lando jekyll build --drafts"
   ],
   "docs/guides/recipes/joomla-workflow.mdx": [
     "lando composer --version",

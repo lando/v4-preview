@@ -21,11 +21,13 @@ The default provider is `lando` (managed Podman). Setup extracts a private runti
 
 On Linux, each data root's managed runtime keeps its rootless Podman state (the pause process, user namespace handles, and temporary files) in its own private directory, `/run/user/<uid>/lando-<id>`. The id is derived from the data root's runtime path, so two data roots on one host never share a user namespace or a pause process, and neither shares one with system Podman. Lando creates that directory with mode 0700 and requires `/run/user/<uid>` (or an `XDG_RUNTIME_DIR` you own with the same mode) to exist first.
 
-The managed runtime starts from a fixed environment rather than your shell's. Variables that would redirect or reconfigure Podman, such as `CONTAINER_HOST`, `CONTAINER_CONNECTION`, `CONTAINERS_CONF_OVERRIDE`, and `PODMAN_CONNECTIONS_CONF`, never reach it. Lando does pass through proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, and their lowercase forms), locale (`LANG`, `LANGUAGE`, `LC_*`, `TZ`), TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`), and the registry credential variables `REGISTRY_AUTH_FILE` and `DOCKER_CONFIG`.
+The managed Linux runtime starts both its service and `lando setup`'s Podman version check from a fixed environment rather than your shell's, without reading host Podman configuration. Variables that would redirect or reconfigure Podman, such as `CONTAINER_HOST`, `CONTAINER_CONNECTION`, `CONTAINERS_CONF_OVERRIDE`, and `PODMAN_CONNECTIONS_CONF`, never reach them. Lando does pass through proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, and their lowercase forms), locale (`LANG`, `LANGUAGE`, `LC_*`, `TZ`), TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`), and the registry credential variables `REGISTRY_AUTH_FILE` and `DOCKER_CONFIG`.
 
 Registry credentials come from `REGISTRY_AUTH_FILE`, `DOCKER_CONFIG`, or `~/.docker/config.json`. Logins made with system Podman (`podman login`) land in system Podman's own runtime directory, so the managed runtime does not see them. Log in with `docker login`, or point `REGISTRY_AUTH_FILE` at the auth file you want the managed runtime to read.
 
-Setup fails fast in two cases. The managed socket lives at `<userDataRoot>/runtime/run/podman.sock`, and Linux caps a Unix socket path at 107 bytes, so the data root itself can be at most 83 bytes. `lando setup` checks that before it downloads anything; when the path is too long it reports the byte count and asks you to set `LANDO_USER_DATA_ROOT` to a path of at most 83 bytes. `lando doctor` reports the same problem as a failed `managed-runtime-socket-path` check. The second case: if the runtime service exits while starting, setup fails at once instead of waiting for a readiness timeout and names `<userDataRoot>/runtime/run/service.log` to inspect.
+Setup fails fast in two cases. The managed socket lives at `<userDataRoot>/runtime/run/podman.sock`, and Linux caps a Unix socket path at 107 bytes, so the data root itself can be at most 83 bytes. Paths containing characters such as `=`, `%`, `#`, or spaces work within that 83-byte limit, while `?`, `:`, NUL, and line breaks are rejected up front. `lando setup` checks the length and characters before it downloads anything; when a path fails, setup reports why and asks you to point `LANDO_USER_DATA_ROOT` at a valid path of at most 83 bytes. `lando doctor` reports the same problems as a failed `managed-runtime-socket-path` check. The second case: if the runtime service exits while starting, setup fails at once instead of waiting for a readiness timeout and names `<userDataRoot>/runtime/run/service.log` to inspect.
+
+Running a command that needs the managed runtime, such as `lando start`, before you run `lando setup` also fails right away. Lando asks you to run `lando setup` without creating a partial `<userDataRoot>/runtime/` directory.
 
 When an older Lando build started the runtime service with your session's `XDG_RUNTIME_DIR`, the first command that needs the runtime moves it to the private directory. If containers from that older service are still running or paused, the command refuses, says how many are still running, and asks you to run `lando poweroff` first. Lando keeps their data; it only needs them stopped. After `lando poweroff`, the next `lando start`, `lando restart`, `lando rebuild`, scratch run, or `lando global:start` relaunches the managed runtime itself before it starts containers.
 
@@ -98,6 +100,101 @@ expect(report.result.checks).toContainEqual(expect.objectContaining({
   status: "warn",
   context: expect.objectContaining({ installedVersion: "0.1.0" }),
   solutions: [expect.objectContaining({ description: expect.stringContaining("lando setup") })],
+}));`} />
+    </Step>
+  </Scenario>
+  <Scenario id="uninstalled-start-writes-no-runtime" platforms={["linux"]} render={false} reason="Verify lando start without setup fails with lando setup remediation and writes nothing under runtime/.">
+    <Step name="start-without-installed-runtime">
+      <Run runtime="library" displayCode="lando start --format=json" code={`const [{ existsSync }, { mkdtemp, rm }, { tmpdir }, { runCli }] = yield* Effect.promise(() =>
+  Promise.all([import("node:fs"), import("node:fs/promises"), import("node:os"), import("@lando/core/cli")]),
+);
+const shortRoot = yield* Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(Buffer.byteLength(tmpdir(), "utf8") <= 60 ? tmpdir() : "/tmp", "l4-"))),
+  (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+);
+const appDir = join(context.testDir, "app");
+const dataRoot = join(shortRoot, "d");
+yield* Effect.promise(() =>
+  Bun.write(
+    join(appDir, ".lando.yml"),
+    "name: unset-runtime-check\nservices:\n  app:\n    image: busybox:1.37\n",
+  ),
+);
+const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+let exitCode = 0;
+yield* Effect.promise(() =>
+  runCli({
+    argv: ["start", "--format=json"],
+    rootUrl: "",
+    context: {
+      cwd: appDir,
+      env: {
+        ...process.env,
+        LANDO_PROVIDER: "lando",
+        LANDO_USER_DATA_ROOT: dataRoot,
+        LANDO_USER_CACHE_ROOT: join(shortRoot, "c"),
+        LANDO_USER_CONF_ROOT: join(shortRoot, "f"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(shortRoot, "p"),
+        LANDO_SHELL_PROFILE: join(shortRoot, "profile"),
+      },
+      io,
+      setExitCode: (code) => { exitCode = code; },
+    },
+  }),
+);
+expect(exitCode).not.toBe(0);
+const lastLine = io.stdout().trim().split(String.fromCharCode(10)).at(-1) ?? "";
+const parsed = JSON.parse(lastLine);
+const envelope = parsed._tag === "result" ? parsed.envelope : parsed;
+expect(envelope.error).toMatchObject({
+  _tag: "ProviderUnavailableError",
+  message: expect.stringContaining("not installed"),
+  remediation: expect.stringContaining("lando setup"),
+});
+expect(existsSync(join(dataRoot, "runtime"))).toBe(false);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="invalid-data-root-characters" platforms={["linux"]} render={false} reason="Check that doctor fails managed-runtime-socket-path when LANDO_USER_DATA_ROOT contains a forbidden character.">
+    <Step name="doctor-reports-invalid-data-root-characters">
+      <Run runtime="library" displayCode="lando doctor --section provider --format=json" code={`const [{ mkdtemp, rm }, { tmpdir }, { runCli }] = yield* Effect.promise(() =>
+  Promise.all([import("node:fs/promises"), import("node:os"), import("@lando/core/cli")]),
+);
+const shortRoot = yield* Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(Buffer.byteLength(tmpdir(), "utf8") <= 55 ? tmpdir() : "/tmp", "l4-"))),
+  (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+);
+const dataRoot = join(shortRoot, "d?q");
+const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+let exitCode = 0;
+yield* Effect.promise(() =>
+  runCli({
+    argv: ["doctor", "--section", "provider", "--format=json"],
+    rootUrl: "",
+    context: {
+      cwd: context.testDir,
+      env: {
+        ...process.env,
+        LANDO_PROVIDER: "lando",
+        LANDO_USER_DATA_ROOT: dataRoot,
+        LANDO_USER_CACHE_ROOT: join(shortRoot, "c"),
+        LANDO_USER_CONF_ROOT: join(shortRoot, "f"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(shortRoot, "p"),
+        LANDO_SHELL_PROFILE: join(shortRoot, "profile"),
+      },
+      io,
+      setExitCode: (code) => { exitCode = code; },
+    },
+  }),
+);
+expect(exitCode).not.toBe(0);
+const lastLine = io.stdout().trim().split(String.fromCharCode(10)).at(-1) ?? "";
+const parsed = JSON.parse(lastLine);
+const report = parsed._tag === "result" ? parsed.envelope : parsed;
+expect(report.result.checks).toContainEqual(expect.objectContaining({
+  name: "managed-runtime-socket-path",
+  status: "fail",
+  context: expect.objectContaining({ invalidCharacters: "?" }),
+  solutions: [expect.objectContaining({ description: expect.stringContaining("LANDO_USER_DATA_ROOT") })],
 }));`} />
     </Step>
   </Scenario>

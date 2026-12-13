@@ -11,7 +11,12 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import {
+  type ServicePlanFixtureOverrides,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
 import {
@@ -22,11 +27,6 @@ import {
 } from "../src/service-start-schedule.ts";
 
 const provider = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "service-start-schedule.test",
-  runtime: 4 as const,
-};
 
 const commandHealthcheck: HealthcheckPlan = {
   kind: "command",
@@ -38,25 +38,17 @@ const commandHealthcheck: HealthcheckPlan = {
 
 const service = (
   name: string,
-  overrides: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {},
+  overrides: ServicePlanFixtureOverrides = {},
 ): readonly [string, ServicePlan] => {
   const serviceName = ServiceName.make(name);
   return [
     name,
-    {
+    makeServicePlanFixture({
       name: serviceName,
       type: "test",
       provider,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
       ...overrides,
-    },
+    }),
   ];
 };
 
@@ -66,19 +58,15 @@ const dependency = (
   required = true,
 ): DependencyPlan => ({ service: ServiceName.make(name), condition, required });
 
-const planOf = (services: ReadonlyArray<readonly [string, ServicePlan]>): AppPlan => ({
-  id: AppId.make("start-schedule"),
-  name: "Start schedule",
-  slug: "start-schedule",
-  root: AbsolutePath.make("/tmp/start-schedule"),
-  provider,
-  services: Object.fromEntries(services),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planOf = (services: ReadonlyArray<readonly [string, ServicePlan]>): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("start-schedule"),
+    name: "Start schedule",
+    slug: "start-schedule",
+    root: AbsolutePath.make("/tmp/start-schedule"),
+    provider,
+    services: Object.fromEntries(services),
+  });
 
 /** A start double that always starts, so it admits through its gates first. */
 const recordingHandlers = (record: Array<string>, overrides: Record<string, unknown> = {}) => ({
@@ -465,14 +453,24 @@ describe("runServiceStartSchedule", () => {
   test("records a healthcheck timeout on the blocked dependency instead of parsing unmetGate", async () => {
     // Given
     const plan = planOf([
-      service("db", { healthcheck: { ...commandHealthcheck, timeoutSeconds: 0, retries: 1 } }),
+      service("db", { healthcheck: { ...commandHealthcheck, retries: 1 } }),
       service("web", { dependsOn: [dependency("db", "service_healthy")] }),
     ]);
+    const db = plan.services[ServiceName.make("db")];
+    if (db === undefined) throw new Error("Missing db service");
+    // Bypass fixture validation to exercise the scheduler's immediate timeout.
+    const immediateTimeoutPlan = {
+      ...plan,
+      services: {
+        ...plan.services,
+        [db.name]: { ...db, healthcheck: { ...commandHealthcheck, timeoutSeconds: 0, retries: 1 } },
+      },
+    };
 
     // When
     const result = await Effect.runPromise(
       runServiceStartSchedule(
-        plan,
+        immediateTimeoutPlan,
         recordingHandlers([], {
           execHealthcheck: () => Effect.never,
         }),

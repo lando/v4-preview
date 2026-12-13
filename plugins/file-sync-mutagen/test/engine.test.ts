@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { FileSyncDriftError, FileSyncStartError, FileSyncStopError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -274,6 +277,40 @@ describe("@lando/file-sync-mutagen engine create / pause / resume / terminate", 
 
     expect(client.state.calls.some((c) => c.op === "create" && c.spec === posixSpec)).toBe(true);
     expect(client.state.calls.some((c) => c.op === "create" && c.spec === windowsSpec)).toBe(true);
+  });
+
+  test("createSession accepts a real dot-prefixed project subdirectory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-sync-dot-data-"));
+    const source = join(root, "..data");
+    try {
+      await mkdir(source);
+      const { engine, client } = fakeEngine();
+      const base = buildSpec();
+      const spec = {
+        ...base,
+        app: { ...base.app, root: AbsolutePath.make(root) },
+        source: AbsolutePath.make(source),
+      };
+      await runScoped(engine.createSession(spec));
+      expect(client.state.calls.some((call) => call.op === "create" && call.spec === spec)).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["/srv/apps/myapp", "/srv/apps/myapp/..data/files"],
+    ["C:\\Users\\me\\app", "C:\\Users\\me\\app\\..data\\files"],
+  ])("createSession accepts an ordinary dot-prefixed child of %s", async (root, source) => {
+    const { engine, client } = fakeEngine();
+    const base = buildSpec();
+    const spec = {
+      ...base,
+      app: { ...base.app, root: AbsolutePath.make(root) },
+      source: AbsolutePath.make(source),
+    };
+    await runScoped(engine.createSession(spec));
+    expect(client.state.calls.some((call) => call.op === "create" && call.spec === spec)).toBe(true);
   });
 
   test("createSession rejects Windows traversal outside the app root", async () => {

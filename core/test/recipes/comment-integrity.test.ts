@@ -19,6 +19,7 @@ test.each([
     { first: {}, second: {}, items: [{ cmd: "ok", empty: {} }, { vacant: {} }, "8080:80"] },
   ],
   ["value: it's fine # tail", { value: "it's fine" }],
+  ['"quoted": {}', { quoted: {} }],
   ["value: sh -c 'echo # hi'", { value: "sh -c 'echo" }],
   ['value: "escaped \\" # quote" # tail', { value: 'escaped " # quote' }],
 ] as const)("preserves recipe YAML lexical integrity: %s", async (content, expected) => {
@@ -32,11 +33,9 @@ test.each([
   'value: {key: "echo # hi"}',
   "value: {key: 'it''s # literal'}",
   'value:\n  - {key: "echo # hi"}',
-  "value: {}",
   "value: [a",
   "value: [a,,b]",
   "value: [,a]",
-  '"quoted": value',
 ])("retains recipe grammar rejection for %s", async (content) => {
   // Given / When
   const result = await Effect.runPromise(Effect.result(parseRecipeYaml({ source: "recipe.yml", content })));

@@ -17,7 +17,16 @@ interface StreamFrameProvenance {
 export type StreamFrameSinkFrame = StreamFrameProvenance &
   (
     | { readonly kind: "bytes"; readonly chunk: string | Uint8Array }
-    | { readonly kind: "record"; readonly chunk: string }
+    | {
+        readonly kind: "record";
+        readonly chunk: string;
+        /**
+         * When the line was written, in epoch milliseconds. Text output prints it
+         * before the line, so a producer sets it only when the caller asked for
+         * timestamps; machine frames never carry it.
+         */
+        readonly timestamp?: number;
+      }
   );
 
 export interface StreamFrameSinkShape {

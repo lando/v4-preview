@@ -5,7 +5,7 @@ import {
   createPayloadValues,
   createStandaloneRedactor,
 } from "@lando/redaction/service";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import {
   type Redactor,
   type TieredRedactionValues,
@@ -14,7 +14,7 @@ import {
 } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 
-import { appSteps } from "./build-app-plan.ts";
+import { advisoryAppSteps, appSteps } from "./build-app-plan.ts";
 import { registerPlanRedaction } from "./plan-redaction.ts";
 
 export interface BuildRedaction {
@@ -24,7 +24,7 @@ export interface BuildRedaction {
 }
 
 export const registerBuildRedaction = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.fn.Return<BuildRedaction> {
   const extraEnvironments: ReadonlyArray<Readonly<Record<string, string | undefined>>> = [
     ...Object.values(plan.services).flatMap((service) =>
@@ -32,7 +32,9 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
         ? [service.artifact.args]
         : [],
     ),
-    ...appSteps(plan).flatMap(({ command }) => (command.env === undefined ? [] : [command.env])),
+    ...[...appSteps(plan), ...advisoryAppSteps(plan)].flatMap(({ command }) =>
+      command.env === undefined ? [] : [command.env],
+    ),
   ];
   const values = yield* registerPlanRedaction(plan, extraEnvironments);
   const proxyUrls = collectProxyUrls(process.env);

@@ -76,6 +76,8 @@ describe("validation issues", () => {
     const issue = {
       path: ["services", "web", "dependsOn", 1, "condition"],
       message: "Invalid dependency condition.",
+      line: 12,
+      column: 9,
       source: {
         file: ".lando.local.yml",
         layer: "local",

@@ -107,6 +107,7 @@ func main() { log.Fatal(http.ListenAndServe("0.0.0.0:" + os.Getenv("PORT"), http
   { contract: "redis", service: { type: "redis:7" } },
   { contract: "ruby", service: { type: "ruby:3.3", command: ruby } },
   { contract: "ruby/rails", service: { type: "ruby:3.3", framework: "rails", command: ruby } },
+  { contract: "ruby/sinatra", service: { type: "ruby:3.3", framework: "sinatra", command: ruby } },
   { contract: "solr", service: { type: "solr:9" } },
   { contract: "static", service: { type: "static", appMount: "/app" } },
   { contract: "static/caddy", service: { type: "static:caddy", appMount: "/app" } },

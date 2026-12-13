@@ -9,29 +9,18 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("podman-build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-12T00:00:00Z"),
-  source: "provider-podman/build-artifact.test.ts",
-  runtime: 4 as const,
-};
 
-const servicePlan: ServicePlan = {
+const servicePlan: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: {
     "@lando/core/service-features": {
       buildSteps: [
@@ -39,21 +28,16 @@ const servicePlan: ServicePlan = {
       ],
     },
   },
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Podman Build App",
   slug: "podman-build-app",
   root: AbsolutePath.make("/tmp/podman-build-app"),
   provider: providerId,
   services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test("provider-podman buildArtifact uses the Podman build API seam", async () => {
   const requests: string[] = [];

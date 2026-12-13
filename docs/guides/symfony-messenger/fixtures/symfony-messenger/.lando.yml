@@ -18,7 +18,6 @@ primary: appserver
 services:
   appserver:
     type: "php:{{ recipe.php }}"
-    framework: symfony
     webroot: "{{ recipe.webroot }}"
     composer: "{{ recipe.composer }}"
     allowOverride: true
@@ -39,7 +38,6 @@ services:
   worker:
     type: "php:{{ recipe.php }}"
     via: cli
-    framework: symfony
     command: "php bin/console messenger:consume async --time-limit=3600 -vv"
     restart: unless-stopped
     environment:

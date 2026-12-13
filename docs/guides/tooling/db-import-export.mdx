@@ -9,7 +9,7 @@ tags: [docs, tooling, database]
 
 Use `lando db:import` and `lando db:export` for dump files. Use `lando db:snapshot` and `lando db:restore` for volume snapshots. Use `lando db:reset` when you want an empty database. Use `lando db:seed` to fill a database Lando freshly created from a dump, a snapshot, or another running app. If you edited `creds`, run `lando start` before exporting. Export reads the configured database; it doesn't create one. If start can't update the credentials, see [Keep database credentials in sync](./db-creds-apply.mdx).
 
-`lando help db` lists every database command with a one-line summary, and `lando db:export --help` shows one command's flags. Run dump commands from your app directory with the database service running. A single database service needs no `--service` flag; with two or more, pass `--service <name>` to select the target. Over [MCP](../../agent-native/mcp/), agents can list snapshots with `db:snapshots` by default and need an explicit `--allow` for every other `db:*` command except `db:creds:apply`, which stays CLI-only even with `--allow`. The examples below cover server databases. For file-backed SQLite databases declared with `sqlite.path`, see [Use SQLite with db commands](./sqlite-database.mdx).
+`lando help db` lists every database command with a one-line summary, and `lando db:export --help` shows one command's flags. Run dump commands from your app directory with the database service running. A single database service needs no `--service` flag; with two or more, pass `--service <name>` to select the target. Over [MCP](../agent-native/mcp.mdx), agents can list snapshots with `db:snapshots` by default and need an explicit `--allow` for every other `db:*` command except `db:creds:apply`, which stays CLI-only even with `--allow`. The examples below cover server databases. For file-backed SQLite databases declared with `sqlite.path`, see [Use SQLite with db commands](./sqlite-database.mdx).
 
 Export a backup before importing into a database that contains data. Import can change or delete existing data, and `--yes` skips confirmation. The examples show gzip and zstd alternatives; choose one rather than importing the same dump twice.
 
@@ -24,7 +24,7 @@ lando db:import dump.sql.zst --yes
 
 ## Export or import a dump
 
-`db:export` writes `<service>.sql.gz` in the current directory when you are inside the app, otherwise the app root. Relative paths resolve the same way. An absolute path works for both commands and can point anywhere on the host, so a dump you'd rather not keep in the checkout can stay outside it.
+`db:export` writes `<service>.sql.gz` in the directory you call it from. Relative dump paths for export, import, and seed use that same directory, including when you reach it through a symlink. For an MCP call with `appPath`, Lando uses that directory instead of the MCP server’s working directory. An absolute path works for all three commands and can point anywhere on the host, so a dump you’d rather not keep in the checkout can stay outside it. Lando never switches a relative dump path to the app root.
 
 ```sh
 lando db:export backups/app.sql.gz --service database
@@ -122,7 +122,7 @@ Scripts and agents get the same output as stream frames. With `--format=ndjson`,
 lando db:import backups/app.sql.gz --service database --yes --format=ndjson
 ```
 
-Each `stderr` frame carries a piece of the client's output with the `service` that wrote it, `event` frames report Lando's lifecycle events, and the last line is a single `result` frame that holds the command envelope. `--format=json` writes the same frames. `--format=yaml` doesn't stream: it prints one document after the command ends, without the client's output. Over [MCP](../../agent-native/mcp/), an allowed `db:*` call delivers the client's output as progress notifications before its result.
+Each `stderr` frame carries a piece of the client's output with the `service` that wrote it, `event` frames report Lando's lifecycle events, and the last line is a single `result` frame that holds the command envelope. `--format=json` writes the same frames. `--format=yaml` doesn't stream: it prints one document after the command ends, without the client's output. Over [MCP](../agent-native/mcp.mdx), an allowed `db:*` call delivers the client's output as progress notifications before its result.
 
 A SQLite file target runs `sqlite3` in a short-lived helper container instead, and its output reaches you only in the error when the helper fails.
 
@@ -208,6 +208,8 @@ lando db:restore before-change --yes
 
 `db:restore` takes a label or the id `db:snapshots` prints. Both ids and labels resolve only within the current app, owner, and database store. An exact id wins. Otherwise Lando uses the newest snapshot with that label, so you can reuse a label like `before-change` and always get the latest one. Labels don't have to be unique, and `db:snapshots` lists every snapshot that shares one; pass an id to restore an older one. Restore takes a recovery snapshot first, so if you restored the wrong one, restore the recovery snapshot ID it reports. A name that matches nothing in that scope fails with `SnapshotNotFoundError`.
 
+To list or preview pruning snapshots from another app folder, pass `--from-path <dir>`. A relative directory starts at the calling directory (or MCP `appPath`) rather than the selected app root.
+
 A snapshot restores only into the database volume that took it, with matching owner, service, database family, and recorded physical volume generation. Ordinary snapshots also require the same server version and image. [Upgrade restore points](#restore-points-before-version-upgrades) use the data version series instead. Snapshots from another app or checkout don't restore, even when they show up in `db:snapshots --from-app`. Native snapshots also cannot restore through another provider. Move data across providers with `db:export` on the source, then `db:import` or `db:seed <file>` on the destination.
 
 ## Seed a fresh database
@@ -216,7 +218,7 @@ A snapshot restores only into the database volume that took it, with matching ow
 
 Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the server version or image no longer matches, load a `db:export` dump with `lando db:seed <file> --service <service>` instead.
 
-`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (its Landofile `name`), `--from-path` takes its folder, and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
+`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (its Landofile `name`), `--from-path` takes its folder (relative to the calling directory or absolute), and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
 
 ```sh
 lando db:seed --from-app shop
@@ -356,6 +358,39 @@ lando db:reset --yes
       <Run command="lando start" />
       <Run command="lando db:import dump.sql --format=json" expectExit={1} />
       <Verify errorTag="SqlServiceAmbiguousError" expect={{ regex: "Pass --service" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="nested-dump-path" render={false} reason="Dump paths use the invocation directory inside an app even when the process cwd differs">
+    <Step name="invoke-from-subdirectory">
+      <Run runtime="library" displayCode="" code={`const { rename, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const nested = yield* context.fixtures.use("one-db");
+yield* Effect.promise(() => rename(join(nested, ".lando.yml"), join(context.testDir, ".lando.yml")));
+const started = yield* context.runCli("lando start --format=json");
+expect(started.exitCode, started.stdout).toBe(0);
+const imported = yield* context.runCli("lando db:import missing.sql --yes --format=json");
+const cwd = yield* Effect.promise(() => realpath(nested));
+const envelope = JSON.parse(imported.stdout.trim().split("\n").at(-1)!).envelope;
+expect(imported.exitCode).toBe(1);
+expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError", path: join(cwd, "missing.sql") } });`} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="relative-snapshot-source" render={false} reason="Resolve snapshot source paths from the invocation directory, not the host process">
+    <Step name="select-source">
+      <UseFixture name="two-db" />
+      <UseFixture name="one-db" />
+      <Run command="lando start" />
+      <Verify command="lando db:snapshots --from-path ../two-db --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:snapshots:prune --from-path ../two-db --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
+      <Run command="lando db:seed --from-path ../two-db --format=json" expectExit={1} />
+      <Verify errorTag="SqlSeedSourceError" expect={{ regex: "No applied source app matches" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

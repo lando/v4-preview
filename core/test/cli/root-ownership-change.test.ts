@@ -247,6 +247,11 @@ describe.skipIf(process.platform === "win32")("planning the root-owned files rep
       { ...baseTree(), [`${home}/.local`]: { uid: UID, mode: 0o40777, children: ["share"] } },
       "linux",
     ],
+    [
+      "when the data root is writable by its group",
+      { ...baseTree(), [data]: { uid: UID, mode: 0o40775, children: ["setup", "runtime"] } },
+      "linux",
+    ],
   ] as const)("offers no repair %s and keeps every command manual", async (_name, tree, platform) => {
     const { proposal, manual } = await plan(tree, platform);
 

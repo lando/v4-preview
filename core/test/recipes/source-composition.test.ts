@@ -196,7 +196,11 @@ test("attributes an inherited option's invalid default to the parent that declar
     const path = ["options", "removed", "default"];
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { issues: [{ path, source: { layer: "recipe", recipe: "parent", file: manifest, path } }] },
+      failure: {
+        issues: [
+          { path, line: 13, column: 5, source: { layer: "recipe", recipe: "parent", file: manifest, path } },
+        ],
+      },
     });
   });
 });

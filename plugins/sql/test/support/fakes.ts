@@ -134,6 +134,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   const deps: SqlCommandDeps = {
     landofile,
     plan,
+    invocationDirectory: Effect.succeed(AbsolutePath.make(root)),
+    hostEnvironment: {},
     providerId: "test",
     environmentResolver: {
       openSession: () =>

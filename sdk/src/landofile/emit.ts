@@ -27,7 +27,9 @@ export interface EmitLandofileOptions {
    * Emit map keys in ascending lexicographic order instead of insertion order.
    * Defaults to `false`, preserving construction order with no behavior change.
    * Array element order is never reordered. Canonical-write call sites may opt
-   * into sorted output for stabler diffs.
+   * into sorted output for stabler diffs. A tooling task's `flags` and `args`
+   * keep their order even then: missing flags are asked for, and args without
+   * `order` are read, in declaration order.
    */
   readonly sortKeys?: boolean;
   /**
@@ -39,6 +41,8 @@ export interface EmitLandofileOptions {
 
 interface EmitState {
   readonly sortKeys: boolean;
+  /** Maps whose key order is meaning, which `sortKeys` leaves as written. */
+  readonly ordered: ReadonlySet<object>;
   // Tracks the plain objects currently on the recursion stack so a cyclic
   // structure fails loudly instead of recursing forever.
   readonly seen: WeakSet<object>;
@@ -104,10 +108,24 @@ const entriesOf = (
       });
     }
   }
-  if (state.sortKeys) {
+  if (state.sortKeys && !state.ordered.has(object)) {
     entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   }
   return entries;
+};
+
+const unwrapOverride = (value: unknown): unknown => (isLandofileOverride(value) ? value.value : value);
+
+const orderedToolingInputs = (root: Record<string, unknown>): ReadonlySet<object> => {
+  const ordered = new Set<object>();
+  const tooling = unwrapOverride(root.tooling);
+  if (!isPlainObject(tooling)) return ordered;
+  for (const task of Object.values(tooling).map(unwrapOverride)) {
+    if (!isPlainObject(task)) continue;
+    for (const inputs of [task.flags, task.args].map(unwrapOverride))
+      if (isPlainObject(inputs)) ordered.add(inputs);
+  }
+  return ordered;
 };
 
 const enterObject = (value: Record<string, unknown>, path: string, state: EmitState): void => {
@@ -260,12 +278,17 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
   const lines: Array<string> = options?.leadingCommentBlock
     ? [...LANDOFILE_LEADING_COMMENT_BLOCKS[options.leadingCommentBlock]]
     : [];
-  const state: EmitState = { sortKeys: options?.sortKeys ?? false, seen: new WeakSet() };
   if (!isPlainObject(value)) {
     throw new LandofileEmitError({
       message: `Cannot emit a Landofile from a ${typeof value === "object" ? "non-plain object" : typeof value} root.`,
     });
   }
+  const sortKeys = options?.sortKeys ?? false;
+  const state: EmitState = {
+    sortKeys,
+    ordered: sortKeys ? orderedToolingInputs(value) : new Set(),
+    seen: new WeakSet(),
+  };
   emitMapEntries(value, 0, lines, "", state);
   lines.push("");
   return lines.join("\n");

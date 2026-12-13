@@ -204,7 +204,8 @@ class OverlayMerge<Source> {
     const result: Record<string, unknown> = { ...left.value };
     const children = this.tracked ? new Map(left.origins.children) : undefined;
     for (const [key, value] of Object.entries(right.value)) {
-      const merged = this.merge(this.child(left, key, left.value[key]), this.child(right, key, value), [
+      const previous = Object.hasOwn(left.value, key) ? left.value[key] : undefined;
+      const merged = this.merge(this.child(left, key, previous), this.child(right, key, value), [
         ...path,
         key,
       ]);

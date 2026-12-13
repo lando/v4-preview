@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import {
   NormalizedToolingArg,
   NormalizedToolingFlag,
+  ToolingArgShape,
+  ToolingFlagShape,
   ToolingInputDeclaration,
   ToolingInputRevision,
   ToolingInvocationInput,
@@ -20,9 +22,10 @@ test("round-trips the shared declaration without executable or runtime input dat
         sensitive: false,
         default: "dev",
         choices: ["dev", "prod"],
+        prompt: { message: "Which mode?" },
       },
     ],
-    args: [{ name: "file", order: 0, required: true, sensitive: true }],
+    args: [{ name: "file", order: 0, required: true, sensitive: true, prompt: { message: "Which file?" } }],
     acceptsArguments: true,
     revision: ToolingInputRevision.make("revision"),
   } satisfies ToolingInputDeclaration;
@@ -112,5 +115,29 @@ test.each([
     const decoded = Schema.decodeUnknownSync(NormalizedToolingArg)(input);
     // Then
     expect(Schema.encodeSync(NormalizedToolingArg)(decoded)).toEqual(input);
+  },
+);
+
+test.each([
+  ["flag", ToolingFlagShape],
+  ["arg", ToolingArgShape],
+] as const)("an authored %s may ask for its value with a question", (_kind, shape) => {
+  // Given
+  const authored = { default: "bird", prompt: { message: "What is the word?" } };
+  // When
+  const decoded = Schema.decodeUnknownSync(shape)(authored, { onExcessProperty: "error" });
+  // Then
+  expect(Schema.encodeSync(shape)(decoded)).toEqual(authored);
+});
+
+test.each([true, "What is the word?", {}, { message: 7 }, { message: "Word?", type: "text" }])(
+  "rejects prompt %j, which is not exactly a question message",
+  (prompt) => {
+    // Given / When
+    const flag = Schema.decodeUnknownResult(ToolingFlagShape)({ prompt }, { onExcessProperty: "error" });
+    const arg = Schema.decodeUnknownResult(ToolingArgShape)({ prompt }, { onExcessProperty: "error" });
+    // Then
+    expect(Result.isFailure(flag)).toBe(true);
+    expect(Result.isFailure(arg)).toBe(true);
   },
 );

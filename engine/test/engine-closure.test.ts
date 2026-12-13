@@ -43,6 +43,9 @@ const coreRuntimeAllowlist = new Set([
   "errors/index.ts",
   "landofile/index.ts",
   "lifecycle/index.ts",
+  // Build-matched authoring assets and preparation are shared by the CLI and release tooling.
+  // Runtime plugin discovery and loading remain engine-owned.
+  "plugins/authoring-kit",
   "plugins/generated",
   "runtime/layers",
   "runtime/bundled-plugins.ts",

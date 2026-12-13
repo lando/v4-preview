@@ -49,7 +49,7 @@ const collectLandofileFiles = async (
 /**
  * Validate every `.lando.yml` (full) and `.lando.*.yml` (fragment) under fixture
  * inventory directories. Emits `guide.fixture.landofile-invalid`.
- * Every expect-invalid reason asserts native authoring failure; markers belong on line 1.
+ * App lint expectations don't waive schema checks; they are verified by the fixture parity suite.
  */
 export const lintFixtureLandofiles = async (
   repoRoot: string,
@@ -65,6 +65,14 @@ export const lintFixtureLandofiles = async (
       const content = await Bun.file(absolutePath).text();
       const markers = expectInvalidMarkers(content);
       for (const marker of markers) {
+        if (marker.stage === "app-lint" && file.form !== "full")
+          diagnostics.push({
+            sourcePath: file.relativePath,
+            line: marker.line,
+            column: 1,
+            code: "guide.fixture.landofile-marker-scope",
+            message: "An app:config:lint expectation requires a complete Landofile.",
+          });
         if (marker.line === 1) continue;
         diagnostics.push({
           sourcePath: file.relativePath,
@@ -86,9 +94,10 @@ export const lintFixtureLandofiles = async (
         parseCode: "guide.fixture.landofile-invalid",
         diagnostics: findings,
       });
-      if (markers.length === 0) diagnostics.push(...findings);
+      const schemaMarkers = markers.filter((marker) => marker.stage === "schema");
+      if (schemaMarkers.length === 0) diagnostics.push(...findings);
       else if (findings.length === 0)
-        for (const marker of markers)
+        for (const marker of schemaMarkers)
           diagnostics.push({
             sourcePath: file.relativePath,
             line: marker.line,

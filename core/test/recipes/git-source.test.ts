@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { RecipeSourceError } from "@lando/sdk/errors";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import { SourceAcquisitionError } from "@lando/source-acquisition";
 import { makeGitTransport } from "@lando/source-acquisition/git";
 
 import { resolveGitRecipeSource } from "../../src/recipes/git-source.ts";
@@ -13,6 +15,7 @@ import {
   makeTestProcessRunner,
   withRecipeSources,
 } from "../_support/recipe-source-session.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const VALID_RECIPE = `id: remote-recipe
 title: Remote Recipe
@@ -115,7 +118,10 @@ describe("resolveGitRecipeSource", () => {
     });
   });
 
-  test("falls back to a stale cached commit when fetch fails and onWarn is set", async () => {
+  test.each([
+    { name: "classified temporary fetch failure reuses a stale cached commit", transient: true },
+    { name: "unclassified fetch failure does not reuse a stale cached commit", transient: false },
+  ])("$name", async ({ transient }) => {
     await withTempRoot(async (dir) => {
       const storeRoot = join(dir, "sources");
       const url = "https://example.test/auth-service.git";
@@ -130,24 +136,45 @@ describe("resolveGitRecipeSource", () => {
           return stateStore;
         },
       );
-      const warnings: string[] = [];
+      const warnings: LandoCommandWarning[] = [];
+      const fail = transient
+        ? new SourceAcquisitionError({
+            kind: "fetch-failed",
+            transient: true,
+            source: url,
+            message: "Temporary network failure",
+            remediation: "Check the connection and retry.",
+          })
+        : new Error("Unclassified fetch failure");
       await withRecipeSources(
         {
           root: storeRoot,
           stateStore,
-          git: makeGitRecipeTransport({ fail: new Error(`Could not resolve host: ${url}`) }),
+          git: makeGitRecipeTransport({ fail }),
         },
         async ({ session }) => {
-          const result = await resolveGitRecipeSource({
+          const result = resolveGitRecipeSource({
             url,
             sources: session,
             ref: "main",
-            onWarn: (message) => {
-              warnings.push(message);
+            onWarn: (warning) => {
+              warnings.push(warning);
             },
           });
-          expect(result.commitSha).toBe(commitSha);
-          expect(warnings.some((w) => w.includes(commitSha))).toBe(true);
+          if (transient) {
+            expect((await result).commitSha).toBe(commitSha);
+            expect(warnings).toEqual([
+              {
+                code: "LANDO_RECIPE_SOURCE_STALE",
+                message: `Could not refresh git recipe ${url}@main; using cached commit ${commitSha}.`,
+                remediation: expect.any(String),
+                context: { source: url, ref: "main", commit: commitSha },
+              },
+            ]);
+          } else {
+            await expect(result).rejects.toMatchObject({ kind: "clone-failed" });
+            expect(warnings).toEqual([]);
+          }
         },
       );
     });
@@ -169,6 +196,25 @@ describe("resolveGitRecipeSource", () => {
             "auth",
           );
         },
+      );
+    });
+  });
+
+  test("reports a missing host Git as missing-executable, not a clone failure", async () => {
+    await withTempRoot(async (dir) => {
+      await withEnvVar("PATH", join(dir, "no-git-on-path"), () =>
+        withRecipeSources(
+          {
+            root: join(dir, "sources"),
+            git: makeGitTransport(makeTestProcessRunner()),
+          },
+          async ({ session }) => {
+            await expectRecipeSourceError(
+              resolveGitRecipeSource({ url: "git@example.test:recipes.git", sources: session }),
+              "missing-executable",
+            );
+          },
+        ),
       );
     });
   });

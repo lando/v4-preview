@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serialize } from "node:v8";
 import { AbsolutePath, AppId, AppPlan, PluginName, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
@@ -65,24 +66,14 @@ test("changes the cache key when only the resolved proxy default domain changes"
   expect(changed).not.toBe(original);
 });
 
-const runtimeAppPlan: AppPlan = {
-  valueModel: 1,
+const runtimeAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("runtime-key"),
   name: "runtime-key",
   slug: "runtime-key",
   root: AbsolutePath.make("/workspace/runtime-key"),
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-20T00:00:00Z"),
-    source: "/workspace/runtime-key/.lando.yml",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const runWithCache = <A, E>(effect: Effect.Effect<A, E, import("@lando/sdk/services").CacheService>) =>
   Effect.runPromise(effect.pipe(Effect.provide(AppCacheService.layer)));
@@ -120,7 +111,7 @@ test("reads a current cache containing the retired networks field", async () => 
   expect(read).not.toHaveProperty("networks");
 });
 
-test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77])(
+test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77, 78, 79, 80, 81])(
   "ignores desired-plan revision %i without deleting it",
   async (revision) => {
     // Given
@@ -134,7 +125,7 @@ test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77])(
       source: `${appRoot}/.lando.yml`,
       runtime: 4 as const,
     };
-    const oldPlan = Schema.encodeSync(AppPlan)({
+    const { events: _events, ...oldPlan } = Schema.encodeSync(AppPlan)({
       valueModel: 1,
       id: AppId.make(appName),
       name: appName,
@@ -174,6 +165,7 @@ test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77])(
       routes: [],
       stores: [],
       fileSync: [],
+      events: {},
       metadata,
       extensions: {},
     });
@@ -218,7 +210,7 @@ test("includes the canonical fingerprint revision in the app-plan cache key", ()
   const key = deriveAppPlanCacheKey(input);
 
   // Then
-  expect(APP_PLAN_CACHE_SCHEMA_VERSION).toBe(78n);
+  expect(APP_PLAN_CACHE_SCHEMA_VERSION).toBe(82n);
   expect(key).not.toBe("52ac114b46244edd3741469e45ce9009aa2a3c67f99bc8c2983104e3f399b737");
   expect(key).not.toBe("b7ee8b58156c17f30d73e11f3560e06267bc1961746b424e033b7a4885f98487");
 });
@@ -366,7 +358,7 @@ for (const router of [undefined, { enabled: true }, { enabled: false }] as const
     const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-router-"));
     const appRoot = "/workspace/router-cache";
     const service = ServiceName.make("web");
-    const routedPlan: AppPlan = {
+    const routedPlan = makeExecutableAppPlanFixture({
       ...runtimeAppPlan,
       id: AppId.make("router-cache"),
       name: "router-cache",
@@ -382,7 +374,8 @@ for (const router of [undefined, { enabled: true }, { enabled: false }] as const
           backend: { service, protocol: "http", port: 8080 },
         },
       ],
-    };
+      primaryService: runtimeAppPlan.primaryService,
+    });
     await runWithCache(
       writeCachedAppPlan({
         cacheRoot,

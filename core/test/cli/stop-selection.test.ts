@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
-import { stopOptionsFromInput, stopSpec } from "../../src/cli/command-specs/app/stop.ts";
-import { validateCliFlagValues } from "../../src/cli/flag-value-validation";
+import { validateCliFlagValues } from "../../src/cli/command-input";
+import { stopOptionsFromInput, stopSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 
 test("stop options omit services when the flag is absent", () => {
   expect(stopOptionsFromInput({ flags: {} })).toEqual({});

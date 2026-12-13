@@ -10,21 +10,15 @@ import {
   landoDependencyEnvironmentStoreName,
   physicalVolumeLockTier,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { heldVolumeLocks, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
-import { DateTime, Effect } from "effect";
-
+import { Effect } from "effect";
 import { planInventoryVolumeDeletions } from "../src/inventory-volume-deletions.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { planVolumeDeletions } from "../src/podman/plan-volume-deletions.ts";
 import { type OwnedResource, makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 import { ownedVolumeLockTier } from "../src/volume-ownership.ts";
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/volume-lock-tier.test.ts",
-  runtime: 4 as const,
-};
 
 const pluginStore = { name: "lando-ssh-agent", scope: "app", kind: "data" } as const;
 const dependencyStore = {
@@ -36,8 +30,7 @@ const dependencyStore = {
 const globalRoot = AbsolutePath.make("/data/global");
 const appRoot = AbsolutePath.make("/apps/app");
 
-const globalPlan: AppPlan = {
-  valueModel: 1,
+const globalPlan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("global"),
   name: "global",
   slug: "global",
@@ -49,15 +42,10 @@ const globalPlan: AppPlan = {
     dataRoot: AbsolutePath.make("/data/local"),
   },
   services: {},
-  routes: [],
   stores: [pluginStore],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const appPlan: AppPlan = {
-  valueModel: 1,
+const appPlan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("app"),
   name: "app",
   slug: "app",
@@ -69,12 +57,8 @@ const appPlan: AppPlan = {
     dataRoot: AbsolutePath.make("/data/local"),
   },
   services: {},
-  routes: [],
   stores: [dependencyStore],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const volumeLabels = (plan: AppPlan, store: AppPlan["stores"][number]) => ({
   ...podmanVolumeCreationLabels(plan, store),

@@ -64,6 +64,7 @@ const target = {
   dir: Schema.optionalKey(PortablePath),
   env: Schema.optionalKey(Environment),
   user: Schema.optionalKey(Schema.String),
+  ephemeral: Schema.optionalKey(Schema.Boolean),
 };
 const cmd = { ...target, cmd: Schema.String, task: forbidden, command: forbidden };
 const task = {
