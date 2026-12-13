@@ -42,11 +42,8 @@ services:
     type: ruby:3.3
     webroot: public
     storage:
-      - store: bundle
+      - store: rails-jobs-bundle
         target: /app/vendor/bundle
-        scope: app
-      - store: bundle-config
-        target: /app/.bundle
         scope: app
   worker:
     type: ruby:3.3
@@ -63,11 +60,8 @@ services:
       database:
         condition: service_healthy
     storage:
-      - store: bundle
+      - store: rails-jobs-bundle
         target: /app/vendor/bundle
-        scope: app
-      - store: bundle-config
-        target: /app/.bundle
         scope: app
 tooling:
   bundle:
