@@ -65,14 +65,7 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
     "no-interactive": booleanFlag(values, "no-interactive"),
   };
   const answers = parseAnswerFlags(mergeAnswerSources(flags.answer, flags.option));
-  const sourceOptions = parseInitSourceFlags({
-    source: flags.source,
-    url: flags.url,
-    id: flags.id,
-    package: flags.package,
-    path: flags.path,
-    checksum: flags.checksum,
-  });
+  const sourceOptions = parseInitSourceFlags(flags);
   const cwd = context?.cwd ?? process.cwd();
   return {
     cwd,

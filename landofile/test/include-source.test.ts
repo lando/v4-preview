@@ -5,6 +5,8 @@ describe("remote include source parsing", () => {
   for (const [source, cloneUrl, ref] of [
     ["git@github.com:acme/r.git", "git@github.com:acme/r.git", undefined],
     ["git@github.com:acme/r.git@v1", "git@github.com:acme/r.git", "v1"],
+    ["deploy@git.example.test:team/recipe.git", "deploy@git.example.test:team/recipe.git", undefined],
+    ["deploy@git.example.test:team/recipe.git@v1", "deploy@git.example.test:team/recipe.git", "v1"],
     ["https://user@host/r.git@v1", "https://user@host/r.git", "v1"],
     ["https://user@host/r.git", "https://user@host/r.git", undefined],
     ["git+https://host/r.git@v1", "https://host/r.git", "v1"],
@@ -23,6 +25,31 @@ describe("remote include source parsing", () => {
       expect(parsed.sourceId).toEndWith("/fragments/php.yml");
     });
   }
+  test("keeps unprefixed include paths local even when they look like GitHub shorthand", () => {
+    expect(classify("fragments/php.yml")).toBe("local");
+    expect(classify("acme/shared/fragments/php.yml@main")).toBe("local");
+  });
+
+  test("a URL fragment and an explicit path use the same authored lock identity", () => {
+    const source = "git+https://example.test/team/r.git@topic/one";
+    const inline = parseGitInclude({ source: `${source}#base/php.yml` });
+    expect(inline).toEqual({
+      cloneUrl: "https://example.test/team/r.git",
+      sourceId: "git+https://example.test/team/r.git/base/php.yml",
+      path: "base/php.yml",
+      ref: "topic/one",
+    });
+    expect(parseGitInclude({ source, path: "./base/php.yml" })).toEqual(inline);
+  });
+
+  test("rejects ambiguous URL fragment paths rather than locking a different file", () => {
+    for (const path of ["base/../php.yml", "base//php.yml", "base/php.yml@ref", "base#php.yml"]) {
+      expect(() => parseGitInclude({ source: `https://host/r.git#${path}` })).toThrow(
+        expect.objectContaining({ _tag: "LandofileIncludeError", kind: "subpath-invalid" }),
+      );
+    }
+  });
+
   for (const ref of [
     "-main",
     "/main",
