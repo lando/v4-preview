@@ -140,6 +140,8 @@ test("installs the merged environment archive in the new container before first 
   expect(Number.parseInt(text(archive, 100, 8), 8)).toBe(0o400);
   expect(Number.parseInt(text(archive, 108, 8), 8)).toBe(33);
   expect(Number.parseInt(text(archive, 116, 8), 8)).toBe(34);
+  // Stamped with the delivery time, not the Unix epoch (2026-01-01 is a floor).
+  expect(Number.parseInt(text(archive, 136, 12), 8)).toBeGreaterThan(1_767_225_600);
   expect(text(archive, 512, Number.parseInt(text(archive, 124, 12), 8))).toBe(
     "# lando service environment v1\nIMAGE_CANARY=yes\nPATH=/opt/php/bin:/bin\nAPP_CANARY=snapshot\\0040canary\\0040with\\0040a\\0040space\n",
   );
