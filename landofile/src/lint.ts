@@ -23,6 +23,7 @@ import { blockedLoadSkip, unavailableEntrySkips } from "./lint-skips.ts";
 export { unavailableEntrySkips } from "./lint-skips.ts";
 
 import { attributeLintIssue } from "./lint-source.ts";
+import { type SurvivingServiceType, survivingRootServiceTypes } from "./lint-surviving-types.ts";
 import { appNameOf } from "./lint-violations.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
@@ -65,6 +66,7 @@ export interface LandofileLintSnapshot {
   readonly landofilePath: string;
   readonly resolved?: LoadScopedLandofile;
   readonly diagnostic?: LandofileLintDiagnostic;
+  readonly survivingServiceTypes?: readonly SurvivingServiceType[];
 }
 
 // Effect.fn infers the call signature from its combinators, so the scope combinator restates the args.
@@ -90,6 +92,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let assembled: AuthoredDocument | undefined;
   let diagnostic: LandofileLintDiagnostic | undefined;
   let blockedLoad: RecordedLoadFailure | undefined;
+  let survivingServiceTypes: readonly SurvivingServiceType[] = [];
   let skipped: readonly ConfigLintSkip[] | undefined;
   const finalized = yield* Effect.gen(function* () {
     const acquired = yield* inspectLandofileRootLayers(
@@ -162,6 +165,8 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       },
       ...(templates?.context?.env === undefined ? {} : { env: templates.context.env }),
     }).pipe(Effect.result);
+    if (Result.isFailure(effective) && blockedLoad?.kind === "missing-content" && assembled !== undefined)
+      survivingServiceTypes = survivingRootServiceTypes(assembled, acquired.layers);
     const finalizedDocuments = merged.provenance.documents;
     violations.push(
       ...finalizedDocuments.filter((document) => !knownDocuments.has(document)).flatMap(fragmentIssues),
@@ -310,6 +315,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     },
     ...(Result.isSuccess(finalized) ? { resolved: finalized.success } : {}),
     ...(diagnostic === undefined ? {} : { diagnostic }),
+    ...(survivingServiceTypes.length === 0 ? {} : { survivingServiceTypes }),
   };
 }, scopedSnapshot);
 

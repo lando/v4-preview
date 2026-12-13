@@ -73,7 +73,7 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
       }
     }
   }
-  return { runtime, sources };
+  return { runtime, sources, layers };
 });
 
 export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(function* (
