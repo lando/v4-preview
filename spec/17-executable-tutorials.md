@@ -212,6 +212,8 @@ Affected selection (`bun run test:affected`) MUST list home-guide scenarios apar
 
 Strip-and-flatten consumes the resolved scenario (§19.7). It MUST unwrap the guide and rendered reader scenario, keep authored scenario and step order including steps from the selected tab, turn steps into numbered headings, render displayed commands as fences, omit hidden and test-only content, substitute variable displays, flatten cleanup into a final section, resolve tabs to the selected cell, and include inspected public output only when captured. The cleanup section hoists the cleanup step's ordered fences and coalesces only adjacent fences of the same language; it does not change cleanup execution semantics. Output MUST contain no MDX JSX, imports, test-only content, or unresolved guide references; opaque foreign template syntax inside literal props is not a guide reference and is preserved. `scaffoldStrip={false}` MAY explicitly preserve MDX.
 
+Relative file paths in Markdown links and images MUST resolve to the same targets from the flattened README as from its source. Fragment-only links stay on the current page.
+
 A scaffold README MUST exist for every declared legal variant cell, including cells whose execution is skipped. `<Skip>` bodies are not executed and their bindings and references are not active, but an execution-skipped variant still validates. A static command in a scaffold README is not evidence that it ran; execution evidence comes only from captured execution data (the internal transcript, §19.6) and passing generated tests. The public transcript is a generated static inventory (§19.6) and is not execution evidence either, and skipped or test-only scenarios produce no public transcript.
 
 ### 19.14 Library-mode guides and scenarios

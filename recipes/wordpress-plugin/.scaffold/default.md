@@ -114,7 +114,7 @@ lando app:config --format=json
 
 ## Next
 
-* [Develop a WordPress plugin or theme](../../docs/guides/recipes/wordpress-plugin-workflow.mdx)
+* [Develop a WordPress plugin or theme](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx)
 
 ## Cleanup
 
