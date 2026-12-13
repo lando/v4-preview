@@ -46,6 +46,34 @@ ${text}`,
 }
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
+  test("names the invalid --name flag without suggesting --add", async () => {
+    await using site = await fixture();
+    await site.manifest("");
+    const body = await site.run(1, "create", "site-news", "--name", "not valid", "--yes");
+    expect(body.error).toMatchObject({
+      _tag: "TemplateTargetError",
+      message: "Invalid project name.",
+    });
+    expect(body.error.remediation).toContain("--name");
+    expect(body.error.remediation).not.toContain("--add");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "suggests a name when the destination basename is invalid",
+    async () => {
+      await using site = await fixture();
+      await site.manifest("");
+      const body = await site.run(1, "create", "site\nnews", "--yes");
+      expect(body.error).toMatchObject({
+        _tag: "TemplateTargetError",
+        message: "The destination does not provide a valid project name.",
+      });
+      expect(body.error.remediation).toContain("--name");
+      expect(body.error.remediation).not.toContain("--add");
+    },
+  );
+
   test("refuses ambiguous or lossy JSON in planned files before publication", async () => {
     await using site = await fixture();
     await site.manifest(`merges:

@@ -107,14 +107,26 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const options = yield* templateArguments(questions, known, flags, tokens, cwd, operation);
   const name = stringFlag(flags, "name");
   if (name !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name))
-    return yield* Effect.fail(targetError());
+    return yield* Effect.fail(
+      new TemplateTargetError({
+        message: "Invalid project name.",
+        remediation:
+          "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
+      }),
+    );
   const requested = resolve(cwd, options.destination ?? name ?? ".");
   yield* checkDestination(requested);
   const destination = yield* canonicalMissingAppRoot(requested);
   if (requested !== destination) yield* checkDestination(destination);
   const mode = "new" as const;
   const instance = name ?? basename(destination);
-  if (!instance || /[\r\n]/u.test(instance)) return yield* Effect.fail(targetError());
+  if (!instance || /[\r\n]/u.test(instance))
+    return yield* Effect.fail(
+      new TemplateTargetError({
+        message: "The destination does not provide a valid project name.",
+        remediation: "Choose a destination with a single-line name or pass --name.",
+      }),
+    );
   yield* assertNoTemplateRun(destination);
   const scopes = yield* resolvePrompts(
     source,

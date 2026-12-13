@@ -38,6 +38,36 @@ test("appends env keys without re-encoding existing lines", async () => {
   );
   expect(merged).toEqual("# comment\nNAME='site'\nPORT=80\n");
 });
+test("writes plain-decimal env numbers and accepts the same value on a later merge", async () => {
+  const merge = { format: "env" as const, path: ".env", set: { SMALL: 0.0000001, LARGE: 1e21 } };
+  const written = "SMALL=0.0000001\nLARGE=1000000000000000000000\n";
+  expect(await Effect.runPromise(mergeContent(merge, undefined, "demo"))).toBe(written);
+  expect(await Effect.runPromise(mergeContent(merge, "SMALL=0.0000001\n", "demo"))).toBe(written);
+  expect(await Effect.runPromise(mergeContent(merge, written, "demo"))).toBe(written);
+  const older = "SMALL=1e-7\nLARGE=1e+21\n";
+  expect(await Effect.runPromise(mergeContent(merge, older, "demo"))).toBe(older);
+  expect(
+    await Effect.runPromise(Effect.flip(mergeContent(merge, "SMALL=0.0000002\n", "demo"))),
+  ).toMatchObject({ _tag: "TemplateConflictError", path: ".env" });
+});
+
+test.each([null, { nested: true }])("refuses non-scalar env values (%j)", async (value) => {
+  const merge = { format: "env" as const, path: ".env", set: { VALUE: value } };
+  const result = await Effect.runPromise(Effect.flip(mergeContent(merge, undefined, "demo")));
+  expect(result).toMatchObject({ _tag: "TemplateConflictError", path: ".env" });
+});
+
+test("preserves JSON numbers through creation and a later additive merge", async () => {
+  const merge = { format: "json" as const, path: "site.json", set: { small: 0.0000001, large: 1e21 } };
+  const written = await Effect.runPromise(mergeContent(merge, undefined, "demo"));
+  expect(JSON.parse(written)).toEqual(merge.set);
+  expect(await Effect.runPromise(mergeContent(merge, written, "demo"))).toBe(written);
+  const appended = await Effect.runPromise(
+    mergeContent({ ...merge, set: { enabled: true } }, written, "demo"),
+  );
+  expect(JSON.parse(appended)).toEqual({ ...merge.set, enabled: true });
+});
+
 test("refuses changes to existing scalar values", async () => {
   const result = await Effect.runPromise(
     Effect.flip(

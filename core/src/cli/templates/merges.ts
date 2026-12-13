@@ -7,6 +7,7 @@ import {
   PLAIN_YAML_POLICY,
   type YamlNode,
   emitYamlDocument,
+  numberText,
   readYamlDocument,
   yamlDocumentValue,
   yamlLine,
@@ -89,21 +90,38 @@ export const mergeContent = Effect.fnUntraced(function* (
       try: () => (text === undefined ? emitYamlDocument(merge.set) : mergeYaml(path, text, merge.set)),
       catch: fail,
     });
-  if (text === undefined) return yield* encode(format, merge.set).pipe(mapFailures(fail));
-  const prior = yield* decode(format, text, { losslessJson: true }).pipe(mapFailures(fail));
   if (format === "env") {
+    const values = Object.entries(merge.set);
+    if (values.some(([, value]) => value === null || typeof value === "object"))
+      return yield* Effect.fail(fail());
+    const entries = values.map(([key, value]) => ({
+      key,
+      value,
+      rendered: typeof value === "number" ? numberText(value) : String(value),
+    }));
+    if (text === undefined)
+      return yield* encode(
+        "env",
+        Object.fromEntries(entries.map(({ key, rendered }) => [key, rendered])),
+      ).pipe(mapFailures(fail));
+    const prior = yield* decode("env", text).pipe(mapFailures(fail));
     if (
       !Predicate.isObject(prior) ||
       text.split(/\r?\n/u).some((line) => !/^\s*(?:#.*|[A-Za-z_][A-Za-z0-9_]*=.*)?$/u.test(line))
     )
       return yield* Effect.fail(fail());
-    const extra = Object.entries(merge.set).filter(([key]) => !Object.hasOwn(prior, key));
-    for (const [key, value] of Object.entries(merge.set))
-      if (Object.hasOwn(prior, key) && prior[key] !== String(value)) return yield* Effect.fail(fail());
+    const extra: Array<[string, string]> = [];
+    for (const { key, value, rendered } of entries) {
+      if (!Object.hasOwn(prior, key)) extra.push([key, rendered]);
+      // Accept the earlier stringifier's spelling without rewriting the existing line.
+      else if (prior[key] !== rendered && prior[key] !== String(value)) return yield* Effect.fail(fail());
+    }
     if (!extra.length) return text;
     const encoded = yield* encode("env", Object.fromEntries(extra)).pipe(mapFailures(fail));
     return text + (text && !text.endsWith("\n") ? "\n" : "") + encoded;
   }
+  if (text === undefined) return yield* encode("json", merge.set).pipe(mapFailures(fail));
+  const prior = yield* decode("json", text, { losslessJson: true }).pipe(mapFailures(fail));
   const next = yield* Effect.try({ try: () => additions(path, prior, merge.set), catch: fail });
   return isDeepStrictEqual(prior, next) ? text : yield* encode("json", next).pipe(mapFailures(fail));
 });
