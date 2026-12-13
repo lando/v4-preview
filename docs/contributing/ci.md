@@ -321,7 +321,7 @@ Guide selection is separate from unit selection and has its own count line:
 [test-affected] guides=1 scenario-variants=9 will-run=5 skipped=0 e2e-not-admitted=4
 ```
 
-A changed source in `scripts/guides/home-guides.ts` selects its home guide. A changed guide selects itself, and a file under `docs/guides/<guide-id>/fixtures/` selects the guide with that id. A `.cases.ts` file selects no guide. Paths that select a guide don't appear under unmatched paths. The listing names those paths under each guide, then shows the status of each scenario variant:
+A changed source in `scripts/guides/home-guides.ts` selects its home guide. A changed guide selects itself, and a file under `docs/guides/<guide-id>/fixtures/` selects the guide with that id. A change to a guide's `.cases.ts` companion selects that guide, including its MDX scenarios and cases. Paths that select a guide don't appear under unmatched paths. The listing names those paths under each guide, then shows the status of each scenario variant:
 
 | Disposition | Meaning |
 | --- | --- |

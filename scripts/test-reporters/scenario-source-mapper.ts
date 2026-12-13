@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { parseSourceHeader } from "../guides/source-map.ts";
 
 const GENERATED_GUIDE_SEGMENT = "/test/scenarios/generated/guides/";
 const STACK_FRAME_RE = /^(?<indent>\s+at\s+)(?:.+? \()?(?<target>.+?\.ts):(?<line>\d+):(?<column>\d+)\)?$/;
@@ -35,18 +36,7 @@ interface FailureAnnotation {
   readonly message: string;
 }
 
-const fileCache = new Map<string, ReadonlyArray<string>>();
-const headerCache = new Map<string, SourceHeaders | null>();
-
 const normalizePath = (path: string): string => path.replaceAll("\\", "/");
-
-const readLines = (path: string): ReadonlyArray<string> => {
-  const cached = fileCache.get(path);
-  if (cached !== undefined) return cached;
-  const lines = readFileSync(path, "utf8").split("\n");
-  fileCache.set(path, lines);
-  return lines;
-};
 
 const stripFileUrl = (target: string): string =>
   target.startsWith("file://") ? new URL(target).pathname : target;
@@ -57,53 +47,36 @@ const resolveFramePath = (target: string, repoRoot: string): string => {
   return resolve(repoRoot, path);
 };
 
-const findSourceHeader = (
-  lines: ReadonlyArray<string>,
+const sourceHeadersForFrame = (
+  lines: readonly string[],
   line: number,
-): Pick<SourceHeaders, "sourcePath" | "sourceLine"> | null => {
-  for (let index = Math.min(line - 1, lines.length - 1); index >= 0; index -= 1) {
-    const match = lines[index]?.match(/^\s*\/\/ @source: (.+):(\d+)\s*$/);
-    if (match?.[1] !== undefined && match[2] !== undefined) {
-      return { sourcePath: match[1], sourceLine: Number.parseInt(match[2], 10) };
-    }
+  caseLines: ReadonlyMap<string, number[]>,
+): SourceHeaders => {
+  const header = (prefix: string) =>
+    lines
+      .find((text) => text.startsWith(prefix))
+      ?.slice(prefix.length)
+      .trim();
+  let source: ReturnType<typeof parseSourceHeader>;
+  let scenarioId: string | undefined;
+  for (let index = Math.min(line, lines.length) - 1; index >= 0; index--) {
+    const text = lines[index] ?? "";
+    source ??= parseSourceHeader(text);
+    scenarioId ??= text.match(/^\s*\/\/ @scenario: (.+)$/)?.[1]?.trim();
+    if (source && scenarioId) break;
   }
-  return null;
-};
-
-const findScenarioId = (lines: ReadonlyArray<string>, line: number): string | null => {
-  for (let index = Math.min(line - 1, lines.length - 1); index >= 0; index -= 1) {
-    const match = lines[index]?.match(/^\s*\/\/ @scenario: (.+)\s*$/);
-    if (match?.[1] !== undefined) return match[1];
-  }
-  return null;
-};
-
-const findGuideId = (lines: ReadonlyArray<string>): string | null => {
-  const content = lines.join("\n");
-  return content.match(/withScenarioContext\(\{ guideId: "([^"]+)"/)?.[1] ?? null;
-};
-
-const sourceHeadersForFrame = (filePath: string, line: number): SourceHeaders | null => {
-  const key = `${filePath}:${line}`;
-  if (headerCache.has(key)) return headerCache.get(key) ?? null;
-
-  try {
-    const lines = readLines(filePath);
-    const source = findSourceHeader(lines, line);
-    const scenarioId = findScenarioId(lines, line);
-    const guideId = findGuideId(lines);
-    const headers = {
-      sourcePath: source?.sourcePath ?? null,
-      sourceLine: source?.sourceLine ?? null,
-      guideId,
-      scenarioId,
-    };
-    headerCache.set(key, headers);
-    return headers;
-  } catch {
-    headerCache.set(key, null);
-    return null;
-  }
+  const sourcePath = source?.path ?? null;
+  const start = source?.line ?? null;
+  const end = Number(header("// @source-end: "));
+  const frames = sourcePath ? caseLines.get(sourcePath) : undefined;
+  // Prefer an assertion inside this case. A named callback may live outside its declaration.
+  const actual = frames?.find((n) => start !== null && n >= start && n <= end) ?? frames?.[0];
+  return {
+    sourcePath,
+    sourceLine: actual ?? start,
+    guideId: header("// @guide: ") ?? null,
+    scenarioId: scenarioId ?? null,
+  };
 };
 
 const formatGeneratedPath = (filePath: string, repoRoot: string): string =>
@@ -139,7 +112,13 @@ const annotationTitleForHeaders = (headers: SourceHeaders): string => {
 const annotationLine = (annotation: FailureAnnotation): string =>
   `::error file=${escapeAnnotationProperty(annotation.sourcePath)},line=${escapeAnnotationProperty(String(annotation.sourceLine))},title=${escapeAnnotationProperty(annotation.title)}::${escapeAnnotationMessage(annotation.message)}`;
 
-const mapStackLine = (line: string, repoRoot: string, generatedRoot?: string): MappedFrame | null => {
+const mapStackLine = (
+  line: string,
+  repoRoot: string,
+  generatedRoot: string | undefined,
+  files: Map<string, readonly string[]>,
+  caseLines: Map<string, number[]>,
+): MappedFrame | null => {
   const match = line.match(STACK_FRAME_RE);
   const target = match?.groups?.target;
   const rawLine = match?.groups?.line;
@@ -149,6 +128,13 @@ const mapStackLine = (line: string, repoRoot: string, generatedRoot?: string): M
     return null;
 
   const filePath = resolveFramePath(target, repoRoot);
+  if (filePath.endsWith(".cases.ts")) {
+    const path = normalizePath(relative(repoRoot, filePath));
+    const frames = caseLines.get(path) ?? [];
+    frames.push(Number(rawLine));
+    caseLines.set(path, frames);
+    return null;
+  }
   const normalizedFilePath = normalizePath(filePath);
   const isGeneratedGuide =
     generatedRoot === undefined
@@ -157,8 +143,16 @@ const mapStackLine = (line: string, repoRoot: string, generatedRoot?: string): M
   if (!isGeneratedGuide) return null;
 
   const generatedLine = Number.parseInt(rawLine, 10);
-  const headers = sourceHeadersForFrame(filePath, generatedLine);
-  if (headers === null) return null;
+  let lines = files.get(filePath);
+  if (!lines) {
+    try {
+      lines = readFileSync(filePath, "utf8").split("\n");
+      files.set(filePath, lines);
+    } catch {
+      return null;
+    }
+  }
+  const headers = sourceHeadersForFrame(lines, generatedLine, caseLines);
   const missing = missingHeaderNames(headers);
   const sourceFrame =
     headers.sourcePath === null || headers.sourceLine === null
@@ -171,10 +165,7 @@ const mapStackLine = (line: string, repoRoot: string, generatedRoot?: string): M
       headers.guideId !== null && headers.scenarioId !== null
         ? `[${headers.guideId}:${headers.scenarioId}]`
         : "",
-    sourcePath: headers.sourcePath,
-    sourceLine: headers.sourceLine,
-    guideId: headers.guideId,
-    scenarioId: headers.scenarioId,
+    ...headers,
     sourceFrame,
     generatedFrame: `${indent.replace(/at\s+$/, "")}Generated: ${formatGeneratedPath(filePath, repoRoot)}:${rawLine}:${rawColumn}`,
     warningFrame:
@@ -227,8 +218,12 @@ export const rewriteScenarioSourceMappedOutput = (output: string, options: Rewri
 
   const lines = output.split("\n");
   const mapped = new Map<number, MappedFrame>();
+  // A watcher can regenerate the same path between reporting passes.
+  const files = new Map<string, readonly string[]>();
+  const caseLines = new Map<string, number[]>();
   for (const [index, line] of lines.entries()) {
-    const frame = mapStackLine(line, repoRoot, options.generatedRoot);
+    if (shouldPrefixFailureLine(line) || line.startsWith("(fail) ")) caseLines.clear();
+    const frame = mapStackLine(line, repoRoot, options.generatedRoot, files, caseLines);
     if (frame !== null) mapped.set(index, frame);
   }
   if (mapped.size === 0) return output;

@@ -44,6 +44,7 @@ import { resolveInitDestination } from "../cli/commands/init-destination";
 import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
 import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
+import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../docs/variant.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
 import { makeTestInteractionService } from "./interaction";
 import { makeScenarioCapture } from "./scenario-capture.ts";
@@ -203,8 +204,8 @@ export interface ScenarioContext {
   readonly layer: ScenarioContextLayer;
   /** Whether the generated guide scenario is reader-visible. */
   readonly render: boolean;
-  /** Variant values for the scenario. Currently empty for generated scenarios. */
-  readonly variant: Readonly<Record<string, never>>;
+  /** Selected axis values, empty for a guide without variants. */
+  readonly variant: Readonly<Record<string, string>>;
   /** Temporary directory that contains the scenario workspace. */
   readonly testDir: string;
   /** Deterministic runtime services available to the scenario. */
@@ -281,6 +282,8 @@ export interface WithScenarioContextOptions {
   readonly guideId: string;
   /** Scenario identifier for temp directory and transcript output. */
   readonly scenarioId: string;
+  /** Compiler-selected axis values for this execution. */
+  readonly variant?: Readonly<Record<string, string>>;
   /** Whether the scenario should be marked reader-visible in transcripts. Defaults to true. */
   readonly render?: boolean;
   /** Faults to inject into this scenario's in-memory provider. */
@@ -375,13 +378,18 @@ const persistTranscript = Effect.fnUntraced(function* (
       frames: context.transcript.frames,
     });
     const sanitized = sanitizeTranscriptValue(transcript, context.testDir);
+    const variant = encodeVariantString(
+      Object.entries(context.variant).map(([axis, value]) =>
+        encodeVariantPair(encodeURIComponent(axis), encodeURIComponent(value)),
+      ),
+    );
     const output = join(
       repositoryRoot,
       "dist",
       "transcripts",
       "guides",
       context.guideId,
-      `${context.scenarioId}.json`,
+      `${context.scenarioId}${variantFileSuffix(variant)}.json`,
     );
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, `${JSON.stringify(stable(sanitized), null, 2)}\n`);
@@ -952,7 +960,7 @@ const makeScenarioContext = (
     scenarioId: options.scenarioId,
     layer: runnerKind === "e2e" ? "e2e" : "scenario",
     render: options.render ?? true,
-    variant: {},
+    variant: options.variant ?? {},
     testDir,
     runtime,
     vars: new Map(options.vars ?? []),
