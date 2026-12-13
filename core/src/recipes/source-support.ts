@@ -45,7 +45,12 @@ export const normalizeRecipeSubpath = (
     });
   }
   const normalized = relative(".", resolve(".", slashPath));
-  if (normalized === "" || normalized === ".." || normalized.startsWith("../") || isAbsolute(normalized)) {
+  if (
+    normalized === "" ||
+    normalized === ".." ||
+    normalized.startsWith(`..${sep}`) ||
+    isAbsolute(normalized)
+  ) {
     fail({
       message: `${wording.label} recipe --path escapes the ${wording.container}: ${subpath}`,
       source: subpath,
