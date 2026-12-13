@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { tempPodmanRootEnv } from "@lando/engine/testing/temp-root-retirement";
+import { withRunnerOwnedTestRoots } from "../../../scripts/test-preload-roots.ts";
 
 const rootEnvKeys = [
   "LANDO_USER_DATA_ROOT",
@@ -14,24 +17,27 @@ const preload = join(repoRoot, "scripts/test-preload.ts");
 const dumpRoots = `console.log(${JSON.stringify(rootEnvKeys)}.map(key => process.env[key] ?? "<unset>").join("\\n"));`;
 const tempRoots = new Set<string>();
 
-const runPreload = (overrides: Readonly<Record<string, string>> = {}): readonly string[] => {
+const runPreloadScript = (script: string, overrides: NodeJS.ProcessEnv) => {
   const env = { ...process.env };
-  for (const key of [...rootEnvKeys, "LANDO_TEST_USE_REAL_ROOTS"]) delete env[key];
+  for (const key of [...rootEnvKeys, "LANDO_SHELL_PROFILE", "LANDO_TEST_USE_REAL_ROOTS"]) delete env[key];
   const child = Bun.spawnSync({
-    cmd: [
-      process.execPath,
-      "-e",
-      `await import(${JSON.stringify(preload)}); ${dumpRoots}
-const child = Bun.spawnSync({ cmd: [process.execPath, "-e", ${JSON.stringify(dumpRoots)}], env: { ...process.env }, stdout: "pipe" });
-process.stdout.write(child.stdout); process.exit(child.exitCode);`,
-    ],
+    cmd: [process.execPath, "-e", `await import(${JSON.stringify(preload)}); ${script}`],
+    cwd: repoRoot,
     env: { ...env, ...overrides },
     stdout: "pipe",
     stderr: "pipe",
   });
-  expect(child.exitCode).toBe(0);
-  return child.stdout.toString().trim().split("\n");
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
+  return child.stdout.toString().trim();
 };
+
+const runPreload = (overrides: NodeJS.ProcessEnv = {}): readonly string[] =>
+  runPreloadScript(
+    `${dumpRoots}
+const child = Bun.spawnSync({ cmd: [process.execPath, "-e", ${JSON.stringify(dumpRoots)}], env: { ...process.env }, stdout: "pipe" });
+process.stdout.write(child.stdout); process.exit(child.exitCode);`,
+    overrides,
+  ).split("\n");
 
 afterEach(() => {
   for (const root of tempRoots) rmSync(root, { recursive: true, force: true });
@@ -151,6 +157,82 @@ describe("test preload roots", () => {
   test("still isolates roots when the real-root flag is not 1", () => {
     const roots = runPreload({ LANDO_TEST_USE_REAL_ROOTS: "0" });
     expect(roots.every((root) => root.startsWith(join(tmpdir(), "lando-test-roots-")))).toBe(true);
+  });
+});
+
+describe("test preload Git isolation", () => {
+  const dumpGit =
+    "console.log(JSON.stringify([process.env.GIT_CONFIG_GLOBAL, process.env.XDG_CONFIG_HOME]));";
+  const expectGitEnv = (env: NodeJS.ProcessEnv) =>
+    expect(JSON.parse(runPreloadScript(dumpGit, env))).toEqual([env.GIT_CONFIG_GLOBAL, env.XDG_CONFIG_HOME]);
+
+  test("preserves Git and XDG settings with real-root opt-out", () => {
+    expectGitEnv({
+      LANDO_TEST_USE_REAL_ROOTS: "1",
+      GIT_CONFIG_GLOBAL: join(tmpdir(), "caller-gitconfig"),
+      XDG_CONFIG_HOME: join(tmpdir(), "caller-xdg"),
+    });
+  });
+
+  test("preserves the runner's private Git and XDG settings in a preloaded child", async () => {
+    await withRunnerOwnedTestRoots({ env: {}, live: false }, async (env) => {
+      expect(env.GIT_CONFIG_GLOBAL).toBeDefined();
+      expect(env.XDG_CONFIG_HOME).toBeDefined();
+      expectGitEnv(env);
+    });
+  });
+
+  test.each(["lexical", "canonical"])("keeps %s live Git paths with a symlinked TMPDIR", async (kind) => {
+    const base = mkdtempSync(join(tmpdir(), "lando-preload-git-"));
+    tempRoots.add(base);
+    const target = join(await realpath(base), "actual");
+    const alias = join(base, "alias");
+    mkdirSync(target);
+    await symlink(target, alias, "junction");
+    const root = mkdtempSync(join(kind === "lexical" ? alias : target, "lando-live-test-roots-"));
+    expectGitEnv({ ...tempPodmanRootEnv(root, join(root, "unused.sock")), TMPDIR: alias, TEMP: alias });
+  });
+
+  const attemptSetupGitIgnore = `
+const { Effect } = await import("effect");
+const { planGitGlobalIgnore } = await import("@lando/engine/services/git-global-ignore");
+const plan = await Effect.runPromise(planGitGlobalIgnore({
+  env: process.env, userDataRoot: process.env.LANDO_USER_DATA_ROOT,
+}));
+console.log(JSON.stringify(plan.status === "inspected" && plan.install
+  ? await Effect.runPromise(plan.install) : false));`;
+
+  test.skipIf(Bun.which("git") === null)(
+    "ordinary setup cannot change runner-shared Git ignores",
+    async () => {
+      await withRunnerOwnedTestRoots({ env: {}, live: false }, async (env) => {
+        expect(runPreloadScript(attemptSetupGitIgnore, env)).toBe("false");
+      });
+    },
+  );
+
+  test("isolates Git even when all Lando roots and the shell profile are supplied", () => {
+    const parent = mkdtempSync(join(tmpdir(), "lando-preload-git-home-"));
+    tempRoots.add(parent);
+    const home = mkdtempSync(join(parent, "lando-live-test-roots-"));
+    const env = {
+      ...Object.fromEntries(rootEnvKeys.map((key) => [key, join(home, key.toLowerCase())])),
+      LANDO_SHELL_PROFILE: join(home, "profile"),
+      HOME: home,
+      USERPROFILE: home,
+      GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
+      XDG_CONFIG_HOME: join(home, "xdg"),
+    };
+    const excludes = join(env.XDG_CONFIG_HOME, "git", "ignore");
+    mkdirSync(dirname(excludes), { recursive: true });
+    writeFileSync(excludes, "host-only\n");
+    writeFileSync(env.GIT_CONFIG_GLOBAL, "[core]\n\texcludesFile = ~/xdg/git/ignore\n");
+
+    const [gitConfig, xdg] = JSON.parse(runPreloadScript(dumpGit, env));
+    expect(gitConfig).not.toBe(env.GIT_CONFIG_GLOBAL);
+    expect(xdg).not.toBe(env.XDG_CONFIG_HOME);
+    if (Bun.which("git") !== null) expect(runPreloadScript(attemptSetupGitIgnore, env)).toBe("false");
+    expect(readFileSync(excludes, "utf8")).toBe("host-only\n");
   });
 });
 

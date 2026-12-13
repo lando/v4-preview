@@ -8,7 +8,7 @@ import {
   invalidManifest,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { PromptValidationError } from "@lando/sdk/errors";
+import { CommandInputValidationError, PromptValidationError } from "@lando/sdk/errors";
 import { PromptAnswer, PromptChoice, TemplateQuestion } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Schema, Struct } from "effect";
@@ -17,6 +17,7 @@ import { InvalidCliInvocationError } from "../command-input";
 import { LANDO_FLAGS } from "../lando-flags";
 import { parseAnswerFlags, readAnswersFile, resolveInteractivityGate } from "../prompts/answer-flags";
 import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
+import { TemplateTargetError } from "./files";
 
 const reserved = new Set([
   ...Object.keys(builtInMeta("apps:create").flags ?? {}),
@@ -67,20 +68,33 @@ export const describeQuestions = Effect.fnUntraced(function* (source: CompiledTe
   return { questions, known };
 });
 
+type TemplateOperation = "validate" | "create" | "create-git";
+
+export const templateUsageError = (operation: TemplateOperation, message: string) =>
+  new InvalidCliInvocationError({
+    commandId: operation === "validate" ? "meta:templates:validate" : "apps:create",
+    message,
+    remediation:
+      operation === "create-git"
+        ? "Run lando create <git-locator> --describe to check question names."
+        : "Run lando create ./template --describe to check question names and flags.",
+  });
+
 export const templateArguments = Effect.fnUntraced(function* (
-  questions: readonly DescribedQuestion[],
   known: ReadonlyMap<string, DescribedQuestion>,
-  flags: Record<string, unknown>,
-  tokens: readonly string[],
-  cwd: string,
-  operation: "validate" | "create",
+  {
+    flags,
+    tokens,
+    cwd,
+    operation,
+  }: {
+    readonly flags: Readonly<Record<string, unknown>>;
+    readonly tokens: readonly string[];
+    readonly cwd: string;
+    readonly operation: TemplateOperation;
+  },
 ) {
-  const usage = (message: string) =>
-    new InvalidCliInvocationError({
-      commandId: operation === "validate" ? "meta:templates:validate" : "apps:create",
-      message,
-      remediation: "Run lando create ./template --describe to check question names and flags.",
-    });
+  const usage = (message: string) => templateUsageError(operation, message);
   const named = new Map<string, string>();
   let destination: string | undefined;
   for (let i = 0; i < tokens.length; i++) {
@@ -115,12 +129,18 @@ export const templateArguments = Effect.fnUntraced(function* (
           catch: () => usage("Expected a JSON file of string answers."),
         });
   const pairs = stringArrayFlag(flags, "answer");
-  if (pairs.some((pair) => pair.indexOf("=") < 1))
-    return yield* Effect.fail(usage("Use --answer key=value."));
-  const explicit = { ...fromFile, ...parseAnswerFlags(pairs), ...Object.fromEntries(named) };
-  for (const name of Object.keys(explicit))
-    if (!questions.some((q) => q.name === name))
-      return yield* Effect.fail(usage(`Unknown question ${name}.`));
+  const supplied = parseAnswerFlags(pairs);
+  if (operation === "create-git" && Object.keys(supplied).length !== pairs.length)
+    return yield* new CommandInputValidationError({
+      target: "apps:create",
+      kind: "flag",
+      field: "answer",
+      reason: "invalid",
+      message: "Invalid or duplicate template answer.",
+      remediation: "Pass each answer once as --answer key=value.",
+    });
+  if (pairs.some((pair) => pair.indexOf("=") < 1)) return yield* usage("Use --answer key=value.");
+  const explicit = { ...fromFile, ...supplied, ...Object.fromEntries(named) };
   return {
     destination,
     explicit,
@@ -131,6 +151,19 @@ export const templateArguments = Effect.fnUntraced(function* (
     }),
   };
 });
+
+export const projectName = (flags: Readonly<Record<string, unknown>>) => {
+  const name = stringFlag(flags, "name");
+  if (name !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name))
+    return Effect.fail(
+      new TemplateTargetError({
+        message: "Invalid project name.",
+        remediation:
+          "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
+      }),
+    );
+  return Effect.succeed(name);
+};
 
 export const enabled = Effect.fnUntraced(function* (condition: string | undefined, scopes: TemplateScopes) {
   if (condition === undefined) return true;

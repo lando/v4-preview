@@ -18,7 +18,7 @@ import type { RecipeTsConsent } from "../ts-consent";
 import type { RecipeTsError } from "../ts-loader";
 import { composeRecipeSources } from "./merge";
 import type { RecipeDeclarationOrigin } from "./origins";
-import { readRemoteParent } from "./parent-source";
+import { detectRemoteScheme, readRemoteParent } from "./parent-source";
 
 export const MAX_RECIPE_EXTENDS_DEPTH = 3;
 
@@ -41,7 +41,7 @@ export interface FlattenRecipeContext {
 
 type FlattenError = RecipeExtendsError | RecipeTsError | RecipeManifestValidationError | RecipeSourceError;
 
-const isRemote = (ref: string) => /^(?:github:|git\+|git@|git:\/\/|npm:|registry:)/u.test(ref);
+const isRemote = (ref: string) => detectRemoteScheme(ref) !== undefined;
 const isLocal = (ref: string) => isAbsolute(ref) || /^(?:\.\.?\/|~\/)/u.test(ref);
 
 const readParent = Effect.fnUntraced(function* (ref: string, source: string, ctx: FlattenRecipeContext) {

@@ -3,6 +3,7 @@ import { ProcessTimeoutError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
 import { layer } from "../../src/services/process-runner.ts";
+import { registerDetachedProcess } from "../../src/services/process-tree.ts";
 
 const isAlive = (pid: number): boolean => {
   try {
@@ -95,6 +96,42 @@ test.skipIf(process.platform === "win32")("streaming runs keep the parent's proc
   const groups = result.stdout.trim().split(/\s+/u);
   expect(groups).toHaveLength(2);
   expect(groups[0]).toBe(groups[1]);
+});
+
+test("the host exit listener is active only while detached children remain", async () => {
+  const baseline = process.listenerCount("exit");
+  const register = () => {
+    const { promise: exited, resolve } = Promise.withResolvers<number>();
+    registerDetachedProcess({
+      exited,
+      exitCode: 0,
+      signalCode: null,
+      get pid(): never {
+        throw new Error("A finished child has no signalable PID");
+      },
+    });
+    return () => {
+      resolve(0);
+      return exited;
+    };
+  };
+
+  const finishFirst = register();
+  const finishSecond = register();
+  const overlapping = process.listenerCount("exit");
+  await finishFirst();
+  const remaining = process.listenerCount("exit");
+  await finishSecond();
+  const drained = process.listenerCount("exit");
+  const finishThird = register();
+  const rearmed = process.listenerCount("exit");
+  await finishThird();
+
+  expect(overlapping).toBe(baseline + 1);
+  expect(remaining).toBe(baseline + 1);
+  expect(drained).toBe(baseline);
+  expect(rearmed).toBe(baseline + 1);
+  expect(process.listenerCount("exit")).toBe(baseline);
 });
 
 test.skipIf(process.platform === "win32")("early host exit kills its registered detached child", async () => {

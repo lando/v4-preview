@@ -8,6 +8,7 @@ import {
   parseContainerDestination,
 } from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
+import { isGitSource, parseGitLocator } from "@lando/source-acquisition/locator";
 import { Result, Schema } from "effect";
 
 export interface ScratchIsolation {
@@ -34,6 +35,16 @@ export const resolveScratchIsolation = (
   source: ScratchAcquireInput["source"],
   options: Pick<ScratchAcquireInput, "isolate" | "cwdMountTarget" | "excludes">,
 ): Result.Result<ScratchIsolation, ScratchAppError> => {
+  // Admission precedes registry reservation, which stores the authored recipe reference.
+  if (source.kind === "recipe" && isGitSource(source.ref.trim()) && !parseGitLocator(source.ref.trim())) {
+    return Result.fail(
+      new ScratchAppError({
+        operation: "acquire",
+        message: "Invalid Git recipe source.",
+        remediation: "Use a Git URL without credentials, a literal ref and a relative recipe path.",
+      }),
+    );
+  }
   if ("mountCwd" in options) {
     return Result.fail(
       new ScratchAppError({

@@ -399,6 +399,17 @@ export const CONFIG_LINT_RULES = {
     summary: "`lando doctor --app` found no Landofile, or conflicting Landofile forms, for the app.",
     examplePaths: ["(root)"],
   },
+  "landofile.local-override-git": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "Git tracks a local or user override or would add it to the index. If lint finds a credential in the file, it reports `env.committed-secret-literal` instead.",
+    examplePaths: ["(root)"],
+    reasons: [
+      { id: "local-file-not-ignored", summary: "Git does not ignore the untracked override." },
+      { id: "local-file-tracked", summary: "Git tracks the override, even if an ignore rule matches it." },
+    ],
+  },
   "router.bind-address-global-only": {
     stages: ["effective"],
     severities: ["warning"],

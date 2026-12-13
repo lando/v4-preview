@@ -170,7 +170,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
       entry: unmovableBuiltIn,
       resolution: tokenResolution(token, unmovable, undefined),
     } as const;
-  // A reserved name no registered built-in answers (`create`, an unknown `scratch:*`) is nobody's.
+  // A reserved name no registered built-in answers (an unknown `scratch:*`) is nobody's.
   if (unmovable.kind === "reserved" && unmovable.reason === "reserved-name")
     return { _tag: "not-tooling" } as const;
   const name = toolingName(token);

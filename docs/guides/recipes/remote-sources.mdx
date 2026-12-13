@@ -266,6 +266,16 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
     </Step>
   </Scenario>
 
+  <Scenario id="git-recipe-locator" render={false} reason="Git selectors on --recipe use the same pre-fetch checks as --source=git.">
+    <Step name="refuse-unsafe-ref">
+      <Run command="lando init --recipe=github:acme/lando-recipes/drupal@--option --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: '"kind":\\s*"clone-failed"' }} />
+    </Step>
+    <Step name="check-explicit-path-before-fetch">
+      <Run command="lando init --recipe=git+file:///recipes.git@topic/one#drupal --path=../escape --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: '"kind":\\s*"subpath-invalid"' }} />
+    </Step>
+  </Scenario>
   <Scenario id="git-without-url" render>
     <Step name="missing-url">
       <Run command="lando init --source=git --yes --no-interactive" expectExit={1} />
@@ -325,15 +335,16 @@ A tarball source needs a url. A registry source needs an id. Any other source va
 
 ## How source caching works
 
-Append `@ref` to the URL to pick a tag, branch, or full 40-character commit SHA. Without it, Lando uses the repository's default branch.
+Append `@ref` to the URL to pick a tag, branch, or full 40-character commit SHA. Without it, Lando uses the repository's default branch. These commands select the same recipe:
 
 ```sh
 lando init --source=git --url=https://github.com/acme/lando-recipes.git@v2.1.0 --path=drupal
+lando init --recipe=acme/lando-recipes/drupal@v2.1.0
 ```
 
-A recipe's `extends:` takes the same suffix, such as `extends: github:acme/lando-recipes/drupal@v2.1.0`.
+A recipe's `extends:` takes the same [Git references](../cli/init-from-remote.mdx#git), such as `extends: github:acme/lando-recipes/drupal@v2.1.0`.
 
-Lando fetches HTTP and HTTPS repositories itself, so they work without Git installed on your host, including recipes inherited through `extends:`. SSH URLs and local repository paths use host Git. Lando lets host Git use only the protocol the URL names, so a `url.<base>.insteadOf` rewrite in your Git config can't send a source over another transport, and an HTTPS source can't be redirected to plain HTTP. Other URL forms, such as `ext::`, fail with `invalid-locator` before Git runs. If a server moves a repository and redirects to its new URL, Lando follows the redirect for the whole fetch.
+Lando fetches HTTP and HTTPS repositories itself, so they work without Git installed on your host, including recipes inherited through `extends:`. SSH URLs and local repository paths use host Git. Lando lets host Git use only the protocol the URL names, so a `url.<base>.insteadOf` rewrite in your Git config can't send a source over another transport, and an HTTPS source can't be redirected to plain HTTP. Invalid Git URLs, such as `--source=git --url=ext::command`, fail before Git runs. If a server moves a repository and redirects to its new URL, Lando follows the redirect for the whole fetch.
 
 A private HTTPS repository uses the credentials your Git credential helper already stores for that server. When the server asks for credentials, Lando retries the fetch through host Git, which signs in with them. If your Git config rewrites that server's HTTPS URLs to SSH with `url.<base>.insteadOf`, a common GitHub setup, Lando follows the rewrite and Git signs in with your SSH keys instead. Git never opens a password prompt or sign-in window for Lando, so if no stored credentials work, init fails with `RecipeSourceError` kind `auth` naming the server. Store credentials for it (on GitHub, `gh auth login` followed by `gh auth setup-git`), or use the repository's SSH URL. Signing in that way needs Git on your host, as do SSH URLs and local paths. Without it, init fails with `RecipeSourceError` kind `missing-executable` rather than `auth`, so install Git or switch to a public HTTPS URL.
 

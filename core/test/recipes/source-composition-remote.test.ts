@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeGitTransport } from "@lando/source-acquisition/git";
+import { makeGitTransport } from "@lando/git/transport";
 import { Effect } from "effect";
 import { resolveGitRecipeSource } from "../../src/recipes/git-source";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";

@@ -104,7 +104,7 @@ export function lossyNumberOffset(
   return undefined;
 }
 
-export const compileTemplateSource = (content: string, hasDefaultFiles: boolean) => {
+export const parseTemplateSource = (content: string) => {
   const malformed = () => invalidManifest("Expected a single YAML mapping with unique keys.");
   const parsed = Result.try({ try: () => readYamlDocument(content, PLAIN_YAML_POLICY), catch: malformed });
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
@@ -132,7 +132,17 @@ export const compileTemplateSource = (content: string, hasDefaultFiles: boolean)
     }).map(formatValidationIssueLine);
     return Result.fail(invalidManifest(first ?? "Expected valid standalone template declarations.", others));
   }
-  const source = decoded.success;
+  return Result.succeed(decoded.success);
+};
+
+export const compileTemplateSource = (content: string, hasDefaultFiles: boolean) => {
+  const parsed = parseTemplateSource(content);
+  return Result.isFailure(parsed)
+    ? Result.fail(parsed.failure)
+    : compileTemplateDeclarations(parsed.success, hasDefaultFiles);
+};
+
+export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFiles: boolean) => {
   const compiled = compileFileMessageDeclarations({ declarations: source.steps ?? [], hasDefaultFiles });
   if (Result.isFailure(compiled))
     return Result.fail(invalidManifest("Only files and message steps are supported."));
@@ -211,5 +221,5 @@ export const compileTemplateSource = (content: string, hasDefaultFiles: boolean)
     target: source.target ?? ("new" as const),
   });
 };
-export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateSource>>;
+export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateDeclarations>>;
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";

@@ -1,8 +1,10 @@
+import { checkLocalOverrideGit } from "@lando/landofile/lint";
 import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { selectBuildPrepareWarnings } from "./build-prepare-warning.ts";
 import { selectDotenvWarnings } from "./dotenv-warning.ts";
 import {
@@ -26,6 +28,21 @@ export const selectStartWarnings = (plan: AppPlanBase): readonly LandoCommandWar
   ...selectDotenvWarnings(plan),
   ...selectBuildPrepareWarnings(plan),
 ];
+
+/** An override belongs to the app, not to each plan an accelerated start resumes or applies. */
+export const publishLocalOverrideWarnings = Effect.fnUntraced(function* (root: string) {
+  const { ports } = yield* scopedLandofileRuntimeInputs;
+  if (ports.gitFileStates === undefined) return;
+  const { warnings } = yield* checkLocalOverrideGit(root, ports.gitFileStates);
+  yield* publishCommandWarnings(
+    warnings.map<LandoCommandWarning>(({ file, layer, reason, message, suggestion }) => ({
+      code: "LANDO_LOCAL_OVERRIDE_GIT",
+      message,
+      remediation: suggestion,
+      context: { file, layer, reason },
+    })),
+  );
+});
 
 /**
  * Every operation that creates or recreates service containers publishes these for the plan it

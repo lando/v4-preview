@@ -1,28 +1,15 @@
 import { join, relative, resolve, sep } from "node:path";
-import type { GitFileState } from "@lando/landofile/ports";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { probeGit } from "./repository.ts";
 
 type Runner = ProcessRunner["Service"];
 
+/** `tracked` is in the index; `untracked` would be added by `git add -A`; `ignored` never is. */
+export type GitFileState = "tracked" | "untracked" | "ignored";
+
 const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 const key = (file: string): string => (caseInsensitive ? resolve(file).toLowerCase() : resolve(file));
-
-/** Runs git in `root`; a missing binary, a timeout, or a nonzero exit (outside a work tree, 128) yields no output. */
-const git = (runner: Runner, root: string, args: readonly string[], stdin?: string) =>
-  runner
-    .run({
-      cmd: "git",
-      args: ["--no-optional-locks", ...args],
-      cwd: root,
-      capture: true,
-      timeoutMs: 5_000,
-      ...(stdin === undefined ? {} : { stdin }),
-    })
-    .pipe(
-      Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
-      Effect.catch(() => Effect.succeed(undefined)),
-    );
 
 const entries = (stdout: string): readonly string[] => stdout.split("\0").filter((entry) => entry !== "");
 
@@ -36,8 +23,9 @@ export const gitFileStates =
     Effect.gen(function* () {
       const states = new Map<string, GitFileState>();
       if (files.length === 0) return states;
+      const git = probeGit(runner, root);
       const pathspecs = files.map((file) => relative(root, file).split(sep).join("/"));
-      const listed = yield* git(runner, root, [
+      const listed = yield* git([
         "ls-files",
         "-z",
         "--cached",
@@ -57,8 +45,6 @@ export const gitFileStates =
       const unlisted = files.filter((file) => !known.has(key(file)));
       if (unlisted.length > 0) {
         const ignored = yield* git(
-          runner,
-          root,
           ["check-ignore", "-z", "--stdin"],
           unlisted.map((file) => `${relative(root, file).split(sep).join("/")}\0`).join(""),
         );

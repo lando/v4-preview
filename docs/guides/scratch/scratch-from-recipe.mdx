@@ -30,6 +30,8 @@ lando scratch:start --fork --detach
 
 `--from` takes a recipe reference. Bundled recipes include `lamp`, `lemp`, `wordpress`, `drupal`, and `drupal-cms`. There is no `--recipe` flag on this command.
 
+For a Git recipe, pass the same [Git reference as init](../cli/init-from-remote.mdx#git) to `--from`. For example, `--from github:acme/lando-recipes/drupal@v2.1.0` reads `drupal/recipe.yml` from that tag. Lando never runs `recipe.ts` from a Git repository.
+
 `--fork` uses the current app's Landofile by default. To select another app, see
 [Fork an app from another directory](./fork-existing-app.mdx#fork-an-app-from-another-directory).
 

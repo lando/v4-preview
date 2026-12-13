@@ -11,6 +11,7 @@ import { IncludeEntry, type LandofileShape, type ToolingVarLiteral } from "@land
 import { includeError } from "./include-guard.ts";
 import { includeAcquisitionView } from "./include-layer-overlays.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
+import { isRemoteSource } from "./tooling-include-source-roots.ts";
 
 type ObjectIncludeEntry = Exclude<IncludeEntry, string>;
 
@@ -51,12 +52,6 @@ const KIND_REMEDIATION =
   'Move the field to a kind: "tooling" include, or drop it from this Landofile fragment include.';
 const LOCAL_SOURCE_REMEDIATION =
   "Use a local tooling-fragment path and remove transport-only path or version fields.";
-
-const isRemoteSource = (source: string): boolean =>
-  source.startsWith("npm:") ||
-  source.startsWith("git@") ||
-  source.startsWith("github:") ||
-  /^https?:\/\//u.test(source);
 
 export { resolveToolingIncludeSourceRoots } from "./tooling-include-source-roots.ts";
 

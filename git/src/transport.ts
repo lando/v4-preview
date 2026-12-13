@@ -1,14 +1,17 @@
+import { displaySource } from "@lando/redaction/source-url";
 import type { ProcessRunner } from "@lando/sdk/services";
-import { SourceAcquisitionError, displaySource } from "./errors.ts";
 import { type GitInput, makeHostGitTransport, requireLiteralRef } from "./git-host.ts";
 import type { GitHttpClient, makeBundledGitTransport } from "./git-http.ts";
 import type { GitTransportOptions } from "./git-trust.ts";
-import { httpsOrigin, isHttpGitUrl } from "./locator.ts";
-import type { GitTransport } from "./types.ts";
+import { httpsOrigin, isHttpGitUrl } from "./git-url.ts";
+import { GitTransportError } from "./transport-error.ts";
 
 export { makeHostGitTransport } from "./git-host.ts";
 export type { GitHttpClient, GitHttpRequest, GitHttpRequestFn, GitHttpResponse } from "./git-http.ts";
-export type { GitTransport } from "./types.ts";
+export interface GitTransport {
+  readonly resolve?: (input: GitInput) => Promise<string | undefined>;
+  readonly fetch: (input: GitInput & { readonly dest: string }) => Promise<{ readonly commit: string }>;
+}
 
 type BundledGitTransport = ReturnType<typeof makeBundledGitTransport>;
 
@@ -27,7 +30,7 @@ export const makeGitTransport = (
     authenticated: () => Promise<A>,
   ): Promise<A> => {
     if (options.http === undefined)
-      throw new SourceAcquisitionError({
+      throw new GitTransportError({
         kind: "fetch-failed",
         source: displaySource(input.url),
         message: "Lando's bundled Git HTTP client is unavailable.",
@@ -41,7 +44,7 @@ export const makeGitTransport = (
     }
     const origin = httpsOrigin(input.url);
     if (origin === undefined)
-      throw new SourceAcquisitionError({
+      throw new GitTransportError({
         kind: "auth",
         source: displaySource(input.url),
         message: "The Git server requires authentication over plain HTTP.",
@@ -52,11 +55,11 @@ export const makeGitTransport = (
     } catch (error) {
       if (
         input.signal?.aborted ||
-        !(error instanceof SourceAcquisitionError) ||
+        !(error instanceof GitTransportError) ||
         error.kind !== "missing-executable"
       )
         throw error;
-      throw new SourceAcquisitionError({
+      throw new GitTransportError({
         kind: "missing-executable",
         source: error.source,
         message: `${origin} requires authentication, and Lando needs host Git to use your stored Git credentials.`,
