@@ -5,7 +5,7 @@ import type { JsonSchemaObject } from "./registry";
 export const appPathInputSchema = (): JsonSchemaObject => ({
   type: "string",
   description:
-    "App directory, relative to the session directory. Targeting it exposes its allowed plugin tools. Find known paths in lando://apps (apps[].appRoot).",
+    "App directory (absolute or relative to session cwd). Uses its allowed plugin tools. See lando://apps (apps[].appRoot).",
 });
 
 const group = (members: readonly (NormalizedToolingFlag | NormalizedToolingArg)[]): JsonSchemaObject => {
