@@ -129,13 +129,13 @@ export interface BlockSpan {
   readonly text: string;
 }
 
-interface LineSpan {
+export interface LineSpan {
   readonly start: number;
   readonly end: number;
   readonly text: string;
 }
 
-const lineSpans = (content: string): ReadonlyArray<LineSpan> => {
+export const lineSpans = (content: string): ReadonlyArray<LineSpan> => {
   const lines: LineSpan[] = [];
   let start = 0;
   while (start < content.length) {

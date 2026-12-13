@@ -72,12 +72,21 @@ export const classifyRecoveryEntry = async (
     return (await readLinkedDigest(targetAbs)) === entry.after.digest ? "linked-create" : "conflict";
   }
 
+  const isOwnedLeftoverStage = async (): Promise<boolean> => {
+    if (stageStats === null || stagePath === undefined || !entry.after.present) return false;
+    if (!stageStats.isFile() || stageStats.isSymbolicLink() || !isOwnerPrivateStats(stageStats)) {
+      return false;
+    }
+    return (await readLinkedDigest(stagePath)) === entry.after.digest;
+  };
+
   const current = await readVerifiedFile(targetAbs);
-  if (sameFileState(current, entry.after) && stageStats === null) return "applied";
+  const stageClear = stageStats === null || (await isOwnedLeftoverStage());
+  if (sameFileState(current, entry.after) && stageClear) return "applied";
   if (
     entry.after.present &&
     current.present &&
-    stageStats === null &&
+    stageClear &&
     current.digest === entry.after.digest &&
     modesMatch(current.mode, 0o600) &&
     !modesMatch(entry.after.mode, 0o600)

@@ -3,10 +3,17 @@ import { ManagedFileError } from "@lando/sdk/errors";
 import { LandofileEmitError, emitLandofileYaml, parseLandofile } from "@lando/sdk/landofile";
 import type { FileFormat } from "@lando/sdk/schema";
 import { Effect, Predicate } from "effect";
+import { visit } from "jsonc-parser";
 
 export type ManagedFileOperation = "plan" | "apply" | "remove";
 
 export interface CodecOptions {
+  readonly operation?: ManagedFileOperation;
+}
+
+export interface DecodeOptions {
+  /** Refuse JSON whose members or number tokens would change on re-encoding. */
+  readonly losslessJson?: boolean;
   readonly operation?: ManagedFileOperation;
 }
 
@@ -99,6 +106,37 @@ const decodeEnv = (text: string): Record<string, string> => {
   return result;
 };
 
+// JSON.parse silently collapses duplicate keys and rounds numbers. Inspect the
+// original tokens before using its result as the basis for an additive edit.
+const checkJsonForMerge = (text: string): void => {
+  const objects: Set<string>[] = [];
+  visit(
+    text,
+    {
+      onObjectBegin: () => {
+        objects.push(new Set());
+      },
+      onObjectEnd: () => {
+        objects.pop();
+      },
+      onObjectProperty: (key) => {
+        const members = objects.at(-1);
+        if (!members || members.has(key)) throw new SyntaxError("Duplicate JSON member.");
+        members.add(key);
+      },
+      onLiteralValue: (value, offset, length) => {
+        if (typeof value === "number" && JSON.stringify(value) !== text.slice(offset, offset + length)) {
+          throw new SyntaxError("JSON number cannot be rewritten verbatim.");
+        }
+      },
+      onError: () => {
+        throw new SyntaxError("Invalid JSON.");
+      },
+    },
+    { disallowComments: true, allowTrailingComma: false },
+  );
+};
+
 /** Encode structured or verbatim content for a supported {@link FileFormat}. */
 export const encode = (
   format: FileFormat,
@@ -154,7 +192,7 @@ export const encode = (
 export const decode = (
   format: FileFormat,
   text: string,
-  opts: CodecOptions = {},
+  opts: DecodeOptions = {},
 ): Effect.Effect<unknown, ManagedFileError> => {
   const operation = opts.operation ?? "plan";
   switch (format) {
@@ -164,7 +202,10 @@ export const decode = (
       return Effect.succeed(text);
     case "json":
       return Effect.try({
-        try: () => JSON.parse(text) as unknown,
+        try: () => {
+          if (opts.losslessJson) checkJsonForMerge(text);
+          return JSON.parse(text) as unknown;
+        },
         catch: (cause) =>
           new ManagedFileError({
             reason: "decode",

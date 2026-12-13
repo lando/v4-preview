@@ -1325,7 +1325,7 @@ describe("lando destroy", () => {
     },
   );
 
-  test.each([1, 2])("renders snapshot-only and combined removal counts (%s)", (count) => {
+  test.each([1, 2])("renders snapshot-only and combined removal counts (%d)", (count) => {
     const result = {
       app: "shop",
       servicesDestroyed: [],

@@ -35,7 +35,8 @@
     "@lando/redaction": "workspace:*",
     "@lando/sdk": "workspace:*",
     "@lando/state-store": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jsonc-parser": "3.3.1"
   },
   "scripts": {
     "build": "tsc -b",

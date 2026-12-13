@@ -196,6 +196,32 @@ test("recovery finishes a create interrupted right after hardlink (nlink=2) and 
   expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(content);
 });
 
+test("recovery finishes a cross-fs publish interrupted before unlinking the leftover stage file", async () => {
+  const { appRoot, batches } = await fixture((point) =>
+    point === "committing" ? Effect.fail(new Error("stop-before-publish")) : Effect.void,
+  );
+  const content = "name: cross-fs\n";
+  await failure(
+    batches.run({
+      appRoot,
+      operations: [{ kind: "create", path: ".lando.yml", content, mode: 0o644 }],
+    }),
+  );
+  const journal = await scoped(batches.readJournal(appRoot));
+  if (journal === null) throw new Error("Expected committing journal");
+  const stageFile = journal.entries[0]?.stageFile;
+  if (stageFile === undefined) throw new Error("Expected stageFile");
+
+  // Simulate a cross-fs copy landing on target (distinct inode, nlink=1) while stage remains in stagingDir.
+  await writeFile(join(appRoot, ".lando.yml"), content, { mode: 0o644 });
+  expect((await lstat(join(journal.stagingDir, stageFile))).isFile()).toBe(true);
+
+  const outcome = await scoped(batches.recover(appRoot));
+  expect(outcome).toEqual({ id: journal.id, action: "recovered" });
+  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(content);
+  await expect(lstat(journal.stagingDir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 test("snapshot boundary rejects a symlinked app-key state directory on the fast path", async () => {
   const { root, appRoot, dataRoot } = await fixture();
   const boundary = makeBoundary(dataRoot);

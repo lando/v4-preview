@@ -1,7 +1,7 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import type { FileFormat } from "@lando/sdk/schema";
 import { Predicate } from "effect";
-import { formatMarkerLine, parseMarkerLine } from "./block-fence.ts";
+import { formatMarkerLine, lineSpans, parseMarkerLine } from "./block-fence.ts";
 
 export {
   type BlockLocation,
@@ -115,7 +115,7 @@ export const composeFileContent = (
 export const canCarryFileMarker = (format: FileFormat, content: string): boolean =>
   commentPrefix(format) !== null || tryParseJsonObject(content) !== null;
 
-/** Parse any Lando ownership marker on a file, returning owner, body digest, and unmarked body. */
+/** Parse any Lando ownership marker on a file, returning owner, body digest, and exact unmarked bytes. */
 export const parseFileMarker = (format: FileFormat, content: string): ParsedFileMarker => {
   const prefix = commentPrefix(format);
   if (prefix === null) {
@@ -138,14 +138,22 @@ export const parseFileMarker = (format: FileFormat, content: string): ParsedFile
     }
     return { kind: "none" };
   }
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const lines = content.split(/\r?\n/u);
-  const index = markerLineIndex(format, lines);
-  if (index < 0) return { kind: "none" };
-  const parsed = parseMarkerLine(lines[index] ?? "", prefix);
+  const lines = lineSpans(content);
+  const index = markerLineIndex(
+    format,
+    lines.map((line) => line.text),
+  );
+  const line = lines[index];
+  if (line === undefined) return { kind: "none" };
+  const parsed = parseMarkerLine(line.text, prefix);
   if (parsed === null) return { kind: "none" };
-  const remaining = [...lines.slice(0, index), ...lines.slice(index + 1)];
-  return { kind: "found", ...parsed, bodyWithoutMarker: remaining.join(eol) };
+  // Preserve leading BOM and exact surrounding line endings (#3521).
+  const start = line.start === 0 && content.startsWith("\uFEFF") ? 1 : line.start;
+  return {
+    kind: "found",
+    ...parsed,
+    bodyWithoutMarker: content.slice(0, start) + content.slice(line.end),
+  };
 };
 
 export const hasFileMarker = (format: FileFormat, content: string, marker: string): boolean => {

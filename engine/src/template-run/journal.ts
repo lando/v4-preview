@@ -63,6 +63,14 @@ const journalFailure = (error: StateStoreError): StateStoreError => {
   });
 };
 
+/** Check a planned destination without creating it or acquiring a mutation lock. */
+export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function* (destination: string) {
+  const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
+  const bucket = yield* openJournal(appIdentityKey("owner", canonical));
+  if ((yield* bucket.get.pipe(mapFailures(journalFailure))) !== null)
+    return yield* Effect.fail(runError(canonical, "An unfinished template run owns this destination."));
+});
+
 interface ReceiptToken extends RunVersion {
   readonly action: EffectAction["kind"];
 }
@@ -257,3 +265,4 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
 });
+export { TemplateRunStateError } from "./journal-state.ts";

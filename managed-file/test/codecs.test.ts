@@ -74,3 +74,22 @@ describe("managed-file codecs", () => {
     },
   );
 });
+
+describe("lossless JSON merge input", () => {
+  test.each([
+    '{"externalId":9007199254740993}',
+    '{"nested":[{"count":1,"count":2}]}',
+    '{"name":1,"\\u006eame":2}',
+    '{"fraction":0.123456789012345678901}',
+    '{"negativeZero":-0}',
+    '{"amount":1e400}',
+  ])("refuses a lossy rewrite of %s", async (text) => {
+    expect((await failure(decode("json", text, { losslessJson: true }))).reason).toBe("decode");
+  });
+
+  test("allows distinct objects to repeat names and leaves other codec callers unchanged", async () => {
+    const records = [{ id: 9007199254740991 }, { id: "9007199254740993" }];
+    expect(await run(decode("json", JSON.stringify(records), { losslessJson: true }))).toEqual(records);
+    expect(await run(decode("json", '{"name":1,"name":2}'))).toEqual({ name: 2 });
+  });
+});

@@ -32,7 +32,7 @@ Lando renders the whole file before parsing it as YAML. It then resolves include
 
 ## Read the syntax in plain text
 
-This is a syntax example for the SDK's `landoTemplateEngine` (`@lando/sdk/template`). The `lando create` project-template workflow is not available yet.
+This is a syntax example for the SDK's `landoTemplateEngine` (`@lando/sdk/template`). For project files, see [Create project files from a local template](../cli/create-project.mdx).
 
 ```text
 Services: {{ for name, index in ["web", "worker"] }}{{ if index }}, {{ end }}{{ name }}{{ end }}
