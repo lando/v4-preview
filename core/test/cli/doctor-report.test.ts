@@ -700,7 +700,7 @@ describe("meta:doctor combined report", () => {
     }
   });
 
-  test.each([1, 2])("doctor --app reports all %s unresolved includes", async (count) => {
+  test.each([1, 2])("doctor --app reports all %d unresolved includes", async (count) => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-include-")));
     await writeFile(

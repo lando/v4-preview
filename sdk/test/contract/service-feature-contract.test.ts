@@ -69,7 +69,7 @@ describe("runServiceFeatureContract", () => {
     },
   );
 
-  test.each([0, 65536])("rejects schema-invalid declared endpoint port %s", async (port) => {
+  test.each([0, 65536])("rejects schema-invalid declared endpoint port %d", async (port) => {
     // Given
     const feature: ServiceFeatureDefinition = {
       id: "malformed-declaration",

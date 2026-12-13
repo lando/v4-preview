@@ -110,7 +110,7 @@ test.each([false, true])(
 );
 
 test.each([204, 404])(
-  "removes only the orphan authored network by verified id and retires it (HTTP %s)",
+  "removes only the orphan authored network by verified id and retires it (HTTP %d)",
   async (status) => {
     // Given
     const fake = fixture({ status });
@@ -126,7 +126,7 @@ test.each([204, 404])(
 );
 
 test.each([403, 409, 500])(
-  "skips networks with active endpoints without retiring them (HTTP %s)",
+  "skips networks with active endpoints without retiring them (HTTP %d)",
   async (status) => {
     // Given
     const fake = fixture({

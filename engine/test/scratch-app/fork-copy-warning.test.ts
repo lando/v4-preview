@@ -7,7 +7,7 @@ test.each([undefined, 1_073_741_823])("does not warn for %s copied bytes", (size
   ).toEqual([]);
 });
 
-test.each([1_073_741_824, 1_073_741_825])("warns once for %s copied bytes", (sizeBytes) => {
+test.each([1_073_741_824, 1_073_741_825])("warns once for %d copied bytes", (sizeBytes) => {
   expect(scratchForkCopyWarnings({ accelerated: false, sizeBytes })).toMatchObject([
     { code: "LANDO_SCRATCH_FORK_LARGE_COPY", context: { bytes: String(sizeBytes) } },
   ]);

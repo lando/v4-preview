@@ -34,7 +34,7 @@ test("guide scenarios use CPU-sized isolated workers and preserve a caller's tes
   ]);
 });
 
-test.each([1, 2, 8, 24])("guide worker count is bounded by available CPUs (%s) and eight workers", (cpus) => {
+test.each([1, 2, 8, 24])("guide worker count is bounded by available CPUs (%d) and eight workers", (cpus) => {
   expect(guideScenarioTestArgs([], {}, cpus)).toContain(`--parallel=${Math.min(8, cpus)}`);
 });
 
