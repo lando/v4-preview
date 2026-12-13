@@ -4,6 +4,8 @@ import { Record, Schema } from "effect";
 // Registered config diagnostic metadata
 // ============================================================================
 
+export const ConfigLintSeverity = Schema.Literals(["error", "warning", "info"]);
+
 export const ConfigLintRuleDescriptor = Schema.Struct({
   stages: Schema.NonEmptyArray(
     Schema.Literals([
@@ -17,7 +19,7 @@ export const ConfigLintRuleDescriptor = Schema.Struct({
       "script",
     ]),
   ).annotate({ description: "Validation stages that can report this rule." }),
-  severities: Schema.NonEmptyArray(Schema.Literals(["error", "warning"])).annotate({
+  severities: Schema.NonEmptyArray(ConfigLintSeverity).annotate({
     description: "Severities emitted by this rule's producers.",
   }),
   summary: Schema.String.annotate({ description: "What the rule checks." }),
@@ -391,6 +393,14 @@ export const CONFIG_LINT_RULES = {
           "A `commandAliases.custom` key or `commandAliases.disabled` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
       },
     ],
+  },
+  "landofile.host-access": {
+    stages: ["script"],
+    severities: ["info"],
+    summary:
+      "A project declares a host script under .lando/scripts. This finding reports its presence, not whether it will run.",
+    examplePaths: [".lando/scripts/example.bun.sh"],
+    reasons: [{ id: "script", summary: "Lando discovered a project Bun Shell script." }],
   },
   "landofile.host-shell": {
     stages: ["resolve", "planning", "global-config"],
