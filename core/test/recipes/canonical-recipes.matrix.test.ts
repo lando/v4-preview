@@ -222,15 +222,16 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
   });
 
   test.each([
-    ["postgres:16", "postgresql", "5432", "16&charset=utf8"],
-    ["postgres:19", "postgresql", "5432", "19&charset=utf8"],
-    ["mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
-    ["mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
+    ["postgres:18", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
+    ["postgres:18", "postgres:19", "postgresql", "5432", "19&charset=utf8"],
+    ["postgres:18", "mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
+    ["postgres:18", "mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
+    ["mariadb:11.8", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
   ] as const)(
-    "plans the Symfony URL after overriding PostgreSQL 18 with %s",
-    async (database, driver, port, version) => {
+    "plans the Symfony URL after changing %s to %s",
+    async (initial, database, driver, port, version) => {
       await withTempCwd(async (dir) => {
-        const preview = await previewBuiltinRecipe("symfony", "symfony-edit", { database: "postgres:18" });
+        const preview = await previewBuiltinRecipe("symfony", "symfony-edit", { database: initial });
         await writeFile(join(dir, ".lando.yml"), preview.text);
         await writeFile(join(dir, ".lando.local.yml"), `recipe:\n  options:\n    database: ${database}\n`);
 

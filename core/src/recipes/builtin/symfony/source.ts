@@ -10,7 +10,10 @@ import {
 } from "../source-php.ts";
 import { databaseUrl, defaultRoutes } from "../source-web.ts";
 
-const databaseVersion = '{{ split(recipe.database, ":")[1] }}';
+const doctrineUrl =
+  databaseUrl('{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}') +
+  '?serverVersion={{ split(recipe.database, ":")[1] }}' +
+  '{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}';
 
 export const source = {
   id: "symfony",
@@ -38,7 +41,7 @@ export const source = {
         allowOverride: true,
         port: 80,
         environment: {
-          DATABASE_URL: `${databaseUrl("postgresql")}?serverVersion=${databaseVersion}&charset=utf8`,
+          DATABASE_URL: doctrineUrl,
           REDIS_URL: "redis://cache:6379",
         },
         depends_on: ["database", "cache"],
@@ -58,19 +61,5 @@ export const source = {
       "create-project": createProjectTool,
     },
   },
-  variants: [
-    {
-      when: '{{ startsWith(options.database, "mariadb:") }}',
-      config: {
-        services: {
-          appserver: {
-            environment: {
-              DATABASE_URL: `${databaseUrl("mysql")}?serverVersion=${databaseVersion}.0-MariaDB&charset=utf8mb4`,
-            },
-          },
-        },
-      },
-    },
-  ],
   messages: [{ text: "Run 'lando start' inside the new app directory to bring Symfony up." }],
 } as const satisfies RecipeSource;
