@@ -958,7 +958,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
       yes: yesFlag("Use default answers and approve a Git template for this run."),
-      trust: Flags.boolean({ description: "Approve a Git template for this run without selecting defaults." }),
+      trust: Flags.boolean({
+        description: "Approve a Git template for this run without selecting defaults.",
+      }),
     },
   },
   {
