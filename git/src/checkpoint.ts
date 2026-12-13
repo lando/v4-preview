@@ -184,7 +184,7 @@ export const captureCheckpointTree = async ({
     await assertUnredirected(directory);
     if (parent !== "") {
       modes[parent] = before.mode & 0o7777;
-      if (children.length === 0) emptyDirectories.push(parent);
+      if (tree.length === 0) emptyDirectories.push(parent);
     }
     signal?.throwIfAborted();
     return git.writeTree({ ...gitFs, tree });

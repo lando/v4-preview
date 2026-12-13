@@ -127,3 +127,15 @@ test("refuses to write through redirected object storage", async () => {
   ).rejects.toThrow("Checkpoint path changed");
   expect(await fs.readdir(outside)).toEqual([]);
 });
+
+test("records a directory whose children are all excluded as empty in the checkpoint", async () => {
+  await using box = await fixture();
+  const folder = join(box.root, "settings");
+  await fs.mkdir(folder);
+  await fs.writeFile(join(box.root, ".gitignore"), "*.local\n");
+  await fs.writeFile(join(folder, "user.local"), "preserve this outside the snapshot");
+  const snapshot = await captureCheckpointTree({ root: box.root, gitdir: box.gitdir, managedPaths: [] });
+  expect(snapshot.checkpoint.emptyDirectories).toEqual(["settings"]);
+  expect(snapshot.excluded).toEqual(["settings/user.local"]);
+  expect(await fs.readFile(join(folder, "user.local"), "utf8")).toBe("preserve this outside the snapshot");
+});
