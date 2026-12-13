@@ -11,11 +11,12 @@ test.skipIf(process.platform !== "linux")(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "composer-tls-launcher-"));
     try {
-      const guide = join(root, "lando-scenario-drupal-cms-reader-path-fixture");
-      const other = join(root, "other");
+      const cms = join(root, "lando-scenario-drupal-cms-reader-path-fixture");
+      const drupal = join(root, "lando-scenario-drupal-reader-path-fixture");
+      const other = join(root, "lando-scenario-drupal-other-path-fixture");
       const fake = join(root, "lando");
       const report = join(root, "report");
-      await Promise.all([mkdir(guide), mkdir(other)]);
+      await Promise.all([mkdir(cms), mkdir(drupal), mkdir(other)]);
       await Bun.write(
         fake,
         '#!/bin/bash\ncase "$1" in\n' +
@@ -42,9 +43,9 @@ test.skipIf(process.platform !== "linux")(
 
       for (const { cwd, exitCode, stderr, target } of [
         { cwd: other, exitCode: 1, stderr: signature, target: report },
-        { cwd: guide, exitCode: 1, stderr: "different failure", target: report },
-        { cwd: guide, exitCode: 0, stderr: signature, target: report },
-        { cwd: guide, exitCode: 17, stderr: signature, target: "" },
+        { cwd: cms, exitCode: 1, stderr: "different failure", target: report },
+        { cwd: cms, exitCode: 0, stderr: signature, target: report },
+        { cwd: cms, exitCode: 17, stderr: signature, target: "" },
       ]) {
         const result = run(cwd, exitCode, stderr, target);
         expect(result.exitCode).toBe(exitCode);
@@ -53,13 +54,17 @@ test.skipIf(process.platform !== "linux")(
         expect(await Bun.file(report).exists()).toBe(false);
       }
 
-      const result = run(guide, 17, signature);
-      expect(result.exitCode).toBe(17);
-      expect(result.stdout.toString()).toBe("start output\n");
-      expect(result.stderr.toString()).toBe(`${signature}\n`);
-      expect(await Bun.file(report).text()).toBe(
-        "Composer TLS follow-up from the failed guide appserver\ncurl-verify=1\n",
-      );
+      for (const cwd of [cms, drupal]) {
+        const target = join(cwd, "tls-report");
+        const result = run(cwd, 17, signature, target);
+        expect(result.exitCode).toBe(17);
+        expect(result.stdout.toString()).toBe("start output\n");
+        expect(result.stderr.toString()).toBe(`${signature}\n`);
+        expect(await Bun.file(target).exists()).toBe(true);
+        expect(await Bun.file(target).text()).toBe(
+          "Composer TLS follow-up from the failed guide appserver\ncurl-verify=1\n",
+        );
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
