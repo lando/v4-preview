@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { inspectDestination } from "../../src/cli/templates/git-destination";
+import { inspectDestination, verifyGitDestination } from "../../src/cli/templates/git-destination";
 import { inspectTemplate, prepareTemplateFiles } from "../../src/cli/templates/git-source";
 
 const roots: string[] = [];
@@ -56,6 +56,7 @@ test("blocks traversal and links in the subdir, template tree, and destination",
   const { root, files } = await fixture();
   await symlink(files, join(root, "alias"), "dir");
   await symlink(root, join(files, "outside"), "dir");
+  await mkdir(join(files, "child"));
   for (const subdir of ["../starter", "alias", "starter"]) {
     expect(await Effect.runPromise(Effect.result(inspectTemplate(root, subdir)))).toMatchObject({
       _tag: "Failure",
@@ -65,6 +66,7 @@ test("blocks traversal and links in the subdir, template tree, and destination",
   for (const path of [
     root,
     join(root, "alias", "project"),
+    join(root, "alias", "child", "project"),
     join(root, ".git", "hooks"),
     join(root, ".lando", "scripts"),
   ]) {
@@ -73,6 +75,27 @@ test("blocks traversal and links in the subdir, template tree, and destination",
       failure: { _tag: "TemplateTargetError" },
     });
   }
+});
+
+test.each([
+  ["empty destination", "directory", ""],
+  ["nearest existing parent", "directory", "nested/project"],
+  ["empty destination", "link", ""],
+  ["nearest existing parent", "link", "nested/project"],
+] as const)("rejects rebinding the %s to a %s after inspection", async (_anchor, replacement, suffix) => {
+  const { root } = await fixture();
+  const anchor = join(root, "site");
+  const moved = join(root, "moved");
+  await mkdir(anchor);
+  const target = await Effect.runPromise(inspectDestination(join(anchor, suffix)));
+  await rename(anchor, moved);
+  if (replacement === "link") await symlink(moved, anchor, process.platform === "win32" ? "junction" : "dir");
+  else await mkdir(anchor);
+
+  expect(await Effect.runPromise(Effect.result(verifyGitDestination(target)))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateTargetError" },
+  });
 });
 
 test("rechecks sources after inventory instead of reading through a replaced file", async () => {
