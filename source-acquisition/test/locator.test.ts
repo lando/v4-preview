@@ -38,6 +38,15 @@ for (const [input, expected] of [
   ["git+file:///tmp/repo@main#child", { url: "file:///tmp/repo", ref: "main", subdir: "child" }],
   ["file:///C:/fixtures/recipes.git", { url: "file:///C:/fixtures/recipes.git" }],
   ["file:///tmp/my%20repo", { url: "file:///tmp/my%20repo" }],
+  [
+    "git+file:///C:/Users/RUNNER%7E1/AppData/Local/Temp/lando-scenario-git-install-consent-a1B2c3/repo@main#plugin",
+    {
+      url: "file:///C:/Users/RUNNER%7E1/AppData/Local/Temp/lando-scenario-git-install-consent-a1B2c3/repo",
+      ref: "main",
+      subdir: "plugin",
+    },
+  ],
+  ["file:///C:/Users/RUNNER%7e1/repo", { url: "file:///C:/Users/RUNNER%7e1/repo" }],
 ] as const) {
   test(`parses Git coordinates for ${input}`, () => {
     expect(parseGitLocator(input)).toEqual(expected);
@@ -53,6 +62,8 @@ test.each([
   "file:./acme/recipes",
   "file:/tmp/plugin",
   "file://host/repo",
+  "file:///C:/fixtures/team%2Frepo",
+  "file:///C:/fixtures/%2E%2E/repo",
   "@scope/pkg",
   "@scope/pkg@1.0.0",
   "npm:@scope/pkg",
@@ -90,6 +101,8 @@ test.each([
   "https://host",
   "https://host/a/../r.git",
   "https://host/a/%2E%2E/r.git",
+  "https://host/team%7E1/r.git",
+  "https://host/team%20one/r.git",
   "https://host/r.git?token=value",
   "https://host/r.git@",
   "https://host/r.git@v1..v2#child",

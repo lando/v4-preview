@@ -81,7 +81,7 @@ export function parseGitLocator(
     path === undefined ||
     path.startsWith("-") ||
     path.includes("@") ||
-    (local ? /%(?!20)/u.test(path) : url.includes("%")) ||
+    (local ? /%(?!20|7[eE])/u.test(path) : url.includes("%")) ||
     path.split("/").some((part) => part === "" || part === "." || part === "..") ||
     /\.(?:zip|tgz|tar(?:\.gz)?)$/iu.test(path)
   )
