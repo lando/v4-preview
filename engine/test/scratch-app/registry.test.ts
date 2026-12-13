@@ -189,6 +189,40 @@ describe("scratch registry", () => {
     });
   });
 
+  test("reads v2 without rewriting it and preserves the scratch entry on the next v3 write", async () => {
+    await withTempRoots(async () => {
+      const scratchDir = makeLandoPaths().scratchDir;
+      await mkdir(scratchDir, { recursive: true });
+      const id = "scratch-lamp-000001";
+      const prior = {
+        id,
+        source: { kind: "recipe", ref: "lamp" },
+        isolate: "baked",
+        detached: false,
+        ownerPid: 1234,
+        shareGlobalStorage: true,
+        rootPath: join(scratchDir, id, "root"),
+        status: "running",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      } as const;
+      const bytes = JSON.stringify({ version: 2, data: [prior] });
+      await writeFile(registryFile(), bytes);
+
+      const registry = testRegistry();
+      const migrated = { ...prior, layout: "legacy" } as const;
+      expect(await Effect.runPromise(registry.list())).toEqual([migrated]);
+      expect(await readFile(registryFile(), "utf8")).toBe(bytes);
+
+      const added = entry("scratch-next-000002");
+      await Effect.runPromise(registry.upsert("acquire", added));
+      expect(await Bun.file(registryFile()).json()).toEqual({
+        version: 3,
+        data: [migrated, { ...added, status: "acquiring" }],
+      });
+    });
+  });
+
   test("detach stamps the advanced execution clock while preserving creation time", async () => {
     await withTempRoots(async () => {
       // Given an attached entry and an execution clock independent of host time.

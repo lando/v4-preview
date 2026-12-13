@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
+import { interruptBeforeBatchPublication } from "../_support/interrupted-managed-file-batch.ts";
 import { type RouterFixture, lastEnvelope, makeFixture, runSource } from "./subprocess-support.ts";
 
 const preload = new URL("./fixtures/config-preview-acquisition.ts", import.meta.url).pathname;
@@ -75,7 +74,7 @@ for (const global of [false, true]) {
       30_000,
     );
 
-    test(`${command} preview refuses a real prepared journal without recovery (notify=${notify})`, async () => {
+    test(`${command} preview refuses an interrupted commit without recovery (notify=${notify})`, async () => {
       // Given
       const fixture = await makeFixture("config-pending");
       try {
@@ -85,17 +84,12 @@ for (const global of [false, true]) {
         const target = global ? join(data, "global") : fixture.root;
         await mkdir(target, { recursive: true });
         await writeFile(join(target, ".lando.yml"), "name: before\n");
-        const privateFileAccess = await Effect.runPromise(
-          PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
-        );
-        const transactions = makeManagedFileTransactions({ journalRoot: () => data, privateFileAccess });
-        await Effect.runPromise(
-          Effect.scoped(
-            transactions.prepare({
-              appRoot: target,
-              operations: [{ kind: "write", path: ".lando.yml", content: "name: recovered\n" }],
-            }),
-          ),
+        const batches = await interruptBeforeBatchPublication(
+          {
+            appRoot: target,
+            operations: [{ kind: "write", path: ".lando.yml", content: "name: recovered\n" }],
+          },
+          data,
         );
         const before = await snapshot(target);
         const journals = await snapshot(join(data, "managed-files"));
@@ -115,7 +109,7 @@ for (const global of [false, true]) {
         });
         expect(await snapshot(target)).toEqual(before);
         expect(await snapshot(join(data, "managed-files"))).toEqual(journals);
-        expect(await Effect.runPromise(transactions.pending(target))).toMatchObject({ state: "prepared" });
+        expect(await Effect.runPromise(batches.pending(target))).toMatchObject({ state: "committing" });
       } finally {
         await fixture.cleanup();
       }

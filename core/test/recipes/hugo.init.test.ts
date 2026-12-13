@@ -22,7 +22,6 @@ const fixture = async () => {
     userDataRoot: journalRoot,
     name: "hugo-probe",
     recipe: "hugo",
-    full: false,
     nonInteractive: true,
   };
 };

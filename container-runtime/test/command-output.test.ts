@@ -146,7 +146,7 @@ test("redacts split byte secrets and sees late operation registrations", async (
 });
 
 test.each([0, 7])(
-  "sanitizes real producer finalizers with their cleanup role (exit=%s)",
+  "sanitizes real producer finalizers with their cleanup role (exit=%d)",
   async (exitCode) => {
     let closed = 0;
     const source = Stream.unwrap(
@@ -266,7 +266,7 @@ test("huge lazy diagnostics retain bounded memory and a single huge chunk is sup
 });
 
 test.each([1, 2])(
-  "contains failing cleanup in %s nested scopes across take, interrupt, consumer failure and exit",
+  "contains failing cleanup in %d nested scopes across take, interrupt, consumer failure and exit",
   async (depth) => {
     for (const mode of ["take", "interrupt", "consumer", "natural"] as const) {
       let closed = 0;

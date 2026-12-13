@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { authoringKitNpmPackages } from "./authoring-kit-components.ts";
 import { CI_PLATFORMS } from "./ci-platforms.ts";
-import { compiledBinaryBundleConfig } from "./compiled-binary-bundle.ts";
+import { compiledBinaryInventory } from "./compiled-binary-inventory.ts";
 import {
   CompiledBinaryLicenseError,
-  discoverBundledPackageRoots,
   readPackageLicense,
   renderPackageLicense,
 } from "./compiled-binary-licenses.ts";
@@ -45,21 +43,8 @@ export const generateCompiledBinaryNotices = async (
   verifyBunCompilerVersion(Bun.version);
   const roots = new Set<string>();
   for (const platform of CI_PLATFORMS) {
-    const output = await Bun.build({
-      ...compiledBinaryBundleConfig(platform.id, "4.0.0-dev.0", [resolve(root, "core/bin/lando.ts")]),
-      metafile: true,
-    });
-    if (!output.success)
-      throw new CompiledBinaryLicenseError(output.logs.map((log) => log.message).join("\n"));
-    if (output.metafile === undefined)
-      throw new CompiledBinaryLicenseError("Bun did not return a build metafile.");
-    for (const packageRoot of await discoverBundledPackageRoots(output.metafile, process.cwd()))
-      roots.add(packageRoot);
-    // The embedded archive is invisible to the bundler metafile. Use its physical
-    // package inventory, including vendored packages, just as the SBOM does.
-    for (const pkg of await authoringKitNpmPackages(platform.id)) {
-      roots.add(pkg.root);
-    }
+    const inventory = await compiledBinaryInventory(platform.id, "4.0.0-dev.0");
+    for (const root of inventory.roots) roots.add(root);
   }
   const packages = await Promise.all([...roots].map(readPackageLicense));
   packages.sort((a, b) =>

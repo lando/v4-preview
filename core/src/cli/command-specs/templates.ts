@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { sha256Hex } from "@lando/sdk/digest";
 import { InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -9,15 +10,19 @@ import { PromptAnswer } from "@lando/sdk/schema";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
+import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
+import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { TemplateTargetError, checkDestination, loadTemplate, publish } from "../templates/files";
 import { planFiles } from "../templates/plan";
 import {
   DescribedQuestion,
   describeQuestions,
+  projectName,
   resolvePrompts,
   templateArguments,
+  templateUsageError,
 } from "../templates/questions";
 
 const identity = { id: Schema.String, version: Schema.String, source: Schema.Literal("local") };
@@ -58,6 +63,7 @@ const CreateResult = Schema.Struct({
   started: Schema.Literal(false),
 });
 const ResultSchema = Schema.Union([Description, CreateResult]);
+const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult]);
 const List = Schema.Struct({
   templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
 });
@@ -74,15 +80,23 @@ const targetError = () =>
       "Use a new-project template and a missing or empty destination. This command does not support --add.",
   });
 
+const request = (input: unknown) => {
+  const args = specArgsOf(input);
+  const tokens =
+    Predicate.isObject(input) && Schema.is(Schema.Array(Schema.String))(input.parsedArgv)
+      ? input.parsedArgv.slice(1)
+      : typeof args.destination === "string"
+        ? [args.destination]
+        : [];
+  return { ref: stringFlag(args, "template"), tokens, flags: specFlagsOf(input) };
+};
+
 const runTemplate = Effect.fn("Template.create")(function* (
-  input: unknown,
+  { ref, tokens, flags }: ReturnType<typeof request>,
   operation: "create" | "describe" | "validate",
 ) {
   const { cwd } = yield* CliInvocation;
-  const args = specArgsOf(input);
-  const flags = specFlagsOf(input);
   if (flags.add === true) return yield* Effect.fail(targetError());
-  const ref = stringFlag(args, "template");
   if (!ref)
     return yield* Effect.fail(
       new InteractionRequiredError({
@@ -97,23 +111,12 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const identity = { id, version, source: "local" as const };
   if (operation === "describe" || flags.describe === true)
     return { ...identity, title, description, target, questions, values, steps: source.steps };
-  const tokens =
-    Predicate.isObject(input) && Schema.is(Schema.Array(Schema.String))(input.parsedArgv)
-      ? input.parsedArgv.slice(1)
-      : typeof args.destination === "string"
-        ? [args.destination]
-        : [];
   if (target === "existing") return yield* Effect.fail(targetError());
-  const options = yield* templateArguments(questions, known, flags, tokens, cwd, operation);
-  const name = stringFlag(flags, "name");
-  if (name !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name))
-    return yield* Effect.fail(
-      new TemplateTargetError({
-        message: "Invalid project name.",
-        remediation:
-          "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
-      }),
-    );
+  const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
+  for (const answer of Object.keys(options.explicit))
+    if (!questions.some((question) => question.name === answer))
+      return yield* templateUsageError(operation, `Unknown question ${answer}.`);
+  const name = yield* projectName(flags);
   const requested = resolve(cwd, options.destination ?? name ?? ".");
   yield* checkDestination(requested);
   const destination = yield* canonicalMissingAppRoot(requested);
@@ -186,14 +189,31 @@ function render(result: typeof ResultSchema.Type) {
   return lines.map((line) => escapeDiagnosticText(line)).join("\n");
 }
 const templateSpec = (
-  id: "apps:create" | "meta:templates:describe" | "meta:templates:validate",
-  operation: "create" | "describe" | "validate",
+  id: "meta:templates:describe" | "meta:templates:validate",
+  operation: "describe" | "validate",
 ): LandoCommandSpec<typeof ResultSchema.Type> => ({
   ...builtInMeta(id),
   resultSchema: ResultSchema,
-  run: (input) => runTemplate(input, operation).pipe(Effect.scoped),
+  run: (input) => runTemplate(request(input), operation).pipe(Effect.scoped),
   render,
 });
-export const createSpec = templateSpec("apps:create", "create");
+export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
+  ...builtInMeta("apps:create"),
+  resultSchema: CreateCommandResult,
+  run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
+    const options = request(input);
+    const { ref, flags, tokens } = options;
+    if (!ref || parseLocalSourceLocator(ref)) return yield* runTemplate(options, "create");
+    if (flags.add === true) return yield* targetError();
+    return yield* createGitProject({
+      locator: ref,
+      flags,
+      tokens,
+      cli: Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli",
+      machine: isMachineResultFormat(commandResultFormat(input)),
+    });
+  }, Effect.scoped),
+  render: (result) => ("status" in result ? renderGitCreateResult(result) : render(result)),
+};
 export const describeSpec = templateSpec("meta:templates:describe", "describe");
 export const validateSpec = templateSpec("meta:templates:validate", "validate");

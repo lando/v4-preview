@@ -11,6 +11,7 @@ import {
   normalizeTiming,
   probeEnv,
   readProbe,
+  rendererInitCases,
   scrubPtyNoise,
 } from "./fixtures/opentui-acceptance.ts";
 import { removeAcceptanceRoot, withAcceptanceCleanup } from "./fixtures/opentui-acceptance-cleanup.ts";
@@ -64,25 +65,18 @@ describe.skipIf(!enabled)("compiled OpenTUI release-target acceptance", () => {
         { phase: "ready", specifier: "@opentui/core", nativeRoot: selectedRoot },
       ]);
 
-      for (const renderer of ["plain", "json"] as const) {
+      for (const { renderer, args } of rendererInitCases) {
         const tracePath = resolve(root, `${renderer}.jsonl`);
-        const normal = await runPrompt(
-          [relocatedBinary],
-          appRoot,
-          ["init", `--renderer=${renderer}`],
-          probeEnv(baseEnv, tracePath),
-        );
+        const normal = await runPrompt([relocatedBinary], appRoot, args, probeEnv(baseEnv, tracePath));
         if (renderer === "json") {
           expectMachineInit(normal, appRoot);
           await removeAcceptanceRoot(appRoot);
           await mkdir(appRoot);
         }
-        const withoutOpenTui = await runPrompt(
-          [relocatedBinary],
-          appRoot,
-          ["init", `--renderer=${renderer}`],
-          { ...baseEnv, LANDO_NO_OPENTUI_PROMPTS: "1" },
-        );
+        const withoutOpenTui = await runPrompt([relocatedBinary], appRoot, args, {
+          ...baseEnv,
+          LANDO_NO_OPENTUI_PROMPTS: "1",
+        });
         expect(scrubPtyNoise(normal)).not.toContain("╭");
         if (renderer === "plain") expect(scrubPtyNoise(normal)).toContain("(value or index):");
         else expectMachineInit(withoutOpenTui, appRoot);

@@ -40,7 +40,6 @@ describe("initApp destination", () => {
             initApp({
               cwd,
               destination,
-              full: false,
               recipe: "empty",
               nonInteractive: true,
             }),
@@ -61,7 +60,6 @@ describe("initApp destination", () => {
     await withTempDir("lando-init-missing-dest-", async (cwd) => {
       const result = await initApp({
         cwd,
-        full: false,
         recipe: "lamp",
         name: "not-yet-created",
         nonInteractive: true,
@@ -78,7 +76,6 @@ describe("initApp destination", () => {
         const result = await initApp({
           cwd,
           destination,
-          full: false,
           recipe: "empty",
           name: "scratch-empty-abc123",
           nonInteractive: true,
@@ -102,7 +99,6 @@ describe("initApp destination", () => {
       const result = await initApp({
         cwd,
         destination,
-        full: false,
         recipe: "empty",
         yes: true,
         nonInteractive: true,

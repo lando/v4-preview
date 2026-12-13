@@ -23,7 +23,6 @@ import { stopApp } from "../../src/operations/stop.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { sshAgentSessionPaths } from "../../src/subsystems/ssh-agent/session.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -75,7 +74,6 @@ const layerFor = (root: string) => {
   return {
     paths,
     layer: Layer.mergeAll(
-      layerTransactionGuard,
       emptySnapshotsLayer,
       BunFileSystem.layer,
       PrivateFileAccessService.layer,

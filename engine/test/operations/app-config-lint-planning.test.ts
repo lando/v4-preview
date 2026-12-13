@@ -16,6 +16,41 @@ import { CertificateAuthorityResolver } from "../../src/plugins/certificate-auth
 import * as Plugins from "../../src/plugins/registry.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 
+test.each([
+  { base: "absent", logs: "", index: 1 },
+  { base: "unrelated", logs: "    logs:\n      - path: /var/log/error.log\n", index: 2 },
+  { base: "matching", logs: "    logs:\n      - path: /var/log/app.log\n", index: 1 },
+])("lint locates the duplicate local log source when the base list is $base", async ({ logs, index }) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-logs-"));
+  const file = join(root, ".lando.local.yml");
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      `name: lint-logs\nservices:\n  web:\n    image: nginx\n${logs}`,
+    );
+    await writeFile(
+      file,
+      "services:\n  web:\n    logs:\n      - path: /var/log/x/app.log\n      - path: /var/log/y/app.log\n",
+    );
+
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer)));
+
+    expect(result.valid).toBe(false);
+    expect(result.violations).toMatchObject([
+      {
+        rule: "landofile.service",
+        severity: "error",
+        message: "Service web declares duplicate log source id app.log.",
+        path: ["services", "web", "logs", index, "id"],
+        source: { file, layer: "local", path: ["services", "web", "logs", 1] },
+        line: 5,
+      },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("lint attributes a collision between normalized default routes to the service", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-plan-"));
   const file = join(root, ".lando.yml");

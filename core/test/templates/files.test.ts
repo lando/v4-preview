@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -24,7 +24,7 @@ async function fixture() {
     run: (onFailure: () => Promise<void>) => {
       const access = {
         enforce: async (path: string) => {
-          if (path.startsWith(join(root, "second.lando-stage."))) {
+          if (basename(path).startsWith(".tmp-1.")) {
             await onFailure();
             throw new PrivateFileAccessError(path);
           }

@@ -4,8 +4,10 @@ export const defaultRoutes = [
   { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
 ] as const;
 
-export const postgresUrl =
-  "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}";
+export const databaseUrl = (scheme: string) =>
+  `${scheme}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}`;
+
+export const postgresUrl = databaseUrl("postgresql");
 
 export const nodeOption = {
   type: { kind: "enum", values: ["lts", "22"] },

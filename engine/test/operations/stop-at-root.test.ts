@@ -61,7 +61,6 @@ import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
@@ -260,7 +259,6 @@ const makeHarness = (input: {
       }),
   });
   const layer = Layer.mergeAll(
-    layerTransactionGuard,
     emptySnapshotsLayer,
     BunFileSystem.layer,
     PrivateFileAccessService.layer,

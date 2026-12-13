@@ -23,7 +23,6 @@ const fixture = async () => {
     manifest,
     options: {
       cwd: root,
-      full: false,
       name: "snapshot-app",
       destination: join(root, "app"),
       nonInteractive: true,

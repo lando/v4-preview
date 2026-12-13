@@ -8,6 +8,8 @@ import {
   invalidManifest,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import type { TemplateRenderContext } from "@lando/sdk/schema";
+import type { TemplateEngine } from "@lando/sdk/template";
 import { Effect } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
 import { type Output, checkOutput, conflict, inventory, policy, readBytes } from "./files";
@@ -19,6 +21,38 @@ const utf8 = (content: Uint8Array) =>
     try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content),
     catch: () => invalidManifest("Expected UTF-8 text for rendering or merging."),
   });
+
+export const renderTemplateFile = Effect.fnUntraced(function* (
+  engine: TemplateEngine,
+  file: { readonly path: string; readonly bytes: Uint8Array },
+  vars: NonNullable<TemplateRenderContext["vars"]>,
+) {
+  const { path, bytes } = file;
+  const compiled = yield* engine
+    .compile({ id: path, source: yield* utf8(bytes) })
+    .pipe(mapFailures(() => invalidManifest(`Cannot compile ${path}.`)));
+  const rendered = yield* engine
+    .render(compiled, { scope: "template", bootstrapLevel: "plugins", env: {}, vars })
+    .pipe(mapFailures(() => invalidManifest(`Cannot render ${path}. Check referenced names.`)));
+  return new TextEncoder().encode(rendered);
+});
+
+export const checkDistinctOutputs = Effect.fnUntraced(function* (paths: Iterable<string>) {
+  const seen = new Set<string>();
+  const parents = new Set<string>();
+  for (const path of paths) {
+    const normalized = path.toLowerCase();
+    if (seen.has(normalized) || parents.has(normalized)) return yield* Effect.fail(conflict(path));
+    seen.add(normalized);
+    const segments = normalized.split("/");
+    while (segments.length > 1) {
+      segments.pop();
+      const parent = segments.join("/");
+      if (seen.has(parent)) return yield* Effect.fail(conflict(path));
+      parents.add(parent);
+    }
+  }
+});
 
 const outputPath = Effect.fnUntraced(function* (path: string, scopes: TemplateScopes) {
   const segments: string[] = [];
@@ -81,16 +115,9 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (previous && !replace) return yield* Effect.fail(conflict(path));
       yield* checkOutput(scopes.destination.path, path);
       const bytes = yield* readBytes(join(root, directory, file));
-      let content: Uint8Array = bytes;
-      if (engine) {
-        const compiled = yield* engine
-          .compile({ id: file, source: yield* utf8(bytes) })
-          .pipe(mapFailures(() => invalidManifest(`Cannot compile ${file}.`)));
-        const rendered = yield* engine
-          .render(compiled, { scope: "template", bootstrapLevel: "plugins", env: {}, vars: { ...scopes } })
-          .pipe(mapFailures(() => invalidManifest(`Cannot render ${file}. Check referenced names.`)));
-        content = new TextEncoder().encode(rendered);
-      }
+      const content = engine
+        ? yield* renderTemplateFile(engine, { path: file, bytes }, { ...scopes })
+        : bytes;
       outputs.set(path, {
         path,
         content,
@@ -113,19 +140,6 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       });
     }
   }
-  const seen = new Set<string>();
-  const parents = new Set<string>();
-  for (const path of outputs.keys()) {
-    const normalized = path.toLowerCase();
-    if (seen.has(normalized) || parents.has(normalized)) return yield* Effect.fail(conflict(path));
-    seen.add(normalized);
-    const segments = normalized.split("/");
-    while (segments.length > 1) {
-      segments.pop();
-      const parent = segments.join("/");
-      if (seen.has(parent)) return yield* Effect.fail(conflict(path));
-      parents.add(parent);
-    }
-  }
+  yield* checkDistinctOutputs(outputs.keys());
   return { outputs: [...outputs.values()], steps, messages };
 });

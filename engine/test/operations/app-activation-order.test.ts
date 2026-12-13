@@ -1,25 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import {
-  ManagedFileError,
-  ManagedFileTransactionError,
-  ProviderUnavailableError,
-  ProxyError,
-} from "@lando/sdk/errors";
+import { makeLandoPaths } from "@lando/paths";
+import { ManagedFileError, ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, PortablePath } from "@lando/sdk/schema";
 import {
   ManagedFileService,
-  ManagedFileTransactionGuard,
+  PathsService,
   RouterService,
   RuntimeProviderRegistry,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, type Layer } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
 import { acceleratedPlan, session } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -53,7 +52,7 @@ interface Fault {
   readonly router?: typeof RouterService.Service;
   readonly ensureReady?: Effect.Effect<void, ProviderUnavailableError>;
   readonly volumeOwner?: AbsolutePath;
-  readonly transactionCheck?: Effect.Effect<void, ManagedFileTransactionError>;
+  readonly divergentTransaction?: boolean;
   readonly dotenvFailure?: ManagedFileError;
 }
 
@@ -99,6 +98,11 @@ const traced = async (
         },
       }),
   });
+  await interruptManagedFileBatch({
+    appRoot: plannedApp.root,
+    dataRoot: harness.userDataRoot,
+    ...(fault.divergentTransaction === true ? { diverge: true } : {}),
+  });
   const registry = harness.runtimeProviderRegistry;
   const error = await Effect.runPromise(
     operation({
@@ -114,13 +118,14 @@ const traced = async (
             Effect.sync(() => mark("applied state")).pipe(Effect.andThen(registry.appliedPlansFor(root))),
         }),
       ),
-      Effect.provideService(ManagedFileTransactionGuard, {
-        assertReadable: () => Effect.void,
-        ensureConsistent: () =>
-          Effect.sync(() => mark("transaction check")).pipe(
-            Effect.andThen(fault.transactionCheck ?? Effect.void),
-          ),
-        pending: () => Effect.succeed(null),
+      Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
+      Effect.provideService(PrivateFileAccessService, {
+        ...ownerOnlyFileAccess,
+        verify: (path) => {
+          if (path.endsWith("/transaction.json") || path.endsWith("\\transaction.json"))
+            mark("transaction check");
+          return ownerOnlyFileAccess.verify(path);
+        },
       }),
       Effect.provideService(
         ManagedFileService,
@@ -143,9 +148,6 @@ const traced = async (
                 })
               : Effect.fail(fault.dotenvFailure),
           remove: () => Effect.succeed({ entries: [] }),
-          status: Effect.succeed([]),
-          adopt: () => Effect.void,
-          release: () => Effect.void,
         }),
       ),
       fault.router === undefined ? (effect) => effect : Effect.provideService(RouterService, fault.router),
@@ -300,18 +302,8 @@ const refusals: ReadonlyArray<readonly [step: string, fault: Fault, error: strin
     ["applied state", "ensureReady", "volume lock", "transaction check", "dotenv"],
   ],
   [
-    "an unfinished managed-file transaction",
-    {
-      transactionCheck: Effect.fail(
-        new ManagedFileTransactionError({
-          reason: "blocked",
-          phase: "inspect",
-          path: String(stored.root),
-          cause: "invariant",
-          remediation: "Finish the pending transaction.",
-        }),
-      ),
-    },
+    "a divergent managed-file transaction",
+    { divergentTransaction: true },
     "ManagedFileTransactionError",
     ["applied state", "ensureReady", "volume lock", "transaction check"],
   ],

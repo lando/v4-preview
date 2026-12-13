@@ -221,6 +221,28 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
     );
   });
 
+  test.each([
+    ["postgres:18", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
+    ["postgres:18", "postgres:19", "postgresql", "5432", "19&charset=utf8"],
+    ["postgres:18", "mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
+    ["postgres:18", "mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
+    ["mariadb:11.8", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
+  ] as const)(
+    "plans the Symfony URL after changing %s to %s",
+    async (initial, database, driver, port, version) => {
+      await withTempCwd(async (dir) => {
+        const preview = await previewBuiltinRecipe("symfony", "symfony-edit", { database: initial });
+        await writeFile(join(dir, ".lando.yml"), preview.text);
+        await writeFile(join(dir, ".lando.local.yml"), `recipe:\n  options:\n    database: ${database}\n`);
+
+        const plan = await planLandofile(await discoverFrom(dir));
+        expect(plan.services[ServiceName.make("appserver")]?.environment.DATABASE_URL).toBe(
+          `${driver}://lando:lando@database:${port}/symfony-edit?serverVersion=${version}`,
+        );
+      });
+    },
+  );
+
   for (const { recipe, sqlite } of [
     ...BUNDLED_RECIPES.map((recipe) => ({ recipe, sqlite: false })),
     ...BUNDLED_RECIPES.filter(({ id }) => ["laravel", "django", "rails"].includes(id)).map((recipe) => ({
@@ -254,7 +276,6 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
       await withTempCwd(async (dir) => {
         const result = await initApp({
           cwd: dir,
-          full: false,
           recipe: recipeId,
           nonInteractive: true,
           answers,

@@ -178,7 +178,6 @@ import type {
   LandofileService,
   Logger,
   ManagedFileService,
-  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   PluginTrustStore,
@@ -212,7 +211,6 @@ export type LandoRuntimeServices =
   | FileSystem
   | CacheService
   | ManagedFileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PluginTrustStore
   | PrivilegeService

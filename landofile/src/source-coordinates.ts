@@ -1,4 +1,10 @@
-import type { ValidationIssueSource } from "@lando/sdk/schema";
+import { isPlainRecord, resolveLayerMergeRule, routeFilterIdentity } from "@lando/sdk/landofile";
+import {
+  LandofileShape,
+  type ValidationIssuePath,
+  type ValidationIssueSource,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
 import {
   LANDOFILE_YAML_POLICY,
   PLAIN_YAML_POLICY,
@@ -10,6 +16,8 @@ import {
   yamlLine,
 } from "@lando/sdk/yaml";
 import type { SourceDocument } from "./provenance.ts";
+
+import { valueAtPath } from "./validation-suggestions.ts";
 
 type SourceText =
   | Pick<SourceDocument, "form" | "content">
@@ -68,5 +76,60 @@ export const issueCoordinates = (
   const retained = documents.find(
     (document) => document.file === source.file && document.layer === source.layer,
   );
-  return retained === undefined ? {} : sourceCoordinates(retained, source.path);
+  if (retained === undefined) return {};
+  const displayPath = authoredSelector(retained, retained.document, source.path);
+  return {
+    ...sourceCoordinates(retained, source.path),
+    ...(displayPath === undefined ? {} : { displayPath }),
+  };
+};
+
+/** Only suggest a selector that identifies the entry in the file the author can edit. */
+export const authoredSelector = (
+  source: SourceText,
+  document: unknown,
+  path: ValidationIssuePath,
+): string | undefined => {
+  for (const [position, index] of path.entries()) {
+    if (typeof index !== "number") continue;
+    const prefix = path.slice(0, position);
+    const rule = resolveLayerMergeRule(LandofileShape, prefix);
+    const { descriptor } = rule;
+    if (
+      descriptor.kind !== "keyed" ||
+      descriptor.identity === "route-match" ||
+      descriptor.identity === "dependency-service"
+    )
+      continue;
+    const list = valueAtPath(document, prefix);
+    if (!Array.isArray(list)) continue;
+    const entry: unknown = list[index];
+    if (!isPlainRecord(entry)) continue;
+    const field =
+      descriptor.identity === "log-id"
+        ? "id"
+        : descriptor.identity === "filter-name-or-kind"
+          ? routeFilterIdentity(entry)?.kind
+          : "name";
+    if (!field || !Object.hasOwn(entry, field) || path[position + 1] === field) continue;
+    const value = entry[field];
+    const key = rule.key(entry);
+    if (key === undefined || typeof value !== "string" || /[\p{Cc}\p{Zl}\p{Zp}$]|\{\{/u.test(value)) continue;
+    // A shorthand or derived id can collide with the merge key. A named filter can also
+    // match an unnamed filter's kind selector despite having a different merge key.
+    if (
+      list.some(
+        (other: unknown, i) =>
+          i !== index &&
+          (rule.key(other) === key ||
+            (isPlainRecord(other) && Object.hasOwn(other, field) && other[field] === value)),
+      )
+    )
+      continue;
+    if (sourceCoordinates(source, [...prefix, index, field]).line === undefined) continue;
+    const literal = /^[A-Za-z0-9_.-]+$/u.test(value) ? value : JSON.stringify(value);
+    const suffix = formatValidationIssuePath(path.slice(position + 1));
+    return `${formatValidationIssuePath(prefix)}[${field}=${literal}]${suffix && !suffix.startsWith("[") ? "." : ""}${suffix}`;
+  }
+  return undefined;
 };

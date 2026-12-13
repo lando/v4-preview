@@ -1290,6 +1290,14 @@
       "digest": "0c2b5f0dc39ba7773e6ecdae9c08f3e0ee94e294d809d7609d048848710e1f39"
     },
     {
+      "fixture": "docs/guides/minio/fixtures/dotted-bucket",
+      "digest": "abf3d603ae1d9e10e700cd04ed2dc05f0fb6561990ad9dbb1b9bbf25509b951b"
+    },
+    {
+      "fixture": "docs/guides/minio/fixtures/invalid-bucket",
+      "digest": "6258310fae2ac84d1e3b771178f3bde5f358e86fb794bd24c240e4c72d52fde6"
+    },
+    {
       "fixture": "docs/guides/minio/fixtures/listener-collision",
       "digest": "a8674f3440a87a21fa52bcb95086117b41aa580143de517e1a49547a0724d2f3"
     },

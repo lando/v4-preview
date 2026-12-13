@@ -3,14 +3,18 @@ id: create-project
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [docs, cli, template]
+tags: [docs, cli, template, git]
 ---
 
-# Create project files from a local template
+# Create project files from a template
+
+`lando create` writes files from a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview either without approval. Writing files from Git requires your approval each time.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
 
-## Prepare the template
+For a nested local template, use `./starters/site`. On Windows, `starters\site` also works. Without the `./` prefix, `starters/site` names a GitHub repository.
+
+## Prepare a local template
 
 Save this file as `starter/template.yml`. The second question appears only if you enable testing.
 
@@ -60,7 +64,11 @@ Save this line in `starter/files/example.txt.tmpl`. For each of `render`, `repla
 literal {{ template.id }}
 ```
 
+If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
+
 ## Check the answers and create the files
+
+The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
 
 <Guide>
   <Scenario id="local-files" render>
@@ -90,6 +98,128 @@ literal {{ template.id }}
       </Step>
     </Hidden>
   </Scenario>
+  <Scenario id="create-help" render>
+    <Step name="inspect-create-options">
+      <Run command="lando create --help" />
+      <Verify command="lando create --help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\\s*\"apps:create\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="create-git-template" render={false} reason="Use a private local Git repository to exercise real acquisition, consent, preview and publication without a network or provider.">
+    <Step name="apply-pinned-template">
+      <Run runtime="library" displayCode="lando create <git-locator> demo --answer title=Welcome --yes" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const repo = join(context.testDir, "starters");
+const site = join(repo, "site");
+const write = (path: string, data: string | Uint8Array) => Effect.promise(() => Bun.write(join(site, path), data));
+const manifest = ["id: site", "title: Site", "description: A starter page", "version: 1.0.0", "questions:", "  - name: title", "    type: text", "    message: Page title", "    default: Home", ""].join("\n");
+yield* write("template.yml", manifest);
+yield* write("files/README.md.tmpl", "# {{ answers.title }}\n");
+yield* write("files/assets/icon.bin", new Uint8Array([0, 255, 32]));
+yield* write("template.ts", "throw new Error('Do not load template code')");
+const git = (...args: string[]) => Effect.promise(async () => {
+  const child = Bun.spawn(["git", ...args], { cwd: repo, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: {
+    PATH: process.env.PATH, HOME: context.testDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(context.testDir, "empty.gitconfig"),
+    GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.test", GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.test",
+  } });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(code, stderr).toBe(0);
+  return stdout.trim();
+});
+yield* git("init", "-q", "-b", "main");
+yield* git("add", ".");
+yield* git("commit", "-qm", "Starter");
+yield* git("tag", "v1");
+const commit = yield* git("rev-parse", "HEAD");
+const directory = process.platform === "win32" ? join("starters", "site") : "./starters/site";
+const local = yield* context.runCli(["lando", "create", directory, "--describe", "--format=json"]);
+expect(local.exitCode, local.stdout).toBe(0);
+expect(JSON.parse(local.stdout).result).toMatchObject({ source: "local", id: "site" });
+yield* write("template.yml", manifest + "steps:\n  - run: touch forbidden\n");
+yield* git("commit", "-qam", "Unsupported step");
+const url = Bun.pathToFileURL(repo).href;
+const locator = url + "@v1#site";
+const invoke = (args: string) => Effect.gen(function* () {
+  const run = yield* context.runCli("lando " + args + " --format=json");
+  const body = JSON.parse(run.stdout);
+  expect(run.exitCode, run.stdout).toBe(body.ok ? 0 : 1);
+  expect(body.command).toBe("apps:create");
+  return body;
+});
+const command = "create " + locator + " demo --answer title=Welcome";
+const described = yield* invoke("apps:create " + locator + " --describe");
+expect(described.result).toMatchObject({ status: "described", source: { kind: "git", commit, subdir: "site" }, questions: [{ name: "title", default: "Home" }] });
+const planned = yield* invoke(command + " --dry-run");
+expect(planned.result).toMatchObject({ status: "planned", files: [{ path: "README.md", rendered: true, byteLength: 10 }, { path: "assets/icon.bin", rendered: false, byteLength: 3 }] });
+expect(JSON.stringify(planned)).not.toContain("Welcome");
+expect((yield* invoke(command + " --no-interactive")).error._tag).toBe("TemplateConsentRequiredError");
+expect((yield* invoke("create " + url + "#site demo --yes")).error._tag).toBe("TemplateManifestError");
+expect((yield* invoke("create " + url + "#../site demo --yes")).error._tag).toBe("TemplateSourceError");
+const badUrl = yield* context.runCli("lando create https://user:fixture-credential@example.invalid/site.git demo --yes --format=json");
+expect(JSON.parse(badUrl.stdout).error._tag).toBe("TemplateSourceError");
+expect(badUrl.stdout + badUrl.stderr).not.toContain("fixture-credential");
+expect(yield* Effect.promise(() => fs.readdir(context.testDir))).not.toContain("demo");
+const created = yield* invoke(command + " -y");
+expect(created.result).toMatchObject({ status: "created", consent: "yes", files: planned.result.files });
+const readme = join(context.testDir, "demo", "README.md");
+expect(yield* Effect.promise(() => Bun.file(readme).text())).toBe("# Welcome\n");
+expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "demo", "assets", "icon.bin")).bytes())).toEqual(new Uint8Array([0, 255, 32]));
+expect((yield* invoke("create " + locator + " demo --trust")).error._tag).toBe("TemplateTargetError");
+expect(yield* Effect.promise(() => Bun.file(readme).text())).toBe("# Welcome\n");
+yield* Effect.promise(() => fs.mkdir(join(context.testDir, "site")));
+expect((yield* invoke("create " + url + "@" + commit + "#site --trust")).result.consent).toBe("trust");
+expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "site", "README.md")).text())).toBe("# Home\n");
+}`}/>
+    </Step>
+  </Scenario>
 </Guide>
 
 Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando reports `TemplateConflictError`. Choose another destination to keep the existing files.
+
+## Preview a Git template
+
+Replace the URL below with your template's Git URL. This lists the questions and output paths before you answer anything:
+
+```sh
+lando create 'https://github.com/your-team/starters.git@v1#site' demo --describe
+```
+
+`@v1` selects a tag. You can also use a branch or a full commit. Leave it off for the repository's default branch. `#site` selects the directory that contains `template.yml`. Omit it if the template is at the repository root. Keep credentials out of the URL.
+
+Suppose the template asks for a text answer named `title`. Pass it with `--answer` and repeat the flag for other questions:
+
+```sh
+lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer title=Welcome --dry-run --format=json
+```
+
+`--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit.
+
+## Approve and write a Git template
+
+```sh
+lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer title=Welcome --yes
+ls -a demo
+```
+
+`--yes` uses defaults for unanswered questions and approves this run. Without it, Lando asks for confirmation in a terminal. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless you also pass `--yes` or `--trust`. `--trust` approves this run but doesn't select defaults in an interactive session. Lando doesn't save approval for later runs.
+
+Omit `demo` to use the template's `id` as the directory name. Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. If a write fails partway through, check the directory for files already created before retrying.
+
+## Check a Git template's layout
+
+A Git template needs a `template.yml` and a nonempty `files/` directory. For example:
+
+```yaml
+id: site
+title: Site
+description: A starter page
+version: 1.0.0
+questions:
+  - name: title
+    type: text
+    message: Page title
+    default: Home
+```
+
+Put `# {{ answers.title }}` in `files/README.md.tmpl`. The example creates `demo/README.md` with the heading `# Welcome`. Only `.tmpl` files render as UTF-8. They can read `answers`, `template.id`, `template.version`, `destination.name`, `destination.path` and `mode` (`new`), not your environment. Other ordinary files copy byte for byte.
+
+Git templates are stricter than the local example above. Use literal paths and text questions only. Omit `steps` or declare one `files: {}` step. Lando rejects other steps, `.mustache` files, links, Landofiles, `.lando/scripts` and `.git` paths. It doesn't run template scripts or start an app. To add a Landofile to existing code, use [lando init](./init-from-remote.mdx) instead.

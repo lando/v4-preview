@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { RecipeManifestNotFoundError, RecipeManifestValidationError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
@@ -25,6 +25,8 @@ type RecipePathFailure<Kind extends "subpath-invalid" | "subpath-missing"> = (in
   readonly remediation: string;
 }) => never;
 
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/u;
+
 export const normalizeRecipeSubpath = (
   subpath: string | undefined,
   wording: {
@@ -36,7 +38,7 @@ export const normalizeRecipeSubpath = (
 ): string | undefined => {
   if (subpath === undefined || subpath.trim() === "" || subpath === ".") return undefined;
   const slashPath = subpath.replace(/\\/gu, "/");
-  if (isAbsolute(subpath) || slashPath.startsWith("/")) {
+  if (slashPath.startsWith("/") || WINDOWS_DRIVE_PREFIX.test(slashPath)) {
     fail({
       message: `${wording.label} recipe --path must be relative and stay inside the ${wording.container}: ${subpath}`,
       source: subpath,
@@ -44,8 +46,13 @@ export const normalizeRecipeSubpath = (
       remediation: `Pass a relative path inside the ${wording.noun}, such as --path=packages/foo.`,
     });
   }
-  const normalized = relative(".", resolve(".", slashPath));
-  if (normalized === "" || normalized === ".." || normalized.startsWith("../") || isAbsolute(normalized)) {
+  const normalized = posix.normalize(slashPath).replace(/\/$/u, "");
+  if (
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    WINDOWS_DRIVE_PREFIX.test(normalized)
+  ) {
     fail({
       message: `${wording.label} recipe --path escapes the ${wording.container}: ${subpath}`,
       source: subpath,
@@ -53,7 +60,7 @@ export const normalizeRecipeSubpath = (
       remediation: `Pass a relative path inside the ${wording.noun}, such as --path=packages/foo.`,
     });
   }
-  return normalized;
+  return normalized.replaceAll("/", sep);
 };
 
 export const recipeFileExists = async (path: string): Promise<boolean> =>

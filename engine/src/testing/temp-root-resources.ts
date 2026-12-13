@@ -17,6 +17,7 @@ const Containers = Schema.fromJsonString(
     Schema.Struct({
       Id: Schema.NonEmptyString,
       Names: Schema.optionalKey(Schema.Array(Schema.String)),
+      State: Schema.optionalKey(Schema.String),
       Labels,
     }),
   ),
@@ -24,9 +25,11 @@ const Containers = Schema.fromJsonString(
 const Networks = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ Id: Schema.NonEmptyString, Name: Schema.NonEmptyString, Labels })),
 );
+const VolumeRow = Schema.Struct({ Name: Schema.NonEmptyString, Labels });
+export const VolumeIdentity = Schema.fromJsonString(VolumeRow);
 const Volumes = Schema.fromJsonString(
   Schema.Struct({
-    Volumes: Schema.NullOr(Schema.Array(Schema.Struct({ Name: Schema.NonEmptyString, Labels }))),
+    Volumes: Schema.NullOr(Schema.Array(VolumeRow)),
   }),
 );
 
@@ -37,7 +40,10 @@ type ResourceScope = {
   readonly store: string;
 };
 
-export const rootResourceLists = ({ api, context, dataRoot, store }: ResourceScope) => {
+export const listTempRootResources = (
+  { api, context }: Pick<ResourceScope, "api" | "context">,
+  dataRoot?: string,
+) => {
   const get = (path: `/${string}`) => {
     const failure = (message: string) =>
       new ProviderInternalError({
@@ -57,22 +63,33 @@ export const rootResourceLists = ({ api, context, dataRoot, store }: ResourceSco
         ),
       );
   };
-  const filters = encodeEngineFilters({ label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] });
-  const owns = (resource: { readonly Labels?: typeof Labels.Type }) =>
-    resource.Labels?.[LANDO_DATA_ROOT_LABEL] === dataRoot;
+  const filters = encodeEngineFilters({
+    label: [dataRoot === undefined ? LANDO_DATA_ROOT_LABEL : `${LANDO_DATA_ROOT_LABEL}=${dataRoot}`],
+  });
   return {
     container: get(`/containers/json?all=true&filters=${filters}`).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Containers)),
-      Effect.map((rows) => rows.filter(owns).map(({ Id, Names }) => ({ id: Id, names: Names ?? [] }))),
     ),
-    network: get(`/networks?filters=${filters}`).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(Networks)),
-      Effect.map((rows) => rows.filter(owns).map(({ Id, Name }) => ({ id: Id, name: Name }))),
-    ),
+    network: get(`/networks?filters=${filters}`).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Networks))),
     volume: get(`/volumes?filters=${filters}`).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Volumes)),
-      Effect.map(({ Volumes }) => (Volumes ?? []).filter(owns).map(({ Name }) => ({ id: Name }))),
+      Effect.map(({ Volumes }) => Volumes ?? []),
     ),
+  };
+};
+
+export const rootResourceLists = ({ api, context, dataRoot, store }: ResourceScope) => {
+  const lists = listTempRootResources({ api, context }, dataRoot);
+  const owns = (resource: { readonly Labels?: typeof Labels.Type }) =>
+    resource.Labels?.[LANDO_DATA_ROOT_LABEL] === dataRoot;
+  return {
+    container: lists.container.pipe(
+      Effect.map((rows) => rows.filter(owns).map(({ Id, Names }) => ({ id: Id, names: Names ?? [] }))),
+    ),
+    network: lists.network.pipe(
+      Effect.map((rows) => rows.filter(owns).map(({ Id, Name }) => ({ id: Id, name: Name }))),
+    ),
+    volume: lists.volume.pipe(Effect.map((rows) => rows.filter(owns).map(({ Name }) => ({ id: Name })))),
     image: listContainerArtifacts(api, { labels: { [BUILT_ARTIFACT_STORE_LABEL]: store } }, context, {
       all: true,
     }),

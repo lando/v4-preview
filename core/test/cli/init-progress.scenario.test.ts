@@ -45,7 +45,6 @@ describe("lando init: task tree progress", () => {
           cwd: dir,
           recipe: "toolbox",
           name: "skills-fail",
-          full: false,
           nonInteractive: true,
           agentSkills: true,
           events: { publish: sink.publish },
@@ -76,7 +75,6 @@ describe("lando init: task tree progress", () => {
         cwd: dir,
         recipe: "toolbox",
         name: "skills-on",
-        full: false,
         nonInteractive: true,
         agentSkills: true,
         events: { publish: sink.publish },
@@ -97,7 +95,7 @@ describe("lando init: task tree progress", () => {
       const sink = collector();
       const result = await initApp({
         cwd: dir,
-        full: true,
+        recipe: "node-postgres",
         name: "mvp",
         nonInteractive: true,
         events: { publish: sink.publish },
@@ -142,7 +140,6 @@ describe("lando init: task tree progress", () => {
       await initApp({
         cwd: dir,
         recipe: "toolbox",
-        full: false,
         name: "toolbox-app",
         nonInteractive: true,
         events: { publish: sink.publish },
@@ -165,7 +162,6 @@ describe("lando init: task tree progress", () => {
       try {
         await initApp({
           cwd: dir,
-          full: true,
           name: "occupied",
           nonInteractive: true,
           events: { publish: sink.publish },

@@ -150,7 +150,7 @@ test("builds a read-only passthrough bind when the socket uses a host directory"
   });
 });
 
-test.each([0, 2])("running agent exec exit %s distinguishes ready from starting", async (exitCode) => {
+test.each([0, 2])("running agent exec exit %d distinguishes ready from starting", async (exitCode) => {
   // Given
   const provider = {
     ...runningProvider,

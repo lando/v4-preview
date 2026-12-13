@@ -25,7 +25,8 @@
     "./live-channel": "./src/live-channel.ts",
     "./plan-values": "./src/plan-values.ts",
     "./provider-error": "./src/provider-error.ts",
-    "./provider-details": "./src/provider-details.ts"
+    "./provider-details": "./src/provider-details.ts",
+    "./source-url": "./src/source-url.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "redaction"],

@@ -117,7 +117,7 @@ test("prepare moves only same-key members out of the unattributed group", async 
 });
 
 test.each([1, 2, 3] as const)(
-  "a version %s inventory loads as one unattributed group and round-trips at version 4",
+  "a version %d inventory loads as one unattributed group and round-trips at version 4",
   async (version) => {
     const state = makeTestStateStore();
     const ownerKey = appIdentityKey("owner", root);

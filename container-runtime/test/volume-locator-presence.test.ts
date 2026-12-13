@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { locateVolume } from "../src/volume-observation.ts";
 
 test.each([404, 200, 403, 500])(
-  "native volume presence is established only by successful inspection: %s",
+  "native volume presence is established only by successful inspection: %d",
   async (status) => {
     const provider = {
       providerId: "lando",

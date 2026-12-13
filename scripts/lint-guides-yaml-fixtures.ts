@@ -3,7 +3,7 @@
  * `.lando.yml` → full authoring shape; `.lando.*.yml` → fragment (never skip).
  */
 import { readdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import { expectInvalidMarkers } from "./guides/fixture-marker.ts";
 import type { GuideFixtureInventoryEntry, GuideLintDiagnostic } from "./lint-guides.ts";
@@ -22,11 +22,8 @@ export const classifyFixtureLandofileName = (basename: string): FixtureLandofile
   return undefined;
 };
 
-const collectLandofileFiles = async (
-  absoluteDir: string,
-  relativeDir: string,
-): Promise<ReadonlyArray<{ readonly relativePath: string; readonly form: FixtureLandofileForm }>> => {
-  const found: Array<{ readonly relativePath: string; readonly form: FixtureLandofileForm }> = [];
+export const collectGuideYamlFiles = async (absoluteDir: string, relativeDir: string) => {
+  const found: string[] = [];
   const walk = async (abs: string, rel: string): Promise<void> => {
     const entries = await readdir(abs, { encoding: "utf8", withFileTypes: true });
     for (const entry of entries) {
@@ -36,10 +33,7 @@ const collectLandofileFiles = async (
         await walk(childAbs, childRel);
         continue;
       }
-      if (!entry.isFile()) continue;
-      const form = classifyFixtureLandofileName(entry.name);
-      if (form === undefined || form === "skip") continue;
-      found.push({ relativePath: childRel, form });
+      if (entry.isFile() && /\.ya?ml$/iu.test(entry.name)) found.push(childRel);
     }
   };
   await walk(absoluteDir, relativeDir);
@@ -59,15 +53,17 @@ export const lintFixtureLandofiles = async (
   for (const entry of fixtures) {
     if (entry.kind !== "directory") continue;
     const absoluteDir = resolve(repoRoot, entry.sourcePath);
-    const files = await collectLandofileFiles(absoluteDir, entry.sourcePath);
-    for (const file of files) {
-      const absolutePath = resolve(repoRoot, file.relativePath);
+    const files = await collectGuideYamlFiles(absoluteDir, entry.sourcePath);
+    for (const relativePath of files) {
+      const form = classifyFixtureLandofileName(basename(relativePath));
+      if (form === undefined || form === "skip") continue;
+      const absolutePath = resolve(repoRoot, relativePath);
       const content = await Bun.file(absolutePath).text();
       const markers = expectInvalidMarkers(content);
       for (const marker of markers) {
-        if (marker.stage === "app-lint" && file.form !== "full")
+        if (marker.stage === "app-lint" && form !== "full")
           diagnostics.push({
-            sourcePath: file.relativePath,
+            sourcePath: relativePath,
             line: marker.line,
             column: 1,
             code: "guide.fixture.landofile-marker-scope",
@@ -75,7 +71,7 @@ export const lintFixtureLandofiles = async (
           });
         if (marker.line === 1) continue;
         diagnostics.push({
-          sourcePath: file.relativePath,
+          sourcePath: relativePath,
           line: marker.line,
           column: 1,
           code: "guide.fixture.landofile-marker-placement",
@@ -84,12 +80,12 @@ export const lintFixtureLandofiles = async (
       }
       const findings: GuideLintDiagnostic[] = [];
       lintYamlDocument({
-        sourcePath: file.relativePath,
+        sourcePath: relativePath,
         content,
         cwd: dirname(absolutePath),
         // Synthetic fence at line 0 so content line N maps to file line N.
         fence: { type: "code", position: { start: { line: 0, column: 1 } } },
-        formOverride: file.form,
+        formOverride: form,
         code: "guide.fixture.landofile-invalid",
         parseCode: "guide.fixture.landofile-invalid",
         diagnostics: findings,
@@ -99,7 +95,7 @@ export const lintFixtureLandofiles = async (
       else if (findings.length === 0)
         for (const marker of schemaMarkers)
           diagnostics.push({
-            sourcePath: file.relativePath,
+            sourcePath: relativePath,
             line: marker.line,
             column: 1,
             code: "guide.fixture.landofile-unexpected-valid",

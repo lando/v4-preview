@@ -18,7 +18,6 @@ const fixture = async () => {
     root,
     options: {
       cwd: root,
-      full: false,
       name: "external-app",
       destination: join(root, "app"),
       nonInteractive: true,

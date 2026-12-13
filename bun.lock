@@ -42,6 +42,7 @@
         "@lando/container-runtime": "workspace:*",
         "@lando/data-mover": "workspace:*",
         "@lando/engine": "workspace:*",
+        "@lando/git": "workspace:*",
         "@lando/http-client": "workspace:*",
         "@lando/landofile": "workspace:*",
         "@lando/managed-file": "workspace:*",
@@ -116,6 +117,7 @@
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/data-mover": "workspace:*",
+        "@lando/git": "workspace:*",
         "@lando/http-client": "workspace:*",
         "@lando/landofile": "workspace:*",
         "@lando/paths": "workspace:*",
@@ -135,6 +137,16 @@
         "yaml": "2.9.1",
       },
     },
+    "git": {
+      "name": "@lando/git",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lando/redaction": "workspace:*",
+        "@lando/sdk": "workspace:*",
+        "effect": "catalog:",
+        "isomorphic-git": "1.44.20",
+      },
+    },
     "http-client": {
       "name": "@lando/http-client",
       "version": "0.0.0",
@@ -148,6 +160,8 @@
       "name": "@lando/landofile",
       "version": "0.0.0",
       "dependencies": {
+        "@lando/git": "workspace:*",
+        "@lando/managed-file": "workspace:*",
         "@lando/paths": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/source-acquisition": "workspace:*",
@@ -221,6 +235,7 @@
       "dependencies": {
         "@actions/expressions": "0.3.61",
         "@actions/workflow-parser": "0.3.61",
+        "@lando/git": "workspace:*",
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
         "yaml": "2.9.1",
@@ -444,11 +459,12 @@
       "name": "@lando/source-acquisition",
       "version": "0.0.0",
       "dependencies": {
+        "@lando/git": "workspace:*",
         "@lando/paths": "workspace:*",
+        "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/state-store": "workspace:*",
         "effect": "catalog:",
-        "isomorphic-git": "1.44.20",
       },
     },
     "state-store": {
@@ -698,6 +714,8 @@
     "@lando/engine": ["@lando/engine@workspace:engine"],
 
     "@lando/file-sync-mutagen": ["@lando/file-sync-mutagen@workspace:plugins/file-sync-mutagen"],
+
+    "@lando/git": ["@lando/git@workspace:git"],
 
     "@lando/github-actions": ["@lando/github-actions@workspace:plugins/github-actions"],
 

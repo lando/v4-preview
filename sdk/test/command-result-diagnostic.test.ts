@@ -213,7 +213,7 @@ test("projects failures by field name without exposing member causes or looping 
   ]);
 });
 
-test.each(["pending-transaction", "blocked"] as const)(
+test.each(["pending-transaction", "conflict"] as const)(
   "preserves the human explanation for a %s transaction at the diagnostic boundary",
   (reason) => {
     // Given an expected transaction refusal, not an unexpected internal failure.
@@ -222,6 +222,9 @@ test.each(["pending-transaction", "blocked"] as const)(
       phase: "inspect",
       path: "/app",
       cause: "invariant",
+      ...(reason === "conflict" ? { conflicting: [".lando.yml"] } : {}),
+      pending: [".lando.dist.yml"],
+      backups: [".lando.yml.bak.deadbeef"],
       remediation: "Inspect the previous file update before retrying.",
     });
     const message = error.message;
@@ -234,6 +237,8 @@ test.each(["pending-transaction", "blocked"] as const)(
       reason,
       phase: "inspect",
       path: "/app",
+      pending: [".lando.dist.yml"],
+      backups: [".lando.yml.bak.deadbeef"],
     });
   },
 );

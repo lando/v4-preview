@@ -1,12 +1,8 @@
 import { stat } from "node:fs/promises";
+import { gitRepositoryRequest } from "@lando/git/repository-request";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import type { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
-import {
-  HostEnvironment,
-  type ProcessResult,
-  ProcessRunner,
-  type ProcessSpawnOptions,
-} from "@lando/sdk/services";
+import { type ProcessResult, ProcessRunner } from "@lando/sdk/services";
 import { Effect, Schema, Stream } from "effect";
 import {
   type GitChangesErrorReason,
@@ -17,51 +13,6 @@ import { CommitId, type GitComparison, maxChangedFiles } from "./git-comparison.
 
 const maxListingBytes = 1024 * 1024;
 const timeoutMs = 10_000;
-// Reading history must never prompt, page, fetch (including a partial clone's lazy fetch), or lock.
-const gitSettings = {
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_NO_LAZY_FETCH: "1",
-  GIT_PAGER: "cat",
-};
-type Environment = Readonly<Record<string, string>>;
-/**
- * Variables that select or redirect the repository, object store, or history git reads. Git hooks
- * export `GIT_DIR` and friends, which would otherwise make git compare another repository than
- * `root`. This follows `git rev-parse --local-env-vars` (what git clears when it switches
- * repositories) plus the discovery variables, but keeps that list's `GIT_CONFIG`,
- * `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`: they configure git (CI images pass
- * `safe.directory` that way) rather than choose the repository.
- */
-const repositorySelectors = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_NAMESPACE",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-  "GIT_GRAFT_FILE",
-  "GIT_SHALLOW_FILE",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_PREFIX",
-]);
-/** The host environment without repository selectors, plus the settings above. */
-const gitEnvironment = Effect.fnUntraced(function* () {
-  const host = (yield* HostEnvironment) ?? process.env;
-  const kept = Object.entries(host).flatMap(([name, value]): [string, string][] =>
-    value === undefined || repositorySelectors.has(process.platform === "win32" ? name.toUpperCase() : name)
-      ? []
-      : [[name, value]],
-  );
-  return { ...Object.fromEntries(kept), ...gitSettings } satisfies Environment;
-});
-const globalArgs = ["--no-pager", "--no-optional-locks", "-c", "protocol.allow=never"];
-
 const isCommitId = Schema.is(CommitId);
 
 export interface ReadGitChangesOptions {
@@ -70,16 +21,6 @@ export interface ReadGitChangesOptions {
   /** The branch, tag, or commit the pull request targets. */
   readonly base: string;
 }
-
-const request = (root: string, env: Environment, args: readonly string[]): ProcessSpawnOptions => ({
-  cmd: "git",
-  args: [...globalArgs, ...args],
-  cwd: root,
-  env,
-  replaceEnv: true,
-  capture: true,
-  timeoutMs,
-});
 
 const processFailure = (error: ProcessExecError | ProcessTimeoutError): GithubActionsGitChangesError => {
   switch (error._tag) {
@@ -124,7 +65,6 @@ const branchOf = Effect.fnUntraced(function* (git: Git, base: string) {
 
 const listChanges = Effect.fnUntraced(function* (
   root: string,
-  env: Environment,
   range: { readonly from: string; readonly to: string },
 ) {
   const runner = yield* ProcessRunner;
@@ -134,18 +74,22 @@ const listChanges = Effect.fnUntraced(function* (
   let exitCode: number | undefined;
   yield* runner
     .streamWithExit({
-      ...request(root, env, [
-        "diff-tree",
-        "-r",
-        "-z",
-        "--name-only",
-        "--no-renames",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--ignore-submodules=none",
-        range.from,
-        range.to,
-      ]),
+      ...gitRepositoryRequest(
+        root,
+        [
+          "diff-tree",
+          "-r",
+          "-z",
+          "--name-only",
+          "--no-renames",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--ignore-submodules=none",
+          range.from,
+          range.to,
+        ],
+        { timeoutMs },
+      ),
       // The listing enforces its own byte and path budget instead of the runner's capture limit.
       capture: false,
     })
@@ -203,8 +147,8 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
     ),
   );
   if (!isDirectory) return yield* gitChangesError("not-a-work-tree");
-  const env = yield* gitEnvironment();
-  const git: Git = (args) => runner.run(request(options.root, env, args)).pipe(mapFailures(processFailure));
+  const git: Git = (args) =>
+    runner.run(gitRepositoryRequest(options.root, args, { timeoutMs })).pipe(mapFailures(processFailure));
   const probe = yield* git(["rev-parse", "--is-inside-work-tree", "--is-shallow-repository"]);
   const [inside, shallow] = probe.stdout.split("\n");
   if (probe.exitCode !== 0 || inside !== "true") return yield* gitChangesError("not-a-work-tree");
@@ -218,7 +162,7 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
   const mergeBase = found.stdout.trimEnd();
   if (found.exitCode === 1) return yield* gitChangesError("no-merge-base");
   if (found.exitCode !== 0 || !isCommitId(mergeBase)) return yield* gitChangesError("incomplete-history");
-  const changedFiles = yield* listChanges(options.root, env, { from: mergeBase, to: head });
+  const changedFiles = yield* listChanges(options.root, { from: mergeBase, to: head });
   return {
     base: { ref: options.base, commit: base, ...(branch === undefined ? {} : { branch }) },
     mergeBase,
