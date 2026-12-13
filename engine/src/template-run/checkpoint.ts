@@ -13,8 +13,10 @@ const createStore = async (root: string, access: typeof PrivateFileAccessService
   if ((await lstat(root)).isSymbolicLink() || (await realpath(root)) !== root)
     throw new Error("The run directory was redirected.");
   const snapshot = join(root, "snapshot.git");
+  let created = false;
   try {
     await mkdir(snapshot, { mode: 0o700 });
+    created = true;
   } catch (cause) {
     if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
   }
@@ -22,8 +24,8 @@ const createStore = async (root: string, access: typeof PrivateFileAccessService
   if (!info.isDirectory() || (await realpath(snapshot)) !== snapshot)
     throw new Error("The snapshot directory was redirected.");
   if (process.platform === "win32") {
-    await access.enforce(snapshot);
-    await access.verify(snapshot);
+    if (created) await access.enforce(snapshot, "directory");
+    await access.verify(snapshot, "directory");
   } else if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
     throw new Error("The snapshot directory is not owner-only.");
   }

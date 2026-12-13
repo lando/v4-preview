@@ -573,6 +573,9 @@ test("captures the requested checkpoint under the journal lock before claiming t
         expect(captured.checkpoint.modes["managed.generated"]).toBeDefined();
         expect(captured.checkpoint.modes["user.generated"]).toBeUndefined();
         expect(captured.excluded).toEqual(["user.generated"]);
+        const repeated = yield* journal.captureCheckpoint(request.observed, ["managed.generated"]);
+        expect(repeated).toEqual(captured);
+
         expect((yield* journal.read)?.revision).toBe(request.observed.revision);
         const claimed = yield* journal.next({
           ...resume,
