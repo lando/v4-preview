@@ -189,7 +189,13 @@ const artifactBuildFailure = (
   streamError: string,
 ): ArtifactBuildError => {
   const diagnostic = redactSecrets(streamError.trim(), redactor);
-  const boundedDiagnostic = diagnostic.length > 4096 ? `${diagnostic.slice(0, 4095)}…` : diagnostic;
+  // Build daemons can put the actionable cause after a long inline RUN argument.
+  const diagnosticLimit = 4096;
+  const prefixLength = 1024;
+  const boundedDiagnostic =
+    diagnostic.length > diagnosticLimit
+      ? `${diagnostic.slice(0, prefixLength).toWellFormed()}…${diagnostic.slice(-(diagnosticLimit - prefixLength - 1)).toWellFormed()}`
+      : diagnostic;
   const tag = redactSecrets(input.tag ?? "<untagged>", redactor).slice(0, 256);
   return new ArtifactBuildError({
     providerId: input.options.providerId,
