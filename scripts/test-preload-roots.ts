@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ROOT_ENV_VARIABLES, suppliedRootEnvVariables } from "@lando/paths/overlay";
@@ -16,12 +16,16 @@ type TestEnv = Readonly<Record<string, string | undefined>>;
 const hasIsolatedGitConfig = ({ GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME }: TestEnv): boolean => {
   if (GIT_CONFIG_GLOBAL === undefined) return false;
   const root = dirname(GIT_CONFIG_GLOBAL);
-  return (
-    dirname(root) === resolve(tmpdir()) &&
-    /^(lando-test-roots-|lando-live-test-roots-)/.test(basename(root)) &&
-    GIT_CONFIG_GLOBAL === join(root, "gitconfig") &&
-    XDG_CONFIG_HOME === join(root, "xdg")
-  );
+  if (
+    !/^(lando-test-roots-|lando-live-test-roots-)/.test(basename(root)) ||
+    GIT_CONFIG_GLOBAL !== join(root, "gitconfig") ||
+    XDG_CONFIG_HOME !== join(root, "xdg")
+  )
+    return false;
+  const parent = dirname(root);
+  const temp = resolve(tmpdir());
+  // Live root retirement binds canonical paths even when TMPDIR is a symlink.
+  return parent === temp || parent === realpathSync(temp);
 };
 
 /**

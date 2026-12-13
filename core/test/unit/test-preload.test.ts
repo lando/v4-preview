@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { tempPodmanRootEnv } from "@lando/engine/testing/temp-root-retirement";
@@ -181,10 +182,15 @@ describe("test preload Git isolation", () => {
     });
   });
 
-  test("preserves the live roots' private Git and XDG settings in a preloaded child", () => {
-    const root = mkdtempSync(join(tmpdir(), "lando-live-test-roots-"));
-    tempRoots.add(root);
-    expectGitEnv(tempPodmanRootEnv(root, join(root, "unused.sock")));
+  test.each(["lexical", "canonical"])("keeps %s live Git paths with a symlinked TMPDIR", async (kind) => {
+    const base = mkdtempSync(join(tmpdir(), "lando-preload-git-"));
+    tempRoots.add(base);
+    const target = join(await realpath(base), "actual");
+    const alias = join(base, "alias");
+    mkdirSync(target);
+    await symlink(target, alias, "junction");
+    const root = mkdtempSync(join(kind === "lexical" ? alias : target, "lando-live-test-roots-"));
+    expectGitEnv({ ...tempPodmanRootEnv(root, join(root, "unused.sock")), TMPDIR: alias, TEMP: alias });
   });
 
   const attemptSetupGitIgnore = `
@@ -206,8 +212,9 @@ console.log(JSON.stringify(plan.status === "inspected" && plan.install
   );
 
   test("isolates Git even when all Lando roots and the shell profile are supplied", () => {
-    const home = mkdtempSync(join(tmpdir(), "lando-preload-git-home-"));
-    tempRoots.add(home);
+    const parent = mkdtempSync(join(tmpdir(), "lando-preload-git-home-"));
+    tempRoots.add(parent);
+    const home = mkdtempSync(join(parent, "lando-live-test-roots-"));
     const env = {
       ...Object.fromEntries(rootEnvKeys.map((key) => [key, join(home, key.toLowerCase())])),
       LANDO_SHELL_PROFILE: join(home, "profile"),
