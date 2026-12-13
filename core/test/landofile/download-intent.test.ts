@@ -9,7 +9,6 @@ import { DownloadFetchError } from "@lando/sdk/errors";
 import {
   Downloader,
   LandofileService,
-  ManagedFileTransactionGuard,
   OnlineAcquisition,
   PathsService,
   StateStore,
@@ -78,11 +77,6 @@ test("a retained LandofileService uses acquisition intent from each discover cal
         privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
       }),
     ),
-    Layer.succeed(ManagedFileTransactionGuard, {
-      assertReadable: () => Effect.void,
-      ensureConsistent: () => Effect.void,
-      pending: () => Effect.succeed(null),
-    }),
   );
   try {
     await writeFile(

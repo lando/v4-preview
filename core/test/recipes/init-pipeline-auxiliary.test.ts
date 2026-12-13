@@ -82,8 +82,8 @@ test("stops static publication when an authorized destination appears during com
       runRecipeInitPipeline({
         ...f.publication,
         prepared,
-        checkpoint: (point, index) =>
-          point === "before-create-link" && index === 1
+        checkpoint: (point) =>
+          point === "committing"
             ? Effect.promise(async () => {
                 await Bun.write(join(f.request.appRoot, "asset"), "competitor");
               })
@@ -98,6 +98,7 @@ test("stops static publication when an authorized destination appears during com
     transactionState: "committing",
   });
   expect(await Bun.file(join(f.request.appRoot, "asset")).text()).toBe("competitor");
+  expect(await Bun.file(join(f.request.appRoot, ".lando.yml")).exists()).toBe(false);
 });
 
 test("succeeds when the conflict policy withholds the whole scaffold set", async () => {

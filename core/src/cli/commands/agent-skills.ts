@@ -61,7 +61,6 @@ const ACTION_GLYPH: Readonly<Record<ManagedFileAction, string>> = {
   "skip-unchanged": "=",
   "skip-adopted": "!",
   conflict: "!",
-  "adopt-detected": "!",
 };
 
 const presentEntry = (

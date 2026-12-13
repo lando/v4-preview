@@ -13,6 +13,7 @@
     { "path": "../sdk" },
     { "path": "../paths" },
     { "path": "../state-store" },
+    { "path": "../managed-file" },
     { "path": "../source-acquisition" }
   ]
 }

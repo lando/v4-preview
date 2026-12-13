@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ManagedFileError } from "@lando/sdk/errors";
 import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
-import { Cause, Effect } from "effect";
+import { Effect } from "effect";
 import { composeBlock } from "../src/marker.ts";
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
+import { failure, ownerOnlyFileAccess, scoped } from "./batch-fixture.ts";
 
 const NOTICE = "Lando rewrites this block from the app's Landofile on every start.";
 const BLOCK = composeBlock("#", "dotenv", `# ${NOTICE}\nDB_HOST=database\n`);
@@ -21,14 +21,9 @@ const ENTRY: ManagedFile = {
   onConflict: "overwrite",
   ensureBlock: { notice: NOTICE },
 };
-const privateFileAccess = { enforce: async () => {}, verify: async () => {} };
 
 const withDiskApp = async (
-  body: (app: {
-    readonly root: string;
-    readonly target: string;
-    readonly apply: () => Promise<unknown>;
-  }) => Promise<void>,
+  body: (app: { readonly target: string; readonly apply: ReturnType<typeof bindApply> }) => Promise<void>,
   beforeCommitCheck?: () => Promise<void> | void,
 ) => {
   const root = await mkdtemp(join(tmpdir(), "lando-dotenv-disk-"));
@@ -36,34 +31,22 @@ const withDiskApp = async (
     const backend = Effect.runSync(
       makeDiskBackend({
         defaultBase: () => root,
-        ledgerRoot: () => join(root, "ledger"),
-        privateFileAccess,
+        privateFileAccess: ownerOnlyFileAccess,
         ...(beforeCommitCheck === undefined ? {} : { beforeCommitCheck }),
       }),
     );
-    const service = Effect.runSync(
-      makeManagedFileService(backend, undefined, { defaultBase: root, ledgerBase: root }),
-    );
+    const service = Effect.runSync(makeManagedFileService(backend, undefined, { defaultBase: root }));
     await body({
-      root,
       target: join(root, ".env"),
-      apply: () => Effect.runPromise(Effect.scoped(service.apply([ENTRY]))),
+      apply: bindApply(service),
     });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 };
 
-const failure = async (run: () => Promise<unknown>): Promise<ManagedFileError> => {
-  try {
-    await run();
-  } catch (cause) {
-    const error = cause instanceof ManagedFileError ? cause : Cause.squash(cause as Cause.Cause<unknown>);
-    if (error instanceof ManagedFileError) return error;
-    throw error;
-  }
-  throw new Error("expected a ManagedFileError failure");
-};
+const bindApply = (service: Effect.Success<ReturnType<typeof makeManagedFileService>>) => () =>
+  service.apply([ENTRY]);
 
 test("an edit landing in the commit window is preserved by a recompute", async () => {
   let checks = 0;
@@ -72,33 +55,31 @@ test("an edit landing in the commit window is preserved by a recompute", async (
     async (app) => {
       target = app.target;
       await writeFile(target, "USER=1\n");
-      await app.apply();
+      await scoped(app.apply());
       expect(await readFile(target, "utf8")).toBe(`USER=1\nAPP_KEY=base64:generated\n\n${BLOCK}\n`);
     },
     async () => {
       checks += 1;
       if (checks !== 1) return;
-      const { appendFile } = await import("node:fs/promises");
       await appendFile(target, "APP_KEY=base64:generated\n");
     },
   );
 });
 
-test("a second edit in the retry window fails a conflict with retry advice", async () => {
+test("a second edit in the retry window fails without overwriting the latest edit", async () => {
   let checks = 0;
   let target = "";
   await withDiskApp(
     async (app) => {
       target = app.target;
       await writeFile(target, "USER=0\n");
-      const error = await failure(app.apply);
+      const error = await failure(app.apply());
       expect(error.reason).toBe("conflict");
-      expect(error.remediation).toContain("changed while Lando was updating it");
+      expect(await readFile(target, "utf8")).toBe("USER=2\n");
     },
     async () => {
       checks += 1;
-      const { writeFile: write } = await import("node:fs/promises");
-      await write(target, `USER=${checks}\n`);
+      await writeFile(target, `USER=${checks}\n`);
     },
   );
 });
@@ -110,8 +91,9 @@ test("invalid UTF-8 appearing in the commit window fails as decode", async () =>
     async (app) => {
       target = app.target;
       await writeFile(target, "USER=1\n");
-      const error = await failure(app.apply);
+      const error = await failure(app.apply());
       expect(error.reason).toBe("decode");
+      expect(await readFile(target)).toEqual(Buffer.from([0xff, 0xfe]));
     },
     async () => {
       checks += 1;
@@ -119,4 +101,13 @@ test("invalid UTF-8 appearing in the commit window fails as decode", async () =>
       await writeFile(target, Buffer.from([0xff, 0xfe]));
     },
   );
+});
+
+test("preserves the BOM and existing private mode when updating .env", async () => {
+  await withDiskApp(async ({ target, apply }) => {
+    await writeFile(target, "\uFEFFUSER=1\n", { mode: 0o600 });
+    await scoped(apply());
+    expect(await readFile(target, "utf8")).toBe(`\uFEFFUSER=1\n\n${BLOCK}\n`);
+    if (process.platform !== "win32") expect((await stat(target)).mode & 0o777).toBe(0o600);
+  });
 });

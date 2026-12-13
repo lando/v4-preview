@@ -105,7 +105,13 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: ["@lando/renderer"],
   },
   "@lando/landofile": {
-    dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store", "@lando/source-acquisition"],
+    dependencies: [
+      "@lando/sdk",
+      "@lando/paths",
+      "@lando/state-store",
+      "@lando/managed-file",
+      "@lando/source-acquisition",
+    ],
     devDependencies: [],
   },
   "@lando/engine": {

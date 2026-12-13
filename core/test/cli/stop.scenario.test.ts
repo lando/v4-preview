@@ -34,13 +34,9 @@ import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
 import * as BunFileSystemLayer from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import { DateTime, Effect, Layer, Stream } from "effect";
-import { layerTransactionGuard } from "../_support/landofile-layer.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const testStateStoreLayer = Layer.merge(
-  layerTransactionGuard,
-  Layer.succeed(StateStore, makeTestStateStore().service),
-);
+const testStateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
 
 import type {
   AppSelector,

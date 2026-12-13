@@ -141,7 +141,6 @@ describe("ManagedFile lifecycle events", () => {
     const backend = await run(
       makeDiskBackend({
         defaultBase: () => "/noop",
-        ledgerRoot: () => "/noop",
         privateFileAccess: ownerOnlyFileAccess,
       }),
     );
@@ -270,12 +269,10 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
 describe("ManagedFile conflict backups", () => {
   test("overwrite backup file is written 0600", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-mfb-base-")));
-    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfb-data-")));
     try {
       const service = await run(
         makeDiskBackend({
           defaultBase: () => base,
-          ledgerRoot: () => dataRoot,
           privateFileAccess: ownerOnlyFileAccess,
         }).pipe(Effect.flatMap((backend) => makeManagedFileService(backend))),
       );
@@ -291,7 +288,6 @@ describe("ManagedFile conflict backups", () => {
       expect(stats.mode & 0o777).toBe(0o600);
     } finally {
       await rm(base, { recursive: true, force: true });
-      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 });

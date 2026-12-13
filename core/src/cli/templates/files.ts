@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
-import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { compileTemplateSource, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -178,19 +178,19 @@ export const publish = (root: string, outputs: readonly Output[]) =>
           });
       if (!existed && created === undefined) yield* checkDestination(root);
       if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
-      const transactions = makeManagedFileTransactions({
+      const batches = makeManagedFileBatches({
         journalRoot: () => paths.roots.userDataRoot,
         privateFileAccess,
       });
       let prepared = false;
       const receipt = yield* Effect.scoped(
         Effect.gen(function* () {
-          const transaction = yield* transactions.prepare({
+          const batch = yield* batches.prepare({
             appRoot: root,
             operations: outputs.map(({ path, content }) => ({ kind: "create" as const, path, content })),
           });
           prepared = true;
-          return yield* transactions.commit(transaction);
+          return yield* batches.commit(batch);
         }),
       ).pipe(
         // The inner scope has cleaned its stages before this runs. Under the app
@@ -200,7 +200,7 @@ export const publish = (root: string, outputs: readonly Output[]) =>
           Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
             ? Effect.gen(function* () {
                 if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-                if ((yield* transactions.readJournal(root)) !== null) return;
+                if ((yield* batches.readJournal(root)) !== null) return;
                 yield* Effect.tryPromise({
                   try: async () => {
                     const current = await lstat(root, { bigint: true });
