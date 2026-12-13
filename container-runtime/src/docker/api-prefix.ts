@@ -1,6 +1,5 @@
 import {
   type DockerApiNegotiationFail,
-  dockerApiPrefixFor,
   dockerApiVersionFromPrefix,
   extractDockerDaemonApiRange,
   isDockerApiVersionRejection,
@@ -170,5 +169,3 @@ export const learnDockerApiPrefix = (input: {
     retry: negotiation.prefix !== input.usedPrefix,
   };
 };
-
-export const preferredPrefixFromVersion = dockerApiPrefixFor;

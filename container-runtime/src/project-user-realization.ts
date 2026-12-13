@@ -6,7 +6,7 @@
  * the identity alone: a keep-id plan and a renumbered plan can carry the same
  * numeric ids. Omission is the keep-id realization.
  */
-import type { ProviderCapabilities, ServicePlan } from "@lando/sdk/schema";
+import type { ServicePlan } from "@lando/sdk/schema";
 
 export const PROJECT_USER_MAPPING_EXTENSION_KEY = "@lando/core/project-user-mapping";
 
@@ -17,9 +17,3 @@ export const serviceProjectUserMapping = (service: ServicePlan): ProjectUserReal
   service.extensions[PROJECT_USER_MAPPING_EXTENSION_KEY] === "image-renumber"
     ? "image-renumber"
     : "userns-keep-id";
-
-/** The realization a provider's declared capability selects. */
-export const providerProjectUserMapping = (
-  capabilities: Pick<ProviderCapabilities, "projectUserMapping">,
-): ProjectUserRealization =>
-  capabilities.projectUserMapping === "image-renumber" ? "image-renumber" : "userns-keep-id";
