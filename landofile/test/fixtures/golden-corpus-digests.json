@@ -2057,7 +2057,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "6c312674c7dc66ba344268d2f8e25fce11862d778d2bc6b473b678e2787ac948"
+      "digest": "1d05b5b99eff257d81bd51bf399d99123ef27ed902f87d83c1344ead4d43d0f7"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",

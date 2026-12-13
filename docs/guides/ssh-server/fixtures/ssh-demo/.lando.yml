@@ -8,7 +8,7 @@ services:
     via: cli
     command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
     ports:
-      - 127.0.0.1:2222:22
+      - 127.0.0.1:2201:22
     build:
       artifact:
         - run: apt-get update && apt-get install -y --no-install-recommends openssh-server rsync && rm -rf /var/lib/apt/lists/*
@@ -17,5 +17,5 @@ services:
           user: root
 events:
   post-start:
-    - cmd: chmod go-w ~ && install -D -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys && chmod 700 ~/.ssh
+    - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
       service: sshd
