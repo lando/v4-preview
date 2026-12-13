@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { RecipeSourceError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
@@ -122,6 +122,24 @@ describe("recipe git ref propagation", () => {
     "refuses an unsafe Git recipe before acquisition: %s",
     (url) => {
       expect(() => parseInitSourceFlags({ source: "git", url })).toThrow(RecipeSourceError);
+    },
+  );
+
+  test.each([`../${basename(process.cwd())}/site`, "C:/../site", "recipes/../C:site"])(
+    "refuses an unsafe Git recipe --path before acquisition: %s",
+    async (path) => {
+      await withRoot(async (root) => {
+        const calls: Array<{ readonly url?: string }> = [];
+        await withRecipeSources(
+          { root: join(root, "sources"), git: makeGitRecipeTransport({ calls }) },
+          async ({ session }) => {
+            await expect(
+              resolveGitRecipeSource({ url: "https://example.test/recipes.git", path, sources: session }),
+            ).rejects.toMatchObject({ _tag: "RecipeSourceError", kind: "subpath-invalid" });
+            expect(calls).toHaveLength(0);
+          },
+        );
+      });
     },
   );
 
