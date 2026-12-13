@@ -196,6 +196,8 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 
 `--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit.
 
+If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths.
+
 ## Approve and write a Git template
 
 ```sh
