@@ -1323,6 +1323,29 @@ expect(error.issues[0]).not.toHaveProperty("displayPath");
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(saved);
 }`} />
     </Step>
+    <Step name="keep-the-name-in-a-rejected-reorder">
+      <Run runtime="library" displayCode="lando app:config edit" code={`{
+const file = join(context.testDir, ".lando.yml");
+const saved = yield* Effect.promise(() => Bun.file(file).text());
+const split = saved.indexOf("      - name: report");
+const backup = saved.indexOf("      - name: backup");
+const buffer = saved.slice(0, split) + saved.slice(backup) + saved.slice(split, backup).replace("@daily", "invalid");
+const editor = join(context.testDir, "editor.ts");
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(process.argv[2], " + JSON.stringify(buffer) + ");"));
+const edit = yield* context.runCli(["lando", "app:config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"]);
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
+const expected = {
+  path: ["services", "web", "schedule", 1, "every"],
+  displayPath: "services.web.schedule[name=report].every",
+};
+expect(JSON.parse(edit.stdout).error.issues[0]).toMatchObject(expected);
+const schedule = [{ name: "backup", every: "@hourly", run: "echo backup" }, { name: "report", every: "invalid", run: "echo report" }];
+const preview = yield* context.runCli(["lando", "app:config", "set", "services.web.schedule", JSON.stringify(schedule), "--type", "yaml", "--dry-run", "--format=json"]);
+expect(preview.exitCode, preview.stdout + preview.stderr).toBe(1);
+expect(JSON.parse(preview.stdout).error.issues[0]).toMatchObject(expected);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(saved);
+}`} />
+    </Step>
     <Step name="locate-the-invalid-base-job">
       <Run runtime="library" displayCode="lando app:config set services.web.port 3100" code={`{
 const base = join(context.testDir, ".lando.base.yml");

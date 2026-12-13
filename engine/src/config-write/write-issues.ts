@@ -69,9 +69,16 @@ export const originalIssueSelector = (
   const { displayPath, source, ...rest } = issue;
   if (displayPath === undefined || !source || !("file" in source) || source.file !== file) return issue;
   const resolved = resolveSelector(tree, displayPath);
-  return resolved._tag === "Resolved" && authoredTreesEqual(resolved.path, source.path)
-    ? issue
-    : { ...rest, source };
+  if (resolved._tag !== "Resolved" || resolved.path.length !== source.path.length) return { ...rest, source };
+  // The identity is stable even when a rejected candidate moved it to a different index.
+  const sameEntry = resolved.path.every(
+    (segment, position) =>
+      segment === source.path[position] ||
+      (typeof segment === "number" &&
+        typeof source.path[position] === "number" &&
+        resolved.selected.some((entry) => entry.position === position)),
+  );
+  return sameEntry ? issue : { ...rest, source };
 };
 
 export const failureRemediation = (
