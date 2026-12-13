@@ -21,6 +21,15 @@ async function fixture() {
     LANDO_USER_CONF_ROOT: join(root, "conf"),
     LANDO_USER_DATA_ROOT: dataRoot,
   };
+  const run = async (exit: number, command: string, template: string, ...args: string[]) => {
+    const result = await runCaptured(
+      [resolve(suppliedBinary ?? ""), command, template, ...args, "--format=json"],
+      root,
+      env,
+    );
+    expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
+    return JSON.parse(result.stdout);
+  };
   return {
     destination,
     dataRoot,
@@ -34,20 +43,27 @@ description: Create a site
 version: 1.0.0
 ${text}`,
       ),
-    run: async (exit: number, command: string, ...args: string[]) => {
-      const result = await runCaptured(
-        [resolve(suppliedBinary ?? ""), command, "./starter", ...args, "--format=json"],
-        root,
-        env,
-      );
-      expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
-      return JSON.parse(result.stdout);
-    },
+    run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
+    runFor: run,
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
   };
 }
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
+  test("rejects conflicting preview modes before resolving any template source", async () => {
+    await using site = await fixture();
+    for (const template of ["./missing-starter", "drupal-module", "https://example.invalid/starter.git"]) {
+      const result = await site.runFor(2, "create", template, "site-news", "--describe", "--dry-run");
+      expect(result.error).toMatchObject({
+        _tag: "CommandInputValidationError",
+        field: "dry-run",
+        reason: "conflict",
+        message: "Choose either --describe or --dry-run.",
+      });
+    }
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   test("names the invalid --name flag without suggesting --add", async () => {
     await using site = await fixture();
     await site.manifest("");
