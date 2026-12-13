@@ -25,6 +25,8 @@ The primary service is the default target whenever a command omits
 
 From the directory containing `.lando.yml`, run `lando start`, then `lando info`. Check that both `app` and `db` appear before continuing. The Node service supplies a development environment; this example does not launch a web application.
 
+If Git tracks a local or user override or doesn't ignore it, `lando start` warns once per file and continues. Starting one service checks the same files. With `--format=json`, look for `LANDO_LOCAL_OVERRIDE_GIT` in the final frame's `envelope.warnings`. See [Keep local overrides out of Git](../landofile/config-lint.mdx#keep-local-overrides-out-of-git) for the fix.
+
 Keep the app running for the inspection and shell commands below. Use `lando stop` when you finish working, or follow [Tear down](#tear-down) when you want to remove its containers and networks.
 
 <Guide>
@@ -103,6 +105,44 @@ On a fresh app, `result.servicesStarted` lists `db`, and `result.servicesStayedD
     </Step>
     <Step name="keep-running-sibling">
       <Verify command="lando start -s db --format=json" expect={{ stdout: { not: { regex: "\"servicesStayedDown\"" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="start-local-override-warning" render={false} reason="Whole and selected starts check the current Git state of local overrides">
+    <Step name="check-git-state">
+      <Run runtime="library" displayCode="lando start --format=json" code={`{
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+const app = realpathSync.native(yield* context.fixtures.use("app-lifecycle-demo"));
+const env = { GIT_CONFIG_GLOBAL: join(context.testDir, "empty-config"), GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: context.testDir };
+const git = (...args: string[]) => {
+  const result = Bun.spawnSync(["git", ...args], { cwd: context.testDir, env: { PATH: process.env.PATH, ...env } });
+  expect(result.exitCode).toBe(0);
+};
+const local = join(app, ".lando.local.yml");
+const user = join(app, ".lando.user.ts");
+yield* Effect.promise(() => Bun.write(local, "name: personal\n"));
+const start = Effect.fnUntraced(function* (command: string) {
+  const run = yield* context.runCli(command, { env });
+  expect(run.exitCode).toBe(0);
+  const { envelope } = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "{}");
+  return (envelope.warnings ?? []).filter((warning: { code: string }) => warning.code === "LANDO_LOCAL_OVERRIDE_GIT");
+});
+expect(yield* start("lando start --format=json")).toEqual([]);
+git("init", "-q");
+yield* Effect.promise(() => Bun.write(user, "export default {};\n"));
+git("add", "app-lifecycle-demo/.lando.user.ts");
+yield* Effect.promise(() => Bun.write(join(app, ".gitignore"), ".lando.user.ts\n"));
+expect(yield* start("lando start --format=json")).toEqual([
+  expect.objectContaining({ context: { file: local, layer: "local", reason: "local-file-not-ignored" } }),
+  expect.objectContaining({ context: { file: user, layer: "user", reason: "local-file-tracked" }, remediation: expect.stringContaining("git rm --cached .lando.user.ts") }),
+]);
+yield* Effect.promise(() => Bun.file(user).delete());
+expect(yield* start("lando start -s db --format=json")).toEqual([
+  expect.objectContaining({ context: { file: local, layer: "local", reason: "local-file-not-ignored" }, remediation: expect.stringContaining(".gitignore") }),
+]);
+yield* Effect.promise(() => Bun.write(join(app, ".gitignore"), ".lando.local.yml\n"));
+expect(yield* start("lando start --format=json")).toEqual([]);
+}`} />
     </Step>
   </Scenario>
 

@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
 import { ROOT_ENV_VARIABLES, suppliedRootEnvVariables } from "@lando/paths/overlay";
 
@@ -11,6 +11,25 @@ const rootEnvKeys = [
 ] as const;
 
 let created: string | undefined;
+
+type TestEnv = Readonly<Record<string, string | undefined>>;
+
+const hasIsolatedGitConfig = (
+  { GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME }: TestEnv,
+  lexicalTemp: string,
+  realTemp: string,
+): boolean => {
+  if (GIT_CONFIG_GLOBAL === undefined) return false;
+  const root = dirname(GIT_CONFIG_GLOBAL);
+  if (
+    !/^(lando-test-roots-|lando-live-test-roots-)/.test(basename(root)) ||
+    GIT_CONFIG_GLOBAL !== join(root, "gitconfig") ||
+    XDG_CONFIG_HOME !== join(root, "xdg")
+  )
+    return false;
+  // A fallback may itself be TMPDIR; live roots may use its canonical spelling.
+  return [root, dirname(root)].some((path) => path === lexicalTemp || path === realTemp);
+};
 
 // Empty cwd fixtures need genuine root exhaustion, not a .lando.stop (which
 // changes remediation). Author imports also require no ambient node_modules.
@@ -48,8 +67,8 @@ const usableSystemTemp = (problem: string): string => {
 };
 
 /**
- * Fills each unset Lando root under one `lando-test-roots-*` tree. Ownership is
- * the returned path only; never remove a path read from env. Mutates `env`.
+ * Fills unset Lando roots and isolates Git config under one `lando-test-roots-*`
+ * tree. Ownership is the returned path only; never remove a path read from env.
  */
 const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): string | undefined => {
   if (env.LANDO_TEST_USE_REAL_ROOTS === "1") return undefined;
@@ -69,7 +88,7 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
       const real = realpathSync(lexical);
       conflict = inheritedFixtureInput(real);
       if (!conflict && statSync(real).isDirectory()) {
-        if (unsetKeys.length === 0) return undefined;
+        if (unsetKeys.length === 0 && hasIsolatedGitConfig(env, lexical, real)) return undefined;
         root = mkdtempSync(join(lexical, "lando-test-roots-"));
       }
     } catch {
@@ -88,7 +107,17 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
       env.TMP = root;
     }
   }
+  const gitConfig = join(root, "gitconfig");
+  // An explicit empty excludes path prevents shared setup from changing later Git classification.
+  try {
+    writeFileSync(gitConfig, "[core]\n\texcludesFile =\n");
+  } catch (cause) {
+    releaseIsolatedTestRoots(root);
+    throw cause;
+  }
   for (const key of unsetKeys) env[key] = join(root, key.toLowerCase());
+  env.GIT_CONFIG_GLOBAL = gitConfig;
+  env.XDG_CONFIG_HOME = join(root, "xdg");
   return root;
 };
 
@@ -103,13 +132,11 @@ const releaseIsolatedTestRoots = (directory: string | undefined): void => {
   }
 };
 
-type TestEnv = Readonly<Record<string, string | undefined>>;
-
 /**
  * Hands `run` a copy of `env` whose unset roots point into one runner-owned tree, then removes
  * that tree once `run` settles, so `run` must settle only after its test child is reaped. A child
- * that inherits all four keys owns nothing. Live runs get no tree: `runWithLiveTestRoots`
- * allocates its Podman roots only while every key is unset.
+ * that inherits the isolated environment owns nothing. Live runs get no tree:
+ * `runWithLiveTestRoots` allocates its Podman roots only while every key is unset.
  */
 export const withRunnerOwnedTestRoots = async <A>(
   options: { readonly env: TestEnv; readonly live: boolean },

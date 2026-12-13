@@ -928,11 +928,16 @@ const makeScenarioContext = (
     };
   });
 
+  const gitEnv = {
+    GIT_CONFIG_GLOBAL: join(testDir, "host", "gitconfig"),
+    XDG_CONFIG_HOME: join(testDir, "host", "xdg"),
+  };
   const env =
     runnerKind === "e2e"
-      ? (options.e2eEnv ?? process.env)
+      ? withRunEnv(options.e2eEnv ?? process.env, gitEnv)
       : {
           ...process.env,
+          ...gitEnv,
           LANDO_USER_DATA_ROOT: join(testDir, "host", "data"),
           LANDO_USER_CACHE_ROOT: join(testDir, "host", "cache"),
           LANDO_USER_CONF_ROOT: join(testDir, "host", "config"),

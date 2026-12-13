@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ResolvedNetworkTrust, shouldBypassProxy } from "@lando/sdk/network-trust";
 import { createRedactor } from "@lando/sdk/secrets";
-import { isHttpGitUrl } from "./locator.ts";
+import { isHttpGitUrl } from "./git-url.ts";
 
 export interface GitTransportOptions {
   readonly trust?: ResolvedNetworkTrust | (() => Promise<ResolvedNetworkTrust | undefined>);

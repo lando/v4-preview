@@ -40,6 +40,7 @@ import {
 } from "./start-internal.ts";
 import { type PreparedStartOverlays, prepareStartOverlays } from "./start-overlays.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
+import { publishLocalOverrideWarnings } from "./start-warnings.ts";
 import { preflightStopApp } from "./stop-internal.ts";
 import { type StorageResetProof, preflightStorageReset } from "./storage-reset.ts";
 import {
@@ -377,7 +378,11 @@ function activate<A, E, R, TE, TR>(
               if (admittedReset !== undefined && reviewed !== undefined)
                 yield* requireReviewedVolumes(plan, admittedReset.selection, reviewed, admittedReset.proven);
               yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
-              if (resumed === undefined) yield* runAppInitEvents(plan);
+              if (resumed === undefined) {
+                if (request.operation === "start" && target.app.kind === "user")
+                  yield* publishLocalOverrideWarnings(target.root);
+                yield* runAppInitEvents(plan);
+              }
               const dataVersionChanges = () => {
                 const changes = [
                   ...(resumed?.dataVersionChanges ?? []),

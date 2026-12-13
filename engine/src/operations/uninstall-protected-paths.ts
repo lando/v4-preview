@@ -104,6 +104,7 @@ export const assertPurgeTreeResolvable = async (target: string): Promise<void> =
 export const makePurgePathGuard = (
   registry: HostMaintenanceRegistryShape | undefined,
   input: HostUninstallInput,
+  gitIgnoreFile?: string,
 ) => {
   const sources = (registry?.maintainers ?? []).flatMap((maintainer) => {
     const read = maintainer.uninstall?.protectedPaths;
@@ -120,11 +121,15 @@ export const makePurgePathGuard = (
           },
         ];
   });
-  if (sources.length === 0) return undefined;
+  if (sources.length === 0 && gitIgnoreFile === undefined) return undefined;
 
   return async (): Promise<PurgeProtection> => {
     try {
       const holes: ResolvedProtectedPath[] = [];
+      if (gitIgnoreFile !== undefined) {
+        const canonical = await resolvePath(gitIgnoreFile);
+        if (canonical !== undefined) holes.push({ path: gitIgnoreFile, canonical });
+      }
       for (const source of sources) {
         const result = await Effect.runPromiseExit(Effect.suspend(() => source.read(source.input)));
         if (Exit.isFailure(result)) {

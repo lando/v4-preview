@@ -199,6 +199,8 @@ What `--diff` reads, and what it does not:
 
 - Only committed changes count. Staged, unstaged, and untracked files are left
   out, while the workflow files themselves are read from your working tree.
+- If you run the plan from a Git hook, `--root` still selects the checkout to
+  compare. The hook's `GIT_DIR` and `GIT_WORK_TREE` don't override it.
 - The base can be a branch, a remote-tracking branch such as `origin/main`, a
   tag, or a commit, and it must exist locally. Lando never fetches. When the
   base names a branch (`main`, `refs/heads/main`, `origin/main`), that branch
@@ -775,6 +777,19 @@ expect([whatIf.event.baseRef, whatIf.event.gitComparison.base.branch, whatIf.wor
         displayCode="lando github-actions:plan --event pull_request --diff main"
       />
     </Step>
+    <Hidden reason="A hook in the shallow clone must not redirect the comparison away from the selected checkout">
+      <Step name="compare-from-another-hook">
+        <Run
+          runtime="library"
+          displayCode="lando github-actions:plan --event pull_request --diff main --root . --format=json"
+          code={`const other = join(context.testDir, "shallow");
+const run = yield* context.runCli("lando github-actions:plan --event pull_request --diff main --root . --format=json", {
+  env: { GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other },
+});
+expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, result: { event: { baseRef: "main", changedFiles: 2 } } });`}
+        />
+      </Step>
+    </Hidden>
     <Hidden reason="Flag combinations --diff refuses, git histories it cannot compare, and an empty comparison">
       <Step name="refuse-diff">
         <Run

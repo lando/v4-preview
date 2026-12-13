@@ -11,6 +11,7 @@ const trustRequired = (
   plugin: string,
   spec: string,
   reason: PluginTrustRequiredError["reason"],
+  gitCommit?: string,
 ): PluginTrustRequiredError =>
   new PluginTrustRequiredError({
     plugin,
@@ -19,18 +20,23 @@ const trustRequired = (
       reason === "declined"
         ? `Plugin ${plugin} was not installed because you declined to trust it as host code.`
         : `Plugin ${plugin} runs as trusted host code, and Lando cannot ask you to trust it without an interactive terminal.`,
-    remediation: `Review ${plugin}, then re-run \`lando plugin:add ${spec} --trust\`, or save trust first with \`lando plugin:trust ${plugin}\`.`,
+    remediation:
+      gitCommit === undefined
+        ? `Review ${plugin}, then re-run \`lando plugin:add ${spec} --trust\`, or save trust first with \`lando plugin:trust ${plugin}\`.`
+        : `Review ${plugin} at Git commit ${gitCommit}, then repeat the install with --trust. Git approval applies only to this installation.`,
   });
 
 export const ensureTrust = async (
-  identity: { readonly packageName: string; readonly manifestName: string },
+  identity: { readonly packageName: string; readonly manifestName: string; readonly gitCommit?: string },
   options: PluginAddOptions,
   persistentStore?: typeof PersistentPluginTrustStore.Service,
 ): Promise<"flag" | "persistent" | "prompt" | "session"> => {
   const store = options.trustStore ?? globalTrustStore;
   const trustName = identity.packageName;
-  if (store.has(trustName)) return "session";
+  const { gitCommit } = identity;
+  if (gitCommit === undefined && store.has(trustName)) return "session";
   if (
+    gitCommit === undefined &&
     persistentStore !== undefined &&
     (await Effect.runPromise(persistentStore.isPluginTrusted(trustName)))
   ) {
@@ -38,20 +44,29 @@ export const ensureTrust = async (
     return "persistent";
   }
   if (options.trust === true) {
+    if (gitCommit !== undefined) return "flag";
     store.add(trustName);
     if (persistentStore !== undefined) await Effect.runPromise(persistentStore.trustPlugin(trustName));
     return "flag";
   }
-  if (options.nonInteractive === true) throw trustRequired(trustName, options.spec, "non-interactive");
+  if (options.nonInteractive === true)
+    throw trustRequired(trustName, options.spec, "non-interactive", gitCommit);
   const ok =
     options.prompter === undefined
       ? await (options.interaction ?? makePromiseInteractionPrompter(makeInteractionService())).confirm({
-          message: `Plugin ${identity.manifestName} will run as TRUSTED HOST CODE.\nTrust this plugin for the current Lando session?`,
+          message:
+            gitCommit === undefined
+              ? `Plugin ${identity.manifestName} will run as TRUSTED HOST CODE.\nTrust this plugin for the current Lando session?`
+              : `Plugin ${identity.manifestName} from ${options.spec} at ${gitCommit} will run as TRUSTED HOST CODE.\nTrust this installation only?`,
           name: "trust",
           default: false,
         })
-      : await options.prompter.confirmTrust({ pluginName: identity.manifestName, spec: options.spec });
-  if (!ok) throw trustRequired(trustName, options.spec, "declined");
-  store.add(trustName);
+      : await options.prompter.confirmTrust({
+          pluginName: identity.manifestName,
+          spec: options.spec,
+          ...(gitCommit === undefined ? {} : { gitCommit }),
+        });
+  if (!ok) throw trustRequired(trustName, options.spec, "declined", gitCommit);
+  if (gitCommit === undefined) store.add(trustName);
   return "prompt";
 };

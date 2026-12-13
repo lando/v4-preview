@@ -2,14 +2,16 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSystemErrorName } from "node:util";
+import { displaySource } from "@lando/redaction/source-url";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
 import { type GitRun, credentialNetwork } from "./git-credentials.ts";
 import { type GitTransportOptions, withGitTrust } from "./git-trust.ts";
-import { gitRefCandidates, isLiteralGitRef } from "./locator.ts";
+import { gitRefCandidates, isLiteralGitRef } from "./ref.ts";
+import { gitRepositorySelectors } from "./repository-request.ts";
+import { GitTransportError, gitProcessFailure } from "./transport-error.ts";
 
 export type GitInput = { readonly url: string; readonly ref?: string; readonly signal?: AbortSignal };
 
@@ -25,7 +27,7 @@ export interface HostGitTransport {
 
 export const requireLiteralRef = (input: GitInput): void => {
   if (input.ref !== undefined && !isLiteralGitRef(input.ref))
-    throw new SourceAcquisitionError({
+    throw new GitTransportError({
       message: `Invalid git ref: ${displaySource(input.ref)}`,
       source: displaySource(input.url),
       kind: "invalid-locator",
@@ -92,7 +94,7 @@ export const makeHostGitTransport = (
     requireLiteralRef(input);
     const protocols = gitProtocols(input.url);
     if (protocols === undefined)
-      throw new SourceAcquisitionError({
+      throw new GitTransportError({
         message: "Lando does not fetch Git sources over this URL scheme.",
         source: displaySource(input.url),
         kind: "invalid-locator",
@@ -105,7 +107,7 @@ export const makeHostGitTransport = (
             cmd: "git",
             args: [...(projection?.args ?? []), ...args],
             capture: true,
-            ...(projection?.unsetEnv === undefined ? {} : { unsetEnv: projection.unsetEnv }),
+            unsetEnv: [...gitRepositorySelectors, ...(projection?.unsetEnv ?? [])],
             ...(input.signal === undefined ? {} : { signal: input.signal }),
             env: {
               // Overrides every protocol.*.allow setting in user and system Git config.
@@ -125,16 +127,16 @@ export const makeHostGitTransport = (
               cause.errno !== undefined &&
               cause.errno < 0 &&
               getSystemErrorName(cause.errno) === "ENOENT"
-                ? new SourceAcquisitionError({
+                ? new GitTransportError({
                     kind: "missing-executable",
                     source: displaySource(input.url),
                     message: "Host Git is required for this source but was not found.",
                     remediation: "Install Git on the host and ensure it is on PATH, then retry.",
                   })
-                : acquisitionError(
-                    "fetch-failed",
+                : gitProcessFailure(
                     input.url,
-                    projection?.redact === undefined ? cause : projection.redact(cause.message),
+                    projection?.redact?.(cause.message) ?? cause.message,
+                    projection?.redact === undefined ? cause.remediation : undefined,
                   ),
             ),
           ),
@@ -142,7 +144,7 @@ export const makeHostGitTransport = (
       );
       if (result.exitCode !== 0) {
         const message = result.stderr.trim() || `git failed with exit code ${result.exitCode}`;
-        throw acquisitionError("fetch-failed", input.url, projection?.redact?.(message) ?? message);
+        throw gitProcessFailure(input.url, projection?.redact?.(message) ?? message);
       }
       return result.stdout.trim();
     };

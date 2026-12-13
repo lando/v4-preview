@@ -13,6 +13,7 @@ import type { SourceAcquisitionError, SourceSession } from "@lando/source-acquis
 import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
 import { Effect, Scope } from "effect";
 import type { PluginAddOptions } from "./plugin-add-options";
+import { type PluginGitLocator, acquireGitPlugin } from "./plugin-git";
 
 export const ensurePluginsRoot = async (root: string): Promise<void> => {
   await mkdir(root, { recursive: true });
@@ -62,6 +63,7 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
   readonly pluginsRoot: string;
   readonly session: SourceSession;
   readonly installScope: Scope.Scope;
+  readonly git?: PluginGitLocator;
 }) {
   const { options, pluginsRoot, session, installScope } = input;
   const failure = (
@@ -80,6 +82,45 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
     });
   const mapSource = (phase: "resolve" | "materialize") => (error: SourceAcquisitionError) =>
     failure(sourceOperation(error.kind, phase), error, error.remediation);
+  const stage = Effect.fnUntraced(function* (source: string, parent: string, targetDir: string) {
+    const stagingRoot = yield* Effect.tryPromise({
+      try: async () => {
+        await mkdir(parent, { recursive: true });
+        return mkdtemp(join(parent, ".staging-"));
+      },
+      catch: (cause) => failure("extract", cause),
+    });
+    yield* Scope.addFinalizer(
+      installScope,
+      Effect.promise(() => rm(stagingRoot, { recursive: true, force: true })),
+    );
+    const packageDir = join(stagingRoot, "package");
+    yield* Effect.tryPromise({
+      try: () => cp(source, packageDir, { recursive: true, errorOnExist: true }),
+      catch: (cause) => failure("extract", cause),
+    });
+    const { manifest } = yield* Effect.tryPromise({
+      try: () => validatePluginManifest(packageDir),
+      catch: (cause) => (cause instanceof PluginManifestError ? cause : failure("extract", cause)),
+    });
+    return { packageDir, targetDir, stagingRoot, manifest };
+  });
+  if (input.git !== undefined) {
+    const git = yield* acquireGitPlugin(session, input.git, pluginsRoot, options.expectedGitCommit).pipe(
+      mapFailures((error) =>
+        error._tag === "SourceAcquisitionError" ? mapSource("materialize")(error) : error,
+      ),
+    );
+    // Reinstalls and different packages from one monorepo can share both version
+    // and commit. Never reactivate a prior install's postinstall output.
+    const target = join(pluginsRoot, git.manifest.name, `git-${git.commit}-${crypto.randomUUID()}`);
+    return {
+      ...(yield* stage(git.packageDir, pluginsRoot, target)),
+      git: { spec: options.spec, commit: git.commit },
+      trustName: git.manifest.name,
+      requestedSelector: undefined,
+    };
+  }
   const parsed = yield* Effect.try({
     try: () => parseNpmPackageSpec(options.spec),
     catch: (cause) => failure("resolve", cause),
@@ -128,30 +169,18 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
         }),
     catch: (cause) => failure("resolve", cause),
   });
-  if (options.expectedActivation === undefined && exists)
-    return { created: false, packageDir, stagingRoot: undefined, targetDir: undefined };
+  const npm = {
+    git: undefined,
+    trustName: parsed.name,
+    requestedSelector: options.requestedSelector ?? parsed.version ?? "latest",
+  };
+  if (options.expectedActivation === undefined && exists) {
+    const { manifest } = yield* Effect.tryPromise({
+      try: () => validatePluginManifest(packageDir),
+      catch: (cause) => (cause instanceof PluginManifestError ? cause : failure("extract", cause)),
+    });
+    return { ...npm, manifest, packageDir, stagingRoot: undefined, targetDir: undefined };
+  }
   const snapshot = yield* session.materializeNpm(pin).pipe(mapFailures(mapSource("materialize")));
-  const stagingRoot = yield* Effect.tryPromise({
-    try: async () => {
-      const parent = dirname(packageDir);
-      await mkdir(parent, { recursive: true });
-      return mkdtemp(join(parent, ".staging-"));
-    },
-    catch: (cause) => failure("extract", cause),
-  });
-  yield* Scope.addFinalizer(
-    installScope,
-    Effect.promise(() => rm(stagingRoot, { recursive: true, force: true })),
-  );
-  const extractedPackageDir = join(stagingRoot, "package");
-  yield* Effect.tryPromise({
-    try: () =>
-      cp(join(snapshot.root, "package"), extractedPackageDir, { recursive: true, errorOnExist: true }),
-    catch: (cause) => failure("extract", cause),
-  });
-  yield* Effect.tryPromise({
-    try: () => validatePluginManifest(extractedPackageDir),
-    catch: (cause) => (cause instanceof PluginManifestError ? cause : failure("extract", cause)),
-  });
-  return { created: true, packageDir: extractedPackageDir, targetDir: packageDir, stagingRoot };
+  return { ...npm, ...(yield* stage(join(snapshot.root, "package"), dirname(packageDir), packageDir)) };
 });

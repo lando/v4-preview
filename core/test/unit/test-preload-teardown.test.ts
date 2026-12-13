@@ -341,6 +341,26 @@ describe("runner-owned test roots", () => {
     expect(existsSync(real)).toBe(true);
   });
 
+  test("nested runners reuse the Git configuration in a fallback temp root", async () => {
+    using parent = tempDir("lando-runner-git-fallback-");
+    const missing = join(parent.path, "missing");
+    const env = childEnv({ TMPDIR: missing, TMP: missing, TEMP: missing });
+    const root = await withRunnerOwnedTestRoots({ env, live: false }, async (child) => {
+      const root = child.TMPDIR;
+      if (!root) throw new Error("missing fallback temp directory");
+      const config = join(root, "gitconfig");
+      expect(child.GIT_CONFIG_GLOBAL).toBe(config);
+      expect(readFileSync(config, "utf8")).toBe("[core]\n\texcludesFile =\n");
+      await withRunnerOwnedTestRoots({ env: child, live: false }, async (nested) => {
+        expect(nested.GIT_CONFIG_GLOBAL).toBe(config);
+        expect(nested.XDG_CONFIG_HOME).toBe(join(root, "xdg"));
+      });
+      expect(existsSync(config)).toBe(true);
+      return root;
+    });
+    expect(existsSync(root)).toBe(false);
+  });
+
   test("a generic data root fills the caller-owned slot", async () => {
     using caller = tempDir("lando-runner-caller-");
     const env = childEnv({ LANDO_CONFIG__USER_DATA_ROOT: caller.path });

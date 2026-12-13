@@ -564,14 +564,16 @@ describe("meta:doctor combined report", () => {
           severity: "warning",
           path: [],
           scopes: ["fragment"],
+          source: { file: "/app/.lando.user.ts", layer: "user", path: [] },
           message: "Unknown key.",
         },
       ],
     });
     expect(findings.map((finding) => finding.subject)).toEqual([
       "/app/.lando.yml#services.web",
-      "/app/.lando.yml#(root)",
+      "/app/.lando.user.ts#(root)",
     ]);
+    expect(findings[1]?.context.file).toBe("/app/.lando.user.ts");
   });
 
   test("version constraint producer returns undefined with no Landofile", async () => {

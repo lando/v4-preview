@@ -1,3 +1,4 @@
+import { gitFileStates } from "@lando/git/git-file-states";
 import { NetworkTrust, resolveTrust } from "@lando/http-client/network-trust";
 import {
   type ResolveLandofileIncludesOptions,
@@ -31,7 +32,6 @@ import { Context, Effect, Layer, Option, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { landofileRuntimeInputs, landofileSourcePorts } from "../composition.ts";
 import { hostConfigReadPolicy } from "./config.ts";
-import { gitFileStates } from "./git-file-states.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
 
 const ReadOnlyLandofile = Context.Reference<boolean>("@lando/engine/ReadOnlyLandofile", {

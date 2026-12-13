@@ -1,5 +1,5 @@
 import { dirname, relative, sep } from "node:path";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { escapeDiagnosticText, formatDiagnosticPaths } from "@lando/sdk/renderer";
 import {
   type ConfigLintViolation,
   type ValidationIssueSource,
@@ -27,24 +27,26 @@ const renderViolation = (
   landofilePath?: string,
 ): string => {
   const text = lintComponent(redact);
-  const where =
-    violation.source?.layer === "script"
-      ? text(
-          landofilePath === undefined
-            ? violation.source.file
-            : // Same POSIX form as script help; the "at" line keeps the native absolute path.
-              relative(dirname(landofilePath), violation.source.file).split(sep).join("/"),
-        )
-      : formatPath(violation.path, text);
+  const { source } = violation;
+  const effective =
+    source?.layer === "script"
+      ? landofilePath === undefined
+        ? source.file
+        : relative(dirname(landofilePath), source.file).split(sep).join("/")
+      : formatValidationIssuePath(violation.path);
+  const { primary, authored } = formatDiagnosticPaths(
+    effective,
+    source && formatValidationIssuePath(source.path),
+    violation.displayPath,
+  );
+  const where = primary === "" ? "(root)" : text(primary);
   const lines = [`  ${where}: ${violation.severity} [${text(violation.rule)}] ${text(violation.message)}`];
   const scopeText = violation.scopes?.join(" and ") ?? "";
-  const { source } = violation;
   if (source !== undefined) {
     const line = violation.line === undefined ? "" : `:${violation.line}`;
     const column =
       violation.line === undefined || violation.column === undefined ? "" : `:${violation.column}`;
-    const authored = formatPath(source.path, text);
-    const authoredText = authored === where || source.path.length === 0 ? "" : `, authored as ${authored}`;
+    const authoredText = authored === undefined ? "" : `, authored as ${text(authored)}`;
     const details =
       scopeText.length === 0 ? sourceLabel(source, text) : `${sourceLabel(source, text)}; ${scopeText}`;
     const sourceFile = "file" in source ? source.file : undefined;

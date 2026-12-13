@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { access, mkdtemp, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeHostGitTransport } from "@lando/git/transport";
+import { GitTransportError } from "@lando/git/transport-error";
 import { Effect } from "effect";
 import { SourceAcquisitionError } from "../src/errors.ts";
-import { makeHostGitTransport } from "../src/git.ts";
 import {
   disposeTestSourceStore,
   makeTestProcessRunner,
@@ -200,7 +201,7 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
       });
       await expect(
         transport.resolve?.({ url: new URL("/repo.git", source.url).href }),
-      ).rejects.toBeInstanceOf(SourceAcquisitionError);
+      ).rejects.toBeInstanceOf(GitTransportError);
       expect(reached > 0).toBe(followed);
     } finally {
       for (const [name, value] of Object.entries(inherited)) {
@@ -221,7 +222,7 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
         ref: "main",
         dest: join(destRoot, "tree"),
       });
-      await expect(result).rejects.toBeInstanceOf(SourceAcquisitionError);
+      await expect(result).rejects.toBeInstanceOf(GitTransportError);
       await expect(result).rejects.toHaveProperty("kind", expect.stringMatching(/^(?:fetch-failed|auth)$/u));
     } finally {
       await rm(destRoot, { recursive: true, force: true });

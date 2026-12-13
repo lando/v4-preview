@@ -230,6 +230,20 @@ try {
       />
     </Step>
   </Scenario>
+  <Scenario id="git-include-locator" render={false} reason="A URL with a fragment and an explicit path request the same lock entry, without fetching.">
+    <Step name="verify-authored-repository-and-selector">
+      <Run runtime="library" displayCode="lando app:includes:verify --format=json" code={`{
+const source = "git+file:///recipes.git";
+for (const entry of [source + "@topic/one#fragments/php.yml", "source: " + source + "\n    version: topic/one\n    path: fragments/php.yml"]) {
+  yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: include-demo\nruntime: 4\nincludes:\n  - " + entry + "\n"));
+  const verified = yield* context.runCli("lando app:includes:verify --format=json");
+  expect(JSON.parse(verified.stdout).result.entries).toEqual([
+    { source: source + "/fragments/php.yml", status: "missing", expected: null, actual: "topic/one" },
+  ]);
+}
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Pin a remote include
@@ -243,11 +257,22 @@ includes:
     version: v1.2.0
 ```
 
-`github:acme/lando-shared/fragments/php.yml@v1.2.0` is the same include as
-one string. Git sources can also be `https://`, `git+https://`, `ssh://`,
-`git+ssh://`, or `git@host:owner/repo.git` URLs with the fragment in `path:`;
-put `@ref` after the URL. Lando fetches public `https://` includes itself,
-without host Git. A private repository signs in the way Git does on your host:
+`github:acme/lando-shared/fragments/php.yml@v1.2.0` names the same include
+in one string. Keep the `github:` prefix here. Without it, Lando looks for
+a local file.
+
+For a Git URL, put `@ref` after the repository and the fragment path after
+`#`, or use `version:` and `path:` as above. For example, in
+`deploy@git.example.test:team/shared.git@main#fragments/php.yml`, `deploy`
+is the SSH user and `main` is the branch. Changing from `path:` to `#`
+on the same URL keeps the same lockfile entry. Git sources also accept
+`https://`, `git+https://`, `ssh://`, and `git+ssh://` URLs.
+
+Keep usernames and tokens out of HTTPS URLs. Lando rejects them before
+it fetches the repository or writes a lockfile entry.
+
+Lando fetches public `https://` includes without host Git.
+A private repository signs in the way Git does on your host:
 an SSH URL uses your SSH keys, and an HTTPS URL uses the credentials your Git
 credential helper stores for that server, or your SSH keys if your Git config
 rewrites that server to SSH, through host Git and without any prompt. When

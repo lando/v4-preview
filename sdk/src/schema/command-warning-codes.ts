@@ -344,6 +344,17 @@ export const COMMAND_WARNING_CODES = {
     context: { certsTrusted: "System trust result (false)." },
     owner: "@lando/engine",
   },
+  LANDO_LOCAL_OVERRIDE_GIT: {
+    summary: "Git tracks a local or user Landofile override or does not ignore it.",
+    remediation:
+      "Add the file to .gitignore. If Git already tracks it, run `git rm --cached` on the file to keep the working copy and stage its removal from the repository.",
+    context: {
+      file: "Absolute path to the override.",
+      layer: "Override layer: local or user.",
+      reason: "Git state: local-file-tracked or local-file-not-ignored.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_MACHINE_OWNERSHIP_UNVERIFIED: {
     summary: "Unrecognized provider setup state prevents Lando from proving it created an existing machine.",
     remediation:

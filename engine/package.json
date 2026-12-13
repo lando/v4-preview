@@ -256,6 +256,7 @@
     "./services/execution-identity": "./src/services/execution-identity.ts",
     "./services/feature": "./src/services/feature.ts",
     "./services/file-system": "./src/services/file-system.ts",
+    "./services/git-global-ignore": "./src/services/git-global-ignore.ts",
     "./services/global-services": "./src/services/global-services.ts",
     "./services/host-execution-context": "./src/services/host-execution-context.ts",
     "./services/host-opener": "./src/services/host-opener.ts",
@@ -317,6 +318,7 @@
     "./subsystems/ssh/intent": "./src/subsystems/ssh/intent.ts",
     "./subsystems/ssh/registry": "./src/subsystems/ssh/registry.ts",
     "./template-run/journal": "./src/template-run/journal.ts",
+    "./templates/consent-policy": "./src/templates/consent-policy.ts",
     "./testing/build-source-store": "./src/testing/build-source-store.ts",
     "./testing/container-helper": "./src/testing/container-helper.ts",
     "./testing/downloader": "./src/testing/downloader.ts",
@@ -326,6 +328,7 @@
     "./testing/live-provider-socket": "./src/testing/live-provider-socket.ts",
     "./testing/output-provider": "./src/testing/output-provider.ts",
     "./testing/state-store": "./src/testing/state-store.ts",
+    "./testing/temp-root-reap": "./src/testing/temp-root-reap.ts",
     "./testing/temp-root-retirement": "./src/testing/temp-root-retirement.ts",
     "./version": "./src/version.ts"
   },
@@ -334,6 +337,7 @@
   "dependencies": {
     "@lando/container-runtime": "workspace:*",
     "@lando/data-mover": "workspace:*",
+    "@lando/git": "workspace:*",
     "@lando/http-client": "workspace:*",
     "@lando/landofile": "workspace:*",
     "@lando/paths": "workspace:*",

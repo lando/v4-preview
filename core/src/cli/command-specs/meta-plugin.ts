@@ -2,7 +2,7 @@ import { type PluginAddResult, PluginAddResultSchema } from "@lando/engine/opera
 import { type PluginNewResult, PluginNewResultSchema } from "@lando/engine/operations/plugin-scaffold";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { NotImplementedError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import { pluginAdd, renderPluginAddResult } from "../commands/plugin-add";
@@ -76,14 +76,15 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
         new NotImplementedError({
           message: "meta:plugin:add requires a plugin spec argument.",
           commandId: "meta:plugin:add",
-          remediation: "Pass an npm package spec, e.g. `lando plugin:add @lando/plugin-php`.",
+          remediation: "Pass an npm package spec or a Git repository, e.g. `lando plugin:add owner/repo`.",
         }),
       );
     }
+    const cli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
     return yield* pluginAdd({
       spec,
-      trust: flags.trust === true,
-      nonInteractive: resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
+      trust: cli && flags.trust === true,
+      nonInteractive: !cli || resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
     });
   }),
   render: (result) => renderPluginAddResult(result),

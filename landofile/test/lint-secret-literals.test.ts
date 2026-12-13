@@ -405,6 +405,7 @@ describe("app config lint", () => {
     );
     return {
       valid: result.valid,
+      violations: result.violations,
       findings: result.violations.filter(({ rule }) => rule === "env.committed-secret-literal"),
       serialized: JSON.stringify(result),
     };
@@ -502,20 +503,62 @@ describe("app config lint", () => {
     expect(findings).toEqual([]);
   });
 
-  test("asks git only about files that hold a credential, from the app root", async () => {
+  test("checks credential files and overrides in one Git query, preferring the credential warning per file", async () => {
     await write(".lando.yml", landofile(`    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n`));
     await write(".lando.local.yml", `services:\n  web:\n    environment:\n      GITHUB_TOKEN: ${CANARY}\n`);
+    await write(".lando.user.ts", "export default { name: 'my-app' };\n");
     await write(".lando.dist.yml", "services:\n  web:\n    environment:\n      APP_ENV: dev\n");
     const asked: (readonly [string, readonly string[]])[] = [];
-    const { findings } = await lint(undefined, (gitRoot, files) => {
+    const { valid, findings, violations, serialized } = await lint(undefined, (gitRoot, files) => {
       asked.push([gitRoot, [...files].sort()]);
       return Effect.succeed(new Map<string, GitFileState>(files.map((file) => [file, "tracked"])));
     });
-    expect(asked).toEqual([[root, [join(root, ".lando.local.yml"), join(root, ".lando.yml")]]]);
+    expect(asked).toEqual([
+      [root, [join(root, ".lando.local.yml"), join(root, ".lando.user.ts"), join(root, ".lando.yml")]],
+    ]);
+    expect(valid).toBe(true);
     expect(findings.map(({ reason }) => reason).sort()).toEqual(["committed-file", "local-file-tracked"]);
+    expect(violations).toHaveLength(3);
+    expect(violations).toContainEqual(
+      expect.objectContaining({
+        rule: "landofile.local-override-git",
+        reason: "local-file-tracked",
+        severity: "warning",
+        scopes: ["fragment"],
+        source: { file: join(root, ".lando.user.ts"), layer: "user", path: [] },
+      }),
+    );
+    expect(serialized).not.toContain(CANARY);
   });
 
-  test("does not ask git when no file holds a credential", async () => {
+  test("a parse error does not hide a tracked override", async () => {
+    const file = join(root, ".lando.user.yml");
+    await write(".lando.yml", "name: demo\n");
+    await write(".lando.user.yml", "bad: [\n");
+    const result = await lint(undefined, () =>
+      Effect.succeed(new Map<string, GitFileState>([[file, "tracked"]])),
+    );
+    expect(result.valid).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: "landofile.local-override-git",
+        reason: "local-file-tracked",
+        source: { file, layer: "user", path: [] },
+      }),
+    );
+  });
+
+  test("ignored and unknown overrides stay quiet", async () => {
+    await write(".lando.yml", "name: demo\n");
+    await write(".lando.local.ts", "export default {};\n");
+    await write(".lando.user.yml", "name: my-app\n");
+    const result = await lint(undefined, () =>
+      Effect.succeed(new Map<string, GitFileState>([[join(root, ".lando.local.ts"), "ignored"]])),
+    );
+    expect(result.violations).toEqual([]);
+  });
+
+  test("does not ask Git without overrides or literal credential candidates", async () => {
     await write(".lando.yml", landofile("    environment:\n      APP_ENV: dev\n"));
     let calls = 0;
     await lint(undefined, () => {

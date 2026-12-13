@@ -368,7 +368,13 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         }),
       );
     }
-    const ownershipStep = dataTreeOwnershipStep(ownershipTrees, storageOwnership);
+    const homeTarget = home?.state === "persisted" ? home.target : undefined;
+    const ownershipStep = dataTreeOwnershipStep(
+      ownershipTrees.map((tree) =>
+        tree.target === homeTarget ? { ...tree, access: "home" as const } : tree,
+      ),
+      storageOwnership,
+    );
     // Features seed the image trees before ownership is prepared for authored build steps.
     const firstAuthoredStep = draft.buildSteps.findIndex(isAuthoredBuildStep);
     const ownershipIndex = firstAuthoredStep === -1 ? draft.buildSteps.length : firstAuthoredStep;
