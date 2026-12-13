@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1063,7 +1063,9 @@ const withScenarioContextInternal = <A, E, R>(
   Effect.scoped(
     Effect.acquireRelease(
       Effect.tryPromise(() =>
-        mkdtemp(join(tmpdir(), `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
+        realpath(tmpdir()).then((root) =>
+          mkdtemp(join(root, `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
+        ),
       ),
       (testDir) => {
         if (process.env.KEEP_SCENARIO_DIRS !== "1") {
