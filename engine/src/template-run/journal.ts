@@ -10,6 +10,7 @@ import {
   canonicalMissingAppRoot,
   withAppMutationLock,
 } from "../operations/app-mutation-lock.ts";
+import { captureLockedTemplateCheckpoint } from "./checkpoint.ts";
 import {
   type Change,
   type EffectAction,
@@ -216,6 +217,24 @@ class LockedTemplateRun {
           const claimed: NextAction = { ...action, token };
           return [claimed, { kind: "claimed", token } as const] as const;
         }),
+    );
+  }
+
+  captureCheckpoint(observed: RunVersion, managedPaths: readonly string[]) {
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        if (
+          session.kind !== "open" ||
+          this.observation?.action !== "checkpoint" ||
+          this.observation.version !== observed
+        )
+          return yield* Effect.fail(runError(this.destination, "A current checkpoint request is required."));
+        const current = yield* this.read;
+        if (current === null || !sameVersion(current, observed))
+          return yield* Effect.fail(runError(this.destination, "This checkpoint request is stale."));
+        const captured = yield* captureLockedTemplateCheckpoint(this.destination, managedPaths);
+        return [captured, session] as const;
+      }),
     );
   }
 
