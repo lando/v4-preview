@@ -84,7 +84,8 @@ export const composeFileContent = (
   if (prefix === null) {
     const parsed = tryParseJsonObject(body);
     if (parsed !== null) {
-      const cleanBody = `${JSON.stringify(parsed, null, 2)}\n`;
+      const { [JSON_MARKER_KEY]: _existing, ...rest } = parsed;
+      const cleanBody = `${JSON.stringify(rest, null, 2)}\n`;
       const markerValue =
         meta?.owner === undefined && !meta?.includeDigest
           ? marker
@@ -93,7 +94,7 @@ export const composeFileContent = (
               ...(meta?.owner === undefined ? {} : { owner: meta.owner }),
               ...(meta?.includeDigest ? { sha256: sha256Hex(cleanBody) } : {}),
             };
-      return `${JSON.stringify({ ...parsed, [JSON_MARKER_KEY]: markerValue }, null, 2)}\n`;
+      return `${JSON.stringify({ ...rest, [JSON_MARKER_KEY]: markerValue }, null, 2)}\n`;
     }
     return normalized;
   }

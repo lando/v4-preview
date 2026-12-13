@@ -57,7 +57,7 @@ export const composeBlock = (
   body: string,
   meta?: { readonly owner?: string; readonly includeDigest?: boolean },
 ): string => {
-  const trimmed = body.replace(/\n+$/u, "");
+  const trimmed = body.replace(/(?:\r?\n)+$/u, "");
   if (meta?.owner === undefined && !meta?.includeDigest) {
     return `${fenceOpen(prefix, marker)}\n${trimmed}\n${fenceClose(prefix, marker)}`;
   }

@@ -115,11 +115,17 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
       );
     }
 
+    const landedPaths = new Set([
+      ...applied,
+      ...actions
+        .filter((item) => item.step === "applied-needs-mode" || item.step === "linked-create")
+        .map((item) => item.entry.path),
+    ]);
     yield* batchIO("recover", () =>
       verifyReadConditions({
         root,
         conditions: journal.readConditions,
-        skipPaths: new Set(applied),
+        skipPaths: landedPaths,
         phase: "recover",
       }),
     ).pipe(

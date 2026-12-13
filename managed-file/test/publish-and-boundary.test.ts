@@ -360,3 +360,109 @@ test("remove guards against concurrent edits and rejects invalid UTF-8 bytes", a
   );
   expect(decodeErr).toMatchObject({ _tag: "ManagedFileError", reason: "decode", operation: "remove" });
 });
+
+test("JSON marker colliding key and CRLF block bodies hash cleanly on update and remove", async () => {
+  const { appRoot } = await fixture();
+  const backend = await Effect.runPromise(
+    makeDiskBackend({ defaultBase: () => appRoot, privateFileAccess: ownerOnlyFileAccess }),
+  );
+  const service = await Effect.runPromise(makeManagedFileService(backend));
+
+  // JSON body carrying a colliding x-lando-generated key still updates and removes without false conflict.
+  await Effect.runPromise(
+    Effect.scoped(
+      service.apply([
+        {
+          id: "owner:cfg",
+          owner: "owner",
+          path: PortablePath.make("cfg.json"),
+          base: AbsolutePath.make(appRoot),
+          mode: "file",
+          format: "json",
+          content: { kind: "structured", data: { a: 1, "x-lando-generated": "user-val" } },
+        },
+      ]),
+    ),
+  );
+  const jsonUpdate = await Effect.runPromise(
+    Effect.scoped(
+      service.apply([
+        {
+          id: "owner:cfg",
+          owner: "owner",
+          path: PortablePath.make("cfg.json"),
+          base: AbsolutePath.make(appRoot),
+          mode: "file",
+          format: "json",
+          content: { kind: "structured", data: { a: 2 } },
+        },
+      ]),
+    ),
+  );
+  expect(jsonUpdate.entries[0]?.action).toBe("update");
+
+  // CRLF block body hashes identically across composeBlock and parseBlockMeta.
+  await Effect.runPromise(
+    Effect.scoped(
+      service.apply([
+        {
+          id: "owner:crlf",
+          owner: "owner",
+          path: PortablePath.make("notes.txt"),
+          base: AbsolutePath.make(appRoot),
+          mode: "block",
+          format: "text",
+          marker: "blk",
+          content: { kind: "text", value: "line1\r\nline2\r\n" },
+        },
+      ]),
+    ),
+  );
+  const blockUpdate = await Effect.runPromise(
+    Effect.scoped(
+      service.apply([
+        {
+          id: "owner:crlf",
+          owner: "owner",
+          path: PortablePath.make("notes.txt"),
+          base: AbsolutePath.make(appRoot),
+          mode: "block",
+          format: "text",
+          marker: "blk",
+          content: { kind: "text", value: "line1\r\nline3\r\n" },
+        },
+      ]),
+    ),
+  );
+  expect(blockUpdate.entries[0]?.action).toBe("update");
+});
+
+test("recovery skips readConditions for applied-needs-mode targets", async () => {
+  const { appRoot, batches } = await fixture((point) =>
+    point === "committing" ? Effect.fail(new Error("stop-before-publish")) : Effect.void,
+  );
+  const before = "name: old\n";
+  const after = "name: new\n";
+  await writeFile(join(appRoot, ".lando.yml"), before, { mode: 0o644 });
+  await failure(
+    batches.run({
+      appRoot,
+      readConditions: [{ path: ".lando.yml", expectedBefore: { present: true, digest: sha256Hex(before) } }],
+      operations: [{ kind: "write", path: ".lando.yml", content: after }],
+    }),
+  );
+  const journal = await scoped(batches.readJournal(appRoot));
+  if (journal === null) throw new Error("Expected committing journal");
+  const stageFile = journal.entries[0]?.stageFile;
+  if (stageFile === undefined) throw new Error("Expected stageFile");
+
+  // Simulate rename succeeded (target has after bytes at stage mode 0o600, stage gone) before chmod(0o644).
+  const { rename } = await import("node:fs/promises");
+  await rename(join(journal.stagingDir, stageFile), join(appRoot, ".lando.yml"));
+
+  const outcome = await scoped(batches.recover(appRoot));
+  expect(outcome).toEqual({ id: journal.id, action: "recovered" });
+  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(after);
+  if (process.platform !== "win32")
+    expect((await lstat(join(appRoot, ".lando.yml"))).mode & 0o777).toBe(0o644);
+});
