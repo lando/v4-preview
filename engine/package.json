@@ -326,6 +326,7 @@
     "./testing/live-provider-socket": "./src/testing/live-provider-socket.ts",
     "./testing/output-provider": "./src/testing/output-provider.ts",
     "./testing/state-store": "./src/testing/state-store.ts",
+    "./testing/temp-root-reap": "./src/testing/temp-root-reap.ts",
     "./testing/temp-root-retirement": "./src/testing/temp-root-retirement.ts",
     "./version": "./src/version.ts"
   },
