@@ -2,7 +2,7 @@
 // @source: docs/guides/source-map-guide.mdx:7
 // @scenario: runs
 // @variant:
-
+// @guide: source-map-guide
 import { test } from "bun:test";
 import { withScenarioContext } from "@lando/core/testing";
 import { Cause, Effect, Exit } from "effect";

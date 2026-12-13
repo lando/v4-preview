@@ -234,7 +234,7 @@ const resolveCell = (
     ),
   );
   const skip = variant?.skip ?? scenario.skip ?? guide.frontmatter.skip;
-  if (!hasBehavior && skip === undefined && !selected.skipOnly)
+  if (scenario.caseSource === undefined && !hasBehavior && skip === undefined && !selected.skipOnly)
     semanticError(guide, scenario, {
       ...variantDetail(variant),
       code: "guide.scenario.no-behavior",
@@ -258,7 +258,7 @@ const resolveCell = (
 };
 
 export const resolveGuide = (guide: ParsedGuide): GuideScenarioAst => {
-  const ids = new Map<string, number>();
+  const ids = new Map<string, GuideScenarioNode>();
   const cells: Array<{ readonly scenarioId: string; readonly resolved: ResolvedScenario }> = [];
   for (const scenario of guide.scenarios) {
     if (scenario.faults !== undefined && (scenario.layer ?? guide.frontmatter.defaultLayer) === "e2e")
@@ -291,9 +291,10 @@ export const resolveGuide = (guide: ParsedGuide): GuideScenarioAst => {
         component: "Scenario",
         prop: "id",
         name: scenario.id,
-        relatedDeclarationLine: previous,
+        relatedDeclarationLine: previous.line,
+        relatedSourcePath: previous.caseSource?.path ?? guide.sourcePath,
       });
-    ids.set(scenario.id, scenario.line);
+    ids.set(scenario.id, scenario);
     for (const variant of variantsOf(guide))
       cells.push({ scenarioId: scenario.id, resolved: resolveCell(guide, scenario, variant) });
   }

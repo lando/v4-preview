@@ -1,11 +1,20 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const generatedRoot = resolve(repoRoot, "test/scenarios/generated/guides");
+import { type DevGuidesWorkspace, makeDevGuidesWorkspace } from "./fixtures/dev-guides-workspace.ts";
 
-setDefaultTimeout(15_000);
+let workspace: DevGuidesWorkspace;
+let repoRoot: string;
+let generatedRoot: string;
+beforeAll(async () => {
+  workspace = await makeDevGuidesWorkspace(resolve(import.meta.dirname, "../../.."));
+  repoRoot = workspace.root;
+  generatedRoot = resolve(repoRoot, "test/scenarios/generated/guides");
+}, 60_000);
+afterAll(async () => {
+  await workspace?.dispose();
+});
 
 const guideContent = (guideId: string, run = '<Run command="{{appName}}" />'): string =>
   [
@@ -56,6 +65,7 @@ const writeGuide = async (guideId: string, content: string): Promise<void> => {
 };
 
 const removeGuide = async (guideId: string): Promise<void> => {
+  await rm(resolve(repoRoot, "docs/guides", `${guideId}.cases.ts`), { force: true });
   await rm(resolve(repoRoot, "docs/guides", `${guideId}.mdx`), { force: true });
   await rm(resolve(repoRoot, "docs/guides", guideId), { force: true, recursive: true });
   await rm(resolve(generatedRoot, guideId), { force: true, recursive: true });
@@ -67,7 +77,11 @@ const runDocsScenario = async (
   const proc = Bun.spawn({
     cmd: [process.execPath, "run", "docs:scenario", ...args],
     cwd: repoRoot,
-    env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+    env: {
+      ...process.env,
+      LANDO_GUIDE_E2E: "0",
+      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+    },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -79,7 +93,39 @@ const runDocsScenario = async (
   return { exitCode, stdout, stderr };
 };
 
-describe("docs:scenario author command", () => {
+describe.serial("docs:scenario author command", () => {
+  test("reports missing, skipped and unadmitted cases without loading the module", async () => {
+    const id = "docs-scenario-case";
+    try {
+      await writeGuide(id, guideContent(id));
+      const source = `docs/guides/${id}.cases.ts`;
+      await Bun.write(
+        resolve(repoRoot, source),
+        `throw new Error("Unexpected case import");
+export const cases = [
+  { id:"later", reason:"Wait for updates", tags:[], layer:"scenario", skip:{ reason:"Deferred check" }, run: () => {} },
+  { id:"live", reason:"Check the version", tags:[], layer:"e2e", run: () => {} },
+];`,
+      );
+      const unknown = await runDocsScenario([id, "--scenario", "typo", "--explain"]);
+      expect(unknown.exitCode).toBe(1);
+      expect(unknown.stderr).toContain(`${id}:typo`);
+      const plan = await runDocsScenario([id, "--scenario", "later", "--explain"]);
+      expect(plan.exitCode).toBe(0);
+      expect(plan.stdout).toContain(`Source: ${source}:3`);
+      const skip = await runDocsScenario([id, "--scenario", "later"]);
+      expect(skip.exitCode).toBe(1);
+      expect(skip.stderr).toContain("Deferred check");
+      const live = await runDocsScenario([id, "--scenario", "live"]);
+      expect(live.exitCode).toBe(1);
+      expect(live.stderr).toContain("LANDO_GUIDE_E2E=1");
+      const ordinary = await runDocsScenario([id, "--scenario", "runs"]);
+      expect(ordinary.exitCode, ordinary.stderr).toBe(0);
+      expect(ordinary.stderr).toContain("1 pass");
+    } finally {
+      await removeGuide(id);
+    }
+  }, 60_000);
   test("runs one green guide and narrows by scenario", async () => {
     const guideId = "docs-scenario-green";
     try {
@@ -92,7 +138,7 @@ describe("docs:scenario author command", () => {
     } finally {
       await removeGuide(guideId);
     }
-  });
+  }, 15_000);
 
   test("returns non-zero when the selected scenario fails", async () => {
     const guideId = "docs-scenario-red";
@@ -110,7 +156,7 @@ describe("docs:scenario author command", () => {
     } finally {
       await removeGuide(guideId);
     }
-  });
+  }, 15_000);
 
   test("prints an explain plan without running tests", async () => {
     const guideId = "docs-scenario-explain";
@@ -131,7 +177,7 @@ Step: run (Variable, Run)
     } finally {
       await removeGuide(guideId);
     }
-  });
+  }, 15_000);
 
   test("prints stable debug details", async () => {
     const guideId = "docs-scenario-debug";
@@ -150,7 +196,7 @@ Step: run (Variable, Run)
     } finally {
       await removeGuide(guideId);
     }
-  });
+  }, 15_000);
 
   test("prints hidden steps and their components in explain and debug output", async () => {
     const guideId = "docs-scenario-hidden";
@@ -173,7 +219,7 @@ Step: run (Variable, Run)
     } finally {
       await removeGuide(guideId);
     }
-  });
+  }, 15_000);
 
   test("rejects unknown and deferred flags with typed remediation", async () => {
     const result = await runDocsScenario(["node-postgres", "--variant=beta"]);
@@ -183,5 +229,5 @@ Step: run (Variable, Run)
     expect(result.stderr).toContain("--variant is not implemented for docs:scenario");
     expect(result.stderr).toContain("not supported");
     expect(result.stderr).not.toContain("Alpha 2");
-  });
+  }, 15_000);
 });

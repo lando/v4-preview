@@ -210,6 +210,8 @@ A guide has to document and demonstrate. Every step and claim on the page must r
 
 A feature's home guide owns every test that drives Lando through its CLI or library API for that feature, including edge cases and regressions the page never mentions. Put an edge case of a flow the page shows in a `<Hidden>` step of that scenario, and a flow the page does not teach, such as a regression for a reported bug, in a `render={false}` scenario. A hidden step must not change what the visible steps show: a reader who runs only the visible steps gets the result the page describes. Each feature has one home guide; other pages that teach it link there instead of repeating its tests. Hidden steps and test-only scenarios are tests, not content: never trim them to tighten a page. Tests that call internal modules directly stay in the owning package's `test/` tree.
 
+Keep declarative checks in MDX. For TypeScript checks, put `<stem>.cases.ts` beside the guide or use `README.cases.ts` in the recipe or template folder. Follow `docs/contributing/guide-authoring.md#write-a-test-only-case-in-typescript` for the typed `cases` array and rerun command.
+
 Fixtures: `docs/guides/<guide-id>/fixtures/<name>/`. Every dir must be referenced by `<UseFixture>`.
 When a fixture file mirrors a code block on the page, mark the fence with `fixture="<name>/<path-inside-fixture>"` so lint keeps them identical.
 Do not override the recipe or service configuration under test in a fixture, including disabling routes, unless the override is the subject of the scenario.

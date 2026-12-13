@@ -108,6 +108,9 @@
       "path": "./tsconfig.test.json"
     },
     {
+      "path": "./tsconfig.guide-cases.json"
+    },
+    {
       "path": "./scripts"
     }
   ]

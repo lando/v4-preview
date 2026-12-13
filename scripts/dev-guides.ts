@@ -2,8 +2,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { relative, resolve } from "node:path";
-
-import { type GuideScenarioAst, buildGuideScenarioAst } from "./build-guide-scenarios.ts";
+import { buildGuideScenarioAst } from "./build-guide-scenarios.ts";
 import {
   dirExists,
   isShuttingDown,
@@ -19,10 +18,12 @@ import {
   parseDevGuidesArgs,
   uniqueSorted,
 } from "./guides/dev-guides-selection.ts";
+import { isRecipeGuideSource, pagePathFor, recipeGuideRoot } from "./guides/discovery.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const GENERATOR_PATH = resolve(import.meta.dirname, "build-guide-scenarios.ts");
 const GUIDE_ROOT = "docs/guides";
+const RECIPE_ROOT = resolve(REPO_ROOT, recipeGuideRoot);
 const DEBOUNCE_MS = 150;
 
 const pluginSrcRoots = async (): Promise<readonly string[]> => {
@@ -40,16 +41,15 @@ const pluginSrcRoots = async (): Promise<readonly string[]> => {
   return roots;
 };
 
-const buildGuideIndex = async (): Promise<{
-  readonly asts: ReadonlyArray<GuideScenarioAst>;
-  readonly allGuideIds: readonly string[];
-  readonly guidePathToId: ReadonlyMap<string, string>;
-}> => {
+const buildGuideIndex = async (): Promise<AffectedGuidesContext> => {
   const asts = await buildGuideScenarioAst(REPO_ROOT);
   const guidePathToId = new Map<string, string>();
-  for (const guide of asts) guidePathToId.set(normalize(guide.sourcePath), guide.frontmatter.id);
+  for (const guide of asts) {
+    guidePathToId.set(normalize(guide.sourcePath), guide.frontmatter.id);
+    const companion = guide.scenarios.find((scenario) => scenario.caseSource)?.caseSource;
+    if (companion) guidePathToId.set(companion.path, guide.frontmatter.id);
+  }
   return {
-    asts,
     allGuideIds: uniqueSorted(asts.map((guide) => guide.frontmatter.id)),
     guidePathToId,
   };
@@ -60,18 +60,13 @@ const writeError = (prefix: string, error: unknown): void => {
   process.stderr.write(`${prefix}: ${detail ?? String(error)}\n`);
 };
 
-const resolveSingleGuideId = (
-  index: { readonly guidePathToId: ReadonlyMap<string, string> },
-  guidePath: string,
-): string | undefined => index.guidePathToId.get(guidePath);
-
 const resolvePinnedGuideIds = (
-  index: { readonly guidePathToId: ReadonlyMap<string, string> },
+  index: AffectedGuidesContext,
   guidePaths: readonly string[],
 ): { readonly ids?: readonly string[] } | { readonly missing: string } => {
   const ids: string[] = [];
   for (const guidePath of guidePaths) {
-    const id = resolveSingleGuideId(index, guidePath);
+    const id = index.guidePathToId.get(guidePath);
     if (id === undefined) return { missing: guidePath };
     ids.push(id);
   }
@@ -83,26 +78,14 @@ const main = async (): Promise<void> => {
   process.once("SIGTERM", requestShutdown);
 
   const options = parseDevGuidesArgs(Bun.argv.slice(2));
-  let index: Awaited<ReturnType<typeof buildGuideIndex>> = {
-    asts: [],
-    allGuideIds: [],
-    guidePathToId: new Map(),
-  };
-  let indexReady = false;
-
-  try {
-    index = await buildGuideIndex();
-    indexReady = true;
-  } catch (error) {
-    writeError("dev:guides: failed to build guide index", error);
-    if (options.once) {
-      process.exitCode = 1;
-      return;
-    }
-  }
-
+  const loadIndex = () =>
+    buildGuideIndex().catch((error) => {
+      writeError("dev:guides: failed to build guide index", error);
+      return undefined;
+    });
+  let index = await loadIndex();
   let initialCode = 1;
-  if (indexReady) {
+  if (index) {
     await pruneOrphanGeneratedGuides(new Set(index.allGuideIds));
 
     const pinned = resolvePinnedGuideIds(index, options.guidePaths);
@@ -126,6 +109,7 @@ const main = async (): Promise<void> => {
 
   const watchedRoots: string[] = [
     resolve(REPO_ROOT, GUIDE_ROOT),
+    RECIPE_ROOT,
     resolve(REPO_ROOT, "core/src"),
     resolve(REPO_ROOT, "engine/src"),
     resolve(REPO_ROOT, "sdk/src"),
@@ -136,41 +120,32 @@ const main = async (): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
 
-  const requeue = (changed: readonly string[]): void => {
-    for (const path of changed) pending.add(path);
-  };
-
   const flush = async (): Promise<void> => {
     if (running || isShuttingDown()) return;
     if (pending.size === 0) return;
     running = true;
+    // A failed parse leaves the index stale until a new filesystem event arrives.
+    const recover = index === undefined;
     const changed = [...pending];
     pending.clear();
     try {
-      try {
-        index = await buildGuideIndex();
-        indexReady = true;
-      } catch (error) {
-        indexReady = false;
-        writeError("dev:guides: failed to build guide index", error);
-        requeue(changed);
-        return;
-      }
-      if (isShuttingDown()) return;
+      index = await loadIndex();
+      if (!index || isShuttingDown()) return;
       await pruneOrphanGeneratedGuides(new Set(index.allGuideIds));
       if (isShuttingDown()) return;
       const guidePath = options.guidePaths[0];
-      const singleGuideId = guidePath === undefined ? undefined : resolveSingleGuideId(index, guidePath);
+      const singleGuideId =
+        guidePath === undefined ? undefined : index.guidePathToId.get(pagePathFor(guidePath));
       if (guidePath !== undefined && singleGuideId === undefined) {
+        index = undefined;
         process.stderr.write(`dev:guides: no guide found at ${guidePath}\n`);
-        requeue(changed);
         return;
       }
-      const ctx: AffectedGuidesContext =
-        singleGuideId === undefined
-          ? { allGuideIds: index.allGuideIds, guidePathToId: index.guidePathToId }
-          : { allGuideIds: index.allGuideIds, guidePathToId: index.guidePathToId, singleGuideId };
-      const affected = uniqueSorted(changed.flatMap((path) => computeAffectedGuides(path, ctx)));
+      const ctx: AffectedGuidesContext = singleGuideId === undefined ? index : { ...index, singleGuideId };
+      const affected =
+        recover && singleGuideId === undefined
+          ? index.allGuideIds
+          : uniqueSorted(changed.flatMap((path) => computeAffectedGuides(path, ctx)));
       const isAll = singleGuideId === undefined && affected.length === index.allGuideIds.length;
       if (isShuttingDown()) return;
       await runIteration(affected, isAll);
@@ -200,7 +175,9 @@ const main = async (): Promise<void> => {
     }
     const basename = filename.split("/").pop() ?? filename;
     if (isEditorNoise(basename)) return;
-    pending.add(normalize(relative(REPO_ROOT, resolve(baseDir, filename))));
+    const path = normalize(relative(REPO_ROOT, resolve(baseDir, filename)));
+    if (baseDir === RECIPE_ROOT && !isRecipeGuideSource(path)) return;
+    pending.add(path);
     schedule();
   };
 
