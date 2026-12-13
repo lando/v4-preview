@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -15,8 +15,6 @@ import { createPluginCommandCatalog } from "../../../src/cli/plugin-command-cata
 import { runCli } from "../../../src/cli/run.ts";
 import { readCliAppCommandCache } from "../../../src/cli/tooling-command-cache.ts";
 import { CliInvocation, type CliInvocationContext } from "../../../src/runtime/invocation-context.ts";
-
-const repo = resolve(import.meta.dirname, "../../../..");
 
 /** A `commandAliases` layer as authored, in a Landofile or the global config. */
 export interface AliasLayer {
@@ -392,5 +390,3 @@ export const advertisedOwner = (rows: ReadonlyArray<HelpRow>, token: string): Ve
     throw new Error(`Unexpected row source ${row.source}`);
   return { owner, id: row.canonicalId };
 };
-
-export const repoRoot = repo;
