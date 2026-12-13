@@ -39,6 +39,30 @@ describe("provider-podman isAvailable", () => {
       },
     });
   });
+
+  test("repeated pings keep the provider selection snapshot without declaring emulation", async () => {
+    const host = { arch: "arm64", os: "linux", emulatedArchitectures: ["linux/amd64"] };
+    const calls: string[] = [];
+    const podmanApi = {
+      ping: Effect.sync(() => {
+        calls.push("ping");
+      }),
+      info: Effect.sync(() => {
+        calls.push("info");
+        return { version: { Version: "6.0.2" }, host };
+      }),
+    };
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "darwin", podmanApi }))),
+    );
+    const snapshot = { state: "running", message: "ready", amd64Registration: "provider-selection" } as const;
+    expect(await Effect.runPromise(provider.getStatus)).toEqual(snapshot);
+    host.emulatedArchitectures = [];
+    expect(await Effect.runPromise(provider.getStatus)).toEqual(snapshot);
+    expect(calls).toEqual(["info", "ping", "ping"]);
+    expect(provider.capabilities.architectureEmulation).toBe(false);
+  });
+
   test("reports available when the Podman API responds to /info", async () => {
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(

@@ -1,3 +1,4 @@
+import { podmanAmd64Registration } from "@lando/container-runtime/capabilities";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import {
   type ManagedStatusPaths,
@@ -26,7 +27,11 @@ export const providerStatus = (options: {
   });
   const probe = options.api?.info ?? Effect.fail(unavailable);
   return probe.pipe(
-    Effect.as({ state: "running" as const, message: "runtime socket reachable" }),
+    Effect.map((info) => ({
+      state: "running" as const,
+      message: "runtime socket reachable",
+      ...podmanAmd64Registration(info, "status-check"),
+    })),
     Effect.catch((error): Effect.Effect<ProviderStatus, ProviderError> => {
       if (!(error instanceof ProviderUnavailableError)) return Effect.fail(error);
       const transport = error.cause;
