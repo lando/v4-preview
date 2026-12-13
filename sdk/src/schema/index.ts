@@ -1,6 +1,15 @@
 export { BuildStepSkipEvent } from "../events/app.ts";
 export { PostGlobalRebuildEvent, PreGlobalRebuildEvent } from "../events/global.ts";
 export { PostHttpCallEvent, PreHttpCallEvent } from "../events/http-call.ts";
+export {
+  ExecutionArtifactRef,
+  ExecutionObservation,
+  ExecutionOperationMetadata,
+  ExecutionPolicy,
+  ExecutionProcessRequest,
+  ExecutionProcessResult,
+  ExecutionSessionOptions,
+} from "../execution/contracts.ts";
 export { override, reset } from "../landofile/merge-directives.ts";
 export * from "./agent-forwarding.ts";
 export * from "./app-plan.ts";
