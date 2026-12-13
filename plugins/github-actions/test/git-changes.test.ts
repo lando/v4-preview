@@ -114,8 +114,36 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     const repo = await forkedRepository(box, { "added.txt": "new" });
     await git(box, repo, ["tag", "main"]);
     await git(box, repo, ["config", "core.warnAmbiguousRefs", "false"]);
+    await git(box, repo, ["config", "color.ui", "always"]);
+    await git(box, repo, ["config", "color.advice", "always"]);
     expect(await failure(repo, "main", "push")).toBe("ambiguous-base");
     expect(await failure(repo, "main~0", "push")).toBe("ambiguous-base");
+
+    // Different Git versions decorate or terminate the diagnostic differently.
+    const withDecoratedWarning = Effect.gen(function* () {
+      const runner = yield* ProcessRunner;
+      const decorated = ProcessRunner.of({
+        ...runner,
+        run: (request) =>
+          runner
+            .run(request)
+            .pipe(
+              Effect.map((result) =>
+                request.args.includes("core.warnAmbiguousRefs=true")
+                  ? { ...result, stderr: `\u001b[33m${result.stderr.trimEnd()}\u001b[0m\r\n` }
+                  : result,
+              ),
+            ),
+      });
+      return yield* readGitChanges({ root: repo, base: "main", event: "push" }).pipe(
+        Effect.flip,
+        Effect.provideService(ProcessRunner, decorated),
+      );
+    });
+    expect(
+      (await Effect.runPromise(withDecoratedWarning.pipe(Effect.provide(processRunnerLayer)))).reason,
+    ).toBe("ambiguous-base");
+
     expect(await push(repo, "refs/heads/main")).toMatchObject({ changedFiles: ["added.txt"] });
     expect(await push(repo, "refs/tags/main")).toMatchObject({ changedFiles: [] });
   });

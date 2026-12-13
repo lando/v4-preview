@@ -59,7 +59,7 @@ const resolveCommit = Effect.fnUntraced(function* (
     rejectAmbiguity ? "--end-of-options" : "--quiet",
     `${revision}^{commit}`,
   ]);
-  if (rejectAmbiguity && /^warning: refname '.*' is ambiguous\.$/mu.test(resolved.stderr))
+  if (rejectAmbiguity && /^warning: refname '.*' is ambiguous\.\r?$/mu.test(Bun.stripANSI(resolved.stderr)))
     return yield* gitChangesError("ambiguous-base");
   const id = resolved.stdout.trimEnd();
   if (resolved.exitCode !== 0 || !isCommitId(id)) return yield* gitChangesError(reason);
