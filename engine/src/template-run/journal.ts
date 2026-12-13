@@ -69,7 +69,11 @@ export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function
   const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
   const bucket = yield* openJournal(appIdentityKey("owner", canonical));
   if ((yield* bucket.get.pipe(mapFailures(journalFailure))) !== null)
-    return yield* Effect.fail(runError(canonical, "An unfinished template run owns this destination."));
+    return yield* new TemplateRunStateError({
+      destination: canonical,
+      message: "An unfinished template run owns this destination.",
+      remediation: "Preserve the project and its journal, or choose another empty destination.",
+    });
 });
 
 interface ReceiptToken extends RunVersion {

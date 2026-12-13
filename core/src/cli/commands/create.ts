@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { type TemplateConsentScope, decideTemplateConsent } from "@lando/engine/templates/consent-policy";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError } from "@lando/sdk/errors";
@@ -148,6 +149,7 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
       files: inventory.map(({ path, rendered }) => ({ path, rendered })),
     };
   const target = yield* inspectDestination(destination);
+  yield* assertNoTemplateRun(target.root);
   if (Object.keys(options.explicit).some((key) => !questions.some(({ name }) => name === key)))
     return yield* new CommandInputValidationError({
       target: "apps:create",
