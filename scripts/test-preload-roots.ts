@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
@@ -21,18 +21,14 @@ const inheritedFiles = [
 ];
 
 const inheritedFixtureInput = (base: string): string | undefined => {
-  // Discovery may start from the supplied path or from getcwd after chdir.
-  for (const start of new Set([resolve(base), realpathSync(base)])) {
-    for (let dir = start; ; dir = dirname(dir)) {
-      const name = inheritedFiles.find((file) => existsSync(join(dir, file)));
-      if (name) return join(dir, name);
-      if (dir === dirname(dir)) break;
-    }
+  for (let dir = base; ; dir = dirname(dir)) {
+    const name = inheritedFiles.find((file) => existsSync(join(dir, file)));
+    if (name) return join(dir, name);
+    if (dir === dirname(dir)) return undefined;
   }
-  return undefined;
 };
 
-const outsideProject = (conflict: string): string => {
+const usableSystemTemp = (problem: string): string => {
   const candidates =
     process.platform === "win32"
       ? [process.env.LOCALAPPDATA, process.env.SystemRoot].flatMap((base) =>
@@ -41,12 +37,14 @@ const outsideProject = (conflict: string): string => {
       : ["/tmp", "/var/tmp"];
   for (const base of candidates) {
     try {
-      if (!inheritedFixtureInput(base)) return mkdtempSync(join(realpathSync(base), "lando-test-roots-"));
+      const real = realpathSync(base);
+      if (!inheritedFixtureInput(resolve(base)) && !inheritedFixtureInput(real))
+        return mkdtempSync(join(real, "lando-test-roots-"));
     } catch {
-      // A system temp directory may be absent or unwritable.
+      // Try the next system temp directory if this one is unusable.
     }
   }
-  throw new Error(`Test fixtures would inherit ${conflict}. No clean writable temporary directory found.`);
+  throw new Error(`${problem} No clean writable temporary directory found.`);
 };
 
 /**
@@ -63,11 +61,27 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
     process.platform === "win32"
       ? env.TEMP || env.TMP || tmpdir()
       : env.TMPDIR || env.TMP || env.TEMP || tmpdir();
-  const conflict = inheritedFixtureInput(base);
-  if (!conflict && unsetKeys.length === 0) return undefined;
-  const root = conflict ? outsideProject(conflict) : mkdtempSync(join(base, "lando-test-roots-"));
-  if (conflict) {
-    // The child and its CLI subprocesses share only the disposable tree.
+  const lexical = resolve(base);
+  let conflict = inheritedFixtureInput(lexical);
+  let root: string | undefined;
+  if (!conflict) {
+    try {
+      const real = realpathSync(lexical);
+      conflict = inheritedFixtureInput(real);
+      if (!conflict && statSync(real).isDirectory()) {
+        if (unsetKeys.length === 0) return undefined;
+        root = mkdtempSync(join(real, "lando-test-roots-"));
+      }
+    } catch {
+      // The configured path may be missing, dangling or unwritable.
+    }
+  }
+  if (!root) {
+    root = usableSystemTemp(
+      conflict
+        ? `Test fixtures would inherit ${conflict}.`
+        : `Cannot use the configured temp directory ${lexical}.`,
+    );
     env.TMPDIR = root;
     if (process.platform === "win32") {
       env.TEMP = root;

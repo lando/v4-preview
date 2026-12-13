@@ -188,6 +188,31 @@ test("nested child inherits and parent keeps the tree", () => {
     expect(existsSync(nested)).toBe(true);
   });
 
+  test.each(["missing", "file"] as const)(
+    "uses a clean temp root when the configured path is a %s entry",
+    (kind) => {
+      using parent = tempDir("lando-preload-bad-temp-");
+      const base = join(parent.path, "configured");
+      if (kind === "file") writeFileSync(base, "not a directory");
+      const child = spawn(
+        [
+          process.execPath,
+          "--preload",
+          "./scripts/test-preload.ts",
+          "-e",
+          'import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; console.log(mkdtempSync(join(tmpdir(), "fixture-")));',
+        ],
+        childEnv({ TMPDIR: base, TEMP: base, TMP: base }),
+      );
+      expect(child.exitCode, child.output).toBe(0);
+      const fixture = child.stdout.trim();
+      expect(fixture).toContain("lando-test-roots-");
+      expect(existsSync(fixture)).toBe(false);
+      if (kind === "file") expect(readFileSync(base, "utf8")).toBe("not a directory");
+      else expect(existsSync(base)).toBe(false);
+    },
+  );
+
   test("caller-set root is never removed", () => {
     using dir = tempDir("lando-teardown-caller-");
     const caller = join(dir.path, "caller");
