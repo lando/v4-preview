@@ -2,98 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Predicate } from "effect";
-
-type ProviderAcceptanceCellId =
-  | "docker-desktop-macos"
-  | "docker-engine-linux"
-  | "docker-engine-linux-latest"
-  | "podman-podman6-linux"
-  | "lando-podman6-linux";
-
-interface CommandResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-interface ProviderAcceptanceCheck {
-  readonly id: string;
-  readonly label: string;
-  readonly outcome: "passed" | "failed";
-  readonly command: readonly string[];
-  readonly evidence: {
-    readonly id: string;
-    readonly exitCode: number;
-    readonly stdout: string;
-    readonly stderr: string;
-  };
-}
-
-interface ProviderAcceptanceReport {
-  readonly cellId: string;
-  readonly outcome: "passed" | "failed" | "skipped";
-  readonly releaseBlocking: boolean;
-  readonly checks: readonly ProviderAcceptanceCheck[];
-  readonly skip?: { readonly kind: string; readonly reason: string; readonly blocksRelease: boolean };
-}
-
-interface AcceptanceModule {
-  readonly buildProviderAcceptancePlan: (cellId: ProviderAcceptanceCellId) => unknown;
-  readonly evaluateProviderAcceptanceReport: (report: unknown) => {
-    readonly exitCode: 0 | 1;
-    readonly reason: string;
-  };
-  readonly preflightProviderAcceptanceCell: (input: {
-    readonly cell: unknown;
-    readonly env: Readonly<Record<string, string | undefined>>;
-    readonly platform: NodeJS.Platform;
-    readonly isSocket: (path: string) => boolean;
-  }) => { readonly available: boolean; readonly reason?: string };
-  readonly runProviderAcceptanceCell: (input: {
-    readonly cell: unknown;
-    readonly runCommand: (command: readonly string[]) => Promise<CommandResult>;
-    readonly prerequisites?: { readonly available: boolean; readonly reason?: string };
-  }) => Promise<ProviderAcceptanceReport>;
-  readonly writeProviderAcceptanceReport: (input: {
-    readonly report: ProviderAcceptanceReport;
-    readonly path: string;
-  }) => Promise<void>;
-}
-
-class AcceptanceModuleShapeError extends Error {
-  constructor() {
-    super("Provider acceptance module did not expose the expected test seam.");
-    this.name = "AcceptanceModuleShapeError";
-  }
-}
-
-const acceptanceModuleKeys = [
-  "buildProviderAcceptancePlan",
-  "evaluateProviderAcceptanceReport",
-  "preflightProviderAcceptanceCell",
-  "runProviderAcceptanceCell",
-  "writeProviderAcceptanceReport",
-] as const satisfies readonly (keyof AcceptanceModule)[];
-
-const isAcceptanceModule = (value: unknown): value is AcceptanceModule =>
-  Predicate.isObjectOrArray(value) &&
-  acceptanceModuleKeys.every((key) => typeof Reflect.get(value, key) === "function");
-
-const loadAcceptanceModule = async (): Promise<AcceptanceModule> => {
-  const moduleUrl = new URL("../../../scripts/provider-matrix-acceptance.ts", import.meta.url);
-  const loaded: unknown = await import(moduleUrl.href);
-  if (!isAcceptanceModule(loaded)) throw new AcceptanceModuleShapeError();
-  return loaded;
-};
-
-const {
-  buildProviderAcceptancePlan,
+import { buildProviderAcceptancePlan } from "../../../scripts/provider-matrix-plan.ts";
+import {
+  type CommandResult,
   evaluateProviderAcceptanceReport,
   preflightProviderAcceptanceCell,
   runProviderAcceptanceCell,
   writeProviderAcceptanceReport,
-} = await loadAcceptanceModule();
+} from "../../../scripts/provider-matrix-report.ts";
 
 let tempDir: string;
 
@@ -121,7 +37,7 @@ const readReport = async (path: string): Promise<unknown> => JSON.parse(await re
 
 describe("provider matrix acceptance reporting", () => {
   test("provider matrix runner records a passing release-blocking Linux cell", async () => {
-    const cellId: ProviderAcceptanceCellId = "lando-podman6-linux";
+    const cellId = "lando-podman6-linux";
 
     const report = await runProviderAcceptanceCell({
       cell: buildProviderAcceptancePlan(cellId),
@@ -169,14 +85,7 @@ describe("provider matrix acceptance reporting", () => {
   });
 
   test("Docker Engine latest cell checks that lando exec creates 0644 files", () => {
-    const cell = buildProviderAcceptancePlan("docker-engine-linux-latest") as {
-      readonly releaseBlocking: boolean;
-      readonly checks: ReadonlyArray<{
-        readonly id: string;
-        readonly label: string;
-        readonly command: readonly string[];
-      }>;
-    };
+    const cell = buildProviderAcceptancePlan("docker-engine-linux-latest");
     expect(cell.releaseBlocking).toBe(false);
     expect(cell.checks.map((check) => check.id)).toEqual([
       "storage-lifecycle",
@@ -295,15 +204,16 @@ describe("provider matrix acceptance reporting", () => {
 
   test("provider matrix evaluation rejects unexpected outcomes", () => {
     const report = {
-      schemaVersion: 1,
+      schemaVersion: 1 as const,
       cellId: "docker-engine-linux",
       provider: "docker",
       engine: "Docker Engine",
       runsOn: "ubuntu-24.04",
       releaseBlocking: true,
-      outcome: "cancelled",
+      outcome: "passed" as const,
       checks: [],
     };
+    Reflect.set(report, "outcome", "cancelled");
 
     expect(() => evaluateProviderAcceptanceReport(report)).toThrow(
       "Unexpected provider acceptance outcome: cancelled",
