@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { sourceCoordinates } from "../src/source-coordinates.ts";
+import { parseLandofile } from "@lando/sdk/landofile";
+import { Effect } from "effect";
+import { authoredSelector, sourceCoordinates } from "../src/source-coordinates.ts";
 
 const source = {
   form: "yaml" as const,
@@ -76,4 +78,27 @@ test.each([
   };
   expect(sourceCoordinates(doc, ["base", "setting"])).toEqual({ line: 2, column: 3 });
   expect(sourceCoordinates(doc, [key, child])).toEqual({});
+});
+
+test.each([
+  ["schedule", "- name: report", "[name=report]"],
+  ["ports", '- name: "api] v2"', '[name="api] v2"]'],
+  ["logs", "- id: worker", "[id=worker]"],
+  ["endpoints", "- name: grpc", "[name=grpc]"],
+  ["schedule", "- name: report\n      - name: report", undefined],
+  ["schedule", "- name: 42", undefined],
+  ["schedule", "- name: invalid.name", undefined],
+  ["ports", '- name: "${NAME}"', undefined],
+  ["logs", "- path: /var/log/output", undefined],
+  ["logs", "- id: worker\n      - path: /var/log/worker", undefined],
+  ["endpoints", "- ui=http:3000", undefined],
+  ["routes", "- hostname: web.lndo.site", undefined],
+  ["x-custom", "- name: report", undefined],
+] as const)("uses only a unique authored identity for %s %s", (list, yaml, match) => {
+  const content = `services:\n  web:\n    ${list}:\n      ${yaml}\n`;
+  const document = Effect.runSync(parseLandofile({ file: "/app/.lando.yml", cwd: "/app", content }));
+  const path = ["services", "web", list, 0, "x.dotted", 1];
+  expect(authoredSelector({ form: "yaml", content }, document, path)).toBe(
+    match === undefined ? undefined : `services.web.${list}${match}["x.dotted"][1]`,
+  );
 });

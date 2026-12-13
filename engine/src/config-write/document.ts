@@ -14,7 +14,7 @@ import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
-import { blockingIssues } from "./write-issues";
+import { blockingIssues, originalIssueSelector } from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -77,7 +77,7 @@ export const validateWrite = Effect.fnUntraced(function* <
   E,
   R,
 >(
-  document: Validation<D, E, R>,
+  document: Validation<D, E, R> & { readonly file: string; readonly dryRun: boolean },
   change: {
     readonly original: Revision;
     readonly candidate: Revision;
@@ -93,11 +93,14 @@ export const validateWrite = Effect.fnUntraced(function* <
     const { value } = yield* captureCommandWarnings(validateRevision(document, change.original, "baseline"));
     existing = Result.isFailure(value) ? value.failure : [];
   }
+  const blocking = blockingIssues(remainingIssues, existing ?? [], change.paths);
+  const stored = (issue: ValidationIssue) =>
+    originalIssueSelector(issue, change.original.tree, document.file);
   return {
     decoded,
-    remainingIssues,
+    remainingIssues: document.dryRun ? remainingIssues.map(stored) : remainingIssues,
     baseline: existing,
-    blocking: blockingIssues(remainingIssues, existing ?? [], change.paths),
+    blocking: blocking.map(stored),
     warnings: evaluated.warnings,
     omitted: evaluated.omitted,
   };
@@ -116,6 +119,7 @@ export const persistMutation = Effect.fnUntraced(function* <
     readonly text: string;
     readonly shouldWrite: boolean;
     readonly decoded: D;
+    readonly remainingIssues?: readonly ValidationIssue[];
     readonly warnings?: readonly CommandWarning[];
     /** What the winning evaluation's own bound dropped, added to the invocation's count. */
     readonly omitted: number;
@@ -127,8 +131,8 @@ export const persistMutation = Effect.fnUntraced(function* <
   yield* republishCommandWarnings(
     [
       ...(mutation.warnings ?? []),
-      ...(Result.isFailure(mutation.decoded)
-        ? [preexistingConfigIssuesWarning(input.file, mutation.decoded.failure)]
+      ...(mutation.remainingIssues?.length
+        ? [preexistingConfigIssuesWarning(input.file, mutation.remainingIssues)]
         : []),
     ],
     { omitted: mutation.omitted },
