@@ -228,6 +228,12 @@ export const CONFIG_LINT_RULES = {
       "A project user the plan deliberately did not realize: an explicit `projectUser: false` opt-out, or a provider that cannot map one container id to the host user.",
     examplePaths: ["services.web.projectUser"],
   },
+  "service.php-eol": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary: "A stock PHP service uses a version that no longer receives upstream security fixes.",
+    examplePaths: ["services.appserver.type"],
+  },
   "service.phpunit-env": {
     stages: ["planning"],
     severities: ["warning"],

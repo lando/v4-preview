@@ -14,6 +14,7 @@ import {
 } from "./framework-env-shadow.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
 import { selectLowPortWarnings } from "./low-port-warning.ts";
+import { phpEolWarnings } from "./php-eol.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvWarnings } from "./phpunit-env-shadow.ts";
 import {
   planHasRailsService,
@@ -65,6 +66,7 @@ export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlanBa
       : undefined;
   yield* publishCommandWarnings([
     ...selectStartWarnings(plan),
+    ...(yield* phpEolWarnings(plan)),
     ...(phpunit === undefined ? [] : selectPhpunitEnvWarnings(plan, phpunit)),
     ...(railsDatabase === undefined ? [] : selectRailsDatabaseWarnings(plan, railsDatabase)),
     ...(frameworkEnv === undefined ? [] : selectFrameworkEnvWarnings(plan, frameworkEnv)),
