@@ -1,6 +1,6 @@
 import { type Stats, constants } from "node:fs";
 import * as fs from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import * as git from "isomorphic-git";
 
 export interface CaptureCheckpointOptions {
@@ -41,7 +41,9 @@ const sameContent = (left: Stats, right: Stats) =>
   left.ctimeMs === right.ctimeMs;
 
 const assertUnredirected = async (path: string) => {
-  if ((await fs.realpath(path)) !== path) throw new Error("Checkpoint path changed while capturing.");
+  // The bundled Git library passes forward slashes even on Windows.
+  if ((await fs.realpath(path)) !== normalize(path))
+    throw new Error("Checkpoint path changed while capturing.");
 };
 
 const readRegular = async (path: string, expected: Stats) => {
