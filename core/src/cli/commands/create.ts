@@ -112,15 +112,6 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
   const { flags } = input;
   const describe = flags.describe === true;
   const dryRun = flags["dry-run"] === true;
-  if (describe && dryRun)
-    return yield* new CommandInputValidationError({
-      target: "apps:create",
-      kind: "flag",
-      field: "dry-run",
-      reason: "conflict",
-      message: "Choose either --describe or --dry-run.",
-      remediation: "Use --describe to see questions, then --dry-run to preview rendered files.",
-    });
   const { cwd } = yield* CliInvocation;
   const options = yield* templateArguments(new Map(), {
     flags,

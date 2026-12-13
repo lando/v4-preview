@@ -4,7 +4,7 @@ import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-l
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { sha256Hex } from "@lando/sdk/digest";
-import { InteractionRequiredError } from "@lando/sdk/errors";
+import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer } from "@lando/sdk/schema";
 import { Effect, Predicate, Schema } from "effect";
@@ -208,6 +208,15 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
     const options = request(input);
     const { ref, flags, tokens } = options;
+    if (flags.describe === true && flags["dry-run"] === true)
+      return yield* new CommandInputValidationError({
+        target: "apps:create",
+        kind: "flag",
+        field: "dry-run",
+        reason: "conflict",
+        message: "Choose either --describe or --dry-run.",
+        remediation: "Use --describe to see questions, then --dry-run to preview rendered files.",
+      });
     if (!ref || parseLocalSourceLocator(ref)) return yield* runTemplate(options, "create");
     if (flags.add === true) return yield* targetError();
     return yield* createGitProject({
