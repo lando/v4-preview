@@ -1,18 +1,13 @@
 import { join } from "node:path";
 import { landofileRuntimeInputs } from "@lando/engine/composition";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
-import {
-  type CompiledTemplateSource,
-  type TemplateScopes,
-  evaluate,
-  invalidManifest,
-} from "@lando/scaffold/template";
+import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import type { TemplateEngine } from "@lando/sdk/template";
 import { Effect } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
-import { type Output, checkOutput, conflict, inventory, policy, readBytes } from "./files";
+import { type Output, checkOutput, conflict, inventory, type loadTemplate, policy, readBytes } from "./files";
 import { mergeContent } from "./merges";
 import { enabled } from "./questions";
 
@@ -67,10 +62,10 @@ const outputPath = Effect.fnUntraced(function* (path: string, scopes: TemplateSc
 });
 
 export const planFiles = Effect.fn("Template.planFiles")(function* (
-  root: string,
-  source: CompiledTemplateSource,
+  template: Effect.Success<ReturnType<typeof loadTemplate>>,
   scopes: TemplateScopes,
 ) {
+  const { source } = template;
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
   const steps = [];
@@ -94,7 +89,14 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       continue;
     }
     const directory = step.files.directory;
-    const paths = yield* inventory(root, directory, source.assignments.includes(index));
+    let paths: readonly string[];
+    if (template.kind === "local") {
+      paths = yield* inventory(template.root, directory, source.assignments.includes(index));
+    } else {
+      const entries = template.directories.get(directory);
+      if (entries === undefined) return yield* Effect.fail(policy(directory));
+      paths = [...entries.keys()];
+    }
     for (const file of paths) {
       const matches = rules.filter((rule) => rule.glob.match(file));
       const when = matches.findLast((rule) => rule.when !== undefined)?.when;
@@ -114,7 +116,14 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       const previous = outputs.get(path);
       if (previous && !replace) return yield* Effect.fail(conflict(path));
       yield* checkOutput(scopes.destination.path, path);
-      const bytes = yield* readBytes(join(root, directory, file));
+      let bytes: Uint8Array;
+      if (template.kind === "local") {
+        bytes = yield* readBytes(join(template.root, directory, file));
+      } else {
+        const stored = template.directories.get(directory)?.get(file);
+        if (stored === undefined) return yield* Effect.fail(policy(file));
+        bytes = Buffer.from(stored, "base64");
+      }
       const content = engine
         ? yield* renderTemplateFile(engine, { path: file, bytes }, { ...scopes })
         : bytes;

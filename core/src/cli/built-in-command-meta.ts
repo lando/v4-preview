@@ -935,7 +935,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "apps:create",
     namespace: "apps",
-    summary: "Create project files from a local directory or a files-only Git template.",
+    summary: "Create project files from a bundled, local, or files-only Git template.",
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["create"],
@@ -1934,7 +1934,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:describe",
     namespace: "meta",
-    summary: "Describe a local template and its questions.",
+    summary: "Describe a bundled or local template and its questions.",
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:describe"],
@@ -1943,7 +1943,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:validate",
     namespace: "meta",
-    summary: "Check a local template and its planned files.",
+    summary: "Check a bundled or local template and its planned files.",
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:validate"],

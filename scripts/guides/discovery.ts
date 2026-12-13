@@ -26,25 +26,32 @@ const walkMdx = async (root: string, dir: string): Promise<ReadonlyArray<string>
   );
   return files.flat().sort((a, b) => a.localeCompare(b));
 };
-const discoverRecipeReadmes = async (root: string): Promise<ReadonlyArray<string>> => {
+const discoverReadmes = async (
+  root: string,
+  dir: "recipes" | "templates",
+): Promise<ReadonlyArray<string>> => {
   let entries: Dirent[];
   try {
-    entries = await readdir(resolve(root, "recipes"), { withFileTypes: true });
+    entries = await readdir(resolve(root, dir), { withFileTypes: true });
   } catch (cause) {
     if (isNotFound(cause)) return [];
     throw cause;
   }
   const candidates = entries
     .filter((entry) => entry.isDirectory())
-    .map((entry) => `recipes/${entry.name}/README.mdx`);
+    .map((entry) => `${dir}/${entry.name}/README.mdx`);
   const existing = await Promise.all(
     candidates.map(async (path) => ((await Bun.file(resolve(root, path)).exists()) ? path : undefined)),
   );
   return existing.filter((path): path is string => path !== undefined);
 };
 export const discoverGuideMdxFiles = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> => {
-  const [guides, recipes] = await Promise.all([walkMdx(root, "docs/guides"), discoverRecipeReadmes(root)]);
-  return [...guides, ...recipes].sort((a, b) => a.localeCompare(b));
+  const [guides, recipes, templates] = await Promise.all([
+    walkMdx(root, "docs/guides"),
+    discoverReadmes(root, "recipes"),
+    discoverReadmes(root, "templates"),
+  ]);
+  return [...guides, ...recipes, ...templates].sort((a, b) => a.localeCompare(b));
 };
 
 /** Fixtures for a guide id resolve here for every guide with that id. */
