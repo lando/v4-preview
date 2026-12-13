@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -250,6 +250,20 @@ test.each(["interruption", "failure"] as const)(
     }
   },
 );
+
+// A control server has no OS process. Even with terminateProcess injected, shutdown
+// probes process.kill(pid, 0). Keep both probes and any accidental signals in memory.
+const expectSyntheticWorkerExitProbe = async <A, E>(
+  operation: Effect.Effect<A, E>,
+  expectedExitProbe: number | undefined,
+): Promise<A> => {
+  using kill = spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("Worker exited"), { code: "ESRCH" });
+  });
+  const result = await Effect.runPromise(operation);
+  expect(kill.mock.calls).toEqual(expectedExitProbe === undefined ? [] : [[expectedExitProbe, 0]]);
+  return result;
+};
 
 const workerRecord = (
   root: string,
@@ -740,7 +754,10 @@ console.log(JSON.stringify({
           bridge === "alive" ? "live" : "dead",
         );
         expect(
-          await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } })),
+          await expectSyntheticWorkerExitProbe(
+            terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } }),
+            base.pid,
+          ),
         ).toBe("terminated");
         expect(shutdowns).toBe(1);
         expect(await Bun.file(workerStatePath(app, { userDataRoot: root })).exists()).toBe(false);
@@ -767,8 +784,9 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, workerRecord(root)));
 
-      const result = await Effect.runPromise(
+      const result = await expectSyntheticWorkerExitProbe(
         terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } }),
+        undefined,
       );
 
       expect(result).toBe("terminated");
@@ -804,8 +822,9 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, control.record));
 
-      const result = await Effect.runPromise(
+      const result = await expectSyntheticWorkerExitProbe(
         terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } }),
+        control.record.pid,
       );
 
       expect(result).toBe("terminated");
@@ -824,7 +843,7 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, control.record));
 
-      await Effect.runPromise(
+      await expectSyntheticWorkerExitProbe(
         startDetachedHostProxyWorker({
           app,
           plan,
@@ -850,6 +869,7 @@ console.log(JSON.stringify({
             },
           }),
         }),
+        control.record.pid,
       );
 
       const record = await readFile(workerStatePath(app, { userDataRoot: root }), "utf8");
@@ -1563,13 +1583,14 @@ console.log(JSON.stringify({
         }),
         { mode: 0o600 },
       );
-      const session = await Effect.runPromise(
+      const session = await expectSyntheticWorkerExitProbe(
         startDetachedHostProxyWorker({
           app,
           plan,
           paths: { userDataRoot: root },
           shimArtifactPath: await fakeShim(root),
         }),
+        control.record.pid,
       );
       expect(control.shutdowns()).toBe(1);
       expect((await Effect.runPromise(readWorkerRecord(app, { userDataRoot: root })))?.protocolVersion).toBe(
@@ -1588,7 +1609,7 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, control.record));
 
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(root));
+      await expectSyntheticWorkerExitProbe(terminateOwnedHostProxyWorkersInRoot(root), control.record.pid);
 
       expect(control.shutdowns()).toBe(1);
       expect(await Bun.file(workerStatePath(app, { userDataRoot: root })).exists()).toBe(false);
@@ -1619,7 +1640,7 @@ console.log(JSON.stringify({
         { mode: 0o600 },
       );
 
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(root));
+      await expectSyntheticWorkerExitProbe(terminateOwnedHostProxyWorkersInRoot(root), control.record.pid);
 
       expect(control.shutdowns()).toBe(1);
       expect(existsSync(runDir)).toBe(false);
