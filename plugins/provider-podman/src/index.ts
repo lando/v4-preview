@@ -17,6 +17,7 @@ import {
   engineInfoRootless,
   hostProxyCapabilities,
   hostProxyContainerTargets,
+  podmanAmd64Registration,
 } from "@lando/container-runtime/capabilities";
 import {
   assembleContainerRuntimeProvider,
@@ -709,6 +710,7 @@ const assembleRuntimeProvider = (
           );
           return {
             serverVersion,
+            statusObservation: podmanAmd64Registration(info, "provider-selection"),
             crunAdvisory: crunExecAdvisory(info),
             engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
@@ -742,6 +744,7 @@ const assembleRuntimeProvider = (
     yield* conflictCheck;
     const {
       serverVersion,
+      statusObservation,
       crunAdvisory,
       capabilities: baseCapabilities,
       engineIdentity,
@@ -805,7 +808,7 @@ const assembleRuntimeProvider = (
           : listAppliedPlans(options.appliedPlanState).pipe(Effect.map(({ plans }) => plans)),
       setup: Effect.fn("RuntimeProvider.setup")(() => Effect.void),
       getStatus: podmanApi.ping.pipe(
-        Effect.as({ state: "running" as const, message: "ready" }),
+        Effect.as({ state: "running" as const, message: "ready", ...statusObservation }),
         mapFailures((error) =>
           error instanceof ProviderUnavailableError ? unreachablePodman(error) : error,
         ),
