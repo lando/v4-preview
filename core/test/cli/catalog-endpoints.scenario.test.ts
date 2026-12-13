@@ -33,7 +33,6 @@ const refresh = async (root: string, format = "json") => {
       LANDO_USER_CACHE_ROOT: join(root, "cache"),
       LANDO_USER_CONF_ROOT: join(root, "conf"),
       LANDO_PROVIDER: "lando",
-      LANDO_TELEMETRY: "false",
     },
     stdout: "pipe",
     stderr: "pipe",

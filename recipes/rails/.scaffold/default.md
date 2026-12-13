@@ -41,7 +41,7 @@ instead. Rails adds the `sqlite3` gem and uses `storage/development.sqlite3`.
 Lando declares that file on `web` and omits the database service. SQLite uses the
 generated `config/database.yml`; the recipe does not set `PG*` or `DATABASE_URL`
 variables for it.
-See [Use SQLite](../../docs/guides/recipes/rails-workflow.mdx#use-sqlite).
+See [Use SQLite](../../../docs/guides/recipes/rails-workflow.mdx#use-sqlite).
 
 The generated Landofile keeps `framework: rails` and writes `webroot: public`, port `3000`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. It leaves `RAILS_ENV` unset so Rails defaults to `development` while tests select `test`. Edit those fields directly. `port:` sets the endpoint and `PORT`; the Rails preset defaults `BINDING=0.0.0.0`. `rails server` reads both, so it needs no bind flags. An authored `PORT` must equal the planned port or planning fails; `BINDING` remains overridable. `webroot` is Ruby service context, not Rails server configuration.
 
@@ -59,13 +59,13 @@ With PostgreSQL, `web` starts with libpq variables (`PGHOST`, `PGPORT`, `PGUSER`
 
 `lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](../../docs/guides/recipes/rails-workflow.mdx). For test database isolation, see [Run Rails tests](../../docs/guides/recipes/rails-testing.mdx).
+For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](../../../docs/guides/recipes/rails-workflow.mdx). For test database isolation, see [Run Rails tests](../../../docs/guides/recipes/rails-testing.mdx).
 
 ## Choose Redis persistence
 
 Redis keeps data across restarts by default. For disposable caches, set `persist: false` on your Redis service and rebuild. That disables its durable data store, AOF, and RDB snapshots. Don't use it for queues or data you need to keep.
 
-Set `creds.password` on the same service to require authentication. Configure your Rails Redis client with the matching password; `lando redis-cli` authenticates automatically. Verify the change with `lando redis-cli ping` after `lando rebuild`. See [Add Redis](../../docs/guides/services/redis.mdx) for persistence, port, and restart checks.
+Set `creds.password` on the same service to require authentication. Configure your Rails Redis client with the matching password; `lando redis-cli` authenticates automatically. Verify the change with `lando redis-cli ping` after `lando rebuild`. See [Add Redis](../../../docs/guides/services/redis.mdx) for persistence, port, and restart checks.
 
 ## 1. scaffold
 

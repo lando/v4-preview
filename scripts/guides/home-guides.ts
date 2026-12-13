@@ -75,6 +75,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/app-config-translate.ts"],
   },
   {
+    feature: "cli-create-project",
+    guide: "docs/guides/cli/create-project.mdx",
+    sources: [
+      "core/src/cli/command-specs/templates.ts",
+      "core/src/cli/templates/files.ts",
+      "core/src/cli/templates/questions.ts",
+      "core/src/cli/templates/plan.ts",
+      "core/src/cli/templates/merges.ts",
+      "scaffold/src/template.ts",
+    ],
+  },
+  {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
     sources: ["core/src/cli/commands/exec.ts"],
@@ -866,6 +878,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/info-create-config.ts",
       "core/src/cli/commands/info-create-config-render.ts",
       "container-runtime/src/service-create-description.ts",
+    ],
+  },
+  {
+    feature: "wordpress-plugin-sync",
+    guide: "docs/guides/recipes/wordpress-plugin-workflow.mdx",
+    sources: [
+      "core/container-helper/scaffold_wordpress_plugin.go",
+      "core/container-helper/scaffold_wordpress_plugin_site.go",
+      "core/container-helper/scaffold_wordpress_plugin_sync.go",
+      "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
     ],
   },
 ];

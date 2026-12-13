@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ConfigLintResult, ConfigLintViolation } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { type ConfigError, PluginManifestError } from "@lando/sdk/errors";
+import { type ConfigLintResult, type ConfigLintViolation, PluginManifest } from "@lando/sdk/schema";
+import { PluginRegistry } from "@lando/sdk/services";
+import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -22,15 +24,21 @@ const unsupportedType: Finding = ["landofile.service", ["services", "web", "type
 const findings = (result: ConfigLintResult): readonly Finding[] =>
   result.violations.map(({ rule, path }) => [rule, path]);
 
-const lint = async (yaml: string, env: Readonly<Record<string, string>> = {}) => {
+const lint = async (
+  yaml: string,
+  env: Readonly<Record<string, string>> = {},
+  files: Readonly<Record<string, string>> = {},
+  registryLayer: Layer.Layer<PluginRegistry, ConfigError> = Plugins.layer,
+) => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-lint-partial-"));
   try {
     await writeFile(join(cwd, ".lando.yml"), yaml);
+    for (const [file, content] of Object.entries(files)) await writeFile(join(cwd, file), content);
     return await Effect.runPromise(
       appConfigLint({
         cwd,
         templates: { modules: [], context: { env, scope: "test", bootstrapLevel: "minimal" } },
-      }).pipe(Effect.provide(Plugins.layer), Effect.provide(makeTestStateStore().layer)),
+      }).pipe(Effect.provide(registryLayer), Effect.provide(makeTestStateStore().layer)),
     );
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -137,11 +145,12 @@ networks:
     expected: [missingEnv],
   },
   {
-    title: "keeps fragment checks but does not assume the contents of a missing include",
+    title: "keeps fragment checks and reports a winning literal past a missing include",
     yaml: `includes: [./missing.yml]\nservices:\n${badType}    wrongkey: true\n`,
     expected: [
       ["landofile.validation", ["services", "web", "wrongkey"]],
       ["landofile.load", ["includes", 0]],
+      unsupportedType,
     ],
   },
 ])("$title", async ({ yaml, expected }) => {
@@ -290,3 +299,135 @@ test.each(["services.missing.port", "services[app.name].port"])(
     ]);
   },
 );
+
+const missingInclude = "includes: [./missing.yml]\n";
+const unknownService = `services:\n${badType}`;
+const knownService = "services:\n  web:\n    type: nginx\n";
+
+test.each([
+  {
+    title: "higher missing include may override lower root literal",
+    yaml: unknownService,
+    files: { ".lando.local.yml": missingInclude },
+    repair: { "missing.yml": knownService },
+    expected: false,
+  },
+  {
+    title: "higher root body wins over its own missing include",
+    yaml: knownService,
+    files: { ".lando.local.yml": missingInclude + unknownService },
+    repair: { "missing.yml": knownService },
+    expected: true,
+  },
+  {
+    title: "higher unread root may replace the service",
+    yaml: unknownService,
+    files: { ".lando.local.yml": "services: [\n" },
+    repair: { ".lando.local.yml": knownService },
+    expected: false,
+  },
+  {
+    title: "lower unread root cannot replace the canonical type",
+    yaml: unknownService,
+    files: { ".lando.base.yml": "services: [\n" },
+    repair: { ".lando.base.yml": knownService },
+    expected: true,
+  },
+  {
+    title: "higher plain root with an unrelated field keeps the literal",
+    yaml: missingInclude + unknownService,
+    files: { ".lando.local.yml": "services:\n  web:\n    home: false\n" },
+    repair: { "missing.yml": knownService },
+    expected: true,
+  },
+  {
+    title: "higher reset removes the literal",
+    yaml: missingInclude + unknownService,
+    files: { ".lando.local.yml": "services:\n  web: !reset null\n" },
+    repair: { "missing.yml": knownService },
+    expected: false,
+  },
+  {
+    title: "higher override replaces the literal",
+    yaml: missingInclude + unknownService,
+    files: { ".lando.local.yml": "services:\n  web: !override\n    type: nginx\n" },
+    repair: { "missing.yml": knownService },
+    expected: false,
+  },
+])("$title (before and after repair)", async ({ yaml, files, repair, expected }) => {
+  const partial = await lint(`name: demo\n${yaml}`, {}, files);
+  const repaired = await lint(`name: demo\n${yaml}`, {}, { ...files, ...repair });
+  expect(partial.valid).toBe(false);
+  expect(partial.violations).toHaveLength(expected ? 2 : 1);
+  expect(partial.violations[0]?.rule).toBe("landofile.load");
+  expect(findings(partial).filter(([rule]) => rule === "landofile.service")).toEqual(
+    expected ? [unsupportedType] : [],
+  );
+  expect(partial.skipped).toMatchObject([{ stage: "effective", reason: "load-failure" }]);
+  expect(repaired.valid).toBe(!expected);
+  expect(findings(repaired)).toEqual(expected ? [unsupportedType] : []);
+});
+
+const withoutServiceEvaluation = (list: Effect.Effect<readonly PluginManifest[], PluginManifestError>) => {
+  const unexpected = () => Effect.die("Partial lint must not load service or plugin implementations");
+  return Layer.succeed(
+    PluginRegistry,
+    PluginRegistry.of({
+      list,
+      load: unexpected,
+      loadServiceType: unexpected,
+      loadServiceFeature: unexpected,
+      loadAppFeature: unexpected,
+    }),
+  );
+};
+
+test("partial lint checks only surviving unversioned literal types against declarations", async () => {
+  const registry = withoutServiceEvaluation(
+    Effect.succeed([
+      Schema.decodeUnknownSync(PluginManifest)({
+        name: "@lando/lint-test",
+        api: 4,
+        version: "1.0.0",
+        contributes: { serviceTypes: ["vendor:db", "nginx"] },
+      }),
+    ]),
+  );
+  const result = await lint(
+    `name: demo\n${missingInclude}services:
+  custom:
+    type: vendor:db
+  matrix:
+    type: vendor:db:1
+  versioned:
+    type: unregistered:1
+  inferred:
+    home: false
+  dynamic:
+    type: "{{ env.TYPE }}"
+  registered:
+    type: nginx
+  web:
+    type: nginxx
+`,
+    { TYPE: "no-such-type" },
+    {},
+    registry,
+  );
+  expect(findings(result)).toEqual([["landofile.load", ["includes", 0]], unsupportedType]);
+});
+
+test("cannot prove an unsupported type if contribution enumeration fails", async () => {
+  const registry = withoutServiceEvaluation(
+    Effect.fail(
+      new PluginManifestError({
+        message: "Incomplete registry",
+        issues: [],
+        remediation: "Repair plugin registration.",
+      }),
+    ),
+  );
+  const result = await lint(`name: demo\n${missingInclude}${unknownService}`, {}, {}, registry);
+  expect(findings(result)).toEqual([["landofile.load", ["includes", 0]]]);
+  expect(result.skipped).toMatchObject([{ stage: "effective", reason: "load-failure" }]);
+});

@@ -28,10 +28,10 @@ const withTempConfigRoot = async <T>(run: (dir: string) => Promise<T>): Promise<
   }
 };
 
-const loadConfig = () =>
+const loadConfig = (env: Record<string, string>) =>
   Effect.runPromise(
     Effect.flatMap(ConfigService, (configService) => configService.load).pipe(
-      Effect.provide(LandoConfigService.layer),
+      Effect.provide(LandoConfigService.layerWith({ env, sources: { user: true, env: true } })),
     ),
   );
 
@@ -123,9 +123,10 @@ describe("LandoConfigService.layer", () => {
           "",
         ].join("\n"),
       );
-      process.env.LANDO_CONFIG__default_provider_id = "lando";
-
-      const config = await loadConfig();
+      const config = await loadConfig({
+        LANDO_USER_CONF_ROOT: dir,
+        LANDO_CONFIG__default_provider_id: "lando",
+      });
 
       expect(config.userConfRoot === dir).toBe(true);
       expect(config.userDataRoot === "/tmp/lando-data").toBe(true);
@@ -204,7 +205,7 @@ describe("LandoConfigService.layer", () => {
 
   test("missing config.yml returns schema defaults", async () => {
     await withTempConfigRoot(async (dir) => {
-      const config = await loadConfig();
+      const config = await loadConfig({ LANDO_USER_CONF_ROOT: dir });
 
       expect(config.userConfRoot === dir).toBe(true);
       expect(config.telemetry).toEqual({ enabled: true });
@@ -212,9 +213,9 @@ describe("LandoConfigService.layer", () => {
   });
 
   test("config.yml with column-0 comments parses without error", async () => {
-    await withTempConfigRoot(async (_dir) => {
+    await withTempConfigRoot(async (dir) => {
       await writeFile(
-        join(_dir, "config.yml"),
+        join(dir, "config.yml"),
         [
           "# Lando global config",
           "defaultProviderId: docker",
@@ -225,7 +226,7 @@ describe("LandoConfigService.layer", () => {
         ].join("\n"),
       );
 
-      const config = await loadConfig();
+      const config = await loadConfig({ LANDO_USER_CONF_ROOT: dir });
 
       expect(config.defaultProviderId).toBe(ProviderId.make("docker"));
       expect(config.telemetry.enabled).toBe(true);

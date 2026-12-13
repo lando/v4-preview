@@ -150,7 +150,6 @@ describe.skipIf(Bun.which("git") === null)("lando init git source stale fallback
         LANDO_USER_CONF_ROOT: join(root, "conf"),
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
-        LANDO_TELEMETRY: "off",
       };
       const init = async (name: string) => {
         const proc = Bun.spawn({

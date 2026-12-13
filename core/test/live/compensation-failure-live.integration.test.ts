@@ -100,7 +100,6 @@ test.skipIf(target === undefined)(
       runFixtureCli([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], appRoot, {
         ...(binary === undefined ? process.env : inherited),
         ...routeProviderEnv(target),
-        LANDO_TELEMETRY_ENABLED: "false",
       });
     const lando = (args: readonly string[]) => Effect.runPromise(landoCommand(args));
     const initialHostname = `${name}.lndo.site`;

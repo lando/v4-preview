@@ -481,6 +481,8 @@ Read the table with these limits in mind:
 - The scaffold's cleanup section hoists the ordered fences from the cleanup
   step and merges only adjacent fences of the same language. That is a
   rendering choice; it does not change what executes.
+- Write relative links and image paths from the recipe's `README.mdx`.
+  The generator adjusts them for the extra `.scaffold/` directory.
 - Generated tests and both transcript kinds are gitignored. Scaffold READMEs are
   committed, so regenerate them in the same change as the recipe README.
 

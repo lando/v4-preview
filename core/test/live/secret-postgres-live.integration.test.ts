@@ -25,7 +25,6 @@ test.skipIf(!liveEnabled)(
         cwd: root,
         env: {
           ...inherited,
-          LANDO_TELEMETRY_ENABLED: "false",
           [`LANDO_SECRET_${secretId}`]: credential,
         },
         stdin: "ignore",

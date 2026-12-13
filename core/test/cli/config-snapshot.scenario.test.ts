@@ -18,7 +18,7 @@ const fixture = async (body: string) => {
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_USER_CACHE_ROOT: join(root, "cache"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
-        LANDO_TELEMETRY: "false",
+        LANDO_CONFIG__TELEMETRY__ENABLED: "0",
         ...overrides,
       },
       stdout: "pipe",
@@ -33,6 +33,17 @@ const fixture = async (body: string) => {
   };
   return { root, run, close: () => rm(root, { recursive: true, force: true }) };
 };
+
+test("the scrubbed CLI fixture keeps telemetry off even when config enables it", async () => {
+  const temp = await fixture("telemetry:\n  enabled: true\n");
+  try {
+    const result = await temp.run(["config", "telemetry", "status", "--format=json"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).result.telemetry).toEqual({ enabled: false, source: "env" });
+  } finally {
+    await temp.close();
+  }
+});
 
 test.each(
   [

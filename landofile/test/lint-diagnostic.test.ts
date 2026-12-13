@@ -101,3 +101,19 @@ test.each([
   expect(snapshot.result.valid).toBe(false);
   expect(snapshot.diagnostic).toBeUndefined();
 });
+
+test("retains only the proven root type, never a diagnostic or resolved Landofile across a gap", async () => {
+  const file = join(root, ".lando.yml");
+  await writeFile(file, "name: demo\nincludes: [./missing.yml]\nservices:\n  web:\n    type: no-such-type\n");
+  const snapshot = await lint();
+  expect(snapshot.resolved).toBeUndefined();
+  expect(snapshot.diagnostic).toBeUndefined();
+  expect(snapshot.survivingServiceTypes).toMatchObject([
+    {
+      name: "web",
+      type: "no-such-type",
+      document: { file, layer: "canonical" },
+    },
+  ]);
+  expect(snapshot.result.skipped).toMatchObject([{ stage: "effective", reason: "load-failure" }]);
+});

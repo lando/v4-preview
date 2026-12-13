@@ -656,6 +656,33 @@ Flags:
 | `--service, -s` | Select a service whose storage to reset (repeatable). |
 | `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
+## `lando apps:create`
+
+Create project files from a local template.
+
+Aliases: `lando create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | Output directory. |
+| `template` | Local template directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--describe` | Show the template questions without applying it. |
+| `--dry-run` | Plan the output files without writing them. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--yes, -y` | Use default answers without prompting. |
+
 ## `lando apps:gc`
 
 Report or clean up user apps whose folders no longer exist.
@@ -1641,6 +1668,49 @@ Flags:
 | `--older-than` | Only consider entries unused for at least this many days (default 30). |
 | `--prune` | Remove eligible source-cache entries after rechecking reachability and leases. |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+
+## `lando meta:templates:describe`
+
+Describe a local template and its questions.
+
+Aliases: `lando templates:describe`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `template` | Local template directory. |
+
+## `lando meta:templates:list`
+
+List bundled templates.
+
+Aliases: `lando templates`, `lando templates:list`
+
+## `lando meta:templates:validate`
+
+Check a local template and its planned files.
+
+Aliases: `lando templates:validate`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | Output directory. |
+| `template` | Local template directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--yes, -y` | Use default answers without prompting. |
 
 ## `lando meta:uninstall`
 

@@ -38,6 +38,7 @@ export const tempPodmanRootEnv = (directory: string, endpoint: string) => ({
   LANDO_SHELL_PROFILE: join(directory, "shell-profile"),
   LANDO_PROVIDER: "podman",
   LANDO_CONFIG__default_provider_id: "podman",
+  LANDO_CONFIG__TELEMETRY__ENABLED: "0",
   LANDO_TEST_PODMAN_SOCKET: endpoint,
   DOCKER_HOST: `unix://${endpoint}`,
   LANDO_TEST_DOCKER_SOCKET: undefined,

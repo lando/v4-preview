@@ -58,6 +58,10 @@ if [ -r "/proc/$$/environ" ] && __lando_path=$(
           case $__lando_name in
             "" | [!${SERVICE_ENVIRONMENT_NAME_START}]* | *[!${SERVICE_ENVIRONMENT_NAME_BYTES}]*) continue ;;
           esac
+          # A variable the shell started with is never filled, so only PATH needs decoding.
+          case $__lando_names in
+            *":$__lando_name:"*) [ "$__lando_name" = PATH ] || continue ;;
+          esac
           __lando_encoded=\${__lando_record#*=}
           __lando_rest=$__lando_encoded
           while :; do
@@ -86,7 +90,6 @@ if [ -r "/proc/$$/environ" ] && __lando_path=$(
             # Bash changes shell options immediately when these are assigned.
             POSIXLY_CORRECT | GLOBIGNORE) ;;
             *)
-              case $__lando_names in *":$__lando_name:"*) continue ;; esac
               if eval '[ -z "\${'"$__lando_name"'+x}" ]'; then
                 __lando_value=$(printf '%b_' "$__lando_encoded") || continue
                 __lando_value=\${__lando_value%_}

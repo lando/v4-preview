@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
@@ -293,11 +292,64 @@ describe("shellenv default shell", () => {
 });
 
 describe("shellenv snippet rendering", () => {
+  // An executable file on a mounted Windows drive does not guarantee working WSL interop.
+  const gitBashRunnable = (executable: string, timeout = 5_000): boolean => {
+    const marker = "lando-msys-probe";
+    try {
+      const result = Bun.spawnSync([executable, "--noprofile", "--norc", "-s"], {
+        stdin: new TextEncoder().encode(`printf '%s' ${marker}\n`),
+        stdout: "pipe",
+        stderr: "ignore",
+        timeout,
+        killSignal: "SIGKILL",
+      });
+      return result.success && result.stdout.toString().trim() === marker;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" ||
+          error.code === "EACCES" ||
+          error.code === "ENOEXEC" ||
+          error.code === "EPERM")
+      )
+        return false;
+      throw error;
+    }
+  };
+
+  test.skipIf(process.platform === "win32")(
+    "Git Bash probe distinguishes runnable shells from unavailable executables",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-msys-probe-"));
+      const executable = join(root, "bash.exe");
+      try {
+        expect(gitBashRunnable(executable)).toBe(false);
+        await writeFile(executable, "MZ invalid executable\n", { mode: 0o755 });
+        expect(Bun.which(executable)).not.toBeNull();
+        expect(gitBashRunnable(executable)).toBe(false);
+        await writeFile(executable, "#!/bin/sh\nprintf prefix-lando-msys-probe\n");
+        expect(gitBashRunnable(executable)).toBe(false);
+        await writeFile(executable, "#!/bin/sh\nexec /bin/sh\n");
+        expect(gitBashRunnable(executable)).toBe(true);
+        // Run the probe command but don't exit before its timeout.
+        await writeFile(executable, "#!/bin/sh\n/bin/sh\nexec /bin/sleep 8\n");
+        expect(gitBashRunnable(executable, 500)).toBe(false);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("Git Bash probe propagates unexpected launch errors", () => {
+    expect(() => gitBashRunnable("invalid\0path")).toThrow();
+  });
+
   const gitBash =
     process.platform === "win32"
       ? "C:/Program Files/Git/bin/bash.exe"
       : "/mnt/c/Program Files/Git/bin/bash.exe";
-  test.skipIf(!existsSync(gitBash))(
+  test.skipIf(!["linux", "win32"].includes(process.platform) || !gitBashRunnable(gitBash))(
     "MSYS converts native Windows bin paths once and retains native data-root values",
     async () => {
       const nativeRoot = String.raw`C:\Lando User's\data $store [x]`;

@@ -1,0 +1,199 @@
+import { homedir } from "node:os";
+import { basename, resolve } from "node:path";
+import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
+import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { sha256Hex } from "@lando/sdk/digest";
+import { InteractionRequiredError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { PromptAnswer } from "@lando/sdk/schema";
+import { Effect, Predicate, Schema } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { builtInMeta } from "../built-in-command-meta";
+import type { LandoCommandSpec } from "../spec/command-spec";
+import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { TemplateTargetError, checkDestination, loadTemplate, publish } from "../templates/files";
+import { planFiles } from "../templates/plan";
+import {
+  DescribedQuestion,
+  describeQuestions,
+  resolvePrompts,
+  templateArguments,
+} from "../templates/questions";
+
+const identity = { id: Schema.String, version: Schema.String, source: Schema.Literal("local") };
+const Description = Schema.Struct({
+  ...identity,
+  title: Schema.String,
+  description: Schema.String,
+  target: Schema.String,
+  questions: Schema.Array(DescribedQuestion),
+  values: Schema.Record(Schema.String, Schema.String),
+  steps: Schema.Array(Schema.Unknown),
+});
+const CreateResult = Schema.Struct({
+  ...identity,
+  mode: Schema.Literals(["new", "add"]),
+  instance: Schema.String,
+  destination: Schema.String,
+  dryRun: Schema.Boolean,
+  valid: Schema.Literal(true),
+  answers: Schema.Record(Schema.String, PromptAnswer),
+  files: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      action: Schema.Literals(["render", "copy", "merge"]),
+      digest: Schema.String,
+      replaced: Schema.Boolean,
+    }),
+  ),
+  steps: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      kind: Schema.String,
+      status: Schema.Literals(["planned", "completed", "skipped"]),
+    }),
+  ),
+  messages: Schema.Array(Schema.String),
+  backups: Schema.Array(Schema.String),
+  started: Schema.Literal(false),
+});
+const ResultSchema = Schema.Union([Description, CreateResult]);
+const List = Schema.Struct({
+  templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+});
+export const listSpec: LandoCommandSpec<typeof List.Type> = {
+  ...builtInMeta("meta:templates:list"),
+  resultSchema: List,
+  run: () => Effect.succeed({ templates: [] }),
+  render: () => "No bundled templates. Pass a local directory to lando create.",
+};
+const targetError = () =>
+  new TemplateTargetError({
+    message: "The template does not support this mode or destination.",
+    remediation:
+      "Use a new-project template and a missing or empty destination. This command does not support --add.",
+  });
+
+const runTemplate = Effect.fn("Template.create")(function* (
+  input: unknown,
+  operation: "create" | "describe" | "validate",
+) {
+  const { cwd } = yield* CliInvocation;
+  const args = specArgsOf(input);
+  const flags = specFlagsOf(input);
+  if (flags.add === true) return yield* Effect.fail(targetError());
+  const ref = stringFlag(args, "template");
+  if (!ref)
+    return yield* Effect.fail(
+      new InteractionRequiredError({
+        message: "Choose a template.",
+        promptName: "template",
+        remediation: "Run lando templates or pass a local directory such as ./starter.",
+      }),
+    );
+  const { source, root } = yield* loadTemplate(ref, cwd, homedir());
+  const { id, title, description, version, target, values } = source;
+  const { questions, known } = yield* describeQuestions(source);
+  const identity = { id, version, source: "local" as const };
+  if (operation === "describe" || flags.describe === true)
+    return { ...identity, title, description, target, questions, values, steps: source.steps };
+  const tokens =
+    Predicate.isObject(input) && Schema.is(Schema.Array(Schema.String))(input.parsedArgv)
+      ? input.parsedArgv.slice(1)
+      : typeof args.destination === "string"
+        ? [args.destination]
+        : [];
+  if (target === "existing") return yield* Effect.fail(targetError());
+  const options = yield* templateArguments(questions, known, flags, tokens, cwd, operation);
+  const name = stringFlag(flags, "name");
+  if (name !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name))
+    return yield* Effect.fail(
+      new TemplateTargetError({
+        message: "Invalid project name.",
+        remediation:
+          "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
+      }),
+    );
+  const requested = resolve(cwd, options.destination ?? name ?? ".");
+  yield* checkDestination(requested);
+  const destination = yield* canonicalMissingAppRoot(requested);
+  if (requested !== destination) yield* checkDestination(destination);
+  const mode = "new" as const;
+  const instance = name ?? basename(destination);
+  if (!instance || /[\r\n]/u.test(instance))
+    return yield* Effect.fail(
+      new TemplateTargetError({
+        message: "The destination does not provide a valid project name.",
+        remediation: "Choose a destination with a single-line name or pass --name.",
+      }),
+    );
+  yield* assertNoTemplateRun(destination);
+  const scopes = yield* resolvePrompts(
+    source,
+    {
+      template: { id, version },
+      mode,
+      instance,
+      destination: { path: destination, name: basename(destination) },
+      host: { os: process.platform, arch: process.arch },
+      project: {},
+    },
+    options,
+  );
+  const { outputs, steps, messages } = yield* planFiles(root, source, scopes);
+  const dryRun = operation === "validate" || flags["dry-run"] === true;
+  const backups = dryRun ? [] : yield* publish(destination, outputs);
+  return {
+    ...identity,
+    mode,
+    instance,
+    destination,
+    dryRun,
+    valid: true as const,
+    answers: scopes.answers,
+    files: outputs.map(({ path, content, action, replaced }) => ({
+      path,
+      action,
+      digest: sha256Hex(content),
+      replaced: replaced ?? false,
+    })),
+    steps: steps.map(({ id, kind, active }) => ({
+      id,
+      kind,
+      status: !active ? ("skipped" as const) : dryRun ? ("planned" as const) : ("completed" as const),
+    })),
+    messages,
+    backups,
+    started: false as const,
+  };
+});
+
+function render(result: typeof ResultSchema.Type) {
+  const lines =
+    "questions" in result
+      ? [
+          `${result.title} (${result.id} ${result.version})`,
+          result.description,
+          ...result.questions.map(
+            (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
+          ),
+        ]
+      : [
+          `${result.dryRun ? "Planned" : "Applied"} ${result.id} at ${result.destination}`,
+          ...result.files.map((f) => `${f.action}  ${f.path}`),
+          ...result.messages,
+        ];
+  return lines.map((line) => escapeDiagnosticText(line)).join("\n");
+}
+const templateSpec = (
+  id: "apps:create" | "meta:templates:describe" | "meta:templates:validate",
+  operation: "create" | "describe" | "validate",
+): LandoCommandSpec<typeof ResultSchema.Type> => ({
+  ...builtInMeta(id),
+  resultSchema: ResultSchema,
+  run: (input) => runTemplate(input, operation).pipe(Effect.scoped),
+  render,
+});
+export const createSpec = templateSpec("apps:create", "create");
+export const describeSpec = templateSpec("meta:templates:describe", "describe");
+export const validateSpec = templateSpec("meta:templates:validate", "validate");

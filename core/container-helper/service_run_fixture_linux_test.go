@@ -29,9 +29,6 @@ func TestServiceRunProcess(t *testing.T) {
 	if os.Getenv("LANDO_TEST_SERVICE_RUN") != "1" {
 		return
 	}
-	if started := os.Getenv("LANDO_TEST_SERVICE_STARTED"); started != "" {
-		_ = os.WriteFile(started, []byte("started"), 0o644)
-	}
 	for index, arg := range os.Args {
 		if arg != "--" {
 			continue
@@ -40,14 +37,30 @@ func TestServiceRunProcess(t *testing.T) {
 		if root := os.Getenv("LANDO_TEST_SERVICE_PROC_ROOT"); root != "" {
 			probes.scan = func() ([]execProcessRecord, error) { return execProcessRecordsAt(root, 73) }
 		}
-		if wait := os.Getenv("LANDO_TEST_SERVICE_SCAN_WAIT"); wait != "" {
+		if dir := os.Getenv("LANDO_TEST_QUEUED_STOP_DIR"); dir != "" {
+			// Only this fixture process owns the pipe. Its child inherits the reader.
+			reader, release, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stdin = reader
 			inner := probes.scan
+			scans := 0
 			probes.scan = func() ([]execProcessRecord, error) {
-				for {
-					if _, err := os.Stat(wait); err == nil {
-						break
+				scans++
+				switch scans {
+				case 1:
+					// The pre-launch scan runs after signal.Notify has returned.
+					if err := os.WriteFile(filepath.Join(dir, "started"), []byte("started"), 0o644); err != nil {
+						t.Fatal(err)
 					}
-					time.Sleep(5 * time.Millisecond)
+					serviceWaitFile(t, filepath.Join(dir, "release"), 3*time.Second)
+					// EOF bounds the child's read even if the stop is lost.
+					time.AfterFunc(time.Second, func() { _ = release.Close() })
+				case 2:
+					if _, err := release.WriteString("go\n"); err != nil {
+						t.Fatal(err)
+					}
 				}
 				return inner()
 			}

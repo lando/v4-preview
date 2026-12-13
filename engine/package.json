@@ -316,6 +316,7 @@
     "./subsystems/ssh/api": "./src/subsystems/ssh/api.ts",
     "./subsystems/ssh/intent": "./src/subsystems/ssh/intent.ts",
     "./subsystems/ssh/registry": "./src/subsystems/ssh/registry.ts",
+    "./template-run/journal": "./src/template-run/journal.ts",
     "./testing/build-source-store": "./src/testing/build-source-store.ts",
     "./testing/container-helper": "./src/testing/container-helper.ts",
     "./testing/downloader": "./src/testing/downloader.ts",

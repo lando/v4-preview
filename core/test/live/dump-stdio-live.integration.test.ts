@@ -47,7 +47,7 @@ test.skipIf(!liveEnabled)(
     const fixture = await databaseTransferFixture("pg-dump-stdio");
     const { root, name, secretId, password, marker, lando } = fixture;
     const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
-    const env = { ...inherited, LANDO_TELEMETRY_ENABLED: "false", [`LANDO_SECRET_${secretId}`]: password };
+    const env = { ...inherited, [`LANDO_SECRET_${secretId}`]: password };
     const dash = (args: readonly string[], stdin?: Uint8Array) => spawnDash(root, env, args, stdin);
     const query = ["psql", "--", "-h", "127.0.0.1", "-w", "-tAc"] as const;
     try {
@@ -219,8 +219,7 @@ test.skipIf(!liveEnabled)(
   async () => {
     const fixture = await databaseTransferFixture("mysql-mongo-stdio");
     const { root, name, marker, lando } = fixture;
-    const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
-    const env = { ...inherited, LANDO_TELEMETRY_ENABLED: "false" };
+    const { BUN_BE_BUN: _bunBeBun, ...env } = process.env;
     const dash = (args: readonly string[], stdin?: Uint8Array) => spawnDash(root, env, args, stdin);
     const sql = async (statement: string) => {
       const run = await lando(["mysql", "-Nse", statement]);
