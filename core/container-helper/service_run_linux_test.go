@@ -14,32 +14,43 @@ import (
 
 func TestServiceRunKeepsStopQueuedUntilTheChildExists(t *testing.T) {
 	dir := t.TempDir()
-	ready, gate := filepath.Join(dir, "ready"), filepath.Join(dir, "gate")
+	// Keep the child single-threaded and blocked until the first shutdown scan.
+	// If TERM was never forwarded, stay alive past the two-second stop budget.
 	child := serviceScript(t, dir, "child.sh", `
-echo ready > `+ready+`
-while :; do sleep 0.02; done`)
-	started := filepath.Join(dir, "started")
-	fixture := serviceRunStart(
-		t,
-		[]string{"LANDO_TEST_SERVICE_SCAN_WAIT=" + gate, "LANDO_TEST_SERVICE_STARTED=" + started},
-		"--stop-signal", "15", "--stop-timeout", "2", "--", child,
-	)
-	serviceWaitFile(t, started, 2500*time.Millisecond)
-	serviceWaitCaught(t, fixture.cmd.Process.Pid, syscall.SIGTERM)
+read -r release || exit 1
+echo ready > "$LANDO_TEST_QUEUED_STOP_DIR/ready"
+exec sleep 3`)
+	serviceRunQueuedStop(t, dir, child, 128+int(syscall.SIGTERM))
+}
+
+func TestServiceRunQueuedStopStillAttemptsLaunch(t *testing.T) {
+	// Only an attempted exec discovers that this executable has no interpreter.
+	dir := t.TempDir()
+	child := filepath.Join(dir, "child")
+	if err := os.WriteFile(child, []byte("#!"+filepath.Join(dir, "missing")+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	serviceRunQueuedStop(t, dir, child, 127)
+}
+
+func serviceRunQueuedStop(t *testing.T, dir, child string, want int) {
+	t.Helper()
+	ready := filepath.Join(dir, "ready")
+	fixture := serviceRunStart(t, []string{"LANDO_TEST_QUEUED_STOP_DIR=" + dir},
+		"--stop-signal", "15", "--stop-timeout", "2", "--", child)
+	serviceWaitFile(t, filepath.Join(dir, "started"), 2500*time.Millisecond)
 	// The helper is still inside its pre-launch scan, so the child does not exist.
 	serviceRunStop(t, fixture, syscall.SIGTERM)
 	if _, err := os.Stat(ready); err == nil {
 		t.Fatal("child started before the queued stop was delivered")
 	}
-	if err := os.WriteFile(gate, []byte("go"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "release"), []byte("go"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	released := time.Now()
 	state := serviceRunWait(t, fixture, 5*time.Second)
-	// 143 is the child dying on the queued TERM as soon as it existed; a lost
-	// stop would instead wait out the two-second budget and exit 137.
-	if state.ExitCode() != 128+int(syscall.SIGTERM) {
-		t.Fatalf("exit=%d stderr=%q", state.ExitCode(), fixture.stderr.String())
+	if state.ExitCode() != want {
+		t.Fatalf("exit=%d want=%d stderr=%q", state.ExitCode(), want, fixture.stderr.String())
 	}
 	if elapsed := time.Since(released); elapsed > 800*time.Millisecond {
 		t.Fatalf("helper took %s after the child was released", elapsed)
@@ -167,28 +178,4 @@ func serviceContextSwitches(t *testing.T, pid int) int {
 		total += parsed
 	}
 	return total
-}
-
-func serviceWaitCaught(t *testing.T, pid int, sig syscall.Signal) {
-	t.Helper()
-	path := fmt.Sprintf("/proc/%d/status", pid)
-
-	bit := uint64(1) << (uint(sig) - 1)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		content, err := os.ReadFile(path)
-		if err == nil {
-			for _, line := range strings.Split(string(content), "\n") {
-				if !strings.HasPrefix(line, "SigCgt:") {
-					continue
-				}
-				mask, parseErr := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "SigCgt:")), 16, 64)
-				if parseErr == nil && mask&bit != 0 {
-					return
-				}
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("process %d never caught signal %d", pid, sig)
 }
