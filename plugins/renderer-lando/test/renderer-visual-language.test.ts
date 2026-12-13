@@ -233,10 +233,10 @@ describe("lando renderer visual language", () => {
     const detailRows = frame.filter(
       (line) => line.includes("LANDO_NETWORK_CA_CERTS") || line.includes("NO_PROXY"),
     );
-    expect(detailRows.length).toBeGreaterThan(1);
-    for (const line of detailRows) {
-      expect(line).toStartWith("│   ");
-    }
+    expect(detailRows.map((line) => line.trimEnd())).toEqual([
+      "│   using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem",
+      "│   with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
+    ]);
   });
 
   test("TTY lando output includes ANSI accents while non-TTY fallback remains plain", async () => {
