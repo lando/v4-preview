@@ -66,9 +66,51 @@ Finish the report with separate conclusions for **selected CI** and **broader ac
 
 A fix starts from a failure you've seen on current `main`. Reproduce it in an isolated temp app with the command a user would run, and put the command, its output, and the provider in the PR description or in the issue it closes. Reviewers can then check the fix against the failure, not a description of it.
 
-Before you rework a PR that has been open for a while, rebase it onto current `main` and reproduce the failure again. `main` may already have fixed the problem or changed the code the PR patches. If the failure no longer reproduces, close the PR with the evidence or rework it into what is still needed.
+A PR that has been open for a while needs that proof again before you rework it. Follow [Revalidate an idle PR](#revalidate-an-idle-pr).
 
 A documentation change that works around Lando behavior needs the same proof. Link an open issue that reproduces the failure, and add the hidden tripwire step described in [Pin a known limitation](../guides/authoring/e2e-smoke-scenarios.mdx#pin-a-known-limitation), so the fix fails the scenario and the workaround gets removed. If the failure does not reproduce, drop the workaround.
+
+### Revalidate an idle PR
+
+List the open PRs and what each one is waiting on. Sign in to GitHub CLI, then run this from the repository root:
+
+```bash
+bun run scripts/idle-pr-report.ts
+```
+
+The report reads `lando/v4-preview`; set `GH_REPO` to read another repository. It lists up to 50 open PRs, marks the ones with no substantive change for three days, and puts blockers first. Pass `--idle-days <n>` to change the threshold and `--format=json` for machine output. The `idle-pr-report` workflow runs weekly and on manual dispatch. Open its job summary for the same report.
+
+The report is read-only. It never comments on, labels, closes, or edits a PR, and it does not try to reproduce anything. It summarizes GitHub state so you can choose what to pick up. It is not evidence for the [PR record](#record-pr-evidence).
+
+| Report field | What it tells you |
+| --- | --- |
+| Last substantive change | The newest single-parent commit that changed files, human review, or maintainer comment. This sets the idle mark. |
+| Other activity | Two-parent merges (possible base syncs) and bot discussion or reviews. Neither they nor CI runs reset the idle mark. |
+| Base | How far the head is behind the target branch, the base commit the PR recorded, the target's current tip, and mergeability, which can be unknown. |
+| CI on head | The `ci` run for the exact head commit. `Stale` means a run exists for an older head only; `missing` means no applicable run was found. When the same head was observed at least 24 hours ago without a completed run, the report flags it. Runs waiting for approval do not count as completed. Missing CI is expected on drafts. |
+| Likely fixed on target | CI failed on the PR head, but a target-branch `ci` run finished successfully afterward. The report compares completion times, not run start times. This is a reason to re-test, not proof that the failure is fixed. |
+| Closing issue | GitHub's linked closing issues and their states. `No linked issue` means none were returned. Use `Closes #` in the [PR template](https://github.com/lando/v4-preview/blob/main/.github/pull_request_template.md) when a real issue exists. |
+| Stacked base | The PR for the stack's former or current base branch has merged or closed. For a retargeted PR, the report requires evidence that the same head was already present before the retarget and still trails the target. |
+| Rewritten paths | Paths changed on both sides of the merge base. Overlap calls for a closer look; it does not prove a conflict or a superseded fix. |
+| Rolling PR | An open `<workflow> automation failure` issue for an `automation/*` branch owned by a maintenance workflow in the checkout. That PR is waiting on a fix, not review. |
+
+Treat an unknown value as unknown, not as clean. Then work through the PR you picked up:
+
+1. Reproduce the PR's premise on current `main`, before you rebase. Use an isolated temp app and the command a user would run. `main` may already have fixed the problem or replaced the code the PR patches. If the failure no longer reproduces, close the PR with that evidence, or cut it down to what is still needed.
+2. Compare the PR description with the report. A description can still name a blocker that a later merge removed, or cite a run on an older head. If target CI recovered after the PR failed, re-test the head combined with the current target. [GitHub reruns reuse the original event's `GITHUB_SHA` and `GITHUB_REF`](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs), so rerunning a `pull_request` workflow tests its original merge commit. A new push creates a fresh PR event; the merge queue also tests against current `main`.
+3. Bring the branch up to date with `main` and resolve the conflicts. Revalidate a stack as a unit, starting from the PR at the bottom, because a PR above it inherits whatever went stale below.
+4. Run the focused checks from the repository root:
+
+   ```bash
+   bun run gate:pr
+   bun run test:affected --run
+   ```
+
+5. Run a live check when the change needs one. An image or runtime bump needs the [live start described for stock images](#review-stock-image-updates), and a changed guide install needs its [e2e scenario](#guide-e2e-smoke-subset). Green CI on an old head proves neither.
+6. Get CI on the current head. Mark the PR ready with `gh pr ready`, or [request live guides](#request-live-guides-before-review) on a draft.
+7. Refresh the [PR record](#record-pr-evidence) against the new head and base. Rewrite the description to summarize what changed, why, which issue it closes, and what remains unverified. Link the evidence rather than appending another test log.
+
+If the PR stays a draft, name its owner and what moves it out of draft in the description.
 
 ## Choose the CI tier
 
