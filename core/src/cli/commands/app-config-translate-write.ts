@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { landofileLayerPaths } from "@lando/landofile/layers";
-import { type TransactionOptions, makeManagedFileTransactions } from "@lando/managed-file/transaction";
+import { type BatchOptions, makeManagedFileBatches } from "@lando/managed-file/batch";
 import { resolveLandoRoots } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
@@ -19,7 +19,7 @@ interface WriteTranslateTargetsRequest {
   readonly shape: DocumentSetShape;
   readonly documents: ReadonlyArray<ConfigTranslateDocument>;
   readonly privateFileAccess: PrivateFileAccess;
-  readonly transactionCheckpoint?: TransactionOptions["checkpoint"];
+  readonly transactionCheckpoint?: BatchOptions["checkpoint"];
   readonly onWriteBlocked?: (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>) => Effect.Effect<void>;
 }
 
@@ -97,12 +97,12 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
   );
   const { env, coldConfig } = yield* CliInvocation;
   const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
-  const transactions = makeManagedFileTransactions({
+  const batches = makeManagedFileBatches({
     journalRoot: () => roots.userDataRoot,
     privateFileAccess,
     ...(transactionCheckpoint === undefined ? {} : { checkpoint: transactionCheckpoint }),
   });
-  const receipt = yield* transactions
+  const receipt = yield* batches
     .run({
       appRoot,
       readConditions: [...expectedBefore].map(([path, expectedBefore]) => ({ path, expectedBefore })),

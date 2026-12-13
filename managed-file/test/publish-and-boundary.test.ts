@@ -1,0 +1,336 @@
+import { expect, test } from "bun:test";
+import { link, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { sha256Hex } from "@lando/sdk/digest";
+import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { BATCH_JOURNAL_KEY } from "../src/batch-journal.ts";
+import { managedStateDirForRoot, publishSingleFile } from "../src/publish-index.ts";
+import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
+import { makeSnapshotBoundary } from "../src/snapshot-boundary.ts";
+import { failure, fixture, ownerOnlyFileAccess, scoped } from "./batch-fixture.ts";
+
+const makeBoundary = (dataRoot: string) =>
+  makeSnapshotBoundary({ journalRoot: () => dataRoot, privateFileAccess: ownerOnlyFileAccess });
+
+test("publishSingleFile updates one file with a verified backup and leaves no journal", async () => {
+  const { appRoot, dataRoot } = await fixture();
+  const boundary = makeBoundary(dataRoot);
+  const before = "name: v1\n";
+  await writeFile(join(appRoot, ".lando.yml"), before);
+
+  const result = await Effect.runPromise(
+    publishSingleFile({
+      appRoot,
+      path: ".lando.yml",
+      content: "name: v2\n",
+      expectedBefore: { present: true, digest: sha256Hex(before) },
+      journalRoot: () => dataRoot,
+      privateFileAccess: ownerOnlyFileAccess,
+    }),
+  );
+
+  expect(result).toEqual({ path: ".lando.yml", backup: `.lando.yml.bak.${sha256Hex(before)}` });
+  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe("name: v2\n");
+  expect(await readFile(join(appRoot, result.backup ?? ""), "utf8")).toBe(before);
+  expect(await Effect.runPromise(boundary.pending(appRoot))).toBeNull();
+});
+
+test("publishSingleFile rejects expectedBefore mismatch without mutating the target", async () => {
+  const { appRoot, dataRoot } = await fixture();
+  await writeFile(join(appRoot, ".lando.yml"), "name: current\n");
+
+  const error = await failure(
+    publishSingleFile({
+      appRoot,
+      path: ".lando.yml",
+      content: "name: next\n",
+      expectedBefore: { present: true, digest: sha256Hex("name: stale\n") },
+      journalRoot: () => dataRoot,
+      privateFileAccess: ownerOnlyFileAccess,
+    }),
+  );
+
+  expect(error).toMatchObject({
+    _tag: "ManagedFileTransactionError",
+    reason: "conflict",
+    path: ".lando.yml",
+  });
+  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe("name: current\n");
+});
+
+test("snapshot boundary catches a concurrent batch commit mid-read via generation stamp and retries", async () => {
+  const { appRoot, dataRoot, batches } = await fixture();
+  const boundary = makeBoundary(dataRoot);
+  await writeFile(join(appRoot, "a.yml"), "v1\n");
+  await writeFile(join(appRoot, "b.yml"), "v1\n");
+
+  let attempts = 0;
+  const result = await Effect.runPromise(
+    boundary.withConsistentRead(appRoot, "read-only", () =>
+      Effect.tryPromise(async () => {
+        attempts += 1;
+        const a = await readFile(join(appRoot, "a.yml"), "utf8");
+        if (attempts === 1) {
+          await scoped(
+            batches.run({
+              appRoot,
+              operations: [
+                { kind: "write", path: "a.yml", content: "v2\n" },
+                { kind: "write", path: "b.yml", content: "v2\n" },
+              ],
+            }),
+          );
+        }
+        const b = await readFile(join(appRoot, "b.yml"), "utf8");
+        return { a, b };
+      }),
+    ),
+  );
+
+  expect(attempts).toBe(2);
+  expect(result).toEqual({ a: "v2\n", b: "v2\n" });
+});
+
+test("commit preserves a concurrent user edit made between entries and leaves the journal recoverable", async () => {
+  let rootRef = "";
+  const { appRoot, batches } = await fixture((point, index) =>
+    point === "after-mutation" && index === 0
+      ? Effect.promise(() => writeFile(join(rootRef, "b.txt"), "USER EDIT"))
+      : Effect.void,
+  );
+  rootRef = appRoot;
+  await writeFile(join(appRoot, "a.txt"), "old a");
+  await writeFile(join(appRoot, "b.txt"), "old b");
+
+  const error = await failure(
+    batches.run({
+      appRoot,
+      operations: [
+        { kind: "write", path: "a.txt", content: "new a" },
+        { kind: "write", path: "b.txt", content: "new b" },
+      ],
+    }),
+  );
+
+  expect(error).toMatchObject({
+    _tag: "ManagedFileTransactionError",
+    phase: "commit",
+    reason: "conflict",
+    path: "b.txt",
+  });
+  expect(await readFile(join(appRoot, "a.txt"), "utf8")).toBe("new a");
+  expect(await readFile(join(appRoot, "b.txt"), "utf8")).toBe("USER EDIT");
+  expect(await scoped(batches.pending(appRoot))).toMatchObject({ state: "committing", action: "recover" });
+});
+
+test("rejects escaping paths, symlinked targets, and dangling symlinks on create", async () => {
+  const { appRoot, batches } = await fixture();
+  await symlink(join(appRoot, "missing-target"), join(appRoot, "dangling.yml"));
+
+  const escapeErr = await failure(
+    batches.run({ appRoot, operations: [{ kind: "create", path: "../outside.yml", content: "x" }] }),
+  );
+  expect(escapeErr).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "path" });
+
+  const danglingErr = await failure(
+    batches.run({ appRoot, operations: [{ kind: "create", path: "dangling.yml", content: "x" }] }),
+  );
+  expect(danglingErr).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "path" });
+  expect((await lstat(join(appRoot, "dangling.yml"))).isSymbolicLink()).toBe(true);
+});
+
+test("newer-version and legacy v1/v2 journals fail closed without mutating files", async () => {
+  const { appRoot, dataRoot } = await fixture();
+  const boundary = makeBoundary(dataRoot);
+  const stateDir = managedStateDirForRoot(appRoot, dataRoot);
+  await mkdir(stateDir, { recursive: true, mode: 0o700 });
+  const journalPath = join(stateDir, BATCH_JOURNAL_KEY);
+
+  await writeFile(journalPath, JSON.stringify({ version: 99, data: {} }), { mode: 0o600 });
+  const newerErr = await failure(boundary.ensureConsistent(appRoot));
+  expect(newerErr).toMatchObject({
+    _tag: "ManagedFileTransactionError",
+    reason: "journal",
+    cause: { _tag: "StateStoreError", reason: "newer-version", storedVersion: 99, supportedVersion: 3 },
+  });
+
+  await writeFile(
+    journalPath,
+    JSON.stringify({ version: 2, data: { id: "old", root: appRoot, state: "committing", entries: [] } }),
+    { mode: 0o600 },
+  );
+  const legacyErr = await failure(boundary.ensureConsistent(appRoot));
+  expect(legacyErr).toMatchObject({
+    _tag: "ManagedFileTransactionError",
+    reason: "journal",
+    phase: "inspect",
+  });
+});
+
+test("recovery finishes a create interrupted right after hardlink (nlink=2) and applies final mode", async () => {
+  const { appRoot, batches } = await fixture((point) =>
+    point === "committing" ? Effect.fail(new Error("stop-before-publish")) : Effect.void,
+  );
+  const content = "name: demo\n";
+  await failure(
+    batches.run({
+      appRoot,
+      operations: [{ kind: "create", path: ".lando.yml", content, mode: 0o644 }],
+    }),
+  );
+  const journal = await scoped(batches.readJournal(appRoot));
+  if (journal === null) throw new Error("Expected committing journal");
+  const stageFile = journal.entries[0]?.stageFile;
+  if (stageFile === undefined) throw new Error("Expected stageFile");
+
+  // Simulate a kill immediately after link(stage, target) before unlink(stage) and chmod(0o644).
+  await link(join(journal.stagingDir, stageFile), join(appRoot, ".lando.yml"));
+  expect((await lstat(join(appRoot, ".lando.yml"))).nlink).toBe(2);
+
+  const outcome = await scoped(batches.recover(appRoot));
+  expect(outcome).toEqual({ id: journal.id, action: "recovered" });
+  const targetStats = await lstat(join(appRoot, ".lando.yml"));
+  expect(targetStats.nlink).toBe(1);
+  if (process.platform !== "win32") expect(targetStats.mode & 0o777).toBe(0o644);
+  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(content);
+});
+
+test("snapshot boundary rejects a symlinked app-key state directory on the fast path", async () => {
+  const { root, appRoot, dataRoot } = await fixture();
+  const boundary = makeBoundary(dataRoot);
+  const stateDir = managedStateDirForRoot(appRoot, dataRoot);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  await mkdir(join(dataRoot, "managed-files"), { recursive: true });
+  await symlink(outside, stateDir);
+
+  const error = await failure(boundary.assertReadable(appRoot));
+  expect(error).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "journal", phase: "inspect" });
+});
+
+test("publishSingleFile refuses to write into an active committing batch under the lock", async () => {
+  const { appRoot, dataRoot, batches } = await fixture((point) =>
+    point === "committing" ? Effect.fail(new Error("stop-mid-batch")) : Effect.void,
+  );
+  await writeFile(join(appRoot, ".lando.yml"), "name: v1\n");
+  await failure(
+    batches.run({ appRoot, operations: [{ kind: "write", path: ".lando.yml", content: "name: v2\n" }] }),
+  );
+
+  const error = await failure(
+    publishSingleFile({
+      appRoot,
+      path: ".lando.yml",
+      content: "name: migrate\n",
+      journalRoot: () => dataRoot,
+      privateFileAccess: ownerOnlyFileAccess,
+    }),
+  );
+  expect(error).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "pending-transaction" });
+  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe("name: v1\n");
+  const appEntries = await readdir(appRoot);
+  expect(appEntries.some((name) => name.startsWith(".lando-tmp."))).toBe(false);
+});
+
+test("remove refuses substring markers without prefix or ownership proof, and ensureBlock respects foreign owner", async () => {
+  const { appRoot } = await fixture();
+  const backend = await Effect.runPromise(
+    makeDiskBackend({ defaultBase: () => appRoot, privateFileAccess: ownerOnlyFileAccess }),
+  );
+  const service = await Effect.runPromise(makeManagedFileService(backend));
+
+  await writeFile(join(appRoot, "notes.txt"), "Do not copy lando-generated:foo owner=a sha256=0000\n");
+  const removedSub = await Effect.runPromise(
+    service.remove({ owner: "a", path: PortablePath.make("notes.txt"), base: appRoot }),
+  );
+  expect(removedSub.entries).toEqual([]);
+  expect(await readFile(join(appRoot, "notes.txt"), "utf8")).toContain("Do not copy");
+
+  await writeFile(join(appRoot, "legacy.txt"), "# lando-generated:legacy — managed by Lando\nbody\n");
+  const removedLegacy = await Effect.runPromise(
+    service.remove({ owner: "a", path: PortablePath.make("legacy.txt"), base: appRoot }),
+  );
+  expect(removedLegacy.entries).toEqual([]);
+
+  await Effect.runPromise(
+    Effect.scoped(
+      service.apply([
+        {
+          id: "owner-a:.env",
+          owner: "owner-a",
+          path: PortablePath.make(".env"),
+          base: AbsolutePath.make(appRoot),
+          mode: "block",
+          format: "env",
+          marker: "dotenv",
+          content: { kind: "structured", data: { FOO: "1" } },
+        },
+      ]),
+    ),
+  );
+  const foreignErr = await failure(
+    service.apply([
+      {
+        id: "owner-b:.env",
+        owner: "owner-b",
+        path: PortablePath.make(".env"),
+        base: AbsolutePath.make(appRoot),
+        mode: "block",
+        format: "env",
+        marker: "dotenv",
+        content: { kind: "structured", data: { FOO: "2" } },
+        ensureBlock: { notice: "Owned by B" },
+      },
+    ]),
+  );
+  expect(foreignErr).toMatchObject({ _tag: "ManagedFileError", reason: "conflict" });
+});
+
+test("remove guards against concurrent edits and rejects invalid UTF-8 bytes", async () => {
+  const { appRoot } = await fixture();
+  let mutateTarget: (() => Promise<void>) | undefined;
+  const backend = await Effect.runPromise(
+    makeDiskBackend({
+      defaultBase: () => appRoot,
+      privateFileAccess: ownerOnlyFileAccess,
+      beforeCommitCheck: async () => {
+        const action = mutateTarget;
+        mutateTarget = undefined;
+        if (action !== undefined) await action();
+      },
+    }),
+  );
+  const service = await Effect.runPromise(makeManagedFileService(backend));
+
+  // Concurrent edit before file-mode unlink reports conflict and preserves the edit.
+  const filePath = join(appRoot, "skill.md");
+  await Effect.runPromise(
+    Effect.scoped(
+      service.apply([
+        {
+          id: "owner:skill",
+          owner: "owner",
+          path: PortablePath.make("skill.md"),
+          base: AbsolutePath.make(appRoot),
+          mode: "file",
+          format: "text",
+          content: { kind: "text", value: "v1\n" },
+        },
+      ]),
+    ),
+  );
+  mutateTarget = () => writeFile(filePath, "user concurrent edit\n");
+  const fileRemoved = await Effect.runPromise(
+    service.remove({ owner: "owner", path: PortablePath.make("skill.md"), base: appRoot }),
+  );
+  expect(fileRemoved.entries[0]?.action).toBe("conflict");
+  expect(await readFile(filePath, "utf8")).toBe("user concurrent edit\n");
+
+  // Invalid UTF-8 fails with decode instead of rewriting lossily.
+  await writeFile(join(appRoot, "bad.txt"), Buffer.from([0xff, 0xfe, 0x00]));
+  const decodeErr = await failure(
+    service.remove({ owner: "owner", path: PortablePath.make("bad.txt"), base: appRoot }),
+  );
+  expect(decodeErr).toMatchObject({ _tag: "ManagedFileError", reason: "decode", operation: "remove" });
+});

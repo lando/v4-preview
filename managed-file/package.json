@@ -20,8 +20,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./service": "./src/service.ts",
-    "./transaction": "./src/transaction.ts",
-    "./transaction-guard": "./src/transaction-guard.ts",
+    "./publish": "./src/publish-index.ts",
+    "./batch": "./src/batch.ts",
+    "./batch-journal": "./src/batch-journal.ts",
+    "./snapshot-boundary": "./src/snapshot-boundary.ts",
     "./marker": "./src/marker.ts",
     "./codecs": "./src/codecs.ts",
     "./testing": "./src/testing.ts"

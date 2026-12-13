@@ -1,10 +1,9 @@
 import { withConfigRootResolution } from "@lando/engine/config/roots";
-import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
+import { assertReadableRoot, ensureConsistentRoot } from "@lando/landofile/service";
+import { publishSingleFile } from "@lando/managed-file/publish";
 import { resolveLandoRoots } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ManagedFileTransactionError } from "@lando/sdk/errors";
 import { emitLandofileYamlEither } from "@lando/sdk/landofile";
-import type { ManagedFileTransactionGuard } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -35,32 +34,9 @@ export class AppConfigMigrateCommitError extends Schema.TaggedError<AppConfigMig
   },
 ) {}
 
-/** Dry-run inspects journals without locking; writes recover through ensureConsistent. */
-export const honorMigrationJournal = (
-  guard: (typeof ManagedFileTransactionGuard)["Service"],
-  appRoot: string,
-  dryRun: boolean,
-) => {
-  if (!dryRun) return guard.ensureConsistent(appRoot);
-  return guard.pending(appRoot).pipe(
-    Effect.flatMap((report) =>
-      report === null
-        ? Effect.void
-        : Effect.fail(
-            new ManagedFileTransactionError({
-              reason: report.state === "blocked" ? "blocked" : "checkpoint",
-              phase: "inspect",
-              path: appRoot,
-              cause: report.state === "blocked" ? "invariant" : "interrupted-checkpoint",
-              remediation:
-                report.action === "manual-resolution"
-                  ? "Resolve the blocked transaction."
-                  : "Re-run without --dry-run so recovery can complete.",
-            }),
-          ),
-    ),
-  );
-};
+/** Dry-run inspects readiness without locking; writes recover any interrupted batch first. */
+export const honorMigrationJournal = (appRoot: string, dryRun: boolean) =>
+  dryRun ? assertReadableRoot(appRoot) : ensureConsistentRoot(appRoot);
 
 interface WriteRecipeMigrationRequest {
   readonly appRoot: string;
@@ -88,35 +64,27 @@ export const writeRecipeMigration = Effect.fnUntraced(function* ({
   const { env, coldConfig } = yield* CliInvocation;
   const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: env });
   const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
-  yield* makeManagedFileTransactions({
+  yield* publishSingleFile({
+    appRoot,
+    path: CANONICAL_LANDOFILE,
+    content,
+    expectedBefore: {
+      present: true,
+      digest: new Bun.CryptoHasher("sha256").update(expectedBefore).digest("hex"),
+    },
     journalRoot: () => roots.userDataRoot,
     privateFileAccess,
-  })
-    .run({
-      appRoot,
-      operations: [
-        {
-          kind: "write",
-          path: CANONICAL_LANDOFILE,
-          content,
-          expectedBefore: {
-            present: true,
-            digest: new Bun.CryptoHasher("sha256").update(expectedBefore).digest("hex"),
-          },
-        },
-      ],
-    })
-    .pipe(
-      mapFailures(
-        (error) =>
-          new AppConfigMigrateCommitError({
-            phase: error.phase,
-            reason: error.reason,
-            message: redactor.redactString(
-              `Recipe migration transaction failed (${error.phase}/${error.reason}) at ${error.path}.`,
-            ),
-            remediation: redactor.redactString(error.remediation),
-          }),
-      ),
-    );
+  }).pipe(
+    mapFailures(
+      (error) =>
+        new AppConfigMigrateCommitError({
+          phase: error.phase,
+          reason: error.reason,
+          message: redactor.redactString(
+            `Recipe migration write failed (${error.phase}/${error.reason}) at ${error.path}.`,
+          ),
+          remediation: redactor.redactString(error.remediation),
+        }),
+    ),
+  );
 });

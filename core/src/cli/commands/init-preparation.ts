@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { activeRendererMode } from "@lando/engine/runtime/cli-options";
+import { makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
 import { RecipeMissingAnswerError } from "@lando/sdk/errors";
 import type { PromptBatchOptions, RecipeManifest, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
@@ -101,7 +102,7 @@ type InternalPromptBatchOptions = PromptBatchOptions & {
 };
 
 export const prepareInitApp = async (
-  options: InitAppOptions,
+  options: InitAppOptions & { readonly userDataRoot?: string },
 ): Promise<{
   readonly prepared: PreparedRecipeInit;
   readonly directory: string;
@@ -192,6 +193,17 @@ export const prepareInitApp = async (
         return typeof value === "string" ? [[name, value]] : [];
       }),
   );
+  if (options.userDataRoot !== undefined && options.privateFileAccess !== undefined) {
+    const userDataRoot = options.userDataRoot;
+    const boundary = makeSnapshotBoundary({
+      journalRoot: () => userDataRoot,
+      privateFileAccess: options.privateFileAccess,
+    });
+    await Effect.runPromise(
+      boundary.ensureConsistent(directory),
+      options.signal === undefined ? undefined : { signal: options.signal },
+    );
+  }
   const prepared = await Effect.runPromise(
     prepareRecipeInit({
       compiled,

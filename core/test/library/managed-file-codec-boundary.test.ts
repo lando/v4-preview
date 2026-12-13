@@ -170,6 +170,5 @@ describe("managed-file codec import boundary (constructs no LandoRuntime)", () =
     const mod = await import("@lando/managed-file/codecs");
     expect(mod.encode).toBeFunction();
     expect(mod.decode).toBeFunction();
-    expect(mod.mergeManaged).toBeFunction();
   });
 });

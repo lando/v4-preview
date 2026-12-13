@@ -148,6 +148,7 @@
       "name": "@lando/landofile",
       "version": "0.0.0",
       "dependencies": {
+        "@lando/managed-file": "workspace:*",
         "@lando/paths": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/source-acquisition": "workspace:*",

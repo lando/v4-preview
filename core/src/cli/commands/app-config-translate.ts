@@ -4,8 +4,9 @@ import {
   resolveConfigTranslators,
   runConfigTranslator,
 } from "@lando/landofile/config-translate";
-import { findDiscoveredLandofilePath } from "@lando/landofile/service";
-import type { TransactionOptions } from "@lando/managed-file/transaction";
+import { findDiscoveredLandofilePath, withConsistentRootRead } from "@lando/landofile/service";
+import type { BatchOptions } from "@lando/managed-file/batch";
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   type ConfigError,
   ConfigTranslateError,
@@ -67,7 +68,7 @@ export interface AppConfigTranslateOptions {
    */
   readonly translators?: ReadonlyArray<ConfigTranslatorShape>;
   readonly privateFileAccess?: PrivateFileAccess;
-  readonly transactionCheckpoint?: TransactionOptions["checkpoint"];
+  readonly transactionCheckpoint?: BatchOptions["checkpoint"];
   /** CLI-only presentation hook; the tagged failure and machine payload stay unchanged. */
   readonly onWriteBlocked?: (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>) => Effect.Effect<void>;
 }
@@ -125,11 +126,25 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   }
 
   const appRoot = dirname(inputPath);
-  const discovered = yield* discoverSourceFiles(appRoot);
   const explicit = yield* Effect.all((options.files ?? []).map(parseSourceFilePath));
-  yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
-  const paths = orderSourcePaths(discovered);
-  const documents = yield* readTranslateDocuments(appRoot, paths, explicit);
+  const documents = yield* withConsistentRootRead(appRoot, { readOnly: options.write !== true }, () =>
+    Effect.gen(function* () {
+      const discovered = yield* discoverSourceFiles(appRoot);
+      yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
+      const paths = orderSourcePaths(discovered);
+      return yield* readTranslateDocuments(appRoot, paths, explicit);
+    }),
+  ).pipe(
+    mapFailures((cause) =>
+      cause._tag === "ConfigTranslateError"
+        ? cause
+        : new ConfigTranslateError({
+            message: `Translation ${cause.phase}/${cause.reason}: ${cause.path}`,
+            cause: cause.cause,
+            remediation: cause.remediation,
+          }),
+    ),
+  );
   const files = documents.map((document) => String(document.sourceId));
 
   if (options.detect === true) {
