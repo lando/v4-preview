@@ -10,7 +10,7 @@ export const cases: readonly GuideCase[] = [
   {
     id: "mcp-invocation-path",
     reason: "Verify SQL import and export resolve paths from the MCP call's appPath.",
-    tags: ["mcp", "sql"],
+    tags: ["mcp", "sql", "@smoke"],
     layer: "e2e",
     timeout: 240_000,
     run: (context) =>
