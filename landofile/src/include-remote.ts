@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileLockMismatchError } from "@lando/sdk/errors";
 import { displaySource } from "@lando/source-acquisition";
+import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect } from "effect";
 import type { FragmentResult, NormalizedInclude, ResolveContext } from "./include-context.ts";
 import { LOCK_REMEDIATION } from "./include-context.ts";
@@ -20,6 +21,14 @@ export const fetchGit = async (
   signal: AbortSignal,
 ): Promise<FragmentResult | undefined> => {
   const parsed = parseGitInclude(entry);
+  // The lock parser preserves authored spellings. Only a credential-free repository may reach the store.
+  if (parseGitLocator(parsed.cloneUrl)?.url !== parsed.cloneUrl)
+    throw includeError({
+      message: "Invalid Git include repository.",
+      source: entry.source,
+      kind: "source-unresolved",
+      remediation: "Use a Git URL without credentials or a github:owner/repo reference.",
+    });
   const cache = await requiredSourceCache(ctx, signal);
   const fragment = await readPinnedFragment(entry, ctx, {
     sourceId: parsed.sourceId,

@@ -10,6 +10,7 @@ import {
 } from "./document.ts";
 import type { EditorRunResult } from "./editor.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
+import { originalIssueSelector } from "./write-issues.ts";
 
 export const runEditVerb = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,
@@ -51,8 +52,17 @@ export const runEditVerb = Effect.fnUntraced(function* <
       );
       const decoded = evaluated.value;
       if (Result.isFailure(decoded)) {
+        // The original may be malformed. A failed lookup must never replace the buffer's diagnostics.
+        const tree = decoded.failure.some((issue) => issue.displayPath !== undefined)
+          ? yield* resolveDocumentEffect(input.syntax.parse(source)).pipe(
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
         return yield* Effect.fail(
-          writeValidationErrorFromIssues({ file: input.file, issues: decoded.failure }),
+          writeValidationErrorFromIssues({
+            file: input.file,
+            issues: decoded.failure.map((issue) => originalIssueSelector(issue, tree, input.file)),
+          }),
         );
       }
       const changed = edited.content !== source;

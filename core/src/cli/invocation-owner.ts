@@ -229,7 +229,7 @@ export const resolveInvocationOwner = async (
   if (input.head.headGlobals.length > 0 && (await input.precheckLeadingFlags(input.head.headGlobals)))
     return "handled";
 
-  // A reserved name no registered built-in answers yet (`create`, an unknown `scratch:*`) is nobody's:
+  // A reserved name no registered built-in answers yet (an unknown `scratch:*`) is nobody's:
   // no app discovery, no index read, and no task or plugin takes it.
   if (reserved.kind === "reserved" && reserved.reason === "reserved-name") return { kind: "unknown", token };
 

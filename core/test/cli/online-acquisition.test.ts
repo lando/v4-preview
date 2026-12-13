@@ -19,6 +19,7 @@ const expected = [
   "app:push",
   "app:remote:setup",
   "app:share",
+  "apps:create",
   "apps:init",
   "meta:plugin:add",
   "meta:recipes:describe",
@@ -40,7 +41,7 @@ const lifecycle = Effect.fnUntraced(function* <A, E, R>(body: Effect.Effect<A, E
   return completed.value;
 });
 
-test("only the eleven acquisition commands declare onlineAcquisition and project it to the registry", () => {
+test("only acquisition commands declare onlineAcquisition and project it to the registry", () => {
   expect(
     builtInCommandEntries
       .filter(({ meta }) => meta.onlineAcquisition === true)

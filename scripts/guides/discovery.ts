@@ -35,12 +35,15 @@ export const isRecipeGuideSource = (path: string): boolean => {
   const id = path.split("/")[1];
   return !!id && pagePathFor(path) === recipePage(id);
 };
-export const discoverRecipeSources = async (root: string): Promise<ReadonlyArray<string>> => {
-  const entries = await sourceEntries(root, recipeGuideRoot);
+const discoverCatalogSources = async (
+  root: string,
+  dir: "recipes" | "templates",
+): Promise<ReadonlyArray<string>> => {
+  const entries = await sourceEntries(root, dir);
   const candidates = entries
     .filter((entry) => entry.isDirectory())
     .flatMap((entry) => {
-      const page = recipePage(entry.name);
+      const page = `${dir}/${entry.name}/README.mdx`;
       return [page, casePathFor(page)];
     });
   const existing = await Promise.all(
@@ -48,15 +51,19 @@ export const discoverRecipeSources = async (root: string): Promise<ReadonlyArray
   );
   return existing.filter((path): path is string => path !== undefined);
 };
+export const discoverRecipeSources = (root: string): Promise<ReadonlyArray<string>> =>
+  discoverCatalogSources(root, "recipes");
+
 export const casePathFor = (page: string): string => page.replace(/\.mdx$/, ".cases.ts");
 export const pagePathFor = (path: string): string => path.replace(/\.cases\.ts$/, ".mdx");
 
 export const discoverGuideSources = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> => {
-  const [guides, recipes] = await Promise.all([
+  const [guides, recipes, templates] = await Promise.all([
     walkSources(root, "docs/guides"),
     discoverRecipeSources(root),
+    discoverCatalogSources(root, "templates"),
   ]);
-  return [...guides, ...recipes].sort((a, b) => a.localeCompare(b));
+  return [...guides, ...recipes, ...templates].sort((a, b) => a.localeCompare(b));
 };
 
 export const discoverGuideMdxFiles = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> =>

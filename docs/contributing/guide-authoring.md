@@ -320,8 +320,8 @@ scenario, so assert their output instead.
 ### Exercise every app install you teach
 
 An app-install command in a prose shell fence must also run in a live
-`layer="e2e"` scenario somewhere under `docs/guides/**` or
-`recipes/*/README.mdx`. `bun run lint:guides` checks this across files with
+`layer="e2e"` scenario in `docs/guides/**`, `recipes/*/README.mdx`, or
+`templates/*/README.mdx`. `bun run lint:guides` checks this across files with
 `guide.install.e2e-coverage`. It checks `sh`, `bash`, `shell`, and `console`
 fences outside `<Guide>`, including commands split with backslash continuations
 or prefixed with a `$ ` prompt.
@@ -590,8 +590,8 @@ a compiled-CLI live suite that replays a flow a guide already proves.
 ### Write a test-only case in TypeScript
 
 Keep declarative checks in MDX. For a check that needs code, put
-`<stem>.cases.ts` beside `<stem>.mdx`. Recipe cases go in
-`recipes/<id>/README.cases.ts`. Cases produce internal transcripts only
+`<stem>.cases.ts` beside `<stem>.mdx`. For recipe and template catalog guides, put the case in
+`recipes/<id>/README.cases.ts` or `templates/<id>/README.cases.ts`. Cases produce internal transcripts only
 and stay out of the published page and scaffold README.
 
 To compare two version queries, create
@@ -662,8 +662,10 @@ home, it also needs an entry in
 },
 ```
 
-`feature` is a kebab-case id. `guide` is a page under `docs/guides/` or a
-`recipes/<id>/README.mdx`. Each source is a repository path or a glob, and it
+`feature` is a kebab-case id. `guide` is a page under `docs/guides/`, a recipe
+README, or a template README. A bundled template guide lives at
+`templates/<id>/README.mdx` and publishes at `/templates/<id>/`. Guide IDs must
+be unique across all three locations. Each source is a repository path or a glob, and it
 has to match a file git can see. Then run:
 
 ```sh

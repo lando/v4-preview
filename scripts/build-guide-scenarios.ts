@@ -87,6 +87,17 @@ export const buildGuideScenarioAst = async (
   if (orphan) throw orphan;
   const files = sources.filter((path) => path.endsWith(".mdx"));
   const asts = await Promise.all(files.map((path) => readExecutableGuide(root, path)));
+  const pathsById = new Map<string, string>();
+  for (const guide of asts) {
+    const { id } = guide.frontmatter;
+    const previous = pathsById.get(id);
+    if (previous !== undefined) {
+      throw new Error(
+        `Guide id "${id}" is used by both ${previous} and ${guide.sourcePath}. Give each guide a distinct id.`,
+      );
+    }
+    pathsById.set(id, guide.sourcePath);
+  }
   const only = options.onlyGuides === undefined ? undefined : new Set(options.onlyGuides);
   return asts
     .filter((guide) => only === undefined || only.has(guide.frontmatter.id))

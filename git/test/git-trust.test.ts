@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 import type { ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { makeHostGitTransport } from "../src/git.ts";
-import { makeTestProcessRunner } from "../src/testing.ts";
+import { makeHostGitTransport } from "../src/transport.ts";
+import { hostGitRunner } from "./support.ts";
 
 const commit = "a".repeat(40);
 const trust: ResolvedNetworkTrust = {
@@ -28,7 +28,7 @@ test.each([
 ])("git HTTP trust selects authoritative proxy for %s (%s)", async (url, proxy) => {
   const observed: ProcessSpawnOptions[] = [];
   const runner = {
-    ...makeTestProcessRunner(),
+    ...hostGitRunner(),
     run: (input: ProcessSpawnOptions) => {
       observed.push(input);
       return Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD\n`, stderr: "" });
@@ -48,7 +48,7 @@ test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
     const observed: ProcessSpawnOptions[] = [];
     const transport = makeHostGitTransport(
       {
-        ...makeTestProcessRunner(),
+        ...hostGitRunner(),
         run: (input) => {
           observed.push(input);
           return Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD`, stderr: "" });
@@ -70,7 +70,7 @@ test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
 test("undefined trust leaves inherited proxy and CA behavior unchanged", async () => {
   const observed: ProcessSpawnOptions[] = [];
   const transport = makeHostGitTransport({
-    ...makeTestProcessRunner(),
+    ...hostGitRunner(),
     run: (input) => {
       observed.push(input);
       return Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD`, stderr: "" });
@@ -87,7 +87,7 @@ test.each([true, false])(
     const root = await mkdtemp(join(tmpdir(), "lando-git-ca-test-"));
     const bundles: string[] = [];
     const runner = {
-      ...makeTestProcessRunner(),
+      ...hostGitRunner(),
       run: (input: ProcessSpawnOptions) =>
         Effect.promise(async () => {
           if (input.args.includes("ls-remote") || input.args.includes("fetch")) {
@@ -126,7 +126,7 @@ test("git failure redacts proxy credentials and still cleans up its CA bundle", 
   let bundle: string | undefined;
   const transport = makeHostGitTransport(
     {
-      ...makeTestProcessRunner(),
+      ...hostGitRunner(),
       run: (input) => {
         bundle = input.args.find((arg) => arg.startsWith("http.sslCAInfo="))?.slice("http.sslCAInfo=".length);
         return Effect.succeed({
@@ -149,7 +149,7 @@ test("git failure redacts proxy credentials and still cleans up its CA bundle", 
 test("one transport resolves network trust once for ls-remote and fetch", async () => {
   let resolutions = 0;
   const runner = {
-    ...makeTestProcessRunner(),
+    ...hostGitRunner(),
     run: (input: ProcessSpawnOptions) =>
       Effect.succeed({
         exitCode: 0,
@@ -177,7 +177,7 @@ test("one transport resolves network trust once for ls-remote and fetch", async 
 test("a failed trust resolution is retried by the next git command", async () => {
   let resolutions = 0;
   const runner = {
-    ...makeTestProcessRunner(),
+    ...hostGitRunner(),
     run: () => Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD\n`, stderr: "" }),
   };
   const transport = makeHostGitTransport(runner, {

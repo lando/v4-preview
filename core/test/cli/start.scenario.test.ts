@@ -363,17 +363,6 @@ const expectRetainedHostProxyWorker = async (runDir: string): Promise<void> => {
   expect(await Effect.runPromise(probeWorker(record, { requireSessionIdentity: true }))).toBe("live");
 };
 
-const waitForTaskEvent = async (
-  events: ReadonlyArray<{ readonly _tag: string; readonly [key: string]: unknown }>,
-  predicate: (event: { readonly _tag: string; readonly [key: string]: unknown }) => boolean,
-): Promise<void> => {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
-    if (events.some(predicate)) return;
-    await Bun.sleep(5);
-  }
-  throw new Error("Expected task event was not published.");
-};
-
 const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
   runSource({ root: cwd }, args);
 
@@ -2038,16 +2027,22 @@ describe("lando start", () => {
           [web.name]: hostProxyEnabledWeb,
         },
       };
-      const harness = makeStartLayer({ plannedApp: eligiblePlan, blockTreeStart: Effect.never });
+      const applyTreeStarted = Promise.withResolvers<void>();
+      const harness = makeStartLayer({
+        plannedApp: eligiblePlan,
+        blockTreeStart: Effect.sync(applyTreeStarted.resolve).pipe(Effect.andThen(Effect.never)),
+      });
       const fiber = Effect.runFork(startApp().pipe(Effect.provide(harness.layer)));
 
       const hostProxyDir = makeLandoPaths({ userDataRoot: dataRoot }).hostProxyRunDir(plan.id, plan.root);
-      await waitForTaskEvent(
-        harness.taskEvents,
-        (event) => event._tag === "task.tree.start" && event.label === "Apply test-start",
-      );
-      expect(harness.applyPlans).toHaveLength(0);
-      await Effect.runPromise(Fiber.interrupt(fiber));
+      try {
+        await Effect.runPromise(
+          Effect.promise(() => applyTreeStarted.promise).pipe(Effect.timeout("4 seconds")),
+        );
+        expect(harness.applyPlans).toHaveLength(0);
+      } finally {
+        await Effect.runPromise(Fiber.interrupt(fiber));
+      }
 
       const exit = await Effect.runPromise(Fiber.await(fiber));
       expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);

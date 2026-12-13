@@ -94,6 +94,7 @@
     "@lando/container-runtime": "workspace:*",
     "@lando/data-mover": "workspace:*",
     "@lando/engine": "workspace:*",
+    "@lando/git": "workspace:*",
     "@lando/http-client": "workspace:*",
     "@lando/landofile": "workspace:*",
     "@lando/managed-file": "workspace:*",

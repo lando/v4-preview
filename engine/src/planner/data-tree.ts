@@ -26,13 +26,21 @@ import type { ServiceBuildStepIntent, ServiceImageIdentity } from "@lando/sdk/se
 import type { StorageOwnership } from "../services/draft.ts";
 import { quoteShellPath } from "../services/shell-quote.ts";
 
+/**
+ * The mode of a prepared tree's root. The planned user and its group write a
+ * data tree; an app tree another service may serve, such as an nginx edge,
+ * stays readable to it; a home is writable by its user alone, because sshd's
+ * `StrictModes` refuses keys under a group-writable home.
+ */
+const TREE_ROOT_MODES = { data: "0770", shared: "0775", home: "0755" } as const;
+
 /** A tree that has to be prepared in the image, and the principal to give it to. */
 interface DataTreeOwnership {
   readonly target: string;
   readonly owner: string;
   readonly mountParents?: ReadonlyArray<string>;
-  /** An app tree another service may serve, such as an nginx edge, stays readable to it. */
-  readonly shared?: boolean;
+  /** Absent means `data`. */
+  readonly access?: Exclude<keyof typeof TREE_ROOT_MODES, "data">;
 }
 
 const ROOT_PRINCIPALS = new Set(["root", "0"]);
@@ -184,7 +192,7 @@ export const projectUserVolumeTrees = (input: {
         target: mount.target,
         owner,
         ...(parents.size === 0 ? {} : { mountParents: [...parents] }),
-        ...(enclosesApp ? { shared: true } : {}),
+        ...(enclosesApp ? { access: "shared" as const } : {}),
       },
     ];
   });
@@ -226,7 +234,7 @@ export const dataTreeOwnershipStep = (
     return [
       `mkdir -p ${directories.join(" ")}`,
       `chown -R '${tree.owner}' ${target}`,
-      `chmod ${tree.shared === true ? "0775" : "0770"} ${target}`,
+      `chmod ${TREE_ROOT_MODES[tree.access ?? "data"]} ${target}`,
     ];
   });
   for (const target of sharedRoots) {

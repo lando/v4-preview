@@ -98,6 +98,7 @@ const expectedCatalogRows = [
   ["provider-images", "derived", "build-provider-images.ts", "repo"],
   ["compose-fixture-manifest", "derived", "build-compose-fixture-manifest.ts", "repo"],
   ["bundled-recipes", "derived", "build-bundled-recipes.ts", "repo"],
+  ["bundled-templates", "derived", "build-bundled-templates.ts", "repo"],
   [
     "setup-plugin-flags",
     "derived",
@@ -140,6 +141,7 @@ const expectedCatalogRows = [
       "bundled-command-descriptors",
       "bundled-plugins",
       "bundled-recipes",
+      "bundled-templates",
       "setup-plugin-flags",
       "mcp-allowlist",
       "schema-deprecations",

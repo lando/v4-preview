@@ -8,6 +8,8 @@ import { MissingLiveTestBinaryError, runWithLiveTestRoots } from "./live-test-ro
 const socketEnv = {
   LANDO_TEST_PODMAN_SOCKET: "/unused-fake.sock",
   LANDO_SHELL_PROFILE: "/caller-profile",
+  GIT_CONFIG_GLOBAL: "/caller-gitconfig",
+  XDG_CONFIG_HOME: "/caller-xdg",
   LANDO_SCENARIO_E2E_BINARY: process.execPath,
 };
 const prepared = async () => 0;
@@ -114,6 +116,8 @@ test.each([
           retirements++;
           for (const key of TEST_ROOT_ENV_KEYS) expect(dirname(env[key] ?? "")).toBe(directory);
           expect(dirname(env.LANDO_SHELL_PROFILE ?? "")).toBe(directory);
+          expect(dirname(env.GIT_CONFIG_GLOBAL ?? "")).toBe(directory);
+          expect(dirname(env.XDG_CONFIG_HOME ?? "")).toBe(directory);
           expect(endpoint).toBe(socketEnv.LANDO_TEST_PODMAN_SOCKET);
           return {
             removed: [],

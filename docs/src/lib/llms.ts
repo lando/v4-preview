@@ -331,6 +331,7 @@ export type LlmsPage = {
 const SECTIONS: readonly (readonly [string, string])[] = [
   ["guides/", "Guides"],
   ["recipes/", "Recipes"],
+  ["templates/", "Templates"],
   ["reference/", "Reference"],
 ];
 

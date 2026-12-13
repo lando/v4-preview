@@ -1,9 +1,9 @@
-import { lstat, readFile, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { NotImplementedError, PluginManifestError, causeMessage } from "@lando/sdk/errors";
+import { NotImplementedError, PluginManifestError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import {
   PluginManifest,
   type PluginManifest as PluginManifestShape,
@@ -21,16 +21,6 @@ import {
   readInstalledPluginRegistry,
 } from "../plugins/installed-registry";
 
-export interface PluginAddResult {
-  readonly pluginName: string;
-  readonly pluginVersion: string;
-  readonly trustName: string;
-  readonly pluginsRoot: string;
-  readonly entry: string;
-  readonly trusted: boolean;
-  readonly trustSource: "flag" | "persistent" | "prompt" | "session" | "untrusted";
-}
-
 export const PluginAddResultSchema = Schema.Struct({
   pluginName: Schema.String,
   pluginVersion: Schema.String,
@@ -39,7 +29,9 @@ export const PluginAddResultSchema = Schema.Struct({
   entry: Schema.String,
   trusted: Schema.Boolean,
   trustSource: Schema.Literals(["flag", "persistent", "prompt", "session", "untrusted"]),
+  gitCommit: Schema.optionalKey(Schema.String),
 });
+export type PluginAddResult = typeof PluginAddResultSchema.Type;
 
 const decodePackageJson = (content: string, packageDir: string): PluginManifestShape => {
   let parsed: unknown;
@@ -113,6 +105,7 @@ export interface FinalizePluginInstallOptions {
   readonly expectedRegistry?: Readonly<Record<string, InstalledPluginRegistryEntry>>;
   readonly expectedManifest?: PluginManifestShape;
   readonly stagedPath?: string;
+  readonly approvedGitCommit?: string;
 }
 
 const defaultIo = { writeFileAtomic };
@@ -123,6 +116,19 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
 ): Effect.fn.Return<void, NotImplementedError> {
   const finalize = (commit: () => Promise<void>) =>
     Effect.gen(function* () {
+      const git = options.entry.git;
+      if (
+        git !== undefined &&
+        (git.commit !== options.approvedGitCommit || options.stagedPath === undefined)
+      ) {
+        return yield* Effect.fail(
+          new NotImplementedError({
+            message: "Git plugin activation requires approval for the staged commit.",
+            commandId: "meta:plugin:add",
+            remediation: "Review this commit and approve this installation explicitly.",
+          }),
+        );
+      }
       if (options.expectedActivation !== undefined) {
         const registry = yield* Effect.promise(() => readInstalledPluginRegistry(options.pluginsRoot));
         const current = registry[options.entry.name];
@@ -130,13 +136,8 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
         if (
           (options.expectedRegistry !== undefined &&
             !isDeepStrictEqual(registry, options.expectedRegistry)) ||
-          current === undefined ||
-          current.version !== expected.version ||
-          current.source !== expected.source ||
-          current.path !== expected.path ||
-          current.requestedSelector !== expected.requestedSelector ||
-          current.linkedPath !== expected.linkedPath ||
-          current.name !== expected.name
+          !isDeepStrictEqual(current, expected) ||
+          git?.spec !== expected.git?.spec
         ) {
           return yield* Effect.fail(
             new NotImplementedError({
@@ -146,6 +147,8 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
             }),
           );
         }
+      }
+      if (options.expectedActivation !== undefined && git === undefined) {
         const trustStore = yield* Effect.serviceOption(PluginTrustStore);
         const trusted =
           trustStore._tag === "Some"
@@ -188,6 +191,18 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
         const stagedPath = options.stagedPath;
         yield* Effect.tryPromise({
           try: async () => {
+            if (git !== undefined) {
+              // Create each component under the mutation lock. Never follow a linked
+              // plugin or a scope symlink into an author's checkout.
+              let parent = options.pluginsRoot;
+              for (const part of options.entry.name.split("/")) {
+                parent = join(parent, part);
+                await mkdir(parent).catch((cause: unknown) => {
+                  if (!isErrnoCode(cause, "EEXIST")) throw cause;
+                });
+                if (!(await lstat(parent)).isDirectory()) throw new Error("Unsafe Git plugin destination.");
+              }
+            }
             const exists = await lstat(options.entry.path).then(
               () => true,
               (cause: unknown) => {

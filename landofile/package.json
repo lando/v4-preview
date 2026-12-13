@@ -82,6 +82,7 @@
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "landofile"],
   "dependencies": {
+    "@lando/git": "workspace:*",
     "@lando/managed-file": "workspace:*",
     "@lando/paths": "workspace:*",
     "@lando/sdk": "workspace:*",

@@ -1,4 +1,3 @@
-import { relative, sep } from "node:path";
 import {
   eligibleBindingPath,
   isLandofileOverride,
@@ -15,6 +14,7 @@ import {
 import { Result } from "effect";
 import { authoredPublicCredentialValues } from "./authored-literal.ts";
 import { attributeLintIssue } from "./lint-source.ts";
+import { localFileGitWarning } from "./local-override-git.ts";
 import type { GitFileState } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
 import { detectTemplateDirective } from "./template-render.ts";
@@ -219,28 +219,21 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
 
 const nameList = new Intl.ListFormat("en", { type: "conjunction" });
 
-/** Quote a path for a shell when it holds anything but plain path characters. */
-const shellPath = (path: string): string =>
-  /^[\w./-]+$/u.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
-
 /** One finding per local file git would keep, since one `.gitignore` line fixes all of its values. */
 const localFileFinding = (file: SecretLiteralFile, state: GitFileState | undefined, appRoot: string) => {
   const [first] = file.literals;
-  if (first === undefined || (state !== "tracked" && state !== "untracked")) return [];
-  const name = relative(appRoot, file.source.file).split(sep).join("/");
+  const warning = localFileGitWarning(appRoot, file.source.file, state);
+  if (first === undefined || warning === undefined) return [];
   const held = [...new Set(file.literals.map((literal) => literal.name))];
   return [
     attributeLintIssue(
       {
         rule: "env.committed-secret-literal",
-        reason: state === "tracked" ? "local-file-tracked" : "local-file-not-ignored",
+        reason: warning.reason,
         severity: "warning",
         path: first.path,
-        message: `${name} holds ${nameList.format(held)} as ${held.length === 1 ? "a literal" : "literals"}, and git ${state === "tracked" ? "tracks the file" : "does not ignore the file"}.`,
-        suggestion:
-          state === "tracked"
-            ? `Run git rm --cached ${shellPath(name)}, then add ${name} to .gitignore.${ROTATE} See ${GUIDE}.`
-            : `Add ${name} to .gitignore so git never commits it.${ROTATE} See ${GUIDE}.`,
+        message: `${warning.name} holds ${nameList.format(held)} as ${held.length === 1 ? "a literal" : "literals"}, and git ${state === "tracked" ? "tracks the file" : "does not ignore the file"}.`,
+        suggestion: `${warning.suggestion}${ROTATE} See ${GUIDE}.`,
         source: { file: file.source.file, layer: file.source.layer, path: first.path },
       },
       "fragment",

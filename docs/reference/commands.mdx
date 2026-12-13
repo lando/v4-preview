@@ -658,7 +658,7 @@ Flags:
 
 ## `lando apps:create`
 
-Create project files from a local template.
+Create project files from a bundled, local, or files-only Git template.
 
 Aliases: `lando create`
 
@@ -666,8 +666,8 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | Output directory. |
-| `template` | Local template directory. |
+| `destination` | New or empty output directory. |
+| `template` | Local directory or Git locator with optional ref and subdirectory. |
 
 Flags:
 
@@ -681,7 +681,8 @@ Flags:
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--yes, -y` | Use default answers without prompting. |
+| `--trust` | Approve a Git template for this run without selecting defaults. |
+| `--yes, -y` | Use default answers and approve a Git template for this run. |
 
 ## `lando apps:gc`
 
@@ -1101,7 +1102,7 @@ Flags:
 | `--assume` | What-if fact as path=value: needs.<job>.result, needs.<job>.outputs.<name>, or an allowed github field; repeatable. |
 | `--base-ref` | Target branch of the pull request. |
 | `--changed-file` | A path the event changed; repeat for each file. |
-| `--diff` | Read a pull request's changed files from local git: committed changes from merge-base(<base>, HEAD) to HEAD. |
+| `--diff` | Compare local commits to HEAD from the previous tip for a push or the merge base for a pull request. |
 | `--event` | Event to plan for (required). (one of `push`, `pull_request`, `workflow_dispatch`, `workflow_call`, `schedule`) |
 | `--event-path` | Event payload JSON file, as GitHub would deliver it. |
 | `--input` | Workflow input as name=value; repeatable. |
@@ -1434,22 +1435,22 @@ Flags:
 
 ## `lando meta:plugin:add`
 
-Install a plugin (npm source) with manifest validation and trust prompt.
+Install a plugin from npm or Git after validating its manifest.
 
-Aliases: `lando plugin:add`
+Aliases: `lando plugin:add`, `lando plugin:install`
 
 Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `spec` | Plugin spec (npm package name with optional @version). |
+| `spec` | npm name[@version], [github:]owner/repo[/subdir][@ref], or Git URL[@ref][#subdir]. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
 | `--force` | Re-install even if already present. |
-| `--trust` | Trust the plugin to run as host code and save that trust by package name. |
+| `--trust` | Allow host code for this install. For npm only, also save that trust by package name. |
 
 ## `lando meta:plugin:build`
 
@@ -1670,7 +1671,7 @@ Flags:
 
 ## `lando meta:templates:describe`
 
-Describe a local template and its questions.
+Describe a bundled or local template and its questions.
 
 Aliases: `lando templates:describe`
 
@@ -1688,7 +1689,7 @@ Aliases: `lando templates`, `lando templates:list`
 
 ## `lando meta:templates:validate`
 
-Check a local template and its planned files.
+Check a bundled or local template and its planned files.
 
 Aliases: `lando templates:validate`
 
@@ -1740,7 +1741,8 @@ Flags:
 | --- | --- |
 | `--channel` | Release channel to resolve. (one of `stable`, `next`, `dev`) |
 | `--dry-run` | Verify update metadata without replacing the binary. |
-| `--only` | Update only core or registry-installed plugins. (one of `core`, `plugins`) |
+| `--only` | Update only core or installed npm and Git plugins. (one of `core`, `plugins`) |
+| `--trust-git` | Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit. |
 
 ## `lando meta:version`
 

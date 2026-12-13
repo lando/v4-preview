@@ -119,6 +119,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "bundled-templates",
+    ownership: "derived",
+    script: "build-bundled-templates.ts",
+    workspace: "repo",
+  },
+  {
     // Also imports every bundled plugin; see `bundled-plugins`.
     dependsOn: [
       "author-dependency-worker",
@@ -183,6 +189,7 @@ export const CODEGEN_CATALOG = [
       "bundled-command-descriptors",
       "bundled-plugins",
       "bundled-recipes",
+      "bundled-templates",
       "setup-plugin-flags",
       "mcp-allowlist",
       "schema-deprecations",

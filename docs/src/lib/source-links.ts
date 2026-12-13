@@ -20,6 +20,9 @@ export const docsPatterns = [
   "!.astro/**",
 ] as const;
 
+export const catalogReadmePatterns = ["recipes/*/README.mdx", "templates/*/README.mdx"] as const;
+export const catalogReadmePageId = (entry: string): string => entry.replace(/\/README\.mdx$/, "");
+
 export type SourceLinkInventory = {
   readonly repoRoot: string;
   readonly base: string;
@@ -74,14 +77,13 @@ const createSourcePageInventory = async (
     const metadata = typeof data === "object" && data !== null && !Array.isArray(data) ? data : {};
     pages.set(path, docsPageId(slash(entry), metadata as Record<string, unknown>));
   }
-  for (const entry of await glob("*/README.mdx", {
-    cwd: resolve(root, "recipes"),
+  for (const entry of await glob([...catalogReadmePatterns], {
+    cwd: root,
     followSymbolicLinks: false,
     expandDirectories: false,
   })) {
-    const path = resolve(root, "recipes", entry);
-    if (within(root, await realpath(path)))
-      pages.set(path, `recipes/${slash(entry).replace(/\/README\.mdx$/, "")}`);
+    const path = resolve(root, entry);
+    if (within(root, await realpath(path))) pages.set(path, catalogReadmePageId(slash(entry)));
   }
 
   return pages;

@@ -4,6 +4,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeGitTransport } from "@lando/git/transport";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type {
   ArchiveTransport,
@@ -13,7 +14,6 @@ import type {
   SourceSession,
   SourceStore,
 } from "@lando/source-acquisition";
-import { makeGitTransport } from "@lando/source-acquisition/git";
 import {
   type TestSourceStore,
   type TestSourceStoreOptions,

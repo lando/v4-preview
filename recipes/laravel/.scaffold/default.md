@@ -85,7 +85,7 @@ See [Run scheduled jobs](/guides/services/schedule/) for users, timezones, and l
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `database` | `mariadb:11.4`, `postgres:16`, `sqlite` | `mariadb:11.4` |
+| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite` | `mariadb:11.4` |
 
 Lando keeps a block in `.env` with `DB_CONNECTION` for the chosen database. Each start
 appends the block if `.env` has none, updates it in place if its values changed, and

@@ -24,6 +24,9 @@ lando info
 
 The named init creates `my-symfony-app/`. Change into it before app commands. `--yes` uses PHP 8.4, PostgreSQL 16, Composer 2, and webroot `public`. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
 
+Match your application's requirements when you choose MariaDB (10.11, 11.4, 11.8) or PostgreSQL (15 through 19).
+Pass `--answer=database=mariadb:11.8` during `lando init`.
+
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
 
@@ -66,6 +69,23 @@ Pass a version or constraint as the second argument, and `--no-scripts` to skip 
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="database-version" render={false} reason="Resolve the edited server database without starting the app">
+    <Step name="init">
+      <Run command="lando init --recipe symfony --name=symfony-database --yes --answer=database=mariadb:11.8" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mariadb:11\\.8\"" } }} />
+    </Step>
+    <Step name="change-family">
+      <Run command="lando app:config:set recipe.options.database postgres:18 --type=string" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"ref":\\s*"postgres:18"' } }} />
+    </Step>
+    <Step name="change-version">
+      <Run command="lando app:config:set recipe.options.database postgres:19 --type=string" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"type":\\s*"postgres:19"' } }} />
+      <Verify command="lando app:config get services.appserver.environment.DATABASE_URL --format=json" expect={{ stdout: { regex: "serverVersion=.*recipe\\.database" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"ref":\\s*"postgres:19"' } }} />
     </Step>
   </Scenario>
 

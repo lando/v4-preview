@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.test.json",
   "files": ["./test/bun-test-globals.d.ts"],
-  "include": ["./docs/guides/**/*.cases.ts", "./recipes/*/README.cases.ts"],
+  "include": ["./docs/guides/**/*.cases.ts", "./recipes/*/README.cases.ts", "./templates/*/README.cases.ts"],
   "exclude": ["**/node_modules/**"]
 }

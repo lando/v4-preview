@@ -27,6 +27,9 @@
       "path": "./managed-file"
     },
     {
+      "path": "./git"
+    },
+    {
       "path": "./source-acquisition"
     },
     {
