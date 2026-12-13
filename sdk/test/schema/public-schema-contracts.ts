@@ -33,6 +33,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   ExecAppResult: "sdk/test/schema/app-results.test.ts",
   ShareStopAppResult: "sdk/test/schema/app-results.test.ts",
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
+  TemplateSource: "sdk/test/schema/template-source.test.ts",
   AdminerServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
   DotnetServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
   LocalStackServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
