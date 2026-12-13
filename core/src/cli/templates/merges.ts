@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { decode, encode } from "@lando/managed-file/codecs";
 import { composeBlock, containsBlockFence, insertBlock } from "@lando/managed-file/marker";
-import { type Merge, lossyNumberOffset } from "@lando/scaffold/template";
+import { lossyNumberOffset } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import type { TemplateMerge } from "@lando/sdk/schema";
 import {
   PLAIN_YAML_POLICY,
   type YamlNode,
@@ -74,7 +75,7 @@ function mergeYaml(path: string, text: string, set: unknown) {
 }
 
 export const mergeContent = Effect.fnUntraced(function* (
-  merge: Merge,
+  merge: TemplateMerge,
   text: string | undefined,
   marker: string,
 ) {

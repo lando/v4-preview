@@ -56,6 +56,7 @@ import {
   TomcatServiceConfig,
   VarnishServiceConfig,
 } from "./services/index.ts";
+import { TemplateSource } from "./template-source.ts";
 import { ShareStopAppResult } from "./tunnel.ts";
 
 export {
@@ -140,6 +141,7 @@ const rawPublicSchemaRegistry = schemaRegistry({
   PluginManifest,
   RecipeManifest,
   RecipeSource,
+  TemplateSource,
   ServiceInfo,
   StartedService,
   CheckResult,

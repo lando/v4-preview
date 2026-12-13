@@ -3,16 +3,15 @@ import { publishCommandWarnings } from "@lando/engine/services/command-warnings"
 import { validateText } from "@lando/scaffold/prompt-validation";
 import {
   type CompiledTemplateSource,
-  Question,
   type TemplateScopes,
   evaluate,
   invalidManifest,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { PromptValidationError } from "@lando/sdk/errors";
-import { PromptAnswer, PromptChoice } from "@lando/sdk/schema";
+import { PromptAnswer, PromptChoice, TemplateQuestion } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { InvalidCliInvocationError } from "../command-input";
 import { LANDO_FLAGS } from "../lando-flags";
@@ -29,10 +28,25 @@ const reserved = new Set([
   "keep-failed",
   "abort",
 ]);
-export const DescribedQuestion = Schema.Struct({ ...Question.fields, address: Schema.String });
+// The describe wire envelope deliberately projects only its documented fields.
+const describedKeys = [
+  "name",
+  "type",
+  "message",
+  "default",
+  "validate",
+  "choices",
+  "when",
+  "choicesFrom",
+] as const;
+export const DescribedQuestion = TemplateQuestion.mapFields(
+  (fields) => ({ ...Struct.pick(fields, describedKeys), flag: fields.flag, address: Schema.String }),
+  // The choices check applies unchanged to the projected choice fields.
+  { unsafePreserveChecks: true },
+);
 type DescribedQuestion = typeof DescribedQuestion.Type;
 
-const questionFlag = (question: typeof Question.Type) => {
+const questionFlag = (question: TemplateQuestion) => {
   const key = question.flag ?? question.name;
   return reserved.has(key) ? undefined : key;
 };
@@ -41,7 +55,7 @@ export const describeQuestions = Effect.fnUntraced(function* (source: CompiledTe
   const questions: DescribedQuestion[] = [];
   const known = new Map<string, DescribedQuestion>();
   for (const declaration of source.questions) {
-    const { flag: _, ...question } = declaration;
+    const question = Struct.pick(declaration, describedKeys);
     const flag = questionFlag(declaration);
     const description = { ...question, address: question.name, ...(flag ? { flag } : {}) };
     if (flag) {
@@ -128,7 +142,7 @@ export const enabled = Effect.fnUntraced(function* (condition: string | undefine
 
 function invalidAnswer(
   error: PromptValidationError,
-  question: typeof Question.Type,
+  question: TemplateQuestion,
   value: unknown,
   destination: string,
 ) {
