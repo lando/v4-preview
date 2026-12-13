@@ -107,7 +107,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-ssh",
     guide: "docs/guides/cli/ssh.mdx",
-    sources: ["core/src/cli/service-login-shell.ts"],
+    sources: [
+      "container-runtime/src/container-helper/profile.ts",
+      "container-runtime/src/podman/seed-service-environment.ts",
+      "container-runtime/src/service-environment-snapshot.ts",
+      "core/src/cli/service-login-shell.ts",
+    ],
   },
   {
     feature: "color-selection",
