@@ -46,6 +46,8 @@ export const validationIssue = (
 export interface SchemaValidationIssueOptions {
   readonly fallback?: string;
   readonly extraAllowedKeys?: (path: ValidationIssuePath) => readonly string[];
+  /** Disable Landofile-only rename guidance for other document formats. */
+  readonly landofileKeyRenames?: boolean;
   /** The decoded input, used for union selection and JSON-kind classification. */
   readonly input?: unknown;
 }
@@ -241,7 +243,9 @@ export const schemaIssueLeaves = (
 ): ReadonlyArray<SchemaIssueLeaf> =>
   distinctLeaves(
     schemaIssueLeavesInner(issue, path, options).map((leaf) =>
-      applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path)),
+      options?.landofileKeyRenames === false
+        ? leaf
+        : applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path)),
     ),
   ).map(({ cause: _cause, ...leaf }) => leaf);
 

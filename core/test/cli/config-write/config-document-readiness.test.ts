@@ -49,7 +49,7 @@ const adapters: readonly EditAdapter[] = [
 for (const adapter of adapters) {
   for (const dryRun of [false, true]) {
     test.each([1, 2])(
-      `${adapter.name} checks readiness before read/editor and candidate (dryRun=${dryRun}, block=%s)`,
+      `${adapter.name} checks readiness before read/editor and candidate (dryRun=${dryRun}, block=%d)`,
       async (blockAt) => {
         // Given a guard that blocks either acquisition or candidate validation.
         const cwd = await root();

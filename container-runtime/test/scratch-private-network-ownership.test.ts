@@ -84,7 +84,7 @@ test.each([false, true])(
   },
 );
 
-test.each([200, 201])("private verifier creates only after 404 (HTTP %s)", async (status) => {
+test.each([200, 201])("private verifier creates only after 404 (HTTP %d)", async (status) => {
   const calls: EngineHttpRequest[] = [];
   let created: Readonly<Record<string, string>> | undefined;
   await Effect.runPromise(

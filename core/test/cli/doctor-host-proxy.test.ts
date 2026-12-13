@@ -1372,7 +1372,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     });
   });
 
-  test.each([69, 127])("warns when app:open exits %s without a valid envelope", async (exitCode) => {
+  test.each([69, 127])("warns when app:open exits %d without a valid envelope", async (exitCode) => {
     // Given
     const root = await tempRoot();
     const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(join(root, "app")) };

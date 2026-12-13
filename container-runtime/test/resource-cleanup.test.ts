@@ -151,7 +151,7 @@ test("planful volume coverage still retires an already-removed app volume", asyn
 });
 
 test.each([204, 404])(
-  "inventory cleanup removes anonymous volumes but retains named volumes with volumes:false (HTTP %s)",
+  "inventory cleanup removes anonymous volumes but retains named volumes with volumes:false (HTTP %d)",
   async (status) => {
     const root = AbsolutePath.make("/apps/owned");
     const owner = {

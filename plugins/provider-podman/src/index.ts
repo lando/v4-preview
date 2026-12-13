@@ -9,6 +9,7 @@
  * Wire format reuses the provider-neutral Podman REST API client and lifecycle
  * operations from `@lando/container-runtime`.
  */
+
 import { readFile } from "node:fs/promises";
 import {
   type HostProxyContainerTarget,
@@ -32,6 +33,7 @@ import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
 import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
+import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -89,8 +91,7 @@ const PROVIDER_ID = "podman";
 const providerIdBranded = ProviderId.make(PROVIDER_ID);
 const PODMAN_CTX_BASE = {
   providerId: "podman",
-  remediation:
-    "Run `lando doctor --provider=podman` to inspect the Podman socket, then retry the failing command.",
+  remediation: podmanDoctor,
 } as const;
 
 const unreachablePodman = (error: ProviderUnavailableError) =>
@@ -577,8 +578,7 @@ const podmanUnavailable = (
     providerId: PROVIDER_ID,
     operation,
     message: redactString(`The Podman socket "${socketPath}" is not reachable.`, redactor),
-    remediation:
-      "Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env. Run `lando doctor` for a full diagnostic.",
+    remediation: podmanSocketUnavailable,
     ...(cause === undefined ? {} : { cause }),
   });
 };

@@ -4,10 +4,10 @@ import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
 import {
   TemplateManifestError,
   compileTemplateDeclarations,
-  readTemplateDocument,
+  parseTemplateSource,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { RecipeId, RecipeVersion, type TemplateRenderContext } from "@lando/sdk/schema";
+import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { landoTemplateEngine } from "@lando/sdk/template";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
@@ -25,24 +25,10 @@ export const GitTemplateQuestion = Schema.Struct({
   message: label,
   default: Schema.optionalKey(label.check(Schema.isPattern(/^(?!.*\{\{)/u))),
 });
-const GitManifest = Schema.Struct({
-  id: RecipeId,
-  version: RecipeVersion,
-  title: label,
-  description: Schema.NonEmptyString,
-  target: Schema.optionalKey(Schema.Literals(["new", "either"])),
-  questions: Schema.optionalKey(Schema.Array(GitTemplateQuestion)),
-  steps: Schema.optionalKey(
-    Schema.Union([
-      Schema.Tuple([]),
-      Schema.Tuple([Schema.Struct({ files: Schema.Record(Schema.String, Schema.Never) })]),
-    ]),
-  ),
-});
-const manifestError = (issue: string) =>
+const manifestError = (issue: string, others: readonly string[] = []) =>
   new TemplateManifestError({
     message: `Invalid Git template: ${issue}`,
-    issues: [issue],
+    issues: [issue, ...others],
     remediation:
       "Use template.yml, a nonempty files/ directory, and only text questions and a files: {} step.",
   });
@@ -52,15 +38,44 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
     try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     catch: () => manifestError("template.yml is not UTF-8."),
   });
-  const document = readTemplateDocument(text);
-  if (Result.isFailure(document)) return yield* manifestError(document.failure.issues.join(" "));
-  const decoded = Schema.decodeUnknownResult(GitManifest)(document.success, { onExcessProperty: "error" });
-  if (Result.isFailure(decoded))
-    return yield* manifestError("Expected identity fields and supported declarations.");
-  const compiled = compileTemplateDeclarations(decoded.success, true);
-  if (Result.isFailure(compiled)) return yield* manifestError(compiled.failure.issues.join(" "));
-  const { questions = [], ...metadata } = decoded.success;
-  return { ...metadata, questions, steps: compiled.success.steps };
+  const parsed = parseTemplateSource(text);
+  if (Result.isFailure(parsed)) {
+    const [first, ...others] = parsed.failure.issues;
+    return yield* manifestError(first ?? "Expected valid template declarations.", others);
+  }
+  const { id, title, description, version, target, questions = [], steps = [], ...other } = parsed.success;
+  if (Object.keys(other).length !== 0 || target === "existing" || !Schema.is(label)(title))
+    return yield* manifestError("Expected identity fields and an optional new or either target.");
+  if (
+    !questions.every(Schema.is(GitTemplateQuestion)) ||
+    questions.some((question) =>
+      Object.keys(question).some((key) => !Object.hasOwn(GitTemplateQuestion.fields, key)),
+    )
+  )
+    return yield* manifestError(
+      "Questions must declare only a name, text type, message, and optional literal default.",
+    );
+  if (
+    steps.length > 1 ||
+    steps.some(
+      (step) => !("files" in step) || Object.keys(step).length !== 1 || Object.keys(step.files).length !== 0,
+    )
+  )
+    return yield* manifestError("Expected at most one unadorned files: {} step.");
+  const compiled = compileTemplateDeclarations(parsed.success, true);
+  if (Result.isFailure(compiled)) {
+    const [first, ...others] = compiled.failure.issues;
+    return yield* manifestError(first ?? "Expected supported template declarations.", others);
+  }
+  return {
+    id,
+    title,
+    description,
+    version,
+    ...(target === undefined ? {} : { target }),
+    questions,
+    steps: compiled.success.steps,
+  };
 });
 
 const portable = (segment: string) =>
