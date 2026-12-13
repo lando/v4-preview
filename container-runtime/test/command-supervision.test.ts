@@ -13,7 +13,6 @@ import {
   commandSupervisionStopIssue,
   materializeServiceProcess,
   sameServiceCommand,
-  serviceProcessIdentity,
   serviceProcessIntent,
 } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
@@ -26,9 +25,6 @@ const serviceProcessLowering = (
   Result.map(serviceProcessIntent(service, "prepared"), (intent) =>
     materializeServiceProcess(intent, imageEntrypoint),
   );
-
-const processIdentity = (service: ServicePlan) =>
-  Result.map(serviceProcessIntent(service, "prepared"), serviceProcessIdentity);
 
 const helperBind = {
   type: "bind" as const,
@@ -87,11 +83,6 @@ describe("command supervision reader", () => {
     expect(Result.getOrThrow(serviceProcessLowering(unmarked, undefined))).toEqual({
       entrypoint: undefined,
       cmd: ["sh", "-c", "node server.mjs"],
-    });
-    expect(Result.getOrThrow(processIdentity(unmarked))).toEqual({
-      command: ["sh", "-c", "node server.mjs"],
-      entrypoint: undefined,
-      supervision: undefined,
     });
   });
 });
@@ -205,28 +196,6 @@ describe("supervised stop settings in a supplied plan", () => {
     ["stop_grace_period", { stop_grace_period: -1 }],
   ] as const)("an undecodable stop knob is reported at %s", (field, compose) => {
     expect(commandSupervisionStopIssue(service({ extensions: { compose } }))).toMatchObject({ field });
-  });
-});
-
-describe("supervision identity", () => {
-  test("pins the mode and the stop contract", () => {
-    expect(Result.getOrThrow(processIdentity(service({ command: "true" })))).toMatchObject({
-      supervision: { mode: "service-run", stopSignal: "SIGTERM", stopTimeout: 10 },
-    });
-  });
-
-  test("canonicalizes equivalent signal spellings to one identity", () => {
-    const withSignal = (stop_signal: string) =>
-      Result.getOrThrow(
-        processIdentity(
-          service({
-            command: "true",
-            extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run", compose: { stop_signal } },
-          }),
-        ),
-      );
-    expect(withSignal("TERM")).toEqual(withSignal("SIGTERM"));
-    expect(withSignal("SIGUSR1")).not.toEqual(withSignal("SIGTERM"));
   });
 });
 

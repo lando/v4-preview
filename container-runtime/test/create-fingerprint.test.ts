@@ -691,7 +691,10 @@ describe("desired immutable create config", () => {
     expect(fingerprint(supervised({ stop_signal: "TERM" }))).toBe(
       fingerprint(supervised({ stop_signal: "SIGTERM" })),
     );
-    // The deadline is the supervision tuple, so a changed one still drifts.
+    // The signal and the deadline are the supervision tuple, so a changed one still drifts.
+    expect(fingerprint(supervised({ stop_signal: "SIGUSR1" }))).not.toBe(
+      fingerprint(supervised({ stop_signal: "SIGTERM" })),
+    );
     expect(fingerprint(supervised({ stop_grace_period: 30 }))).not.toBe(
       fingerprint(supervised({ stop_grace_period: 31 })),
     );
