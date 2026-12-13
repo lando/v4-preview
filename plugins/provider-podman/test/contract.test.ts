@@ -4,7 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
-import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
+import {
+  installSupervisedExecFixture,
+  profileSnapshotPutResponse,
+} from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
 import {
@@ -281,6 +284,8 @@ const makeFakeApi = () => {
           execs.set(execId, 0);
           return { status: 201, body: JSON.stringify({ Id: execId }) };
         }
+        const archive = profileSnapshotPutResponse(request, containerIds);
+        if (archive !== undefined) return archive;
         if (request.path.endsWith("/start")) {
           const key = decodeURIComponent(request.path.slice("/containers/".length, -"/start".length));
           const name = existing.has(key) ? key : key.replace(/(?:-g\d+)?-id$/u, "");
@@ -842,6 +847,8 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
           idToName.set(id, createdName);
           return { status: 201, body: JSON.stringify({ Id: id }) };
         }
+        const archive = profileSnapshotPutResponse(request, containerIds);
+        if (archive !== undefined) return archive;
         if (request.path.endsWith("/start")) {
           const name = resolveContainerName(
             decodeURIComponent(request.path.slice("/containers/".length, -"/start".length)),
