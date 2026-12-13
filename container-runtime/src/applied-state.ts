@@ -44,9 +44,7 @@ export { APPLIED_STATE_VERSION, migrateAppliedPlan } from "./applied-state-migra
 export {
   type AppliedPlanRead,
   appliedStateInspectError,
-  classifyAppliedStateStoreError,
   unreadableAppliedStateError,
-  unreadableEntryFromRead,
 } from "./applied-state-read.ts";
 
 export type AppliedPlanStoreError = ProviderUnavailableError | AppliedStateVersionError;
