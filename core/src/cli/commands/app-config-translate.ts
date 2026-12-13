@@ -24,6 +24,7 @@ import { ConfigTranslatorRegistry, type ConfigTranslatorShape } from "@lando/sdk
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { invocationSnapshotBoundary } from "./app-config-migrate-write.ts";
 import {
   buildDocumentSetShape,
   lowerV4LayerFragments,
@@ -127,13 +128,17 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
 
   const appRoot = dirname(inputPath);
   const explicit = yield* Effect.all((options.files ?? []).map(parseSourceFilePath));
-  const documents = yield* withConsistentRootRead(appRoot, { readOnly: options.write !== true }, () =>
-    Effect.gen(function* () {
-      const discovered = yield* discoverSourceFiles(appRoot);
-      yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
-      const paths = orderSourcePaths(discovered);
-      return yield* readTranslateDocuments(appRoot, paths, explicit);
-    }),
+  const snapshotBoundary = yield* invocationSnapshotBoundary(options.privateFileAccess);
+  const documents = yield* withConsistentRootRead(
+    appRoot,
+    { readOnly: options.write !== true, snapshotBoundary },
+    () =>
+      Effect.gen(function* () {
+        const discovered = yield* discoverSourceFiles(appRoot);
+        yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
+        const paths = orderSourcePaths(discovered);
+        return yield* readTranslateDocuments(appRoot, paths, explicit);
+      }),
   ).pipe(
     mapFailures((cause) =>
       cause._tag === "ConfigTranslateError"

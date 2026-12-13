@@ -84,7 +84,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   > {
     const cwd = options.cwd ?? (yield* CliInvocation).cwd;
     const { appRoot, dualForm } = yield* discoverRecipeAnalysisRoot(cwd);
-    yield* honorMigrationJournal(appRoot, options.dryRun === true);
+    yield* honorMigrationJournal(appRoot, options.dryRun === true, options.privateFileAccess);
     const landofilePath = join(appRoot, CANONICAL_LANDOFILE);
     const programmaticPath = join(appRoot, PROGRAMMATIC_LANDOFILE);
     const recipes = options.recipes ?? bundledRecipes;

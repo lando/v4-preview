@@ -1,5 +1,4 @@
 import { type SnapshotBoundary, makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
-import { resolveLandoRoots } from "@lando/paths";
 import type { ManagedFileTransactionError } from "@lando/sdk/errors";
 import type { CompilationContext, LandofileLayer, ParsedPendingSite } from "@lando/sdk/schema";
 import { ConfigService, Logger, PathsService } from "@lando/sdk/services";
@@ -65,14 +64,13 @@ const cachedBoundaryFor = (userDataRoot: string, privateFileAccess: PrivateFileA
 
 const resolveSnapshotBoundary = Effect.fnUntraced(function* (
   inputs?: Pick<LandofileRuntimeInputs, "snapshotBoundary">,
-): Effect.fn.Return<SnapshotBoundary> {
+): Effect.fn.Return<SnapshotBoundary | undefined> {
   if (inputs?.snapshotBoundary !== undefined) return inputs.snapshotBoundary;
   const paths = yield* Effect.serviceOption(PathsService);
+  if (paths._tag === "None") return undefined;
   const accessOpt = yield* Effect.serviceOption(PrivateFileAccessService);
-  const userDataRoot =
-    paths._tag === "Some" ? paths.value.roots.userDataRoot : resolveLandoRoots().userDataRoot;
   const privateFileAccess = accessOpt._tag === "Some" ? accessOpt.value : defaultPrivateFileAccess;
-  return cachedBoundaryFor(userDataRoot, privateFileAccess);
+  return cachedBoundaryFor(paths.value.roots.userDataRoot, privateFileAccess);
 });
 
 export const ensureConsistentRoot = Effect.fnUntraced(function* (
@@ -80,6 +78,7 @@ export const ensureConsistentRoot = Effect.fnUntraced(function* (
   inputs?: Pick<LandofileRuntimeInputs, "snapshotBoundary" | "readOnly">,
 ): Effect.fn.Return<void, ManagedFileTransactionError> {
   const boundary = yield* resolveSnapshotBoundary(inputs);
+  if (boundary === undefined) return;
   yield* inputs?.readOnly ? boundary.assertReadable(appRoot) : boundary.ensureConsistent(appRoot);
 });
 
@@ -88,6 +87,7 @@ export const assertReadableRoot = Effect.fnUntraced(function* (
   inputs?: Pick<LandofileRuntimeInputs, "snapshotBoundary">,
 ): Effect.fn.Return<void, ManagedFileTransactionError> {
   const boundary = yield* resolveSnapshotBoundary(inputs);
+  if (boundary === undefined) return;
   yield* boundary.assertReadable(appRoot);
 });
 
@@ -99,7 +99,9 @@ export const withConsistentRootRead = <A, E, R>(
 ): Effect.Effect<A, E | ManagedFileTransactionError, R> =>
   resolveSnapshotBoundary(inputs).pipe(
     Effect.flatMap((boundary) =>
-      boundary.withConsistentRead(appRoot, inputs?.readOnly ? "read-only" : "recover", read),
+      boundary === undefined
+        ? read()
+        : boundary.withConsistentRead(appRoot, inputs?.readOnly ? "read-only" : "recover", read),
     ),
   );
 

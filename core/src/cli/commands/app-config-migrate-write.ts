@@ -1,14 +1,32 @@
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { assertReadableRoot, ensureConsistentRoot } from "@lando/landofile/service";
 import { publishSingleFile } from "@lando/managed-file/publish";
+import { makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
 import { resolveLandoRoots } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { emitLandofileYamlEither } from "@lando/sdk/landofile";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import { Effect, Schema } from "effect";
+import { PathsService } from "@lando/sdk/services";
+import {
+  type PrivateFileAccess,
+  PrivateFileAccessError,
+  PrivateFileAccessService,
+} from "@lando/state-store/private-file-access";
+import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { CANONICAL_LANDOFILE } from "./app-config-recipe-analysis.ts";
 import { resolveSecretsRedactor } from "./secrets-redactor";
+
+const fallbackPrivateFileAccess: PrivateFileAccess =
+  process.platform === "win32"
+    ? {
+        enforce: async (path) => {
+          throw new PrivateFileAccessError(path);
+        },
+        verify: async (path) => {
+          throw new PrivateFileAccessError(path);
+        },
+      }
+    : { enforce: async () => undefined, verify: async () => undefined };
 
 export class AppConfigMigrateError extends Schema.TaggedError<AppConfigMigrateError>()(
   "AppConfigMigrateError",
@@ -34,9 +52,38 @@ export class AppConfigMigrateCommitError extends Schema.TaggedError<AppConfigMig
   },
 ) {}
 
+export const invocationSnapshotBoundary = Effect.fnUntraced(function* (
+  privateFileAccess?: PrivateFileAccess,
+) {
+  const pathsOpt = yield* Effect.serviceOption(PathsService);
+  let userDataRoot: string;
+  if (Option.isSome(pathsOpt)) {
+    userDataRoot = pathsOpt.value.roots.userDataRoot;
+  } else {
+    const { env, coldConfig } = yield* CliInvocation;
+    userDataRoot = (yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig })))
+      .userDataRoot;
+  }
+  const accessOpt = yield* Effect.serviceOption(PrivateFileAccessService);
+  const access =
+    privateFileAccess ?? (Option.isSome(accessOpt) ? accessOpt.value : fallbackPrivateFileAccess);
+  return makeSnapshotBoundary({
+    journalRoot: () => userDataRoot,
+    privateFileAccess: access,
+  });
+});
+
 /** Dry-run inspects readiness without locking; writes recover any interrupted batch first. */
-export const honorMigrationJournal = (appRoot: string, dryRun: boolean) =>
-  dryRun ? assertReadableRoot(appRoot) : ensureConsistentRoot(appRoot);
+export const honorMigrationJournal = Effect.fnUntraced(function* (
+  appRoot: string,
+  dryRun: boolean,
+  privateFileAccess?: PrivateFileAccess,
+) {
+  const snapshotBoundary = yield* invocationSnapshotBoundary(privateFileAccess);
+  yield* dryRun
+    ? assertReadableRoot(appRoot, { snapshotBoundary })
+    : ensureConsistentRoot(appRoot, { snapshotBoundary });
+});
 
 interface WriteRecipeMigrationRequest {
   readonly appRoot: string;
