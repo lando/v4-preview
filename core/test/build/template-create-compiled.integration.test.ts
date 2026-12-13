@@ -384,7 +384,7 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
       const child = Bun.spawn({
         cmd: [resolve(suppliedBinary ?? ""), "create", "--dry-run"],
         cwd: projects,
-        env: { ...site.env, TERM: "xterm-256color" },
+        env: { ...site.env, TERM: "xterm-256color", LANDO_NO_OPENTUI_PROMPTS: "1" },
         signal: AbortSignal.timeout(45_000),
         terminal: {
           rows: 34,
@@ -405,7 +405,7 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
         throw new Error(`Missing prompt "${prompt}": ${Bun.stripANSI(output).slice(-2000)}`);
       };
       try {
-        await enter("Drupal module (drupal-module)", "");
+        await enter("(value or index):", "drupal-module");
         await enter("Where should Lando create the project?", ".");
         await enter("That folder is not empty.", "site-news");
         await enter("Module machine name", "");
