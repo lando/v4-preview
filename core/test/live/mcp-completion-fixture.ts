@@ -25,7 +25,6 @@ export const mcpCompletionFixture = async () => {
   const env = {
     ...inherited,
     LANDO_PROVIDER: "lando",
-    LANDO_TELEMETRY_ENABLED: "false",
     MCP_ACCEPTANCE_TOKEN: token,
   };
   const artifactRoot = process.env.LANDO_TEST_ARTIFACT_ROOT;

@@ -34,7 +34,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
         ],
         {
           cwd: root,
-          env: { ...env, LANDO_PROVIDER: providerId, LANDO_TELEMETRY_ENABLED: "false" },
+          env: { ...env, LANDO_PROVIDER: providerId },
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",
@@ -205,7 +205,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
         ],
         {
           cwd: root,
-          env: { ...env, LANDO_PROVIDER: providerId, LANDO_TELEMETRY_ENABLED: "false" },
+          env: { ...env, LANDO_PROVIDER: providerId },
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",

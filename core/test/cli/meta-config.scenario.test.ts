@@ -58,7 +58,7 @@ const runCli = async (
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> => {
   const proc = Bun.spawn({
     cmd: [process.execPath, cliEntry, ...args],
-    env: { ...process.env },
+    env: { ...process.env, LANDO_CONFIG__TELEMETRY__ENABLED: "0" },
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -359,6 +359,14 @@ describe("meta:config command", () => {
         format: "table",
       }),
     ).toBe(expected);
+  });
+
+  test("CLI children keep telemetry disabled after clearing config overlays", async () => {
+    await withTempEnv({}, async (dir) => {
+      const result = await runCli(["config", "telemetry", "status", "--format=json"], dir);
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout).result.telemetry).toEqual({ enabled: false, source: "env" });
+    });
   });
 
   test("telemetry off writes telemetry.enabled false and reports the effective config source", async () => {

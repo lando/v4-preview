@@ -11,7 +11,7 @@ const lando = async (cwd: string, args: readonly string[]) => {
   const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
   const proc = Bun.spawn([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], {
     cwd,
-    env: { ...inherited, LANDO_TELEMETRY_ENABLED: "false" },
+    env: inherited,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

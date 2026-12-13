@@ -108,7 +108,6 @@ async function allocateWorkspace(realSocket: string) {
     ...scrubbedEnv(),
     ...tempPodmanRootEnv(directory, endpoint),
     LANDO_SCENARIO_E2E_BINARY: binary,
-    LANDO_TELEMETRY_ENABLED: "false",
     HOME: join(directory, "home"),
     CAROOT: join(directory, "ca"),
   };

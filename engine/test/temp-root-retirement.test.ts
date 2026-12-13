@@ -73,6 +73,7 @@ test("purge can remove the roots before verification; only verified retirement r
         expect(replaceEnv).toBe(true);
         expect(childEnv?.LANDO_SHELL_PROFILE).toBe(join(directory, "shell-profile"));
         expect(childEnv?.LANDO_USER_DATA_ROOT).toBe(data);
+        expect(childEnv?.LANDO_CONFIG__TELEMETRY__ENABLED).toBe("0");
         expect(childEnv?.LANDO_TEST_DOCKER_SOCKET).toBe(`unix://${endpoint}`);
         await Promise.all(
           [data, cache, env.LANDO_USER_DATA_ROOT, env.LANDO_USER_CACHE_ROOT].map((root) =>

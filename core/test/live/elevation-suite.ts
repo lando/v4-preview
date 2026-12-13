@@ -58,7 +58,7 @@ const isolate = (id: string) => {
   return [
     `mkdir -p ${root}`,
     `export LANDO_USER_DATA_ROOT=${data} LANDO_USER_CONF_ROOT=${root}/conf LANDO_USER_CACHE_ROOT=${cache}`,
-    `export LANDO_SYSTEM_PLUGIN_ROOT=${root}/system-plugins CAROOT=${caroot} LANDO_TELEMETRY_ENABLED=false`,
+    `export LANDO_SYSTEM_PLUGIN_ROOT=${root}/system-plugins CAROOT=${caroot} LANDO_CONFIG__TELEMETRY__ENABLED=0`,
   ].join("; ");
 };
 /** Prints the exit status of the command before it, which `landoExitCodes` reads. */

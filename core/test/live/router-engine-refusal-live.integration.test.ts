@@ -122,7 +122,6 @@ for (const target of [
         LANDO_TEST_PODMAN_SOCKET: provider === "podman" ? endpoint : undefined,
         LANDO_TEST_DOCKER_SOCKET: provider === "docker" ? endpoint : undefined,
         LANDO_SCENARIO_E2E_BINARY: resolve(binary),
-        LANDO_TELEMETRY_ENABLED: "false",
         LANDO_ROUTER_HTTP_PORT: String(preferred.http),
         LANDO_ROUTER_HTTPS_PORT: String(preferred.https),
         HOME: join(directory, "home"),
