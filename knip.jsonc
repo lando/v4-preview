@@ -35,8 +35,18 @@
     },
     // Astro auto-imports the components that the guide and reference pages use.
     "docs": {
-      "entry": ["test/**/*.test.ts", "src/components/*.astro", "{guides,reference}/**/*.mdx", "scripts/*.{ts,mjs}"],
-      "project": ["src/**/*.{ts,tsx,astro}", "test/**/*.{ts,tsx}", "scripts/*.{ts,mjs}", "{guides,reference}/**/*.mdx"]
+      "entry": [
+        "test/**/*.test.ts",
+        "src/components/*.astro",
+        "{guides,reference}/**/*.mdx",
+        "scripts/*.{ts,mjs}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,astro}",
+        "test/**/*.{ts,tsx}",
+        "scripts/*.{ts,mjs}",
+        "{guides,reference}/**/*.mdx"
+      ]
     },
     // The generated composition root loads each plugin entry.
     "plugins/*": {
