@@ -1,10 +1,6 @@
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import type { StopAppError as SdkStopAppError, StopAppResult } from "@lando/sdk/app";
-import {
-  type ComposeKeyRejectedError,
-  FileSyncStopError,
-  type LandofileLoadExpressionError,
-} from "@lando/sdk/errors";
+import { FileSyncStopError } from "@lando/sdk/errors";
 import {
   PostAppStopEvent,
   PostServiceStopEvent,
@@ -53,8 +49,7 @@ import { absentPlannedServices } from "./stop-selection.ts";
 import { stopUnplannedContainers } from "./stop-unplanned.ts";
 import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 
-export type StopAppError = SdkStopAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
-export type { StopAppOptions, StopAppResult } from "@lando/sdk/app";
+export type { StopAppResult } from "@lando/sdk/app";
 
 type StopAppServices =
   | AppPlanner

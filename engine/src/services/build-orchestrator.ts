@@ -26,8 +26,6 @@ import { BuildSourceStore } from "./build-source-store.ts";
 import { makeBuildTaskProgress } from "./build-task-progress.ts";
 import { sweepAppBuildTranscripts } from "./build-transcript-cleanup.ts";
 
-export { BuildOrchestrator } from "@lando/sdk/services";
-
 const SelectedProvider = Context.Reference<RuntimeProviderShape | undefined>(
   "@lando/engine/SelectedBuildProvider",
   { defaultValue: (): RuntimeProviderShape | undefined => undefined },

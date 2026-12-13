@@ -7,8 +7,6 @@ import { appliedStateIssueError } from "./applied-state-issue.ts";
 import type { MissingRootScan } from "./missing-app-root-schema.ts";
 import { collectMissingAppRoots } from "./missing-root-candidates.ts";
 
-export { MissingAppRoot } from "./missing-app-root-schema.ts";
-
 type PlacementLookup = (
   providerId: ProviderId,
   root: AbsolutePath,

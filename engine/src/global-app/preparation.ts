@@ -82,7 +82,3 @@ export const prepareGlobalConfiguration = Effect.fn("GlobalApp.prepareConfigurat
   });
   return { captured, resolve, compile };
 });
-
-export type PreparedGlobalCandidate = Effect.Success<
-  ReturnType<Effect.Success<ReturnType<typeof prepareGlobalConfiguration>>["compile"]>
->;
