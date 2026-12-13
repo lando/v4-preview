@@ -72,6 +72,15 @@ describe("managed-file ownership markers", () => {
     expect(stripFileMarker("text", content, "owner:skill")).toBe(body.replaceAll("\r\n", "\n"));
   });
 
+  test("stripping a marker preserves mixed endings around it and an unterminated last line", () => {
+    const frontmatter = "---\r\nname: lando\n---\r\n";
+    const body = "\r\n# Run tooling\nLast line";
+    const content = `${frontmatter}# lando-generated:owner:skill\r\n${body}`;
+
+    expect(stripFileMarker("text", content, "owner:skill")).toBe(frontmatter + body);
+    expect(stripFileMarker("text", content, "owner:other")).toBe(content);
+  });
+
   test("block helpers preserve user content surrounding a managed region", () => {
     // Given
     const block = composeBlock("#", "owner:block", "OWNED=1\n\n");

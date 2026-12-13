@@ -78,7 +78,6 @@ const base: Readonly<Record<string, Expected>> = {
   start: listed(builtIn("app:start", via.fixed("start"))),
   run: listed(builtIn("apps:scratch:run", via.fixed("run"))),
   create: listed(builtIn("apps:create", via.fixed("create"))),
-  // A reserved name no registered built-in answers yet is still never a plugin's or a task's.
   "scratch:foo": unlisted(unknown),
   "ext:make": listed(plugin("ext:make", via.canonical("ext:make"))),
   ship: unlisted(unknown),
@@ -288,18 +287,21 @@ test.each([
     const catalog: { readonly result: { readonly pluginMetadata: { readonly diagnostics?: unknown } } } =
       JSON.parse((await runLando(fixture, ["help", "--format=json"])).stdout);
 
-    // A registered name runs the built-in; an unregistered one names the reservation.
-    for (const run of runs) {
-      if (token === "create") {
-        if (run === runs[0]) expect(JSON.parse(run.stdout).command).toBe(owner);
-        else expect(helpTargetVerdict(run)).toEqual(helpVerdict(builtIn(owner, via.fixed(token))));
-        continue;
+    // A registered command wins its alias. A reserved prefix without a command stays unavailable.
+    if (token === "create") {
+      expect(JSON.parse(runs[0]?.stdout ?? "")).toMatchObject({
+        command: owner,
+        error: { _tag: "InteractionRequiredError" },
+      });
+      for (const help of runs.slice(1))
+        expect(helpTargetVerdict(help)).toEqual(helpVerdict(builtIn(owner, via.fixed(token))));
+    } else
+      for (const run of runs) {
+        const envelope: { readonly error: { readonly _tag: string; readonly remediation: string } } =
+          JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
+        expect(envelope.error._tag).toBe("UnknownCommandError");
+        expect(envelope.error.remediation).toContain(owner);
       }
-      const envelope: { readonly error: { readonly _tag: string; readonly remediation: string } } =
-        JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
-      expect(envelope.error._tag).toBe("UnknownCommandError");
-      expect(envelope.error.remediation).toContain(owner);
-    }
     // And the plugin's claim is reported as a conflict that core wins
     expect(catalog.result.pluginMetadata.diagnostics).toContainEqual(
       expect.objectContaining({

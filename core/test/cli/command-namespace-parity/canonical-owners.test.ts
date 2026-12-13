@@ -110,7 +110,7 @@ const rows: ReadonlyArray<CanonicalRow> = [
     mcp: "plugin",
     event: "plugin",
   },
-  // A plugin alias that spells a reserved name holds nothing, even without a registered built-in.
+  // A plugin alias that spells a reserved name never displaces the built-in.
   { id: "ext:make", dispatch: plugin("ext:make", via.canonical("ext:make")), mcp: "plugin", event: "plugin" },
   { id: "create", dispatch: builtIn("apps:create", via.fixed("create")), mcp: undefined, event: undefined },
   { id: "scratch:foo", dispatch: unknown, mcp: undefined, event: undefined },

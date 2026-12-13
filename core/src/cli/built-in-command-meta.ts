@@ -167,6 +167,16 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
   ),
 });
 
+const TEMPLATE_FLAGS = {
+  add: Flags.boolean({ description: "Reserved for existing projects. Currently unsupported." }),
+  name: Flags.string({ description: "Name the project instance." }),
+  answer: Flags.string({ description: "Supply a question answer as key=value.", multiple: true }),
+  answers: Flags.string({ description: "Read string answers from a JSON file." }),
+  yes: Flags.boolean({ char: "y", description: "Use default answers without prompting." }),
+  interactive: Flags.boolean({ description: "Prompt for missing answers." }),
+  "no-interactive": Flags.boolean({ description: "Never prompt for missing answers." }),
+};
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -897,37 +907,6 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
-    id: "apps:create",
-    namespace: "apps",
-    summary: "Create a project from a files-only Git template.",
-    bootstrap: "plugins",
-    topLevelAlias: true,
-    aliases: ["create"],
-    onlineAcquisition: true,
-    helpGroup: "common",
-    args: {
-      template: Args.string({
-        description: "Git template locator with optional ref and subdirectory.",
-        required: true,
-        ignoreStdin: true,
-      }),
-      destination: Args.string({
-        description: "New or empty directory (defaults to the template id).",
-        ignoreStdin: true,
-      }),
-    },
-    flags: {
-      describe: Flags.boolean({
-        description: "Show questions and file paths without applying the template.",
-      }),
-      "dry-run": Flags.boolean({ description: "Render and check files without writing the destination." }),
-      answer: Flags.string({ description: "Text answer in key=value form (repeatable).", multiple: true }),
-      "no-interactive": Flags.boolean({ description: "Never prompt for answers or consent." }),
-      yes: yesFlag("Use defaults and approve this files-only template once."),
-      trust: Flags.boolean({ description: "Approve this template for this invocation only." }),
-    },
-  },
-  {
     id: "apps:gc",
     namespace: "apps",
     summary: "Report or clean up user apps whose folders no longer exist.",
@@ -951,6 +930,35 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       provider: Flags.string({ description: "Inspect and clean up only this provider." }),
       yes: Flags.boolean({ char: "y", description: "Skip the confirmation prompt.", default: false }),
+    },
+  },
+  {
+    id: "apps:create",
+    namespace: "apps",
+    summary: "Create project files from a local directory or a files-only Git template.",
+    bootstrap: "plugins",
+    topLevelAlias: true,
+    aliases: ["create"],
+    onlineAcquisition: true,
+    strict: false,
+    tail: "none",
+    embeddingExempt: {
+      reason: "Template creation owns interactive prompting and writes to a local destination.",
+      remediation: "Run `lando create` through the native CLI.",
+    },
+    args: {
+      template: Args.string({
+        description: "Local directory or Git locator with optional ref and subdirectory.",
+        ignoreStdin: true,
+      }),
+      destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
+    },
+    flags: {
+      describe: Flags.boolean({ description: "Show the template questions without applying it." }),
+      "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
+      ...TEMPLATE_FLAGS,
+      yes: yesFlag("Use default answers and approve a Git template for this run."),
+      trust: Flags.boolean({ description: "Approve a Git template for this run without selecting defaults." }),
     },
   },
   {
@@ -1910,6 +1918,38 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
     },
+  },
+  {
+    id: "meta:templates:list",
+    namespace: "meta",
+    summary: "List bundled templates.",
+    bootstrap: "plugins",
+    topLevelAlias: ["templates", "templates:list"],
+    aliases: ["templates", "templates:list"],
+  },
+  {
+    id: "meta:templates:describe",
+    namespace: "meta",
+    summary: "Describe a local template and its questions.",
+    bootstrap: "plugins",
+    topLevelAlias: true,
+    aliases: ["templates:describe"],
+    args: { template: Args.string({ description: "Local template directory.", ignoreStdin: true }) },
+  },
+  {
+    id: "meta:templates:validate",
+    namespace: "meta",
+    summary: "Check a local template and its planned files.",
+    bootstrap: "plugins",
+    topLevelAlias: true,
+    aliases: ["templates:validate"],
+    strict: false,
+    tail: "none",
+    args: {
+      template: Args.string({ description: "Local template directory.", ignoreStdin: true }),
+      destination: Args.string({ description: "Output directory.", ignoreStdin: true }),
+    },
+    flags: TEMPLATE_FLAGS,
   },
   {
     id: "meta:recipes:list",

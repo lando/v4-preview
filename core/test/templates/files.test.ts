@@ -1,89 +1,82 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
+import { PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
-import { inspectDestination } from "../../src/templates/destination";
-import { inspectTemplate, prepareTemplateFiles } from "../../src/templates/source";
+import { publish } from "../../src/cli/templates/files.ts";
 
-const roots: string[] = [];
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
-
-const fixture = async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-template-")));
-  roots.push(root);
-  const project = join(root, "starter");
-  const files = join(project, "files");
-  await mkdir(files, { recursive: true });
-  await Bun.write(
-    join(project, "template.yml"),
-    "id: demo\ntitle: Demo\ndescription: Demo project\nversion: 1.0.0\n",
-  );
-  return { root, files };
-};
-
-test.each([
-  ".git/config",
-  "nested/.GIT/HEAD",
-  ".lando/scripts/build.bun.sh",
-  ".lando.dist.yml.tmpl",
-  "nested/.lando.ts",
-  ".tmpl",
-  "README/{{ answers.name }}",
-  "app.mustache",
-])("refuses unsafe or unsupported output %s before publication", async (name) => {
-  const { root, files } = await fixture();
-  await Bun.write(join(files, name), "unsafe");
-  expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "TemplatePolicyError" },
-  });
-});
-
-test.each(["note", "NOTE", "note/child"])("refuses a suffix collision with %s", async (name) => {
-  const { root, files } = await fixture();
-  await Bun.write(join(files, "note.tmpl"), "hello");
-  await Bun.write(join(files, name), "hello");
-  expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "TemplateConflictError" },
-  });
-});
-
-test("blocks traversal and links in the subdir, template tree, and destination", async () => {
-  const { root, files } = await fixture();
-  await symlink(files, join(root, "alias"), "dir");
-  await symlink(root, join(files, "outside"), "dir");
-  for (const subdir of ["../starter", "alias", "starter"]) {
-    expect(await Effect.runPromise(Effect.result(inspectTemplate(root, subdir)))).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "TemplatePolicyError" },
-    });
-  }
-  for (const path of [
+async function fixture() {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "lando-template-publish-")));
+  const root = join(directory, "site");
+  const outputs = ["first", "second"].map((path) => ({
+    path,
+    content: new TextEncoder().encode(path),
+    action: "copy" as const,
+  }));
+  const paths = makeLandoPaths({ userDataRoot: join(directory, "data") });
+  return {
     root,
-    join(root, "alias", "project"),
-    join(root, ".git", "hooks"),
-    join(root, ".lando", "scripts"),
-  ]) {
-    expect(await Effect.runPromise(Effect.result(inspectDestination(path)))).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "TemplateTargetError" },
-    });
-  }
+    directory,
+    run: (onFailure: () => Promise<void>) => {
+      const access = {
+        enforce: async (path: string) => {
+          if (path.startsWith(join(root, "second.lando-stage."))) {
+            await onFailure();
+            throw new PrivateFileAccessError(path);
+          }
+        },
+        verify: async () => undefined,
+      };
+      return Effect.runPromise(
+        Effect.flip(publish(root, outputs)).pipe(
+          Effect.provideService(PathsService, paths),
+          Effect.provideService(
+            StateStore,
+            makeStateStore({ privateFileAccess: access, roots: paths.roots }),
+          ),
+          Effect.provideService(PrivateFileAccessService, access),
+        ),
+      );
+    },
+    [Symbol.asyncDispose]: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+test("a staging failure removes a newly created empty template destination", async () => {
+  await using site = await fixture();
+  const failure = await site.run(async () => undefined);
+  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  await expect(readdir(site.root)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("rechecks sources after inventory instead of reading through a replaced file", async () => {
-  const { root, files } = await fixture();
-  const path = join(files, "readme");
-  await Bun.write(path, "about");
-  const { inventory } = await Effect.runPromise(inspectTemplate(root, "starter"));
-  await rm(path);
-  await symlink(join(root, "starter", "template.yml"), path);
-  expect(await Effect.runPromise(Effect.result(prepareTemplateFiles(root, inventory, {})))).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "TemplatePolicyError" },
+test("a staging failure leaves a pre-existing empty destination intact", async () => {
+  await using site = await fixture();
+  await mkdir(site.root);
+  const failure = await site.run(async () => undefined);
+  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  expect(await readdir(site.root)).toEqual([]);
+});
+
+test("a staging failure preserves unrelated concurrently created files", async () => {
+  await using site = await fixture();
+  const unrelated = join(site.root, "unrelated");
+  const failure = await site.run(() => writeFile(unrelated, "keep me"));
+  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  expect(await readdir(site.root)).toEqual(["unrelated"]);
+  expect(await readFile(unrelated, "utf8")).toBe("keep me");
+});
+
+test("a staging failure preserves a replacement directory", async () => {
+  await using site = await fixture();
+  const moved = join(site.directory, "moved");
+  const failure = await site.run(async () => {
+    await rename(site.root, moved);
+    await mkdir(site.root);
   });
+  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  expect(await readdir(site.root)).toEqual([]);
 });

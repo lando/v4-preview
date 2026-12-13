@@ -64,7 +64,6 @@ const loadAppRemote = () => import("./command-specs/app-remote");
 const loadAppShare = () => import("./command-specs/app-share");
 const loadAppStorage = () => import("./command-specs/app-storage");
 const loadApps = () => import("./command-specs/apps");
-const loadAppsCreate = () => import("./command-specs/apps-create");
 const loadAppsInit = () => import("./command-specs/apps-init");
 const loadAppsScratch = () => import("./command-specs/apps-scratch");
 const loadMetaBasic = () => import("./command-specs/meta-basic");
@@ -72,6 +71,7 @@ const loadMetaDoctor = () => import("./command-specs/meta-doctor");
 const loadMetaGlobal = () => import("./command-specs/meta-global");
 const loadMetaMcp = () => import("./command-specs/meta-mcp");
 const loadMetaPlugin = () => import("./command-specs/meta-plugin");
+const loadTemplates = () => import("./command-specs/templates");
 const loadMetaRecipes = () => import("./command-specs/meta-recipes");
 const loadMetaSetup = () => import("./command-specs/meta-setup");
 
@@ -118,8 +118,11 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:storage:list": () => loadAppStorage().then((m) => m.storageListSpec),
   "app:storage:prune": () => loadAppStorage().then((m) => m.storagePruneSpec),
   "app:storage:reset": () => loadAppStorage().then((m) => m.storageResetSpec),
-  "apps:create": () => loadAppsCreate().then((m) => m.createSpec),
   "apps:gc": () => loadApps().then((m) => m.appsGcSpec),
+  "apps:create": () => loadTemplates().then((m) => m.createSpec),
+  "meta:templates:list": () => loadTemplates().then((m) => m.listSpec),
+  "meta:templates:describe": () => loadTemplates().then((m) => m.describeSpec),
+  "meta:templates:validate": () => loadTemplates().then((m) => m.validateSpec),
   "apps:init": () => loadAppsInit().then((m) => m.initSpec),
   "apps:list": () => loadApps().then((m) => m.listSpec),
   "apps:poweroff": () => loadApps().then((m) => m.poweroffSpec),

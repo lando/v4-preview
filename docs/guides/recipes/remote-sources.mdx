@@ -59,6 +59,8 @@ Static files are copied byte for byte, so {{ app.name }} stays literal here.
 
 `config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a plain file copies byte for byte. A `.tmpl` file is decoded as UTF-8 and rendered with the Lando engine. Use `app.name` for the new app name and `options` for its recipe answers. A file with `when: "{{ options.<name> }}"` is included only when that boolean option is true.
 
+Recipe support files and [local project templates](../cli/create-project.mdx) use the same suffix rule. When two engines match a filename, Lando uses the longer suffix. In a recipe, set `dest` to the exact output name you want.
+
 Write a populated mapping as an indented block. An empty `{}` is fine, and a list can use `[one, two]`. Leave `options:` out when the recipe has none.
 
 `recipe.yml` reads the same YAML as a Landofile except for the Landofile-only `!override` and `!reset` tags. You can use block scalars for multiline text and anchors to reuse settings. `yes` is text, while `True`, `~`, `1e3`, and `"\q"` are errors. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). A value Lando can't read fails with `RecipeManifestParseError`, the line and column, and the fix. Lando writes every number in `config` to the app's `.lando.yml` as plain decimal digits, including a number inside an expression, so the generated file reads back with the values you wrote.

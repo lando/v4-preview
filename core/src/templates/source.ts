@@ -1,41 +1,67 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
-import { compileTemplateSource, manifestError, renderTemplateFile } from "@lando/scaffold/template";
+import {
+  TemplateManifestError,
+  compileTemplateDeclarations,
+  readTemplateDocument,
+} from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
-import type { TemplateRenderContext } from "@lando/sdk/schema";
+import { RecipeId, RecipeVersion, type TemplateRenderContext } from "@lando/sdk/schema";
+import { landoTemplateEngine } from "@lando/sdk/template";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
+import { TemplateSourceError, policy } from "../cli/templates/files";
+import { checkDistinctOutputs, renderTemplateFile } from "../cli/templates/plan";
 import { readAuxiliaryScaffoldContent } from "../recipes/init-pipeline/files";
 
-export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
-  kind: Schema.String,
-  message: Schema.String,
-  remediation: Schema.NonEmptyString,
-}) {}
-
-export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
-  message: Schema.String,
-  remediation: Schema.NonEmptyString,
-}) {}
-
-export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(
-  "TemplateConflictError",
-  {
-    path: Schema.String,
-    message: Schema.String,
-    remediation: Schema.NonEmptyString,
-  },
-) {}
-
-const policyError = () =>
-  new TemplatePolicyError({
-    message: "The template contains a link, unsafe path or unsupported file.",
+const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
+export const GitTemplateQuestion = Schema.Struct({
+  name: Schema.String.check(
+    Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_]*$/u),
+  ),
+  type: Schema.Literal("text"),
+  message: label,
+  default: Schema.optionalKey(label.check(Schema.isPattern(/^(?!.*\{\{)/u))),
+});
+const GitManifest = Schema.Struct({
+  id: RecipeId,
+  version: RecipeVersion,
+  title: label,
+  description: Schema.NonEmptyString,
+  target: Schema.optionalKey(Schema.Literals(["new", "either"])),
+  questions: Schema.optionalKey(Schema.Array(GitTemplateQuestion)),
+  steps: Schema.optionalKey(
+    Schema.Union([
+      Schema.Tuple([]),
+      Schema.Tuple([Schema.Struct({ files: Schema.Record(Schema.String, Schema.Never) })]),
+    ]),
+  ),
+});
+const manifestError = (issue: string) =>
+  new TemplateManifestError({
+    message: `Invalid Git template: ${issue}`,
+    issues: [issue],
     remediation:
-      "Use regular files with literal portable paths, outside .git and .lando/scripts, and no Landofiles.",
+      "Use template.yml, a nonempty files/ directory, and only text questions and a files: {} step.",
   });
+
+const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
+  const text = yield* Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => manifestError("template.yml is not UTF-8."),
+  });
+  const document = readTemplateDocument(text);
+  if (Result.isFailure(document)) return yield* manifestError(document.failure.issues.join(" "));
+  const decoded = Schema.decodeUnknownResult(GitManifest)(document.success, { onExcessProperty: "error" });
+  if (Result.isFailure(decoded))
+    return yield* manifestError("Expected identity fields and supported declarations.");
+  const compiled = compileTemplateDeclarations(decoded.success, true);
+  if (Result.isFailure(compiled)) return yield* manifestError(compiled.failure.issues.join(" "));
+  const { questions = [], ...metadata } = decoded.success;
+  return { ...metadata, questions, steps: compiled.success.steps };
+});
 
 const portable = (segment: string) =>
   /^[A-Za-z0-9._ -]+$/u.test(segment) &&
@@ -60,7 +86,7 @@ const outputPath = (path: string) => {
 const readFile = (root: string, src: string) =>
   Effect.tryPromise({
     try: () => readAuxiliaryScaffoldContent({ sourceRoot: root, file: { src, dest: src } }),
-    catch: () => policyError(),
+    catch: () => policy("Git template source"),
   }).pipe(
     Effect.map((content) => (typeof content === "string" ? new TextEncoder().encode(content) : content)),
   );
@@ -76,10 +102,13 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
   const segments = subdir?.split("/") ?? [];
   let directory = root;
   for (const segment of segments) {
-    if (!portable(segment)) return yield* policyError();
+    if (!portable(segment)) return yield* policy("Git template subdirectory");
     directory = join(directory, segment);
-    const stat = yield* Effect.tryPromise({ try: () => lstat(directory), catch: () => policyError() });
-    if (!stat.isDirectory()) return yield* policyError();
+    const stat = yield* Effect.tryPromise({
+      try: () => lstat(directory),
+      catch: () => policy("Git template subdirectory"),
+    });
+    if (!stat.isDirectory()) return yield* policy("Git template subdirectory");
   }
   const inventory: TemplateFile[] = [];
   const pending = [""];
@@ -88,7 +117,7 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
     const prefix = pending.pop() ?? "";
     const entries = yield* Effect.tryPromise({
       try: () => readdir(join(directory, prefix), { withFileTypes: true }),
-      catch: () => policyError(),
+      catch: () => policy("Git template source"),
     });
     for (const entry of entries) {
       const relative = prefix + entry.name;
@@ -96,36 +125,22 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
         pending.push(`${relative}/`);
         continue;
       }
-      if (!entry.isFile()) return yield* policyError();
+      if (!entry.isFile()) return yield* policy("Git template source");
       const source = [...segments, relative].join("/");
       if (relative === "template.yml") manifest = source;
       if (!relative.startsWith("files/")) continue;
       const name = relative.slice("files/".length);
       const rendered = name.endsWith(".tmpl");
       const path = rendered ? name.slice(0, -".tmpl".length) : name;
-      if (!outputPath(path) || name.endsWith(".mustache")) return yield* policyError();
+      if (!outputPath(path) || name.endsWith(".mustache")) return yield* policy("Git template output");
       inventory.push({ source, path, rendered });
     }
   }
   if (manifest === undefined) return yield* manifestError("Missing template.yml.");
-  const template = yield* compileTemplateSource(yield* readFile(root, manifest));
+  const template = yield* compileGitManifest(yield* readFile(root, manifest));
   if (!inventory.length) return yield* manifestError("Expected at least one file in files/.");
   inventory.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const paths = new Set<string>();
-  const parents = new Set<string>();
-  for (const { path } of inventory) {
-    const key = path.toLowerCase();
-    const parts = key.split("/");
-    const ancestors = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join("/"));
-    if (paths.has(key) || parents.has(key) || ancestors.some((ancestor) => paths.has(ancestor)))
-      return yield* new TemplateConflictError({
-        path,
-        message: `Conflicting template outputs at ${path}.`,
-        remediation: "Choose distinct output paths after removing .tmpl suffixes.",
-      });
-    paths.add(key);
-    for (const ancestor of ancestors) parents.add(ancestor);
-  }
+  yield* checkDistinctOutputs(inventory.map(({ path }) => path));
   return { template, inventory };
 });
 
@@ -170,8 +185,12 @@ export const prepareTemplateFiles = Effect.fn("Template.prepareFiles")(function*
     inventory,
     Effect.fnUntraced(function* ({ source, path, rendered }: TemplateFile) {
       const bytes = yield* readFile(root, source);
-      const content = rendered ? yield* renderTemplateFile(path, bytes, vars) : bytes;
-      return { path, content, rendered, digest: sha256Hex(content), byteLength: content.byteLength };
+      const content = rendered
+        ? yield* renderTemplateFile(landoTemplateEngine, { path, bytes }, vars).pipe(
+            mapFailures((error) => manifestError(error.issues.join(" "))),
+          )
+        : bytes;
+      return { path, content, action: rendered ? ("render" as const) : ("copy" as const) };
     }),
   );
 });

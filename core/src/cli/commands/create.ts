@@ -1,15 +1,17 @@
 import { basename, resolve } from "node:path";
 import { type TemplateConsentScope, decideTemplateConsent } from "@lando/engine/templates/consent-policy";
-import { TemplateQuestion } from "@lando/scaffold/template";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { inspectDestination, publishTemplate } from "../../templates/destination";
-import { acquireTemplate, prepareTemplateFiles } from "../../templates/source";
+import { inspectDestination, verifyGitDestination } from "../../templates/destination";
+import { GitTemplateQuestion, acquireTemplate, prepareTemplateFiles } from "../../templates/source";
 import { confirmThroughInteraction } from "../require-confirmation";
+import { checkOutput, publish } from "../templates/files";
+import { projectName, templateArguments } from "../templates/questions";
 
 const summary = {
   template: Schema.Struct({
@@ -26,14 +28,14 @@ const summary = {
   }),
   mode: Schema.Literal("new"),
   destination: Schema.String,
-  questions: Schema.Array(TemplateQuestion),
+  questions: Schema.Array(GitTemplateQuestion),
 };
 const file = { path: Schema.String, rendered: Schema.Boolean };
 const plan = {
   ...summary,
   files: Schema.Array(Schema.Struct({ ...file, digest: Schema.String, byteLength: Schema.Number })),
 };
-export const CreateResult = Schema.Union([
+export const GitCreateResult = Schema.Union([
   Schema.Struct({
     ...summary,
     status: Schema.Literal("described"),
@@ -43,13 +45,15 @@ export const CreateResult = Schema.Union([
   Schema.Struct({ ...plan, status: Schema.Literal("created"), consent: Schema.String }),
 ]);
 
-interface CreateOptions {
+interface GitCreateInput {
   readonly locator: string;
-  readonly destination: string | undefined;
-  readonly describe: boolean;
-  readonly dryRun: boolean;
-  readonly answers: Readonly<Record<string, string>>;
+  readonly tokens: readonly string[];
+  readonly flags: Readonly<Record<string, unknown>>;
   readonly cli: boolean;
+  readonly machine: boolean;
+}
+
+interface ConsentOptions {
   readonly yes: boolean;
   readonly trust: boolean;
   readonly nonInteractive: boolean;
@@ -74,7 +78,7 @@ const consentRequired = (reason: string, trustReasons: readonly string[] = []) =
       "Review with `lando create <git-locator> [destination] --dry-run`, then run the CLI with --yes to approve.",
   });
 
-const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, options: CreateOptions) {
+const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, options: ConsentOptions) {
   const interaction = yield* InteractionService;
   const decision = decideTemplateConsent(scope, {
     canPrompt: !options.nonInteractive && (yield* interaction.isInteractive),
@@ -84,27 +88,52 @@ const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, opti
         ? { request: { kind: "yes" as const } }
         : {}),
   });
-  if (decision.kind === "allow") return decision.via;
-  if (decision.kind === "deny") return yield* consentRequired(decision.reason, decision.trustReasons);
-  const response = yield* confirmThroughInteraction(
-    interaction,
-    `Create files in ${scope.target.canonicalDestination} from ${scope.source.locator} at ${scope.source.revision}?`,
-  );
-  const review = decideTemplateConsent(scope, {
-    request: { kind: "review", binding: decision.binding, accepted: response === "accepted" },
-  });
-  if (review.kind !== "allow") return yield* consentRequired(response, review.trustReasons);
-  return review.via;
+  switch (decision.kind) {
+    case "allow":
+      return decision.via;
+    case "deny":
+      return yield* consentRequired(decision.reason, decision.trustReasons);
+    case "prompt": {
+      const response = yield* confirmThroughInteraction(
+        interaction,
+        `Create files in ${escapeDiagnosticText(scope.target.canonicalDestination)} from ${escapeDiagnosticText(scope.source.locator)} at ${scope.source.revision}?`,
+      );
+      const review = decideTemplateConsent(scope, {
+        request: { kind: "review", binding: decision.binding, accepted: response === "accepted" },
+      });
+      if (review.kind !== "allow") return yield* consentRequired(response, review.trustReasons);
+      return review.via;
+    }
+  }
 });
 
-export const createProject = Effect.fn("Template.create")(function* (options: CreateOptions) {
-  if (!options.cli) return yield* consentRequired("caller-not-authorized");
+export const createGitProject = Effect.fn("Template.createGit")(function* (input: GitCreateInput) {
+  if (!input.cli) return yield* consentRequired("caller-not-authorized");
+  const { flags } = input;
+  const describe = flags.describe === true;
+  const dryRun = flags["dry-run"] === true;
+  if (describe && dryRun)
+    return yield* new CommandInputValidationError({
+      target: "apps:create",
+      kind: "flag",
+      field: "dry-run",
+      reason: "conflict",
+      message: "Choose either --describe or --dry-run.",
+      remediation: "Use --describe to see questions, then --dry-run to preview rendered files.",
+    });
   const { cwd } = yield* CliInvocation;
+  const options = yield* templateArguments(new Map(), {
+    flags,
+    tokens: input.tokens,
+    cwd,
+    operation: "create-git",
+  });
+  const name = yield* projectName(flags);
   const { store } = yield* retainedRecipeSourceStore();
   const session = yield* store.session;
-  const { root, source, template, inventory } = yield* acquireTemplate(session, options.locator);
+  const { root, source, template, inventory } = yield* acquireTemplate(session, input.locator);
   const { id, version, title, description, questions } = template;
-  const destination = resolve(cwd, options.destination ?? id);
+  const destination = resolve(cwd, options.destination ?? name ?? id);
   const common = {
     source,
     template: { id, version, title, description },
@@ -112,14 +141,14 @@ export const createProject = Effect.fn("Template.create")(function* (options: Cr
     destination,
     mode: "new" as const,
   };
-  if (options.describe)
+  if (describe)
     return {
       ...common,
       status: "described" as const,
       files: inventory.map(({ path, rendered }) => ({ path, rendered })),
     };
   const target = yield* inspectDestination(destination);
-  if (Object.keys(options.answers).some((key) => !questions.some(({ name }) => name === key)))
+  if (Object.keys(options.explicit).some((key) => !questions.some(({ name }) => name === key)))
     return yield* new CommandInputValidationError({
       target: "apps:create",
       kind: "flag",
@@ -128,13 +157,14 @@ export const createProject = Effect.fn("Template.create")(function* (options: Cr
       message: "The template does not declare one of the supplied answers.",
       remediation: "Use --describe to list question names.",
     });
-  const nonInteractive = options.nonInteractive || (yield* Renderer).id === "json";
+  for (const { path } of inventory) yield* checkOutput(target.root, path);
+  const nonInteractive = input.machine || flags["no-interactive"] === true || (yield* Renderer).id === "json";
   const interaction = yield* InteractionService;
   const answers = yield* interaction.promptAll(questions, {
-    answers: options.answers,
+    answers: options.explicit,
     cwd,
     yes: options.yes,
-    mode: nonInteractive ? "non-interactive" : "auto",
+    mode: nonInteractive ? "non-interactive" : options.mode,
   });
   const prepared = yield* prepareTemplateFiles(root, inventory, {
     answers,
@@ -142,13 +172,13 @@ export const createProject = Effect.fn("Template.create")(function* (options: Cr
     destination: { name: basename(destination), path: destination },
     template: { id, version },
   });
-  const files = prepared.map(({ path, rendered, digest, byteLength }) => ({
+  const files = prepared.map(({ path, content, action }) => ({
     path,
-    rendered,
-    digest,
-    byteLength,
+    rendered: action === "render",
+    digest: sha256Hex(content),
+    byteLength: content.byteLength,
   }));
-  if (options.dryRun) return { ...common, status: "planned" as const, files };
+  if (dryRun) return { ...common, status: "planned" as const, files };
   const consent = yield* authorize(
     {
       source: {
@@ -161,13 +191,13 @@ export const createProject = Effect.fn("Template.create")(function* (options: Cr
       actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
       authority: { kind: "resolved", fingerprint: sha256Hex(canonicalJson(files)) },
     },
-    { ...options, nonInteractive },
+    { yes: options.yes, trust: flags.trust === true, nonInteractive },
   );
-  yield* publishTemplate(target, prepared);
+  yield* publish(target.root, prepared, verifyGitDestination(target));
   return { ...common, status: "created" as const, consent, files };
-}, Effect.scoped);
+});
 
-export const renderCreateResult = (result: typeof CreateResult.Type) =>
+export const renderGitCreateResult = (result: typeof GitCreateResult.Type) =>
   [
     `${result.template.title} (${result.template.id}@${result.template.version})`,
     `${result.source.url} at ${result.source.commit}`,
@@ -178,4 +208,6 @@ export const renderCreateResult = (result: typeof CreateResult.Type) =>
       : []),
     `${result.status === "created" ? "Created" : "Would create"} in ${result.destination}:`,
     ...result.files.map((entry) => `  ${entry.path}${entry.rendered ? " (rendered)" : ""}`),
-  ].join("\n");
+  ]
+    .map((line) => escapeDiagnosticText(line))
+    .join("\n");

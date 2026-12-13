@@ -648,6 +648,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine, @lando/core",
   },
+  LANDO_TEMPLATE_ANSWER_IGNORED: {
+    summary: "The template skipped a question that had an explicit answer.",
+    remediation: "Remove the answer or change the earlier answers that control this question.",
+    context: { question: "Question name." },
+    owner: "@lando/core",
+  },
   LANDO_TOOLING_INVALID: {
     summary: "A tooling task is unavailable while Lando refreshes the app command cache.",
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",

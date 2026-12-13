@@ -1,46 +1,113 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
-import { compileTemplateSource, renderTemplateFile } from "../src/template.ts";
+import { Result } from "effect";
+import { compileTemplateSource } from "../src/template.ts";
 
-const manifest = "id: greeting\ntitle: Greeting\ndescription: A starter\nversion: 1.0.0\n";
-const encode = (text: string) => new TextEncoder().encode(text);
-
-test.each(["", "steps:\n  - files: {}\n"])(
-  "compiles the default file set and text questions (%#)",
-  async (steps) => {
-    const source = `${manifest}questions:\n  - name: title\n    type: text\n    message: Title\n    default: Welcome\n${steps}`;
-    const template = await Effect.runPromise(compileTemplateSource(encode(source)));
-    expect(template.step.files.directory).toBe("files");
-    const content = await Effect.runPromise(
-      renderTemplateFile("readme.tmpl", encode("# {{ answers.title }}"), {
-        answers: { title: template.questions[0]?.default },
-      }),
-    );
-    expect(content).toEqual(encode("# Welcome"));
-  },
-);
-
+const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
+test("inserts the implicit files step before assigning merges", () => {
+  const result = compileTemplateSource(
+    base +
+      "-rc.1+001\nmerges:\n  - path: data.json\n    format: json\n    set: {}\nsteps:\n  - message: Ready",
+    true,
+  );
+  expect(Result.getOrThrow(result)).toMatchObject({
+    target: "new",
+    assignments: [0],
+    steps: [{ files: { directory: "files" } }, { message: "Ready" }],
+  });
+});
 test.each([
-  "steps:\n  - run: touch unexpected\n",
-  "steps:\n  - files:\n      directory: ../outside\n",
-  "steps:\n  - when: 'false'\n    files: {}\n",
-  "steps:\n  - files: {}\n  - files: {}\n",
-  "steps:\n  - message: ignored\n",
-  "lando:\n  recipe: lamp\n",
-  "questions:\n  - name: password\n    type: secret\n    message: Password\n",
-  "questions:\n  - name: a\n    type: text\n    message: First\n  - name: a\n    type: text\n    message: Second\n",
-  "target: existing\n",
-  "version: 1.2.3\n",
-  "__proto__: {}\n",
-])("rejects unsupported or ambiguous manifest content: %s", async (extra) => {
-  const result = await Effect.runPromise(Effect.result(compileTemplateSource(encode(manifest + extra))));
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateManifestError" } });
+  "-rc.01",
+  "\nid: also",
+  "\nextra: typo",
+  "\nrules:\n  - match: '*'\n    rennder: lando",
+  "\nsteps:\n  - files: { typo: value }",
+  "\nsteps:\n  - run: echo",
+  "\nquestions:\n  - name: owner\n    type: text\n    message: Owner\n    default: '{{ env.HOME }}'",
+  "\nquestions:\n  - name: key\n    type: secret\n    message: Key",
+  "\nquestions:\n  - name: checked\n    type: confirm\n    message: Check\n    validate:\n      typo: true",
+  "\nmerges:\n  - path: data.json\n    format: json\n    set: {}",
+])("fails closed on unsupported or malformed input %s", (suffix) => {
+  const result = compileTemplateSource(base + suffix, false);
+  expect(Result.isFailure(result) && result.failure._tag).toBe("TemplateManifestError");
 });
 
-test.each([encode("{{ env.HOME }}"), encode("{{ unknown }}"), new Uint8Array([0xff])])(
-  "does not interpolate host data, invent missing values, or silently repair invalid UTF-8 (%#)",
-  async (input) => {
-    const result = await Effect.runPromise(Effect.result(renderTemplateFile("file.tmpl", input, {})));
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateManifestError" } });
-  },
-);
+test("computes values between questions and rejects forward reads", () => {
+  const manifest =
+    base +
+    `
+questions:
+  - name: first
+    type: confirm
+    message: First
+  - name: next
+    type: text
+    message: Next
+    when: "{{ values.show }}"
+values:
+  show: "{{ answers.first }}"
+`;
+  const source = Result.getOrThrow(compileTemplateSource(manifest, true));
+  expect(source.valueBatches[1]?.get("show")).toBe("{{ answers.first }}");
+  expect(
+    Result.isFailure(compileTemplateSource(manifest.replace("answers.first", "answers.next"), true)),
+  ).toBe(true);
+});
+
+const merge = `
+merges:
+  - path: data.json
+    format: json
+    set:
+`;
+
+test.each([
+  ["large integer", "9007199254740993"],
+  ["high-precision fraction", "0.1234567890123456789"],
+  ["negative zero", "-0"],
+  ["underflow", `0.${"0".repeat(324)}1`],
+  ["flow array", "[9007199254740993]"],
+  ["anchor definition", "&number 9007199254740993"],
+])("rejects a lossy authored number (%s)", (_, literal) => {
+  const result = compileTemplateSource(`${base + merge}      value: ${literal}`, true);
+  expect(Result.getOrThrow(Result.flip(result)).message).toContain("cannot be represented without loss");
+});
+
+test("checks anchor definitions outside merges before projecting aliases", () => {
+  const result = compileTemplateSource(
+    base +
+      `
+questions:
+  - name: count
+    type: number
+    message: Count
+    default: &count 9007199254740993
+` +
+      merge +
+      "      count: *count",
+    true,
+  );
+  expect(Result.getOrThrow(Result.flip(result)).message).toContain(
+    "A number on line 9 cannot be represented without loss",
+  );
+});
+
+test("accepts equivalent decimal spellings and exact quoted identifiers", () => {
+  const result = compileTemplateSource(
+    base +
+      merge +
+      `      identifier: "9007199254740993"
+      amount: &amount 0001.2500
+      nested: [*amount, -0001.500, 0.000, 0.0000001, 1000000000000000000000]
+`,
+    true,
+  );
+  expect(Result.getOrThrow(result).merges).toMatchObject([
+    {
+      set: {
+        identifier: "9007199254740993",
+        amount: 1.25,
+        nested: [1.25, -1.5, 0, 1e-7, 1e21],
+      },
+    },
+  ]);
+});

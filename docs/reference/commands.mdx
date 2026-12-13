@@ -658,7 +658,7 @@ Flags:
 
 ## `lando apps:create`
 
-Create a project from a files-only Git template.
+Create project files from a local directory or a files-only Git template.
 
 Aliases: `lando create`
 
@@ -666,19 +666,23 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | New or empty directory (defaults to the template id). |
-| `template` | Git template locator with optional ref and subdirectory. |
+| `destination` | New or empty output directory. |
+| `template` | Local directory or Git locator with optional ref and subdirectory. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--answer` | Text answer in key=value form (repeatable). |
-| `--describe` | Show questions and file paths without applying the template. |
-| `--dry-run` | Render and check files without writing the destination. |
-| `--no-interactive` | Never prompt for answers or consent. |
-| `--trust` | Approve this template for this invocation only. |
-| `--yes, -y` | Use defaults and approve this files-only template once. |
+| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--describe` | Show the template questions without applying it. |
+| `--dry-run` | Plan the output files without writing them. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--trust` | Approve a Git template for this run without selecting defaults. |
+| `--yes, -y` | Use default answers and approve a Git template for this run. |
 
 ## `lando apps:gc`
 
@@ -1665,6 +1669,49 @@ Flags:
 | `--older-than` | Only consider entries unused for at least this many days (default 30). |
 | `--prune` | Remove eligible source-cache entries after rechecking reachability and leases. |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+
+## `lando meta:templates:describe`
+
+Describe a local template and its questions.
+
+Aliases: `lando templates:describe`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `template` | Local template directory. |
+
+## `lando meta:templates:list`
+
+List bundled templates.
+
+Aliases: `lando templates`, `lando templates:list`
+
+## `lando meta:templates:validate`
+
+Check a local template and its planned files.
+
+Aliases: `lando templates:validate`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | Output directory. |
+| `template` | Local template directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--yes, -y` | Use default answers without prompting. |
 
 ## `lando meta:uninstall`
 

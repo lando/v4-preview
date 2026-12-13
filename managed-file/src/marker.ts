@@ -117,12 +117,15 @@ export const stripFileMarker = (format: FileFormat, content: string, marker: str
     }
     return content;
   }
-  const lines = content.split(/\r?\n/u);
-  const index = markerLineIndex(format, lines);
-  if (index >= 0 && isMarkerLine(lines[index] ?? "", marker)) {
-    lines.splice(index, 1);
-  }
-  return lines.join("\n");
+  const lines = lineSpans(content);
+  const index = markerLineIndex(
+    format,
+    lines.map((line) => line.text),
+  );
+  const line = lines[index];
+  if (!line || !isMarkerLine(line.text, marker)) return content;
+  const start = line.start === 0 && content.startsWith("\uFEFF") ? 1 : line.start;
+  return content.slice(0, start) + content.slice(line.end);
 };
 
 export interface BlockLocation {

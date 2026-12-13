@@ -75,7 +75,7 @@ test("every declared invocation token routes to its canonical owner without sile
   }
 });
 
-test("invocation claims have one owner, with only recipes and scratch sharing help-topic ownership", () => {
+test("invocation claims have one owner, with only recipes, scratch, and templates sharing help-topic ownership", () => {
   expect(new Set(declaredCommands.map((entry) => entry.id)).size).toBe(declaredCommands.length);
   const claims = new Map<string, Set<string>>();
   for (const entry of declaredCommands) {
@@ -88,9 +88,10 @@ test("invocation claims have one owner, with only recipes and scratch sharing he
   expect([...claims.keys()].toSorted()).toEqual([...catalog.byToken.keys()].toSorted());
   for (const [token, owners] of claims) expect(owners.size, token).toBe(1);
   const sharedTopics = HELP_TOPICS.filter((topic) => claims.has(topic));
-  expect(sharedTopics.toSorted()).toEqual(["recipes", "scratch"]);
+  expect(sharedTopics.toSorted()).toEqual(["recipes", "scratch", "templates"]);
   expect(catalog.resolve("recipes")?.id).toBe("meta:recipes:list");
   expect(catalog.resolve("scratch")?.id).toBe("apps:scratch:start");
+  expect(catalog.resolve("templates")?.id).toBe("meta:templates:list");
 });
 
 test("every bundled descriptor matches its owning plugin manifest in both directions", () => {

@@ -1,0 +1,30 @@
+id: starter
+title: Site starter
+description: Prepare a project readme.
+version: 1.0.0
+questions:
+  - name: testing
+    type: confirm
+    message: Include a test suite?
+    default: false
+  - name: suite
+    type: text
+    message: Which test suite?
+    when: "{{ answers.testing }}"
+    default: unit
+rules:
+  - match: example.txt.tmpl
+    render: false
+  - match: example.txt.tmpl
+    replace: true
+merges:
+  - path: package.json
+    format: json
+    set:
+      config:
+        theme: ocean
+  - path: package.json
+    format: json
+    set:
+      config:
+        locale: en-GB
