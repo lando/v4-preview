@@ -143,6 +143,33 @@ describe("LiveRegionController", () => {
     expect(fixture.state()).toMatchObject({ targetFps: 30, maxFps: 30 });
   });
 
+  test("reports each new terminal size until disposal", async () => {
+    const fixture = makeFixture();
+    const sizes: [number, number][] = [];
+    const controller = await createController(fixture, {
+      stdout: process.stdout,
+      width: 100,
+      height: 30,
+      onResize: (width, height) => sizes.push([width, height]),
+    });
+
+    const expected: [number, number][] = [
+      [120, 40],
+      [90, 25],
+      [90, 20],
+      [60, 20],
+    ];
+    for (const [width, height] of expected) {
+      fixture.emitResize(width, height);
+      expect(sizes.at(-1)).toEqual([width, height]);
+    }
+    await controller.dispose();
+    fixture.emitResize(77, 22);
+
+    expect(sizes).toEqual(expected);
+    expect(fixture.stdout?.listenerCount("resize")).toBe(0);
+  });
+
   test("reflows the current footer from the resized width", async () => {
     const fixture = makeFixture();
     const lines = ["one", "two"];
