@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { captureCheckpointTree } from "@lando/git/checkpoint";
 import { type AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
@@ -20,13 +20,33 @@ const createStore = async (root: string, access: typeof PrivateFileAccessService
   } catch (cause) {
     if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
   }
-  const info = await lstat(snapshot);
+  const info = await lstat(snapshot, { bigint: true });
   if (!info.isDirectory() || (await realpath(snapshot)) !== snapshot)
     throw new Error("The snapshot directory was redirected.");
   if (process.platform === "win32") {
-    if (created) await access.enforce(snapshot, "directory");
-    await access.verify(snapshot, "directory");
-  } else if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+    try {
+      if (created) await access.enforce(snapshot, "directory");
+      await access.verify(snapshot, "directory");
+    } catch (cause) {
+      // A failed first ACL setup must not strand an unverified, empty store.
+      // Never remove a preexisting store, a renamed replacement, or any data.
+      if (created && info.ino !== 0n) {
+        try {
+          const current = await lstat(snapshot, { bigint: true });
+          if (
+            current.isDirectory() &&
+            current.dev === info.dev &&
+            current.ino === info.ino &&
+            (await realpath(snapshot)) === snapshot
+          )
+            await rmdir(snapshot);
+        } catch {
+          // Preserve the original ACL failure if ownership or emptiness cannot be verified.
+        }
+      }
+      throw cause;
+    }
+  } else if (Number(info.uid) !== process.getuid?.() || (info.mode & 0o077n) !== 0n) {
     throw new Error("The snapshot directory is not owner-only.");
   }
   return snapshot;

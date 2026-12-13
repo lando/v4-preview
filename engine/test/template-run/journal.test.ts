@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -26,18 +26,13 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { force: true, recursive: true })));
 });
 
-const fixture = async () => {
+const fixture = async (access = PrivateFileAccessService.layer) => {
   const temporary = await mkdtemp(join(tmpdir(), "lando-template-run-"));
   roots.push(temporary);
   const root = await realpath(temporary);
   const data = join(root, "data");
   const paths = makeLandoPaths({ userDataRoot: data });
-  const layer = Layer.mergeAll(
-    Layer.succeed(PathsService, paths),
-    PrivateFileAccessService.layer,
-    layerAt(paths.roots),
-    eventLayer,
-  );
+  const layer = Layer.mergeAll(Layer.succeed(PathsService, paths), access, layerAt(paths.roots), eventLayer);
   const destination = join(root, "project");
   const at = <A, E>(body: Parameters<typeof withTemplateRunJournal<A, E, never>>[1], path = destination) =>
     withTemplateRunJournal(path, body);
@@ -589,3 +584,56 @@ test("captures the requested checkpoint under the journal lock before claiming t
   expect(await readFile(join(destination, "user.generated"), "utf8")).toBe("unrelated bytes");
   expect((await stat(join(path, "..", "snapshot.git"))).isDirectory()).toBe(true);
 });
+
+test.skipIf(process.platform !== "win32")(
+  "retries a failed first snapshot ACL without adopting an unknown directory",
+  async () => {
+    let failed = false;
+    const transient = Layer.effect(
+      PrivateFileAccessService,
+      Effect.gen(function* () {
+        const real = yield* PrivateFileAccessService;
+        return {
+          ...real,
+          enforce: async (path: string, kind?: "directory") => {
+            if (kind === "directory" && !failed) {
+              failed = true;
+              throw new Error("fixture ACL timeout before publication");
+            }
+            return real.enforce(path, kind);
+          },
+        };
+      }),
+    ).pipe(Layer.provide(PrivateFileAccessService.layer));
+    const { destination, path, layer } = await fixture(transient);
+    const snapshot = join(path, "..", "snapshot.git");
+    await mkdir(destination);
+    await writeFile(join(destination, "file.txt"), "synthetic content");
+    await Effect.runPromise(
+      withTemplateRunJournal(destination, (journal) =>
+        Effect.gen(function* () {
+          yield* journal.start({ inputs, steps: [{ id: "only" }] });
+          const request = action(yield* journal.next(resume), "checkpoint");
+          expect(yield* Effect.result(journal.captureCheckpoint(request.observed, []))).toMatchObject({
+            _tag: "Failure",
+          });
+          const absent = yield* Effect.promise(() =>
+            stat(snapshot).then(
+              () => false,
+              () => true,
+            ),
+          );
+          expect(absent).toBe(true);
+          yield* Effect.promise(() => mkdir(snapshot));
+          expect(yield* Effect.result(journal.captureCheckpoint(request.observed, []))).toMatchObject({
+            _tag: "Failure",
+          });
+          expect(yield* Effect.promise(() => stat(snapshot).then((value) => value.isDirectory()))).toBe(true);
+          yield* Effect.promise(() => rmdir(snapshot));
+          const retried = yield* journal.captureCheckpoint(request.observed, []);
+          expect(retried.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
+        }),
+      ).pipe(Effect.provide(layer)),
+    );
+  },
+);
