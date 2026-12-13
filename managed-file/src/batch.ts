@@ -23,7 +23,7 @@ import {
   removeStagingWorkspace,
 } from "./batch-journal.ts";
 import { BatchRequest, planBatch, verifyReadConditions } from "./batch-plan.ts";
-import { type BatchPendingReport, type BatchRecoveryOutcome, makeBatchRecovery } from "./batch-recovery.ts";
+import { makeBatchRecovery } from "./batch-recovery.ts";
 import {
   ensureContainedDirectories,
   ensurePrivateDirectory,
@@ -31,14 +31,7 @@ import {
 } from "./fs-directories.ts";
 import { canonicalRoot } from "./fs-safety.ts";
 
-export type {
-  BatchCheckpoint,
-  BatchJournal,
-  BatchPendingReport,
-  BatchReceipt,
-  BatchRecoveryOutcome,
-  PreparedBatch,
-};
+export type { BatchCheckpoint, BatchJournal, BatchReceipt, PreparedBatch };
 export { BatchRequest, ManagedFileTransactionError };
 
 export interface BatchOptions {
