@@ -92,6 +92,20 @@ test("logs match the same default basename id as schema decoding", () => {
   ]);
 });
 
+test("each inherited named port matches at most one entry in the higher list", () => {
+  const base = [{ name: "web", target: 80, protocol: "udp" }];
+  const local = [
+    { name: "web", target: 81 },
+    { name: "web", target: 82 },
+    { name: "api", target: 83 },
+    { name: "api", target: 84 },
+  ];
+  expect(mergeValues(ServiceConfig, base, local, ["ports"])).toEqual([
+    { name: "web", target: 81, protocol: "udp" },
+    ...local.slice(1),
+  ]);
+});
+
 test.each(["endpoints", "ports"])("merges %s only when every entry is named", (field) => {
   expect(
     mergeValues(
