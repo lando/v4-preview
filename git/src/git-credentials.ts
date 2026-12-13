@@ -1,11 +1,12 @@
-import { SourceAcquisitionError, displaySource } from "./errors.ts";
+import { displaySource } from "@lando/redaction/source-url";
 import type { GitNetworkProjection } from "./git-trust.ts";
-import { httpsOrigin } from "./locator.ts";
+import { httpsOrigin } from "./git-url.ts";
+import { GitTransportError } from "./transport-error.ts";
 
 export type GitRun = (args: readonly string[], projection?: GitNetworkProjection) => Promise<string>;
 
 const credentialScope = (source: string, message: string) =>
-  new SourceAcquisitionError({
+  new GitTransportError({
     kind: "auth",
     source: displaySource(source),
     message,
@@ -84,9 +85,9 @@ export const credentialNetwork = async (
   try {
     return await run([...local, ...args], scoped);
   } catch (error) {
-    if (!(error instanceof SourceAcquisitionError) || error.kind !== "auth") throw error;
+    if (!(error instanceof GitTransportError) || error.kind !== "auth") throw error;
     const origin = httpsOrigin(input.url);
-    throw new SourceAcquisitionError({
+    throw new GitTransportError({
       kind: "auth",
       source: error.source,
       message: `${origin} requires authentication, and Git found no working stored credentials for it. Git reported: ${error.message}`,

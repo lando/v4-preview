@@ -1,3 +1,4 @@
+import type { GitFileState } from "@lando/git/git-file-states";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import type { ManagedFileTransactionGuard, StateStoreShape } from "@lando/sdk/services";
@@ -23,8 +24,7 @@ export interface LandofileRuntimePorts {
   ) => Effect.Effect<ReadonlyMap<string, GitFileState>>;
 }
 
-/** `tracked` is in the index; `untracked` would be added by `git add -A`; `ignored` never is. */
-export type GitFileState = "tracked" | "untracked" | "ignored";
+export type { GitFileState } from "@lando/git/git-file-states";
 
 export interface TemplateEngineInputs {
   readonly modules: ReadonlyArray<LandoPluginModule>;

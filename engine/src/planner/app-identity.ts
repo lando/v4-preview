@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
+import { gitCommonDir } from "@lando/git/repository";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppIdentity, appIdentityKey, validationIssue } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -23,22 +24,7 @@ export const resolveAppIdentity = Effect.fn("AppPlanner.resolveIdentity")(functi
 ): Effect.fn.Return<AppIdentity, LandofileValidationError> {
   const canonicalAppRoot = yield* canonicalPath(appRoot);
   const commonDir =
-    processRunner === undefined
-      ? undefined
-      : yield* processRunner
-          .run({
-            cmd: "git",
-            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            cwd: canonicalAppRoot,
-          })
-          .pipe(
-            Effect.flatMap((result) =>
-              result.exitCode === 0 && result.stdout.trim().length > 0
-                ? canonicalPath(result.stdout.trim())
-                : Effect.succeed(undefined),
-            ),
-            Effect.catch(() => Effect.succeed(undefined)),
-          );
+    processRunner === undefined ? undefined : yield* gitCommonDir(processRunner, canonicalAppRoot);
   return {
     appRoot: AbsolutePath.make(canonicalAppRoot),
     ownerKey: appIdentityKey("owner", canonicalAppRoot),

@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { displaySource } from "@lando/redaction/source-url";
 import * as git from "isomorphic-git";
-import { SourceAcquisitionError, displaySource } from "./errors.ts";
 import { checkoutGit } from "./git-checkout.ts";
-import { gitRefCandidates } from "./locator.ts";
+import { gitRefCandidates } from "./ref.ts";
+import { GitTransportError } from "./transport-error.ts";
 
 /** Transport supplied by the owning runtime. One operation owns its response scope. */
 export interface GitHttpRequest {
@@ -89,7 +90,7 @@ const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpCli
         const origin = URL.parse(input.url)?.origin;
         if (origin !== undefined && URL.parse(response.url)?.origin === origin)
           throw new GitHttpAuthenticationRequired("Git server requested authentication");
-        throw new SourceAcquisitionError({
+        throw new GitTransportError({
           kind: "auth",
           source: displaySource(input.url),
           message: "The authentication challenge did not come from the selected Git origin.",
@@ -97,7 +98,7 @@ const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpCli
         });
       }
       if (response.statusCode !== 200)
-        throw new SourceAcquisitionError({
+        throw new GitTransportError({
           kind: response.statusCode === 404 ? "not-found" : "fetch-failed",
           source: displaySource(input.url),
           message: `Git server returned HTTP ${response.statusCode}.`,
@@ -131,9 +132,9 @@ const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpCli
   };
 };
 
-const safeGitFailure = (source: string, cause: unknown): SourceAcquisitionError =>
-  cause instanceof SourceAcquisitionError
-    ? new SourceAcquisitionError({
+const safeGitFailure = (source: string, cause: unknown): GitTransportError =>
+  cause instanceof GitTransportError
+    ? new GitTransportError({
         kind: cause.kind,
         source: displaySource(source),
         message: displaySource(cause.message),
@@ -142,7 +143,7 @@ const safeGitFailure = (source: string, cause: unknown): SourceAcquisitionError 
         ...(cause.actual === undefined ? {} : { actual: displaySource(cause.actual) }),
         ...(cause.transient === undefined ? {} : { transient: cause.transient }),
       })
-    : new SourceAcquisitionError({
+    : new GitTransportError({
         kind: "fetch-failed",
         source: displaySource(source),
         message: "Git HTTP source acquisition failed.",
@@ -219,7 +220,7 @@ export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
           await git.readCommit({ fs, cache, dir: input.dest, oid: fetched.fetchHead })
         ).oid.toLowerCase();
         if (exact && commit !== ref.toLowerCase())
-          throw new SourceAcquisitionError({
+          throw new GitTransportError({
             kind: "fetch-failed",
             source: displaySource(input.url),
             message: "Git remote returned a different commit.",

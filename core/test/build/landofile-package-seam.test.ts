@@ -106,6 +106,7 @@ describe("Landofile package seam", () => {
     );
 
     expect(workspaceDependencies).toEqual([
+      ["@lando/git", "workspace:*"],
       ["@lando/paths", "workspace:*"],
       ["@lando/sdk", "workspace:*"],
       ["@lando/source-acquisition", "workspace:*"],

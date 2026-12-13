@@ -19,6 +19,7 @@
       "redaction",
       "http-client",
       "managed-file",
+      "git",
       "source-acquisition",
       "scaffold",
       "data-mover",

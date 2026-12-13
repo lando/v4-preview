@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeGitTransport } from "@lando/git/transport";
 import { Effect } from "effect";
-import { makeGitTransport } from "../src/git.ts";
 import { makeTestProcessRunner, withTestSources } from "../src/testing.ts";
 import { makeBareGitRepo } from "./support.ts";
 

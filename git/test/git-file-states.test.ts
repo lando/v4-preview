@@ -3,17 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProcessExecError } from "@lando/sdk/errors";
-import { ProcessRunner } from "@lando/sdk/services";
-import { Effect } from "effect";
-import { gitFileStates } from "../../src/services/git-file-states.ts";
-import { layer as processRunnerLayer } from "../../src/services/process-runner.ts";
+import { Effect, Stream } from "effect";
+import { gitFileStates } from "../src/git-file-states.ts";
+import { hostGitRunner } from "./support.ts";
 
 const statesWithHostGit = (root: string, files: readonly string[]) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* gitFileStates(yield* ProcessRunner)(root, files);
-    }).pipe(Effect.provide(processRunnerLayer)),
-  );
+  Effect.runPromise(gitFileStates(hostGitRunner())(root, files));
 
 let root = "";
 beforeEach(async () => {
@@ -64,7 +59,9 @@ test("leaves every file unknown when git cannot run", async () => {
       Effect.fail(
         new ProcessExecError({ message: "spawn git ENOENT", cmd: "git", remediation: "Install git." }),
       ),
-  } as unknown as ProcessRunner["Service"];
+    stream: () => Stream.empty,
+    streamWithExit: () => Stream.empty,
+  };
   expect(await Effect.runPromise(gitFileStates(missingGit)(root, [join(root, ".lando.yml")]))).toEqual(
     new Map(),
   );

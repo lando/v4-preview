@@ -1,9 +1,9 @@
+import type { GitHttpClient, GitHttpRequest } from "@lando/git/transport";
 import { RequestPolicy, layer as httpClientLayer } from "@lando/http-client/live";
 import { transportReason } from "@lando/http-client/transport-failure";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import { HttpTrustError } from "@lando/sdk/errors";
 import { SourceAcquisitionError, displaySource } from "@lando/source-acquisition";
-import type { GitHttpClient, GitHttpRequest } from "@lando/source-acquisition/git";
 import { Context, Effect, Layer, type Scope, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
