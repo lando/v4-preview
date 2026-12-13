@@ -3,7 +3,7 @@
 > **Part 21 of 22** · [Index](./README.md)
 > **Read next:** [22 Agent-Based Development](./22-agent-development.md)
 
-**Templates** generate projects and add to existing ones. A template asks questions, writes files, runs steps in containers, and writes Lando configuration. `lando create` applies one. It composes recipes (§8.8), the `lando` template engine (§7.3), source acquisition (§12.8), scratch apps (§21), and execution sessions (§22). It is authored design, not a shipped feature.
+**Templates** generate projects and add to existing ones. A template asks questions, writes files, runs steps in containers, and writes Lando configuration. `lando create` applies one. It composes recipes (§8.8), the `lando` template engine (§7.3), source acquisition (§12.8), scratch apps (§21), and execution sessions (§22). This part defines the full design; [the roadmap](./ROADMAP.md) records implementation status.
 
 ---
 
@@ -33,6 +33,8 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 
 ### 23.2 Commands
 
+**Initial Git scope.** `lando create` takes an explicit Git locator, resolves it to a commit, and applies a files-only template from the selected directory (§23.3–§23.6). It uses the template's `template.yml` and `files/`, not a copy of the repository or its Git metadata. It MUST NOT run source code, start an app, or require a provider. A request outside this scope MUST fail before writing the destination, never silently omit requested work. The full command family and run lifecycle below extend this scope.
+
 | Canonical id | Alias | Contract |
 |---|---|---|
 | `apps:create` | `create` | Apply a template: `[<template>] [<destination>]` |
@@ -53,21 +55,21 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 
 ### 23.3 Sources and locators
 
-One locator grammar, `SourceLocator`, names every remote or local source: `apps:create <template>`, `apps:init --recipe`, `apps:scratch:start --from`, `extends:` in recipes and templates, and template references inside a manifest. There are no per-scheme flags.
+One locator grammar, `SourceLocator`, names every remote or local source: `apps:create <template>`, `apps:init --recipe`, `apps:scratch:start --from`, `extends:` in recipes and templates, and template references inside a manifest. There are no per-scheme flags. `@lando/source-acquisition` owns the Git forms below. Includes (§7.7.1) and plugin installs and updates (§9.6) MUST use the same Git parser while retaining their own rules for non-Git sources.
 
 | Form | Resolution |
 |---|---|
 | bare id (`[a-z0-9][a-z0-9-]*`) | Bundled, then installed plugins, then the reviewed index, in that order |
 | `./`, `../`, `/`, `~/`, or an absolute path | Local directory |
-| `owner/name[/subdir][@ref]` | Shorthand for the `github:` form |
+| `owner/repo[/subdir][@ref]` | Shorthand for the `github:` form |
 | `github:owner/repo[/subdir][@ref]` | Git source on GitHub |
-| git URL (`https://`, `git+https://`, `ssh://`, `git@host:`) with optional `@ref` and `#subdir` | Git source |
+| `URL[@ref][#subdir]` | HTTP(S) or SSH Git URL (including `git+` forms), scp-style `git@host:path`, or a `file:` URL naming a Git repository |
 | `npm:name[@version][#subdir]` | npm package |
 | `archive:<https-url>[#subdir]` | Archive; `--checksum` is the expected SHA-256 |
 | `plugin:<plugin>/<id>` | Template or recipe contributed by that plugin (§23.14) |
 | `index:<name>` | Reviewed-index entry, never a fallback |
 
-Acquisition goes through the source store (§12.8) with its integrity rules. A git `@ref` is a tag, branch, or full commit. A reference from one remote source to another (`extends`, `requires`, a `template` step) MUST pin a full commit or an exact npm version; an unpinned nested reference fails compilation.
+Acquisition goes through the source store (§12.8) with its integrity rules. A Git `@ref` is a literal tag, branch, or full commit; the `@` in a transport identity is not a ref separator. A subpath selects content inside the resolved tree, never a different checkout or a path outside it. Only a `file:` Git URL requests committed content from a local repository; a directory path is not a Git locator. A reference from one remote source to another (`extends`, `requires`, a `template` step) MUST pin a full commit or an exact npm version; an unpinned nested reference fails compilation.
 
 A bundled id shadows a plugin id, and a plugin id shadows an index name; the shadowed claim is reported as a diagnostic, never silently dropped. When a locator resolves to a recipe directory and the command is `apps:create`, Lando applies the implicit template whose only content is that recipe as its Lando part.
 

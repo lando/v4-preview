@@ -62,7 +62,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-config-lint",
     guide: "docs/guides/landofile/config-lint.mdx",
-    sources: ["core/src/cli/commands/app-config-lint.ts"],
+    sources: [
+      "core/src/cli/commands/app-config-lint.ts",
+      "core/src/cli/commands/doctor-app-config.ts",
+      "landofile/src/local-override-git.ts",
+    ],
   },
   {
     feature: "cli-config-migrate",
@@ -73,6 +77,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
     sources: ["core/src/cli/commands/app-config-translate.ts"],
+  },
+  {
+    feature: "cli-create",
+    guide: "docs/guides/cli/create.mdx",
+    sources: [
+      "core/src/cli/command-specs/apps-create.ts",
+      "core/src/cli/commands/create.ts",
+      "core/src/templates/destination.ts",
+      "core/src/templates/source.ts",
+      "scaffold/src/template.ts",
+    ],
   },
   {
     feature: "cli-exec",
@@ -194,6 +209,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "doctor-git-global-ignore",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
+  },
+  {
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
@@ -219,6 +239,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "framework-env-shadow",
     guide: "docs/guides/recipes/django-workflow.mdx",
     sources: ["engine/src/operations/framework-env-shadow.ts"],
+  },
+  {
+    feature: "git-global-ignore",
+    guide: "docs/guides/install/path-and-setup.mdx",
+    sources: ["engine/src/services/git-global-ignore.ts", "engine/src/services/git-global-ignore-file.ts"],
+  },
+  {
+    feature: "git-include-locator",
+    guide: "docs/guides/landofile/includes-and-lockfile.mdx",
+    sources: ["landofile/src/include-source.ts"],
   },
   {
     feature: "github-actions-inspection",
@@ -413,7 +443,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "plugin-add-trust",
     guide: "docs/guides/plugins/install-from-npm.mdx",
-    sources: ["core/src/cli/command-specs/meta-plugin.ts", "core/src/cli/commands/plugin-add-trust.ts"],
+    sources: [
+      "core/src/cli/command-specs/meta-plugin.ts",
+      "core/src/cli/commands/plugin-add-trust.ts",
+      "core/src/cli/commands/plugin-git.ts",
+      "core/src/cli/commands/update-plugins.ts",
+    ],
   },
   {
     feature: "plugin-authoring",
@@ -498,6 +533,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "recipe-composition",
     guide: "docs/guides/recipes/extending-recipes.mdx",
     sources: ["core/src/recipes/manifest/flatten.ts", "core/src/recipes/manifest/merge.ts"],
+  },
+  {
+    feature: "recipe-git-source",
+    guide: "docs/guides/recipes/remote-sources.mdx",
+    sources: ["core/src/cli/commands/init-source.ts", "core/src/recipes/git-source.ts"],
   },
   {
     feature: "router-file-watcher-diagnostics",
@@ -799,6 +839,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-varnish",
     guide: "docs/guides/services/varnish.mdx",
     sources: ["plugins/service-lando/src/services/varnish.ts"],
+  },
+  {
+    feature: "start-local-overrides",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["engine/src/operations/start-warnings.ts"],
   },
   {
     feature: "storage-list",
