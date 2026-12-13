@@ -647,7 +647,11 @@ jobs:
           # A pull request checks out its merge commit, whose first parent is the current base branch.
           CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3
+        run: |
+          export LANDO_CI_REAL_BINARY="$GITHUB_WORKSPACE/dist/lando"
+          export LANDO_CI_COMPOSER_PROBE="$GITHUB_WORKSPACE/scripts/test-reporters/composer-tls-probe.sh"
+          export LANDO_CI_COMPOSER_REPORT="$RUNNER_TEMP/lando-composer-tls.log"
+          LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/scripts/test-reporters/composer-tls-launcher.sh" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3
 
       - name: Teardown guide e2e provider
         if: always()
@@ -667,6 +671,9 @@ jobs:
         if: failure()
         run: |
           mkdir -p guide-e2e-provider-diagnostics
+          if test -s "$RUNNER_TEMP/lando-composer-tls.log"; then
+            cp "$RUNNER_TEMP/lando-composer-tls.log" guide-e2e-provider-diagnostics/composer-tls.log
+          fi
           dist/lando doctor --format json > guide-e2e-provider-diagnostics/doctor.json 2>&1 || true
           journalctl --no-pager --since "-30 minutes" > guide-e2e-provider-diagnostics/journalctl.log 2>&1 || true
 
