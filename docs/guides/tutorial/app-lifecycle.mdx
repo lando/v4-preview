@@ -111,7 +111,8 @@ On a fresh app, `result.servicesStarted` lists `db`, and `result.servicesStayedD
   <Scenario id="start-local-override-warning" render={false} reason="Whole and selected starts check the current Git state of local overrides">
     <Step name="check-git-state">
       <Run runtime="library" displayCode="lando start --format=json" code={`{
-const app = yield* context.fixtures.use("app-lifecycle-demo");
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+const app = realpathSync.native(yield* context.fixtures.use("app-lifecycle-demo"));
 const env = { GIT_CONFIG_GLOBAL: join(context.testDir, "empty-config"), GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: context.testDir };
 const git = (...args: string[]) => {
   const result = Bun.spawnSync(["git", ...args], { cwd: context.testDir, env: { PATH: process.env.PATH, ...env } });
