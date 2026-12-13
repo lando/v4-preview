@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { bundledPluginModules } from "@lando/engine/composition";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { normalizePluginPolicy } from "@lando/engine/runtime/runtime-options";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
@@ -114,11 +117,34 @@ const buildLayers = (
     DeprecationServiceLayer.layer,
   );
 
-const doctorReport = (options: DoctorOptions = {}) =>
-  collectRuntimeDoctor(options).pipe(Effect.provide(PluginRegistryLayer.layer));
+const doctorReport = (options: DoctorOptions = {}, portChecks?: string[]) => {
+  // These Traefik checks inspect host ports, which are outside this report fixture.
+  const plugins = bundledPluginModules().map((plugin) => {
+    if (plugin.name !== "@lando/proxy-traefik" || !plugin.doctorChecks) return plugin;
+    const doctorChecks = plugin.doctorChecks.map((check) => {
+      if (
+        check.id !== "preferred-host-ports" &&
+        check.id !== "proxy-advertised-ports" &&
+        check.id !== "proxy-loopback-ports"
+      )
+        return check;
+      const idle = () => {
+        portChecks?.push(check.id);
+        return Effect.succeed([]);
+      };
+      return { ...check, run: idle };
+    });
+    return { ...plugin, doctorChecks };
+  });
+  const graph = PluginContributionGraph.layer<never>(
+    { ...normalizePluginPolicy({ policy: "bundled-only" }), layers: [], cwd: isolatedUserDataRoot },
+    plugins,
+  );
+  return collectRuntimeDoctor(options).pipe(Effect.provide([PluginRegistryLayer.layer, graph]));
+};
 
-const run = (provider: typeof TestRuntimeProvider): Promise<DoctorReport> =>
-  Effect.runPromise(doctorReport({ env: {} }).pipe(Effect.provide(buildLayers(provider))));
+const run = (provider: typeof TestRuntimeProvider, portChecks?: string[]): Promise<DoctorReport> =>
+  Effect.runPromise(doctorReport({ env: {} }, portChecks).pipe(Effect.provide(buildLayers(provider))));
 
 const check = (section: DoctorSectionFinding["section"], input: DoctorFinding): DoctorSectionFinding => ({
   section,
@@ -332,7 +358,8 @@ describe("meta:doctor combined report", () => {
 
   test("does not require app bootstrap — runs with only ConfigService + RuntimeProviderRegistry", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
-    const report = await run(provider);
+    const portChecks: string[] = [];
+    const report = await run(provider, portChecks);
     expect(report.checks.map((entry) => [entry.section, entry.name])).toEqual([
       ["provider", "selected-provider"],
       ["provider", "router-bind-address"],
@@ -349,6 +376,11 @@ describe("meta:doctor combined report", () => {
       ["state-compatibility", "state-compatibility"],
       ["legacy-snapshot-catalogs", "legacy-snapshot-catalogs"],
       ["filesystem-watch", "filesystem-watch"],
+    ]);
+    expect(portChecks.sort()).toEqual([
+      "preferred-host-ports",
+      "proxy-advertised-ports",
+      "proxy-loopback-ports",
     ]);
   });
 
