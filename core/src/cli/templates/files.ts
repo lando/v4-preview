@@ -12,23 +12,23 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result, Schema } from "effect";
 
-const fields = { message: Schema.String, remediation: Schema.String };
 export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
-  ...fields,
+  message: Schema.String,
+  remediation: Schema.String,
   kind: Schema.String,
 }) {}
 export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(
   "TemplateConflictError",
-  { ...fields, path: Schema.String },
+  { message: Schema.String, remediation: Schema.String, path: Schema.String },
 ) {}
-export class TemplateTargetError extends Schema.TaggedError<TemplateTargetError>()(
-  "TemplateTargetError",
-  fields,
-) {}
-export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()(
-  "TemplatePolicyError",
-  fields,
-) {}
+export class TemplateTargetError extends Schema.TaggedError<TemplateTargetError>()("TemplateTargetError", {
+  message: Schema.String,
+  remediation: Schema.String,
+}) {}
+export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
+  message: Schema.String,
+  remediation: Schema.String,
+}) {}
 export const conflict = (path: string) =>
   new TemplateConflictError({
     path,
