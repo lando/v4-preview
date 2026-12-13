@@ -1,4 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
+import { mariaDatabases, postgresDatabases } from "../source-database.ts";
 import {
   composerOption,
   composerTool,
@@ -13,14 +14,18 @@ import { defaultRoutes } from "../source-web.ts";
 // so a test runner that sets DB_* (phpunit.xml) wins and never inherits the dev
 // database. The password stays a runtime binding because a secret reference cannot
 // be written to disk; a stock phpunit.xml never sets DB_PASSWORD.
-const serverDotenv = {
-  DB_HOST: "database",
-  DB_PORT: "{{ services.database.port }}",
-  DB_DATABASE: "{{ services.database.creds.database }}",
-  DB_USERNAME: "{{ services.database.creds.user }}",
-} as const;
-const serverEnvironment = {
-  DB_PASSWORD: "{{ services.database.creds.password }}",
+const serverDatabase = {
+  dotenv: {
+    values: {
+      DB_CONNECTION: '{{ startsWith(recipe.database, "postgres:") ? "pgsql" : "mysql" }}',
+      DB_HOST: "database",
+      DB_PORT: "{{ services.database.port }}",
+      DB_DATABASE: "{{ services.database.creds.database }}",
+      DB_USERNAME: "{{ services.database.creds.user }}",
+    },
+  },
+  environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
+  depends_on: ["database", "cache"],
 } as const;
 
 export const source = {
@@ -34,7 +39,7 @@ export const source = {
   options: {
     php: phpOption,
     database: {
-      type: { kind: "enum", values: ["mariadb:11.4", "postgres:16", "sqlite"] },
+      type: { kind: "enum", values: [...mariaDatabases, ...postgresDatabases, "sqlite"] },
       default: "mariadb:11.4",
       prompt: { message: "Database" },
     },
@@ -115,33 +120,19 @@ export const source = {
         },
       },
     },
-    ...(
-      [
-        ["mariadb:11.4", "mysql"],
-        ["postgres:16", "pgsql"],
-      ] as const
-    ).flatMap(([database, connection]) => {
-      const dotenv = { values: { ...serverDotenv, DB_CONNECTION: connection } };
-      return [
-        {
-          when: `{{ eq(options.database, "${database}") }}`,
-          config: {
-            services: {
-              appserver: { dotenv, environment: serverEnvironment, depends_on: ["database", "cache"] },
-              database: { type: "{{ recipe.database }}" },
-            },
-          },
+    {
+      when: '{{ ne(options.database, "sqlite") }}',
+      config: {
+        services: {
+          appserver: serverDatabase,
+          database: { type: "{{ recipe.database }}" },
         },
-        {
-          when: `{{ and(options.worker, eq(options.database, "${database}")) }}`,
-          config: {
-            services: {
-              worker: { dotenv, environment: serverEnvironment, depends_on: ["database", "cache"] },
-            },
-          },
-        },
-      ];
-    }),
+      },
+    },
+    {
+      when: '{{ and(options.worker, ne(options.database, "sqlite")) }}',
+      config: { services: { worker: serverDatabase } },
+    },
   ],
   messages: [
     {
