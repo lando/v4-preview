@@ -13,7 +13,6 @@ import {
   type EventService,
   type FileSystem,
   type LandofileService,
-  type ManagedFileTransactionGuard,
   type PathsService,
   RuntimeProviderRegistry,
   StateStore,
@@ -62,7 +61,6 @@ export type { StopAppOptions, StopAppResult } from "@lando/sdk/app";
 export type StopAppAtRootOptions = StopAppOptions & { readonly providerId?: ProviderId };
 
 type StopAppServices =
-  | ManagedFileTransactionGuard
   | AppPlanner
   | EventService
   | LandofileService

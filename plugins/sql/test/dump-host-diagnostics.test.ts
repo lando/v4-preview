@@ -167,7 +167,7 @@ for (const compression of ["gzip", "zstd"] as const) {
 }
 
 test.each([2, 3])(
-  "privacy callback failure at access %s wraps the original cause and cleans staging",
+  "privacy callback failure at access %d wraps the original cause and cleans staging",
   async (access) => {
     const path = join(root, "source.gz");
     await fs.writeFile(path, Bun.gzipSync("select 1;"));

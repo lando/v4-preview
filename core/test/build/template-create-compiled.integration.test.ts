@@ -1,28 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "lando-create-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-create-")));
   const starter = join(root, "starter");
   const files = join(starter, "files");
   await mkdir(files, { recursive: true });
   const destination = join(root, "site-news");
+  const dataRoot = join(root, "data");
   const env = {
     ...process.env,
     LANDO_PROVIDER: "no-such-provider",
     LANDO_USER_CACHE_ROOT: join(root, "cache"),
     LANDO_USER_CONF_ROOT: join(root, "conf"),
-    LANDO_USER_DATA_ROOT: join(root, "data"),
+    LANDO_USER_DATA_ROOT: dataRoot,
   };
   return {
     destination,
+    dataRoot,
     file: (name: string, text: string) => writeFile(join(files, name), text),
-    removeFile: (name: string) => rm(join(files, name)),
     manifest: (text: string) =>
       writeFile(
         join(starter, "template.yml"),
@@ -125,27 +127,25 @@ describe.skipIf(suppliedBinary === undefined)("local template creation in the co
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
   }, 60_000);
 
-  // On ordinary Linux/macOS filesystems the valid source name fits, but its stage suffix does not.
-  test.skipIf(process.platform === "win32")(
-    "keeps an absent destination absent on a staging failure",
-    async () => {
-      await using site = await fixture();
-      await site.manifest("");
-      await site.file("README", "publish together");
-      const longName = "z".repeat(240);
-      await site.file(longName, "too long to stage");
-      await site.run(0, "create", "site-news", "--yes", "--dry-run");
-      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
-      const body = await site.run(1, "create", "site-news", "--yes");
-      expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
-      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
-      await site.removeFile(longName);
-      await site.run(0, "create", "site-news", "--yes");
-      expect(await readdir(site.destination)).toEqual(["README"]);
-      expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
-    },
-    60_000,
-  );
+  // Blocking the off-tree staging workspace causes batch preparation to fail after recording staging.
+  test("keeps an absent destination absent on a staging failure", async () => {
+    await using site = await fixture();
+    await site.manifest("");
+    await site.file("README", "publish together");
+    const stateDir = managedStateDirForRoot(site.destination, site.dataRoot);
+    const stagingBlocker = join(stateDir, "staging");
+    await mkdir(stateDir, { recursive: true });
+    await writeFile(stagingBlocker, "block off-tree staging workspace");
+    await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const body = await site.run(1, "create", "site-news", "--yes");
+    expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    await rm(stagingBlocker);
+    await site.run(0, "create", "site-news", "--yes");
+    expect(await readdir(site.destination)).toEqual(["README"]);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
+  }, 60_000);
 
   test.each([true, false])(
     "checks authored JSON numbers before publication (prior JSON: %s)",

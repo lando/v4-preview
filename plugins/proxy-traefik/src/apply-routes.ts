@@ -3,7 +3,6 @@ import { ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { planBackendTransports } from "./backend-transport.ts";
 import { ensureDashboardFile, renderTraefikDashboardConfig } from "./dashboard.ts";
-import { readAcquisitionState } from "./port-acquisition-state.ts";
 import {
   TRAEFIK_CONTAINER_CERTIFICATE_DIR,
   defaultDomainFile,
@@ -21,7 +20,7 @@ import {
   isAcknowledged,
   routeReloadDigest,
 } from "./route-reload-state.ts";
-import { DEFAULT_AUTHORITY_PORTS, authoritiesFor, renderTraefikDynamicConfig } from "./routing.ts";
+import { authoritiesFor, renderTraefikDynamicConfig } from "./routing.ts";
 import { httpsHostnames, normalizeDefaultDomain, prepareTlsFiles, removeAppCertificates } from "./tls.ts";
 
 export const makeRouteApplication = (
@@ -35,12 +34,10 @@ export const makeRouteApplication = (
   ) {
     const app = owner.id;
     yield* requireOwnedRouteFile(dependencies, owner);
-    if (nextRoutes.length > 0) yield* requireRouteAcceptance(dependencies, app);
-    const acquisition = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
-    const ports =
-      acquisition === undefined
-        ? DEFAULT_AUTHORITY_PORTS
-        : { http: acquisition.httpPort, https: acquisition.httpsPort };
+    const authorities =
+      nextRoutes.length === 0
+        ? []
+        : authoritiesFor(nextRoutes, yield* requireRouteAcceptance(dependencies, app));
     const persistedDomain = yield* dependencies.fileSystem
       .readText(defaultDomainFile(dependencies.paths))
       .pipe(Effect.catch(() => Effect.succeed("")));
@@ -72,7 +69,7 @@ export const makeRouteApplication = (
         }
         pendingReload.delete(appKey);
       }
-      return { app, appliedRoutes: nextRoutes, authorities: authoritiesFor(nextRoutes, ports) };
+      return { app, appliedRoutes: nextRoutes, authorities };
     }
     const hostnames = httpsHostnames(nextRoutes);
     // The root is demanded by a frontend HTTPS route OR a managed TLS backend.
@@ -176,5 +173,5 @@ export const makeRouteApplication = (
     }
     pendingReload.delete(appKey);
     routes.set(appKey, nextRoutes);
-    return { app, appliedRoutes: nextRoutes, authorities: authoritiesFor(nextRoutes, ports) };
+    return { app, appliedRoutes: nextRoutes, authorities };
   });

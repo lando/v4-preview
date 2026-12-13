@@ -173,6 +173,8 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Plan on amd64
 
-Upstream SQL Server images are amd64-only. On a non-amd64 host, planning fails with a `CapabilityError` naming `architectureEmulation` unless the provider can emulate amd64. Use an amd64 host or a provider with architecture emulation. This is a capability check, not a container start failure, so `lando start` refuses before it pulls the image.
+Upstream SQL Server images are amd64-only. On other hosts, the provider must declare `architectureEmulation: true`. Otherwise, `lando start` returns a `CapabilityError` before pulling the image. Use an amd64 host or a provider that declares emulation support.
+
+Check `architectureEmulation` with `lando doctor --section provider --all`. On arm64 Linux engines, Podman may report a registered `linux/amd64` emulator even when this capability is false. Registration alone doesn't prove SQL Server can run. Doctor shows when Podman reported it, either during the managed runtime status check or at system provider selection.
 
 `lando app:cache:refresh` checks the provider's offline declaration first. When that declaration has no emulation, refresh asks the provider itself and plans with what it reports. It fails with the same error only when the provider refuses too or Lando can't reach it. `lando app:config:lint` reads only the declaration and reports a `landofile.capability` finding at `services.<name>.type`.

@@ -23,7 +23,24 @@ export interface ParsedInitSourceFlags {
 const REMOTE_SOURCES = new Set(["git", "tarball", "npm", "registry"]);
 
 export const parseInitSourceFlags = (flags: InitSourceFlags): ParsedInitSourceFlags => {
-  if (flags.source === undefined || flags.source.trim() === "") return {};
+  if (flags.source === undefined || flags.source.trim() === "") {
+    for (const [flag, required] of [
+      ["package", "--source=npm"],
+      ["url", "--source=git or --source=tarball"],
+      ["path", "--source"],
+      ["id", "--source=registry"],
+      ["checksum", "--source=tarball"],
+    ] as const) {
+      if (flags[flag] === undefined) continue;
+      throw new RecipeSourceError({
+        message: `lando init --${flag} requires ${required}.`,
+        source: `--${flag}`,
+        kind: "unsupported-source",
+        remediation: `For a bundled or local recipe, remove --${flag}.`,
+      });
+    }
+    return {};
+  }
   if (!REMOTE_SOURCES.has(flags.source)) {
     throw new RecipeSourceError({
       message: `Unsupported init source "${flags.source}".`,

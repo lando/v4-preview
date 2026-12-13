@@ -38,7 +38,6 @@ import {
   FileSystem,
   GlobalAppService,
   InteractionService,
-  ManagedFileTransactionGuard,
   PathsService,
   ProcessRunner,
   type ProviderPlacement,
@@ -115,7 +114,6 @@ export interface ScratchInitAppInput {
   /** The invocation's working directory; a relative local recipe ref resolves against it. */
   readonly cwd: string;
   readonly destination: string;
-  readonly full: boolean;
   readonly recipe: string;
   readonly name: string;
   readonly answers?: Readonly<Record<string, string>>;
@@ -470,7 +468,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem;
   const configuredPaths = yield* PathsService;
   const stateStore = yield* StateStore;
-  const transactionGuard = yield* Effect.serviceOption(ManagedFileTransactionGuard);
   const events = yield* EventService;
   const environmentResolver = yield* EnvironmentValueResolver;
   const planner = yield* AppPlanner;
@@ -702,9 +699,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     const inputs = {
       ...provided,
       stateStore,
-      ...(provided.transactionGuard === undefined && Option.isSome(transactionGuard)
-        ? { transactionGuard: transactionGuard.value }
-        : {}),
     };
     const { selection, admitted, verify } = yield* selectScratchForkSource(
       { source, cwd: hostCwd, graph: pluginGraph },
@@ -836,7 +830,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
             initAppPort.initApp({
               cwd: hostCwd,
               destination: scratchPaths.root,
-              full: false,
               recipe: ref,
               name: scratchId,
               ...(input.answers === undefined ? {} : { answers: input.answers }),

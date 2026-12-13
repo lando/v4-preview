@@ -75,21 +75,29 @@ describe("renderer IO output stream seam", () => {
     expect(io.externalOutputStream).toBeUndefined();
   });
 
-  test("forwards native stderr resize signals and unregisters the listener", () => {
-    const io = createStdioRendererIO(deviceStdout());
+  test("forwards native stderr resize events only after the stream refreshes", () => {
+    const stdout = deviceStdout();
+    const { externalOutputStream: terminal } = createStdioRendererIO(stdout, process.stderr, undefined, {
+      env: { TERM: "xterm-256color" },
+    });
+    const before = process.stderr.listenerCount("resize");
+    const signals = process.listenerCount("SIGWINCH");
     let resized = 0;
     const listener = () => {
       resized += 1;
     };
-    const before = process.listenerCount("SIGWINCH");
-    io.externalOutputStream?.on("resize", listener);
     try {
+      terminal?.on("resize", listener);
       process.emit("SIGWINCH");
+      expect(resized).toBe(0);
+      process.stderr.emit("resize");
       expect(resized).toBe(1);
     } finally {
-      io.externalOutputStream?.off("resize", listener);
+      terminal?.off("resize", listener);
+      closeSync(stdout.fd);
     }
-    expect(process.listenerCount("SIGWINCH")).toBe(before);
+    expect(process.stderr.listenerCount("resize")).toBe(before);
+    expect(process.listenerCount("SIGWINCH")).toBe(signals);
   });
 });
 

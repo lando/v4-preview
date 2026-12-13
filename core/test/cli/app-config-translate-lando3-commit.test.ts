@@ -3,11 +3,7 @@ import { basename, join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
 import { lintLandofile } from "@lando/landofile/lint";
 import { parseLandofile } from "@lando/landofile/parser";
-import {
-  type TransactionCheckpoint,
-  makeManagedFileTransactionGuard,
-  makeManagedFileTransactions,
-} from "@lando/managed-file/transaction";
+import { type BatchCheckpoint, makeManagedFileBatches } from "@lando/managed-file/batch";
 import { acquireColdConfig } from "@lando/paths";
 import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
@@ -93,19 +89,20 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     ).toEqual([["recipe"], ["recipe"]]);
   }));
 
-const boundaries: readonly (readonly [TransactionCheckpoint, number])[] = [
-  ["stage-created", 0],
-  ["stage-created", 1],
-  ["stage-created", 2],
-  ["prepared", -1],
-  ["committing", -1],
-  ["after-mutation", 0],
-  ["after-mutation", 1],
-  ["after-mutation", 2],
-  ["after-mutation", 3],
-  ["committed", -1],
+const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [
+  ["staging-recorded", -1, "unchanged"],
+  ["stage-created", 0, "unchanged"],
+  ["stage-created", 1, "unchanged"],
+  ["stage-created", 2, "unchanged"],
+  ["prepared", -1, "unchanged"],
+  ["committing", -1, "converted"],
+  ["after-mutation", 0, "converted"],
+  ["after-mutation", 1, "converted"],
+  ["after-mutation", 2, "converted"],
+  ["after-mutation", 3, "converted"],
+  ["committed", -1, "converted"],
 ];
-test.each(boundaries)("recovers the entire set after %s/%i", (point, index) =>
+test.each(boundaries)("settles an interrupted write at %s/%i as %s", (point, index, outcome) =>
   withFixture(async ({ root, run, journalRoot }) => {
     // Given
     const preview = await Effect.runPromise(run());
@@ -123,13 +120,9 @@ test.each(boundaries)("recovers the entire set after %s/%i", (point, index) =>
     );
     // Then
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
-    await Effect.runPromise(
-      makeManagedFileTransactionGuard({
-        journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }).ensureConsistent(root),
-    );
-    expect(await snapshot(root)).toEqual(point === "stage-created" ? originals : converted);
+    const batches = makeManagedFileBatches({ journalRoot, privateFileAccess: ownerOnlyFileAccess });
+    await Effect.runPromise(Effect.scoped(batches.recover(root)));
+    expect(await snapshot(root)).toEqual(outcome === "unchanged" ? originals : converted);
   }),
 );
 
@@ -149,25 +142,21 @@ test.each([
       await failure(
         run({
           write: true,
-          transactionCheckpoint: (at) => (at === "prepared" ? Effect.fail("interrupted") : Effect.void),
+          transactionCheckpoint: (at) => (at === "committing" ? Effect.fail("interrupted") : Effect.void),
         }),
       ),
     ).toMatchObject({ _tag: "Failure" });
     // When
-    const recovery = makeManagedFileTransactions({
+    const recovery = makeManagedFileBatches({
       journalRoot,
       privateFileAccess: ownerOnlyFileAccess,
       checkpoint: (at, i) => (at === point && i === index ? Effect.fail("interrupted") : Effect.void),
     });
-    const result = await failure(recovery.ensureConsistent(root));
+    const result = await failure(Effect.scoped(recovery.recover(root)));
     // Then
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ManagedFileTransactionError" } });
-    await Effect.runPromise(
-      makeManagedFileTransactionGuard({
-        journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }).ensureConsistent(root),
-    );
+    const batches = makeManagedFileBatches({ journalRoot, privateFileAccess: ownerOnlyFileAccess });
+    await Effect.runPromise(Effect.scoped(batches.recover(root)));
     expect(await snapshot(root)).toEqual(
       Object.fromEntries(preview.targets.map((target) => [basename(target.path), target.content])),
     );

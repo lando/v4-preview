@@ -159,9 +159,9 @@ test("fails without clobbering when another writer wins the exclusive-link bound
         ...f.publication,
         prepared,
         checkpoint: (point, index) =>
-          point === "before-create-link" && index === 1
+          point === "after-mutation" && index === 0
             ? Effect.promise(async () => {
-                await Bun.write(join(f.appRoot, "asset"), "race winner");
+                await Bun.write(join(f.appRoot, ".lando.yml"), "name: race-winner\n");
               })
             : Effect.void,
       }),
@@ -172,10 +172,11 @@ test("fails without clobbering when another writer wins the exclusive-link bound
     reason: "conflict",
     transactionState: "committing",
   });
-  expect(await Bun.file(join(f.appRoot, "asset")).text()).toBe("race winner");
+  expect(await Bun.file(join(f.appRoot, "asset")).text()).toBe("new bytes");
+  expect(await Bun.file(join(f.appRoot, ".lando.yml")).text()).toBe("name: race-winner\n");
 });
 
-test.each(["prepared", "before-create-link"] as const)(
+test.each(["prepared", "committing"] as const)(
   "rejects a parent swapped for an outside symlink at %s",
   async (boundary) => {
     // Given
@@ -191,8 +192,8 @@ test.each(["prepared", "before-create-link"] as const)(
         runRecipeInitPipeline({
           ...f.publication,
           prepared,
-          checkpoint: (point, index) =>
-            point === boundary && (point === "prepared" || index === 1)
+          checkpoint: (point) =>
+            point === boundary
               ? Effect.promise(async () => {
                   await rename(parent, join(f.appRoot, "parked"));
                   await symlink(outside, parent);

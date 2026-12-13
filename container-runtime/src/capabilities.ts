@@ -69,6 +69,22 @@ export const engineInfoArchitecture = (info: unknown): string | undefined => {
   return "Architecture" in info && typeof info.Architecture === "string" ? info.Architecture : undefined;
 };
 
+// Podman lists registered binfmt targets. Registration alone cannot authorize planning.
+const isArm64PodmanInfo = Schema.is(
+  Schema.Struct({
+    host: Schema.Struct({
+      os: Schema.Literal("linux"),
+      arch: Schema.Literal("arm64"),
+      emulatedArchitectures: Schema.Array(Schema.String),
+    }),
+  }),
+);
+
+export const podmanAmd64Registration = (info: unknown, observedAt: "provider-selection" | "status-check") =>
+  isArm64PodmanInfo(info) && info.host.emulatedArchitectures.includes("linux/amd64")
+    ? { amd64Registration: observedAt }
+    : {};
+
 /**
  * Whether the live engine runs rootless, read from either API shape: Podman
  * reports `host.security.rootless`, Docker reports it as a `name=rootless`

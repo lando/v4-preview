@@ -73,7 +73,6 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
@@ -389,7 +388,6 @@ const emptyPluginRegistry = PluginRegistry.of({
 const unusedGlobalServicesLayer = Layer.mergeAll(
   environmentResolverLayer(),
   PrivateFileAccessService.layer,
-  TestLandofileLayers.layerTransactionGuard,
   LandoConfigService.layer,
   BunFileSystem.layer,
   GlobalAppServiceLayer.layer.pipe(
@@ -1008,7 +1006,6 @@ const makeAutoStartLayer = async (options: {
   const layer = Layer.mergeAll(
     testStateStoreLayer,
     PrivateFileAccessService.layer,
-    TestLandofileLayers.layerTransactionGuard,
     LandoConfigService.layer,
     BunFileSystem.layer,
     GlobalAppServiceLayer.layer.pipe(
@@ -2399,7 +2396,7 @@ describe("lando start", () => {
     "scaffolds an app and starts it against the live Podman socket",
     async () => {
       await withTempCwd(async (dir) => {
-        const init = await runCli(["init", "--full", "--name=test-start"], dir);
+        const init = await runCli(["init", "--recipe=node-postgres", "--name=test-start"], dir);
         expect(init.exitCode).toBe(0);
 
         const result = await runCli(["start"], join(dir, "test-start"));

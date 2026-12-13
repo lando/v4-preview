@@ -6,19 +6,12 @@ import type { InteractionPrompter } from "../../interaction/prompter";
 import type { RecipeInitReview } from "../../recipes/prepared-init-types";
 import type { RecipeRegistryClient } from "../../recipes/registry-source";
 import type { RecipeTsConsent } from "../../recipes/ts-consent";
+import type { ParsedInitSourceFlags } from "./init-source";
 
-export interface InitAppOptions {
+export interface InitAppOptions extends ParsedInitSourceFlags {
   readonly signal?: AbortSignal;
   readonly cwd: string;
-  readonly full: boolean;
   readonly recipe?: string;
-  readonly source?: "git" | "tarball" | "npm" | "registry";
-  readonly url?: string;
-  readonly ref?: string;
-  readonly package?: string;
-  readonly id?: string;
-  readonly path?: string;
-  readonly checksum?: string;
   readonly registryUrl?: string;
   /**
    * Caller-owned session kept open through acquisition, preparation, and

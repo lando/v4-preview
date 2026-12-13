@@ -343,12 +343,40 @@ describe("meta:doctor combined report", () => {
     expect(mcp?.status).toBe("pass");
   });
 
+  test.each([
+    ["lando", "status-check", "during this status check"],
+    ["podman", "provider-selection", "at provider selection"],
+  ])("doctor distinguishes %s registration from planning support", async (id, amd64Registration, when) => {
+    const provider = {
+      ...TestRuntimeProvider,
+      id,
+      capabilities: { ...TestRuntimeProvider.capabilities, architectureEmulation: false },
+      getStatus: Effect.succeed({ state: "running" as const, message: "ready", amd64Registration }),
+    };
+    const report = await Effect.runPromise(
+      doctorReport({ env: {}, sections: ["provider"] }).pipe(Effect.provide(buildLayers(provider))),
+    );
+    expect(report.provider?.runtimeStatus).toBe("ready");
+    expect(report.provider?.runtime?.message).toBe("ready");
+    expect(report.provider?.capabilities?.architectureEmulation).toBe(false);
+    expect(report.checks.find((check) => check.name === "selected-provider")).toMatchObject({
+      status: "pass",
+      context: { amd64Registration },
+    });
+    for (const all of [false, true]) {
+      expect(renderDoctorReport(report, undefined, { all })).toContain(
+        `Podman reported a registered linux/amd64 emulator ${when}. Lando cannot plan services that require emulation.`,
+      );
+    }
+  });
+
   test("renderDoctorReport surfaces provider, every section, and global-app", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const report = await run(provider);
     const text = renderDoctorReport(report, undefined, { all: true });
 
     expect(text).toContain("selected-provider: pass");
+    expect(text).not.toContain("Podman reported a registered linux/amd64 emulator");
     for (const name of ["certificate-authority", "network-trust", "subsystems", "global-app"]) {
       expect(text).toContain(`${name}:`);
     }
@@ -700,7 +728,7 @@ describe("meta:doctor combined report", () => {
     }
   });
 
-  test.each([1, 2])("doctor --app reports all %s unresolved includes", async (count) => {
+  test.each([1, 2])("doctor --app reports all %d unresolved includes", async (count) => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-include-")));
     await writeFile(

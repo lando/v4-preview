@@ -30,7 +30,6 @@ import { type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   EventService,
   LandofileService,
-  ManagedFileTransactionGuard,
   PathsService,
   RouterService,
   RuntimeProviderRegistry,
@@ -140,14 +139,6 @@ test.each([
       PrivateFileAccessService.layer,
       Layer.succeed(PathsService, paths),
       Layer.succeed(StateStore, store),
-      Layer.succeed(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () => Effect.void,
-          pending: () => Effect.succeed(null),
-        }),
-      ),
       Layer.succeed(SecretStore, secretStore),
       Layer.succeed(RedactionService, makeRedactionService()),
       Layer.succeed(

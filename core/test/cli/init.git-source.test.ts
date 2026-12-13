@@ -111,7 +111,6 @@ describe("lando init git source native CLI dispatch", () => {
             try {
               await initApp({
                 cwd: dir,
-                full: false,
                 source: "git",
                 url: "https://example.test/recipe.git",
                 name: "git-app",

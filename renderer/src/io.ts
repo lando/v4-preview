@@ -27,8 +27,6 @@ export interface RendererIO extends RendererContractIO {
 }
 export { RendererHost } from "./host.ts";
 
-const processEvents: NodeJS.EventEmitter = process;
-
 interface RendererInputStream {
   readonly isTTY?: boolean;
   readonly isRaw?: boolean;
@@ -191,11 +189,8 @@ export const createStdioRendererIO = (
     get: (stream, key) => {
       if (key === "on" || key === "off")
         return (event: string, listener: () => void) => {
-          if (event === "resize" && stream === process.stderr) {
-            if (key === "on") process.on("SIGWINCH", listener);
-            else processEvents.off("SIGWINCH", listener);
-          } else if (key === "on") stream.on(event, listener);
-          else stream.off(event, listener);
+          // Bun can deliver SIGWINCH before refreshing columns and rows. Use the stream's resize event.
+          stream[key](event, listener);
           return narrationTerminal;
         };
       if (key === "write")
