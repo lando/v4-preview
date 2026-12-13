@@ -7,10 +7,10 @@ import { InteractionService, Renderer } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { inspectDestination, verifyGitDestination } from "../../templates/destination";
-import { GitTemplateQuestion, acquireTemplate, prepareTemplateFiles } from "../../templates/source";
 import { confirmThroughInteraction } from "../require-confirmation";
 import { checkOutput, publish } from "../templates/files";
+import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
+import { GitTemplateQuestion, acquireTemplate, prepareTemplateFiles } from "../templates/git-source";
 import { projectName, templateArguments } from "../templates/questions";
 
 const summary = {

@@ -12,9 +12,9 @@ import { landoTemplateEngine } from "@lando/sdk/template";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Result, Schema } from "effect";
-import { TemplateSourceError, policy } from "../cli/templates/files";
-import { checkDistinctOutputs, renderTemplateFile } from "../cli/templates/plan";
-import { readAuxiliaryScaffoldContent } from "../recipes/init-pipeline/files";
+import { readAuxiliaryScaffoldContent } from "../../recipes/init-pipeline/files";
+import { TemplateSourceError, policy } from "./files";
+import { checkDistinctOutputs, renderTemplateFile } from "./plan";
 
 const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
 export const GitTemplateQuestion = Schema.Struct({

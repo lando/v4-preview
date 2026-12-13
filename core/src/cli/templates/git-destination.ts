@@ -2,8 +2,8 @@ import { readdir } from "node:fs/promises";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
-import { TemplateTargetError } from "../cli/templates/files";
-import { inspectInitOutputPath, observeInitDestinationAnchor } from "../recipes/init-pipeline/files";
+import { inspectInitOutputPath, observeInitDestinationAnchor } from "../../recipes/init-pipeline/files";
+import { TemplateTargetError } from "./files";
 
 const targetError = (destination: string) =>
   new TemplateTargetError({

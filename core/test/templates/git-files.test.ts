@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { inspectDestination } from "../../src/templates/destination";
-import { inspectTemplate, prepareTemplateFiles } from "../../src/templates/source";
+import { inspectDestination } from "../../src/cli/templates/git-destination";
+import { inspectTemplate, prepareTemplateFiles } from "../../src/cli/templates/git-source";
 
 const roots: string[] = [];
 afterEach(async () => {
