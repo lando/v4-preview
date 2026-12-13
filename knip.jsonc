@@ -1,0 +1,48 @@
+// `bun run check:unused-exports` reads this file. It reports exports and types
+// that nothing in the repository imports. Exports a file still uses itself are
+// allowed. Tag a declaration `@public` only when a consumer the analysis cannot
+// see needs it, and say which consumer in the same comment.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Private workspaces must prove every package `exports` entry has a consumer.
+  "includeEntryExports": true,
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/**/*.ts", "test/**/*.test.ts", "recipes/**/*.mdx"],
+      "project": ["scripts/**/*.ts", "test/**/*.ts", "recipes/**/*.mdx"]
+    },
+    "*": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"]
+    },
+    // The library API and `@lando/core/testing` are contracts for embedding hosts.
+    "core": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["bin/**/*.ts", "src/**/*.{ts,tsx}", "test/**/*.{ts,tsx,mdx}"],
+      "includeEntryExports": false
+    },
+    // The plugin-author contract; sdk/test/fixtures/sdk-public-surface.json pins it.
+    "sdk": {
+      "entry": ["test/**/*.test.ts", "src/test/renderer-panel-worker.ts"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
+      "includeEntryExports": false
+    },
+    // scripts/build-author-dependency-worker.ts bundles the worker from a computed path.
+    "landofile": {
+      "entry": ["test/**/*.test.ts", "src/author-dependency-closure-worker.ts"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"]
+    },
+    // Astro auto-imports the components that the guide and reference pages use.
+    "docs": {
+      "entry": ["test/**/*.test.ts", "src/components/*.astro", "{guides,reference}/**/*.mdx", "scripts/*.{ts,mjs}"],
+      "project": ["src/**/*.{ts,tsx,astro}", "test/**/*.{ts,tsx}", "scripts/*.{ts,mjs}", "{guides,reference}/**/*.mdx"]
+    },
+    // The generated composition root loads each plugin entry.
+    "plugins/*": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
+      "includeEntryExports": false
+    }
+  }
+}
