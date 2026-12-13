@@ -15,7 +15,7 @@ import {
   sameRecipeFamily,
   sameRecipeVersion,
 } from "@lando/sdk/schema";
-import { type InteractionError, InteractionService, ManagedFileTransactionGuard } from "@lando/sdk/services";
+import { type InteractionError, InteractionService } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { BUILTIN_RECIPE_SNAPSHOTS } from "../../recipes/builtin/snapshots.ts";
@@ -84,8 +84,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   > {
     const cwd = options.cwd ?? (yield* CliInvocation).cwd;
     const { appRoot, dualForm } = yield* discoverRecipeAnalysisRoot(cwd);
-    const guard = yield* Effect.serviceOption(ManagedFileTransactionGuard);
-    if (Option.isSome(guard)) yield* honorMigrationJournal(guard.value, appRoot, options.dryRun === true);
+    yield* honorMigrationJournal(appRoot, options.dryRun === true, options.privateFileAccess);
     const landofilePath = join(appRoot, CANONICAL_LANDOFILE);
     const programmaticPath = join(appRoot, PROGRAMMATIC_LANDOFILE);
     const recipes = options.recipes ?? bundledRecipes;

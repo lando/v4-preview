@@ -16,7 +16,7 @@ const failure = async <A>(effect: Effect.Effect<A, ManagedFileError>): Promise<M
 };
 
 describe("managed-file codecs", () => {
-  test("encodes every declared format with current deferred errors", async () => {
+  test("encodes supported formats as their authored text", async () => {
     // Given
     const verbatim = "export const value = 1;\n";
 
@@ -30,11 +30,6 @@ describe("managed-file codecs", () => {
     expect(await run(encode("landofile", { name: "app", services: { web: { type: "php:8.3" } } }))).toBe(
       "name: app\nservices:\n  web:\n    type: php:8.3\n",
     );
-    for (const format of ["toml", "ini"] as const) {
-      const error = await failure(encode(format, { value: 1 }));
-      expect(error.reason).toBe("format");
-      expect(error.remediation).toContain("not supported");
-    }
   });
 
   test("round-trips structured codecs including env escapes and landofile YAML", async () => {
@@ -55,19 +50,16 @@ describe("managed-file codecs", () => {
     expect(landofileText).toContain("services:\n  db:\n    type: mysql:8.0");
   });
 
-  test("tags malformed and deferred decode failures with the current operation", async () => {
+  test("tags malformed decode failures with the current operation", async () => {
     // Given / When
-    const jsonError = await failure(decode("json", "{not-json", { operation: "status" }));
-    const landofileError = await failure(decode("landofile", "name: *missing\n", { operation: "status" }));
-    const tomlError = await failure(decode("toml", "value = 1", { operation: "status" }));
+    const jsonError = await failure(decode("json", "{not-json", { operation: "plan" }));
+    const landofileError = await failure(decode("landofile", "name: *missing\n", { operation: "remove" }));
 
     // Then
     expect(jsonError.reason).toBe("decode");
-    expect(jsonError.operation).toBe("status");
+    expect(jsonError.operation).toBe("plan");
     expect(landofileError.reason).toBe("decode");
-    expect(landofileError.operation).toBe("status");
-    expect(tomlError.reason).toBe("format");
-    expect(tomlError.operation).toBe("status");
+    expect(landofileError.operation).toBe("remove");
   });
 
   test.each(["${env.MISSING}", "{{ env.MISSING }}", "$${HOME}"])(

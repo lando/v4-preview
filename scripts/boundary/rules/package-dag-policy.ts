@@ -111,6 +111,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
       "@lando/sdk",
       "@lando/paths",
       "@lando/state-store",
+      "@lando/managed-file",
       "@lando/source-acquisition",
     ],
     devDependencies: [],

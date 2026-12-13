@@ -634,7 +634,7 @@ Validating a candidate resolves the includes it names: Lando reads the pins alre
 
 ### An unfinished write blocks the read
 
-If an earlier multi-file write didn't finish, for example an interrupted `lando app:config:translate --write`, `set`, `unset`, and `edit` stop with `ManagedFileTransactionError` (`reason: pending-transaction`) instead of validating against a half-written layer set. They never finish that write for you. Run an ordinary load such as `lando app:config`, which completes the recovery, then retry. A write that already committed but still has its journal doesn't block.
+If an earlier multi-file write didn't finish, for example an interrupted `lando app:config:translate --write`, `set`, `unset`, and `edit` stop with `ManagedFileTransactionError` (`reason: pending-transaction`) instead of validating against a half-written layer set. They never finish that write for you. Run an ordinary load such as `lando app:config`, which completes the recovery, then retry. A write interrupted during staging before any target changed doesn't block reads.
 
 ## Reach for other keys
 

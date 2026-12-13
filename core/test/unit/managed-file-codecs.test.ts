@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { decode, encode, mergeManaged } from "@lando/managed-file/codecs";
+import { decode, encode } from "@lando/managed-file/codecs";
 
 import { ManagedFileError } from "@lando/sdk/errors";
-import { Cause, Effect, Exit } from "effect";
+import { FileFormat, ManagedFile } from "@lando/sdk/schema";
+import { Cause, Effect, Exit, Schema } from "effect";
 
 const run = <A>(effect: Effect.Effect<A, ManagedFileError>): Promise<A> => Effect.runPromise(effect);
 
@@ -80,18 +81,6 @@ describe("managed-file codecs — encode", () => {
     );
   });
 
-  test("toml is declared but not supported", async () => {
-    const error = await failure(encode("toml", { a: 1 }));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("not supported");
-  });
-
-  test("ini is declared but not supported", async () => {
-    const error = await failure(encode("ini", { a: 1 }));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("not supported");
-  });
-
   test("a non-emittable structured value fails with reason format", async () => {
     const error = await failure(encode("yaml", { bad: Number.POSITIVE_INFINITY }));
     expect(error.reason).toBe("format");
@@ -103,7 +92,7 @@ describe("managed-file codecs — encode", () => {
   });
 
   test("encode carries the caller's operation onto the error", async () => {
-    const error = await failure(encode("toml", { a: 1 }, { operation: "apply" }));
+    const error = await failure(encode("text", { a: 1 }, { operation: "apply" }));
     expect(error.operation).toBe("apply");
   });
 });
@@ -151,27 +140,12 @@ describe("managed-file codecs — decode", () => {
     const error = await failure(decode("landofile", "name: *missing\n"));
     expect(error.reason).toBe("decode");
   });
-
-  test("toml decode is not supported", async () => {
-    const error = await failure(decode("toml", "a = 1"));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("not supported");
-  });
 });
 
-describe("managed-file codecs — mergeManaged (keys-mode stub)", () => {
-  test.each(["env", "json", "yaml", "landofile"] as const)(
-    "%s keys-mode merge is not supported",
-    async (format) => {
-      const error = await failure(mergeManaged(format, { a: 1 }, { b: 2 }, "# lando"));
-      expect(error.reason).toBe("format");
-      expect(error.remediation).toContain("not supported");
-    },
-  );
+test.each(["toml", "ini"])("rejects unsupported format %s at the schema boundary", (format) => {
+  expect(Schema.is(FileFormat)(format)).toBe(false);
+});
 
-  test("text keys-mode merge is also not supported", async () => {
-    const error = await failure(mergeManaged("text", "existing", "owned", "# lando"));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("not supported");
-  });
+test("rejects unsupported keys-mode merge at the schema boundary", () => {
+  expect(Schema.is(ManagedFile.fields.mode)("keys")).toBe(false);
 });

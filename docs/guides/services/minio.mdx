@@ -77,13 +77,17 @@ both App Network connections and the console route.
 ## Bucket and credentials
 
 Lando prepares the bucket directory under `/data` before its default server
-command starts.
-`bucket: uploads` names that bucket `uploads`, exactly as written. A bucket name
-is 3 to 63 characters long, uses only lowercase letters, digits, and hyphens,
-and starts and ends with a letter or digit. Any other name fails planning at
-`services.object-store.bucket`. If you omit `bucket:`, Lando derives the name
-from the folder's data name (the name this folder's data was first created
-under).
+command starts. `bucket: assets.example.com` keeps that name exactly as written.
+
+Use 3 to 63 lowercase letters, digits, hyphens, or dots. Each dot-separated
+part must start and end with a letter or digit. Four numeric parts, such as
+`192.0.2.1`, and the reserved name `minio` are not allowed. An invalid name
+fails planning at `services.object-store.bucket`.
+
+Omit `bucket:` to derive the name from the app's original data name. For
+example, `Team_Uploads` becomes `team-uploads`. Correcting a previously invalid
+name can select a different directory under `/data`; Lando does not move
+existing objects automatically.
 
 ### Run MinIO as another user
 
@@ -169,6 +173,22 @@ make it a suitable readiness check. Explicit global or service `scanner.path`
 and `scanner.okCodes` settings override these endpoint defaults. See
 [tune the scanner](./router-and-scanner.mdx#tune-the-scanner-per-service).
 
+  <Scenario id="dotted-bucket" render={false} reason="Plan a dotted bucket name without changing it">
+    <Step name="plan-bucket">
+      <UseFixture name="dotted-bucket" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"bucket\":\\s*\"assets\\.example\\.com\"" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reject-bucket" render={false} reason="Reject an invalid bucket at its service field before provider action">
+    <Step name="reject-bucket">
+      <UseFixture name="invalid-bucket" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"object-store\",\\s*\"bucket\"\\s*\\]" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="custom-listeners" render={false} reason="Plan independently configured MinIO API and console listeners with a named console route">
     <Step name="plan-listeners">
       <UseFixture name="custom-listeners" />

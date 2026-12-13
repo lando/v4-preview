@@ -161,6 +161,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@lando/git": "workspace:*",
+        "@lando/managed-file": "workspace:*",
         "@lando/paths": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/source-acquisition": "workspace:*",

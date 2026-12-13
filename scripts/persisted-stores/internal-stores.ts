@@ -50,8 +50,11 @@ import {
   UPDATE_MANIFEST_STATE_VERSION,
   UpdateManifestStateSchema,
 } from "../../engine/src/update/manifest.ts";
-import { LEDGER_VERSION, LedgerStateSchema, ledgerTransitions } from "../../managed-file/src/ledger.ts";
-import { JOURNAL_VERSION, Journal, journalTransitions } from "../../managed-file/src/transaction-journal.ts";
+import {
+  BATCH_JOURNAL_VERSION,
+  BatchJournal,
+  batchJournalTransitions,
+} from "../../managed-file/src/batch-journal.ts";
 import {
   SESSION_LEDGER_VERSION,
   SessionLedger,
@@ -175,17 +178,10 @@ export const INTERNAL_PERSISTED_STORES = [
   },
   {
     id: "managed-file-journal",
-    schema: Journal,
-    version: JOURNAL_VERSION,
-    source: { file: "managed-file/src/transaction-journal.ts", schema: "Journal" },
-    lifecycle: journalTransitions,
-  },
-  {
-    id: "managed-file-ledger",
-    schema: LedgerStateSchema,
-    version: LEDGER_VERSION,
-    source: { file: "managed-file/src/service.ts", schema: "LedgerStateSchema" },
-    lifecycle: ledgerTransitions,
+    schema: BatchJournal,
+    version: BATCH_JOURNAL_VERSION,
+    source: { file: "managed-file/src/batch-journal.ts", schema: "BatchJournal" },
+    lifecycle: batchJournalTransitions,
   },
   {
     id: "update-manifest-state",

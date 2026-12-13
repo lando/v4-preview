@@ -16,7 +16,6 @@ import type {
   FileSystem,
   GlobalAppService,
   LandofileService,
-  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   RouterService,
@@ -47,7 +46,6 @@ type RebuildAppServices =
   | FileSystem
   | GlobalAppService
   | LandofileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PrivateFileAccessService
   | PluginRegistry
