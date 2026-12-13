@@ -774,4 +774,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/info.ts",
     ],
   },
+  {
+    feature: "wordpress-plugin-sync",
+    guide: "docs/guides/recipes/wordpress-plugin-workflow.mdx",
+    sources: [
+      "core/container-helper/scaffold_wordpress_plugin.go",
+      "core/container-helper/scaffold_wordpress_plugin_site.go",
+      "core/container-helper/scaffold_wordpress_plugin_sync.go",
+      "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
+    ],
+  },
 ];
