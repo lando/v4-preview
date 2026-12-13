@@ -35,6 +35,7 @@ export const requireRouteAcceptance = Effect.fn("TraefikRouter.requireRouteAccep
   if (acquisition === undefined || acquisition.fingerprint.bindAddress.trim().length === 0) {
     return yield* Effect.fail(acceptanceError(app, "evidence-unavailable"));
   }
+  return { http: acquisition.httpPort, https: acquisition.httpsPort };
 });
 
 export const acceptsAllRoutes = (
@@ -87,8 +88,10 @@ export const awaitRouteAcceptance = Effect.fn("TraefikRouter.awaitRouteAcceptanc
       classify: { success: (accepted) => (accepted ? "green" : "yellow"), failure: () => "yellow" },
     },
     Effect.gen(function* () {
+      const acquisition = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
       const observed = yield* observeLiveRoutes(
         dependencies,
+        acquisition,
         ["http"],
         input.servedTls === undefined ? [] : ["https"],
       );
