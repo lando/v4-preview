@@ -72,7 +72,7 @@ func TestDrupalContribSyncWarnsOnceForDrupal10OnlyWhenUsingComposer(t *testing.T
 	f := newContribFixture(t)
 	contribTestMount(t, f, "module", "example", "type: module\n")
 	runContribSync(t, f, "10")
-	if warning := f.stderr.String(); strings.Count(warning, "2026-12-09") != 1 || !strings.Contains(warning, "11 or 12") {
+	if warning := f.stderr.String(); strings.Count(warning, "2026-12-11") != 1 || !strings.Contains(warning, "11 or 12") {
 		t.Fatalf("expected one Drupal 10 end-of-life warning with alternatives: %s", warning)
 	}
 	clearContribCalls(t, f)
