@@ -242,6 +242,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | offline / air-gapped development | `docs/guides/config/offline-dev.mdx` | Shipped |
 | - | - | service timezone configuration | `docs/guides/services/timezone.mdx` | Shipped |
 | - | - | per-service scheduled jobs | `docs/guides/services/schedule.mdx` | Shipped |
+| - | - | run a worker from another service's build and mounted dependencies | `docs/guides/services/derived-services.mdx` | Shipped |
 | - | - | service `dotenv` field: settings written into a block of the app's dotenv file | `docs/guides/services/dotenv-files.mdx` | Shipped |
 | - | - | switching database service types | `docs/guides/services/switching-databases.mdx` | Shipped |
 | - | - | Xdebug with PhpStorm | `docs/guides/tooling/xdebug-phpstorm.mdx` | Shipped |
@@ -279,6 +280,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | LEMP recipe day-to-day workflow | `docs/guides/recipes/lemp-workflow.mdx` | Shipped |
 | - | - | Rails recipe day-to-day workflow | `docs/guides/recipes/rails-workflow.mdx` | Shipped |
 | - | - | Rails tests on their own PostgreSQL database, off the dev database | `docs/guides/recipes/rails-testing.mdx` | Shipped |
+| - | - | Rails background jobs with Solid Queue in a worker service | `docs/guides/recipes/rails-solid-queue.mdx` | Shipped |
 | - | - | Astro recipe day-to-day workflow | `docs/guides/recipes/astro-workflow.mdx` | Shipped |
 | - | - | Django recipe day-to-day workflow | `docs/guides/recipes/django-workflow.mdx` | Shipped |
 | - | - | FastAPI recipe day-to-day workflow | `docs/guides/recipes/fastapi-workflow.mdx` | Shipped |

@@ -2,10 +2,11 @@ import type { EnvironmentValue, RoutePlan, ServicePlan } from "@lando/sdk/schema
 import { Predicate } from "effect";
 import { primaryConcreteRoute } from "../operations/connection-url.ts";
 import { sortRecord } from "../services/draft.ts";
+import { derivedServiceSource } from "./derived-source.ts";
 
 /**
  * Service-plan extension recording the environment variables the planner filled
- * from the service's own route hostname. Planning resolves routes before it
+ * from a route hostname (the source's for a derived worker). Planning resolves routes before it
  * publishes a plan, but a scratch app suffixes its hostnames after planning, so
  * the rewrite has to know which values are defaults it may move.
  */
@@ -13,7 +14,7 @@ export const ROUTE_HOSTNAME_ENV_EXTENSION_KEY = "@lando/core/route-hostname-env"
 
 /**
  * The route-hostname keys the planner filled for an already-planned service.
- * Empty for an authored value, a service without a concrete route, and every
+ * Empty for an authored value, no matching concrete route, and every
  * historical plan written before the extension existed.
  */
 export const routeHostnameEnvKeys = (extensions: ServicePlan["extensions"]): ReadonlyArray<string> => {
@@ -32,7 +33,7 @@ export interface RouteHostnameEnvInput {
 }
 
 /**
- * Fill each declared variable with the service's own primary concrete route
+ * Fill each declared variable with the applicable primary concrete route
  * hostname. An authored value wins, including an empty string, so a variable
  * already in the environment is never touched. Returns the plan unchanged when
  * the router is disabled, no variable is left to fill, or the service has no
@@ -40,7 +41,10 @@ export interface RouteHostnameEnvInput {
  */
 export const withRouteHostnameEnv = (input: RouteHostnameEnvInput): ServicePlan => {
   if (!input.routerEnabled || input.keys.length === 0) return input.service;
-  const hostname = primaryConcreteRoute(input.routes, input.service.name)?.hostname;
+  const hostname = primaryConcreteRoute(
+    input.routes,
+    derivedServiceSource(input.service) ?? input.service.name,
+  )?.hostname;
   if (hostname === undefined) return input.service;
   const environment: Record<string, EnvironmentValue> = { ...input.service.environment };
   const filled: string[] = [];
@@ -78,7 +82,7 @@ export const refreshRouteHostnameEnv = (input: {
       services[name] = service;
       continue;
     }
-    const hostname = primaryConcreteRoute(input.routes, name)?.hostname;
+    const hostname = primaryConcreteRoute(input.routes, derivedServiceSource(service) ?? name)?.hostname;
     const environment: Record<string, EnvironmentValue> = { ...service.environment };
     for (const key of keys) {
       if (hostname === undefined) delete environment[key];

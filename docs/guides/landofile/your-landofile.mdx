@@ -55,6 +55,8 @@ For additional mounts, `mounts:` supports `bind`, `volume`, and `tmpfs`. The [mo
 
 Use `storage:` for named data or cache storage. A target path by itself gets a generated service-scoped store name, so two services that use the same target path get separate stores. The object form uses `store` and `target`, not `source` and `destination`. See the [storage input reference](../../reference/schemas/storage-input.mdx). It accepts `scope: global`, but Lando refuses it on a data store because it does not share data across apps. Use `kind: cache` with its own `key` for rebuildable data that every app may share, or a `mounts:` host bind for data that must survive and be shared; see [Share storage across apps](../cli/storage.mdx#share-storage-across-apps).
 
+If a worker needs the same build and installed dependencies as `web`, [derive the worker from `web`](../services/derived-services.mdx) instead of declaring the same storage twice.
+
 ## Choose the default service
 
 The primary service is the default for `lando exec`, `lando ssh`, and tooling

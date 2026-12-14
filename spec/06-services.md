@@ -192,6 +192,31 @@ A parked start additionally requires the selected provider's `parkedServices` ca
 
 **Reporting.** `StartedService.parked` and `ServiceInfo.parked` are optional literal `true` values projected from the provider's observation of the container (§5.3), never from the applied record, so `lando info` stays correct when an apply created the container and failed before recording. A parked startup row has state `running` and carries `parked: true`. Human start output names the parked services and says that their own command is not running and that `lando start` runs it, which discards files written outside the app mount and the service's stores; a start that parked any service MUST NOT report the app as ready, and counts parked rows separately from ready ones. `lando info` shows the parked fact beside the status in every format. Parking is intended, so it is a caution in the startup summary, never a warning outcome or a nonzero exit.
 
+#### 6.2.7 Derived services (`from`)
+
+An authored service may run a different process from another service's build:
+
+```yaml
+services:
+  web:
+    type: ruby:3.3
+  worker:
+    from: web
+    command: bin/jobs
+```
+
+`from` names a concrete service in the same effective Landofile, not a type, an image, another derived service, or a generated companion (§6.11.5). Resolve the reference after layer composition, independent of declaration order, instead of inferring a type from the worker's name. The entry remains visible as authored in resolved configuration. Require a nonblank shell command or an argv list with a nonblank executable. Only `restart`, `api: 4` and `x-*` metadata may accompany `from` and `command`. Missing, self-referential or chained sources, missing or empty commands, and conflicting fields MUST fail before provider action with a located issue and remediation.
+
+**Build and storage.** Plan `provenance.derivedFrom` with the source name. Use the source's artifact, pull policy, finalized image steps, build identity and realized image, including on a cold worker-only start. Selecting both services or several workers MUST NOT build the source twice. Changing a worker's command does not invalidate the image. The worker uses the source's project files, mounts, named stores (including exclude shadows and persisted home), user mapping, working directory and network memberships. It is a separate consumer for shared-store protection (§6.5). A managed dependency environment must include the worker among its consumers. Sharing does not run the source's app-phase steps or install missing dependencies.
+
+If the source has any `build.prepare` steps, refuse the reference at `services.<name>.from` before provider action. A preparation job is bound to its original consumer (§6.3); selecting a worker must not silently skip setup or start the source to run it. An empty list schedules no job and does not prevent derivation.
+
+**Process.** Replace the entire process, including the image entrypoint. A string runs through `sh -c`; an argv list runs directly. Inherit the source's environment, with the worker's own `LANDO_SERVICE_NAME` when Lando supplies it, and the source's restart policy unless overridden. Like a companion, publish no inherited endpoints, routes, ports, network aliases, certificates, log sources, database identity or readiness probes, and disable image healthchecks.
+
+**Selection.** The worker is an authored service, not a generated companion. It participates in primary election, explicit service selection, parking, logs and exec. Inherit the source's prerequisites, not a dependency on the source process. Selecting the source MUST NOT implicitly select the worker or vice versa. A build-only source must not appear in the provider's apply set or be recorded as started. Whole-app operations include both services.
+
+**Diagnostics.** Report an inherited setting once against the source that owns it, even when only workers are selected. This includes project-user lint, PHP support, PHPUnit, Rails database and framework environment warnings (§6.15). Dependency errors identify the runtime edge but locate its inherited `depends_on` at the source. Per-container diagnostics still identify the affected container.
+
 ### 6.3 Artifact build
 
 Use `image:` for a prebuilt image, or `services.<name>.build` for a Dockerfile build, Lando build scripts, or both. `services.<name>.build` accepts a Compose context string or one nonempty object with Compose image-build keys (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`), Lando build-script keys (`artifact`, `prepare`, `app`), or both. Compose keys select a Dockerfile build as the service's image source; script keys add steps to whichever image the service uses. `build.artifact` steps layer on that image (including a Dockerfile-built image) in the same image build (Dockerfile, feature steps, ownership preparation, then authored artifact steps), and `build.app` steps run in the container created from that image; the image build key and each app step's key already cover both, so a Dockerfile change builds a new image, replaces the container, and reruns the app steps. A Dockerfile build exists only when a Compose key is present: when one is, an omitted context defaults to `.` (local Compose includes rebase it from the fragment, §7.7); a script-only object never acquires a context. `dockerfile` and `dockerfile_inline` are mutually exclusive. Author and encode inline Dockerfiles as `dockerfile_inline` only; `dockerfileInline` is the decoded spelling, not an authored alias. Build `args` accepts a string-valued map or `KEY=value` entries, not bare names or null values; it does not inherit host values. The `image:` and Compose `build:` forms normalize to the provider-neutral `ArtifactRef` or `ArtifactBuildSpec` in `ServicePlan.artifact`; there is no authored service-level `artifact:` or `sourcefile:` key, and the normalized build context, content hash, and generated artifact identity belong to planning, not authoring.
@@ -976,7 +1001,7 @@ The existing error tag MUST carry `service`, reason `replacement-build` or `unpr
 
 | Phase | Source and dispatch | Dependency | Default policy |
 |---|---|---|---|
-| `artifact` | Artifact intent to `buildArtifact` or `pullArtifact` | Independent across authored services; scheduling of a generated companion's build relative to its parent's is implementation-owned | fail-fast |
+| `artifact` | Artifact intent to `buildArtifact` or `pullArtifact` | Independent across build owners; derived services share their source's build (§6.2.7). Scheduling of a generated companion's build relative to its parent's is implementation-owned | fail-fast |
 | `app` | Runtime scripts to `execStream` | Own artifact, running service, and authored `depends_on` | continue-all |
 
 A parked service (§6.2.6) contributes no app-phase steps: the app-step graph is built without them, so they neither run nor settle while it is parked. App-step results are bound to a container (§6.13.5), and the activation that next starts the service normally replaces its container, so every one of its steps runs there. Because the graph ignores a dependency on a step it does not contain, a parked start whose normally started service has a step depending on a parked service's step is refused in admission with `ServiceParkError` reason `parked-build-step`.
@@ -989,7 +1014,7 @@ A parked service (§6.2.6) contributes no app-phase steps: the app-step graph is
 
 `BuildPlan` contains an `AppRef`, typed `BuildStep`s, and per-phase caps. `BuildStep` contains `stepId`, phase, service, `buildKey`, `BuildCommand`, dependencies, failure policy, redaction tokens, and optional estimate.
 
-Artifact intent creates one artifact step per service. App scripts create ordered steps. Each app step depends on its service artifact and running state plus authored cross-service conditions. Artifact builds never inherit service `depends_on`. Independent siblings may run concurrently. The app-phase cycle currently fails with `ProviderInternalError`. A dedicated `BuildPlanCycleError` is proposed, not an exported SDK error.
+Artifact intent creates one artifact step per build owner, shared by any derived services (§6.2.7). App scripts create ordered steps. Each app step depends on its service artifact and running state plus authored cross-service conditions. Artifact builds never inherit service `depends_on`. Independent siblings may run concurrently. The app-phase cycle currently fails with `ProviderInternalError`. A dedicated `BuildPlanCycleError` is proposed, not an exported SDK error.
 
 Within an artifact build, project-user image renumbering precedes service feature steps. Image data-tree ownership preparation (§6.2.3) follows those steps and precedes authored artifact scripts, so features can seed files before ownership is applied and authored scripts can use the prepared tree. The resulting order participates in the build key (§6.13.5).
 
