@@ -128,10 +128,16 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
   },
   {
     recipe: "drupal-contrib",
-    answers: { name: "drupal-contrib-app", php: "8.3", database: "mariadb:11.4", project: "example" },
+    answers: {
+      name: "drupal-contrib-app",
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:18",
+      project: "example",
+    },
     expectedServices: [
-      { name: "appserver", type: "php:8.3" },
-      { name: "database", type: "mariadb:11.4" },
+      { name: "appserver", type: "php:8.5" },
+      { name: "database", type: "postgres:18" },
       { name: "chrome", type: "compose" },
     ],
     expectedTooling: [

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { RecipePromptValidationError } from "@lando/sdk/errors";
 import { compileRecipeSource, validateOptionValues } from "@lando/sdk/recipes";
 import type { RecipeOptionType, RecipeOptionValue, RecipeSourceOption } from "@lando/sdk/schema";
 import { Result } from "effect";
@@ -53,7 +54,7 @@ test.each([...cases])("omits an unanswered optional source option noninteractive
       validateOptionValues(
         manifest.snapshot.optionTypes,
         {},
-        typedInitAnswers(manifest.snapshot.optionTypes, answers),
+        typedInitAnswers(manifest.snapshot.optionTypes, answers, prompts),
       ),
     ),
   ).toEqual({});
@@ -252,3 +253,22 @@ test.each([{ kind: "boolean" }, { kind: "enum", values: [false, "fast"] }] as co
     expect(answers).toEqual({});
   },
 );
+
+test("a rejected answer names the option's own validation message as its remediation", () => {
+  // Given
+  const manifest = manifestFor({
+    type: { kind: "string", pattern: "^[0-9]+(\\.[0-9]+)?$" },
+    prompt: { message: "Version", validationMessage: "Enter a version such as 11 or 11.4." },
+  });
+  // When
+  const failure = (() => {
+    try {
+      typedInitAnswers(manifest.snapshot.optionTypes, { label: "^11" }, initOptionPrompts(manifest));
+    } catch (error) {
+      return error;
+    }
+  })();
+  // Then
+  expect(failure).toBeInstanceOf(RecipePromptValidationError);
+  expect(failure).toMatchObject({ remediation: "Enter a version such as 11 or 11.4." });
+});

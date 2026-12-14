@@ -64,12 +64,12 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
       "--name=contrib-tooling",
       "--yes",
       "--answer=project=my_module",
-      "--answer=drupal=>=10 <11 || ^11",
+      "--answer=drupal=11.4",
     );
     await invoke("start");
     // post-start runs the sync task with the constraint as one argument.
     expect(commands).toContainEqual({
-      command: ["lando-drupal-contrib-sync", "module", "my_module", ">=10 <11 || ^11"],
+      command: ["lando-drupal-contrib-sync", "module", "my_module", "11.4"],
       cwd: "/app",
     });
     commands.length = 0;
@@ -82,7 +82,7 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
 
     const extension = "/app/web/modules/custom/my_module";
     expect(commands).toEqual([
-      { command: ["lando-drupal-contrib-sync", "module", "my_module", ">=10 <11 || ^11"], cwd: "/app" },
+      { command: ["lando-drupal-contrib-sync", "module", "my_module", "11.4"], cwd: "/app" },
       {
         command: [
           "/app/vendor/bin/phpunit",

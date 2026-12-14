@@ -13,7 +13,7 @@ lando start
 lando info
 ```
 
-`--yes` keeps Drupal `^11`, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
+`--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
 `module`, and machine name `example`. The site's webroot is always `/app/web`.
 Change the machine name with `--answer=project=my_module` so it matches
 `my_module.info.yml`. Use `--answer=type=theme` or `--answer=type=profile` when
@@ -50,7 +50,18 @@ without restarting.
 ## Choose stack options
 
 Pass `--answer` for nginx plus FPM, another PHP, another database, or another
-core constraint. PHP 8.6 is a valid `--answer=php=8.6`.
+Drupal version. PHP 8.6 is a valid `--answer=php=8.6`.
+
+The Drupal version is a major such as `11` or `12`, or a major and minor such
+as `11.4` to stay on one minor release. In `.lando.yml`, quote the version,
+for example `drupal: "12"`.
+
+Drupal 12 needs PHP 8.5 or newer, so pair `--answer=drupal=12` with
+`--answer=php=8.5` or later. With PostgreSQL it also needs
+`--answer=database=postgres:18`. `lando phpunit` doesn't run on Drupal 12 yet.
+Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
+
+This example keeps Drupal 11 on its 11.4 minor:
 
 ```sh
 lando init . --recipe drupal-contrib --name=example --yes \
@@ -59,7 +70,7 @@ lando init . --recipe drupal-contrib --name=example --yes \
   --answer=php=8.5 \
   --answer=webserver=nginx \
   --answer=database=postgres:16 \
-  --answer='drupal=^11'
+  --answer=drupal=11.4
 ```
 
 `lando destroy -y` removes the app containers and networks and keeps its named
@@ -84,7 +95,7 @@ lando app:config --format=json
 ## 3. init
 
 ```bash
-lando init --recipe drupal-contrib --name=example-theme --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=^10
+lando init --recipe drupal-contrib --name=example-theme --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4
 ```
 
 ## 4. inspect
