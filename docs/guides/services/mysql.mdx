@@ -108,6 +108,8 @@ services:
 
 Lando mounts that file read-only at `/etc/mysql/my.cnf`. MySQL reads it directly on startup, after the image's `/etc/my.cnf`, without relying on that file's include directives. It has to be a regular file, not a directory.
 
+Without `config.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `config.server` file remains the socket source when you set one.
+
 Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
 
 To add daemon flags without replacing Lando's launcher, use
@@ -121,7 +123,8 @@ services:
       - --max-connections=77
 ```
 
-Lando keeps the planned port and any `config.server` handling, then appends
+Lando keeps the planned port, the image socket when you have no
+`config.server`, and any `config.server` handling, then appends
 your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
 or use `command:` for a custom launcher. With `config.server`, Lando still

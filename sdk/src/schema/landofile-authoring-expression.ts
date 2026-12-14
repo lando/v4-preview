@@ -10,7 +10,6 @@ import {
   EXPRESSION_CAUSE_SUGGESTION,
   PLAIN_TEXT_SLOT_REJECTION,
 } from "./authoring-issue-metadata.ts";
-import { JSON_SCHEMA_FIELD_PROVENANCE_KEY } from "./json-schema-field-provenance.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 // The published name for the expression value kinds, as an authoring site requires them.
@@ -116,42 +115,40 @@ export const authoringExpressionSlot = (
         pattern: (expectedType === "string" ? compositeTemplatePattern : wholeTemplatePattern).source,
       }),
     }),
-  )
-    .annotate({ [JSON_SCHEMA_FIELD_PROVENANCE_KEY]: { role: "expression-arm" } })
-    .pipe(
-      Schema.decodeTo(
-        Schema.toType(AuthoringExpression),
-        SchemaTransformation.transformEffect<AuthoringExpression, string>({
-          decode: (source, options) => {
-            const fail = (message: string, annotations: Record<string, unknown>) =>
-              Effect.fail(new SchemaIssue.InvalidValue({ message, ...annotations }, source, options));
-            const parsed = parseAuthoringSource(source);
-            if (Result.isFailure(parsed)) return fail(parsed.failure.message, {});
-            const template = parsed.success;
-            if (!hasExpression(template))
-              return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
-            const admission = admitExpression(template, landofileFragmentPolicy(expectedType));
-            if (admission._tag === "Rejected") {
-              const [cause] = admission.causes;
-              const { message, suggestion } = expressionCauseText(cause);
-              return fail(message, {
-                [EXPRESSION_CAUSE]: JSON.stringify(cause),
-                [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
-              });
-            }
-            return Effect.succeed({
-              _tag: "AuthoringExpression" as const,
-              form: template.whole ? "whole" : "composite",
-              expectedType,
-              source,
-              template,
-              scopes: templateScopes(admission.analysis),
+  ).pipe(
+    Schema.decodeTo(
+      Schema.toType(AuthoringExpression),
+      SchemaTransformation.transformEffect<AuthoringExpression, string>({
+        decode: (source, options) => {
+          const fail = (message: string, annotations: Record<string, unknown>) =>
+            Effect.fail(new SchemaIssue.InvalidValue({ message, ...annotations }, source, options));
+          const parsed = parseAuthoringSource(source);
+          if (Result.isFailure(parsed)) return fail(parsed.failure.message, {});
+          const template = parsed.success;
+          if (!hasExpression(template))
+            return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
+          const admission = admitExpression(template, landofileFragmentPolicy(expectedType));
+          if (admission._tag === "Rejected") {
+            const [cause] = admission.causes;
+            const { message, suggestion } = expressionCauseText(cause);
+            return fail(message, {
+              [EXPRESSION_CAUSE]: JSON.stringify(cause),
+              [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
             });
-          },
-          encode: (expression) => Effect.succeed(expression.source),
-        }),
-      ),
-    );
+          }
+          return Effect.succeed({
+            _tag: "AuthoringExpression" as const,
+            form: template.whole ? "whole" : "composite",
+            expectedType,
+            source,
+            template,
+            scopes: templateScopes(admission.analysis),
+          });
+        },
+        encode: (expression) => Effect.succeed(expression.source),
+      }),
+    ),
+  );
   slots.set(expectedType, slot);
   return slot;
 };

@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
-import { makeManagedFileTransactions } from "@lando/managed-file/transaction";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { Effect, Result } from "effect";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
@@ -148,9 +148,9 @@ test("late conflict retains truthful transaction state without clobbering", asyn
         journalRoot: f.journalRoot,
         privateFileAccess: ownerOnlyFileAccess,
         checkpoint: (point, index) =>
-          point === "before-create-link" && index === 1
+          point === "after-mutation" && index === 0
             ? Effect.promise(async () => {
-                await Bun.write(join(f.appRoot, "assets/raw.bin"), "competitor");
+                await Bun.write(join(f.appRoot, "bin/run"), "competitor");
               })
             : Effect.void,
       }),
@@ -163,9 +163,10 @@ test("late conflict retains truthful transaction state without clobbering", asyn
     reason: "conflict",
     transactionState: "committing",
   });
-  expect(await Bun.file(join(f.appRoot, "assets/raw.bin")).text()).toBe("competitor");
-  expect(await Bun.file(join(f.appRoot, ".lando.yml")).exists()).toBe(true);
-  const tx = makeManagedFileTransactions({
+  expect(await Bun.file(join(f.appRoot, "assets/raw.bin")).bytes()).toEqual(f.binary);
+  expect(await Bun.file(join(f.appRoot, "bin/run")).text()).toBe("competitor");
+  expect(await Bun.file(join(f.appRoot, ".lando.yml")).exists()).toBe(false);
+  const tx = makeManagedFileBatches({
     journalRoot: f.journalRoot,
     privateFileAccess: ownerOnlyFileAccess,
   });

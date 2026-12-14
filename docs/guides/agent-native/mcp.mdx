@@ -115,6 +115,9 @@ ends the session.
 
 ## Call a tool and read its result
 
+Call `meta:templates:list` with `{}` to get the IDs and titles of bundled
+templates. This works outside an app and does not read local templates.
+
 With MCP `2025-06-18`, every tool in `tools/list` carries a compact `outputSchema`.
 It describes the envelope and the result's first-level fields, required keys,
 simple types, and union variants. Nested objects are permissive summaries rather
@@ -479,7 +482,7 @@ needs its own `--allow db:snapshots` entry.
 
 One session can work on several apps. Every tool accepts an `appPath` argument
 next to `flags` and `args`. Set it to a directory inside the app you want; a
-relative path resolves against the directory `lando mcp` was started in. This
+relative path resolves against the directory `lando mcp` was started in. A relative database dump path resolves from the call’s `appPath`, not the directory of the MCP server. This
 call reads the app in `../shop` while the session runs in another app:
 
 ```json

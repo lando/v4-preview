@@ -16,8 +16,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { LogChunk } from "@lando/sdk/services";
-import { DateTime, Effect, Schema, Stream } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { scopedDockerLogFileAccess } from "../src/log-file-access.ts";
 import { serviceContainerName } from "../src/plan.ts";
@@ -29,19 +29,13 @@ const providerId = ProviderId.make("lando");
 const appId = AppId.make("logfollowapp");
 const appRoot = AbsolutePath.make("/tmp/lando-log-follow-app");
 const textEncoder = new TextEncoder();
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "logs-follow.test",
-  runtime: 4 as const,
-};
 
-const node: ServicePlan = {
+const node: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("node"),
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "console.log('ready')"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -54,13 +48,7 @@ const node: ServicePlan = {
       includes: [],
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const FileLogSource = LogSource.members[0];
 type FileLogSource = typeof FileLogSource.Type;
@@ -81,23 +69,19 @@ const source = (
   });
 
 const makePlan = (logSources?: ReadonlyArray<FileLogSource>): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     ...node,
     ...(logSources === undefined ? {} : { logSources }),
-  };
-  return {
+  });
+  return makeAppPlanFixture({
     id: appId,
     name: "Log Follow App",
     slug: "logfollowapp",
     root: appRoot,
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const makeFakeApi = (...chunks: ReadonlyArray<Uint8Array>) => {

@@ -11,7 +11,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { bringUp } from "./support/service-creation.ts";
@@ -20,43 +21,27 @@ const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appId = AppId.make("mounts-wire");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-25T00:00:00Z"),
-  source: "container-runtime/bring-up-mounts-wire.test.ts",
-  runtime: 4 as const,
-};
 
-const baseService = (mounts: ServicePlan["mounts"]): ServicePlan => ({
-  name: serviceName,
-  type: "web",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts,
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const baseService = (mounts: ServicePlan["mounts"]): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "web",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
+    mounts,
+  });
 
 const planWith = (mounts: ServicePlan["mounts"]): AppPlan => {
   const service = baseService(mounts);
-  return {
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "Mounts Wire",
     slug: "mounts-wire",
     root: AbsolutePath.make("/tmp/lando-mounts-wire"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const makeFakeApi = () => {

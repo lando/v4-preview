@@ -5,10 +5,10 @@ import {
   type AppPlan,
   type EndpointPlan,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { createConfigFingerprint } from "../src/create-fingerprint.ts";
 import { fingerprintInspectPublishPorts, fingerprintPlannedPublishPorts } from "../src/plan.ts";
 import { containerHostConfigFragment, containerPortBindings } from "../src/service-create-request.ts";
@@ -17,7 +17,6 @@ import {
   probeUnpinnedServicePublishPorts,
 } from "../src/service-publish-ports.ts";
 
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "physical-publications", runtime: 4 as const };
 const publication = {
   kind: "published",
   port: 8080,
@@ -31,33 +30,21 @@ const alias = {
   appProtocol: "opaque",
   publication: { bindAddress: "127.0.0.1", hostPort: 18080 },
 } as const;
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "lando",
   provider: ProviderId.make("podman"),
   artifact: { kind: "ref", ref: "nginx:alpine" },
-  environment: {},
-  mounts: [],
   endpoints: [publication],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("physical-publications"),
   name: "physical-publications",
   slug: "physical-publications",
   root: AbsolutePath.make("/tmp/physical-publications"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 test("emits one API binding when aliases describe one physical publication", () => {
   // Given equivalent aliases with implicit and explicit default bind addresses.

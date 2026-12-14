@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { SecretStoreUnavailableError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { CREATE_CONFIG_LABEL, retainCreateArtifactIdentity } from "../src/create-fingerprint.ts";
 import { ctx, fakeEngine, service, withService } from "./fixtures/environment-values.ts";
@@ -14,7 +15,7 @@ test.each([
   "creation labels use declared environment identity rather than dispatched bytes %#",
   async (value) => {
     // Given one declared value and two different complete resolver results.
-    const declared: ServicePlan = { ...service, environment: { TOKEN: value } };
+    const declared: ServicePlan = makeServicePlanFixture({ ...service, environment: { TOKEN: value } });
     const desired = withService(declared);
     const expected = commonContainerLabels(desired, declared);
     // When actual creation dispatches each complete environment through bringUp.
@@ -43,7 +44,7 @@ test("retained source identity cannot hide a subsequent realized artifact change
     ...service,
     artifact: { kind: "ref", ref: "built:first" },
   });
-  const changed = { ...realized, artifact: { kind: "ref", ref: "built:changed" } } satisfies ServicePlan;
+  const changed = makeServicePlanFixture({ ...realized, artifact: { kind: "ref", ref: "built:changed" } });
   // When the realized artifact is changed without another lowering.
   const labels = commonContainerLabels(withService(changed), changed);
   // Then the retained identity cannot conceal that immutable change.

@@ -3,7 +3,7 @@ import type { LogFileAccess } from "@lando/sdk/log-follow";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type {
   AppId,
-  AppPlan,
+  AppPlanBase,
   AppliedAppPlan,
   EngineIdentity,
   HostPlatform,
@@ -85,7 +85,7 @@ export interface ContainerProviderDialectConfig {
 
 export interface ContainerProviderAppliedStateConfig {
   readonly store?: PluginStateStore;
-  readonly sanitize?: (plan: AppPlan) => AppPlan;
+  readonly sanitize?: (plan: AppPlanBase) => AppPlanBase;
   readonly load: AppliedPlanCacheOptions["load"];
   readonly persist: AppliedPlanCacheOptions["persist"];
   readonly remove: AppliedPlanCacheOptions["remove"];
@@ -97,8 +97,8 @@ export interface ContainerProviderLifecycleHooks {
   readonly beforeArtifactWrite?: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | ProviderError, R>;
-  readonly prepareApplyPlan?: (plan: AppPlan) => Effect.Effect<void, ProviderError>;
-  readonly transformPlan?: (plan: AppPlan) => Effect.Effect<AppPlan, ProviderError>;
+  readonly prepareApplyPlan?: (plan: AppPlanBase) => Effect.Effect<void, ProviderError>;
+  readonly transformPlan?: (plan: AppPlanBase) => Effect.Effect<AppPlanBase, ProviderError>;
   /** Lock wrapper applied uniformly to `apply`, `bringDown`, `bringDownObserved`, `restart`, `resume`, and `suspend`. */
   readonly wrap?: <A, E>(
     appId: string,
@@ -106,39 +106,46 @@ export interface ContainerProviderLifecycleHooks {
     body: Effect.Effect<A, E>,
   ) => Effect.Effect<A, E | ProviderUnavailableError>;
   readonly beforeRestart?: (
-    plan: AppPlan,
+    plan: AppPlanBase,
     target: ServiceSelector,
     helpers: { readonly resolvePlan: CachedPlanResolver },
-  ) => Effect.Effect<AppPlan, ProviderError>;
+  ) => Effect.Effect<AppPlanBase, ProviderError>;
   readonly afterRestart?: (
-    activePlan: AppPlan,
+    activePlan: AppPlanBase,
     target: ServiceSelector,
   ) => Effect.Effect<void, ProviderError>;
-  readonly afterApply?: (physicalPlan: AppPlan) => Effect.Effect<void, ProviderError>;
-  readonly afterBringDown?: (physicalPlan: AppPlan) => Effect.Effect<unknown>;
+  readonly afterApply?: (physicalPlan: AppPlanBase) => Effect.Effect<void, ProviderError>;
+  readonly afterBringDown?: (physicalPlan: AppPlanBase) => Effect.Effect<unknown>;
   readonly afterBringDownObserved?: (observed: ServiceRuntimeInfo) => Effect.Effect<unknown>;
   readonly resolveBringDownPlan?: (
     target: Parameters<RuntimeProviderShape["bringDown"]>[0],
     helpers: { readonly resolvePlan: CachedPlanResolver },
-  ) => Effect.Effect<{ readonly plan: AppPlan | undefined; readonly recordedPlan?: AppPlan }, ProviderError>;
+  ) => Effect.Effect<
+    { readonly plan: AppPlanBase | undefined; readonly recordedPlan?: AppPlanBase },
+    ProviderError
+  >;
 }
 
 export interface ContainerProviderServiceOverrides {
   readonly exec?: (
     base: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ExecTarget,
       command: CommandSpec,
     ) => Effect.Effect<ExecResult, ProviderError>,
-  ) => (plan: AppPlan, target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
+  ) => (
+    plan: AppPlanBase,
+    target: ExecTarget,
+    command: CommandSpec,
+  ) => Effect.Effect<ExecResult, ProviderError>;
   readonly execStream?: (
     base: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ExecTarget,
       command: CommandSpec,
     ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>,
   ) => (
-    plan: AppPlan,
+    plan: AppPlanBase,
     target: ExecTarget,
     command: CommandSpec,
   ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
@@ -232,18 +239,18 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const { appliedPlans } = planState;
   const planHelpers = { resolvePlan: appliedPlans.resolvePlan };
 
-  const transformPlan = lifecycle?.transformPlan ?? ((plan: AppPlan) => Effect.succeed(plan));
+  const transformPlan = lifecycle?.transformPlan ?? ((plan: AppPlanBase) => Effect.succeed(plan));
   const wrapLifecycle =
     lifecycle?.wrap ?? (<A, E>(_appId: string, _operation: string, body: Effect.Effect<A, E>) => body);
   const beforeArtifactWrite =
     lifecycle?.beforeArtifactWrite ?? (<A, E, R>(effect: Effect.Effect<A, E, R>) => effect);
   const unavailable = (operation: string) => notImplementedError(ctx.providerId, operation);
 
-  const baseRestart = (plan: AppPlan, target: ServiceSelector) =>
+  const baseRestart = (plan: AppPlanBase, target: ServiceSelector) =>
     postServiceLifecycle(plan, target, "restart", { ...apiOptions, ctx });
-  const baseExec = (plan: AppPlan, target: ExecTarget, command: CommandSpec) =>
+  const baseExec = (plan: AppPlanBase, target: ExecTarget, command: CommandSpec) =>
     exec(plan, target, command, { ...apiOptions, ctx, ...execHelper });
-  const baseExecStream = (plan: AppPlan, target: ExecTarget, command: CommandSpec) =>
+  const baseExecStream = (plan: AppPlanBase, target: ExecTarget, command: CommandSpec) =>
     execStream(plan, target, command, { ...apiOptions, ctx, ...execHelper });
 
   const resolvedOps = bindResolvedProviderOps(planState, {
@@ -379,7 +386,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         ? Effect.fail(unavailable("listArtifacts"))
         : listContainerArtifacts(api, selector, ctx),
     adoptDataRoot: Effect.fn("RuntimeProvider.adoptDataRoot")(function* (
-      plan: AppPlan,
+      plan: AppPlanBase,
       witness: Parameters<NonNullable<RuntimeProviderShape["adoptDataRoot"]>>[1],
     ): Effect.fn.Return<void, ProviderError> {
       if (plan.identity?.dataRoot === undefined) return;
@@ -392,7 +399,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       : {
           reconcileAppNetworks: Effect.fnUntraced(function* (
             target: ServiceSelector,
-            apps: ReadonlyArray<AppPlan>,
+            apps: ReadonlyArray<AppPlanBase>,
             aliases: ReadonlyArray<string>,
           ): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
             const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
@@ -409,7 +416,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           }),
         }),
     healthyDependencyContinuation: true as const,
-    describeCreateConfig: (plan: AppPlan, service: ServicePlan) =>
+    describeCreateConfig: (plan: AppPlanBase, service: ServicePlan) =>
       describeServiceCreate(
         plan,
         service,
@@ -417,7 +424,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         lifecycle?.transformPlan === undefined ? "plan" : "start",
       ),
     apply: Effect.fn("RuntimeProvider.apply")(function* (
-      plan: AppPlan,
+      plan: AppPlanBase,
       applyOptions: ApplyOptions,
     ): Effect.fn.Return<ApplyResult, ProviderError> {
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
@@ -514,8 +521,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         String(target.app),
         "bringDown",
         Effect.gen(function* () {
-          let plan: AppPlan | undefined;
-          let recordedPlan: AppPlan | undefined;
+          let plan: AppPlanBase | undefined;
+          let recordedPlan: AppPlanBase | undefined;
           if (lifecycle?.resolveBringDownPlan !== undefined) {
             const resolved = yield* lifecycle.resolveBringDownPlan(target, planHelpers);
             plan = resolved.plan;

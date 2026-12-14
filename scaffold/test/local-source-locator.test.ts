@@ -31,6 +31,27 @@ describe("local/bare source locator syntax", () => {
     });
   }
 
+  for (const path of [".\\starter", "..\\starter", "templates\\foo", "~\\starter"]) {
+    test(`classifies ${path} as local only on Windows, preserving its spelling`, () => {
+      expect(parseLocalSourceLocator(path)).toEqual(
+        process.platform === "win32" ? { kind: "local", path } : undefined,
+      );
+    });
+  }
+
+  for (const ref of [
+    "owner/repo",
+    "https://example.test/owner/repo",
+    "https:\\example.test\\repo",
+    "git@example.test:owner\\repo",
+    "github:owner\\repo",
+    "npm:scope\\package",
+  ]) {
+    test(`leaves ${ref} to the remaining locator grammars`, () => {
+      expect(parseLocalSourceLocator(ref)).toBeUndefined();
+    });
+  }
+
   test("distinguishes a bare declaration from a local path with the same name", () => {
     expect(parseLocalSourceLocator("demo")).toEqual({ kind: "bare", name: "demo" });
     expect(parseLocalSourceLocator("./demo")).toEqual({ kind: "local", path: "./demo" });

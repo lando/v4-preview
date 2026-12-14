@@ -22,7 +22,7 @@ const run = async (cwd: string, argv: readonly string[]) => {
     cwd,
     // Keep the managed socket and runtime installation in the inherited roots,
     // just like scanner-live-fixture; only these uniquely named apps are changed.
-    env: { ...process.env, GIT_MASTER: "1", LANDO_TELEMETRY_ENABLED: "false" },
+    env: { ...process.env, GIT_MASTER: "1" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

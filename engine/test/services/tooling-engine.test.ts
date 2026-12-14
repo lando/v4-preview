@@ -20,8 +20,8 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Layer, Stream } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Stream } from "effect";
 import { AGENT_CONTEXT_ENV_ALLOWLIST as AGENT_ENV_NAMES } from "../../src/config/agent-env.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as ProviderExecToolingEngineSource from "../../src/services/tooling-engine";
@@ -32,11 +32,6 @@ const ProviderExecToolingEngine = {
 };
 
 const providerId = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "tooling-engine.test",
-  runtime: 4 as const,
-};
 
 const stubCapabilities = {
   artifactBuild: false,
@@ -73,37 +68,21 @@ const stubCapabilities = {
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  environment,
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const baseServicePlan = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan =>
+  makeServicePlanFixture({ name: ServiceName.make(name), type: "node", provider: providerId, environment });
 
 const makePlan = (services: ReadonlyArray<ServicePlan>, primary = services[0]?.name): AppPlan => {
   const map: Record<string, ServicePlan> = {};
   for (const service of services) map[service.name] = service;
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("tooling-engine-test"),
     name: "tooling-engine-test",
     slug: "tooling-engine-test",
     root: AbsolutePath.make("/tmp/tooling-engine-test"),
     provider: providerId,
-    ...(primary === undefined ? {} : { primaryService: primary }),
+    primaryService: primary,
     services: map,
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 interface ExecCall {
@@ -234,7 +213,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("defaults provider exec cwd to the service app mount target", async () => {
     // Given: a Drupal-like service serves from a webroot below its mounted app root.
-    const service = {
+    const service = makeServicePlanFixture({
       ...baseServicePlan("appserver"),
       workingDirectory: PortablePath.make("/app/web"),
       mounts: [
@@ -249,7 +228,7 @@ describe("ProviderExecToolingEngine.layer", () => {
           includes: [],
         },
       ],
-    } satisfies ServicePlan;
+    });
     const plan = makePlan([service]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
     const invocation: ToolingInvocation = {
@@ -268,7 +247,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   test.each([undefined, "/workspace/drupal/web"])(
     "maps the invocation host cwd with override %s to its container path",
     async (cwd) => {
-      const service = {
+      const service = makeServicePlanFixture({
         ...baseServicePlan("appserver"),
         workingDirectory: PortablePath.make("/app/web"),
         mounts: [
@@ -283,7 +262,7 @@ describe("ProviderExecToolingEngine.layer", () => {
             includes: [],
           },
         ],
-      } satisfies ServicePlan;
+      });
       const plan = makePlan([service]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = {
@@ -314,7 +293,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   );
 
   test("keeps an explicit container dir that is not under a host mount", async () => {
-    const service = {
+    const service = makeServicePlanFixture({
       ...baseServicePlan("appserver"),
       mounts: [
         {
@@ -328,7 +307,7 @@ describe("ProviderExecToolingEngine.layer", () => {
           includes: [],
         },
       ],
-    } satisfies ServicePlan;
+    });
     const plan = makePlan([service]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
     const invocation: ToolingInvocation = {
@@ -346,7 +325,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   test("host cwd outside every mount falls back to the app mount target", async () => {
     // Given: appserver is mounted at /workspace/drupal → /app, and process.cwd()
     // is outside every bind mount (app targeting from outside the app root).
-    const service = {
+    const service = makeServicePlanFixture({
       ...baseServicePlan("appserver"),
       workingDirectory: PortablePath.make("/app/web"),
       mounts: [
@@ -361,7 +340,7 @@ describe("ProviderExecToolingEngine.layer", () => {
           includes: [],
         },
       ],
-    } satisfies ServicePlan;
+    });
     const plan = makePlan([service]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
     const invocation: ToolingInvocation = {

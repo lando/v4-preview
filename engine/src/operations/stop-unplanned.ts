@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ContainerBringDownReceipt,
   type ServiceShutdownObservation,
   isIdleRunStatus,
@@ -23,7 +23,7 @@ export type StoppedUnplanned = {
  * Idle ones have nothing to stop and are left alone; every container is kept.
  */
 export const stopUnplannedContainers = Effect.fn("AppOperation.stopUnplannedContainers")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "list" | "bringDownObserved">,
 ) {
   const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });

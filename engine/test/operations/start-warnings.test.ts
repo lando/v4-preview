@@ -12,19 +12,37 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { BuildOrchestrator } from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Effect, Exit } from "effect";
+import { TestClock } from "effect/testing";
+import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
+import * as AppCacheService from "../../src/cache/service.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
+import { buildKeyForService } from "../../src/services/build-key.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const lowPortWeb: ServicePlan = {
+const lowPortWeb: ServicePlan = makeServicePlanFixture({
   ...web,
   user: "www-data",
   endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
-};
-const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), endpoints: [] };
-const lowPortPlan: AppPlan = { ...plan, services: { [web.name]: lowPortWeb, [worker.name]: worker } };
+});
+const worker: ServicePlan = makeServicePlanFixture({
+  ...web,
+  name: ServiceName.make("worker"),
+  endpoints: [],
+});
+const lowPortPlan: AppPlan = makeAppPlanFixture({
+  ...plan,
+  services: { [web.name]: lowPortWeb, [worker.name]: worker },
+  primaryService: plan.primaryService,
+});
 
 const buildFailure = new ArtifactBuildError({
   providerId: "lando",
@@ -37,11 +55,13 @@ const relaunch = (input: {
   readonly operation: "restart" | "rebuild";
   readonly services?: ReadonlyArray<ServiceName>;
   readonly failBuild?: boolean;
+  readonly plannedApp?: AppPlan;
 }) => {
+  const plannedApp = input.plannedApp ?? lowPortPlan;
   const trace: string[] = [];
   const warnings = makeCommandWarnings();
   const harness = makeHarness({
-    plannedApp: lowPortPlan,
+    plannedApp,
     onPublish: (event) =>
       Effect.sync(() => {
         if (["message.warn", "pre-restart", "pre-rebuild"].includes(event._tag)) trace.push(event._tag);
@@ -51,9 +71,9 @@ const relaunch = (input: {
   const operation = (input.operation === "restart" ? restartApp : rebuildApp)(
     input.services === undefined ? {} : { services: input.services },
     {
-      plan: lowPortPlan,
-      root: lowPortPlan.root,
-      app: { kind: "user", id: lowPortPlan.id, root: lowPortPlan.root },
+      plan: plannedApp,
+      root: plannedApp.root,
+      app: { kind: "user", id: plannedApp.id, root: plannedApp.root },
     },
   ).pipe(
     Effect.provideService(CommandWarnings, warnings),
@@ -107,6 +127,56 @@ test("a selected rebuild whose build fails still reports the warning first", asy
   expect(run.trace).toEqual(["message.warn", "pre-rebuild", "build"]);
 });
 
+test("a selected restart rechecks stock PHP support on the same cached plan at midnight UTC", async () => {
+  // The unselected worker has already expired. The next minor must not depend on key order.
+  const support = {
+    "8.1": "2025-12-31",
+    "8.2": "2026-12-31",
+    invalid: "2030-12-31",
+    "8.0": "2030-12-31",
+    "8.10": "2030-12-31",
+    "8.3": "2027-12-31",
+  };
+  const php = (name: ServiceName, version: string) =>
+    makeServicePlanFixture({
+      name,
+      type: `php:${version}`,
+      artifact: { kind: "ref", ref: `php:${version}-cli-bookworm` },
+      extensions: { "@lando/php-security-support": support },
+    });
+  const plannedApp = makeExecutableAppPlanFixture({
+    ...plan,
+    services: { [web.name]: php(web.name, "8.2"), [worker.name]: php(worker.name, "8.1") },
+  });
+  const cache = { cacheRoot: plan.root, appRoot: plan.root, appName: plan.name, key: "php-eol" };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-31T23:59:59.999Z"));
+      yield* writeCachedAppPlan({ ...cache, plan: plannedApp });
+      const cached = yield* readCachedAppPlan(cache);
+      const service = cached?.services[web.name];
+      if (!cached || !service) throw new Error("Expected the cached web service");
+      const restart = () => relaunch({ operation: "restart", services: [web.name], plannedApp: cached });
+      const key = yield* buildKeyForService(TestRuntimeProvider, service);
+      const before = restart();
+      yield* before.operation;
+      expect(yield* before.warnings.list).toEqual([]);
+
+      yield* TestClock.adjust(1);
+      const after = restart();
+      yield* after.operation;
+      expect(yield* after.warnings.list).toEqual([
+        expect.objectContaining({
+          code: "LANDO_PHP_EOL",
+          context: { service: web.name, version: "8.2", eolDate: "2026-12-31" },
+          remediation: expect.stringContaining("php:8.3"),
+        }),
+      ]);
+      expect(yield* buildKeyForService(TestRuntimeProvider, service)).toBe(key);
+    }).pipe(Effect.provide(AppCacheService.layer), Effect.provide(TestClock.layer())),
+  );
+});
+
 test("a restart reports a phpunit.xml shadow warning read from the app root", async () => {
   // Given a PHP app whose service environment shadows its phpunit.xml.
   const root = mkdtempSync(join(tmpdir(), "lando-phpunit-restart-"));
@@ -115,7 +185,7 @@ test("a restart reports a phpunit.xml shadow warning read from the app root", as
       join(root, "phpunit.xml"),
       '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
     );
-    const phpPlan: AppPlan = {
+    const phpPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("phpunit-restart"),
       name: "phpunit-restart",
@@ -127,15 +197,16 @@ test("a restart reports a phpunit.xml shadow warning read from the app root", as
         dataName: "phpunit-restart",
       },
       services: {
-        [ServiceName.make("appserver")]: {
+        [ServiceName.make("appserver")]: makeServicePlanFixture({
           ...web,
           name: ServiceName.make("appserver"),
           type: "php:8.3",
           environment: { DB_CONNECTION: "mysql" },
           endpoints: [],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const warnings = makeCommandWarnings();
     const harness = makeHarness({ plannedApp: phpPlan });
     // When the whole app restarts.

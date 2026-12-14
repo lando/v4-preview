@@ -76,7 +76,7 @@ Pins are the conformance baseline, not a promise that GitHub accepts an obsolete
 
 #### Package and user surface
 
-Create workspace package `plugins/github-actions` as `@lando/github-actions` (not published to npm) and list it in `core/build.config.ts` `bundledPlugins`. Every command contribution is a lazy loader; the descriptor carries only manifest data. Production imports use public SDK contracts plus the two pinned Actions language packages; no `@lando/core`, private engine/container-runtime imports, `act`, or direct Docker/Podman client. Provide four lazy command contributions and matching exported Effect operations:
+Create workspace package `plugins/github-actions` as `@lando/github-actions` (not published to npm) and list it in `core/build.config.ts` `bundledPlugins`. Every command contribution is a lazy loader; the descriptor carries only manifest data. The only production workspace dependencies are `@lando/sdk` for public contracts and `@lando/git` solely for the shared offline request builder at `@lando/git/repository-request`. For the local comparison, that builder clears inherited Git repository selectors, and the SDK `ProcessRunner` executes the request; the plugin does not import Git transport implementations. Production code uses the two pinned Actions language packages and does not import `@lando/core`, private engine or container-runtime modules, provider implementations, `act`, or direct Docker/Podman clients. Provide four lazy command contributions and matching exported Effect operations:
 
 | Command | Behavior and inputs | Structured result |
 | --- | --- | --- |

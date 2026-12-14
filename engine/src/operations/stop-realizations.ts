@@ -2,7 +2,7 @@ import type { StopAppResult } from "@lando/sdk/app";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
-  AppPlan,
+  AppPlanBase,
   ContainerBringDownReceipt,
   ServiceShutdownObservation,
 } from "@lando/sdk/schema";
@@ -36,7 +36,7 @@ export type StoppedRealizations = {
  * them (removal, file-sync disposal, applied-state deletion) belongs to the next start or destroy.
  */
 export const stopSupersededRealizations = Effect.fn("AppOperation.stopSupersededRealizations")(function* (
-  superseded: readonly AppPlan[],
+  superseded: readonly AppPlanBase[],
   provider: Pick<RuntimeProviderShape, "bringDown">,
 ) {
   const events = yield* EventService;

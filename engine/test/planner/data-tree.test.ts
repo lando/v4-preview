@@ -16,11 +16,18 @@ const intent = (overrides: Record<string, unknown> = {}) => ({
   serviceType: "solr",
   identity: solrIdentity,
   hasCustomImage: false,
-  trees: [{ target: "/var/solr", seededOwners: ["solr", "8983"] }],
+  trees: [{ target: "/var/solr", owner: "planned-user" as const, seededOwners: ["solr", "8983"] }],
   ...overrides,
 });
 
 describe("resolveDataTreeOwnership", () => {
+  test.each(["first", "last"])("each-writer declared %s supersedes an unknown principal", (position) => {
+    const shared = { target: "/var/solr", owner: "each-writer" } as const;
+    const planned = intent().trees;
+    const trees = position === "first" ? [shared, ...planned] : [...planned, shared];
+    expect(resolveDataTreeOwnership({ ...intent(), trees, plannedUser: "unknown" })).toEqual([]);
+  });
+
   test.each(["constructor", "toString", "__proto__", "hasOwnProperty:staff"])(
     "refuses inherited object principal %s",
     (plannedUser) => {
@@ -49,7 +56,9 @@ describe("resolveDataTreeOwnership", () => {
 
   test("Given a user the service type declares, When resolved, Then the tree is prepared for it", () => {
     const resolved = resolveDataTreeOwnership({
-      ...intent({ trees: [{ target: "/data", seededOwners: ["root", "0"] }] }),
+      ...intent({
+        trees: [{ target: "/data", owner: "planned-user" as const, seededOwners: ["root", "0"] }],
+      }),
       plannedUser: "solr",
     });
     expect(resolved).toEqual([{ target: "/data", owner: "solr" }]);
@@ -96,6 +105,38 @@ describe("resolveDataTreeOwnership", () => {
 });
 
 describe("dataTreeOwnershipStep", () => {
+  test("restores shared root ownership after a recursive chown of its parent", () => {
+    const step = dataTreeOwnershipStep(
+      [{ target: "/data", owner: "1000" }],
+      [{ target: "/data/cache", owner: "each-writer" }],
+    );
+    expect(step?.command).toEqual([
+      "sh",
+      "-c",
+      expect.stringMatching(
+        /chown -R '1000' '\/data'.*chown 0:0 '\/data\/cache'.*chmod 1777 '\/data\/cache'/,
+      ),
+    ]);
+  });
+
+  test("does not restore a root when its only enclosing ownership claim was suppressed", () => {
+    const step = dataTreeOwnershipStep(
+      [
+        { target: "/data", owner: "1000" },
+        { target: "/database", owner: "1001" },
+      ],
+      [
+        { target: "/data", owner: "each-writer" },
+        { target: "/data/cache", owner: "each-writer" },
+      ],
+    );
+    expect(step?.command).toEqual([
+      "sh",
+      "-c",
+      "set -eu; mkdir -p '/database'; chown -R '1001' '/database'; chmod 0770 '/database'",
+    ]);
+  });
+
   test("Given resolved trees, When a step is built, Then it runs as root during the derived image build and prepares every tree once", () => {
     const step = dataTreeOwnershipStep([
       { target: "/var/solr", owner: "10001" },

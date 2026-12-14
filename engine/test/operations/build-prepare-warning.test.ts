@@ -1,42 +1,29 @@
 import { expect, test } from "bun:test";
-import { AppPlan, type ServicePlan } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { selectStartWarnings } from "../../src/operations/start-warnings.ts";
 import { BUILD_PREPARE_NOT_RUN_EXTENSION_KEY } from "../../src/planner/build-prepare.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 
-const metadata = { resolvedAt: "2026-12-08T00:00:00Z", source: ".lando.yml", runtime: 4 } as const;
-
-const service = (name: string, extensions: ServicePlan["extensions"] = {}) => ({
-  name,
-  type: "node:22",
-  provider: "lando",
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions,
-});
+const service = (name: string, extensions: ServicePlan["extensions"] = {}) =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node:22",
+    provider: ProviderId.make("lando"),
+    extensions,
+  });
 
 const markedPlan = (kind: "global" | "scratch") =>
-  Schema.decodeUnknownSync(AppPlan)({
-    valueModel: 1,
-    id: kind === "global" ? "global" : "scratch-web-abc123",
+  makeExecutableAppPlanFixture({
+    id: AppId.make(kind === "global" ? "global" : "scratch-web-abc123"),
     name: kind,
     slug: kind,
-    root: `/tmp/${kind}`,
-    provider: "lando",
+    root: AbsolutePath.make(`/tmp/${kind}`),
+    provider: ProviderId.make("lando"),
     services: {
-      app: service("app", { [BUILD_PREPARE_NOT_RUN_EXTENSION_KEY]: true }),
-      cache: service("cache"),
+      [ServiceName.make("app")]: service("app", { [BUILD_PREPARE_NOT_RUN_EXTENSION_KEY]: true }),
+      [ServiceName.make("cache")]: service("cache"),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
     extensions: kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
   });
 

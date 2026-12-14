@@ -7,6 +7,7 @@ import {
   engineInfoArchitecture,
   hostProxyCapabilities,
   hostProxyContainerTargets,
+  podmanAmd64Registration,
   withPreservedPathVerdict,
 } from "@lando/container-runtime/capabilities";
 import { type AgentSocketDelivery, ProviderCapabilities } from "@lando/sdk/schema";
@@ -208,6 +209,25 @@ describe("container runtime capability helpers", () => {
       supported: ["depends_on.*.restart"],
       withheld: [{ key: "healthcheck.start_interval", remediation: "Newer step." }],
     });
+  });
+
+  test("only reports an explicit linux/amd64 registration on an arm64 engine", () => {
+    const host = { os: "linux", arch: "arm64" };
+    const registered = { ...host, emulatedArchitectures: ["linux/386", "linux/amd64"] };
+    expect(podmanAmd64Registration({ host: registered }, "status-check")).toEqual({
+      amd64Registration: "status-check",
+    });
+    for (const other of [
+      undefined,
+      host,
+      { ...registered, arch: "amd64" },
+      { ...registered, os: "freebsd" },
+      { ...host, emulatedArchitectures: "linux/amd64" },
+      { ...host, emulatedArchitectures: ["linux/amd64", null] },
+      { ...host, emulatedArchitectures: ["amd64", "linux/amd64/v2", "linux/386"] },
+    ]) {
+      expect(podmanAmd64Registration({ host: other }, "status-check")).toEqual({});
+    }
   });
 
   test("prefers nested engine host architecture over the top-level fallback", () => {

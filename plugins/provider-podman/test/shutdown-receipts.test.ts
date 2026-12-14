@@ -1,36 +1,23 @@
 import { expect, test } from "bun:test";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "shutdown-app",
+const plan = makeAppPlanFixture({
+  id: AppId.make("shutdown-app"),
   name: "Shutdown",
   slug: "shutdown-app",
-  root: "/shutdown-app",
-  provider: "podman",
+  root: AbsolutePath.make("/shutdown-app"),
+  provider: ProviderId.make("podman"),
   services: {
-    web: {
-      name: "web",
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "compose",
-      provider: "podman",
+      provider: ProviderId.make("podman"),
       artifact: { kind: "ref", ref: "busybox:1.37" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata: { source: "shutdown", runtime: 4, resolvedAt: "2026-01-01T00:00:00Z" },
-    },
+    }),
   },
-  stores: [],
-  routes: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { source: "shutdown", runtime: 4, resolvedAt: "2026-01-01T00:00:00Z" },
 });
 
 test.each(["destroy", "observed"] as const)(

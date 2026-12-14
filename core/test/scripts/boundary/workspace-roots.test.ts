@@ -10,7 +10,6 @@ import {
   CORE_AND_PLUGIN_SOURCE_ROOTS,
   NON_PLUGIN_SOURCE_ROOTS,
 } from "../../../../scripts/boundary/workspace-roots.ts";
-import * as deprecations from "../../../../scripts/check-deprecations.ts";
 import * as telemetryInventory from "../../../../scripts/check-telemetry-inventory.ts";
 
 const repoRoot = resolve(import.meta.dir, "../../../..");
@@ -18,6 +17,18 @@ const repoRoot = resolve(import.meta.dir, "../../../..");
 /** Rules that are narrow by design and deliberately excluded from the shared source-root tiers. */
 const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
   ["env-helper", ["plugins/service-lando/src/services"]],
+  [
+    "invocation-cwd",
+    [
+      "core/src/cli/commands",
+      "core/src/cli/command-specs",
+      "core/src/app",
+      "engine/src/operations",
+      "engine/src/services",
+      "mcp/src",
+      "plugins/*/src",
+    ],
+  ],
   ["cli-spawn-env", ["*/test", "plugins/*/test", "core/src/testing", "scripts"]],
 ]);
 
@@ -210,13 +221,6 @@ describe("workspace source-root drift gate", () => {
   });
 
   test("routes walk-based gates through the shared plain-directory roots", () => {
-    // Given: the two gates that recursively walk plain directories
-    const gateModules = [telemetryInventory, deprecations];
-
-    // When: reading their exported scan-root declarations
-    // Then: both gates consume the shared walk roots exactly
-    for (const gateModule of gateModules) {
-      expect(gateModule).toMatchObject({ SCANNED_ROOTS: ALL_PACKAGE_WALK_ROOTS });
-    }
+    expect(telemetryInventory).toMatchObject({ SCANNED_ROOTS: ALL_PACKAGE_WALK_ROOTS });
   });
 });

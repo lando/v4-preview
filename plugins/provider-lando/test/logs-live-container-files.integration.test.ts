@@ -20,7 +20,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { LogChunk, RuntimeProviderShape } from "@lando/sdk/services";
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const liveSocket = resolveLiveProviderSocket();
@@ -41,11 +42,6 @@ const skipReason =
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("livefilelogsapp");
 const serviceName = ServiceName.make("node");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "logs-live-container-files.integration.test",
-  runtime: 4 as const,
-};
 
 const source = (input: {
   readonly id: string;
@@ -74,54 +70,43 @@ const sources = {
   binary: source({ id: "binary", path: "/tmp/lando-live/binary.log", stream: "stderr" }),
 } as const;
 
-const service = (appRoot: string): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22" },
-  command: [
-    "node",
-    "-e",
-    "require('node:fs').mkdirSync('/tmp/lando-live', { recursive: true }); console.log('live-console-ready'); setInterval(() => {}, 1000)",
-  ],
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: AbsolutePath.make(appRoot),
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  logSources: Object.values(sources),
-  metadata,
-  extensions: {},
-});
+const service = (appRoot: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22" },
+    command: [
+      "node",
+      "-e",
+      "require('node:fs').mkdirSync('/tmp/lando-live', { recursive: true }); console.log('live-console-ready'); setInterval(() => {}, 1000)",
+    ],
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: AbsolutePath.make(appRoot),
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+      },
+    ],
+    logSources: Object.values(sources),
+  });
 
 const makePlan = (appRoot: string): AppPlan => {
   const node = service(appRoot);
-  return {
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "File Logs App",
     slug: "livefilelogsapp",
     root: AbsolutePath.make(appRoot),
     provider: providerId,
     services: { [node.name]: node },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const collect = (stream: Stream.Stream<LogChunk, unknown>): Promise<ReadonlyArray<LogChunk>> =>
@@ -194,21 +179,23 @@ const alpineSource = source({ id: "applog", path: "/tmp/lando-live/app.log", str
 /** Alpine ships musl and no C++ runtime, so only a static helper can read its files. */
 const makeAlpinePlan = (appRoot: string): AppPlan => {
   const base = service(appRoot);
-  const alpine: ServicePlan = {
+  const alpine: ServicePlan = makeServicePlanFixture({
     ...base,
     name: alpineServiceName,
     type: "compose",
     artifact: { kind: "ref", ref: "alpine:3.20" },
     command: ["sh", "-c", "mkdir -p /tmp/lando-live && echo alpine-ready && exec sleep infinity"],
     logSources: [alpineSource],
-  };
-  return {
-    ...makePlan(appRoot),
+  });
+  const plan = makePlan(appRoot);
+  return makeExecutableAppPlanFixture({
+    ...plan,
     id: AppId.make("livealpinelogsapp"),
     name: "Alpine File Logs App",
     slug: "livealpinelogsapp",
     services: { [alpine.name]: alpine },
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 const alpineShell = async (

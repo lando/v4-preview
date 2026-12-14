@@ -18,6 +18,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type BringDownOptions,
   type BringDownOutcome,
   type LandofileShape,
@@ -26,6 +27,7 @@ import {
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -39,10 +41,16 @@ import {
   StateStore,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
-import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Schema, Stream } from "effect";
 import {
   type ResolvedAppTarget,
   resolveDesiredAppTarget,
@@ -69,7 +77,6 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
-import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
@@ -169,24 +176,16 @@ test("calls onDesired when desired resolution succeeds", async () => {
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const planAt = (root: string): AppPlan => ({
-  id: AppId.make("applied-teardown"),
-  name: "applied-teardown",
-  slug: "applied-teardown",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-15T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("applied-teardown"),
+    name: "applied-teardown",
+    slug: "applied-teardown",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider: providerId,
+    services: {},
+  });
 
 const retainedPlanAt = (root: string): AppPlan => {
   const base = planAt(root);
@@ -231,7 +230,7 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 };
 
 const makeLayer = (input: {
-  readonly appliedPlan?: AppPlan;
+  readonly appliedPlan?: AppPlanBase;
   readonly desiredPlan?: AppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly providerId?: string;
@@ -252,7 +251,7 @@ const makeLayer = (input: {
   /** The provider runs ephemeral one-offs, recording the physical-volume locks held during each. */
   readonly ephemeralRuns?: string[][];
 }) => {
-  const destroyCalls: AppPlan[] = [];
+  const destroyCalls: AppPlanBase[] = [];
   const mutationOrder: string[] = [];
   const listFilters: ListFilter[] = [];
   const destroyTargets: Array<{
@@ -266,7 +265,7 @@ const makeLayer = (input: {
   const desiredLoads: string[] = [];
   const evidenceRoots: string[] = [];
   const published: LandoEvent[] = [];
-  let appliedPlan = input.appliedPlan;
+  let appliedPlan = input.appliedPlan === undefined ? undefined : appliedPlanRecord(input.appliedPlan);
   const inspectStatus = input.inspectStatus;
   let runtimeRunning = input.idleRuntime !== true;
   let runtimePreparations = 0;
@@ -328,7 +327,7 @@ const makeLayer = (input: {
             : Effect.fail(input.listFailure),
         ),
       ),
-    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.sync(() => {
         mutationOrder.push("destroy");
         if (target.plan !== undefined) destroyCalls.push(target.plan);
@@ -414,7 +413,6 @@ const makeLayer = (input: {
     },
   });
   const layer = Layer.mergeAll(
-    layerTransactionGuard,
     emptySnapshotsLayer,
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
@@ -560,7 +558,7 @@ describe("applied-state teardown", () => {
         ),
       );
       expect(result.outcome).toBe("destroyed");
-      expect(harness.destroyCalls).toEqual([applied]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(applied)]);
       expect(harness.destroyTargets[0]?.volumes).toBe(false);
     });
   });
@@ -592,11 +590,21 @@ describe("applied-state teardown", () => {
   test("explicit-target stop stops the app without reading other-provider inventory", async () => {
     await withTempRoot(async (root) => {
       // Given stop removes nothing, so another provider's ownership records cannot matter
-      const appliedPlan: AppPlan = { ...planAt(root), services: { [web.name]: web } };
+      const base = planAt(root);
+      const appliedPlan = makeAppliedAppPlanFixture({
+        ...appliedPlanRecord(base),
+        services: { [web.name]: web },
+        primaryService: base.primaryService,
+      });
       const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
       // When
       const result = await Effect.runPromise(
-        stopAppForTarget(undefined, targetFor(appliedPlan)).pipe(Effect.provide(harness.layer)),
+        stopAppForTarget(undefined, {
+          phase: "applied",
+          plan: appliedPlan,
+          root: appliedPlan.root,
+          app: { kind: "user", id: appliedPlan.id, root: appliedPlan.root },
+        }).pipe(Effect.provide(harness.layer)),
       );
       // Then
       expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
@@ -655,7 +663,7 @@ describe("applied-state teardown", () => {
         }),
       });
       await Effect.runPromise(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       expect(harness.removalAttempts).toEqual([]);
     });
   });
@@ -688,7 +696,7 @@ describe("applied-state teardown", () => {
       const harness = makeLayer({ appliedPlan });
       await Effect.runPromise(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
       expect(harness.listFilters).toEqual([]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
   test.each([
@@ -706,7 +714,13 @@ describe("applied-state teardown", () => {
         identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
       }),
     ],
-    ["provider", (plan: AppPlan): AppPlan => ({ ...plan, provider: ProviderId.make("docker") })],
+    [
+      "provider",
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        provider: ProviderId.make("docker"),
+      }),
+    ],
     [
       "owner-key",
       (plan: AppPlan): AppPlan => ({
@@ -780,7 +794,7 @@ describe("applied-state teardown", () => {
       const harness = makeLayer({ appliedPlan });
       const result = await Effect.runPromise(destroyAppAtRoot(root).pipe(Effect.provide(harness.layer)));
       expect(result.outcome).toBe("destroyed");
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       expect(harness.desiredLoads).toEqual([]);
       expect(harness.evidenceRoots).toEqual([root, root]);
     });
@@ -853,7 +867,7 @@ describe("applied-state teardown", () => {
       const result = await Effect.runPromise(
         destroyAppAtRoot(root, { purgeCaches: true }).pipe(Effect.provide(harness.layer)),
       );
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       expect(harness.removalAttempts).toEqual([{ service: "leftover", containerId: "container-leftover" }]);
       expect(harness.removedVolumes).toEqual([{ store: "cache", generation: "generation-cache" }]);
       expect(result).toMatchObject({
@@ -900,7 +914,7 @@ describe("applied-state teardown", () => {
       );
       expect(result.outcome).toBe("destroyed");
       expect(harness.evidenceRoots).toEqual([join(alias, "gone"), root, root]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -919,7 +933,7 @@ describe("applied-state teardown", () => {
       // Then the recorded path wins over the symlink's current destination.
       expect(result.outcome).toBe("destroyed");
       expect(harness.evidenceRoots).toEqual([recorded, recorded]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -941,8 +955,8 @@ describe("applied-state teardown", () => {
         // This layer has no redactor, so the loader detail stays out of the reason.
         landofileEvents: { status: "skipped", reason: `the Landofile in ${root} could not be loaded` },
       });
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
-      expect(harness.appliedPlan()).toEqual(appliedPlan);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      expect(harness.appliedPlan()).toEqual(appliedPlanRecord(appliedPlan));
     });
   });
 
@@ -1046,7 +1060,7 @@ describe("applied-state teardown", () => {
         }
 
         expect(harness.desiredLoads).toEqual(["discover"]);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );
@@ -1409,8 +1423,8 @@ describe("applied-state teardown", () => {
 
       await Effect.runPromiseExit(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
 
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
-      expect(harness.appliedPlan()).toEqual(appliedPlan);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      expect(harness.appliedPlan()).toEqual(appliedPlanRecord(appliedPlan));
     });
   });
 });
@@ -1462,10 +1476,12 @@ describe("Landofile events on applied-state teardown", () => {
     Effect.Error<ReturnType<typeof stopApp>> | Effect.Error<ReturnType<typeof destroyApp>>,
     Effect.Services<ReturnType<typeof stopApp>> | Effect.Services<ReturnType<typeof destroyApp>>
   > => (operation === "stop" ? stopApp() : destroyApp());
-  const withWeb = (plan: AppPlan): AppPlan => ({
-    ...plan,
-    services: { [web.name]: { ...web } },
-  });
+  const withWeb = (plan: ReturnType<typeof planAt>): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: makeServicePlanFixture({ ...web }) },
+      primaryService: plan.primaryService,
+    });
 
   test.each(["stop", "destroy"] as const)(
     "%s uses current parsed runtime sites without altering applied ownership",
@@ -1497,8 +1513,8 @@ describe("Landofile events on applied-state teardown", () => {
           "echo deferred-'b'",
           "echo deferred-'a'",
         ]);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
-        expect(appliedPlan.events).toBeUndefined();
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(harness.destroyCalls[0]).not.toHaveProperty("events");
         expect(appliedPlan.extensions).not.toHaveProperty("@lando/core/invocation-authority");
       });
     },
@@ -1530,7 +1546,7 @@ describe("Landofile events on applied-state teardown", () => {
       expect(executed).toEqual(events.map((event) => `echo ${event}`));
       expect(result.landofileEvents).toEqual({ status: "ran" });
       expect(notices(harness.published)).toEqual([]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -1549,11 +1565,13 @@ describe("Landofile events on applied-state teardown", () => {
           target: PortablePath.make(`/${store}`),
           readOnly: false,
         });
-        const withVolumes = (plan: AppPlan, stores: ReadonlyArray<string>): AppPlan => ({
-          ...plan,
-          stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
-          services: { [web.name]: { ...web, mounts: stores.map(volume) } },
-        });
+        const withVolumes = (plan: ReturnType<typeof planAt>, stores: ReadonlyArray<string>): AppPlan =>
+          makeAppPlanFixture({
+            ...plan,
+            stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
+            services: { [web.name]: makeServicePlanFixture({ ...web, mounts: stores.map(volume) }) },
+            primaryService: plan.primaryService,
+          });
         const appliedPlan = withVolumes(planAt(root), ["data"]);
         const desiredPlan = withProjectEvents(withVolumes(planAt(root), ["aaa", "data"]), {
           [event]: [{ cmd: "cleanup", service: String(web.name), ephemeral: true }],
@@ -1610,7 +1628,7 @@ describe("Landofile events on applied-state teardown", () => {
 
         // Then
         expect(executed).toEqual(["echo teardown"]);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );
@@ -1639,7 +1657,7 @@ describe("Landofile events on applied-state teardown", () => {
         );
 
         // Then
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
         const outcome = result.landofileEvents;
         expect(outcome).toEqual({
           status: "failed",
@@ -1689,7 +1707,7 @@ describe("Landofile events on applied-state teardown", () => {
           ],
         ]);
         expect(result.landofileEvents).toEqual({ status: "skipped", reason });
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );
@@ -1711,7 +1729,7 @@ describe("Landofile events on applied-state teardown", () => {
         );
         // Then
         expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
         expect(result.landofileEvents).toEqual({
           status: "skipped",
           reason: expect.stringContaining(`Both ${join(root, ".lando.yml")} and ${join(root, ".lando.ts")}`),
@@ -1857,7 +1875,7 @@ describe("Landofile events on applied-state teardown", () => {
       );
       expect(result.outcome).toBe("destroyed");
       expect(result.landofileEvents).toMatchObject({ status: "failed", event: "post-stop" });
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -1904,7 +1922,7 @@ describe("Landofile events on applied-state teardown", () => {
           { event: "post-destroy", stepFailure: { _tag: "LandofileEventStepFailedError" } },
         ],
       });
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -1994,7 +2012,7 @@ describe("Landofile events on applied-state teardown", () => {
           ),
         ).toEqual(["pre-destroy", "pre-stop"]);
         expect(harness.runtimePreparations()).toBe(idleRuntime ? 1 : 0);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );

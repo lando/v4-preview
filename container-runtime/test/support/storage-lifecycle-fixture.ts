@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import {
   type EngineHttpApi,
   type EngineHttpRequest,
@@ -49,46 +50,29 @@ export const storageLifecycleFixture = (source: EngineHttpApi, provider: "docker
   const foreign = `${name}-foreign`;
   const borrower = `${name}-borrower`;
   const network = `${name}-network`;
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-10-25T00:00:00Z"),
-    source: name,
-    runtime: 4 as const,
-  };
   const serviceName = ServiceName.make("store");
   const providerId = ProviderId.make(provider === "podman" ? "lando" : "docker");
-  const plan: AppPlan = {
-    valueModel: 1,
+  const plan: AppPlan = makeExecutableAppPlanFixture({
     id: AppId.make(name),
     name,
     slug: name,
     root: AbsolutePath.make(`/tmp/${name}`),
     provider: providerId,
     services: {
-      [serviceName]: {
+      [serviceName]: makeServicePlanFixture({
         name: serviceName,
         type: "storage-fixture",
         provider: providerId,
         artifact: { kind: "ref", ref: image },
         command: storageLifecycleCommand,
-        environment: {},
         mounts: [
           { type: "volume", store: retained, target: PortablePath.make("/retained"), readOnly: false },
         ],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
     networking: { perAppBridge: { name: network, driver: "bridge" } },
-    routes: [],
     stores: [{ name: retained, scope: "app", kind: "data" }],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   // Mutable acquisition ledger: exact IDs survive replacement and assertions that fail mid-scenario.
   const containers = new Set<string>();
   const volumes = new Set<string>();

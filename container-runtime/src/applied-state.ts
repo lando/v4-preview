@@ -3,11 +3,12 @@ import { type AppliedStateVersionError, ProviderUnavailableError, StateStoreErro
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AppId,
-  type AppPlan,
+  type AppPlanBase,
   type AppliedAppPlan,
   type AppliedStateInventory,
   ProviderId,
   type UnreadableAppliedState,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -69,12 +70,9 @@ export const protectedSlotError = (providerId: string, entry: UnreadableAppliedS
  * provider state: lifecycle operations resolve them from the current Landofile,
  * so a record never carries hooks that could run stale.
  */
-const appliedPlanRecord = Effect.fnUntraced(function* (plan: AppPlan): Effect.fn.Return<AppliedAppPlan> {
+const recordAppliedPlan = Effect.fnUntraced(function* (plan: AppPlanBase): Effect.fn.Return<AppliedAppPlan> {
   const sanitizer = yield* Effect.serviceOption(AppPlanSanitizer);
-  const { events: _events, ...applied } = Option.isSome(sanitizer)
-    ? sanitizer.value.sanitizeForPersistence(plan)
-    : plan;
-  return applied;
+  return Option.isSome(sanitizer) ? sanitizer.value.sanitizeForPersistence(plan) : appliedPlanRecord(plan);
 });
 
 interface AppliedPlanOperations {
@@ -85,7 +83,7 @@ interface AppliedPlanOperations {
   ) => Effect.Effect<AppliedAppPlan | undefined, AppliedPlanStoreError>;
   readonly persistAppliedPlan: (
     stateStore: PluginStateStore,
-    plan: AppPlan,
+    plan: AppPlanBase,
   ) => Effect.Effect<string, AppliedPlanStoreError>;
   readonly removeAppliedPlan: (
     stateStore: PluginStateStore,
@@ -254,7 +252,7 @@ export function makeAppliedPlanStore(
       persistAppliedPlan: (stateStore, plan) =>
         open(stateStore, plan.id).pipe(
           Effect.flatMap((bucket) =>
-            appliedPlanRecord(plan).pipe(
+            recordAppliedPlan(plan).pipe(
               Effect.flatMap((applied) =>
                 bucket.mutate((current) =>
                   Effect.succeed(
@@ -358,7 +356,7 @@ export function makeAppliedPlanStore(
     persistAppliedPlan: (stateStore, plan) =>
       open(stateStore).pipe(
         Effect.flatMap((bucket) =>
-          appliedPlanRecord(plan).pipe(
+          recordAppliedPlan(plan).pipe(
             Effect.flatMap((applied) =>
               bucket.mutate((current) => {
                 const next = { ...(current ?? {}), [plan.id]: applied };

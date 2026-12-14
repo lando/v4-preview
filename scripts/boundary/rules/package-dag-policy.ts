@@ -69,8 +69,9 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: [],
   },
   "@lando/scaffold": { dependencies: ["@lando/sdk"], devDependencies: [] },
+  "@lando/git": { dependencies: ["@lando/sdk", "@lando/redaction"], devDependencies: [] },
   "@lando/source-acquisition": {
-    dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store"],
+    dependencies: ["@lando/git", "@lando/sdk", "@lando/paths", "@lando/redaction", "@lando/state-store"],
     devDependencies: [],
   },
   "@lando/data-mover": {
@@ -100,16 +101,24 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: [],
   },
   "@lando/mcp": {
-    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/redaction"],
+    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/paths", "@lando/redaction"],
     // Pipe regressions exercise the renderer-owned production Stdio adapter.
     devDependencies: ["@lando/renderer"],
   },
   "@lando/landofile": {
-    dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store", "@lando/source-acquisition"],
+    dependencies: [
+      "@lando/git",
+      "@lando/sdk",
+      "@lando/paths",
+      "@lando/state-store",
+      "@lando/managed-file",
+      "@lando/source-acquisition",
+    ],
     devDependencies: [],
   },
   "@lando/engine": {
     dependencies: [
+      "@lando/git",
       "@lando/sdk",
       "@lando/paths",
       "@lando/state-store",
@@ -126,6 +135,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     // Engine scenario/contract tests still compose bundled plugins and renderer IO directly. Each
     // entry below is an inherited inversion to retire, not a licence for new ones.
     testTargets: [
+      "@lando/git",
       "@lando/sdk",
       "@lando/paths",
       "@lando/state-store",
@@ -162,16 +172,16 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
   },
   "@lando/notify-lando": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
   "@lando/github-actions": {
-    dependencies: ["@lando/sdk"],
+    dependencies: ["@lando/git", "@lando/sdk"],
     // The verified-source cache test proves quarantine against the real TestStateStore backend.
     devDependencies: ["@lando/state-store"],
     // The git comparison suite drives host git through the engine's argv-precise ProcessRunner.
-    testTargets: ["@lando/sdk", "@lando/state-store", ...PLUGIN_TEST_TARGETS],
+    testTargets: ["@lando/git", "@lando/sdk", "@lando/state-store", ...PLUGIN_TEST_TARGETS],
   },
   "@lando/sql": {
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover"],
     // Recovery retention tests compose the real snapshot store without a live container runtime.
-    devDependencies: ["@lando/paths", "@lando/state-store"],
+    devDependencies: ["@lando/state-store"],
   },
   "@lando/schedule": {
     // Run-output tails read from a sidecar are redacted with the runtime's redactor before display.

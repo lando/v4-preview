@@ -320,8 +320,8 @@ scenario, so assert their output instead.
 ### Exercise every app install you teach
 
 An app-install command in a prose shell fence must also run in a live
-`layer="e2e"` scenario somewhere under `docs/guides/**` or
-`recipes/*/README.mdx`. `bun run lint:guides` checks this across files with
+`layer="e2e"` scenario in `docs/guides/**`, `recipes/*/README.mdx`, or
+`templates/*/README.mdx`. `bun run lint:guides` checks this across files with
 `guide.install.e2e-coverage`. It checks `sh`, `bash`, `shell`, and `console`
 fences outside `<Guide>`, including commands split with backslash continuations
 or prefixed with a `$ ` prompt.
@@ -481,6 +481,8 @@ Read the table with these limits in mind:
 - The scaffold's cleanup section hoists the ordered fences from the cleanup
   step and merges only adjacent fences of the same language. That is a
   rendering choice; it does not change what executes.
+- Write relative links and image paths from the recipe's `README.mdx`.
+  The generator adjusts them for the extra `.scaffold/` directory.
 - Generated tests and both transcript kinds are gitignored. Scaffold READMEs are
   committed, so regenerate them in the same change as the recipe README.
 
@@ -512,6 +514,13 @@ them locally, so finish these steps from the repository root before you push:
    doesn't. Nothing else needs registering: the provenance test accepts a
    fixture that can't compose when it fails with the error tag step 1
    recorded, and the schema parity test reads the marker.
+
+   If the full Landofile decodes but deliberately fails `lando app:config:lint`,
+   use `# lando-lint: expect-invalid app:config:lint <rule>@<path>` instead.
+   List each distinct error rule and dot-separated field path, separated by
+   spaces. Use `@.` for a finding without a field path. The fixture must
+   still pass schema checks, and the parity suite fails if its error rule
+   or field path changes.
 
 3. Run the `guide-fixtures` selection. Require exit status 0 and a positive
    test count.
@@ -575,11 +584,68 @@ test-only scenarios as tests, not as content to trim: deleting one removes
 coverage.
 
 Tests that call internal modules directly, such as a planner function or a
-state-store transition, stay in the owning package's `test/` tree. A test
-that drives the CLI but needs something the guide components can't express,
-such as sending a signal to a running command, goes in a compiled-CLI live
-suite under `core/test/live/`. Don't add a live suite that replays a flow a
-guide already proves.
+state-store transition, stay in the owning package's `test/` tree. Don't add
+a compiled-CLI live suite that replays a flow a guide already proves.
+
+### Write a test-only case in TypeScript
+
+Keep declarative checks in MDX. For a check that needs code, put
+`<stem>.cases.ts` beside `<stem>.mdx`. For recipe and template catalog guides, put the case in
+`recipes/<id>/README.cases.ts` or `templates/<id>/README.cases.ts`. Cases produce internal transcripts only
+and stay out of the published page and scaffold README.
+
+To compare two version queries, create
+`docs/guides/config/version-constraint.cases.ts`.
+
+```ts
+import { expect } from "bun:test";
+import { Effect } from "effect";
+import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+
+export const cases: readonly GuideCase[] = [
+  {
+    id: "case-check",
+    reason: "Confirm repeated version queries agree.",
+    tags: ["version"],
+    layer: "scenario",
+    run: (context) => Effect.gen(function* () {
+      const first = yield* context.runCli("version");
+      const second = yield* context.runCli("version");
+      expect(first.exitCode).toBe(0);
+      expect(first.stdout).toBe(second.stdout);
+    }),
+  },
+];
+```
+
+Run the page and its companion together from the repository root.
+
+```sh
+bun run lint:guides
+bun run dev:guides docs/guides/config/version-constraint.cases.ts --once
+```
+
+Either file selects the guide. Look for `version-constraint:case-check`.
+A failure points to the assertion and prints the command to rerun that
+case across its variants.
+
+```sh
+bun run docs:scenario version-constraint --scenario case-check
+```
+
+Add `--explain` to see the source location without running the case.
+
+Use literal metadata so discovery can read the `cases` array without
+executing your module. Each `id` must be unique across the page and its
+cases. Include `tags`, a `reason` of at least eight characters and a
+`layer`. Optional `platforms`, `timeout` (milliseconds) and `skip` follow
+the MDX scenario rules.
+
+The runner calls `run` once per variant with an isolated `ScenarioContext`.
+Read axis values from `context.variant`, return an Effect and make at least
+one assertion. Register cleanup in the scenario scope. Use `scenario` for
+the in-process CLI. For the compiled CLI and a live provider, choose
+`e2e` and [enable live runs](./ci.md#guide-e2e-smoke-subset).
 
 ## Register coverage
 
@@ -596,8 +662,10 @@ home, it also needs an entry in
 },
 ```
 
-`feature` is a kebab-case id. `guide` is a page under `docs/guides/` or a
-`recipes/<id>/README.mdx`. Each source is a repository path or a glob, and it
+`feature` is a kebab-case id. `guide` is a page under `docs/guides/`, a recipe
+README, or a template README. A bundled template guide lives at
+`templates/<id>/README.mdx` and publishes at `/templates/<id>/`. Guide IDs must
+be unique across all three locations. Each source is a repository path or a glob, and it
 has to match a file git can see. Then run:
 
 ```sh
@@ -608,20 +676,20 @@ bun run check:public-transcripts
 `check:guide-coverage` checks INDEX statuses and requires each `Shipped`
 guide to exist. The map must be nonempty. Each feature appears once, each
 source matches a Git-visible file, and no file has two owners. Every home
-guide must parse and contain a `<Scenario>`. Home guides under
+guide must parse and contain an MDX scenario or a TypeScript case. Home guides under
 `docs/guides/` need an INDEX row; recipe READMEs do not.
 
 ### Keep the home guide current
 
 `check:guide-drift` fails when a covered source changed and its home guide
-didn't. Two kinds of change count as touching the guide:
+didn't. These changes count as touching the guide:
 
 - the guide's MDX file
 - a file under `docs/guides/<guide-id>/fixtures/`, where `<guide-id>` is the
   `id` in the guide's frontmatter
 
-A `<stem>.cases.ts` file beside the guide doesn't count yet, and neither
-does an edit to another guide. A renamed source is checked under both its
+A companion edit selects tests for its guide. It doesn't satisfy this drift
+check. A renamed source is checked under both its
 old and new path. If the map names the old path literally, update that row
 in the same change, because a source that matches no file fails the gate.
 A deleted or renamed-away path that several features' patterns still match

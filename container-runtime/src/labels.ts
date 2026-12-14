@@ -6,7 +6,7 @@
  */
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   GPG_AGENT_SOCKET_NAME,
   SSH_AGENT_SOCKET_NAME,
   type ServicePlan,
@@ -98,7 +98,7 @@ export const containerIntegrationLabels = (
   };
 };
 
-export const scratchLabelsForPlan = (plan: AppPlan): Record<string, string> => {
+export const scratchLabelsForPlan = (plan: AppPlanBase): Record<string, string> => {
   const scratch = plan.extensions["@lando/core/scratch"];
   const scratchId = typeof scratch === "object" && scratch !== null ? Reflect.get(scratch, "id") : undefined;
   return scratchId === plan.id && typeof scratchId === "string"

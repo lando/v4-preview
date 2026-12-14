@@ -4,7 +4,7 @@ import { ManagedFileError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type ManagedFile,
   PortablePath,
   planAppIdentity,
@@ -116,8 +116,8 @@ const sharesFileIdentity = (
  * even when a later file fails. Scratch and global apps never get here.
  */
 export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles")(function* (
-  plan: AppPlan,
-  applied?: AppPlan,
+  plan: AppPlanBase,
+  applied?: AppPlanBase,
 ) {
   const files = dotenvFilesForPlan(plan);
   const appRoot = planAppIdentity(plan).appRoot;
@@ -165,8 +165,7 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
     const planned = yield* managedFile.value.plan([entry]).pipe(mapFailures(mapFailure));
     const preview = planned.entries[0]?.action;
     // Mark before the commit so a later failure never claims nothing changed.
-    if (preview === "create" || preview === "update" || preview === "adopt-detected")
-      yield* markStartMutation(plan);
+    if (preview === "create" || preview === "update") yield* markStartMutation(plan);
     const result = yield* managedFile.value.apply([entry]).pipe(Effect.scoped, mapFailures(mapFailure));
     const applied = result.entries[0];
     if (applied?.action === "create" || applied?.action === "update") yield* markStartMutation(plan);
@@ -182,7 +181,6 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
         case "skip-unchanged":
         case "skip-adopted":
         case "conflict":
-        case "adopt-detected":
           return undefined;
       }
     })();

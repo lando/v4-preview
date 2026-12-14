@@ -1,6 +1,6 @@
 import { retainCreateArtifactIdentity } from "@lando/container-runtime/create-fingerprint";
 import type { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlan, ArtifactRef as PlannedArtifactRef, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ArtifactRef as PlannedArtifactRef, ServicePlan } from "@lando/sdk/schema";
 import type {
   ArtifactBuildRequest,
   ProviderArtifactRef,
@@ -13,7 +13,7 @@ import { artifactBuildStepsFor } from "./build-key.ts";
 
 interface ProviderBuildInput {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServicePlan;
   readonly buildKey: string;
   readonly ref: string;

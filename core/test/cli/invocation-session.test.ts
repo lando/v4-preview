@@ -1,88 +1,75 @@
 import { expect, test } from "bun:test";
-import { createBufferedRendererIO } from "@lando/renderer/io";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import {
-  clearActiveCommandInvocation,
-  getActiveCommandInvocation,
-  resetActiveCommandInvocation,
-  setActiveCommandId,
-  setActiveJq,
-  setActiveRendererMode,
-  setActiveResultFormat,
-} from "../../src/cli/compiled-session.ts";
+  activeLogLevel,
+  activeRendererMode,
+  withCliOutputSelections,
+} from "@lando/engine/runtime/cli-options";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { runCli } from "../../src/cli/index.ts";
-import { currentInvocationSession, withInvocationSession } from "../../src/cli/invocation-session-state.ts";
-import { setActiveLogLevel } from "../../src/cli/renderer-mode-state.ts";
 
 test("overlapping invocations keep their own selections and leave the caller unchanged on out-of-order exit", async () => {
   const releaseFirst = Promise.withResolvers<void>();
   const releaseSecond = Promise.withResolvers<void>();
-  const observed: Record<string, unknown> = {};
-  const original = getActiveCommandInvocation();
-  setActiveResultFormat("text");
-  setActiveRendererMode("lando");
+  const observed: {
+    first?: { rendererMode: string; logLevel: string };
+    second?: { rendererMode: string; logLevel: string };
+  } = {};
+  const original = { rendererMode: activeRendererMode(), logLevel: activeLogLevel() };
 
-  try {
-    const first = withInvocationSession(async () => {
-      setActiveResultFormat("json");
-      setActiveRendererMode("json");
-      resetActiveCommandInvocation("meta:bun", []);
+  const first = withCliOutputSelections(
+    async () => {
       await releaseFirst.promise;
-      observed.first = compiledCommandInputFromArgv("meta:bun", []);
-    });
-    const second = withInvocationSession(async () => {
-      setActiveResultFormat("yaml");
-      setActiveRendererMode("plain");
-      resetActiveCommandInvocation("meta:x", []);
+      observed.first = { rendererMode: activeRendererMode(), logLevel: activeLogLevel() };
+    },
+    { rendererMode: "json", logLevel: "debug" },
+  );
+  const second = withCliOutputSelections(
+    async () => {
       await releaseSecond.promise;
-      observed.second = compiledCommandInputFromArgv("meta:x", []);
-    });
+      observed.second = { rendererMode: activeRendererMode(), logLevel: activeLogLevel() };
+    },
+    { rendererMode: "plain", logLevel: "warn" },
+  );
 
-    releaseFirst.resolve();
-    await first;
-    releaseSecond.resolve();
-    await second;
+  releaseFirst.resolve();
+  await first;
+  releaseSecond.resolve();
+  await second;
 
-    const callerInvocation = getActiveCommandInvocation();
-    const caller = compiledCommandInputFromArgv("meta:bun", []);
-    expect({ ...observed, caller, callerInvocation }).toMatchObject({
-      first: { resultFormat: "json", rendererMode: "json" },
-      second: { resultFormat: "yaml", rendererMode: "plain" },
-      caller: { resultFormat: "text", rendererMode: "lando" },
-      callerInvocation: original,
-    });
-  } finally {
-    clearActiveCommandInvocation();
-    setActiveResultFormat("text");
-    setActiveRendererMode("lando");
-  }
+  expect({
+    ...observed,
+    caller: { rendererMode: activeRendererMode(), logLevel: activeLogLevel() },
+  }).toEqual({
+    first: { rendererMode: "json", logLevel: "debug" },
+    second: { rendererMode: "plain", logLevel: "warn" },
+    caller: original,
+  });
 });
 
 test("a nested CLI call's routing failure does not use its caller's output selections", async () => {
   const io = createBufferedRendererIO();
   const statuses: number[] = [];
   const cwd = process.cwd();
-  await withInvocationSession(async () => {
-    setActiveCommandId("meta:version");
-    setActiveJq(".command");
-    setActiveLogLevel("debug");
-    const parent = { globals: ["--format=json"], configRenderer: undefined, payloadStdout: true };
-    currentInvocationSession().failureOutput = parent;
-    await runCli({
-      argv: ["custom-tool", "--format=yaml"],
-      rootUrl: "",
-      discovery: {
-        cwd,
-        resolver: {
-          resolve: async () => {
-            throw new Error("test discovery defect");
+  await withCliOutputSelections(
+    async () => {
+      await runCli({
+        argv: ["custom-tool", "--format=yaml"],
+        rootUrl: "",
+        discovery: {
+          cwd,
+          resolver: {
+            resolve: async () => {
+              throw new Error("test discovery defect");
+            },
           },
         },
-      },
-      context: { cwd, env: {}, io, setExitCode: (code) => statuses.push(code) },
-    });
-    expect(currentInvocationSession().failureOutput).toEqual(parent);
-  });
+        context: { cwd, env: {}, io, setExitCode: (code) => statuses.push(code) },
+      });
+      expect(activeLogLevel()).toBe("debug");
+      expect(activeRendererMode()).toBe("json");
+    },
+    { logLevel: "debug", rendererMode: "json" },
+  );
 
   expect(statuses).toEqual([1]);
   expect(Bun.YAML.parse(io.stdout())).toMatchObject({

@@ -67,13 +67,13 @@ describe("go ServiceType — supported versions and frameworks", () => {
     expect([...SUPPORTED_GO_VERSIONS]).toEqual(["1.22", "1.23"]);
   });
 
-  test("exposes none as the only supported go framework (scope)", () => {
-    expect([...SUPPORTED_GO_FRAMEWORKS]).toEqual(["none"]);
+  test("exposes no built-in go framework presets", () => {
+    expect([...SUPPORTED_GO_FRAMEWORKS]).toEqual([]);
   });
 });
 
 describe("go:1.22 ServiceType", () => {
-  test("plans a default Go 1.22 web service with framework=none defaults", async () => {
+  test("plans a default Go 1.22 web service with port 8080 defaults", async () => {
     const plan = await composeGoPlan(go122ServiceType, { type: "go:1.22" });
 
     expect(plan.type).toBe("go:1.22");
@@ -112,7 +112,6 @@ describe("go:1.22 ServiceType", () => {
     });
 
     expect(plan.extensions["lando-service-go"]).toEqual({
-      framework: "none",
       version: "1.22",
       port: 8080,
     });
@@ -179,17 +178,20 @@ describe("go:1.22 ServiceType", () => {
     expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
   });
 
-  test("rejects framework values outside the supported set with remediation", async () => {
-    await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, { type: "go:1.22", framework: "echo" }),
-      /Unsupported Go framework "echo"\./,
-    );
+  test.each(["echo", "fiber", "none"])(
+    "rejects authored Go framework %s with remediation",
+    async (framework) => {
+      await expectRejectsToThrow(
+        composeGoPlan(go122ServiceType, { type: "go:1.22", framework }),
+        new RegExp(`Go has no framework presets \\(got "${framework}"\\)\\.`),
+      );
 
-    await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, { type: "go:1.22", framework: "echo" }),
-      /Set framework to one of: none/,
-    );
-  });
+      await expectRejectsToThrow(
+        composeGoPlan(go122ServiceType, { type: "go:1.22", framework }),
+        /Remove framework:\. Lando already sets PORT for every Go service; configure port: and command: directly\./,
+      );
+    },
+  );
 
   test("rejects unsupported Go versions with remediation", async () => {
     await expectRejectsToThrow(

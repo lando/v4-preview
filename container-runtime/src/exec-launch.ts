@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceExecError } from "@lando/sdk/errors";
-import type { AppPlan, ContainerHelperTarget } from "@lando/sdk/schema";
+import type { AppPlanBase, ContainerHelperTarget } from "@lando/sdk/schema";
 import type { ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { containerHelperDelivery } from "./container-helper.ts";
@@ -67,7 +67,7 @@ export interface SupervisedTarget {
  * that cannot be cancelled must not run.
  */
 export const inspectSupervisedTarget = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   scope: SupervisedScope,
   options: SupervisedTargetOptions,
 ): Effect.Effect<SupervisedTarget, ProviderError> =>

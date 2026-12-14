@@ -37,7 +37,7 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("drupal"),
+        ...phpAppserver(),
         environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl },
         build: {
           artifact: [DRUPAL_CMS_GIT_ARTIFACT],

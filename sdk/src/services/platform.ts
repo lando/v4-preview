@@ -18,7 +18,7 @@ import type {
 } from "../errors/index.ts";
 import type { ProbeOutcome } from "../probe/index.ts";
 import type {
-  AppPlan,
+  AppPlanBase,
   AppRouteOwner,
   EndpointRef,
   HealthcheckPlan,
@@ -158,7 +158,7 @@ export class HealthcheckRunner extends Context.Service<
       plan: HealthcheckPlan,
       appId: AppId,
       service: ServiceName,
-      appPlan?: AppPlan,
+      appPlan?: AppPlanBase,
     ) => Effect.Effect<HealthcheckResult, HealthcheckRunError>;
   }
 >()("@lando/core/HealthcheckRunner") {}
@@ -234,7 +234,7 @@ export class UrlScanner extends Context.Service<
     readonly scan: (
       appId: AppId,
       options: {
-        readonly plan?: AppPlan;
+        readonly plan?: AppPlanBase;
         readonly urls: ReadonlyArray<{
           readonly service: ServiceName;
           readonly url: string;

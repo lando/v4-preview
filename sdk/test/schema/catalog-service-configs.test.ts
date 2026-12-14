@@ -432,6 +432,14 @@ describe("ServiceCreds, ServiceCredsConfig, and ServiceConfig hosts", () => {
     expect(result._tag).toBe("Success");
   });
 
+  test("Given PHP framework wordpress, when decoding, then it succeeds", () => {
+    // Given / When
+    const result = strictDecode(PhpServiceConfig, { type: "php:8.3", framework: "wordpress" });
+
+    // Then
+    expect(result._tag).toBe("Success");
+  });
+
   test("Given ServiceConfig composer, when strictly decoding, then it succeeds", () => {
     // Given / When
     const result = strictDecode(ServiceConfig, { type: "php:8.5", composer: "2" });

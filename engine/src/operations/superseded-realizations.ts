@@ -1,8 +1,9 @@
 import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
+import { ensureConsistentRoot } from "@lando/landofile/service";
 import { AppResolveError, FileSyncStartError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ContainerBringDownReceipt,
   type OwnedResourcesCleanupResult,
   type ServiceShutdownObservation,
@@ -11,13 +12,7 @@ import {
   noVolumesRemoved,
   planDataId,
 } from "@lando/sdk/schema";
-import {
-  EventService,
-  FileSyncEngine,
-  ManagedFileTransactionGuard,
-  type RuntimeProviderShape,
-  StateStore,
-} from "@lando/sdk/services";
+import { EventService, FileSyncEngine, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { DateTime, Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -46,7 +41,7 @@ export type RetirementReceipt = {
 
 export const validateSelectedRename = (
   target: ResolvedAppTarget,
-  superseded: readonly AppPlan[],
+  superseded: readonly AppPlanBase[],
   selected: boolean,
 ) =>
   selected && superseded.length > 0
@@ -64,7 +59,7 @@ export const validateSelectedRename = (
 export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupersededRealizations")(
   function* (
     target: ResolvedAppTarget,
-    superseded: readonly AppPlan[],
+    superseded: readonly AppPlanBase[],
     execution: {
       readonly provider: RuntimeProviderShape;
       readonly selectedServices?: boolean;
@@ -105,7 +100,10 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
           provider.inspectAppliedFileSync === undefined
             ? undefined
             : yield* provider.inspectAppliedFileSync(old);
-        const prepare = prepareDestroyFileSync({ app, root: old.root, plan: old }, provider);
+        const prepare = prepareDestroyFileSync(
+          { phase: "applied", app, root: old.root, plan: old },
+          provider,
+        );
         const disposal =
           inspected?.status === "accelerated"
             ? yield* prepare.pipe(
@@ -115,13 +113,12 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
         return { old, app, disposal };
       }),
     );
-    const guard = yield* ManagedFileTransactionGuard;
     const context = yield* Effect.context<
       | Effect.Services<Effect.Success<ReturnType<typeof prepareDestroyFileSync>>["dispose"]>
       | Effect.Services<ReturnType<typeof cleanupAppWorkers>>
     >();
     return Effect.gen(function* () {
-      yield* guard.ensureConsistent(String(target.root));
+      yield* ensureConsistentRoot(String(target.root));
       const servicesRemoved = new Set<string>();
       let volumesRemoved: VolumeRemovalCounts = { ...noVolumesRemoved };
       const observations: Array<readonly ServiceShutdownObservation[] | undefined> = [];

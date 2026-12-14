@@ -9,7 +9,6 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   type ServicePullPolicy,
 } from "@lando/sdk/schema";
@@ -21,9 +20,14 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { DateTime, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
@@ -32,45 +36,27 @@ import * as BunProcessRunner from "../../src/services/process-runner.ts";
 
 const providerId = ProviderId.make("test");
 const ref = "debian:12.11-slim";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "build-orchestrator-pull-policy.test",
-  runtime: 4 as const,
-};
-
 const web = (input: {
   readonly artifact: NonNullable<ServicePlan["artifact"]>;
   readonly pullPolicy?: ServicePullPolicy | undefined;
   readonly extensions?: ServicePlan["extensions"];
-}): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "node",
-  provider: providerId,
-  artifact: input.artifact,
-  ...(input.pullPolicy === undefined ? {} : { pullPolicy: input.pullPolicy }),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: input.extensions ?? {},
-});
+}): ServicePlan =>
+  makeServicePlanFixture({
+    type: "node",
+    artifact: input.artifact,
+    ...(input.pullPolicy === undefined ? {} : { pullPolicy: input.pullPolicy }),
+    extensions: input.extensions ?? {},
+  });
 
-const appPlan = (service: ServicePlan, id = "myapp"): AppPlan => ({
-  id: AppId.make(id),
-  name: "My App",
-  slug: id,
-  root: AbsolutePath.make(`/srv/apps/${id}`),
-  provider: providerId,
-  services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const appPlan = (service: ServicePlan, id = "myapp"): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make(id),
+    slug: id,
+    root: AbsolutePath.make(`/srv/apps/${id}`),
+    provider: providerId,
+    services: { [service.name]: service },
+    primaryService: undefined,
+  });
 
 const layer = (provider: RuntimeProviderShape) => {
   const dependencies = Layer.mergeAll(

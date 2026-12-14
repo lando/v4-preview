@@ -6,13 +6,12 @@ import {
   AppId,
   type CurrentExecutableAppPlan,
   PortablePath,
-  ProviderId,
   type ToolingInvocationInput,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeProviderRegistry, ShellRunner, ToolingEngine } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -20,20 +19,13 @@ import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("prepare"),
   name: "prepare",
   slug: "prepare",
   root: AbsolutePath.make(process.cwd()),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  fileSync: [],
-  stores: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"), source: "test", runtime: 4 },
-};
+});
 
 const run = (
   task: ToolingTaskShape,

@@ -60,6 +60,49 @@ describe("scenario source-mapper reporter", async () => {
     });
   }
 
+  test("case frames, annotations and fallback locations track regenerated sources", async () => {
+    const root = await mkdtemp(join(tmpdir(), "guide-source-"));
+    const file = "test/scenarios/generated/guides/version/check.test.ts";
+    const path = resolve(root, file);
+    const source = "docs/guides/version.cases.ts";
+    const previous = process.env.GITHUB_ACTIONS;
+    try {
+      process.env.GITHUB_ACTIONS = "true";
+      await mkdir(resolve(path, ".."), { recursive: true });
+      for (const start of [8, 17]) {
+        await writeFile(
+          path,
+          [
+            "// @generated",
+            `// @source: ${source}:${start}`,
+            `// @source-end: ${start + 6}`,
+            "// @scenario: check",
+            "// @guide: version",
+            "throw new Error();",
+          ].join("\n"),
+        );
+        for (const callback of [true, false]) {
+          const line = callback ? start + 2 : start;
+          const input = [
+            "error: version result",
+            ...(callback ? [`    at run (${resolve(root, source)}:${line}:3)`] : []),
+            `    at ${path}:6:1`,
+            "(fail) version:check",
+          ].join("\n");
+          const report = rewriteScenarioSourceMappedOutput(input, { repoRoot: root });
+          expect(report).toContain(`at ${source}:${line}`);
+          expect(report).toContain(`Generated: ${file}:6:1`);
+          expect(report).toContain(`::error file=${source},line=${line},title=version%3Acheck::`);
+          expect(report).toContain("Re-run: bun run docs:scenario version --scenario check");
+        }
+      }
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previous;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("can be disabled for raw bun test output", async () => {
     const input = (await readFile(resolve(fixturesRoot, "single-frame", "input.txt"), "utf8")).replaceAll(
       "<repo>",
@@ -97,7 +140,7 @@ describe("scenario source-mapper reporter", async () => {
           "// @generated",
           "// @source: docs/guides/source:map%,guide.mdx:7",
           "// @scenario: scenario:one%",
-          "",
+          "// @guide: guide%id",
           'import { test } from "bun:test";',
           'import { withScenarioContext } from "@lando/core/testing";',
           "",

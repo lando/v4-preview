@@ -19,6 +19,7 @@ Executable components are allowed only in the guide discovery roots:
 
 - `docs/guides/**/*.mdx`
 - `recipes/<id>/README.mdx`
+- `templates/<id>/README.mdx`
 
 Explanation, reference, and blog content MUST NOT contain rendered executable scenarios. A page under the discovery roots whose `diataxis` is `reference` or `explanation` MAY still be a feature's home guide and hold test-only scenarios.
 
@@ -175,7 +176,7 @@ Generated tests MUST preserve source path, line range, scenario, variant, step, 
 - Markdown remains the dominant reader surface.
 - Event assertions reference the canonical event registry.
 - Tabs do not nest and every tab or per-cell override resolves to a declared axis value.
-- Fixture Landofiles without an expect-invalid marker pass native authoring validation. A reasoned expect-invalid marker appears on line 1 and is rejected if the fixture passes that validation.
+- Fixture Landofiles without an expect-invalid marker pass native authoring validation. A reasoned expect-invalid marker appears on line 1 and is rejected if the fixture passes that validation. A marker whose reason begins with `app:config:lint ` is the exception: its full Landofile MUST pass native authoring validation and lists the `rule@path` pairs (`@.` for none) of the error findings `lando app:config:lint` reports for it. The fixture lint/plan parity suite fails when those findings change, and requires every other full fixture without a marker to lint clean and plan.
 
 A binding diagnostic MUST name the guide source path and line, the scenario and resolved variant, and a remediation, and MAY name the related declaration line. It MUST NOT print bound values. Every failure includes a copy-pasteable rerun command (§19.12).
 
@@ -211,6 +212,8 @@ Affected selection (`bun run test:affected`) MUST list home-guide scenarios apar
 `recipes/<id>/README.mdx` is the canonical recipe guide (§8.8.2). `templates/<id>/README.mdx` is the canonical guide of a bundled template (§23.3) and follows the same rules. `scripts/build-recipe-readmes.ts` generates one prose-only scaffold README per legal variant cell and selects the cell from resolved recipe answers.
 
 Strip-and-flatten consumes the resolved scenario (§19.7). It MUST unwrap the guide and rendered reader scenario, keep authored scenario and step order including steps from the selected tab, turn steps into numbered headings, render displayed commands as fences, omit hidden and test-only content, substitute variable displays, flatten cleanup into a final section, resolve tabs to the selected cell, and include inspected public output only when captured. The cleanup section hoists the cleanup step's ordered fences and coalesces only adjacent fences of the same language; it does not change cleanup execution semantics. Output MUST contain no MDX JSX, imports, test-only content, or unresolved guide references; opaque foreign template syntax inside literal props is not a guide reference and is preserved. `scaffoldStrip={false}` MAY explicitly preserve MDX.
+
+Relative file paths in Markdown links and images MUST resolve to the same targets from the flattened README as from its source. Fragment-only links stay on the current page.
 
 A scaffold README MUST exist for every declared legal variant cell, including cells whose execution is skipped. `<Skip>` bodies are not executed and their bindings and references are not active, but an execution-skipped variant still validates. A static command in a scaffold README is not evidence that it ran; execution evidence comes only from captured execution data (the internal transcript, §19.6) and passing generated tests. The public transcript is a generated static inventory (§19.6) and is not execution evidence either, and skipped or test-only scenarios produce no public transcript.
 

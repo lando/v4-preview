@@ -4,16 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { Effect } from "effect";
+import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
 import { suggestCommandForSuffix } from "../../src/cli/built-in-command-registry.ts";
-import { renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
-import { metaEventsFollowSpec } from "../../src/cli/command-specs/meta/events/follow.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
+import { renderColdAllHelp } from "../../src/cli/cold-help.ts";
+import { metaEventsFollowSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { unknownCommandError } from "../../src/cli/unknown-command-error.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const nonHiddenBuiltInCount = Object.values(COMMAND_REGISTRY_MANIFEST.commands).filter(
-  (entry) => !entry.hidden,
-).length;
+const nonHiddenBuiltInCount = BUILT_IN_COMMAND_META.filter((entry) => entry.hidden !== true).length;
 
 type RunOptions = {
   readonly cwd?: string;
@@ -143,7 +141,9 @@ describe("native registry help", () => {
     // Then
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("STATUS");
-    expect(result.stdout).toContain(metaEventsFollowSpec.deferred?.summary ?? "<missing deferral summary>");
+    expect(result.stdout).toContain(
+      metaEventsFollowSpec.unavailable?.summary ?? "<missing deferral summary>",
+    );
   });
 
   test("Given a bounded compatibility form, when help is requested, then it resolves to canonical command help", async () => {

@@ -73,7 +73,6 @@ describe("craft decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "craft",
           uploadDirs: ["cpresources"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
@@ -224,7 +223,10 @@ describe("craft decomposition", () => {
     expect(craftSnapshot.defaults).toEqual(defaults);
     expect(craftSnapshot.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.2", "8.3", "8.4", "8.5", "8.6"] },
-      database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0"] },
+      database: {
+        kind: "enum",
+        values: ["mariadb:11.4", "mariadb:11.8", "mariadb:10.11", "mysql:8.0", "mysql:8.4", "mysql:9.7"],
+      },
       composer: { kind: "enum", values: ["2", "2.7.7"] },
       webroot: { kind: "string", pattern: "^[A-Za-z0-9._/-]+$" },
     });

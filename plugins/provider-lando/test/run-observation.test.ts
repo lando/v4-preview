@@ -2,45 +2,28 @@ import { expect, test } from "bun:test";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
-import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("run-observation");
 const appRoot = AbsolutePath.make("/tmp/lando-run-observation");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "run-observation.test",
-  runtime: 4 as const,
-};
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Run observation",
   slug: "run-observation",
   root: appRoot,
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 const labels = {
   "dev.lando.app": appId,
   "dev.lando.app-root": appRoot,

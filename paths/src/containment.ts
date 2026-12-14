@@ -1,7 +1,11 @@
-import { isAbsolute, relative, sep } from "node:path";
+import path from "node:path";
 
-/** Native-host lexical containment, including root equality; performs no filesystem IO. */
-export const isPathWithin = (root: string, candidate: string): boolean => {
-  const rel = relative(root, candidate);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+/** Lexical containment, including root equality; defaults to the native host and performs no filesystem IO. */
+export const isPathWithin = (
+  root: string,
+  candidate: string,
+  pathApi: Pick<typeof path, "relative" | "sep" | "isAbsolute"> = path,
+): boolean => {
+  const rel = pathApi.relative(root, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel));
 };

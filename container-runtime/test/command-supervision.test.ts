@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import {
-  PortablePath,
-  ProviderId,
-  type ServicePlan,
-  ServicePlan as ServicePlanSchema,
-} from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import { PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { type ServicePlanFixtureOverrides, makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import {
   COMMAND_SUPERVISION_EXTENSION_KEY,
   commandSupervisionMode,
@@ -14,7 +10,6 @@ import {
   materializeServiceProcess,
   sameServiceCommand,
   serviceProcessIntent,
-  serviceSupervisionIdentity,
 } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE, CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
 import { loweringFailure } from "./support/lowering.ts";
@@ -36,19 +31,12 @@ const helperBind = {
   realization: "passthrough" as const,
 };
 
-const service = (overrides: Readonly<Record<string, unknown>> = {}): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlanSchema)({
-    name: "web",
+const service = (overrides: ServicePlanFixtureOverrides = {}): ServicePlan =>
+  makeServicePlanFixture({
     type: "node",
     provider: ProviderId.make("lando"),
     artifact: { kind: "ref", ref: "node:22" },
-    environment: {},
     mounts: [helperBind],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { runtime: 4, resolvedAt: "2026-01-01T00:00:00Z", source: "test" },
     extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
     ...overrides,
   });
@@ -85,7 +73,6 @@ describe("command supervision reader", () => {
       entrypoint: undefined,
       cmd: ["sh", "-c", "node server.mjs"],
     });
-    expect(Result.getOrThrow(serviceSupervisionIdentity(unmarked))).toBeUndefined();
   });
 });
 
@@ -165,7 +152,6 @@ describe("service process lowering", () => {
       fragment: "supervision",
       field: "stop_signal",
     });
-    expect(loweringFailure(serviceSupervisionIdentity(invalid)).message).toMatch(/stop signal/u);
     // An unsupervised service keeps the passthrough it has today.
     expect(
       Result.getOrThrow(
@@ -199,30 +185,6 @@ describe("supervised stop settings in a supplied plan", () => {
     ["stop_grace_period", { stop_grace_period: -1 }],
   ] as const)("an undecodable stop knob is reported at %s", (field, compose) => {
     expect(commandSupervisionStopIssue(service({ extensions: { compose } }))).toMatchObject({ field });
-  });
-});
-
-describe("supervision identity", () => {
-  test("pins the mode and the stop contract", () => {
-    expect(Result.getOrThrow(serviceSupervisionIdentity(service({ command: "true" })))).toEqual({
-      mode: "service-run",
-      stopSignal: "SIGTERM",
-      stopTimeout: 10,
-    });
-  });
-
-  test("canonicalizes equivalent signal spellings to one identity", () => {
-    const withSignal = (stop_signal: string) =>
-      Result.getOrThrow(
-        serviceSupervisionIdentity(
-          service({
-            command: "true",
-            extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run", compose: { stop_signal } },
-          }),
-        ),
-      );
-    expect(withSignal("TERM")).toEqual(withSignal("SIGTERM"));
-    expect(withSignal("SIGUSR1")).not.toEqual(withSignal("SIGTERM"));
   });
 });
 

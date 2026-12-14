@@ -1,5 +1,6 @@
 import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, join } from "node:path";
+import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ToolExtractError, ToolInstallPathError, ToolManifestError } from "@lando/sdk/errors";
 import { ToolManifest, type ToolManifest as ToolManifestType } from "@lando/sdk/schema";
@@ -47,11 +48,6 @@ export const dockerCliConfigDir = (binDir: string): string => join(binDir, "muta
 export const dockerCliInstalledVersionPath = (binDir: string): string =>
   toolVersionMarkerPath(binDir, TOOL_ID);
 
-const isContained = (root: string, target: string): boolean => {
-  const rel = relative(root, target);
-  return rel.length === 0 || (!rel.startsWith("..") && !isAbsolute(rel));
-};
-
 const isRegularUnlinkedFile = async (path: string, sizeBytes?: number): Promise<boolean> => {
   try {
     const info = await lstat(path);
@@ -64,7 +60,7 @@ const isRegularUnlinkedFile = async (path: string, sizeBytes?: number): Promise<
 const isContainedInstallParent = async (binDir: string, installPath: string): Promise<boolean> => {
   try {
     const [root, parent] = await Promise.all([realpath(binDir), realpath(dirname(installPath))]);
-    return isContained(root, parent);
+    return isPathWithin(root, parent);
   } catch {
     return false;
   }
@@ -76,7 +72,7 @@ const isEmptyPrivateConfigDir = async (binDir: string): Promise<boolean> => {
     const info = await lstat(path);
     if (!info.isDirectory() || info.isSymbolicLink()) return false;
     const [root, actual, entries] = await Promise.all([realpath(binDir), realpath(path), readdir(path)]);
-    return isContained(root, actual) && entries.length === 0;
+    return isPathWithin(root, actual) && entries.length === 0;
   } catch {
     return false;
   }
@@ -106,7 +102,7 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
         throw new Error("Docker CLI install parent is not a real directory.");
       }
       const [root, actualParent] = await Promise.all([realpath(binDir), realpath(parent)]);
-      if (!isContained(root, actualParent)) {
+      if (!isPathWithin(root, actualParent)) {
         throw new Error("Docker CLI install parent escapes the private bin directory.");
       }
       await mkdir(path, { recursive: true, mode: 0o700 });
@@ -115,7 +111,8 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
         throw new Error("Docker CLI config is not a real directory.");
       }
       const [actual, entries] = await Promise.all([realpath(path), readdir(path)]);
-      if (!isContained(root, actual)) throw new Error("Docker CLI config escapes the private bin directory.");
+      if (!isPathWithin(root, actual))
+        throw new Error("Docker CLI config escapes the private bin directory.");
       if (entries.length !== 0) throw new Error("Docker CLI config directory is not empty.");
     },
     catch: configPathError,

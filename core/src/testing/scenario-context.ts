@@ -1,10 +1,11 @@
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import { isPathWithin } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   annotateFailureRole,
@@ -38,13 +39,12 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { initSpec } from "../cli/command-specs/apps/init.ts";
-import { splitCommandTokens } from "../cli/command-tokens";
+import { initSpec } from "../cli/command-specs/apps-init.ts";
 import { resolveInitDestination } from "../cli/commands/init-destination";
-import { specOwnerPolicy } from "../cli/flag-claims";
-import { flagDefinitionsByToken } from "../cli/flag-tokens";
-import { formatFlagDefsForCommand } from "../cli/format-flag-metadata";
+import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
+import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
+import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../docs/variant.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
 import { makeTestInteractionService } from "./interaction";
 import { makeScenarioCapture } from "./scenario-capture.ts";
@@ -204,8 +204,8 @@ export interface ScenarioContext {
   readonly layer: ScenarioContextLayer;
   /** Whether the generated guide scenario is reader-visible. */
   readonly render: boolean;
-  /** Variant values for the scenario. Currently empty for generated scenarios. */
-  readonly variant: Readonly<Record<string, never>>;
+  /** Selected axis values, empty for a guide without variants. */
+  readonly variant: Readonly<Record<string, string>>;
   /** Temporary directory that contains the scenario workspace. */
   readonly testDir: string;
   /** Deterministic runtime services available to the scenario. */
@@ -282,6 +282,8 @@ export interface WithScenarioContextOptions {
   readonly guideId: string;
   /** Scenario identifier for temp directory and transcript output. */
   readonly scenarioId: string;
+  /** Compiler-selected axis values for this execution. */
+  readonly variant?: Readonly<Record<string, string>>;
   /** Whether the scenario should be marked reader-visible in transcripts. Defaults to true. */
   readonly render?: boolean;
   /** Faults to inject into this scenario's in-memory provider. */
@@ -376,13 +378,18 @@ const persistTranscript = Effect.fnUntraced(function* (
       frames: context.transcript.frames,
     });
     const sanitized = sanitizeTranscriptValue(transcript, context.testDir);
+    const variant = encodeVariantString(
+      Object.entries(context.variant).map(([axis, value]) =>
+        encodeVariantPair(encodeURIComponent(axis), encodeURIComponent(value)),
+      ),
+    );
     const output = join(
       repositoryRoot,
       "dist",
       "transcripts",
       "guides",
       context.guideId,
-      `${context.scenarioId}.json`,
+      `${context.scenarioId}${variantFileSuffix(variant)}.json`,
     );
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, `${JSON.stringify(stable(sanitized), null, 2)}\n`);
@@ -886,8 +893,7 @@ const makeScenarioContext = (
   const getWorkingDirectory = () => workingDirectory;
   // A scenario never leaves its own workspace, whatever path a command names.
   const setWorkingDirectory = (path: string) => {
-    const scoped = relative(testDir, path);
-    if (scoped.startsWith("..") || isAbsolute(scoped)) {
+    if (!isPathWithin(testDir, path)) {
       throw new Error(`Scenario working directory ${path} is outside the scenario workspace ${testDir}.`);
     }
     workingDirectory = path;
@@ -930,11 +936,16 @@ const makeScenarioContext = (
     };
   });
 
+  const gitEnv = {
+    GIT_CONFIG_GLOBAL: join(testDir, "host", "gitconfig"),
+    XDG_CONFIG_HOME: join(testDir, "host", "xdg"),
+  };
   const env =
     runnerKind === "e2e"
-      ? (options.e2eEnv ?? process.env)
+      ? withRunEnv(options.e2eEnv ?? process.env, gitEnv)
       : {
           ...process.env,
+          ...gitEnv,
           LANDO_USER_DATA_ROOT: join(testDir, "host", "data"),
           LANDO_USER_CACHE_ROOT: join(testDir, "host", "cache"),
           LANDO_USER_CONF_ROOT: join(testDir, "host", "config"),
@@ -954,7 +965,7 @@ const makeScenarioContext = (
     scenarioId: options.scenarioId,
     layer: runnerKind === "e2e" ? "e2e" : "scenario",
     render: options.render ?? true,
-    variant: {},
+    variant: options.variant ?? {},
     testDir,
     runtime,
     vars: new Map(options.vars ?? []),
@@ -1060,7 +1071,9 @@ const withScenarioContextInternal = <A, E, R>(
   Effect.scoped(
     Effect.acquireRelease(
       Effect.tryPromise(() =>
-        mkdtemp(join(tmpdir(), `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
+        realpath(tmpdir()).then((root) =>
+          mkdtemp(join(root, `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
+        ),
       ),
       (testDir) => {
         if (process.env.KEEP_SCENARIO_DIRS !== "1") {

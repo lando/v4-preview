@@ -51,7 +51,7 @@ lando mariadb -e 'SELECT 1 AS ok;'
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: none`, port `80`, webroot `.`, `allowOverride: true`, Composer 2, HTTP and HTTPS routes, depends on `database` |
+| `appserver` | `php:8.4`, port `80`, webroot `.`, `allowOverride: true`, Composer 2, HTTP and HTTPS routes, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 

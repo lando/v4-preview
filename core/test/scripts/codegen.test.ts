@@ -6,7 +6,7 @@ import { CODEGEN_CATALOG, resolveCodegenCommand } from "../../../scripts/codegen
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const outputsByGenerator = {
   "bundled-plugins": ["core/src/plugins/generated/bundled.ts", "core/src/plugins/generated/renderers.ts"],
-  "command-registry-manifest": ["core/src/cli/generated/command-registry-manifest.ts"],
+  "bundled-command-descriptors": ["core/src/cli/generated/bundled-command-descriptors.ts"],
 } as const;
 
 // Each generator's inputs, including its catalog dependencies' outputs, already exist:

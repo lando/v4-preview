@@ -9,10 +9,10 @@ import { plugin as serviceLando } from "@lando/service-lando";
 import { Effect, Layer, Schema } from "effect";
 
 import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
+import { loadGlobalPlan } from "../../src/global-app/catalog.ts";
+import { publishGlobalRoutes } from "../../src/global-app/routing.ts";
 import * as GlobalAppLayer from "../../src/global-app/service.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
-import { loadGlobalPlan } from "../../src/operations/global-plan.ts";
-import { publishGlobalRoutes } from "../../src/operations/global-routes.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as PlannerLayer from "../../src/services/planner.ts";

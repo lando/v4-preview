@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoRuntime } from "@lando/core";
 import { AbsolutePath } from "@lando/core/schema";
-import { ConfigService, PathsService } from "@lando/core/services";
+import { ConfigService, HostEnvironment, PathsService, RuntimeCwd } from "@lando/core/services";
 import { Effect } from "effect";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 describe("library makeLandoRuntime paths surface", () => {
   test("PathsService is available at bootstrap minimal and resolves roots + a derived path", async () => {
@@ -143,4 +144,35 @@ describe("library makeLandoRuntime paths surface", () => {
       await rm(systemRoot, { recursive: true, force: true });
     }
   });
+});
+
+test("captures a relative embedding cwd against the invocation directory without resolving it eagerly", async () => {
+  const base = join(tmpdir(), "captured-invocation");
+  const cwd = await Effect.runPromise(
+    RuntimeCwd.pipe(
+      Effect.provide(makeLandoRuntime({ bootstrap: "minimal", cwd: "nested" })),
+      Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: base }),
+    ),
+  );
+  expect(cwd).toBe(join(base, "nested"));
+});
+
+test("embedding runtime retains the same host environment used to bind its invocation paths", async () => {
+  const invocation = processInvocationContext();
+  const env = { ...invocation.env, LANDO_PATH_PROBE: "invocation" };
+  const captured = await Effect.runPromise(
+    HostEnvironment.pipe(
+      Effect.provide(makeLandoRuntime({ bootstrap: "minimal" })),
+      Effect.provideService(CliInvocation, { ...invocation, env }),
+    ),
+  );
+  expect(captured?.LANDO_PATH_PROBE).toBe("invocation");
+  const override = await Effect.runPromise(
+    HostEnvironment.pipe(
+      Effect.provide(makeLandoRuntime({ bootstrap: "minimal" })),
+      Effect.provideService(CliInvocation, { ...invocation, env }),
+      Effect.provideService(HostEnvironment, { LANDO_PATH_PROBE: "explicit" }),
+    ),
+  );
+  expect(override?.LANDO_PATH_PROBE).toBe("explicit");
 });

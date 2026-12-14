@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ServiceTypeResolution } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -52,6 +53,7 @@ test("direct composition projects resolution facts into declarations, applicatio
     featureIds: [],
     primary: input.base.primary,
   });
+  if (draft instanceof ServiceFeatureError) throw draft;
   await Effect.runPromise(
     composeAppFeatures({
       appRoot: input.appRoot,

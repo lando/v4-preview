@@ -29,6 +29,10 @@ const fixtureShimAssets = async (): Promise<readonly [string, string]> => [
   "/fixture/lando-container-helper-linux-x64.tar.gz",
   "/fixture/lando-container-helper-linux-arm64.tar.gz",
 ];
+const fixtureKitAssets = async (): Promise<readonly [string, string]> => [
+  "/fixture/lando-plugin-authoring-kit.descriptor.gz",
+  "/fixture/lando-plugin-authoring-kit.tar.gz",
+];
 
 describe("compiled binary OpenTUI native pruning", () => {
   test.each(releaseTargets)("keeps only the selected native root for %s", (target, selectedRoot) => {
@@ -89,9 +93,12 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: a versioned binary is built for a release target.
     await buildCompiledBinary(
       { target, outfile: `./dist/lando-${target}`, version: "4.0.0-beta.1" },
-      runner,
-      fixtureShimAssets,
-      "linux-x64",
+      {
+        build: runner,
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: "linux-x64",
+      },
     );
 
     // Then: compile, code-generation hardening, bytecode, minification, sourcemap, define, and exactly one pruning plugin are preserved.
@@ -135,8 +142,7 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: the failed output is returned through the compiled-binary build boundary.
     const build = buildCompiledBinary(
       { target: "linux-x64", outfile: "./dist/lando-linux-x64" },
-      runner,
-      fixtureShimAssets,
+      { build: runner, prepareHelperAssets: fixtureShimAssets, prepareAuthoringKit: fixtureKitAssets },
     );
 
     // Then: callers receive a typed failure that preserves Bun's diagnostics.
@@ -154,12 +160,15 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: the central builder passes its configuration to Bun.
     await buildCompiledBinary(
       { target, outfile: "./dist/lando.exe", version: "4.0.0-dev.953" },
-      async (config) => {
-        received = config;
-        return { success: true, logs: [], outputs: [] };
+      {
+        build: async (config) => {
+          received = config;
+          return { success: true, logs: [], outputs: [] };
+        },
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: "linux-x64",
       },
-      fixtureShimAssets,
-      "linux-x64",
     );
     // Then: bytecode, ESM splitting, and native pruning remain enabled on a different host.
     expect(received).toMatchObject({
@@ -184,12 +193,15 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: the binary is cross-compiled from Windows.
     await buildCompiledBinary(
       { target: "linux-x64", outfile: "./dist/lando", version: "4.0.0-dev.1" },
-      async (config) => {
-        received = config;
-        return { success: true, logs: [], outputs: [] };
+      {
+        build: async (config) => {
+          received = config;
+          return { success: true, logs: [], outputs: [] };
+        },
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: "windows-x64",
       },
-      fixtureShimAssets,
-      "windows-x64",
     );
     // Then: the compile configuration contains no Windows resources.
     expect(received?.compile).toEqual({
@@ -233,8 +245,7 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: a binary is built without an explicit --version.
     await buildCompiledBinary(
       { target: "linux-x64", outfile: "./dist/lando-linux-x64" },
-      runner,
-      fixtureShimAssets,
+      { build: runner, prepareHelperAssets: fixtureShimAssets, prepareAuthoringKit: fixtureKitAssets },
     );
 
     // Then: the compile-time token is always a real prerelease, never the working-tree pin.
@@ -251,8 +262,7 @@ describe("compiled binary OpenTUI native pruning", () => {
     await expect(
       buildCompiledBinary(
         { target: "linux-x64", outfile: "./dist/lando-linux-x64", version: "0.0.0" },
-        runner,
-        fixtureShimAssets,
+        { build: runner, prepareHelperAssets: fixtureShimAssets, prepareAuthoringKit: fixtureKitAssets },
       ),
     ).rejects.toBeInstanceOf(CompiledBinaryVersionError);
   });

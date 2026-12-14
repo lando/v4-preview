@@ -92,6 +92,10 @@ export const StartedService = Schema.Struct({
       "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
   }),
   ...addressFields,
+}).annotate({
+  identifier: "StartedService",
+  title: "Started Service",
+  description: "Service startup result with scoped connection evidence.",
 });
 export type StartedService = typeof StartedService.Type;
 
@@ -167,12 +171,12 @@ export const ServiceInfo = Schema.Struct({
   listenerAuthority: Schema.optionalKey(ListenerAuthority).annotate({
     description: "Planned listener ownership and configuration advice, without claiming an observation.",
   }),
-  app: Schema.String,
-  service: Schema.String,
-  api: Schema.Literal(4),
-  type: Schema.String,
-  provider: Schema.String,
-  primary: Schema.Boolean,
+  app: Schema.String.annotate({ description: "Application identifier." }),
+  service: Schema.String.annotate({ description: "Service name within the application." }),
+  api: Schema.Literal(4).annotate({ description: "Lando service API version." }),
+  type: Schema.String.annotate({ description: "Service type identifier." }),
+  provider: Schema.String.annotate({ description: "Container runtime provider identifier." }),
+  primary: Schema.Boolean.annotate({ description: "Whether this service is the app's primary service." }),
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
   parked: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
@@ -239,6 +243,8 @@ export const ServiceInfo = Schema.Struct({
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
   }),
   createConfig: Schema.optionalKey(ServiceCreateConfig),
+}).annotate({
+  description: "Observed and planned status, endpoints, mounts, and credentials for one service.",
 });
 export type ServiceInfo = typeof ServiceInfo.Type;
 

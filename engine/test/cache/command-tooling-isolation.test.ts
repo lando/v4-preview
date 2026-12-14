@@ -31,7 +31,7 @@ test("uses real TypeScript and include sources for disabled commands without inv
       landofile: loaded.document,
       provenance: provenanceIn(loaded),
       sourcePath: file,
-      inspection: { scripts: [], problems: [], files: [] },
+      inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
       redact,
     });
     expect(
@@ -46,7 +46,7 @@ test("uses real TypeScript and include sources for disabled commands without inv
     const [unknown] = compileInspectedAppCommands({
       landofile: { tooling: { broken: { wrapper: true, flags: { value: {} } } } },
       sourcePath: file,
-      inspection: { scripts: [], problems: [], files: [] },
+      inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
       redact,
     });
     expect(unknown?.diagnostic).toMatchObject({ source: { path: file, task: "broken" } });
@@ -61,7 +61,7 @@ const compile = (task: ToolingTaskShape) =>
   compileInspectedAppCommands({
     landofile: { tooling: { broken: task, healthy: { cmd: "echo healthy" } } },
     internalToolingTasks: ["broken"],
-    inspection: { scripts: [], problems: [], files: [] },
+    inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
     sourcePath: "command-tooling-isolation test",
     redact,
   });
@@ -114,7 +114,7 @@ test("redacts normalization diagnostics before UTF-8 bounds (#2325)", () => {
         },
       },
     },
-    inspection: { scripts: [], problems: [], files: [] },
+    inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
     sourcePath: "command-tooling-isolation test",
     redact: createRedactor("secrets", { values: [secret] }).redactString,
   });
@@ -140,7 +140,7 @@ test("retains bounded structured issues, related sources and omitted counts thro
         },
       },
     },
-    inspection: { scripts: [], problems: [], files: [] },
+    inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
     sourcePath: "command-tooling-isolation test",
     toolingSource: () => ({
       path: `/app/${secret}/tasks.yml`,

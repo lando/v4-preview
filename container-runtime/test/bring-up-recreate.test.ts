@@ -9,7 +9,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit, Schema } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Schema } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
@@ -21,11 +22,6 @@ const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appId = AppId.make("recreate-ports");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-recreate.test.ts",
-  runtime: 4 as const,
-};
 const containerName = "lando-recreate-ports--web";
 
 const hostProxyContractDigestOf = (contract: string): string => sha256Hex(contract).slice(0, 16);
@@ -62,13 +58,11 @@ const hostProxyRuntimeEnv = {
 } as const;
 
 const planWithHostPort = (hostPort: number): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "web",
     provider: providerId,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-    environment: {},
-    mounts: [],
     endpoints: [
       {
         kind: "published",
@@ -78,27 +72,17 @@ const planWithHostPort = (hostPort: number): AppPlan => {
         publication: { bindAddress: "127.0.0.1", hostPort },
       },
     ],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
-    valueModel: 1,
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
     name: "Recreate Ports",
     slug: "recreate-ports",
     root: AbsolutePath.make("/tmp/lando-recreate-ports"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
     networking: { perAppBridge: { name: "recreate-ports-network", driver: "bridge" } },
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const inspectBody = (
@@ -297,7 +281,7 @@ test.each([false, true])(
     const original = base.services[serviceName];
     if (original === undefined) throw new Error("Missing service");
     const sessionSources = { containerDir: hostProxyContainerDir } as const;
-    const previous: ServicePlan = {
+    const previous: ServicePlan = makeServicePlanFixture({
       ...original,
       environment: { ...hostProxyRuntimeEnv },
       mounts: [
@@ -310,11 +294,11 @@ test.each([false, true])(
         ...hostProxyOverlayMounts(sessionSources),
       ],
       extensions: trustedHostProxyExtension("previous-contract"),
-    };
-    const desired: ServicePlan = {
+    });
+    const desired: ServicePlan = makeServicePlanFixture({
       ...previous,
       extensions: trustedHostProxyExtension(changed ? "next-contract" : "previous-contract"),
-    };
+    });
     const planned = { ...base, services: { [serviceName]: desired } };
     const fake = makeFakeApi({
       deleteStatus: 204,
@@ -350,7 +334,7 @@ test("upgrades a legacy env-only host-proxy container by recreating it under the
   const base = planWithHostPort(18080);
   const original = base.services[serviceName];
   if (original === undefined) throw new Error("Missing service");
-  const legacy: ServicePlan = {
+  const legacy: ServicePlan = makeServicePlanFixture({
     ...original,
     environment: {
       LANDO_HOST_PROXY_SESSION: "legacy-session",
@@ -367,13 +351,13 @@ test("upgrades a legacy env-only host-proxy container by recreating it under the
         realization: "passthrough",
       },
     ],
-  };
-  const upgraded: ServicePlan = {
+  });
+  const upgraded: ServicePlan = makeServicePlanFixture({
     ...original,
     environment: { ...hostProxyRuntimeEnv },
     mounts: hostProxyOverlayMounts({ containerDir: hostProxyContainerDir }),
     extensions: trustedHostProxyExtension("current-contract"),
-  };
+  });
   const planned = { ...base, services: { [serviceName]: upgraded } };
   const fake = makeFakeApi({
     deleteStatus: 204,
@@ -443,15 +427,16 @@ describe("Podman publish-port recreate", () => {
     const base = planWithHostPort(38080);
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           environment: { PASSWORD: { _tag: "SecretRef", reference: "PASSWORD" } },
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
     const fake = makeFakeApi({ deleteStatus: 204, containerExists: false });
     await Effect.runPromise(
       bringUp(plan, {
@@ -491,12 +476,17 @@ describe("Podman publish-port recreate", () => {
       const base = planWithHostPort(38080);
       const service = base.services[serviceName];
       if (service === undefined) throw new Error("Test service is missing.");
-      const original: AppPlan = {
+      const original: AppPlan = makeAppPlanFixture({
         ...base,
         services: {
-          [serviceName]: { ...service, environment: { MODE: "before" }, command: ["sleep", "60"] },
+          [serviceName]: makeServicePlanFixture({
+            ...service,
+            environment: { MODE: "before" },
+            command: ["sleep", "60"],
+          }),
         },
-      };
+        primaryService: base.primaryService,
+      });
       await Effect.runPromise(bringUp(original, { api: fake.api, ctx, reconcile: false }));
       const environment = { MODE: field === "environment" ? "after" : "before" };
       const command = field === "command" ? ["sleep", "120"] : ["sleep", "60"];
@@ -513,10 +503,13 @@ describe("Podman publish-port recreate", () => {
               },
             ]
           : [];
-      const updated: AppPlan = {
+      const updated: AppPlan = makeAppPlanFixture({
         ...base,
-        services: { [serviceName]: { ...service, environment, command, mounts: keyMount } },
-      };
+        services: {
+          [serviceName]: makeServicePlanFixture({ ...service, environment, command, mounts: keyMount }),
+        },
+        primaryService: base.primaryService,
+      });
 
       // When ordinary start applies a change to only one create-config field.
       await Effect.runPromise(bringUp(updated, { api: fake.api, ctx, reconcile: false }));
@@ -719,7 +712,7 @@ describe("Podman publish-port recreate", () => {
       existingNetworks: ["lando-shared"],
     });
     const base = planWithHostPort(18080);
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       networking: {
         perAppBridge: {
@@ -727,7 +720,8 @@ describe("Podman publish-port recreate", () => {
           driver: "bridge",
         },
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     const result = await Effect.runPromise(bringUp(plan, { api: fake.api, ctx }));
 
@@ -837,16 +831,18 @@ describe("Podman publish-port recreate", () => {
     const base = planWithHostPort(18080);
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const overlay = (containerDir: string, contract: string): ServicePlan => ({
-      ...service,
-      environment: { ...hostProxyRuntimeEnv },
-      mounts: hostProxyOverlayMounts({ containerDir }),
-      extensions: trustedHostProxyExtension(contract),
-    });
-    const plan: AppPlan = {
+    const overlay = (containerDir: string, contract: string): ServicePlan =>
+      makeServicePlanFixture({
+        ...service,
+        environment: { ...hostProxyRuntimeEnv },
+        mounts: hostProxyOverlayMounts({ containerDir }),
+        extensions: trustedHostProxyExtension(contract),
+      });
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: { [serviceName]: overlay("/home/user/new/container", "new") },
-    };
+      primaryService: base.primaryService,
+    });
     const fake = makeFakeApi({
       deleteStatus: 204,
       existingPlan: { ...base, services: { [serviceName]: overlay("/home/user/old/container", "old") } },
@@ -878,10 +874,10 @@ describe("Podman publish-port recreate", () => {
     const base = planWithHostPort(18080);
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           mounts: [
             {
@@ -892,9 +888,10 @@ describe("Podman publish-port recreate", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
     // When
     const result = await Effect.runPromise(bringUp(plan, { api: fake.api, ctx }));
     // Then
@@ -906,10 +903,10 @@ describe("Podman publish-port recreate", () => {
     const base = planWithHostPort(18080);
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           mounts: [
             {
@@ -920,9 +917,10 @@ describe("Podman publish-port recreate", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
     const fake = makeFakeApi({
       deleteStatus: 204,
       existingBindSource: "/home/user/old/host-proxy.sock",
@@ -936,13 +934,17 @@ describe("Podman publish-port recreate", () => {
     const base = planWithHostPort(18080);
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const desired: ServicePlan = {
+    const desired: ServicePlan = makeServicePlanFixture({
       ...service,
       environment: { ...hostProxyRuntimeEnv },
       mounts: hostProxyOverlayMounts({ containerDir: hostProxyContainerDir }),
       extensions: trustedHostProxyExtension("stable-contract"),
-    };
-    const plan: AppPlan = { ...base, services: { [serviceName]: desired } };
+    });
+    const plan: AppPlan = makeAppPlanFixture({
+      ...base,
+      services: { [serviceName]: desired },
+      primaryService: base.primaryService,
+    });
 
     const fake = makeFakeApi({
       deleteStatus: 204,
@@ -957,8 +959,9 @@ describe("Podman publish-port recreate", () => {
     expect(createCalls(fake.calls)).toHaveLength(0);
   });
   test("recreates a global published service on only the shared network", async () => {
-    const plan: AppPlan = {
-      ...planWithHostPort(38080),
+    const base = planWithHostPort(38080);
+    const plan: AppPlan = makeAppPlanFixture({
+      ...base,
       id: AppId.make("global"),
       name: "Global",
       slug: "global",
@@ -969,7 +972,8 @@ describe("Podman publish-port recreate", () => {
           aliases: { [ServiceName.make("web")]: ["web.global.internal"] },
         },
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     const fake = makeFakeApi({
       deleteStatus: 204,
@@ -1013,34 +1017,36 @@ const assignedHostPortPlan = (): AppPlan => {
   const base = planWithHostPort(18080);
   const service = base.services[serviceName];
   if (service === undefined) throw new Error("Test service is missing.");
-  return {
+  return makeAppPlanFixture({
     ...base,
     services: {
-      [serviceName]: {
+      [serviceName]: makeServicePlanFixture({
         ...service,
         endpoints: service.endpoints.map((endpoint) =>
           endpoint.kind === "published"
             ? { ...endpoint, publication: { bindAddress: "127.0.0.1" } }
             : endpoint,
         ),
-      },
+      }),
     },
-  };
+    primaryService: base.primaryService,
+  });
 };
 
 const volumePlan = (): AppPlan => {
   const base = planWithHostPort(18080);
   const service = base.services[serviceName];
   if (service === undefined) throw new Error("Test service is missing.");
-  return {
+  return makeAppPlanFixture({
     ...base,
     services: {
-      [serviceName]: {
+      [serviceName]: makeServicePlanFixture({
         ...service,
         mounts: [{ type: "volume", store: "data", target: PortablePath.make("/data"), readOnly: false }],
-      },
+      }),
     },
-  };
+    primaryService: base.primaryService,
+  });
 };
 
 test("reports a kept container for an unchanged running service", async () => {
@@ -1146,16 +1152,17 @@ test("host-port recovery of a supervised service keeps the container when the im
   const assigned = assignedHostPortPlan();
   const service = assigned.services[serviceName];
   if (service === undefined) throw new Error("Test service is missing.");
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     ...assigned,
     services: {
-      [serviceName]: {
+      [serviceName]: makeServicePlanFixture({
         ...service,
         command: "nginx -g 'daemon off;'",
         extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
-      },
+      }),
     },
-  };
+    primaryService: assigned.primaryService,
+  });
   // The fake engine answers image inspection with HTTP 500.
   const fake = makeFakeApi({
     deleteStatus: 204,

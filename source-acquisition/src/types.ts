@@ -1,9 +1,11 @@
+import type { GitTransport } from "@lando/git/transport";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type { Effect, Scope } from "effect";
 import type { SourceAcquisitionError } from "./errors.ts";
 import type { GcOptions, SourceGcReport } from "./gc-schema.ts";
 import type { NpmPackageDist, NpmPackument } from "./npm.ts";
 
+export type { GitTransport } from "@lando/git/transport";
 export type { NpmPackageDist, NpmPackument, NpmPackumentVersion } from "./npm.ts";
 
 export type GitPin = { readonly kind: "git"; readonly url: string; readonly commit: string };
@@ -47,20 +49,6 @@ export type ExactNpmSource = {
   readonly version: string;
   readonly integrity?: NpmAuthoredIntegrity;
 };
-
-export interface GitTransport {
-  readonly resolve?: (input: {
-    readonly url: string;
-    readonly ref?: string;
-    readonly signal?: AbortSignal;
-  }) => Promise<string | undefined>;
-  readonly fetch: (input: {
-    readonly url: string;
-    readonly ref?: string;
-    readonly dest: string;
-    readonly signal?: AbortSignal;
-  }) => Promise<{ readonly commit: string }>;
-}
 
 export interface ArchiveTransport {
   readonly fetch: (url: string, options?: { readonly signal?: AbortSignal }) => Promise<Uint8Array>;

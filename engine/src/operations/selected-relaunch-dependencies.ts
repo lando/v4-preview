@@ -2,7 +2,7 @@ import { gateId } from "@lando/container-runtime/dependency-gates";
 import { parkedDependencyFinding } from "@lando/container-runtime/parking";
 import { unscheduledDependencyRemediation } from "@lando/container-runtime/podman/bring-up";
 import { ServiceStartError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { observeServices } from "./service-observation.ts";
@@ -14,8 +14,8 @@ import { observeServices } from "./service-observation.ts";
  * stopped; this refuses first, with the error that gate raises.
  */
 export const refuseParkedDependencies = Effect.fnUntraced(function* (
-  plan: AppPlan,
-  selectedPlan: AppPlan,
+  plan: AppPlanBase,
+  selectedPlan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "inspect">,
 ) {
   const edges = Object.values(selectedPlan.services).flatMap((service) =>

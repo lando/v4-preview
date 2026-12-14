@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { volumeOwnershipLabels } from "@lando/container-runtime/data-plane";
 import type { EngineApiClient, EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { AbsolutePath, AgentSocketBridgeInput, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import { DateTime, Effect, Exit, Schema, Scope } from "effect";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { makeRuntimeProvider } from "../src/index.ts";
 
 const input = Schema.decodeSync(AgentSocketBridgeInput)({
@@ -13,23 +14,14 @@ const input = Schema.decodeSync(AgentSocketBridgeInput)({
   socketName: "agent.sock",
   upstream: { _tag: "loopback-tcp", port: 12345, token: "secret-token" },
 });
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-app"),
   name: "Test",
   slug: "test-app",
   root: AbsolutePath.make("/apps/test"),
   provider: ProviderId.make("docker"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    source: "agent-socket-relay.test",
-    resolvedAt: DateTime.makeUnsafe("2026-09-25T00:00:00Z"),
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const fakeApi = (failurePath?: string, containerId = "relay-id") => {
   const requests: EngineHttpRequest[] = [];

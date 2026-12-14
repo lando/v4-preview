@@ -3,6 +3,7 @@ import { effectIdiomsRule } from "./rules/effect-idioms.ts";
 import { envHelperRule } from "./rules/env-helper.ts";
 import { generatedOutputRule } from "./rules/generated-output.ts";
 import { importCycleRule } from "./rules/import-cycle.ts";
+import { invocationCwdRule } from "./rules/invocation-cwd.ts";
 import { machineOutputRule } from "./rules/machine-output.ts";
 import { managedFileRule } from "./rules/managed-file.ts";
 import { networkRule } from "./rules/network.ts";
@@ -52,6 +53,11 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
     rule: importCycleRule,
     seamJustification:
       "Package-DAG controls allowed package direction, not cycles among modules inside an allowed edge.",
+  },
+  {
+    rule: invocationCwdRule,
+    seamJustification:
+      "Package edges cannot ensure invocation-scoped path resolution. The @lando/git extraction removes the standalone Git file-state probe from the engine services scan: it now takes an explicit repository root at a host-adapter boundary. The rule still covers its engine caller.",
   },
   {
     rule: machineOutputRule,

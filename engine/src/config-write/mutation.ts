@@ -11,7 +11,7 @@ import {
 import type { ValidationIssue } from "@lando/sdk/schema";
 import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Predicate, Result } from "effect";
 import type { EditorRunResult } from "./editor.ts";
 import { mergeConfigText } from "./merge.ts";
 import {
@@ -59,7 +59,11 @@ export interface ConfigWriteAttempt<ERead, EWrite, RRead> {
   readonly writeText: (
     file: string,
     content: string,
-  ) => Effect.Effect<void, ConfigWriteConflictError | ERead | EWrite, RRead>;
+  ) => Effect.Effect<
+    void,
+    ConfigWriteConflictError | ConfigError | NotImplementedError | ERead | EWrite,
+    RRead
+  >;
 }
 
 const SET_ATTEMPTS = 3;
@@ -101,24 +105,55 @@ const readStore = <ERead, EWrite, ELock, RRead, RLock>(
     ),
   );
 
+// Windows can report EPERM for a reader that disallows replacement as well as for an
+// access denial. Only retry the rename of an existing file, never staging or creation.
+const replaceDelaysMs = [20, 50, 100, 200];
+const blockedReplacement = (cause: unknown) =>
+  process.platform === "win32" &&
+  Predicate.hasProperty(cause, "syscall") &&
+  cause.syscall === "rename" &&
+  (isErrnoCode(cause, "EPERM") || isErrnoCode(cause, "EBUSY"));
+
 const attemptFor = <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   snapshot: ConfigSnapshot,
   verb: WriteVerb,
 ): ConfigWriteAttempt<ERead, EWrite, RRead> => ({
   text: configSnapshotText(snapshot),
-  writeText: (file, content) =>
-    store.ready.pipe(
-      Effect.andThen(
-        publishIfUnchanged({
-          file,
-          content,
-          snapshot,
-          stale: () => conflict(store, verb),
-          writeFailure: store.writeFailure,
-        }),
-      ),
-    ),
+  writeText: Effect.fnUntraced(function* (file: string, content: string) {
+    yield* store.ready;
+    const publish = publishIfUnchanged({
+      file,
+      content,
+      snapshot,
+      stale: () => conflict(store, verb),
+      writeFailure: (cause) => ({ cause }),
+    });
+    for (let attempt = 0; ; attempt++) {
+      const result = yield* Effect.result(publish);
+      if (Result.isSuccess(result)) return;
+      if (result.failure instanceof ConfigWriteConflictError) return yield* Effect.fail(result.failure);
+      const { cause } = result.failure;
+      if (snapshot === undefined || !blockedReplacement(cause))
+        return yield* Effect.fail(store.writeFailure(cause));
+      const delay = replaceDelaysMs[attempt];
+      if (delay === undefined)
+        return yield* Effect.fail(
+          new ConfigError({
+            path: file,
+            cause,
+            message: `Windows could not replace ${file}. Another program may have it open.`,
+            remediation:
+              "Close programs using the file and retry. If it still fails, check permissions on the file and its parent directory.",
+          }),
+        );
+      // The failed scope already ran stage cleanup. Recheck readiness and symlinks, then
+      // stage afresh with the same snapshot guard immediately before the next rename.
+      yield* Effect.sleep(delay);
+      const current = yield* readStore(store, verb);
+      if (!configSnapshotsMatch(snapshot, current)) return yield* Effect.fail(conflict(store, verb));
+    }
+  }),
 });
 
 /**

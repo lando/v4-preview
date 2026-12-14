@@ -1,6 +1,12 @@
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { AppId, type AppPlan, type ResourceOwnership, planAppIdentity, planDataId } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlanBase,
+  type ResourceOwnership,
+  planAppIdentity,
+  planDataId,
+} from "@lando/sdk/schema";
 import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { readVolumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect, Option } from "effect";
@@ -44,7 +50,7 @@ const cleanupInventory = Effect.fnUntraced(function* (
 
 export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState")(
   function* (input: {
-    readonly plan: AppPlan;
+    readonly plan: AppPlanBase;
     readonly provider: RuntimeProviderShape;
     readonly keepVolumes: boolean;
     /** A `scratch:destroy` the user asked for, which owns another engine's records for this id. */

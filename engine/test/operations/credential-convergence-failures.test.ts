@@ -16,7 +16,12 @@ import {
   type RuntimeProviderShape,
   UserAppResolver,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import {
   readCredentialConvergenceFailures,
@@ -42,7 +47,7 @@ const catalog = {
 const databasePlan = (family: keyof typeof catalog): AppPlan => {
   const { command: _command, sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, ...base } = web;
   const { image, mount, port, user } = catalog[family];
-  const db: ServicePlan = {
+  const db: ServicePlan = makeServicePlanFixture({
     ...base,
     extensions: { "@lando/core/catalog-database": image },
     type: family,
@@ -55,12 +60,14 @@ const databasePlan = (family: keyof typeof catalog): AppPlan => {
       port: PortNumber.make(port),
       creds: { user, password: "FixturePassword1!", database: "appdb" },
     },
-  };
-  return {
-    ...identityPlan("db-app"),
+  });
+  const basePlan = identityPlan("db-app");
+  return makeAppPlanFixture({
+    ...basePlan,
     stores: [{ name: "db-data", kind: "data", scope: "service" }],
     services: { [db.name]: db },
-  };
+    primaryService: basePlan.primaryService,
+  });
 };
 
 const service = ServiceName.make(web.name);
@@ -70,10 +77,14 @@ const withAuthorOwnedDatabase = (plan: AppPlan): AppPlan => {
   const db = plan.services[service];
   if (db === undefined) throw new Error("Expected the fixture database");
   const custom = ServiceName.make("custom");
-  return {
+  return makeAppPlanFixture({
     ...plan,
-    services: { ...plan.services, [custom]: { ...db, name: custom, extensions: {}, mounts: [] } },
-  };
+    services: {
+      ...plan.services,
+      [custom]: makeServicePlanFixture({ ...db, name: custom, extensions: {}, mounts: [] }),
+    },
+    primaryService: plan.primaryService,
+  });
 };
 const ownerKey = (plan: AppPlan) => routeOwnerFromPlan(plan).ownerKey;
 

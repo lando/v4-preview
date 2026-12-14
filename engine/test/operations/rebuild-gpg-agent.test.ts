@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, PortablePath } from "@lando/sdk/schema";
 import { type ApplyOptions, RuntimeProviderRegistry, SshService } from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Exit, Scope } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
@@ -18,22 +18,23 @@ import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 for (const prepareExit of [0, 1]) {
   test(`selected-service rebuild composes the gpg overlay and prepares GNUPGHOME right after apply (exit ${prepareExit})`, async () => {
     // Given
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       extensions: {
         [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" },
         [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true },
       },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           extensions: {
             [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" },
             [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true },
           },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const root = await mkdtemp(join(tmpdir(), "rebuild-gpg-agent-"));
     const socketPath = join(root, "ssh-upstream.sock");
     const server = createServer((socket) =>

@@ -3,12 +3,18 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AppPlan,
+  AbsolutePath,
+  AppId,
+  type AppPlan,
   CLONED_SERVICE_PROVENANCE_KEY,
   COMMAND_WARNING_CODES,
+  PortNumber,
+  ProviderId,
+  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Effect, Layer, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import {
   parseRailsDatabaseYaml,
   truncatePostgresIdentifier,
@@ -19,67 +25,47 @@ import { CommandWarnings, makeCommandWarnings } from "../../src/services/command
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
-const metadata = { resolvedAt: "2026-12-05T00:00:00Z", source: ".lando.yml", runtime: 4 } as const;
-type EncodedServicePlan = Schema.Codec.Encoded<typeof ServicePlan>;
-
 const railsService = (
   name: string,
-  environment: EncodedServicePlan["environment"],
-  provenance?: EncodedServicePlan["provenance"],
-): EncodedServicePlan => ({
-  name: name as ServicePlan["name"],
-  type: "ruby:3.3",
-  provider: "lando" as ServicePlan["provider"],
-  environment,
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: { "lando-service-ruby": { framework: "rails", version: "3.3", port: 3000 } },
-  ...(provenance === undefined ? {} : { provenance }),
-});
+  environment: ServicePlan["environment"],
+  provenance?: ServicePlan["provenance"],
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "ruby:3.3",
+    provider: ProviderId.make("lando"),
+    environment,
+    extensions: { "lando-service-ruby": { framework: "rails", version: "3.3", port: 3000 } },
+    ...(provenance === undefined ? {} : { provenance }),
+  });
 
-const postgresService = (name: string, database: string): EncodedServicePlan => ({
-  name: name as ServicePlan["name"],
-  type: "postgres",
-  provider: "lando" as ServicePlan["provider"],
-  environment: {},
-  connection: {
-    family: "postgres",
-    creds: { user: "lando", password: "lando", database },
-    port: 5432,
-  },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const postgresService = (name: string, database: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "postgres",
+    provider: ProviderId.make("lando"),
+    connection: {
+      family: "postgres",
+      creds: { user: "lando", password: "lando", database },
+      port: PortNumber.make(5432),
+    },
+  });
 
 const planWith = (input: {
   readonly root: string;
   readonly kind?: "user" | "scratch" | "global";
   readonly primaryService?: ServicePlan["name"];
-  readonly services: Readonly<Record<string, EncodedServicePlan>>;
+  readonly services: Readonly<Record<string, ServicePlan>>;
 }): AppPlan => {
   const kind = input.kind ?? "user";
-  return Schema.decodeUnknownSync(AppPlan)({
-    valueModel: 1,
-    id: kind === "global" ? "global" : "rails-app",
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(kind === "global" ? "global" : "rails-app"),
     name: kind === "global" ? "global" : "rails-app",
     slug: kind === "global" ? "global" : "rails-app",
-    root: input.root,
-    provider: "lando",
-    ...(input.primaryService === undefined ? {} : { primaryService: input.primaryService }),
+    root: AbsolutePath.make(input.root),
+    provider: ProviderId.make("lando"),
+    primaryService: input.primaryService,
     services: input.services,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
     extensions: kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
   });
 };

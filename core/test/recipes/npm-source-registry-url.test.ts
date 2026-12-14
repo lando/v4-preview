@@ -83,7 +83,6 @@ test("init --registry-url acquires an npm recipe from the selected registry", as
           LANDO_USER_DATA_ROOT: join(root, "data"),
           LANDO_USER_CONF_ROOT: join(root, "conf"),
           LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
-          LANDO_TELEMETRY: "off",
         },
         stdout: "pipe",
         stderr: "pipe",

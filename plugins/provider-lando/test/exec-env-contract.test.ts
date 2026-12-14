@@ -20,6 +20,7 @@ import {
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import type { ServiceTypeHostFacts } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { nodeLtsServiceType, serviceFeatures } from "@lando/service-lando";
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { decodeNetworkCreate } from "./network-fixture.ts";
@@ -59,24 +60,21 @@ const planNodeService = (): Promise<ServicePlan> => {
   });
 };
 
-const buildPlan = (servicePlan: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("envapp"),
-  name: "envapp",
-  slug: "envapp",
-  root: AbsolutePath.make("/srv/apps/envapp"),
-  provider: ProviderId.make("lando"),
-  services: { [servicePlan.name]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    ...metadata,
-    resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt),
-    source: "/srv/apps/envapp/.lando.yml",
-  },
-  extensions: {},
-});
+const buildPlan = (servicePlan: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("envapp"),
+    name: "envapp",
+    slug: "envapp",
+    root: AbsolutePath.make("/srv/apps/envapp"),
+    provider: ProviderId.make("lando"),
+    services: { [servicePlan.name]: servicePlan },
+    metadata: {
+      ...metadata,
+      resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt),
+      source: "/srv/apps/envapp/.lando.yml",
+    },
+    primaryService: undefined,
+  });
 
 const containerName = (slug: string, service: string) => landoServiceContainerName(slug, service);
 

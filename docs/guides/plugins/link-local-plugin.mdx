@@ -75,7 +75,9 @@ commands cannot overwrite each other's entries.
 
 An existing installed plugin of the same name is left alone. Remove it before
 linking. Lando also refuses to replace a regular file or directory at the symlink
-path. `file:` on `plugin:add` fails with `NotImplementedError`. Link is the local path.
+path. A path like `file:./my-plugin` isn't an install source. A
+[`file:///` Git URL](./install-from-npm.mdx#install-from-git) installs a copy
+of a commit instead of following edits to your checkout.
 
 Also trust the absolute checkout if you need postinstall or authoring-root checks:
 

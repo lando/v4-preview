@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { appIdentityKey } from "@lando/sdk/schema";
+import { appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { Effect, Exit, type Layer } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -10,14 +10,14 @@ import { startAppForTarget } from "../../src/operations/start.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { registryLayer } from "../providers/fixtures/error-registry.ts";
 import { providerFaults } from "./provider-fault-fixtures.ts";
-import { appliedPlanRecord, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const applied = appliedPlanRecord({
   ...plan,
   identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
 });
 const target = {
-  plan: applied,
+  plan: { ...applied, events: {} },
   root: applied.root,
   app: { kind: "user" as const, id: applied.id, root: applied.root },
 };
@@ -48,7 +48,7 @@ for (const operation of operations) {
   for (const [tag, fault] of Object.entries(providerFaults)) {
     test(`${operation.name} preserves ${tag} from provider.${operation.member} as primary`, async () => {
       // Given an ownership-matched applied record and the real registry's output policy.
-      const harness = makeHarness({ plannedApp: applied });
+      const harness = makeHarness({ plannedApp: target.plan });
       const baseline = await Effect.runPromise(harness.runtimeProviderRegistry.select());
       const calls: string[] = [];
       const fail = () =>

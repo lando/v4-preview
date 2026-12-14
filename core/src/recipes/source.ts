@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
+import { resolveHostHome } from "@lando/paths";
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
-import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
+import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   NotImplementedError,
   type RecipeExtendsError,
@@ -79,7 +80,7 @@ const resolveBuiltin = (ref: string): Effect.Effect<ResolvedRecipe, RecipeManife
 };
 
 const expandLocalPath = (ref: string, options: ResolveRecipeOptions): string => {
-  if (ref.startsWith("~/")) return resolve(process.env.HOME ?? options.cwd, ref.slice(2));
+  if (isHomeRelativeSource(ref)) return resolve(options.cwd, resolveHostHome(), ref.slice(2));
   if (isAbsolute(ref)) return ref;
   return resolve(options.cwd, ref);
 };

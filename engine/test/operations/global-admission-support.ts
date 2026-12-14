@@ -5,9 +5,11 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   PluginManifest,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   ConfigService,
@@ -61,6 +63,7 @@ export const makeGlobalAdmissionFixture = (options: {
   const { identity: _identity, requires: _requires, events: _events, ...template } = options.template;
   const globalPlan: AppPlan & { readonly valueModel: 1 } = {
     ...template,
+    events: {},
     valueModel: 1,
     id: AppId.make("global"),
     name: "global",
@@ -123,7 +126,7 @@ export const makeGlobalAdmissionFixture = (options: {
     ).pipe(Layer.provide(dependencies)),
   );
   const observed = new Map<string, ServiceRuntimeInfo>();
-  let applied: AppPlan | undefined;
+  let applied: AppliedAppPlan | undefined;
   const wrapProvider = (provider: RuntimeProviderShape): RuntimeProviderShape => ({
     ...provider,
     apply: (plan, applyOptions) =>
@@ -146,7 +149,7 @@ export const makeGlobalAdmissionFixture = (options: {
                 publications: { status: "present", bindings: [] },
               });
             }
-            applied = applyOptions.recordedPlan ?? plan;
+            applied = applyOptions.recordedPlan ?? appliedPlanRecord(plan);
             return { changed: true };
           }),
     inspect: (target) =>

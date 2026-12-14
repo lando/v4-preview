@@ -1,1 +1,2 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@.
 name: config-lint-script-names

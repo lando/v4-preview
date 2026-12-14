@@ -18,6 +18,9 @@ lando info
 
 The named init creates `my-symfony-app/`. Change into it before app commands. `--yes` uses PHP 8.4, PostgreSQL 16, Composer 2, and webroot `public`. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
 
+Match your application's requirements when you choose MariaDB (10.11, 11.4, 11.8) or PostgreSQL (15 through 19).
+Pass `--answer=database=mariadb:11.8` during `lando init`.
+
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
 

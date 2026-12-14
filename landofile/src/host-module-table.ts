@@ -1,6 +1,7 @@
 import * as sdk from "@lando/sdk";
 import * as abortablePromise from "@lando/sdk/abortable-promise";
 import * as app from "@lando/sdk/app";
+import * as appFeatures from "@lando/sdk/app-features";
 import * as certificates from "@lando/sdk/certificates";
 import * as commandResult from "@lando/sdk/command-result";
 import * as databaseCreds from "@lando/sdk/database-creds";
@@ -9,6 +10,7 @@ import * as enginePlacement from "@lando/sdk/engine-placement";
 import * as errno from "@lando/sdk/errno";
 import * as errors from "@lando/sdk/errors";
 import * as events from "@lando/sdk/events";
+import * as execution from "@lando/sdk/execution";
 import * as expressions from "@lando/sdk/expressions";
 import * as fuzzy from "@lando/sdk/fuzzy";
 import * as landofile from "@lando/sdk/landofile";
@@ -65,6 +67,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk": sdk,
   "@lando/sdk/abortable-promise": abortablePromise,
   "@lando/sdk/app": app,
+  "@lando/sdk/app-features": appFeatures,
   "@lando/sdk/certificates": certificates,
   "@lando/sdk/command-result": commandResult,
   "@lando/sdk/database-creds": databaseCreds,
@@ -73,6 +76,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/engine-placement": enginePlacement,
   "@lando/sdk/errors": errors,
   "@lando/sdk/events": events,
+  "@lando/sdk/execution": execution,
   "@lando/sdk/expressions": expressions,
   "@lando/sdk/fuzzy": fuzzy,
   "@lando/sdk/landofile": landofile,

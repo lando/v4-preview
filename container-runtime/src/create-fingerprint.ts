@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
   GPG_AGENT_SOCKET_NAME,
@@ -35,7 +35,7 @@ export const CREATE_CONFIG_LABEL = "dev.lando.create-config";
 const CREATE_ARTIFACT_IDENTITY = "@lando/container-runtime/create-artifact";
 const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
 
-const scratchHostExecutionRoot = (plan: AppPlan): string => {
+const scratchHostExecutionRoot = (plan: AppPlanBase): string => {
   const extension = plan.extensions[SCRATCH_PLAN_EXTENSION_KEY];
   if (typeof extension === "object" && extension !== null && "projectRoot" in extension) {
     const projectRoot = extension.projectRoot;
@@ -101,7 +101,7 @@ const agentEnvironment: Readonly<Record<string, string>> = {
   LANDO_GPG_KEYRING: "/run/lando/gpg-agent-keys",
 };
 export const createConfigFingerprint = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   labels: Readonly<Record<string, string>>,
 ): Result.Result<string, ServiceLoweringError> =>

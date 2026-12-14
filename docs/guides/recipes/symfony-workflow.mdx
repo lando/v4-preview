@@ -44,7 +44,7 @@ lando psql
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
+| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
 | `database` | `type: postgres:16` |
 | `cache` | `type: redis` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
@@ -66,7 +66,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\".*recipe\\.database.*serverVersion" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"redis://cache:6379\"" } }} />
     </Step>
     <Step name="start">

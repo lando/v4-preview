@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { BunShellScriptFrontMatter, ToolingInputValues, getJsonSchema } from "@lando/sdk/schema";
+import {
+  BunShellScriptFrontMatter,
+  ToolingInputValues,
+  getJsonSchemaWithDeprecations,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 test("round-trips a data-only script input record through JSON", () => {
@@ -33,7 +37,7 @@ test.each([
 
 test("publishes the script input record as a JSON schema", () => {
   // Given / When
-  const schema = getJsonSchema("ToolingInputValues");
+  const schema = getJsonSchemaWithDeprecations(ToolingInputValues);
   // Then
   expect(schema).toMatchObject({ type: "object", required: ["flags", "args"] });
 });

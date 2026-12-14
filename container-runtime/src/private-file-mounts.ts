@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceStartError } from "@lando/sdk/errors";
-import type { AppPlan, BindMountPlan, InlineMountPlan, MountPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, BindMountPlan, InlineMountPlan, MountPlan, ServicePlan } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -141,7 +141,7 @@ const prepareFailure = (
 
 /** Publish new content-addressed files, never mutate a file a container might bind. */
 export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivateFileMounts")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   ctx: ProviderErrorContext,
   userDataRoot?: string,
 ) {

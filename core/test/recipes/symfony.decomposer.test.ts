@@ -25,14 +25,13 @@ const expected = {
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
-      framework: "symfony",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
       allowOverride: true,
       port: 80,
       environment: {
         DATABASE_URL:
-          "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8",
+          '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}',
         REDIS_URL: "redis://cache:6379",
       },
       depends_on: ["database", "cache"],
@@ -98,42 +97,8 @@ describe("symfony decomposition", () => {
     // Then option values stay in provenance, not interpolated service fields.
     const provenance = { id: "symfony", version: "0.1.0", producer: symfonyProducer, options };
     expect<unknown>(result).toEqual({
-      fragment: {
-        ...expected,
-        services: {
-          ...expected.services,
-          appserver: {
-            ...expected.services.appserver,
-            environment: {
-              DATABASE_URL:
-                "mysql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=11.4.0-MariaDB&charset=utf8mb4",
-              REDIS_URL: "redis://cache:6379",
-            },
-          },
-        },
-        recipe: provenance,
-      },
+      fragment: { ...expected, recipe: provenance },
       provenance,
-    });
-  });
-
-  test.each([
-    {
-      database: "postgres:16",
-      url: "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8",
-    },
-    {
-      database: "mariadb:11.4",
-      url: "mysql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=11.4.0-MariaDB&charset=utf8mb4",
-    },
-  ])("injects datastore connection environment when the database is $database", ({ database, url }) => {
-    // Given the selected database, when the recipe is decomposed.
-    const result = Effect.runSync(
-      decomposer.decompose({ ...validInput, options: { ...defaults, database } }),
-    );
-    // Then the appserver receives the matching database URL and Redis URL.
-    expect(result.fragment).toMatchObject({
-      services: { appserver: { environment: { DATABASE_URL: url, REDIS_URL: "redis://cache:6379" } } },
     });
   });
 

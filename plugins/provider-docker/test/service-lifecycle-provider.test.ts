@@ -12,12 +12,13 @@ import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/error
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("docker");
@@ -25,40 +26,22 @@ const appId = AppId.make("lifecycle-app");
 const serviceName = ServiceName.make("web");
 const containerName = "lando-lifecycle-app--web";
 const lifecycleActions = ["restart"] as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "provider-docker/service-lifecycle.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",
   root: AbsolutePath.make("/tmp/lifecycle-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const target = { app: appId, service: serviceName };
 const missingPlanTarget = { app: appId, service: serviceName };
@@ -75,7 +58,7 @@ const makeFakeApi = (response: DockerHttpResponse) => {
   return { api, calls };
 };
 
-const makeProvider = async (api: DockerApiClient, appliedPlan?: AppPlan) => {
+const makeProvider = async (api: DockerApiClient, appliedPlan?: AppliedAppPlan) => {
   if (appliedPlan === undefined) {
     return Effect.runPromise(makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }));
   }

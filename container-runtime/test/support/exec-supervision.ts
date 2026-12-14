@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type ContainerHelperTarget,
   PortablePath,
   type ServicePlan,
@@ -19,9 +19,10 @@ import {
   containerHelperProfileStubPath,
 } from "../../src/container-helper.ts";
 import { prepareContainerHelperMounts } from "../../src/container-helper-mount.ts";
-import type { EngineHttpApi, EngineHttpRequest } from "../../src/engine-api.ts";
+import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../../src/engine-api.ts";
 import type { ResolveContainerHelper } from "../../src/log-source-binding.ts";
 import { commonContainerLabels } from "../../src/plan.ts";
+import { SERVICE_ENVIRONMENT_SNAPSHOT_TARGET } from "../../src/service-environment-snapshot.ts";
 
 const root = mkdtempSync(join(tmpdir(), "lando-supervised-exec-fixture-"));
 const path = join(root, "lando-container-helper");
@@ -53,8 +54,21 @@ export const fixtureHelperCommandMounts = CONTAINER_HELPER_COMMANDS.map((name) =
 }));
 export const fixtureHelperProfileStubBind = `${containerHelperProfileStubPath(artifact)}:${CONTAINER_HELPER_PROFILE_TARGET}:ro`;
 
+/** Acknowledge helper delivery in provider contract fakes; bring-up tests inspect the bytes. */
+export const profileSnapshotPutResponse = (
+  request: EngineHttpRequest,
+  ids: ReadonlyMap<string, string>,
+): EngineHttpResponse | undefined => {
+  if (request.method !== "PUT") return undefined;
+  const url = new URL(request.path, "http://fake-engine");
+  const id = /^\/containers\/([^/]+)\/archive$/u.exec(url.pathname)?.[1];
+  if (id === undefined || url.searchParams.get("path") !== posix.dirname(SERVICE_ENVIRONMENT_SNAPSHOT_TARGET))
+    return undefined;
+  return { status: [...ids.values()].includes(decodeURIComponent(id)) ? 200 : 404, body: "" };
+};
+
 /** Labels of a container created with the fixture helper, lowered by the provider's own mount preparation. */
-export const fixtureContainerLabels = (plan: AppPlan, service: ServicePlan): Record<string, string> => {
+export const fixtureContainerLabels = (plan: AppPlanBase, service: ServicePlan): Record<string, string> => {
   const prepared = Effect.runSync(
     prepareContainerHelperMounts(
       { ...plan, services: { [service.name]: service } },

@@ -1,5 +1,5 @@
 import { ServiceExecError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk, ExecResult, ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Effect, type Scope, Stream } from "effect";
 import { missingApi, missingRequest, missingService } from "../engine-errors.ts";
@@ -63,7 +63,7 @@ const withCrunExecDenial = (
 };
 
 export const execStream = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   options: ExecOptions,
@@ -101,7 +101,7 @@ export const execStream = (
   }).pipe(Stream.withSpan("RuntimeProvider.execStream"));
 
 export const exec = Effect.fn("RuntimeProvider.exec")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ExecTarget,
   command: CommandSpec,
   options: ExecOptions,

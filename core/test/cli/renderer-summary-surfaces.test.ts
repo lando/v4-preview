@@ -6,8 +6,7 @@ import { formatSummary } from "@lando/renderer/summary";
 import type { InfoAppResult } from "@lando/sdk/app";
 import { AbsolutePath } from "@lando/sdk/schema";
 import type { ScratchSummary } from "@lando/sdk/services";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
-import { caInjectionNote } from "../../src/cli/command-specs/meta/setup-summary.ts";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 import type { DoctorReport, DoctorSectionFinding } from "../../src/cli/commands/doctor-contract.ts";
 import { doctorTreeSummary } from "../../src/cli/commands/doctor-progress.ts";
 import {
@@ -19,6 +18,7 @@ import { makeDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { buildInfoSummary } from "../../src/cli/commands/info-render.ts";
 import { buildGlobalStatusSummary } from "../../src/cli/commands/meta/global-status.ts";
 import { buildScratchListSummary } from "../../src/cli/commands/scratch.ts";
+import { caInjectionNote } from "../../src/cli/commands/setup/setup-summary.ts";
 import { buildUninstallSummary } from "../../src/cli/commands/uninstall.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { renderedText } from "../_support/rendered-text.ts";

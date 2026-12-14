@@ -12,7 +12,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 
-import { withGlobalMutation } from "../../src/global-app/mutation.ts";
+import { withGlobalMutation } from "../../src/global-app/placement.ts";
 import {
   appMutationLockKey,
   canonicalAppRoot,
@@ -287,7 +287,7 @@ test("shared policy excludes a separate process using different data and global 
  import {AbsolutePath,ProviderId} from "${repo}/sdk/src/schema/index.ts";
  import {PrivateFileAccessService} from "${repo}/state-store/src/private-file-access.ts";
  import {makeStateStore} from "${repo}/state-store/src/service.ts";
- import {withGlobalMutation} from "${repo}/engine/src/global-app/mutation.ts";
+ import {withGlobalMutation} from "${repo}/engine/src/global-app/placement.ts";
  const root=AbsolutePath.make(${JSON.stringify(otherRoot)});
  const paths=makeLandoPaths({userDataRoot:${JSON.stringify(join(isolated.directory, "other-data"))},userConfRoot:${JSON.stringify(isolated.paths.roots.userConfRoot)}});
  const base=Layer.mergeAll(PrivateFileAccessService.layer,Layer.succeed(PathsService,paths),Layer.succeed(GlobalAppService,{id:"global",paths:Effect.succeed({root}),root:Effect.succeed(root),providerId:Effect.succeed(ProviderId.make("docker"))}));
@@ -343,7 +343,7 @@ test.each(["shared-policy", "shared-runtime"] as const)(
       import {GlobalAppService,PathsService,StateStore} from "${repo}/sdk/src/services/index.ts";
       import {PrivateFileAccessService} from "${repo}/state-store/src/private-file-access.ts";
  import {makeStateStore} from "${repo}/state-store/src/service.ts";
-      import {withGlobalMutation} from "${repo}/engine/src/global-app/mutation.ts";
+      import {withGlobalMutation} from "${repo}/engine/src/global-app/placement.ts";
       const owner=process.argv[2]==="owner";
       const root=owner?${JSON.stringify(isolated.root)}:${JSON.stringify(peerRoot)};
       const paths=makeLandoPaths({userDataRoot:owner?${JSON.stringify(isolated.paths.roots.userDataRoot)}:${JSON.stringify(join(isolated.directory, "peer-data"))},userConfRoot:owner?${JSON.stringify(isolated.paths.roots.userConfRoot)}:${JSON.stringify(peerConf)}});

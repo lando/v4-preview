@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "@lando/container-runtime/command-supervision";
 import { definePlugin } from "@lando/sdk/plugins";
-import { PluginManifest, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PluginManifest, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import * as Registry from "../../src/plugins/registry.ts";
@@ -204,20 +204,17 @@ test("the marker survives persistence sanitizing", async () => {
   const stored = await Effect.runPromise(
     Effect.gen(function* () {
       const sanitizer = yield* AppPlanSanitizer;
-      return sanitizer.sanitizeForPersistence({
-        valueModel: 1,
-        id: "command-supervision" as never,
-        name: "command-supervision",
-        slug: "command-supervision",
-        root: "/srv/command-supervision" as never,
-        provider: planned.provider,
-        services: { [web]: planned },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        metadata: planned.metadata,
-        extensions: {},
-      });
+      return sanitizer.sanitizeForPersistence(
+        makeExecutableAppPlanFixture({
+          id: AppId.make("command-supervision"),
+          name: "command-supervision",
+          slug: "command-supervision",
+          root: AbsolutePath.make("/srv/command-supervision"),
+          provider: planned.provider,
+          services: { [web]: planned },
+          metadata: planned.metadata,
+        }),
+      );
     }).pipe(Effect.provide(PlanSanitizer.layer)),
   );
   expect(stored.services[web]?.extensions[COMMAND_SUPERVISION_EXTENSION_KEY]).toBe("service-run");

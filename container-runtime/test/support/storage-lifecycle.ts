@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { tarStream } from "../../src/build-context.ts";
@@ -135,12 +136,16 @@ export const runStorageLifecycle = async (
 
   const service = plan.services[serviceName];
   assert.ok(service);
-  const replacement: AppPlan = {
+  const replacement: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [serviceName]: { ...service, environment: { ...service.environment, STORAGE_FIXTURE_RECREATE: "1" } },
+      [serviceName]: makeServicePlanFixture({
+        ...service,
+        environment: { ...service.environment, STORAGE_FIXTURE_RECREATE: "1" },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   await Effect.runPromise(bringUp(replacement, { ...options, reconcile: true }));
   const replaced = await inspect();
   const secondAnonymous = anonymousId(replaced);

@@ -12,7 +12,7 @@ import {
   landoAppNetworkName,
   landoSharedNetworkName,
 } from "@lando/sdk/schema";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { serviceWithArtifact } from "../../src/services/build-artifact-runner.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -46,7 +46,11 @@ export const secretRestartHarness = () => {
     },
     { providerId: plan.provider, ref: "node:22-alpine" },
   );
-  const desired: AppPlan = { ...plan, services: { [web.name]: service } };
+  const desired: AppPlan = makeAppPlanFixture({
+    ...plan,
+    services: { [web.name]: service },
+    primaryService: plan.primaryService,
+  });
   const mutations: string[] = [];
   let resolutions = 0;
   let running = true;

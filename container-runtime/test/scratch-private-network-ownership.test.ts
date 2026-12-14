@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
-import { DateTime, Effect, Result } from "effect";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import {
   coherentPrivateNetworkOwnership,
@@ -11,20 +12,15 @@ import { ensurePrivateNetwork } from "../src/podman/bring-up-networks.ts";
 
 const root = AbsolutePath.make("/tmp/scratch-network-proof");
 const appId = AppId.make("scratch-network-proof");
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Scratch",
   slug: "scratch",
   root,
   provider: ProviderId.make("docker"),
   services: {},
-  stores: [],
-  routes: [],
-  fileSync: [],
   extensions: { "@lando/core/scratch": { id: appId } },
-  metadata: { source: "test", runtime: 4, resolvedAt: DateTime.makeUnsafe(0) },
-};
+});
 
 test("scratch private networks carry complete six-label proof", () => {
   const labels = networkOwnershipLabels(plan);
@@ -88,7 +84,7 @@ test.each([false, true])(
   },
 );
 
-test.each([200, 201])("private verifier creates only after 404 (HTTP %s)", async (status) => {
+test.each([200, 201])("private verifier creates only after 404 (HTTP %d)", async (status) => {
   const calls: EngineHttpRequest[] = [];
   let created: Readonly<Record<string, string>> | undefined;
   await Effect.runPromise(

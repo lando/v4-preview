@@ -5,7 +5,6 @@ services:
   appserver:
     type: php:8.3
     dbClient: mysql:8.0
-    framework: drupal
     webroot: web
     allowOverride: true
     port: 80

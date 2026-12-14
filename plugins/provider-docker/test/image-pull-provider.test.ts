@@ -11,6 +11,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
@@ -25,36 +26,27 @@ const metadata = {
 const mailpitRef = "axllent/mailpit:v1.30.1";
 const builtRef = "lando-build-docker-mailpit-key";
 
-const makeService = (name: string, ref: string, compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: providerId,
-  artifact: { kind: "ref", ref },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+const makeService = (name: string, ref: string, compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: providerId,
+    artifact: { kind: "ref", ref },
+    extensions: compose === undefined ? {} : { compose },
+  });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "Mailpit App",
-  slug: "mailpit-app",
-  root: AbsolutePath.make("/tmp/mailpit-app"),
-  provider: providerId,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    name: "Mailpit App",
+    slug: "mailpit-app",
+    root: AbsolutePath.make("/tmp/mailpit-app"),
+    provider: providerId,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    primaryService: undefined,
+    networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
+    metadata,
+  });
 
 const recordImagePull = (images: Set<string>, path: string): void => {
   const params = new URLSearchParams(path.slice(path.indexOf("?") + 1));

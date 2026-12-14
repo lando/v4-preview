@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { commandSpecForId, flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
-import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
-import { nonePolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
+import { commandMetaForId, flagDefinitionsForCommand } from "../../src/cli/command-input.ts";
 import { resolveResultFormat } from "../../src/cli/format-flags.ts";
+import { nonePolicy, specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import { type RunResult, lastEnvelope as envelopeOf, runSource } from "./subprocess-support";
 
@@ -210,7 +208,7 @@ describe("declared value slots beat Lando spellings", () => {
 
 describe("dispatcher tokens and standalone input agree", () => {
   const viaTokens = (commandId: string, argv: ReadonlyArray<string>) => {
-    const spec = commandSpecForId(commandId);
+    const spec = commandMetaForId(commandId);
     const definitions = spec === undefined ? {} : flagDefinitionsForCommand(spec);
     const policy = spec === undefined ? nonePolicy(true) : specOwnerPolicy(spec, definitions);
     const split = splitCommandTokens(argv, policy, "output");
@@ -237,10 +235,6 @@ describe("dispatcher tokens and standalone input agree", () => {
     ["meta:x", ["prettier", "--check", "."]],
     ["app:info", ["--format", "json", "--service", "api"]],
   ])("%s produces the same input with and without dispatcher tokens for %j", (commandId, argv) => {
-    // Given a clean selection state
-    setActiveResultFormat("text");
-    setActiveRendererMode("lando");
-
     // When the standalone and dispatcher paths each build the input
     const standalone = comparable(compiledCommandInputFromArgv(commandId, argv));
     const dispatched = comparable(viaTokens(commandId, argv));

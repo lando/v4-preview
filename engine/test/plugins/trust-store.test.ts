@@ -35,6 +35,19 @@ test("concurrent trust changes from separate store handles all persist", async (
   }
 });
 
+test("an explicitly trusted authoring root includes ordinary dot-prefixed descendants", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lando-trust-dot-child-"));
+  const store = makePluginTrustStore(join(dir, "plugin-trust.yml"));
+  const root = join(dir, "authoring");
+  try {
+    await Effect.runPromise(store.trustAuthoringRoot(root));
+    expect(await Effect.runPromise(store.isAuthoringRootTrusted(join(root, "..workspace")))).toBe(true);
+    expect(await Effect.runPromise(store.isAuthoringRootTrusted(join(dir, "other")))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("escaped authoring roots round-trip without accumulating escapes on rewrites", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-trust-escaped-"));
   const path = join(root, "plugin-trust.yml");

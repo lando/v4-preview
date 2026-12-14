@@ -1,35 +1,22 @@
 import { expect, test } from "bun:test";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "run-observation",
+const plan = makeAppPlanFixture({
+  id: AppId.make("run-observation"),
   name: "Run observation",
   slug: "run-observation",
-  root: "/run-observation",
-  provider: "podman",
+  root: AbsolutePath.make("/run-observation"),
+  provider: ProviderId.make("podman"),
   services: {
-    web: {
-      name: "web",
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "compose",
-      provider: "podman",
+      provider: ProviderId.make("podman"),
       artifact: { kind: "ref", ref: "busybox:1.37" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata: { source: "run-observation", runtime: 4, resolvedAt: "2026-01-01T00:00:00Z" },
-    },
+    }),
   },
-  stores: [],
-  routes: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { source: "run-observation", runtime: 4, resolvedAt: "2026-01-01T00:00:00Z" },
 });
 
 const web = ServiceName.make("web");

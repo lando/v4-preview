@@ -3,8 +3,8 @@ import { layer as httpClientLayer } from "@lando/http-client/live";
 
 import { AbsolutePath, AppId, type AppPlan, ProviderId, type ScanPlan, ServiceName } from "@lando/sdk/schema";
 import { UrlScanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { startupScanUrls } from "../../../src/operations/post-start-scan.ts";
 import * as ProviderUrlScanner from "../../../src/subsystems/scanner/live.ts";
 
@@ -39,34 +39,23 @@ afterAll(() => {
   server?.stop(true);
 });
 
-const planWith = (scanner: ScanPlan): AppPlan => ({
-  id: appId,
-  name: "real-scan",
-  slug: "real-scan",
-  root: AbsolutePath.make("/tmp/real-scan"),
-  provider: ProviderId.make(TestRuntimeProvider.id),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "real-socket.test", runtime: 4 },
-  extensions: {},
-  services: {
-    [web]: {
-      name: web,
-      scanner,
-      type: "nginx",
-      provider: ProviderId.make(TestRuntimeProvider.id),
-      environment: {},
-      mounts: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      extensions: {},
-      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "real-socket.test", runtime: 4 },
-      endpoints: [{ kind: "published", protocol: "http", port: 80, publication: {} }],
+const planWith = (scanner: ScanPlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "real-scan",
+    slug: "real-scan",
+    root: AbsolutePath.make("/tmp/real-scan"),
+    provider: ProviderId.make(TestRuntimeProvider.id),
+    services: {
+      [web]: makeServicePlanFixture({
+        name: web,
+        scanner,
+        type: "nginx",
+        provider: ProviderId.make(TestRuntimeProvider.id),
+        endpoints: [{ kind: "published", protocol: "http", port: 80, publication: {} }],
+      }),
     },
-  },
-});
+  });
 
 const scanAgainst = (hostPort: number, scanner: ScanPlan) => {
   const plan = planWith(scanner);

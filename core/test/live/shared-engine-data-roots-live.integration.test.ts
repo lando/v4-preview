@@ -44,7 +44,6 @@ async function allocateRoot(endpoint: string, side: "a" | "b") {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
     ...tempPodmanRootEnv(directory, endpoint),
     LANDO_SCENARIO_E2E_BINARY: binary,
-    LANDO_TELEMETRY_ENABLED: "false",
     HOME: join(directory, "home"),
     CAROOT: join(directory, "ca"),
   };

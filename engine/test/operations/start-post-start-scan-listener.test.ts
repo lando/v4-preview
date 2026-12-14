@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AppPlan } from "@lando/sdk/schema";
 import { UrlScanner } from "@lando/sdk/services";
-import { makeTestUrlScanner } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestUrlScanner } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -9,10 +9,10 @@ import { byTag, makeHarness, plan, web } from "./start-progress-topology-support
 test.each(["ready", "lando-error"] as const)(
   "start's selected provider supplies listener evidence only for %s",
   async (verdict) => {
-    const plannedApp: AppPlan = {
+    const plannedApp: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           endpoints: [
             {
@@ -23,9 +23,10 @@ test.each(["ready", "lando-error"] as const)(
               publication: { hostPort: 3000 },
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     let observations = 0;
     const harness = makeHarness({
       plannedApp,

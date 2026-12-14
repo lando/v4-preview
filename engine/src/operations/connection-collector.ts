@@ -1,6 +1,6 @@
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import type {
-  AppPlan,
+  AppPlanBase,
   RouteEvidence,
   ServiceContainerChange,
   ServiceState,
@@ -38,7 +38,7 @@ export type CollectedService = StartedService;
 export const serviceStateSummary = (row: ServiceAddressObservation): string =>
   `${row.name} (${row.state}${row.runtime?.parked === true ? ", parked" : ""})`;
 
-export const observePlanRoutes = Effect.fnUntraced(function* (plan: AppPlan) {
+export const observePlanRoutes = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const router = yield* Effect.serviceOption(RouterService);
   return router._tag === "Some" && plan.routes.length > 0
     ? yield* router.value
@@ -48,7 +48,7 @@ export const observePlanRoutes = Effect.fnUntraced(function* (plan: AppPlan) {
 });
 
 export const projectObservedServices = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   rows: readonly ServiceAddressObservation[],
   routeEvidence: RouteEvidence | undefined,
 ) => {
@@ -87,14 +87,14 @@ export const projectObservedServices = (
 };
 
 export const collectObservedConnections = Effect.fn("Connections.collectObserved")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   rows: readonly ServiceAddressObservation[],
 ) {
   const routeEvidence = yield* observePlanRoutes(plan);
   return projectObservedServices(plan, rows, routeEvidence);
 });
 
-export const observeService = (plan: AppPlan, runtime: ServiceRuntimeInfo): ObservedService => ({
+export const observeService = (plan: AppPlanBase, runtime: ServiceRuntimeInfo): ObservedService => ({
   name: String(runtime.service),
   runtime,
   state: serviceStateOf(runtime, completionIntentServices(plan).has(String(runtime.service))),
@@ -107,8 +107,8 @@ export const observeService = (plan: AppPlan, runtime: ServiceRuntimeInfo): Obse
 const PLAN_INSPECT_CONCURRENCY = 8;
 
 export const collectPlanObservations = Effect.fn("Connections.observePlan")(function* (
-  plan: AppPlan,
-  completionPlan: AppPlan = plan,
+  plan: AppPlanBase,
+  completionPlan: AppPlanBase = plan,
   selectedProvider?: RuntimeProviderShape,
 ) {
   const provider = selectedProvider ?? (yield* (yield* RuntimeProviderRegistry).select(plan));
@@ -132,9 +132,9 @@ export const collectPlanObservations = Effect.fn("Connections.observePlan")(func
 });
 
 export const collectPlanConnections = Effect.fn("Connections.collectPlan")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   observations?: readonly ObservedService[],
-  completionPlan: AppPlan = plan,
+  completionPlan: AppPlanBase = plan,
 ) {
   const rows = observations ?? (yield* collectPlanObservations(plan, completionPlan));
   return yield* collectObservedConnections(plan, rows);

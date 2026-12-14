@@ -15,7 +15,12 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestFileSyncEngine,
+  TestRouterService,
+  makeAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
 import * as composition from "../../src/composition.ts";
 import { readJournal } from "../../src/operations/accelerated-start-journal.ts";
@@ -34,7 +39,7 @@ import { failureOf } from "../subsystems/healthcheck/support.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const routedPlan: AppPlan = {
+const routedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   routes: [
     {
@@ -46,7 +51,8 @@ const routedPlan: AppPlan = {
       backend: { service: web.name, protocol: "http", port: 3000 },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
 const phases = ["apply", "dependency-gate", "app-build", "routes", "gpg-home", "readiness"] as const;
 for (const phase of phases) {

@@ -8,6 +8,8 @@ import { MissingLiveTestBinaryError, runWithLiveTestRoots } from "./live-test-ro
 const socketEnv = {
   LANDO_TEST_PODMAN_SOCKET: "/unused-fake.sock",
   LANDO_SHELL_PROFILE: "/caller-profile",
+  GIT_CONFIG_GLOBAL: "/caller-gitconfig",
+  XDG_CONFIG_HOME: "/caller-xdg",
   LANDO_SCENARIO_E2E_BINARY: process.execPath,
 };
 const prepared = async () => 0;
@@ -114,6 +116,8 @@ test.each([
           retirements++;
           for (const key of TEST_ROOT_ENV_KEYS) expect(dirname(env[key] ?? "")).toBe(directory);
           expect(dirname(env.LANDO_SHELL_PROFILE ?? "")).toBe(directory);
+          expect(dirname(env.GIT_CONFIG_GLOBAL ?? "")).toBe(directory);
+          expect(dirname(env.XDG_CONFIG_HOME ?? "")).toBe(directory);
           expect(endpoint).toBe(socketEnv.LANDO_TEST_PODMAN_SOCKET);
           return {
             removed: [],
@@ -141,26 +145,27 @@ test.each([
 
 test("a failed root preparation skips the tests, still retires, and reports its status", async () => {
   let ran = false;
-  let retirements = 0;
+  const retirementTelemetry: (string | undefined)[] = [];
   const exit = await runWithLiveTestRoots(
-    { live: true, cwd: import.meta.dir, env: socketEnv },
+    { live: true, cwd: import.meta.dir, env: { ...socketEnv, LANDO_CONFIG__TELEMETRY__ENABLED: "1" } },
     async () => {
       ran = true;
       return 0;
     },
-    async ({ directory }) => {
-      retirements++;
+    async ({ directory, env }) => {
+      retirementTelemetry.push(env.LANDO_CONFIG__TELEMETRY__ENABLED);
       await rm(directory, { recursive: true, force: true });
       return { removed: [], retained: [], failed: [] };
     },
     async ({ env }) => {
+      expect(env.LANDO_CONFIG__TELEMETRY__ENABLED).toBe("0");
       expect(env.LANDO_USER_DATA_ROOT).toBeDefined();
       return 3;
     },
   );
   expect(exit).toBe(3);
   expect(ran).toBe(false);
-  expect(retirements).toBe(1);
+  expect(retirementTelemetry).toEqual(["0"]);
 });
 
 const mustNotRun = (step: string) => async (): Promise<never> => {

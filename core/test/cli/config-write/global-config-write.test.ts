@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { withGlobalMutation } from "@lando/engine/global-app/mutation";
-import { ManagedFileTransactionGuard } from "@lando/sdk/services";
+import { withGlobalMutation } from "@lando/engine/global-app/placement";
+import { PluginRegistry } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 
 import {
@@ -237,20 +237,30 @@ describe("meta global config writes racing an external save", () => {
       const before = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
       const external = `${before}x-external: preserved\n`;
       await seed(before);
-      let checks = 0;
-      const guard = ManagedFileTransactionGuard.of({
-        assertReadable: () =>
-          Effect.promise(async () => {
-            if (++checks === 2) await seed(external);
-          }),
-        ensureConsistent: () => Effect.die("Candidate must not recover"),
-        pending: () => Effect.succeed(null),
-      });
       const write =
         verb === "set"
           ? globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath())
           : globalConfigUnset({ key: "router.httpPort" }, filePath());
-      const result = await run(write.pipe(Effect.provideService(ManagedFileTransactionGuard, guard)));
+      const result = await run(
+        Effect.gen(function* () {
+          const registry = yield* PluginRegistry;
+          let saved = false;
+          return yield* write.pipe(
+            Effect.provideService(PluginRegistry, {
+              ...registry,
+              list: registry.list.pipe(
+                Effect.tap(() =>
+                  Effect.promise(async () => {
+                    if (saved) return;
+                    saved = true;
+                    await seed(external);
+                  }),
+                ),
+              ),
+            }),
+          );
+        }),
+      );
       expect(result.changed).toBe(true);
       expect(await readFileText()).toBe(
         verb === "set"

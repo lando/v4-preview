@@ -1,6 +1,6 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { type AppPlan, type ServiceConfig, ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServiceConfig, ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
 import { GlobalAppService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 
@@ -10,10 +10,14 @@ import {
   withGlobalActivationPolicyGate,
   withGlobalPolicyChange,
 } from "../global-app/activation-scope.ts";
+import { GlobalDistResultSchema } from "../global-app/catalog.ts";
 import { commitGlobalPolicy, prepareGlobalPolicy } from "../global-app/enablement.ts";
 import { GlobalPolicyReconciliationError } from "../global-app/errors.ts";
-import { withGlobalMutation } from "../global-app/mutation.ts";
-import { resolveGlobalPlacement, selectGlobalCreateProvider } from "../global-app/placement.ts";
+import {
+  resolveGlobalPlacement,
+  selectGlobalCreateProvider,
+  withGlobalMutation,
+} from "../global-app/placement.ts";
 import { prepareGlobalConfiguration } from "../global-app/preparation.ts";
 import {
   GlobalReconciliationPending,
@@ -40,7 +44,6 @@ import {
   GlobalConsumerSchema,
   readGlobalConsumerImpact,
 } from "./global-consumers.ts";
-import { GlobalDistResultSchema } from "./global-install.ts";
 import { cleanupDisabledGlobalResources } from "./global-policy-cleanup.ts";
 import { dependencyError } from "./global-policy-cleanup-evidence.ts";
 
@@ -85,7 +88,7 @@ type Operation = GlobalPolicyChangeResult["operation"];
 const dependencyBlockers = (
   resolution: GlobalResolution,
   selected: ReadonlySet<string>,
-  applied?: AppPlan,
+  applied?: AppPlanBase,
   authored?: Readonly<Record<string, ServiceConfig>>,
 ): ReadonlyArray<string> => {
   const enabled = new Map(resolution.entries.map((entry) => [entry.id, entry.enabled]));

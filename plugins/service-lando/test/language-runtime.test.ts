@@ -25,13 +25,14 @@ const fixtures = [
     baseEnv: { GOPATH: "/go", GOCACHE: "/root/.cache/go-build", CGO_ENABLED: "0" },
     excludes: [],
     includeWebroot: false,
+    hasFrameworks: false,
     resolution: {
       base: "lando",
       normalizedConfig: { type: "go:1.22" },
       features: [
         {
           id: "service-lando.go",
-          config: { framework: "none", version: "1.22", port: 8080 },
+          config: { version: "1.22", port: 8080 },
         },
         { id: "lando.env", config: {} },
         { id: "lando.app-mount", config: { target: "/app", excludes: [] } },
@@ -60,6 +61,7 @@ const fixtures = [
     baseEnv: { PYTHONUNBUFFERED: "1", PYTHONDONTWRITEBYTECODE: "1" },
     excludes: ["__pycache__", ".venv"],
     includeWebroot: false,
+    hasFrameworks: true,
     resolution: {
       base: "lando",
       normalizedConfig: { type: "python:3.12" },
@@ -99,6 +101,7 @@ const fixtures = [
     baseEnv: { BUNDLE_PATH: "vendor/bundle" },
     excludes: [".bundle", "vendor/bundle"],
     includeWebroot: true,
+    hasFrameworks: true,
     resolution: {
       base: "lando",
       normalizedConfig: { type: "ruby:3.3" },
@@ -128,7 +131,7 @@ const fixtures = [
 ] as const;
 
 const FeatureConfig = Schema.Struct({
-  framework: Schema.Literal("none"),
+  framework: Schema.optionalKey(Schema.Literal("none")),
   version: Schema.String,
   port: Schema.Number,
   webroot: Schema.optionalKey(Schema.String),
@@ -158,22 +161,19 @@ const mountIntents = (
 };
 
 for (const fixture of fixtures) {
-  const factory = makeLanguageRuntime({
+  const defaultPreset = {
+    daemon: fixture.displayName,
+    variables: ["PORT"] as const,
+    port: fixture.resolution.features[0].config.port,
+    webroot: "/app",
+    env: new Map<string, string>(),
+  };
+  const baseSpec = {
     language: fixture.language,
     displayName: fixture.displayName,
-    versions: [fixture.version],
+    versions: [fixture.version] as readonly string[],
     artifacts: { [fixture.version]: fixture.artifact },
     artifactFor: () => fixture.artifact,
-    frameworks: ["none"],
-    presets: {
-      none: {
-        daemon: fixture.displayName,
-        variables: ["PORT"],
-        port: fixture.resolution.features[0].config.port,
-        webroot: "/app",
-        env: new Map(),
-      },
-    },
     baseEnv: fixture.baseEnv,
     mountExcludes: fixture.excludes,
     includeWebrootInFeatureConfig: fixture.includeWebroot,
@@ -181,11 +181,27 @@ for (const fixture of fixtures) {
     featureId: `service-lando.${fixture.language}`,
     priority: 600,
     featureSchema: FeatureConfig,
-    configFor: (ctx) => Schema.decodeUnknownSync(FeatureConfig)(ctx.config),
     applyFallback: `service-lando.${fixture.language} failed to apply`,
-    resolveFallback: (version) => `Failed to resolve ${fixture.language}:${version}`,
+    resolveFallback: (version: string) => `Failed to resolve ${fixture.language}:${version}`,
     ...("launchers" in fixture.resolution ? { launchers: fixture.resolution.launchers } : {}),
-  });
+  };
+  const factory = fixture.hasFrameworks
+    ? makeLanguageRuntime<string, "none">({
+        ...baseSpec,
+        frameworks: ["none"] as const,
+        presets: { none: defaultPreset },
+        configFor: (ctx) => Schema.decodeUnknownSync(FeatureConfig)(ctx.config),
+      })
+    : makeLanguageRuntime<string, never>({
+        ...baseSpec,
+        frameworks: [] as const,
+        presets: {},
+        defaultPreset,
+        configFor: (ctx) => {
+          const { version, port, webroot } = Schema.decodeUnknownSync(FeatureConfig)(ctx.config);
+          return webroot === undefined ? { version, port } : { version, port, webroot };
+        },
+      });
 
   for (const [source, serviceType, feature] of [
     ["module", fixture.serviceType, fixture.serviceFeature],
@@ -275,10 +291,14 @@ for (const fixture of fixtures) {
     expect(() => factory.validateVersion(`${fixture.language}:bad`, version)).toThrow(
       `Unsupported ${fixture.displayName} version "bad".`,
     );
-    expect(factory.validateFramework(undefined)).toBe("none");
-    expect(() => factory.validateFramework("bad")).toThrow(
-      `Unsupported ${fixture.displayName} framework "bad".`,
-    );
+    expect(factory.validateFramework(undefined)).toBe(fixture.hasFrameworks ? "none" : undefined);
+    const expectedFrameworkMessage = fixture.hasFrameworks
+      ? `Unsupported ${fixture.displayName} framework "bad".`
+      : `${fixture.displayName} has no framework presets (got "bad").`;
+    const expectedFrameworkSuggestion = fixture.hasFrameworks
+      ? "Set framework to one of: none (got bad)."
+      : `Remove framework: from this ${fixture.displayName} service.`;
+    expect(() => factory.validateFramework("bad")).toThrow(expectedFrameworkMessage);
     const invalidVersion = Effect.runSync(
       Effect.result(
         serviceTypeResolve(fixture.language, "fallback", () =>
@@ -303,8 +323,8 @@ for (const fixture of fixtures) {
       expect(invalidFramework.failure.issues).toEqual([
         {
           path: ["framework"],
-          message: `Unsupported ${fixture.displayName} framework "bad".`,
-          suggestion: "Set framework to one of: none (got bad).",
+          message: expectedFrameworkMessage,
+          suggestion: expectedFrameworkSuggestion,
         },
       ]);
   });

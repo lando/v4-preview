@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { PluginDescriptorMismatchError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, type AppliedAppPlan } from "@lando/sdk/schema";
 import { AppPlanSanitizer, ContainerHelperAssets } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 describe("AppPlanSanitizer tag", () => {
   test("resolves via Effect.provideService roundtrip", async () => {
-    const plan = { id: "demo" } as unknown as AppPlan;
-    const sanitized = { id: "clean" } as unknown as AppPlan;
+    const plan = { id: "demo" } as unknown as AppPlanBase;
+    const sanitized = { id: "clean" } as unknown as AppliedAppPlan;
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {

@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { reapTempRoots } from "@lando/engine/testing/temp-root-reap";
 import {
   type RetirementResult,
   TEMP_PODMAN_ROOT_SETUP_ARGS,
@@ -188,13 +189,50 @@ export async function runWithLiveTestRoots(
 }
 
 if (import.meta.main) {
-  const [command, directory] = Bun.argv.slice(2);
+  const [command, directory, under, yes, ...extra] = Bun.argv.slice(2);
   const endpoint = process.env.LANDO_TEST_PODMAN_SOCKET;
+  if (
+    command === "reap" &&
+    directory === "--under" &&
+    under &&
+    !under.startsWith("--") &&
+    (yes === undefined || yes === "--yes") &&
+    extra.length === 0 &&
+    endpoint
+  ) {
+    try {
+      const { reports, exitCode } = await reapTempRoots({
+        under,
+        yes: yes === "--yes",
+        endpoint,
+        env: process.env,
+      });
+      if (reports.length === 0) console.log("No orphaned resources found.");
+      for (const { root, entries } of reports) {
+        console.log(root);
+        for (const { resource, outcome } of entries) {
+          const { kind, name, id, state } = resource;
+          const identity = name && name !== id ? `${name} (${id})` : id;
+          const status = state ? ` [${state}]` : "";
+          const action = outcome.kind === "candidate" ? "" : ` — ${outcome.kind}`;
+          const reason = outcome.kind === "failed" ? `: ${outcome.reason}` : "";
+          console.log(`  ${kind} ${identity}${status}${action}${reason}`);
+        }
+      }
+      if (reports.length > 0 && yes === undefined)
+        console.log("Dry run; pass --yes to remove these resources.");
+      process.exit(exitCode);
+    } catch (error) {
+      console.error(`Cannot reap test roots: ${causeMessage(error)}`);
+      process.exit(1);
+    }
+  }
   if (command !== "retire" || directory === undefined || !endpoint) {
     console.error(
       "usage: LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directory>\n" +
-        "Retires roots laid out as <directory>/lando_user_data_root, lando_user_conf_root, " +
-        "lando_user_cache_root, and lando_system_plugin_root.",
+        "       LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts reap --under <directory> [--yes]\n" +
+        "Retire purges an existing set of temporary roots. Reap lists orphaned resources under an explicit\n" +
+        "disposable directory and removes them only with --yes.",
     );
     process.exit(2);
   }

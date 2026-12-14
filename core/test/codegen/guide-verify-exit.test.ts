@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { emitGuideScenarioTests, parseGuideScenarioAst } from "../../../scripts/build-guide-scenarios.ts";
 
 test.each([0, 1])(
-  "command verification enforces a declared nonzero exit against actual %s",
+  "command verification enforces a declared nonzero exit against actual %d",
   async (actual) => {
     // Given: an executable command verification that expects a nonzero report exit.
     const root = await mkdtemp(join(tmpdir(), "lando-guide-verify-exit-"));

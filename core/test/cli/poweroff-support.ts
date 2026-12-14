@@ -1,7 +1,7 @@
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { globalTeardownHarness } from "@lando/engine/testing/global-teardown";
 import { LandofileValidationError, ProviderUnavailableError, ScratchAppError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlanBase, type AppliedAppPlan, ProviderId } from "@lando/sdk/schema";
 import type {
   AppliedOrphanGroup,
   BringDownOptions,
@@ -14,7 +14,6 @@ import {
   ConfigService,
   EventService,
   LandofileService,
-  ManagedFileTransactionGuard,
   RuntimeProviderRegistry,
   ScratchAppService,
 } from "@lando/sdk/services";
@@ -43,7 +42,7 @@ const fakeConfigService = (dataRoot: string) =>
 export interface PoweroffFixtureInput {
   readonly dataRoot: string;
   readonly services?: ReadonlyArray<ServiceRuntimeInfo>;
-  readonly appliedPlans?: ReadonlyArray<AppPlan>;
+  readonly appliedPlans?: ReadonlyArray<AppliedAppPlan>;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly scratch?: ReadonlyArray<ScratchSummary>;
   readonly scratchFailure?: boolean;
@@ -61,7 +60,7 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
     appliedPlans: Effect.succeed([]),
     list: () => Effect.succeed([]),
     listVolumes: () => Effect.succeed([]),
-    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.gen(function* () {
         calls.push(
           `${options.containers === "stop" ? "stop" : "destroy"}:${String(target.plan?.root ?? target.app)}`,
@@ -200,14 +199,6 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
   );
   const layer = Layer.mergeAll(
     teardown.layer,
-    Layer.succeed(
-      ManagedFileTransactionGuard,
-      ManagedFileTransactionGuard.of({
-        assertReadable: () => Effect.void,
-        ensureConsistent: () => Effect.void,
-        pending: () => Effect.succeed(null),
-      }),
-    ),
     fakeConfigService(input.dataRoot),
     scratch,
     runtime,

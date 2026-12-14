@@ -8,55 +8,38 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { bringUp } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
 const ctx = { providerId: "lando", remediation: "Retry.", env: {} } as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
-  source: "container-runtime/create-preflight.test.ts",
-  runtime: 4 as const,
-};
-
 type ServiceOverrides = Partial<Pick<ServicePlan, "healthcheck" | "mounts" | "extensions">>;
 
-const service = (name: string, overrides: ServiceOverrides = {}): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "generic",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "alpine:3.20" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...overrides,
-});
+const service = (name: string, overrides: ServiceOverrides = {}): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "generic",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "alpine:3.20" },
+    ...overrides,
+  });
 
 /** The first service is valid; only the second carries the value its create request cannot hold. */
 const planWithInvalidSecond = (worker: ServiceOverrides): AppPlan => {
   const web = service("web");
   const invalid = service("worker", worker);
-  return {
+  return makeExecutableAppPlanFixture({
     id: AppId.make("create-preflight"),
-    valueModel: 1,
     name: "Create Preflight",
     slug: "create-preflight",
     root: AbsolutePath.make("/tmp/lando-create-preflight"),
     provider: providerId,
     services: { [web.name]: web, [invalid.name]: invalid },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const recordingApi = () => {

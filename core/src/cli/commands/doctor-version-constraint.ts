@@ -8,6 +8,7 @@ import {
   evaluateVersionConstraints,
   isVersionConstraintSkipped,
 } from "@lando/landofile/version-constraint";
+import { isPathWithin } from "@lando/paths";
 import { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Result, Schema } from "effect";
@@ -56,7 +57,7 @@ const failedLoadResult = Effect.fnUntraced(function* (
 const relativeSource = (appRoot: string, source: string): string => {
   if (source === ".lando.yml") return source;
   const relativePath = relative(appRoot, source);
-  return relativePath === "" || relativePath.startsWith("..") ? source : relativePath;
+  return relativePath === "" || !isPathWithin(appRoot, source) ? source : relativePath;
 };
 
 const formatConstraintEntry = (

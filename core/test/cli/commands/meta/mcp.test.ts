@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { listAppStorage } from "@lando/engine/operations/storage-list";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { APP_CONFIG_MCP_UNSAFE_IDS } from "@lando/mcp/allowlist";
-import type { McpCommandEntry } from "@lando/mcp/registry";
+import { type McpCommandEntry, deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
@@ -17,7 +17,7 @@ import { ConfigService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Result } from "effect";
 import { BuiltInCommandCatalog } from "../../../../src/cli/built-in-command-catalog-service.ts";
 import { builtInCommandEntries } from "../../../../src/cli/built-in-command-registry.ts";
-import { metaMcpSpec } from "../../../../src/cli/command-specs/meta/mcp.ts";
+import { metaMcpSpec } from "../../../../src/cli/command-specs/meta-mcp.ts";
 import {
   type McpCommandRegistry,
   classifyMcpServeStartup,
@@ -32,6 +32,7 @@ import { MCP_BUILT_IN_COMMAND_FACTS } from "../../../../src/cli/commands/meta/mc
 import { runCli } from "../../../../src/cli/index.ts";
 import { serviceLayer } from "../../../../src/mcp-command-executor";
 import { CliInvocation } from "../../../../src/runtime/invocation-context";
+import { loadedBuiltIns } from "../../../_support/built-in-specs.ts";
 import {
   atApp,
   storageTestApp,
@@ -60,7 +61,7 @@ const registry: McpCommandRegistry = {
 
 const appConfigUnsafeIds = APP_CONFIG_MCP_UNSAFE_IDS;
 
-const fullRegistry = (): McpCommandRegistry => mcpRegistryFromBuiltIns(builtInCommandEntries);
+const fullRegistry = (): McpCommandRegistry => mcpRegistryFromBuiltIns(loadedBuiltIns);
 
 const resetId = "app:storage:reset";
 
@@ -381,10 +382,7 @@ describe("native meta:mcp dispatch", () => {
 describe("metaMcpSpec", () => {
   test("runs the real programmatic list operation from the injected built-in catalog", async () => {
     // Given
-    const catalogLayer = Layer.succeed(
-      BuiltInCommandCatalog,
-      BuiltInCommandCatalog.of({ entries: builtInCommandEntries }),
-    );
+    const catalogLayer = BuiltInCommandCatalog.layerWith(builtInCommandEntries);
     const input = { argv: [], args: {}, flags: { list: true }, parsedArgv: [] };
 
     // When
@@ -529,6 +527,17 @@ describe("mcpFlagsFromParsed", () => {
 });
 
 describe("mcpRegistryFromBuiltIns", () => {
+  test("doctor neither advertises nor validates its CLI-only template-runs selector", () => {
+    const doctor = fullRegistry().commandEntries.find(({ spec }) => spec.id === "meta:doctor")?.spec;
+    if (doctor === undefined) throw new Error("missing MCP doctor");
+    expect(JSON.stringify(deriveToolInputSchema(doctor))).not.toContain("template-runs");
+    expect(() => validateToolInput(doctor, { flags: { section: ["template-runs"] } })).toThrow(
+      McpToolInputError,
+    );
+    expect(validateToolInput(doctor, { flags: { section: ["network-trust"] } }).flags).toEqual({
+      section: ["network-trust"],
+    });
+  });
   test("projects registered built-in command specs", () => {
     const spec = entry("app:info", "Show app info").spec;
     const registry = mcpRegistryFromBuiltIns([{ spec }]);

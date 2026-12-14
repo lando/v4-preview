@@ -1,77 +1,64 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as tooling from "@lando/engine/operations/tooling";
 import { effectiveBootstrapForCommand } from "@lando/engine/runtime/cli-options";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { EventService, type EventServiceShape, type LandoEvent } from "@lando/sdk/services";
 import { Effect, Layer, Queue, Stream } from "effect";
+import { builtInMeta } from "../../src/cli/built-in-command-meta.ts";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { runMetaVersion } from "../../src/cli/cli-adapters/meta-plugin.ts";
-import { landoSpecForId } from "../../src/cli/compiled-argv.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
+import { compiledCommandInputFromArgv, createInvocationSnapshot } from "../../src/cli/command-input.ts";
 import * as compiledRuntime from "../../src/cli/compiled-runtime.ts";
-import {
-  activeCommandId,
-  beginNestedCommandInvocation,
-  getActiveCommandInvocation,
-  resetActiveCommandInvocation,
-  setActiveCommandId,
-} from "../../src/cli/compiled-runtime.ts";
 import { runDynamicTooling } from "../../src/cli/dynamic-tooling.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-
-afterEach(() => {
-  setActiveCommandId("cli:unknown");
-  resetActiveCommandInvocation("cli:unknown", []);
-});
+import { runBuiltInCommand } from "../../src/cli/run-built-in-command.ts";
+import { builtInSpec } from "../_support/built-in-specs.ts";
 
 describe("CLI lifecycle adapters", () => {
-  test("meta version replaces stale invocation identity when called directly", async () => {
+  test("meta:version passes a fresh canonical invocation snapshot to runCompiledCommand", async () => {
     // Given
+    const entry = resolveBuiltInCommand("meta:version");
+    if (entry === undefined) throw new Error("Missing built-in meta:version entry");
     const runCompiledCommand = spyOn(compiledRuntime, "runCompiledCommand").mockResolvedValue();
-    setActiveCommandId("--version");
-    resetActiveCommandInvocation("--version", ["stale"]);
 
     // When
     try {
-      await runMetaVersion();
+      await runBuiltInCommand(entry, { argv: [], tailStart: 0 });
     } finally {
+      const options = runCompiledCommand.mock.calls[0]?.[3];
       runCompiledCommand.mockRestore();
-    }
 
-    // Then
-    expect(activeCommandId()).toBe("meta:version");
-    const invocation = getActiveCommandInvocation();
-    expect(invocation).toMatchObject({
-      commandId: "meta:version",
-      argv: [],
-    });
-    expect(typeof invocation?.invocationId).toBe("string");
-    expect(invocation?.invocationId?.length).toBeGreaterThan(0);
-    expect(invocation?.parentInvocationId).toBeUndefined();
+      // Then
+      expect(options?.commandId).toBe("meta:version");
+      expect(options?.invocation).toMatchObject({
+        commandId: "meta:version",
+        argv: [],
+      });
+      expect(typeof options?.invocation?.invocationId).toBe("string");
+      expect(options?.invocation?.invocationId?.length).toBeGreaterThan(0);
+      expect(options?.invocation?.parentInvocationId).toBeUndefined();
+    }
   });
 
-  test("dynamic tooling replaces stale identity without retaining pre-admission values", async () => {
+  test("dynamic tooling passes a clean canonical command identity without pre-admission values", async () => {
     // Given
     const runCompiledCommand = spyOn(compiledRuntime, "runCompiledCommand").mockResolvedValue();
-    setActiveCommandId("stale:command");
-    resetActiveCommandInvocation("stale:command", ["stale"]);
 
     // When
     try {
       await runDynamicTooling(["missing-lifecycle-test-tool", "--verbose", "target"]);
     } finally {
+      const options = runCompiledCommand.mock.calls[0]?.[3];
       runCompiledCommand.mockRestore();
-    }
 
-    // Then
-    expect(activeCommandId()).toBe("app:missing-lifecycle-test-tool");
-    expect(getActiveCommandInvocation()).toMatchObject({
-      commandId: "app:missing-lifecycle-test-tool",
-      argv: [],
-      flags: {},
-      args: {},
-    });
+      // Then
+      expect(options?.commandId).toBe("app:missing-lifecycle-test-tool");
+      expect(options?.invocation).toMatchObject({
+        commandId: "app:missing-lifecycle-test-tool",
+        argv: [],
+        flags: {},
+        args: {},
+      });
+    }
   });
 
   test("dynamic tooling consumes only Lando's leading separator", async () => {
@@ -81,7 +68,7 @@ describe("CLI lifecycle adapters", () => {
     );
     try {
       await runDynamicTooling(["drush", "--", "status", "--format=json", "--", "literal argument"]);
-      expect(getActiveCommandInvocation()).toMatchObject({
+      expect(runCompiledCommand.mock.calls[0]?.[3]?.invocation).toMatchObject({
         commandId: "app:drush",
         argv: [],
         flags: {},
@@ -93,7 +80,7 @@ describe("CLI lifecycle adapters", () => {
       });
 
       await runDynamicTooling(["drush", "status", "--", "--format=json"]);
-      expect(getActiveCommandInvocation()).toMatchObject({
+      expect(runCompiledCommand.mock.calls[1]?.[3]?.invocation).toMatchObject({
         commandId: "app:drush",
         argv: [],
         flags: {},
@@ -111,43 +98,31 @@ describe("CLI lifecycle adapters", () => {
 
   test("compiled alias input retains the canonical command identity", () => {
     // Given
-    const commandId = resolveBuiltInCommand("start")?.spec.id ?? "cli:unknown";
-    setActiveCommandId(commandId);
-    resetActiveCommandInvocation(commandId, []);
+    const commandId = resolveBuiltInCommand("start")?.id ?? "cli:unknown";
 
     // When
     const input = compiledCommandInputFromArgv(commandId, []);
+    const snapshot = createInvocationSnapshot(commandId, input);
 
     // Then
     expect(input.args).toEqual({});
-    expect(getActiveCommandInvocation()).toMatchObject({
+    expect(snapshot).toMatchObject({
       commandId: "app:start",
       argv: [],
       args: {},
     });
   });
 
-  test("nested command invocation carries outer id as parent", () => {
-    resetActiveCommandInvocation("app:start", ["--yes"]);
-    const outer = getActiveCommandInvocation();
-    expect(outer?.invocationId).toBeDefined();
-    const nested = beginNestedCommandInvocation("app:rebuild", []);
-    expect(nested.commandId).toBe("app:rebuild");
-    expect(nested.invocationId).toBeDefined();
-    expect(nested.invocationId).not.toBe(outer?.invocationId);
-    expect(nested.parentInvocationId).toBe(outer?.invocationId);
-  });
-
   test("representative command specs retain every lifecycle bootstrap depth", () => {
     // Given / When
     const declarations = [
-      ["meta:version", landoSpecForId("meta:version")?.bootstrap],
-      ["meta:update", landoSpecForId("meta:update")?.bootstrap],
-      ["meta:setup", landoSpecForId("meta:setup")?.bootstrap],
-      ["app:start", landoSpecForId("app:start")?.bootstrap],
+      ["meta:version", builtInSpec("meta:version").bootstrap],
+      ["meta:update", builtInSpec("meta:update").bootstrap],
+      ["meta:setup", builtInSpec("meta:setup").bootstrap],
+      ["app:start", builtInSpec("app:start").bootstrap],
       // meta:doctor deliberately declares `none` and builds the provider runtime
       // itself so a bootstrap failure degrades to a self check (doctor-bootstrap.ts).
-      ["meta:doctor", landoSpecForId("meta:doctor")?.bootstrap],
+      ["meta:doctor", builtInSpec("meta:doctor").bootstrap],
     ];
 
     // Then
@@ -158,11 +133,11 @@ describe("CLI lifecycle adapters", () => {
       ["app:start", "app"],
       ["meta:doctor", "none"],
     ]);
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:version"]?.spec.bootstrap).toBe("none");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:update"]?.spec.bootstrap).toBe("plugins");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["meta:mcp"]?.spec.bootstrap).toBe("plugins");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["apps:list"]?.spec.bootstrap).toBe("minimal");
-    expect(COMMAND_REGISTRY_MANIFEST.commands["app:config:translate"]?.spec.bootstrap).toBe("plugins");
+    expect(builtInMeta("meta:version").bootstrap).toBe("none");
+    expect(builtInMeta("meta:update").bootstrap).toBe("plugins");
+    expect(builtInMeta("meta:mcp").bootstrap).toBe("plugins");
+    expect(builtInMeta("apps:list").bootstrap).toBe("minimal");
+    expect(builtInMeta("app:config:translate").bootstrap).toBe("plugins");
   });
 
   test("notification policy promotes configured lower tiers without changing cold declarations", () => {
@@ -198,7 +173,7 @@ describe("CLI lifecycle adapters", () => {
       "meta:uninstall",
     ];
 
-    expect(ids.filter((id) => landoSpecForId(id)?.completion === undefined)).toEqual([]);
+    expect(ids.filter((id) => builtInSpec(id).completion === undefined)).toEqual([]);
   });
 
   test("result-driven plugin commands publish and apply their nonzero lifecycle exit code", async () => {
@@ -219,9 +194,9 @@ describe("CLI lifecycle adapters", () => {
         waitForAny: () => Effect.never,
         query: () => Effect.succeed([]),
       });
-      const spec = landoSpecForId(id);
-      const completion = spec?.completion;
-      if (completion === undefined || spec === undefined) throw new Error(`${id} lacks completion`);
+      const spec = builtInSpec(id);
+      const completion = spec.completion;
+      if (completion === undefined) throw new Error(`${id} lacks completion`);
 
       // When
       await runWithRendererHandling(Effect.succeed({ exitCode: 17 }), {

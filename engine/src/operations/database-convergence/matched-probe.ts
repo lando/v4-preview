@@ -135,6 +135,7 @@ export const matchedBatch = (input: {
     `mongodb://${encodeURIComponent(user)}:${encodeURIComponent(password)}@127.0.0.1:${port}/admin?directConnection=true&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000`;
   return {
     argv: ["sh", "-ec", `${batches[family]}\nprintf 'lando-matched\\n'`],
+    helper: true,
     env: {
       PORT: String(port),
       FAMILY: family,

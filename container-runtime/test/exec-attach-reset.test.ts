@@ -4,7 +4,8 @@ import { identityRedactor } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ExecChunk } from "@lando/sdk/services";
-import { DateTime, Deferred, Effect, Fiber, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import type { EngineHttpApi } from "../src/engine-api.ts";
@@ -18,39 +19,21 @@ const fixture = () => {
   const app = AppId.make("attach-reset");
   const service = ServiceName.make("app");
   const provider = ProviderId.make("lando");
-  const metadata = {
-    source: "exec-attach-reset.test.ts",
-    resolvedAt: DateTime.makeUnsafe("2026-10-13T00:00:00Z"),
-    runtime: 4 as const,
-  };
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: app,
     name: "attach-reset",
     slug: "attach-reset",
     root: AbsolutePath.make("/tmp/attach-reset"),
     provider,
-    metadata,
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
     services: {
-      [service]: {
+      [service]: makeServicePlanFixture({
         name: service,
         type: "compose",
         provider,
         artifact: { kind: "ref", ref: "alpine:3.20" },
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
-      },
+      }),
     },
-  };
+  });
   const request: EngineHttpApi["request"] = (input) =>
     Effect.succeed({
       status: 200,

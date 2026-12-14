@@ -95,6 +95,12 @@ const isAppStepSources = (path: ValidationIssuePath): boolean =>
 const APP_STEP_SOURCES_SUGGESTION =
   "Move sources to a build.artifact step, which copies the repository into the image. A build.app step runs in the started container with your SSH agent, so it can run git clone itself.";
 
+const isServiceArtifactKey = (path: ValidationIssuePath): boolean =>
+  path.length === 3 && path[0] === "services" && path[2] === "artifact";
+
+const SERVICE_ARTIFACT_SUGGESTION =
+  'Use image: for an existing image, build.context/build.dockerfile or build.dockerfile_inline to build from a Dockerfile, or build.artifact to add build steps. "artifact" is not a service-level key.';
+
 const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
   if (issue.path[0] === "services" && issue.path.length > 2) {
     const servicePath = issue.path.slice(2).map(String);
@@ -201,6 +207,7 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
     case "Unexpected":
       return (
         (isAppStepSources(path) ? APP_STEP_SOURCES_SUGGESTION : undefined) ??
+        (isServiceArtifactKey(path) ? SERVICE_ARTIFACT_SUGGESTION : undefined) ??
         serviceKeyHomeSuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
         issue.suggestion ??

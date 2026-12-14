@@ -1,6 +1,6 @@
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { AppPlacementError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { AppId, type AppPlan, AppRef, type ProviderId, isActiveRunStatus } from "@lando/sdk/schema";
+import { AppId, type AppPlanBase, AppRef, type ProviderId, isActiveRunStatus } from "@lando/sdk/schema";
 import { GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { resolveAppPlacement } from "../providers/app-placement.ts";
@@ -17,7 +17,7 @@ export const SetupProviderSwitchResultSchema = Schema.Struct({
 });
 export type SetupProviderSwitchResult = typeof SetupProviderSwitchResultSchema.Type;
 
-const appRef = (plan: AppPlan): AppRef => ({
+const appRef = (plan: AppPlanBase): AppRef => ({
   kind: Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY) ? "scratch" : "user",
   id: plan.id,
   root: plan.identity?.appRoot ?? plan.root,

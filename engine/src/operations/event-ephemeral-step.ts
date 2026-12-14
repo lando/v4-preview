@@ -3,6 +3,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type AppPlanBase,
   type LandofileEventName,
   type MountPlan,
   ServiceName,
@@ -61,8 +62,8 @@ const oneOffMounts = (mounts: ReadonlyArray<MountPlan>, certificates: string): R
  * and its mounts made ready for a container that runs before or after the service. The build uses
  * the enclosing operation's refresh, which the operation's own build then does not repeat.
  */
-const ephemeralServicePlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+const ephemeralServicePlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   service: ServicePlan,
   builds: Option.Option<BuildOrchestrator["Service"]>,
   provider: Parameters<typeof withBuildProvider>[1],
@@ -76,7 +77,7 @@ const ephemeralServicePlan = Effect.fnUntraced(function* (
     );
   const parent = clonedServiceParent(service);
   const parentPlan = parent === undefined ? undefined : plan.services[ServiceName.make(parent)];
-  const narrowed: AppPlan = {
+  const narrowed: P = {
     ...plan,
     services: {
       ...(parentPlan === undefined ? {} : { [parentPlan.name]: parentPlan }),
@@ -101,7 +102,7 @@ const ephemeralServicePlan = Effect.fnUntraced(function* (
 });
 
 /** Whether any service of the app is up; inspection that cannot tell counts as up, keeping its relays. */
-const appHasLiveService = (plan: AppPlan, provider: RuntimeProviderShape) =>
+const appHasLiveService = (plan: AppPlanBase, provider: RuntimeProviderShape) =>
   Effect.forEach(Object.values(plan.services), (service) =>
     provider.inspect({ app: plan.id, service: service.name, plan }).pipe(
       Effect.map((observed) => !isDownRunStatus(observed.status)),
@@ -190,7 +191,7 @@ const withStepOverlays = Effect.fnUntraced(function* <E, R>(
  * runs it uncoordinated.
  */
 const withServiceVolumeCoordination = Effect.fnUntraced(function* <A, E, R>(
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan | undefined,
   provider: RuntimeProviderShape,
   body: Effect.Effect<A, E, R>,

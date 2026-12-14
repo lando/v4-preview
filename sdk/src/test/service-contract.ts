@@ -1,10 +1,8 @@
 import { Cause, DateTime, Effect, Exit, Result, Schema } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
-import { canonicalJson } from "../digest/index.ts";
 
 import {
   type DatabaseConnection,
-  type Environment,
   type EnvironmentValue,
   LandofileShape,
   LogSource,
@@ -15,11 +13,6 @@ import {
   landoServiceStoreName,
 } from "../schema/index.ts";
 import type {
-  AppFeatureContext,
-  AppFeatureDefinition,
-  AppFeatureServiceMutators,
-  AppFeatureServiceView,
-  ClonedServiceRequest,
   ServiceAppMountIntent,
   ServiceBuildStepIntent,
   ServiceFeatureContext,
@@ -29,8 +22,10 @@ import type {
   ServiceTypeInput,
   ServiceTypeResolution,
 } from "../services/index.ts";
-import { ContractFailure, isNonEmptyString } from "./_shared.ts";
-import { appEndpointDeclarations, serviceEndpointDeclarations } from "./endpoint-declaration-contract.ts";
+import { ContractFailure, isNonEmptyString, providerCapabilityReads } from "./_shared.ts";
+import { serviceEndpointDeclarations } from "./endpoint-declaration-contract.ts";
+
+export * from "./app-feature-contract.ts";
 
 export const TestServiceType: ServiceType = {
   id: "test",
@@ -251,8 +246,6 @@ const serviceFeatureFailure = (assertion: string, details?: unknown): ContractFa
 
 const requireServiceFeature = (condition: boolean, assertion: string, details?: unknown) =>
   condition ? Effect.void : Effect.fail(serviceFeatureFailure(assertion, details));
-
-const providerCapabilityReads = new Set(["capabilities", "provider", "providerId"]);
 
 const hasRealizationDecision = (intent: unknown): boolean =>
   typeof intent === "object" && intent !== null && "realization" in intent;
@@ -519,307 +512,4 @@ export const runServiceFeatureContract = Effect.fnUntraced(function* (
     "service feature apply is deterministic/idempotent",
     { first: firstDraft, second: secondDraft },
   );
-});
-
-const appFeatureFailure = (assertion: string, details?: unknown): ContractFailure =>
-  new ContractFailure({
-    message: `AppFeature contract failed: ${assertion}`,
-    assertion,
-    details,
-  });
-
-const requireAppFeature = (condition: boolean, assertion: string, details?: unknown) =>
-  condition ? Effect.void : Effect.fail(appFeatureFailure(assertion, details));
-
-/** A resolved service draft the app-feature contract evaluates selectors against. */
-export interface AppFeatureContractService {
-  readonly serviceName: string;
-  readonly serviceType: string;
-  readonly base?: "l337" | "lando";
-  readonly framework?: string;
-  readonly primary?: boolean;
-  readonly featureIds?: ReadonlyArray<string>;
-  readonly environment?: Environment;
-  /** Extra resolved-config fields a feature may read, merged over `{ type: serviceType }`. */
-  readonly normalizedConfig?: ServiceConfig;
-  readonly connection?: DatabaseConnection;
-}
-
-/** Input the app-feature contract uses to execute a single app feature. */
-export interface AppFeatureContractHarness {
-  readonly feature: AppFeatureDefinition;
-  readonly services: ReadonlyArray<AppFeatureContractService>;
-  readonly expectNoActivation?: boolean;
-  readonly appName?: string;
-  readonly appRoot?: string;
-  readonly config?: Readonly<Record<string, unknown>>;
-  /** Receives the clone requests `apply` recorded, after the replay assertions pass. */
-  readonly onRecordedClones?: (clones: ReadonlyArray<ClonedServiceRequest>) => void;
-}
-
-interface RecordedAppFeatureService {
-  readonly view: AppFeatureServiceView;
-  readonly env: Map<string, EnvironmentValue>;
-  mutated: boolean;
-}
-
-const matchesActivation = (feature: AppFeatureDefinition, service: AppFeatureContractService): boolean => {
-  const match = feature.activatedBy?.services;
-  if (match === undefined) return true;
-  const typeOk = match.type === undefined || service.serviceType === match.type;
-  const featureOk = match.hasFeature === undefined || (service.featureIds ?? []).includes(match.hasFeature);
-  return typeOk && featureOk;
-};
-
-const matchesSelectors = (feature: AppFeatureDefinition, service: AppFeatureContractService): boolean => {
-  const selectors = feature.selectors;
-  if (selectors === undefined) return true;
-  if (selectors.types?.includes(service.serviceType)) return true;
-  if (service.framework !== undefined && selectors.framework?.includes(service.framework)) return true;
-  if (selectors.hasFeature?.some((id) => (service.featureIds ?? []).includes(id))) return true;
-  if (selectors.names?.includes(service.serviceName)) return true;
-  return false;
-};
-
-const makeRecordingAppFeatureContext = (
-  input: AppFeatureContractHarness,
-  options?: { readonly forceNoSelection?: boolean },
-) => {
-  const selectedNames =
-    options?.forceNoSelection === true
-      ? []
-      : input.services
-          .filter((service) => matchesSelectors(input.feature, service))
-          .map((service) => service.serviceName);
-  const selectedSet = new Set(selectedNames);
-
-  const records = new Map<string, RecordedAppFeatureService>();
-  const forbiddenReads = new Set<string>();
-  for (const service of input.services) {
-    const view: AppFeatureServiceView = {
-      serviceName: service.serviceName,
-      serviceType: service.serviceType,
-      base: service.base ?? "lando",
-      framework: service.framework,
-      primary: service.primary ?? false,
-      featureIds: service.featureIds ?? [],
-      normalizedConfig: { type: service.serviceType, ...service.normalizedConfig },
-      ...(service.connection === undefined ? {} : { connection: service.connection }),
-    };
-    records.set(service.serviceName, {
-      view,
-      env: new Map(Object.entries(service.environment ?? {})),
-      mutated: false,
-    });
-  }
-
-  const ledger = new Map<string, EnvironmentValue>();
-  const conflicts: Array<{ readonly service: string; readonly key: string }> = [];
-  const clones: Array<ClonedServiceRequest> = [];
-
-  const mutatorsFor = (serviceName: string): AppFeatureServiceMutators => {
-    const record = records.get(serviceName);
-    const recordMutation = () => {
-      if (record !== undefined) record.mutated = true;
-    };
-    const view = record?.view ?? {
-      serviceName,
-      serviceType: "unknown",
-      base: "lando",
-      primary: false,
-      featureIds: [],
-      normalizedConfig: { type: "unknown" },
-    };
-    return {
-      service: view,
-      addEnv: (name, value) => {
-        const ledgerKey = `${serviceName}\u0000${name}`;
-        const existing = ledger.get(ledgerKey);
-        if (existing !== undefined && canonicalJson(existing) !== canonicalJson(value))
-          conflicts.push({ service: serviceName, key: name });
-        ledger.set(ledgerKey, value);
-        record?.env.set(name, value);
-        recordMutation();
-      },
-      addMount: recordMutation,
-      setAppMount: recordMutation,
-      addBuildStep: recordMutation,
-      addStorage: recordMutation,
-      addDependency: recordMutation,
-      addHostAlias: recordMutation,
-      setHealthcheck: recordMutation,
-      setReadiness: recordMutation,
-      setCerts: recordMutation,
-      setEntrypoint: recordMutation,
-      setCommand: recordMutation,
-      setInit: recordMutation,
-      setArtifact: recordMutation,
-      setUser: recordMutation,
-      setWorkingDirectory: recordMutation,
-    };
-  };
-
-  const context: AppFeatureContext = {
-    featureId: input.feature.id,
-    ...(input.appName === undefined ? {} : { appName: input.appName }),
-    appRoot: input.appRoot ?? "/srv/apps/myapp",
-    config: input.config ?? {},
-    selected: selectedNames
-      .map((name) => records.get(name)?.view)
-      .filter((view): view is AppFeatureServiceView => view !== undefined),
-    forEachSelected: (mutate) => {
-      for (const name of selectedNames) mutate(mutatorsFor(name));
-    },
-    select: (name) => (selectedSet.has(name) ? mutatorsFor(name) : undefined),
-    addClonedService: (request) => {
-      clones.push({
-        ...request,
-        command: Array.isArray(request.command) ? [...request.command] : request.command,
-        ...(request.extraBuildSteps === undefined
-          ? {}
-          : { extraBuildSteps: request.extraBuildSteps.map((step) => ({ ...step })) }),
-        ...(request.extraEnv === undefined ? {} : { extraEnv: { ...request.extraEnv } }),
-        ...(request.omitConfigKeys === undefined ? {} : { omitConfigKeys: [...request.omitConfigKeys] }),
-      });
-    },
-  };
-
-  const proxiedContext = new Proxy(context, {
-    get(target, property, receiver) {
-      if (typeof property === "string" && providerCapabilityReads.has(property)) forbiddenReads.add(property);
-      return Reflect.get(target, property, receiver);
-    },
-  });
-
-  return { context: proxiedContext, records, selectedNames, conflicts, forbiddenReads, clones };
-};
-
-/**
- * Run the app-feature contract: a feature exposes a stable id/priority/apply
- * hook; its `apply` selects service drafts through the published selector
- * surface, mutates each selected draft idempotently (a divergent write is a
- * conflict), never inspects provider capabilities, and surfaces its
- * `requires.globalServices` declarations.
- */
-export const runAppFeatureContract = Effect.fnUntraced(function* (
-  input: AppFeatureContractHarness,
-): Effect.fn.Return<void, ContractFailure> {
-  const feature = input.feature;
-
-  yield* requireAppFeature(isNonEmptyString(feature.id), "app feature exposes a non-empty id", feature.id);
-  yield* requireAppFeature(
-    Number.isFinite(feature.priority),
-    "app feature exposes a finite priority",
-    feature.priority,
-  );
-  yield* requireAppFeature(
-    typeof feature.apply === "function",
-    "app feature apply is callable",
-    typeof feature.apply,
-  );
-  const globalServices = feature.requires?.globalServices ?? [];
-  yield* requireAppFeature(
-    globalServices.every(isNonEmptyString),
-    "app feature requires.globalServices entries are non-empty ids",
-    globalServices,
-  );
-
-  const activatedServices = input.services.filter((service) => matchesActivation(feature, service));
-  const expectNoActivation =
-    input.expectNoActivation === true ||
-    (feature.activatedBy !== undefined && activatedServices.length === 0);
-
-  if (expectNoActivation) {
-    const { context, records, selectedNames, forbiddenReads, clones } = makeRecordingAppFeatureContext(
-      input,
-      { forceNoSelection: true },
-    );
-    const applyExit = yield* Effect.exit(feature.apply(context));
-    if (Exit.isFailure(applyExit)) {
-      yield* Effect.fail(appFeatureFailure("app feature apply succeeds", Cause.pretty(applyExit.cause)));
-      return;
-    }
-
-    const mutatedServices = Array.from(records.entries())
-      .filter(([, record]) => record.mutated)
-      .map(([serviceName]) => serviceName);
-    yield* requireAppFeature(
-      selectedNames.length === 0 && mutatedServices.length === 0 && clones.length === 0,
-      "app feature with no activation match is a no-op (no mutation, no selected services, no clones)",
-      { selectedNames, mutatedServices, clones },
-    );
-    yield* requireAppFeature(
-      forbiddenReads.size === 0,
-      "app feature does not inspect provider capabilities",
-      Array.from(forbiddenReads),
-    );
-    return;
-  }
-
-  yield* requireAppFeature(
-    feature.activatedBy === undefined || activatedServices.length > 0,
-    "app feature activation matches at least one seeded service",
-    { activatedBy: feature.activatedBy },
-  );
-
-  const { context, records, selectedNames, conflicts, forbiddenReads, clones } =
-    makeRecordingAppFeatureContext(input);
-  const declarations = yield* appEndpointDeclarations(feature, context);
-
-  yield* requireAppFeature(
-    selectedNames.length > 0,
-    "app feature selectors match at least one service draft",
-    { selectors: feature.selectors },
-  );
-
-  const applyExit = yield* Effect.exit(feature.apply(context));
-  if (Exit.isFailure(applyExit)) {
-    yield* Effect.fail(appFeatureFailure("app feature apply succeeds", Cause.pretty(applyExit.cause)));
-    return;
-  }
-
-  yield* requireAppFeature(
-    forbiddenReads.size === 0,
-    "app feature does not inspect provider capabilities",
-    Array.from(forbiddenReads),
-  );
-
-  yield* requireAppFeature(
-    conflicts.length === 0,
-    "app feature mutations are idempotent (no divergent writes)",
-    conflicts,
-  );
-
-  const selectedForClone = new Set(selectedNames);
-  const unselectedClone = clones.find((request) => !selectedForClone.has(request.from));
-  yield* requireAppFeature(
-    unselectedClone === undefined,
-    "app feature clones only selected services",
-    unselectedClone,
-  );
-
-  const replay = makeRecordingAppFeatureContext(input);
-  const requiresEffect = yield* Effect.exit(feature.apply(replay.context));
-  yield* requireAppFeature(
-    Exit.isSuccess(requiresEffect),
-    "app feature apply is replay-safe",
-    Exit.isFailure(requiresEffect) ? Cause.pretty(requiresEffect.cause) : undefined,
-  );
-  yield* requireAppFeature(
-    canonicalJson(clones) === canonicalJson(replay.clones),
-    "app feature clone requests are replay-safe",
-    { first: clones, second: replay.clones },
-  );
-
-  const mutatedSelected = selectedNames.some((name) => records.get(name)?.mutated === true);
-  yield* requireAppFeature(
-    selectedNames.length === 0 ||
-      mutatedSelected ||
-      clones.length > 0 ||
-      Object.values(declarations).some((endpoints) => endpoints.length > 0),
-    "app feature mutates at least one selected service draft or queues a clone",
-    { selectedNames, clones },
-  );
-
-  input.onRecordedClones?.(clones);
 });

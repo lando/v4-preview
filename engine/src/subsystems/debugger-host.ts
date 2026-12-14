@@ -1,7 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { normalizeHostPlatform } from "@lando/paths";
 import { DebuggerHostUnavailableError, isErrnoCode } from "@lando/sdk/errors";
-import { type AppPlan, DEBUGGER_HOST_ALIAS, HOST_GATEWAY_TARGET, type HostPlatform } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  DEBUGGER_HOST_ALIAS,
+  HOST_GATEWAY_TARGET,
+  type HostPlatform,
+} from "@lando/sdk/schema";
 import { ConfigService, PathsService, ProcessRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 
@@ -81,20 +86,20 @@ export const discoverWindowsDebuggerHost = Effect.fn("DebuggerHost.discoverWindo
   return gateway;
 });
 
-export const hasDebuggerConsumer = (plan: AppPlan): boolean =>
+export const hasDebuggerConsumer = (plan: AppPlanBase): boolean =>
   Object.values(plan.services).some((service) =>
     service.hostAliases.some((alias) => alias.hostname === DEBUGGER_HOST_ALIAS),
   );
 
 /** True when a consumer must receive a configured address, without resolving it. */
-export const debuggerHostConfigured = Effect.fn("DebuggerHost.configured")(function* (plan: AppPlan) {
+export const debuggerHostConfigured = Effect.fn("DebuggerHost.configured")(function* (plan: AppPlanBase) {
   if (!hasDebuggerConsumer(plan)) return false;
   const config = yield* Effect.serviceOption(ConfigService);
   return Option.isSome(config) && (yield* config.value.get("debugger"))?.host !== undefined;
 });
 
 export const resolveDebuggerHost = Effect.fn("DebuggerHost.resolve")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   discovery?: DebuggerHostDiscovery,
 ) {
   if (!hasDebuggerConsumer(plan)) return undefined;
@@ -112,7 +117,7 @@ export const resolveDebuggerHost = Effect.fn("DebuggerHost.resolve")(function* (
   });
 });
 
-export const applyDebuggerHost = (plan: AppPlan, address: string | undefined): AppPlan => {
+export const applyDebuggerHost = <P extends AppPlanBase>(plan: P, address: string | undefined): P => {
   if (address === undefined) return plan;
   return {
     ...plan,
@@ -130,4 +135,5 @@ export const applyDebuggerHost = (plan: AppPlan, address: string | undefined): A
   };
 };
 
-export const stripDebuggerHost = (plan: AppPlan): AppPlan => applyDebuggerHost(plan, HOST_GATEWAY_TARGET);
+export const stripDebuggerHost = (plan: AppPlanBase): AppPlanBase =>
+  applyDebuggerHost(plan, HOST_GATEWAY_TARGET);

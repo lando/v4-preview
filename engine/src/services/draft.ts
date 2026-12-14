@@ -20,6 +20,7 @@ import type {
   VolumeMountPlan,
 } from "@lando/sdk/schema";
 import type {
+  DataStoreOwnershipIntent,
   LauncherCommandOptions,
   ServiceAppMountIntent,
   ServiceBuildStepIntent,
@@ -27,6 +28,9 @@ import type {
   ServiceMountIntent,
 } from "@lando/sdk/services";
 import { DateTime } from "effect";
+
+/** A feature's ownership declaration for one mounted tree. */
+export type StorageOwnership = DataStoreOwnershipIntent & { readonly target: string };
 
 export interface BaseSeed {
   readonly name: ServicePlan["name"];
@@ -146,8 +150,8 @@ export interface DraftServicePlan {
   buildSteps: ServiceBuildStepIntent[];
   extensions?: Record<string, unknown>;
   storage: Array<Omit<VolumeMountPlan, "type">>;
-  /** Mounted trees the planned service user must own, by container target. */
-  storageOwnership?: Array<{ target: string; seededOwners: ReadonlyArray<string> }>;
+  /** Declared ownership of mounted trees, by container target. */
+  storageOwnership?: Array<StorageOwnership>;
   endpoints: Array<ServicePlan["endpoints"][number]>;
   dependsOn: Array<ServicePlan["dependsOn"][number]>;
   healthcheck?: ServicePlan["healthcheck"];

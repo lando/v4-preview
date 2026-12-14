@@ -6,10 +6,10 @@ import {
   type AppPlan,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Result } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
 import {
   HOST_PROXY_CONTRACT_LABEL,
@@ -19,35 +19,20 @@ import {
 } from "../src/labels.ts";
 import { commonContainerLabels, containerCreateBodyFragment } from "../src/service-create-request.ts";
 
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "agent-labels", runtime: 4 as const };
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make("podman"),
   artifact: { kind: "ref", ref: "alpine:3" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("agent-labels"),
   name: "agent-labels",
   slug: "agent-labels",
   root: AbsolutePath.make("/host/app"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 const cases = [
   { label: "dev.lando.ssh-agent-overlay", environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" } },
   {
@@ -185,7 +170,7 @@ test.each([
 
 test("normalizes complete GPG overlays across session mount source changes", () => {
   // Given
-  const overlay: ServicePlan = {
+  const overlay: ServicePlan = makeServicePlanFixture({
     ...service,
     environment: {
       LANDO_GPG_AGENT_SOCKET: gpgSocket,
@@ -199,7 +184,7 @@ test("normalizes complete GPG overlays across session mount source changes", () 
       readOnly: true,
       realization: "passthrough",
     })),
-  };
+  });
   const baseline = fingerprint(service);
   // When
   const fingerprints = [
@@ -218,7 +203,7 @@ const trustedHostProxyExtension = (session: string): ServicePlan["extensions"] =
 test("stamps host-proxy contract label only from a trusted transport extension digest", () => {
   // Given a trusted overlay extension and a forged authored label of a different value.
   const digest = contractDigestOf("session-alpha");
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     environment: {
       LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock",
@@ -229,7 +214,7 @@ test("stamps host-proxy contract label only from a trusted transport extension d
       ...trustedHostProxyExtension("session-alpha"),
       compose: { labels: { [HOST_PROXY_CONTRACT_LABEL]: "forged-digest" } },
     },
-  };
+  });
   const applied = { ...plan, services: { [selected.name]: selected } };
   // When
   const body = Result.getOrThrow(containerCreateBodyFragment(applied, selected));
@@ -252,11 +237,11 @@ test.each(hostProxyEnvironments)(
   "strips forged host-proxy-contract labels without a trusted extension: %j",
   (environment) => {
     // Given env-era credentials and/or a forged Compose label without the transport extension.
-    const selected: ServicePlan = {
+    const selected: ServicePlan = makeServicePlanFixture({
       ...service,
       environment,
       extensions: { compose: { labels: { [HOST_PROXY_CONTRACT_LABEL]: "spoofed", keep: "user" } } },
-    };
+    });
     // When
     const labels = Result.getOrThrow(
       commonContainerLabels(plan, selected, { [HOST_PROXY_CONTRACT_LABEL]: "caller-spoof" }),

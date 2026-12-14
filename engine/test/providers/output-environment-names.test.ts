@@ -1,38 +1,24 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, AppPlan, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Redacted, Schema } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Redacted } from "effect";
 import { appOutputEnvironmentNames, registerProviderOutput } from "../../src/providers/output-redaction.ts";
 
 const planWith = (environment: Readonly<Record<string, string>>, eligible = false) =>
-  Schema.decodeUnknownSync(AppPlan)({
-    id: "names",
+  makeAppPlanFixture({
+    id: AppId.make("names"),
     name: "names",
     slug: "names",
-    root: "/tmp/names",
-    provider: "test",
+    root: AbsolutePath.make("/tmp/names"),
     services: {
-      web: {
-        name: "web",
+      [ServiceName.make("web")]: makeServicePlanFixture({
         type: "test",
-        provider: "test",
         environment,
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
         extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
   });
 
 test("requests exact-secret names from desired and applied plans, including removed references", () => {
@@ -62,13 +48,14 @@ test("requests host-proxy credentials only for eligible services in either plan"
   const base = planWith({});
   const web = base.services[ServiceName.make("web")];
   if (web === undefined) throw new Error("Missing test service");
-  const desired: AppPlan = {
+  const desired: AppPlan = makeAppPlanFixture({
     ...base,
     services: {
       [web.name]: web,
-      [ServiceName.make("ordinary")]: { ...web, name: ServiceName.make("ordinary") },
+      [ServiceName.make("ordinary")]: makeServicePlanFixture({ ...web, name: ServiceName.make("ordinary") }),
     },
-  };
+    primaryService: base.primaryService,
+  });
   expect(appOutputEnvironmentNames([desired, applied])).toEqual({
     web: [...HOST_PROXY_CREDENTIAL_ENV_NAMES],
     ordinary: [],

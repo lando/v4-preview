@@ -5,7 +5,7 @@ import type {
   ExecutableCommandInput,
 } from "@lando/sdk/plugins";
 import { Effect } from "effect";
-import { commandInputOptionError } from "./command-input-options";
+import { commandInputOptionError } from "./command-input";
 
 /**
  * Structural subset of `ExecutableCommandSpec` this parser actually reads.

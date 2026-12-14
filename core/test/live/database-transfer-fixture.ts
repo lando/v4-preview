@@ -66,7 +66,6 @@ export const databaseTransferFixture = async (
       runFixtureCli([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], root, {
         ...inherited,
         ...options.env,
-        LANDO_TELEMETRY_ENABLED: "false",
         [`LANDO_SECRET_${secretId}`]: credential,
       }),
     );

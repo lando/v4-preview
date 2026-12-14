@@ -1,4 +1,4 @@
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { containerHelperBindSource } from "./container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "./create-fingerprint.ts";
 import { dataRootLabels } from "./data-root-labels.ts";
@@ -41,7 +41,7 @@ const authoredLabels = (service: ServicePlan): Record<string, string> => {
 };
 
 export const serviceCreateLabels = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   extra: Readonly<Record<string, string>> = {},
 ): ServiceCreateLabels => {

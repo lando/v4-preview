@@ -1,3 +1,4 @@
+import { makeAppFeatureMutationLedger } from "@lando/sdk/app-features";
 import {
   AppFeatureCycleError,
   type AppFeatureError,
@@ -28,7 +29,6 @@ export {
   snapshotAppFeatureEnv,
 } from "./app-feature-selection.ts";
 export type * from "./app-feature-types.ts";
-export { viewOf } from "./app-feature-types.ts";
 
 const conflictFromCause = (
   cause: Cause.Cause<AppFeatureError>,
@@ -88,7 +88,7 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
   const activations = prepared.activations;
   const cycle = detectCycle(activations);
   if (cycle !== undefined) return yield* Effect.fail(cycle);
-  const ledger = new Map<string, unknown>();
+  const ledger = makeAppFeatureMutationLedger();
   const activatedFeatures: ActivatedAppFeature[] = [];
   const globalServices: string[] = [];
   const providerCapabilities: Array<keyof ProviderCapabilities> = [];

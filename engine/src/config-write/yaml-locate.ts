@@ -16,6 +16,7 @@ import {
 import { Result } from "effect";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit.ts";
 import { aliasRefusal, mergeSource } from "./yaml-reference.ts";
+import { headerEnd } from "./yaml-value-header.ts";
 
 export const readEditDocument = (source: string, policy: YamlReadPolicy) => {
   try {
@@ -44,46 +45,11 @@ export interface LocatedEntry {
   readonly marker?: YamlSpan;
 }
 
-// A multiline value's span includes later lines; a header splice must stop before its comment.
-const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
-  if (node.anchor) {
-    const first =
-      node.kind === "mapping"
-        ? node.entries[0]?.keySpan
-        : node.kind === "sequence" && node.style === "block"
-          ? node.items[0]?.marker
-          : undefined;
-    if (first && first.start >= yamlLine(doc, node.anchor.end).end) return node.anchor.end;
-  }
-  switch (node.kind) {
-    case "mapping": {
-      const first = node.entries[0];
-      if (!first) return node.end;
-      if (first.explicit) return first.keySpan.end;
-      return first.value.start > yamlLine(doc, first.colon).contentEnd
-        ? first.colon
-        : headerEnd(doc, first.value);
-    }
-    case "sequence": {
-      if (node.style === "flow") return node.end;
-      const first = node.items[0];
-      return first ? headerEnd(doc, first.value) : node.end;
-    }
-    case "scalar":
-      return "header" in node ? node.header.end : node.end;
-    case "tagged":
-      return node.payload && node.payload.start <= yamlLine(doc, node.tagSpan.end).contentEnd
-        ? headerEnd(doc, node.payload)
-        : node.tagSpan.end;
-    case "alias":
-      return node.end;
-    default:
-      return node satisfies never;
-  }
-};
+const memberStart = (member: Member): number =>
+  "keySpan" in member ? (member.explicit?.start ?? member.keySpan.start) : member.marker.start;
 
 const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): LocatedEntry => {
-  const start = "keySpan" in member ? (member.explicit?.start ?? member.keySpan.start) : member.marker.start;
+  const start = memberStart(member);
   const keyEnd = "colon" in member ? member.colon : member.marker.end;
   const line = yamlLine(doc, start);
   const indent = start - line.start;
@@ -126,20 +92,20 @@ const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): Located
   };
 };
 
-type LocatedEdit = {
-  readonly entries: readonly LocatedEntry[];
-  readonly indent: number;
-} & (
-  | { readonly entry: LocatedEntry; readonly parent: LocatedEntry | undefined }
-  | ({
+type LocatedEdit =
+  | {
+      readonly entry: LocatedEntry;
+      readonly path: ValidationIssuePath;
+      readonly soleChildOf: LocatedEntry | undefined;
+      readonly followingField: YamlEntry | undefined;
+    }
+  | {
       readonly entry: undefined;
+      readonly insert: number | LocatedEntry;
+      readonly indent: number;
       readonly key: string;
       readonly prefix: ValidationIssuePath;
-    } & (
-      | { readonly emptyFlowParent: false; readonly parent: LocatedEntry | undefined }
-      | { readonly emptyFlowParent: "key" | "item"; readonly parent: LocatedEntry }
-    ))
-);
+    };
 
 export const locateYamlEdit = (
   doc: YamlDocument,
@@ -148,7 +114,7 @@ export const locateYamlEdit = (
   definition = false,
 ): Result.Result<LocatedEdit | FlowListTarget, UnsupportedEdit> => {
   let scope: YamlNode = doc.root;
-  let parent: LocatedEntry | undefined;
+  let parent: Member | undefined;
   for (const [i, segment] of segments.entries()) {
     const at = segments.slice(0, i);
     const child = yamlChild(scope, segment);
@@ -189,35 +155,44 @@ export const locateYamlEdit = (
       default:
         return scope satisfies never;
     }
-    const holder = parent?.member;
-    const entries = members.map((member, index) =>
-      geometry(doc, member, index === 0 && holder && "marker" in holder ? holder.marker : undefined),
-    );
-    const entry = entries.find((e) => e.member === child);
-    const indent = entry?.indent ?? entries[0]?.indent ?? (parent?.indent ?? -2) + 2;
-    if (!entry) {
+    const first = members[0];
+    const member = child && ("keySpan" in child || child.marker !== undefined) ? child : undefined;
+    if (!member) {
       if (typeof segment === "number")
         return unsupported("sparse-index", "Sparse or missing list indices cannot be edited safely.", [
           ...at,
           segment,
         ]);
+      const last = members.at(-1);
+      const basis = first ?? parent;
+      const start = basis && memberStart(basis);
+      const line = start === undefined ? undefined : yamlLine(doc, start);
       return Result.succeed({
         entry: undefined,
-        parent,
-        entries,
-        indent,
+        insert: last ? geometry(doc, last).regionEnd : (line?.end ?? doc.text.length),
+        indent: start === undefined || line === undefined ? 0 : start - line.start + (first ? 0 : 2),
         key: segment,
         prefix: [...at, segment],
-        emptyFlowParent: false,
       });
     }
     const path = [...at, segment];
-    const node = entry.member.value;
+    const node = member.value;
     if (node.kind === "alias") return aliasRefusal(doc, node, { path, rest: segments.slice(i + 1) });
     if (node.anchor && !definition)
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
-    if (i + 1 === segments.length) return Result.succeed({ entry, parent, entries, indent });
+    if (i + 1 === segments.length || (operation === "set" && node.kind === "scalar" && node.value === null)) {
+      const marker = first === member && parent && "marker" in parent ? parent.marker : undefined;
+      const entry = geometry(doc, member, marker);
+      const following = operation === "unset" && entry.marker !== undefined ? members[1] : undefined;
+      return Result.succeed({
+        entry,
+        path,
+        soleChildOf:
+          operation === "unset" && members.length === 1 && parent ? geometry(doc, parent) : undefined,
+        followingField: following && "keySpan" in following ? following : undefined,
+      });
+    }
     const flowMapping = node.kind === "mapping" && node.style === "flow";
     const nextKey = segments[i + 1];
     if (node.kind === "sequence" && node.style === "flow" && typeof nextKey === "number") {
@@ -226,8 +201,8 @@ export const locateYamlEdit = (
         return aliasRefusal(doc, item, { path: [...path, nextKey], rest: segments.slice(i + 2) });
       if (item?.anchor && (!definition || operation !== "set"))
         return unsupported("anchor-or-alias", "An anchor is defined on the edited item.", [...path, nextKey]);
-      if (i + 2 === segments.length && item?.kind === "scalar" && "keySpan" in entry.member)
-        return Result.succeed({ flow: node, holder: entry, index: nextKey });
+      if (i + 2 === segments.length && item?.kind === "scalar" && "keySpan" in member)
+        return Result.succeed({ flow: node, holder: geometry(doc, member), index: nextKey });
       return unsupported("flow-collection", "Cannot edit a nested flow collection.", path);
     }
     // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
@@ -236,19 +211,17 @@ export const locateYamlEdit = (
       doc.text.slice(node.anchor?.end ?? node.start, node.end).trimStart() === "{}" &&
       typeof nextKey === "string"
     ) {
-      const item = "marker" in entry.member;
+      const insert = geometry(doc, member);
       return Result.succeed({
         entry: undefined,
-        parent: entry,
-        entries: [],
+        insert,
         key: nextKey,
         prefix: [...path, nextKey],
-        indent: item ? entry.valueStart - entry.line.start : indent + 2,
-        emptyFlowParent: item ? "item" : "key",
+        indent: "marker" in member ? insert.valueStart - insert.line.start : insert.indent + 2,
       });
     }
     if (flowMapping) return unsupported("flow-collection", "Flow collections on the edited path.", path);
-    parent = entry;
+    parent = member;
     scope = node;
   }
   return unsupported("uncertain-syntax", "Empty edit path.", []);
@@ -257,10 +230,18 @@ export const locateYamlEdit = (
 export const explicitRefusal = (path: ValidationIssuePath) =>
   unsupported("uncertain-syntax", "Explicit mapping keys cannot be edited or moved safely.", path);
 
-export const listItemsUnder = (
+export const listAppendSite = (
   doc: YamlDocument,
   node: Extract<YamlNode, { kind: "sequence"; style: "block" }>,
-) => node.items.map((item) => geometry(doc, item));
+) => {
+  const first = node.items[0];
+  const last = node.items.at(-1);
+  if (!first || !last) return undefined;
+  return {
+    marker: doc.text.slice(yamlLine(doc, first.marker.start).start, first.marker.end),
+    offset: geometry(doc, last).regionEnd,
+  };
+};
 
 export const nextLineComment = (doc: YamlDocument, entry: LocatedEntry) => {
   const node = entry.member.value;

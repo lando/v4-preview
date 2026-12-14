@@ -7,7 +7,6 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { OpenTargetUnresolvedError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  AppId,
   type AppPlan,
   ProviderId,
   type RoutePlan,
@@ -24,8 +23,14 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Layer, Result, Stream } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Result, Stream } from "effect";
 
 import {
   type OpenAppOptions,
@@ -197,13 +202,10 @@ describe("openForPlan", () => {
       const rec = record();
       const appRoot = AbsolutePath.make(await realpath(process.cwd()));
       const identity = { appRoot, ownerKey: appIdentityKey("owner", appRoot) };
-      const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "open-driver", runtime: 4 as const };
       const name = ServiceName.make("web");
       const providerId = ProviderId.make("test");
-      const plan: AppPlan = {
-        id: AppId.make("myapp"),
+      const plan: AppPlan = makeAppPlanFixture({
         name: "myapp",
-        slug: "myapp",
         root: identity.appRoot,
         identity,
         provider: providerId,
@@ -211,25 +213,14 @@ describe("openForPlan", () => {
           { ...route({ hostname: "applied.test", scheme: "https", service: "web" }), pathPrefix: "/v1" },
         ],
         services: {
-          [name]: {
+          [name]: makeServicePlanFixture({
             name,
             provider: providerId,
             type: "generic",
-            environment: {},
-            mounts: [],
             endpoints: [{ kind: "published", protocol: "http", port: 80, publication: {} }],
-            routes: [],
-            dependsOn: [],
-            hostAliases: [],
-            metadata,
-            extensions: {},
-          },
+          }),
         },
-        stores: [],
-        fileSync: [],
-        metadata,
-        extensions: {},
-      };
+      });
       const inspected: string[] = [];
       const provider = {
         ...TestRuntimeProvider,
@@ -749,19 +740,20 @@ test("default open follows a generated HTTPS route when the service's primary li
   );
   const service = plan.services[ServiceName.make("web")];
   if (service === undefined) throw new Error("web service missing");
-  const primaryPlan: AppPlan = {
+  const primaryPlan: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [ServiceName.make("web")]: {
+      [ServiceName.make("web")]: makeServicePlanFixture({
         ...service,
         endpoints: [
           { kind: "internal", protocol: "http", port: 80, name: "web", primary: true },
           { kind: "internal", protocol: "https", port: 443, name: "web-https" },
         ],
         certs: { cn: "web.myapp.internal", sans: ["web.myapp.internal"], caId: "mkcert" },
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   const rows: readonly StartedService[] = [
     {
       name: ServiceName.make("web"),

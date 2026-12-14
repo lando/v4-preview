@@ -1,4 +1,5 @@
 import { isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { isPathWithin } from "@lando/paths";
 
 /**
  * Pure container→host cwd remapping for the host-proxy `runLando` dispatcher.
@@ -62,7 +63,7 @@ export const remapHostCwd = (hostCwd: string, mount: HostProxyMountInfo): string
   if (cwd === hostRoot) return containerRoot;
   const rel = relative(hostRoot, cwd);
   if (rel === "" || rel === ".") return containerRoot;
-  if (rel.startsWith("..") || isAbsolute(rel)) return undefined;
+  if (!isPathWithin(hostRoot, cwd)) return undefined;
   const posixRel = rel.split(sep).join("/");
   const safe = safeRelativePath(posixRel);
   if (safe === undefined) return undefined;

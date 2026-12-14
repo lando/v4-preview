@@ -11,6 +11,7 @@
 import { resolve } from "node:path";
 import { collectTestInventory, isUnitTest } from "./test-ownership.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
+import { testResultsFlags } from "./test-results.ts";
 import { UNIT_SHARD_COUNT } from "./test-selections.ts";
 import { TEST_TIMINGS_FILE, parseTestTimings, planTimedShards } from "./test-timing-data.ts";
 import { runMeasuredUnitShard } from "./unit-shard-timings.ts";
@@ -43,47 +44,62 @@ export const collectShardedTestFiles = async (root: string = REPO_ROOT): Promise
     .filter((entry) => entry.owners.includes("unit"))
     .map((entry) => entry.path);
 
-export const localUnitTestCommand = (files: readonly string[], timingsPath?: string): readonly string[] => [
+export const localUnitTestCommand = (
+  files: readonly string[],
+  timingsPath?: string,
+  resultsFlags: readonly string[] = [],
+): readonly string[] => [
   process.execPath,
   "--no-orphans",
   "test",
   ...SHARD_RUNTIME_FLAGS,
   ...(timingsPath === undefined ? [] : [`--timings=${timingsPath}`, "--update-timings"]),
+  ...resultsFlags,
   ...files.map((path) => `./${path}`),
 ];
 
 // CreateProcessW accepts at most 32,767 UTF-16 code units. Reserve room
 // for quoting and the executable; the current unit file set already exceeds it.
+// A Windows run splits into batches; each writes its own report, `unit.xml`, `unit.2.xml`, ...
 export const localUnitTestCommands = (
   files: readonly string[],
   platform: string = process.platform,
+  resultsOwner?: string,
 ): readonly (readonly string[])[] => {
   if (files.length === 0) throw new Error("local unit selection resolved to zero test files");
-  if (platform !== "win32") return [localUnitTestCommand(files)];
-  const commands: (readonly string[])[] = [];
+  const batches: string[][] = [];
   let batch: string[] = [];
   const cost = (args: readonly string[]): number => args.reduce((size, arg) => size + arg.length * 2 + 3, 1);
   const limit = 16_000;
-  for (const file of files) {
+  for (const file of platform === "win32" ? files : []) {
     if (cost(localUnitTestCommand([...batch, file])) > limit) {
       if (cost(localUnitTestCommand([file])) > limit)
         throw new Error(`test path exceeds Windows command budget: ${file}`);
-      commands.push(localUnitTestCommand(batch));
+      batches.push(batch);
       batch = [];
     }
     batch.push(file);
   }
-  commands.push(localUnitTestCommand(batch));
-  return commands;
+  batches.push(platform === "win32" ? batch : [...files]);
+  return batches.map((files, index) =>
+    localUnitTestCommand(
+      files,
+      undefined,
+      resultsOwner === undefined
+        ? []
+        : testResultsFlags(index === 0 ? resultsOwner : `${resultsOwner}.${index + 1}`),
+    ),
+  );
 };
 
 export const runLocalUnitTests = async (
   files: readonly string[],
   run: (command: readonly string[]) => Promise<number>,
   platform: string = process.platform,
+  resultsOwner?: string,
 ): Promise<number> => {
   let result = 0;
-  for (const command of localUnitTestCommands(files, platform)) {
+  for (const command of localUnitTestCommands(files, platform, resultsOwner)) {
     const code = await run(command);
     if (result === 0) result = code;
   }
@@ -133,13 +149,14 @@ const runShard = async (spec: string): Promise<void> => {
   const revision = process.env.GITHUB_SHA;
   if (process.platform === "linux" && path && revision) {
     process.exitCode = await runMeasuredUnitShard(
-      (timingsPath) => runUnitTestCommand(localUnitTestCommand(selected, timingsPath)),
+      (timingsPath) =>
+        runUnitTestCommand(localUnitTestCommand(selected, timingsPath, testResultsFlags("unit"))),
       baseline,
       { path, revision, runner: process.env.RUNNER_NAME ?? "unknown" },
     );
     return;
   }
-  process.exitCode = await runLocalUnitTests(selected, runUnitTestCommand);
+  process.exitCode = await runLocalUnitTests(selected, runUnitTestCommand, process.platform, "unit");
 };
 
 const main = async (): Promise<void> => {
@@ -152,7 +169,7 @@ const main = async (): Promise<void> => {
       for (const file of files) console.log(file);
       return;
     }
-    process.exitCode = await runLocalUnitTests(files, runUnitTestCommand);
+    process.exitCode = await runLocalUnitTests(files, runUnitTestCommand, process.platform, "unit");
     return;
   }
   if (args[0] === "--run") {

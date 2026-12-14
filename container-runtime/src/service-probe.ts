@@ -1,5 +1,5 @@
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EndpointRef,
   type HealthcheckPlan,
   PortNumber,
@@ -55,7 +55,7 @@ export interface ServiceProbeIssue {
 
 export const compileServiceProbe = (
   probe: HealthcheckPlan,
-  plan?: Pick<AppPlan, "slug" | "networking">,
+  plan?: Pick<AppPlanBase, "slug" | "networking">,
   service?: ProbeService,
 ): Result.Result<readonly string[] | undefined, ServiceProbeIssue> => {
   if (probe.executionTarget === "host") return Result.succeed(undefined);

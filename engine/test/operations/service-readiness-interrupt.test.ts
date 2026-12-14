@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AppPlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -17,7 +18,7 @@ for (const mode of ["fiber", "signal"] as const) {
       let cleanup = 0;
       let closed = 0;
       const scope = await Effect.runPromise(Scope.make());
-      const plannedApp: AppPlan = {
+      const plannedApp: AppPlan = makeAppPlanFixture({
         ...plan,
         routes: [
           {
@@ -30,7 +31,7 @@ for (const mode of ["fiber", "signal"] as const) {
           },
         ],
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             healthcheck: {
               kind: "command" as const,
@@ -40,9 +41,10 @@ for (const mode of ["fiber", "signal"] as const) {
               timeoutSeconds: 5,
               retries: 5,
             },
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const harness = makeHarness({
         plannedApp,
         onApply: () => {

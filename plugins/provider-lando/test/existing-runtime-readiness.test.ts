@@ -7,48 +7,31 @@ import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Effect, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { makeRuntimeProvider, persistAppliedPlan } from "../src/index.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
 const app = AppId.make("offline-rescue");
 const service = ServiceName.make("web");
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "Offline rescue",
   slug: "offline-rescue",
   root: AbsolutePath.make("/tmp/offline-rescue"),
   provider: ProviderId.make("lando"),
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "node",
       provider: ProviderId.make("lando"),
       artifact: { kind: "ref", ref: "alpine:3" },
       init: true,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test("old reachable managed runtime serves rescue requests without repair or extra pings", async () => {
   // Given an old installation with missing helper and an offline downloader.
@@ -211,13 +194,14 @@ test.each([false, undefined])("starting init:%s does not prepare a sibling's nat
   if (current === undefined) throw new Error("fixture service missing");
   const { init: _init, ...withoutInit } = current;
   const sibling = ServiceName.make("native-init-sibling");
-  const selectedPlan: AppPlan = {
+  const selectedPlan: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [service]: { ...withoutInit, ...(init === undefined ? {} : { init }) },
-      [sibling]: { ...current, name: sibling, init: true },
+      [service]: makeServicePlanFixture({ ...withoutInit, ...(init === undefined ? {} : { init }) }),
+      [sibling]: makeServicePlanFixture({ ...current, name: sibling, init: true }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   try {
     const provider = await Effect.runPromise(
       makeRuntimeProvider({

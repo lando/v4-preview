@@ -125,23 +125,23 @@ func (o wordpressPluginOptions) checkMount() error {
 	mount := o.mountPath()
 	info, err := os.Lstat(mount)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || (err == nil && !info.IsDir()) {
-		return fmt.Errorf("The %s is not mounted at %s. If you changed recipe.options.slug or recipe.options.type, run lando restart so the app mount moves, then rerun lando wordpress-plugin-sync.", o.kind, mount)
+		return fmt.Errorf("The %s is not mounted at %s. Check recipe.options.slug and recipe.options.type in .lando.yml, then run lando restart. It runs lando wordpress-plugin-sync automatically.", o.kind, mount)
 	}
 	if err != nil {
 		return err
 	}
-	const remediation = " Set recipe.options.slug and recipe.options.type (for example, %s) in .lando.yml, run lando restart, then rerun lando wordpress-plugin-sync."
+	const remediation = " Fix the header or correct recipe.options.slug and recipe.options.type in .lando.yml. Then run lando restart, which runs lando wordpress-plugin-sync automatically."
 	if o.kind == "theme" {
 		style := filepath.Join(mount, "style.css")
 		if !isRegularFile(style) {
-			return fmt.Errorf("Expected style.css with a Theme Name: header at %s."+remediation, mount, "plugin")
+			return fmt.Errorf("Expected style.css with a Theme Name: header at %s."+remediation, mount)
 		}
 		data, err := os.ReadFile(style)
 		if err != nil {
 			return err
 		}
 		if !wordpressThemeHeader.Match(headBytes(data)) {
-			return fmt.Errorf("Root style.css at %s must declare a Theme Name: header. Correct the theme header or set recipe.options.slug and recipe.options.type in .lando.yml, run lando restart, then rerun lando wordpress-plugin-sync.", style)
+			return fmt.Errorf("Root style.css at %s must declare a Theme Name: header."+remediation, style)
 		}
 		return nil
 	}
@@ -150,7 +150,7 @@ func (o wordpressPluginOptions) checkMount() error {
 		return err
 	}
 	if !found {
-		return fmt.Errorf("Expected a root PHP file with a Plugin Name: header at %s."+remediation, mount, "theme")
+		return fmt.Errorf("Expected a root PHP file with a Plugin Name: header at %s."+remediation, mount)
 	}
 	return nil
 }

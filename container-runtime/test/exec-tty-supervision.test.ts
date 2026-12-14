@@ -3,7 +3,8 @@ import { FailureRoleAnnotation } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { CommandSpec } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Effect, Exit, Fiber, Stream } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Context, Effect, Exit, Fiber, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { HELPER_SOURCE_LABEL } from "../src/labels.ts";
 import { serviceContainerName } from "../src/plan.ts";
@@ -14,39 +15,20 @@ const ctx = { providerId: "podman", remediation: "Reconnect the provider.", env:
 const service = ServiceName.make("web");
 const provider = ProviderId.make("podman");
 const containerId = "container-id";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-12-10T00:00:00Z"),
-  source: "exec-tty-supervision.test.ts",
-  runtime: 4 as const,
-};
-const plan = {
+const plan = makeAppPlanFixture({
   id: AppId.make("tty-exec"),
   name: "TTY Exec",
   slug: "tty-exec",
   root: AbsolutePath.make("/tmp/tty-exec"),
   provider,
   services: {
-    [service]: {
-      name: service,
+    [service]: makeServicePlanFixture({
       type: "node",
       provider,
       artifact: { kind: "ref" as const, ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const target = { app: plan.id, service };
 const containerName = serviceContainerName(plan, String(service));
 const textEncoder = new TextEncoder();

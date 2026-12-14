@@ -5,14 +5,13 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  type PlanMetadata,
   PortablePath,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
 import { inspectBindSources, inspectNetworkNames } from "../src/podman/bring-up-recreate.ts";
 import { inspect } from "../src/podman/inspect.ts";
@@ -35,19 +34,13 @@ const appId = AppId.make("healthapp");
 const appRoot = AbsolutePath.make("/tmp/lando-health-app");
 const serviceName = ServiceName.make("web");
 const target = { app: appId, service: serviceName };
-const metadata: PlanMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "inspect-health.test",
-  runtime: 4,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -61,26 +54,17 @@ const service: ServicePlan = {
     },
   ],
   endpoints: [{ kind: "internal", port: 31080, protocol: "http", name: "http" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Health App",
   slug: "healthapp",
   root: appRoot,
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const inspectBody = (health?: string): string =>
   JSON.stringify({

@@ -17,6 +17,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
@@ -31,34 +32,31 @@ const metadata = {
 const service = (
   artifact: ServicePlan["artifact"] | undefined,
   extensions: ServicePlan["extensions"] = {},
-): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  ...(artifact === undefined ? {} : { artifact }),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions,
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    ...(artifact === undefined ? {} : { artifact }),
+    environment: {},
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions,
+  });
 
-const plan = (servicePlan: ServicePlan): AppPlan => ({
-  id: appId,
-  name: "Build App",
-  slug: "build-app",
-  root: AbsolutePath.make("/tmp/build-app"),
-  provider: providerId,
-  services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (servicePlan: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "Build App",
+    slug: "build-app",
+    root: AbsolutePath.make("/tmp/build-app"),
+    provider: providerId,
+    services: { [serviceName]: servicePlan },
+  });
 
 const collect = async (input: AsyncIterable<Uint8Array> | undefined): Promise<string> => {
   if (input === undefined) return "";

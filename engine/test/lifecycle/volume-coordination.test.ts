@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import { MessageWarnEvent } from "@lando/sdk/events";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, type VolumeRef, planDataId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, type VolumeRef, planDataId } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   EventService,
@@ -15,12 +15,13 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
+  makeAppPlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Ref, Result, Schema, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Ref, Result, Schema, Stream } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import {
@@ -33,29 +34,20 @@ import { prepareProvider } from "../../src/providers/prepared.ts";
 import { session, unusedResolver } from "./activation-apply-support.ts";
 
 const coordinationKey = (name: string) => JSON.stringify(["endpoint:test", name]);
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-14T00:00:00Z"),
-  source: "volume-coordination.test",
-  runtime: 4 as const,
-};
-const plan = {
+const identity = { appRoot: AbsolutePath.make("/apps/app"), ownerKey: "owner" };
+const plan = makeAppPlanFixture({
   id: AppId.make("app"),
   name: "App",
   slug: "app",
   root: AbsolutePath.make("/apps/app"),
-  identity: { appRoot: AbsolutePath.make("/apps/app"), ownerKey: "owner" },
-  provider: ProviderId.make("test"),
+  identity,
   services: {},
-  routes: [],
   stores: [
     { name: "zeta", scope: "app", kind: "data" },
     { name: "alpha", scope: "app", kind: "data" },
     { name: "alias", scope: "global", kind: "cache", key: "npm" },
   ],
-  fileSync: [],
-  metadata,
-  extensions: {},
-} satisfies AppPlan;
+});
 
 let root = "";
 let previousUserDataRoot: string | undefined;
@@ -172,7 +164,7 @@ describe("physical volume lifecycle coordination", () => {
 
   test("admission coordinates renamed data stores but does not locate global caches", async () => {
     const refs: VolumeRef[] = [];
-    const renamed = { ...plan, identity: { ...plan.identity, dataName: "original" } };
+    const renamed = { ...plan, identity: { ...identity, dataName: "original" } };
     await Effect.runPromise(
       withPlanVolumeCoordination({
         plan: renamed,
@@ -274,7 +266,11 @@ describe("physical volume lifecycle coordination", () => {
     // Given a store whose physical volume belongs to a scratch app in this data root.
     const store = await liveStore();
     const dataRoot = AbsolutePath.make("/data");
-    const scoped: AppPlan = { ...plan, identity: { ...plan.identity, dataRoot } };
+    const scoped: AppPlan = makeAppPlanFixture({
+      ...plan,
+      identity: { ...identity, dataRoot },
+      primaryService: plan.primaryService,
+    });
     const ownerRoot = AbsolutePath.make(join(dataRoot, "scratch", "scratch-shop-a1b2c3", "root"));
     const provider = {
       id: "test",
@@ -309,11 +305,12 @@ describe("physical volume lifecycle coordination", () => {
   test.each([false, true])(
     "startup accepts an unlabeled volume only with a verified receipt (%s)",
     async (recorded) => {
-      const scoped: AppPlan = {
+      const scoped: AppPlan = makeAppPlanFixture({
         ...plan,
-        identity: { ...plan.identity, dataRoot: AbsolutePath.make(root) },
+        identity: { ...identity, dataRoot: AbsolutePath.make(root) },
         stores: [{ name: "zeta", scope: "app", kind: "data" }],
-      };
+        primaryService: plan.primaryService,
+      });
       const nativeName = "app_zeta";
       const locator = {
         coordinationKey: coordinationKey(nativeName),
@@ -347,7 +344,7 @@ describe("physical volume lifecycle coordination", () => {
               resourceOwnership: () =>
                 Effect.succeed({
                   appRoot: plan.root,
-                  ownerKey: plan.identity.ownerKey,
+                  ownerKey: identity.ownerKey,
                   providerId: plan.provider,
                   appIds: [plan.id],
                   members: [
@@ -1018,10 +1015,12 @@ describe("physical volume lifecycle coordination", () => {
 });
 
 describe("held volume removal", () => {
-  const heldPlan = (names: ReadonlyArray<string>): AppPlan => ({
-    ...plan,
-    stores: plan.stores.filter((store) => names.includes(store.name)),
-  });
+  const heldPlan = (names: ReadonlyArray<string>): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      stores: plan.stores.filter((store) => names.includes(store.name)),
+      primaryService: plan.primaryService,
+    });
   const refFor = (name: string): VolumeRef => ({ app: planDataId(plan), store: name, scope: "app" });
 
   /** Applies a plan through the in-memory provider so every named store exists with a generation. */

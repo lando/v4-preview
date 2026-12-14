@@ -1,14 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Stream } from "effect";
 import { pluginBuild, renderPluginBuildResult } from "../../src/cli/commands/plugin-build.ts";
+import { preflightPluginBuildReceipt } from "../../src/cli/commands/plugin-build-output";
+import { pluginPublish } from "../../src/cli/commands/plugin-publish";
+import { authoringManifestPins } from "../../src/plugins/authoring-kit";
+import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
+import { parseNpmRegistryConfig } from "../../src/recipes/npm-registry-config";
 import { withProcess } from "../_support/process-runner.ts";
 import { listTree } from "./_util/fs-tree.ts";
+import { bundleOutput, declarationOutput, emitPluginBuildOutput } from "./_util/plugin-build-emit";
 
 let root: string;
 
@@ -77,8 +86,25 @@ const writePlugin = async (dir: string, name = "@acme/lando-plugin-build") => {
   await writeFile(join(dir, "src", "index.ts"), "export const ok = true;\n");
 };
 
+const buildReceiptPath = ".lando-plugin-build/outputs.json";
+const receiptFor = (project: string) =>
+  JSON.stringify({ version: 1, root: project, completedAt: 1, files: [] });
+
+const writePrivateReceipt = (project: string, contents: string) =>
+  Effect.gen(function* () {
+    const access = yield* PrivateFileAccessService;
+    const directory = join(project, ".lando-plugin-build");
+    const receipt = join(project, buildReceiptPath);
+    yield* Effect.promise(async () => {
+      await mkdir(directory, { mode: 0o700 });
+      if (process.platform === "win32") await access.enforce(directory, "directory");
+      await writeFile(receipt, contents, { mode: 0o600 });
+      if (process.platform === "win32") await access.enforce(receipt);
+    });
+  }).pipe(Effect.provide(PrivateFileAccessService.layer));
+
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "lando-plugin-build-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "lando-plugin-build-")));
 });
 
 afterEach(async () => {
@@ -86,6 +112,145 @@ afterEach(async () => {
 });
 
 describe("meta:plugin:build command", () => {
+  test.each(["malformed", "foreign"] as const)(
+    "refuses a %s receipt before build, dry-run publish, or real publish spawns anything",
+    async (kind) => {
+      await writePlugin(root);
+      await mkdir(join(root, "dist"));
+      const marker = join(root, "dist", "keep.txt");
+      await writeFile(marker, "previous outputs\n");
+      const contents =
+        kind === "malformed" ? "private invalid receipt bytes" : receiptFor(join(root, "other"));
+      await Effect.runPromise(writePrivateReceipt(root, contents));
+      const originalTree = listTree(root);
+      let spawnCount = 0;
+      const processLayer = withProcess(async () => {
+        spawnCount++;
+        return { exitCode: 1 };
+      });
+      const npmConfig = async () => parseNpmRegistryConfig("//registry.npmjs.org/:_authToken=fixture");
+      const verifyRefusal = <A, E>(result: Effect.Effect<A, E>) =>
+        Effect.runPromiseExit(result).then((exit) => {
+          if (Exit.isSuccess(exit)) throw new Error("Expected receipt validation to fail");
+          expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+            _tag: "FileIoError",
+            path: join(root, buildReceiptPath),
+            message:
+              kind === "malformed"
+                ? "The private plugin build receipt is malformed."
+                : "The plugin build receipt belongs to another directory.",
+            remediation: expect.stringMatching(
+              /Leave dist\/ and \.lando-plugin-build\/ intact\..*separate clean checkout/u,
+            ),
+          });
+        });
+
+      await verifyRefusal(pluginBuild({ cwd: root }).pipe(processLayer));
+      for (const dryRun of [false, true]) {
+        await verifyRefusal(pluginPublish({ cwd: root, dryRun, noTest: true, npmConfig }).pipe(processLayer));
+      }
+      expect(spawnCount).toBe(0);
+      expect(listTree(root)).toEqual(originalTree);
+      expect(await readFile(join(root, buildReceiptPath), "utf8")).toBe(contents);
+      expect(await readFile(marker, "utf8")).toBe("previous outputs\n");
+    },
+    20_000,
+  );
+
+  test("an interrupted publication can repair the receipt before planning new outputs", async () => {
+    await writePlugin(root);
+    await Effect.runPromise(writePrivateReceipt(root, "invalid previous receipt"));
+    const seed = Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      const batches = makeManagedFileBatches({
+        journalRoot: () => join(root, ".lando-plugin-build"),
+        privateFileAccess: access,
+        backupRetention: "transaction",
+        checkpoint: (point, index) =>
+          point === "after-mutation" && index === 0 ? Effect.fail("fixture interruption") : Effect.void,
+      });
+      const result = yield* Effect.result(
+        batches.run({
+          appRoot: root,
+          operations: [
+            { kind: "create", path: "dist/index.js", content: "export const ok = true;\n" },
+            { kind: "write", path: buildReceiptPath, content: receiptFor(root), secret: true },
+          ],
+        }),
+      );
+      expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "checkpoint" } });
+      expect(yield* batches.pending(root)).toMatchObject({ state: "committing", action: "recover" });
+    });
+    await Effect.runPromise(seed.pipe(Effect.provide(PrivateFileAccessService.layer)));
+    expect(await readFile(join(root, buildReceiptPath), "utf8")).toBe("invalid previous receipt");
+
+    const result = await Effect.runPromise(
+      pluginBuild({ cwd: root }).pipe(withProcess((spawn) => emitPluginBuildOutput(spawn))),
+    );
+
+    expect(result.outputs).toEqual(["dist/index.d.ts", "dist/index.js", "dist/package.json"]);
+    expect(await readFile(join(root, buildReceiptPath), "utf8")).toContain("index.d.ts");
+  }, 30_000);
+
+  test("preflight retries once if a complete generation replaces the receipt during its read", async () => {
+    await writePlugin(root);
+    await Effect.runPromise(writePrivateReceipt(root, "invalid previous receipt"));
+    const receipt = join(root, buildReceiptPath);
+    const testRead = Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      const batches = makeManagedFileBatches({
+        journalRoot: () => join(root, ".lando-plugin-build"),
+        privateFileAccess: access,
+        backupRetention: "transaction",
+      });
+      let reads = 0;
+      yield* preflightPluginBuildReceipt(root).pipe(
+        Effect.provideService(PrivateFileAccessService, {
+          ...access,
+          verify: async (path, kind) => {
+            await access.verify(path, kind);
+            if (path !== receipt) return;
+            reads++;
+            if (reads !== 1) return;
+            await Effect.runPromise(
+              batches.run({
+                appRoot: root,
+                operations: [
+                  { kind: "write", path: buildReceiptPath, content: receiptFor(root), secret: true },
+                ],
+              }),
+            );
+          },
+        }),
+      );
+      expect(reads).toBe(2);
+      expect(yield* batches.pending(root)).toBeNull();
+    });
+    await Effect.runPromise(testRead.pipe(Effect.provide(PrivateFileAccessService.layer)));
+    expect(await readFile(receipt, "utf8")).toBe(receiptFor(root));
+  }, 20_000);
+
+  test("a receipt that appears during compilation is validated before publishing outputs", async () => {
+    await writePlugin(root);
+    const result = await Effect.runPromiseExit(
+      pluginBuild({ cwd: root }).pipe(
+        withProcess(async (spawn) => {
+          if (spawn.cmd.includes("tsc"))
+            await Effect.runPromise(writePrivateReceipt(root, "invalid receipt"));
+          return emitPluginBuildOutput(spawn);
+        }),
+      ),
+    );
+
+    if (Exit.isSuccess(result)) throw new Error("Expected publication to refuse the new receipt");
+    expect(failureOutcomeFromCause(result.cause).error).toMatchObject({
+      _tag: "FileIoError",
+      message: "The private plugin build receipt is malformed.",
+    });
+    expect(await exists(join(root, "dist"))).toBe(false);
+    expect(await readFile(join(root, buildReceiptPath), "utf8")).toBe("invalid receipt");
+  }, 20_000);
+
   test("builds into the authoring dist dir and never mutates global state under userDataRoot", async () => {
     await writePlugin(root);
     const dataRoot = join(root, "data");
@@ -96,15 +261,7 @@ describe("meta:plugin:build command", () => {
         pluginBuild({
           cwd: root,
           execPath: "/opt/bun",
-        }).pipe(
-          withProcess(async ({ cmd }) => {
-            if (cmd.includes("build"))
-              await writeFile(join(root, "dist", "index.js"), "export const ok = true;\n");
-            if (cmd.includes("tsc"))
-              await writeFile(join(root, "dist", "index.d.ts"), "export declare const ok = true;\n");
-            return { exitCode: 0 };
-          }),
-        ),
+        }).pipe(withProcess((spawn) => emitPluginBuildOutput(spawn))),
       );
       expect(result.outputs).toContain("dist/index.js");
     } finally {
@@ -127,11 +284,7 @@ describe("meta:plugin:build command", () => {
       }).pipe(
         withProcess(async ({ cmd, cwd }) => {
           spawns.push({ cmd, cwd });
-          if (cmd.includes("build"))
-            await writeFile(join(root, "dist", "index.js"), "export const ok = true;\n");
-          if (cmd.includes("tsc"))
-            await writeFile(join(root, "dist", "index.d.ts"), "export declare const ok = true;\n");
-          return { exitCode: 0 };
+          return emitPluginBuildOutput({ cmd, cwd });
         }),
         Effect.provide(recordingEventLayer(events)),
       ),
@@ -145,7 +298,7 @@ describe("meta:plugin:build command", () => {
       "build",
       "./src/index.ts",
       "--outdir",
-      "./dist",
+      expect.stringMatching(/^\.\/\.lando-plugin-build\.stage-[a-z0-9]+$/iu),
       "--root",
       "./src",
       "--target",
@@ -184,6 +337,68 @@ describe("meta:plugin:build command", () => {
     ]);
     expect(await declarationConfigs()).toEqual([]);
   });
+
+  test("builds declarations with the compiler Lando installed when no host toolchain is on PATH", async () => {
+    // Given: a Lando-managed project, and a PATH that carries no Bun, Node, or tsc.
+    const kit = await loadWorkspaceAuthoringKit();
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(
+      join(root, "package.json"),
+      `${JSON.stringify(
+        {
+          name: "@acme/lando-plugin-managed",
+          version: "0.0.0",
+          type: "module",
+          exports: { ".": "./src/index.ts" },
+          landoPlugin: {
+            name: "@acme/lando-plugin-managed",
+            version: "0.0.0",
+            api: 4,
+            entry: "src/index.ts",
+          },
+          ...authoringManifestPins(kit.descriptor),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await writeFile(join(root, "src", "index.ts"), "export const ok = true;\n");
+    // A private HOME and an unreachable proxy make a registry or cache lookup fail loudly.
+    const isolatedCache = await mkdtemp(join(tmpdir(), "lando-plugin-build-cache-"));
+    const previous = {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      CACHE: process.env.BUN_INSTALL_CACHE_DIR,
+      HTTPS: process.env.HTTPS_PROXY,
+    };
+    Object.assign(process.env, {
+      PATH: "",
+      HOME: isolatedCache,
+      BUN_INSTALL_CACHE_DIR: join(isolatedCache, "cache"),
+      HTTPS_PROXY: "http://127.0.0.1:9",
+    });
+    try {
+      // When
+      const result = await Effect.runPromise(
+        pluginBuild({ cwd: root }).pipe(Effect.provide(processRunnerLayer)),
+      );
+
+      // Then: the declaration step ran the project's own compiler and produced declarations.
+      expect(result.exitCode, renderPluginBuildResult(result)).toBe(0);
+      expect(result.outputs).toContain("dist/index.d.ts");
+    } finally {
+      for (const [key, value] of Object.entries({
+        PATH: previous.PATH,
+        HOME: previous.HOME,
+        BUN_INSTALL_CACHE_DIR: previous.CACHE,
+        HTTPS_PROXY: previous.HTTPS,
+      })) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
+      await rm(isolatedCache, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   test.each([false, true])(
     "removes the declaration config when the declaration build is interrupted (cleanup fails: %p)",
@@ -320,54 +535,75 @@ describe("meta:plugin:build command", () => {
     const result = await Effect.runPromise(
       pluginBuild({
         cwd: root,
-      }).pipe(withProcess(async () => ({ exitCode: 0 }))),
+      }).pipe(withProcess((spawn) => emitPluginBuildOutput(spawn))),
     );
     expect(result.exitCode).toBe(0);
     expect(await readFile(authoredPath, "utf8")).toBe(authoredContents);
     expect(await declarationConfigs()).toEqual([]);
   });
 
-  test("concurrent declaration builds only remove their own configs", async () => {
-    await writePlugin(root);
-    const firstStarted = Promise.withResolvers<void>();
-    const secondStarted = Promise.withResolvers<void>();
-    const firstSettled = Promise.withResolvers<{ readonly exitCode: number }>();
-    const secondSettled = Promise.withResolvers<{ readonly exitCode: number }>();
-    const paths: string[] = [];
-    const spawner = {
-      spawn: ({ cmd }: { readonly cmd: ReadonlyArray<string> }) => {
-        if (cmd.includes("build")) return Promise.resolve({ exitCode: 0 });
-        paths.push(declarationConfigPath(cmd));
-        if (paths.length === 1) {
-          firstStarted.resolve();
-          return firstSettled.promise;
+  test.each([false, true])(
+    "concurrent compilers keep output generations together (contention: %p)",
+    async (contend) => {
+      await writePlugin(root);
+      const firstStarted = Promise.withResolvers<void>();
+      const secondStarted = Promise.withResolvers<void>();
+      const firstSettled = Promise.withResolvers<{ readonly exitCode: number }>();
+      const secondSettled = Promise.withResolvers<{ readonly exitCode: number }>();
+      const paths: string[] = [];
+      const spawner = {
+        spawn: async (spawn: { readonly cmd: readonly string[]; readonly cwd: string }) => {
+          const { cmd } = spawn;
+          const generation = String(paths.length + 1);
+          await emitPluginBuildOutput(spawn, generation);
+          if (cmd.includes("build")) return { exitCode: 0 };
+          paths.push(declarationConfigPath(cmd));
+          if (paths.length === 1) {
+            firstStarted.resolve();
+            return firstSettled.promise;
+          }
+          secondStarted.resolve();
+          return secondSettled.promise;
+        },
+      };
+      const first = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
+      let second: Promise<Awaited<typeof first>> | undefined;
+      try {
+        await firstStarted.promise;
+        second = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
+        await secondStarted.promise;
+        expect(paths).toHaveLength(2);
+        expect(paths[0]).not.toBe(paths[1]);
+        expect(await declarationConfigs()).toHaveLength(2);
+        if (contend) {
+          firstSettled.resolve({ exitCode: 0 });
+          secondSettled.resolve({ exitCode: 0 });
+          expect((await Promise.all([first, second])).map((result) => result.exitCode)).toEqual([0, 0]);
+          const bundle = await readFile(join(root, "dist/index.js"), "utf8");
+          const declarations = await readFile(join(root, "dist/index.d.ts"), "utf8");
+          expect(bundle).toMatch(/ok = [12]/u);
+          expect(declarations).toContain(bundle.includes("ok = 1") ? "ok = 1" : "ok = 2");
+          expect(await declarationConfigs()).toEqual([]);
+          return;
         }
-        secondStarted.resolve();
-        return secondSettled.promise;
-      },
-    };
-    const first = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
-    let second: Promise<Awaited<typeof first>> | undefined;
-    try {
-      await firstStarted.promise;
-      second = Effect.runPromise(pluginBuild({ cwd: root }).pipe(withProcess(spawner.spawn)));
-      await secondStarted.promise;
-      expect(paths).toHaveLength(2);
-      expect(paths[0]).not.toBe(paths[1]);
-      expect(await declarationConfigs()).toHaveLength(2);
-      firstSettled.resolve({ exitCode: 0 });
-      expect((await first).exitCode).toBe(0);
-      expect(await exists(paths[0] ?? "")).toBe(false);
-      expect(await exists(paths[1] ?? "")).toBe(true);
-      secondSettled.resolve({ exitCode: 0 });
-      expect((await second).exitCode).toBe(0);
-      expect(await declarationConfigs()).toEqual([]);
-    } finally {
-      firstSettled.resolve({ exitCode: 0 });
-      secondSettled.resolve({ exitCode: 0 });
-      await Promise.allSettled([first, ...(second === undefined ? [] : [second])]);
-    }
-  });
+        firstSettled.resolve({ exitCode: 0 });
+        expect((await first).exitCode).toBe(0);
+        expect(await readFile(join(root, "dist/index.js"), "utf8")).toContain("ok = 1");
+        expect(await readFile(join(root, "dist/index.d.ts"), "utf8")).toContain("ok = 1");
+        expect(await exists(paths[0] ?? "")).toBe(false);
+        expect(await exists(paths[1] ?? "")).toBe(true);
+        secondSettled.resolve({ exitCode: 0 });
+        expect((await second).exitCode).toBe(0);
+        expect(await readFile(join(root, "dist/index.js"), "utf8")).toContain("ok = 2");
+        expect(await readFile(join(root, "dist/index.d.ts"), "utf8")).toContain("ok = 2");
+        expect(await declarationConfigs()).toEqual([]);
+      } finally {
+        firstSettled.resolve({ exitCode: 0 });
+        secondSettled.resolve({ exitCode: 0 });
+        await Promise.allSettled([first, ...(second === undefined ? [] : [second])]);
+      }
+    },
+  );
 
   test.each([0, 7])("reports cleanup failure after declaration exit %i", async (exitCode) => {
     await writePlugin(root);
@@ -432,17 +668,19 @@ describe("meta:plugin:build command", () => {
         cwd: root,
         execPath: "/opt/bun",
       }).pipe(
-        withProcess(async ({ cmd }) => {
+        withProcess(async ({ cmd, cwd }) => {
           if (cmd.includes("build")) {
-            await mkdir(join(root, "dist", "src"), { recursive: true });
-            await mkdir(join(root, "dist", "lib"), { recursive: true });
-            await writeFile(join(root, "dist", "src", "index.js"), "export const ok = true;\n");
-            await writeFile(join(root, "dist", "lib", "tools.js"), "export const tool = true;\n");
+            const output = bundleOutput(cmd, cwd);
+            await mkdir(join(output, "src"), { recursive: true });
+            await mkdir(join(output, "lib"), { recursive: true });
+            await writeFile(join(output, "src", "index.js"), "export const ok = true;\n");
+            await writeFile(join(output, "lib", "tools.js"), "export const tool = true;\n");
           }
           if (cmd.includes("tsc")) {
             declarationConfig = JSON.parse(await readFile(declarationConfigPath(cmd), "utf8")) as unknown;
-            await writeFile(join(root, "dist", "src", "index.d.ts"), "export declare const ok: true;\n");
-            await writeFile(join(root, "dist", "lib", "tools.d.ts"), "export declare const tool: true;\n");
+            const output = await declarationOutput(cmd, cwd);
+            await writeFile(join(output, "src", "index.d.ts"), "export declare const ok: true;\n");
+            await writeFile(join(output, "lib", "tools.d.ts"), "export declare const tool: true;\n");
           }
           return { exitCode: 0 };
         }),
@@ -463,7 +701,9 @@ describe("meta:plugin:build command", () => {
         incremental: false,
         declaration: true,
         emitDeclarationOnly: true,
-        outDir: "./dist",
+        outDir: expect.stringMatching(/^\.\/\.lando-plugin-build\.stage-[a-z0-9]+$/iu),
+        declarationDir: expect.stringMatching(/^\.\/\.lando-plugin-build\.stage-[a-z0-9]+$/iu),
+        outFile: null,
         rootDir: ".",
         noEmit: false,
       },
@@ -503,8 +743,10 @@ describe("meta:plugin:build command", () => {
 
     expect(exit._tag).toBe("Failure");
     if (exit._tag === "Success") throw new Error("Expected pluginBuild to fail");
-    expect(JSON.stringify(exit.cause)).toContain("PluginBuildMixedTreeError");
-    expect(JSON.stringify(exit.cause)).toContain("src/dist");
+    expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+      _tag: "PluginBuildMixedTreeError",
+      path: join(root, "src", "dist"),
+    });
     expect(spawns).toEqual([]);
     expect(await exists(join(root, "dist", "package.json"))).toBe(false);
   });

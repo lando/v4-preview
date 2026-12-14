@@ -54,9 +54,6 @@ const managedFiles = ManagedFileService.of({
   plan: () => unused,
   apply: () => unused,
   remove: () => unused,
-  status: unused,
-  adopt: () => unused,
-  release: () => unused,
 });
 
 const stateStore = StateStore.of({

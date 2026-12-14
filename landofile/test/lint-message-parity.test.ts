@@ -262,6 +262,11 @@ test.each([
     ["services", "api", "mounts", 0, "size"],
     'Remove the unknown key "size"; it is not part of the canonical Landofile schema.',
   ],
+  [
+    "services:\n  web:\n    type: nginx\n    artifact: nginx:latest",
+    ["services", "web", "artifact"],
+    'Use image: for an existing image, build.context/build.dockerfile or build.dockerfile_inline to build from a Dockerfile, or build.artifact to add build steps. "artifact" is not a service-level key.',
+  ],
 ] as const)("merges suggestions for an unchanged defect from %s", async (yaml, path, suggestion) => {
   // Given
   const cwd = await mkdtemp(join(tmpdir(), "lando-lint-suggestion-"));

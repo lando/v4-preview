@@ -11,7 +11,8 @@ import {
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { Cause, DateTime, Effect, Exit, Option, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture } from "./support/exec-supervision.ts";
@@ -19,30 +20,18 @@ import { type BringUpOptions, bringUp, commonContainerLabels } from "./support/s
 
 const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-12-08T00:00:00Z"),
-  source: "container-runtime/bring-up-prepare-job.test.ts",
-  runtime: 4 as const,
-};
 const web = ServiceName.make("web");
 const job = ServiceName.make("web-prepare");
 const webContainer = "lando-prepare-app--web";
 const jobContainer = "lando-prepare-app--web-prepare";
 
-const service = (name: ServiceName): ServicePlan => ({
-  name,
-  type: "generic",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "debian:12.11-slim" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (name: ServiceName): ServicePlan =>
+  makeServicePlanFixture({
+    name,
+    type: "generic",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "debian:12.11-slim" },
+  });
 
 /** The shape the planner gives a service with `build.prepare` steps and its job. */
 const preparedApp = (
@@ -51,9 +40,8 @@ const preparedApp = (
 ): AppPlan => {
   const digest = Bun.hash(step).toString(16);
   const root = AbsolutePath.make("/tmp/prepare-app");
-  return {
+  return makeExecutableAppPlanFixture({
     id: AppId.make("prepare-app"),
-    valueModel: 1,
     name: "Prepare App",
     slug: "prepare-app",
     root,
@@ -69,26 +57,21 @@ const preparedApp = (
       : {}),
     provider: providerId,
     services: {
-      [web]: {
+      [web]: makeServicePlanFixture({
         ...service(web),
         environment: { GREETING: options.greeting ?? "hello" },
         dependsOn: [{ service: job, condition: "service_completed_successfully", required: true }],
         extensions: { [BUILD_PREPARE_EXTENSION_KEY]: { job, digest } },
-      },
-      [job]: {
+      }),
+      [job]: makeServicePlanFixture({
         ...service(job),
         entrypoint: [],
         command: ["sh", "-c", 'for step do sh -c "$step" || exit; done', "lando-prepare", step],
         init: true,
         extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: web, digest } },
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 type Box = { id: string; labels: Readonly<Record<string, string>>; running: boolean; exitCode: number };

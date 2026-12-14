@@ -3,25 +3,24 @@ id: install-from-npm
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [docs, plugins, npm]
+tags: [docs, plugins, npm, git]
 ---
 
-# Install a plugin from npm
+# Install a plugin from npm or Git
 
-`lando plugin:add` installs an npm registry package into your user plugin root
-and validates its manifest. Trust allows plugin code to run on your host. Use
-`--trust` in the example below only if you have decided to trust that package;
-it skips the trust prompt and saves the package name.
+`lando plugin:add` (also `lando plugin:install`) installs a plugin for your user
+and validates its manifest. Plugins run code on your host. For npm, `--trust`
+saves the package name. For [Git](#install-from-git), it approves one install
+and saves no grant.
 
 ```sh
 lando plugin:add @lando/plugin-php --trust
 ```
 
-Only npm registry specifications are supported. Git URLs, tarball
-URLs, and `file:` paths fail with `NotImplementedError`. To develop a checkout,
-use [Link a local plugin](./link-local-plugin.mdx).
+To develop directly in a checkout, [link a local plugin](./link-local-plugin.mdx)
+instead of installing a copy.
 
-## Add the package
+## Add an npm package
 
 Pass a registry name. Pin a version with `@version` when you care which tarball lands.
 
@@ -67,6 +66,62 @@ way with operation `remove`. The full field list and the `--format=json` shape
 are in [Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands).
 
 `lando plugin:add` is the top-level alias of `meta:plugin:add`.
+
+## Install from Git
+
+For GitHub, pass `owner/repo` or `github:owner/repo`. If the plugin lives in a
+subdirectory, append the path to the directory containing its `package.json`.
+Put the branch, tag, or full 40-character commit after `@`. With no ref,
+Lando uses the repository's default branch.
+
+```sh
+lando plugin:add acme/lando-tools/plugins/search@main
+lando plugin:add github:acme/lando-tools/plugins/search@v1.2.0
+```
+
+For a Git URL, the subdirectory goes **after** the ref, separated by `#`.
+These examples select the same package over HTTPS or SSH:
+
+```sh
+lando plugin:add 'git+https://github.com/acme/lando-tools.git@main#plugins/search'
+lando plugin:add 'git@github.com:acme/lando-tools.git@main#plugins/search'
+```
+
+Keep tokens and passwords out of the URL. Use your Git credential helper or
+SSH keys for private repositories. A `file:///absolute/path/to/repo` URL
+selects a local Git repository, not uncommitted changes. The package must
+stay inside the repository and contain no symbolic links.
+
+Before approving, review the plugin and its install scripts. Lando shows the
+resolved commit in the prompt. Without a terminal, add `--trust` only after
+reviewing the code, preferably with the full commit in place of `main`.
+Neither a saved npm name nor a trusted checkout authorizes a Git install.
+Refusing the prompt or omitting `--trust` without a terminal leaves the
+current installation alone, even if the package declares `postinstall`.
+`--format=json` reports the installed commit as `result.gitCommit`.
+
+### Review a Git update
+
+```sh
+lando update --only=plugins --dry-run --format=json
+```
+
+Lando checks the original repository, ref, and subdirectory, not npm. A full
+commit pin stays fixed. A branch or tag can change even if the package version
+doesn't. In `result.pluginResults`, compare `currentCommit` and `targetCommit`.
+An otherwise eligible change is `held` with `reason: trust-required` until
+you approve it.
+
+Review that commit, then replace `PLUGIN_NAME` and `FULL_COMMIT` with the
+row's `name` and `targetCommit`:
+
+```sh
+lando update --only=plugins --trust-git=PLUGIN_NAME@FULL_COMMIT
+```
+
+Repeat `--trust-git` for each reviewed Git update. The approval doesn't
+cover a newer commit if the ref moves. This command can also update other
+eligible npm plugins.
 
 ## Install from a private registry
 
@@ -159,7 +214,7 @@ your own project or home config. Lando doesn't change `HOME` or invent a child
 `NPM_CONFIG_USERCONFIG` override. Postinstall scripts are arbitrary programs,
 not a network sandbox.
 
-## Trust the name
+## Trust an npm name
 
 Trust applies to an exact package name, not an organization wildcard.
 
@@ -175,7 +230,6 @@ See [Trust plugins by name](./trust-and-wildcards.mdx).
 These specs are rejected today:
 
 ```sh
-lando plugin:add git+https://github.com/acme/lando-plugin.git
 lando plugin:add https://example.com/plugin.tgz
 lando plugin:add file:./my-plugin
 ```
@@ -189,6 +243,50 @@ Check the flags available in your installed version without contacting a registr
     <Step name="check-install-trust-flag">
       <Run command="lando plugin:add --help" />
       <Verify command="lando plugin:add --help" expect={{ stdout: { regex: "--trust" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="git-install-consent" render={false} reason="Check per-install consent and a moving Git ref without contacting a remote server.">
+    <Step name="install-and-update-reviewed-commits">
+      <Run runtime="library" displayCode="lando plugin:install git+file:///path/to/repo@main#plugin --trust --format=json" code={`const repo = join(context.testDir, "repo");
+const name = "guide-git-plugin";
+const config = join(context.testDir, "empty.gitconfig");
+yield* Effect.promise(() => Bun.write(config, ""));
+const env = { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0", GIT_TERMINAL_PROMPT: "0" };
+const git = (...args: string[]) => Effect.promise(async () => {
+  const child = Bun.spawn(["git", "-c", "core.hooksPath=", ...args], {
+    cwd: repo, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, ...env, GIT_AUTHOR_NAME: "Guide", GIT_AUTHOR_EMAIL: "guide@example.test", GIT_COMMITTER_NAME: "Guide", GIT_COMMITTER_EMAIL: "guide@example.test" },
+  });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(code, stderr).toBe(0);
+  return stdout.trim();
+});
+const commit = (value: string) => Effect.gen(function* () {
+  yield* Effect.promise(() => Bun.write(join(repo, "plugin", "index.js"), "export const value = " + value + ";"));
+  yield* git("add", ".");
+  yield* git("commit", "-qm", value);
+  return yield* git("rev-parse", "HEAD");
+});
+yield* Effect.promise(() => Bun.write(join(repo, "plugin", "package.json"), JSON.stringify({
+  name, version: "1.0.0", landoPlugin: { name, api: 4, version: "1.0.0", entry: "index.js", requires: { "@lando/core": "*" } },
+})));
+yield* git("init", "-q", "-b", "main");
+const first = yield* commit("1");
+const spec = "git+" + Bun.pathToFileURL(repo).href + "@main#plugin";
+const run = (...args: string[]) => context.runCli([...args, "--format=json"], { env });
+const refused = yield* run("plugin:add", spec);
+expect(JSON.parse(refused.stdout).error).toMatchObject({ _tag: "PluginTrustRequiredError", plugin: name, reason: "non-interactive" });
+const add = yield* run("plugin:install", spec, "--trust");
+expect(add.exitCode, add.stdout + add.stderr).toBe(0);
+expect(JSON.parse(add.stdout).result).toMatchObject({ pluginName: name, gitCommit: first, trustSource: "flag" });
+const grants = yield* run("plugin:trust", "list");
+expect(JSON.parse(grants.stdout).result.trustedPlugins).not.toContain(name);
+const second = yield* commit("2");
+const preview = yield* run("update", "--only=plugins", "--dry-run");
+expect(JSON.parse(preview.stdout).result.pluginResults).toMatchObject([{ name, reason: "trust-required", currentCommit: first, targetCommit: second }]);
+const applied = yield* run("update", "--only=plugins", "--trust-git=" + name + "@" + second);
+expect(applied.exitCode, applied.stdout + applied.stderr).toBe(0);
+expect(JSON.parse(applied.stdout).result.updatedPlugins).toEqual([name]);`} />
     </Step>
   </Scenario>
   <Scenario id="plugin-add-trust-consent" render={false} reason="Prove only --trust grants plugin trust, against a local registry">
@@ -260,7 +358,7 @@ expect(JSON.parse(saved.stdout).result.trustedPlugins).toContain(name);
   </Scenario>
 </Guide>
 
-After installing, check the trusted name and repeat the add to confirm that the
+After installing from npm, check the trusted name and repeat the add to confirm that the
 existing package is retained:
 
 ```sh

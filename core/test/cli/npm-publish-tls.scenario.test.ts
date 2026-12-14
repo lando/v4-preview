@@ -105,7 +105,6 @@ test.skipIf(process.platform === "win32")(
               LANDO_USER_CONF_ROOT: join(root, "conf"),
               LANDO_USER_CACHE_ROOT: join(root, "cache"),
               LANDO_USER_DATA_ROOT: join(root, "data"),
-              LANDO_TELEMETRY: "off",
             },
             stdout: "pipe",
             stderr: "pipe",

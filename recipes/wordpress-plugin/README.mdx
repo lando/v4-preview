@@ -7,15 +7,25 @@ tags: [recipe, wordpress, wordpress-plugin, php]
 
 # Start a WordPress plugin app
 
-Run a local WordPress site around your plugin or theme checkout. Init writes a
-Landofile into that checkout, and the first start installs WordPress into the
-`/app` volume.
+Use this recipe when your repository is a WordPress plugin or theme, not a
+whole site. Lando builds a WordPress site in a volume at `/app` and mounts your
+checkout into it at `/app/wp-content/plugins/<slug>`, or
+`/app/wp-content/themes/<slug>` for a theme.
 
-You need Lando installed, provider setup complete, and the router enabled:
-this recipe cannot plan with the router disabled because it needs the published
-site URL (`services.appserver.url` with Apache or `services.edge.url` with
-nginx). Run init from the plugin or theme root so `.lando.yml` lands next to
-the plugin PHP file or `style.css`:
+Start with Lando installed, provider setup complete, and the router enabled.
+The recipe needs the site's published URL.
+
+## Init and start
+
+Lando doesn't detect the slug or the type, so pick them before you init:
+
+- `slug` is the directory name WordPress should load. Replace `example` in the
+  command below.
+- The type is `plugin` unless you add `--answer=type=theme`. A plugin needs a
+  root PHP file with a `Plugin Name:` header. A theme needs a root `style.css`
+  with a `Theme Name:` header.
+
+Run these from the plugin or theme root on your host:
 
 ```sh
 lando init . --recipe wordpress-plugin --name=example --yes --answer=slug=example
@@ -23,65 +33,56 @@ lando start
 lando info
 ```
 
-`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, Composer 2,
-type `plugin`, and slug `example`. The site's webroot is always `/app`. Change
-the slug with `--answer=slug=my-plugin` so it matches the directory WordPress
-should load. Use `--answer=type=theme` for a theme checkout. Lando does not
-detect the slug at init.
+`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, and
+Composer 2. The first `lando start` downloads WordPress and its bundled themes
+into the volume, skipping bundled plugins. It installs your checkout's Composer
+dependencies before activation. This can take a few minutes. `lando info` shows
+the site URL.
 
-The first `lando start` downloads WordPress around your plugin, which takes a
-few minutes. `lando info` shows the app URL. The site lives in a named volume
-at `/app`, and your plugin is mounted at `/app/wp-content/plugins/<slug>` (or
-`themes` for a theme). WordPress core and its bundled default themes stay in
-that volume, so plugin sites render right away while your repository holds only
-the plugin or theme. Bundled plugins are skipped, and a theme checkout that
-shares a bundled theme's slug is never overwritten.
+Check that WordPress activated the checkout:
 
-The host IDE can index your checkout (including any of its own Composer
-dependencies), but not WordPress core in the volume. For extension
-breakpoints, map the local checkout to its nested container path rather than
-`/app` in the IDE's server settings.
-Lando does not create a separate host copy of WordPress core for indexing.
-
-The first sync configures `WP_DEBUG` and `WP_DEBUG_LOG` (writing PHP notices to
-`/app/wp-content/debug.log` with `WP_DEBUG_DISPLAY` off so HTML and `/wp-json/`
-responses stay clean), binds `WP_HOME` and `WP_SITEURL` to `LANDO_SITE_URL`,
-sets `/%postname%/` permalinks with standard `.htaccess` rewrite rules if no
-`.htaccess` exists, and prints the admin login URL, username `admin`, email
-`admin@<hostname>`, generated password, and debug log path. That password is
-stored before `wp core install`, so a kill before or after install retries with
-that password and does not reset the admin account. That password is shown only
-in the `lando wordpress-plugin-sync` output for an install or reinstall. Reset
-it later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that,
-the password stored in the sync record is stale, and a reinstall restores the
-stored one.
-
-Run your plugin or theme's own PHPUnit tests from the checkout root so
-`phpunit.xml.dist` applies (this recipe does not bundle the WordPress core
-PHPUnit test library):
-
-{/* lando-lint: not-e2e PHPUnit needs a started site with vendor/bin/phpunit installed */}
 ```sh
-lando phpunit
 lando wp plugin list
 ```
 
-Every `lando start` brings the site in line with `recipe.options.wordpress`,
-the published URL, and `composer.json`. Run `lando wordpress-plugin-sync` to
-apply `recipe.options.wordpress` or `composer.json` edits without restarting;
-URL and database changes apply on the next `lando start` or `lando restart`.
-When database credentials or the database type/version
-(`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`) change, sync
-rewrites `wp-config.php` and installs WordPress if the target database is empty. The
-plugin's `composer.json` is installed in place and never edited. With no
-`composer.lock`, that install writes `composer.lock` and `vendor/` into the
-checkout. Sync installs those dependencies before it activates the plugin, so a
-fresh checkout with no `vendor/` can `require` `vendor/autoload.php`.
+Your slug shows with status `active`. For a theme, run `lando wp theme list`
+instead.
+
+## Log in to the admin
+
+The first start prints the admin URL (`<site URL>/wp-admin/`), the username
+`admin`, and a generated password. Lando prints that password only when it
+installs WordPress, so copy it then.
+
+If you lose it, set a new one with
+`lando wp user update admin --user_pass=NEWPASSWORD`. The generated password
+stays stored in the site volume. If Lando installs WordPress again on that same
+volume, for example into an empty database, the admin gets the generated
+password back, not the one you set.
+
+## What you get
+
+| Service | What it runs |
+| --- | --- |
+| `appserver` | PHP with WP-CLI and Composer. Serves `/app` with Apache, or runs PHP-FPM when you choose nginx. |
+| `database` | MariaDB 11.4, or MySQL 8.0. |
+| `edge` | nginx, only when you choose it. Serves the same site volume read-only. |
+
+| Command | What it does |
+| --- | --- |
+| `lando wp` | WP-CLI for the site in `/app`. |
+| `lando composer` | Composer from your current directory, so your checkout's `composer.json` applies. |
+| `lando phpunit` | The PHPUnit in your checkout's `vendor/bin`, from your current directory. |
+| `lando wordpress-plugin-sync` | Applies changes to Composer files or `recipe.options.wordpress` without restarting. |
 
 ## Choose stack options
 
-Pass `--answer` for nginx plus FPM, another PHP, another database, or another
-WordPress version. PHP 8.6 is a valid `--answer=php=8.6`.
+To pick nginx plus FPM, another PHP, another database, or another WordPress
+version, pass more `--answer` flags to the init command. Run this instead of
+the first init command, not after it.
+
+Choose a MariaDB (10.11, 11.4, 11.8) or MySQL (8.0, 8.4, 9.7) version
+that matches your app. For example, use `--answer=database=mysql:8.4`.
 
 ```sh
 lando init . --recipe wordpress-plugin --name=example --yes \
@@ -93,14 +94,23 @@ lando init . --recipe wordpress-plugin --name=example --yes \
   --answer=wordpress=6.6.2
 ```
 
+The recipe accepts PHP `8.1` through `8.6`. Choose a version that both
+WordPress and your plugin or theme support.
+
+## Next
+
+[Develop a WordPress plugin or theme](../../docs/guides/recipes/wordpress-plugin-workflow.mdx)
+picks up from here: [edit code and reload](../../docs/guides/recipes/wordpress-plugin-workflow.mdx#edit-code-and-reload),
+[run your PHPUnit tests](../../docs/guides/recipes/wordpress-plugin-workflow.mdx#run-the-phpunit-tests),
+and [apply Composer, WordPress version, slug, or database changes](../../docs/guides/recipes/wordpress-plugin-workflow.mdx#apply-a-change).
+
 `lando destroy -y` removes the app containers and networks and keeps its named
 volumes, including the WordPress site at `/app`.
 
 <Guide>
-  <Scenario id="reader-path" render>
+  <Scenario id="reader-path" render={false} reason="Test provider validates the default plan; the prose above already shows the one init command">
     <Step name="scaffold">
-      <Variable name="appName" value="wordpress-plugin" display="example" />
-      <Run command="lando init --recipe wordpress-plugin --name={{appName}} --yes --answer=slug=example" />
+      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin --yes --answer=slug=example" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
@@ -116,10 +126,16 @@ volumes, including the WordPress site at `/app`.
     </Step>
   </Scenario>
 
-  <Scenario id="non-default-options" render>
+  <Scenario id="database-version" render={false} reason="Check that init keeps the selected database version in the generated app">
     <Step name="init">
-      <Variable name="appName" value="wordpress-plugin-nginx" display="example-theme" />
-      <Run command="lando init --recipe wordpress-plugin --name={{appName}} --yes --answer=slug=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
+      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin-database --yes --answer=database=mysql:8.4 --answer=slug=hello" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mysql:8\\.4\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="non-default-options" render={false} reason="Test provider validates the non-default plan; the prose above shows it as an alternative init">
+    <Step name="init">
+      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin-nginx --yes --answer=slug=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />

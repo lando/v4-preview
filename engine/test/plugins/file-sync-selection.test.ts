@@ -7,10 +7,12 @@ import { makeLandoPaths } from "@lando/paths";
 import { FileSyncSelectionError } from "@lando/sdk/errors";
 import type { LandoPluginContext, LandoPluginModule } from "@lando/sdk/plugins";
 import {
-  AppPlan,
+  AbsolutePath,
+  AppId,
   type FileSyncEngineCapabilities,
   type FileSyncEngineDescriptor,
   PluginManifest,
+  ProviderId,
 } from "@lando/sdk/schema";
 import {
   Downloader,
@@ -21,7 +23,7 @@ import {
   ProcessRunner,
   StateStore,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Layer, Result, Schema, Stream } from "effect";
@@ -734,19 +736,13 @@ describe("FileSyncResolver", () => {
           expect(other).not.toBe(first);
           if (first.bindPreparedTargets === undefined) throw new Error("expected binding factory");
           const plan = (name: string) =>
-            Schema.decodeUnknownSync(AppPlan)({
-              id: name,
+            makeExecutableAppPlanFixture({
+              id: AppId.make(name),
               name,
               slug: name,
-              root: `/tmp/${name}`,
-              provider: "test",
-              valueModel: 1,
+              root: AbsolutePath.make(`/tmp/${name}`),
+              provider: ProviderId.make("test"),
               services: {},
-              routes: [],
-              stores: [],
-              fileSync: [],
-              extensions: {},
-              metadata: { resolvedAt: "2026-10-27T00:00:00Z", source: `/tmp/${name}/.lando.yml`, runtime: 4 },
             });
           const bound = yield* first.bindPreparedTargets(plan("first-app"), []);
           const otherBound = yield* first.bindPreparedTargets(plan("second-app"), []);

@@ -3,14 +3,14 @@ import {
   collectPlanConnections,
   collectPlanObservations,
 } from "@lando/engine/operations/connection-collector";
-import { type AppPlan, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
+import { type AppPlanBase, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { type OpenTargetSelection, defaultHttpListeners, resolveOpenTargets } from "./open-targets";
 
 export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   selection: OpenTargetSelection,
   provider?: RuntimeProviderShape,
 ) {
@@ -31,7 +31,7 @@ export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(fu
   const entries = Object.entries(services);
   // One provider observation per candidate plan, so a caller that already admitted the app
   // never constructs the provider a second time.
-  const collectPlan = Effect.fnUntraced(function* (candidate: AppPlan) {
+  const collectPlan = Effect.fnUntraced(function* (candidate: AppPlanBase) {
     const observations = yield* collectPlanObservations(candidate, plan, provider);
     return yield* collectPlanConnections(candidate, observations);
   });

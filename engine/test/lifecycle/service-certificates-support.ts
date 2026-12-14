@@ -15,8 +15,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { CertificateAuthority, type CertificateSpec, PathsService } from "@lando/sdk/services";
-import { TEST_CERTIFICATES } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Redacted } from "effect";
+import { TEST_CERTIFICATES, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Layer, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
@@ -25,37 +25,25 @@ import { CertificateAuthorityResolver } from "../../src/plugins/certificate-auth
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const SERVICE_NAMES = ["web", "web.app.internal", "localhost", "127.0.0.1"];
-const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "service-certificates", runtime: 4 as const };
 const provider = ProviderId.make("podman");
 
-export const service = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider,
-  artifact: { kind: "ref", ref: "alpine:3" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
-export const basePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("certs-apply"),
-  name: "certs-apply",
-  slug: "certs-apply",
-  root: AbsolutePath.make("/host/certs-apply"),
-  provider,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+export const service = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider,
+    artifact: { kind: "ref", ref: "alpine:3" },
+  });
+export const basePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("certs-apply"),
+    name: "certs-apply",
+    slug: "certs-apply",
+    root: AbsolutePath.make("/host/certs-apply"),
+    provider,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    primaryService: undefined,
+  });
 export const leafBind = (source: string, target: string) => ({
   type: "bind" as const,
   source,

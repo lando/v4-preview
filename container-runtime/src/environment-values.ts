@@ -1,8 +1,8 @@
 import { EnvironmentValueResolutionError, PlanReplanRequiredError } from "@lando/sdk/errors";
-import { type AppPlan, type ServicePlan, isAssignableEnvironmentName } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServicePlan, isAssignableEnvironmentName } from "@lando/sdk/schema";
 
 /** Observation is intentionally broader than permission to create containers. */
-export const requireCurrentCreationPlan = (plan: AppPlan): void => {
+export const requireCurrentCreationPlan = (plan: AppPlanBase): void => {
   if (plan.valueModel !== 1) {
     throw new PlanReplanRequiredError({
       providerId: plan.provider,
@@ -15,7 +15,7 @@ export const requireCurrentCreationPlan = (plan: AppPlan): void => {
 };
 
 export const requireAssignableEnvironmentNames = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   environment: Readonly<Record<string, unknown>> = service.environment,
 ): void => {

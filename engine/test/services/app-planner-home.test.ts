@@ -99,7 +99,7 @@ describe("AppPlanner home persistence and host reachability", () => {
         command: [
           "sh",
           "-c",
-          "set -eu; mkdir -p '/usr/share/elasticsearch'; chown -R 'elasticsearch' '/usr/share/elasticsearch'; chmod 0770 '/usr/share/elasticsearch'",
+          "set -eu; mkdir -p '/usr/share/elasticsearch'; chown -R 'elasticsearch' '/usr/share/elasticsearch'; chmod 0755 '/usr/share/elasticsearch'",
         ],
       });
     });
@@ -125,7 +125,7 @@ describe("AppPlanner home persistence and host reachability", () => {
         command: [
           "sh",
           "-c",
-          `set -eu; mkdir -p '${target}'; chown -R '${user}' '${target}'; chmod 0770 '${target}'`,
+          `set -eu; mkdir -p '${target}'; chown -R '${user}' '${target}'; chmod 0755 '${target}'`,
         ],
       });
       expect(
@@ -222,7 +222,7 @@ describe("AppPlanner home persistence and host reachability", () => {
       ).toEqual([
         "sh",
         "-c",
-        "set -eu; mkdir -p '/home/node'; chown -R 'node' '/home/node'; chmod 0770 '/home/node'",
+        "set -eu; mkdir -p '/home/node'; chown -R 'node' '/home/node'; chmod 0755 '/home/node'",
       ]);
     });
   });
@@ -248,7 +248,7 @@ describe("AppPlanner home persistence and host reachability", () => {
           expect(step?.command).toEqual([
             "sh",
             "-c",
-            "set -eu; mkdir -p '/var/www'; chown -R 'www-data' '/var/www'; chmod 0770 '/var/www'",
+            "set -eu; mkdir -p '/var/www'; chown -R 'www-data' '/var/www'; chmod 0755 '/var/www'",
           ]);
         } else expect(step).toBeUndefined();
       });
@@ -269,6 +269,21 @@ describe("AppPlanner home persistence and host reachability", () => {
       );
       const web = result.services[ServiceName.make("web")];
       expect(web?.home?.state).toBe(overrides.home === false ? "disabled" : "authored");
+      expect(
+        serviceFeatureBuildSteps(web?.extensions ?? {}).some(
+          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
+        ),
+      ).toBe(false);
+    });
+  });
+
+  test("a feature-seeded cache alone does not require an ownership build", async () => {
+    await withAppRoot(async (appRoot) => {
+      const result = await plan(appRoot, landofile({ web: { type: "node:22" } }), {
+        ...capabilities,
+        artifactBuild: false,
+      });
+      const web = result.services[ServiceName.make("web")];
       expect(
         serviceFeatureBuildSteps(web?.extensions ?? {}).some(
           (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,

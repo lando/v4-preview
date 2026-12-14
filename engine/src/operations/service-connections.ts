@@ -3,7 +3,7 @@ import {
   physicalPublicationIdentity,
 } from "@lando/container-runtime/physical-publications";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type EndpointRef,
   type LogicalEndpoint,
   type ObservedPublication,
@@ -50,7 +50,7 @@ export const observedPublicationConnection = (
 };
 
 export const projectServiceConnections = (input: {
-  readonly plan: Pick<AppPlan, "slug" | "networking">;
+  readonly plan: Pick<AppPlanBase, "slug" | "networking">;
   readonly service: ServicePlan;
   readonly state: ServiceState;
   readonly publications: PublicationObservation;

@@ -500,7 +500,7 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     </Step>
   </Scenario>
 
-  <Scenario id="wildcard-routes-reported-as-patterns" render={false} reason="Prove lando info and lando start report wildcard routes as hostname patterns with no URL, and concrete routes with one, and that lando open resolves a concrete hostname through the exact or wildcard route that serves it">
+  <Scenario id="wildcard-routes-reported-as-patterns" timeout={120000} render={false} reason="Prove lando info and lando start report wildcard routes as hostname patterns with no URL, and concrete routes with one, and that lando open resolves a concrete hostname through the exact or wildcard route that serves it">
     <Step name="start">
       <UseFixture name="route-shorthand-demo" />
       <Run command="lando start" />

@@ -3,60 +3,47 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AppPlan,
+  AbsolutePath,
+  AppId,
+  type AppPlan,
   CLONED_SERVICE_PROVENANCE_KEY,
   COMMAND_WARNING_CODES,
+  ProviderId,
+  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { Effect, Layer, Schema } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
-const metadata = { resolvedAt: "2026-11-30T00:00:00Z", source: ".lando.yml", runtime: 4 } as const;
-
-type EncodedServicePlan = Schema.Codec.Encoded<typeof ServicePlan>;
-
-const service = (
-  name: string,
-  type: string,
-  environment: EncodedServicePlan["environment"],
-): EncodedServicePlan => ({
-  name: name as ServicePlan["name"],
-  type,
-  provider: "lando" as ServicePlan["provider"],
-  environment,
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const service = (name: string, type: string, environment: ServicePlan["environment"]): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type,
+    provider: ProviderId.make("lando"),
+    environment,
+  });
 
 const planWith = (input: {
   readonly root: string;
   readonly kind?: "user" | "scratch" | "global";
-  readonly services?: Readonly<Record<string, EncodedServicePlan>>;
+  readonly services?: Readonly<Record<string, ServicePlan>>;
 }): AppPlan => {
   const kind = input.kind ?? "user";
-  return Schema.decodeUnknownSync(AppPlan)({
-    valueModel: 1,
-    id: kind === "global" ? "global" : "phpunit-app",
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(kind === "global" ? "global" : "phpunit-app"),
     name: kind === "global" ? "global" : "phpunit-app",
     slug: kind === "global" ? "global" : "phpunit-app",
-    root: input.root,
-    provider: "lando",
+    root: AbsolutePath.make(input.root),
+    provider: ProviderId.make("lando"),
     services: input.services ?? {
       appserver: service("appserver", "php:8.3", { DB_CONNECTION: "mysql" }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
+    primaryService: undefined,
     extensions: kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
   });
 };

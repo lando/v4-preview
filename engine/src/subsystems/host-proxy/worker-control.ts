@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { request as httpRequest } from "node:http";
 import { runProbe } from "@lando/sdk/probe";
-import { AppPlan } from "@lando/sdk/schema";
+import { AppPlanBase } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import type { WorkerClaim } from "../detached-worker/claim.ts";
 import { terminateWorker } from "../detached-worker/lifecycle.ts";
@@ -135,13 +135,13 @@ export const probeWorker = (
     Effect.catch(() => Effect.succeed("dead" as const)),
   );
 
-export const configureWorker = (record: HostProxyWorkerRecord, plan: AppPlan): Effect.Effect<boolean> =>
+export const configureWorker = (record: HostProxyWorkerRecord, plan: AppPlanBase): Effect.Effect<boolean> =>
   Effect.tryPromise(async () => {
     const response = await controlRequest(record, {
       method: "POST",
       path: "/_lando/host-proxy/configure",
       timeoutMs: CONTROL_TIMEOUT_MS,
-      body: JSON.stringify(Schema.encodeUnknownSync(AppPlan)(plan)),
+      body: JSON.stringify(Schema.encodeUnknownSync(AppPlanBase)(plan)),
     });
     return response.statusCode === 200;
   }).pipe(Effect.catch(() => Effect.succeed(false)));

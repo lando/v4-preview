@@ -29,7 +29,13 @@ const resolveAppliedTargetEvidence = resolveAppliedLogsTarget.pipe(
       const target =
         plan === undefined
           ? undefined
-          : yield* validateResolvedAppTarget({ plan, root: plan.root, app: userAppRef(plan), landofile });
+          : yield* validateResolvedAppTarget({
+              phase: "applied",
+              plan,
+              root: plan.root,
+              app: userAppRef(plan),
+              landofile,
+            });
       return { target, root, exact: true, landofile };
     });
   }),

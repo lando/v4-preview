@@ -1,10 +1,32 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import ts from "@typescript/typescript6";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
 describe("root typecheck coverage", () => {
+  test("the referenced case project includes docs and shallow recipe companions only", async () => {
+    const project = "tsconfig.guide-cases.json";
+    const root = await mkdtemp(resolve(tmpdir(), "guide-types-"));
+    try {
+      for (const config of ["tsconfig.base.json", "tsconfig.test.json", project])
+        await Bun.write(resolve(root, config), Bun.file(resolve(repoRoot, config)));
+      const docs = "docs/guides/config/version.cases.ts";
+      const recipe = "recipes/sample/README.cases.ts";
+      for (const file of [docs, recipe, "docs/guides/other.ts", "recipes/sample/nested/README.cases.ts"])
+        await Bun.write(resolve(root, file), "export const value: number = 1;");
+      const config = ts.readConfigFile(resolve(root, project), ts.sys.readFile);
+      const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
+      expect(parsed.fileNames.filter((file) => !file.endsWith(".d.ts")).sort()).toEqual(
+        [docs, recipe].map((file) => resolve(root, file).split(sep).join("/")),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("every tracked TypeScript file outside docs belongs to a project reachable from the root", () => {
     // Given: tracked TypeScript files and the root tsc -b project-reference graph.
     const tracked = Bun.spawnSync({
@@ -47,10 +69,16 @@ describe("root typecheck coverage", () => {
         configs.add(resolve(ts.resolveProjectReferencePath(reference)));
       }
     }
+    expect(configs.has(resolve(repoRoot, "tsconfig.guide-cases.json"))).toBe(true);
     const uncovered = tracked.stdout
       .toString()
       .split("\0")
-      .filter((path) => path.length > 0 && !path.startsWith("docs/") && !covered.has(path))
+      .filter(
+        (path) =>
+          path.length > 0 &&
+          (!path.startsWith("docs/") || (path.startsWith("docs/guides/") && path.endsWith(".cases.ts"))) &&
+          !covered.has(path),
+      )
       .sort();
 
     // Then: the root typecheck graph covers every tracked non-Astro TypeScript file.

@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import { makeLandoPaths } from "@lando/paths";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { AppId, type AppPlan, appIdentityKey } from "@lando/sdk/schema";
-import { ManagedFileTransactionGuard, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { AppId, type AppliedAppPlan, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
+import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  TestFileSyncEngine,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -11,6 +16,7 @@ import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
+import { beforeBatch, interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { ordinaryPlan } from "./start-file-sync-rotation-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
@@ -23,13 +29,15 @@ const operations = [startApp, restartApp, rebuildApp, destroyApp].map(
     }),
 );
 
-const old: AppPlan = {
-  ...ordinaryPlan,
+const recordedOrdinary = appliedPlanRecord(ordinaryPlan);
+const old: AppliedAppPlan = makeAppliedAppPlanFixture({
+  ...recordedOrdinary,
   id: AppId.make("previous"),
   name: "previous",
   slug: "previous",
   identity: { appRoot: ordinaryPlan.root, ownerKey: appIdentityKey("owner", ordinaryPlan.root) },
-};
+  primaryService: ordinaryPlan.primaryService,
+});
 
 test.each(
   operations.flatMap((operation) =>
@@ -118,6 +126,7 @@ test.each(operations)(
       onApply: () => calls.push("apply"),
     });
     try {
+      const batch = await interruptManagedFileBatch({ appRoot: plan.root, dataRoot: harness.userDataRoot });
       const base = await Effect.runPromise(harness.runtimeProviderRegistry.select());
       const result = await Effect.runPromise(
         operation({}, { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } }).pipe(
@@ -133,20 +142,15 @@ test.each(operations)(
                 }),
             }),
           ),
-          Effect.provideService(ManagedFileTransactionGuard, {
-            assertReadable: () => Effect.void,
-            pending: () => Effect.succeed(null),
-            ensureConsistent: () =>
-              Effect.sync(() => {
-                calls.push("recover");
-              }),
-          }),
+          Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
           Effect.provide(harness.layer),
           Effect.result,
         ),
       );
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "FileSyncStopError" } });
       expect(calls).toEqual([]);
+      expect(await Bun.file(batch.path).text()).toBe(beforeBatch);
+      expect(await batch.pending()).toMatchObject({ state: "committing" });
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });
     }

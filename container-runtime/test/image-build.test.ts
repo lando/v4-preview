@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
   buildContextContentDigest,
   packBuildContext,
 } from "@lando/container-runtime/image-build";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -18,45 +19,29 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-12T00:00:00Z"),
-  source: "container-runtime/image-build.test.ts",
-  runtime: 4 as const,
-};
+const service = (input: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {}): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    ...input,
+  });
 
-const service = (input: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {}): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...input,
-});
-
-const plan = (servicePlan: ServicePlan): AppPlan => ({
-  id: appId,
-  name: "Build App",
-  slug: "build-app",
-  root: AbsolutePath.make("/tmp/build-app"),
-  provider: providerId,
-  services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const plan = (servicePlan: ServicePlan): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    name: "Build App",
+    slug: "build-app",
+    root: AbsolutePath.make("/tmp/build-app"),
+    provider: providerId,
+    services: { [serviceName]: servicePlan },
+  });
 
 type TarEntry = {
   readonly name: string;
@@ -147,19 +132,27 @@ test("packBuildContext retains a nested path beyond the name field", async () =>
   expect(await buildContextContentDigest(AbsolutePath.make(root))).toBe(packed.digest);
 });
 
-test("buildContextContentDigest changes for same-path content edits and matches across roots", async () => {
-  const first = await mkdtemp(join(tmpdir(), "lando-context-digest-a-"));
-  const second = await mkdtemp(join(tmpdir(), "lando-context-digest-b-"));
-  await writeFile(join(first, "Dockerfile"), "FROM alpine\n");
-  await writeFile(join(second, "Dockerfile"), "FROM alpine\n");
+test("build contexts hash the tar in full path order and detect same-path edits", async () => {
+  await using first = await mkdtempDisposable(join(tmpdir(), "lando-context-order-"));
+  await using second = await mkdtempDisposable(join(tmpdir(), "lando-context-order-"));
+  const names = ["Z", "a.txt", "a/b", "ab", "a\u200bb"];
+  await mkdir(join(first.path, "a"));
+  await mkdir(join(second.path, "a"));
+  for (const name of names) await writeFile(join(first.path, name), name);
+  for (const name of names.toReversed()) await writeFile(join(second.path, name), name);
 
-  const firstDigest = await buildContextContentDigest(AbsolutePath.make(first));
-  const secondDigest = await buildContextContentDigest(AbsolutePath.make(second));
-  await writeFile(join(first, "Dockerfile"), "FROM busybox\n");
-  const changedDigest = await buildContextContentDigest(AbsolutePath.make(first));
+  const left = await packBuildContext(first.path);
+  const right = await packBuildContext(second.path);
+  const archive = await collect(left.tar);
+  expect(left.entries.map((entry) => entry.name)).toEqual(names);
+  expect(tarEntries(archive).map((entry) => entry.name)).toEqual(names);
+  expect(left.digest).toBe(`sha256:${sha256Hex(archive)}`);
+  expect(await collect(right.tar)).toEqual(archive);
+  expect(right.digest).toBe(left.digest);
 
-  expect(secondDigest).toBe(firstDigest);
-  expect(changedDigest).not.toBe(firstDigest);
+  expect(await buildContextContentDigest(first.path)).toBe(left.digest);
+  await writeFile(join(first.path, "a/b"), "new");
+  expect(await buildContextContentDigest(first.path)).not.toBe(left.digest);
 });
 
 test("buildContainerArtifact preserves shell and exec RUN forms and rejects control injection", async () => {

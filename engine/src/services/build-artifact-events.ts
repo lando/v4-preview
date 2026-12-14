@@ -1,4 +1,4 @@
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { EventService } from "@lando/sdk/services";
 import { type Context, DateTime, Effect } from "effect";
@@ -23,7 +23,7 @@ export interface RedactedBuildContext {
 
 export const redactedBuildContext = (
   redactor: Pick<Redactor, "redactString">,
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
 ): RedactedBuildContext => {
   return {

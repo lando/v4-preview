@@ -9,7 +9,6 @@ import { CacheError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   type LandofileShape,
   LogSourceId,
   PluginName,
@@ -19,8 +18,9 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { CacheService } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
@@ -51,24 +51,14 @@ const expectExitFailure = <A, E>(exit: Exit.Exit<A, E>) => {
   return failure.value;
 };
 
-const appPlanFixture: AppPlan = {
-  valueModel: 1,
+const appPlanFixture = makeExecutableAppPlanFixture({
   id: AppId.make("cache-plan"),
   name: "cache-plan",
   slug: "cache-plan",
   root: AbsolutePath.make("/workspace/cache-plan"),
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-20T00:00:00Z"),
-    source: "/workspace/cache-plan/.lando.yml",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const providerCapabilities: ProviderCapabilities = {
   artifactBuild: true,

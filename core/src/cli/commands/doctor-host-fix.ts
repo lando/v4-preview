@@ -13,7 +13,6 @@ import { Effect, Layer, Option } from "effect";
 
 import * as InteractionServiceLayer from "../../interaction/service.ts";
 import { suspendCommandProgress } from "../command-progress";
-import { hostHasPromptTerminal } from "../prompt-terminal";
 import type { DoctorFinding, DoctorSectionResult } from "./doctor-contract";
 
 export interface DoctorDeferredFix {
@@ -36,7 +35,7 @@ const withHostServices = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Ef
       : [
           HostPrivilegeService.layer({
             handoff: { suspend: suspendCommandProgress },
-            hasTerminal: hostHasPromptTerminal,
+            hasTerminal: () => process.stdin.isTTY === true && process.stderr.isTTY === true,
           }).pipe(Layer.provide(BunProcessRunner.layer)),
         ]),
   ];

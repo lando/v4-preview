@@ -62,7 +62,6 @@ describe("joomla decomposition", () => {
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          framework: "joomla",
           uploadDirs: ["images"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",

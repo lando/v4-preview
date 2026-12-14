@@ -5,13 +5,17 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { scopeRuntimeSnapshot } from "../../src/operations/data-root-scope.ts";
 import { observeHostInventory } from "../../src/operations/host-inventory.ts";
@@ -60,7 +64,7 @@ test("poweroff inventory keeps only the native container proved by an adoption r
     fileSync: [],
     extensions: {},
     metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-  } satisfies AppPlan;
+  } satisfies AppliedAppPlan;
   const unlabeled = {
     app,
     appRoot,
@@ -114,9 +118,9 @@ const observedApp = (provider: string, containerId: string): ServiceRuntimeInfo 
   publications: { status: "unknown" as const },
 });
 
-const appliedApp = (provider: string): AppPlan => {
+const appliedApp = (provider: string): AppliedAppPlan => {
   const appRoot = AbsolutePath.make("/running/app");
-  return {
+  return makeAppliedAppPlanFixture({
     id: AppId.make("app"),
     name: "app",
     slug: "app",
@@ -124,12 +128,7 @@ const appliedApp = (provider: string): AppPlan => {
     identity: { appRoot, ownerKey: "owner", dataRoot: AbsolutePath.make("/running/data") },
     provider: ProviderId.make(provider),
     services: {},
-    routes: [],
-    stores: [],
-    fileSync: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
-  };
+  });
 };
 
 test("an app two providers see on one engine has one target, for the provider that holds its plan", () => {

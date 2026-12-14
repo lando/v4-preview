@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type ContainerDisposition,
   LANDO_DATA_ROOT_LABEL,
   type ServicePlan,
@@ -33,7 +33,7 @@ export interface ServiceLifecycleOptions {
 
 export type ExactServiceLifecycleAction = "start" | "stop";
 
-const containerName = (plan: AppPlan, service: ServicePlan): string =>
+const containerName = (plan: AppPlanBase, service: ServicePlan): string =>
   serviceContainerName(plan, service.name);
 
 const lifecycleRequest = (
@@ -82,7 +82,7 @@ const lifecycleRequest = (
   );
 
 export const postServiceLifecycle = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: ServiceSelector,
   action: ServiceLifecycleAction,
   options: ServiceLifecycleOptions,

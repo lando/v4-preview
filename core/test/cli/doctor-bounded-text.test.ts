@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect, Layer } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor";
 import type {
   DoctorFinding,
   DoctorReport,

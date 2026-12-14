@@ -9,7 +9,7 @@ import {
 } from "@lando/sdk/command-result";
 import { ServiceExecError, type ServiceStartError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type DependencyPlan,
   type HealthcheckPlan,
   type ServiceDependencyCondition,
@@ -165,7 +165,7 @@ export interface ServiceStartHandlers<E, R> {
 /** The schedule node id that starts `service`. */
 export const serviceStartNodeId = (service: string): string => `svc:${service}`;
 
-export const buildServiceStartGraph = (plan: AppPlan): ScheduleGraph<ServiceStartNode> => {
+export const buildServiceStartGraph = (plan: AppPlanBase): ScheduleGraph<ServiceStartNode> => {
   const services = Object.values(plan.services).sort((left, right) =>
     String(left.name).localeCompare(String(right.name)),
   );
@@ -373,7 +373,7 @@ const probeHealthy = Effect.fnUntraced(function* <E, R>(
 });
 
 export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule")(function* <E, R>(
-  plan: AppPlan,
+  plan: AppPlanBase,
   handlers: ServiceStartHandlers<E, R>,
 ): Effect.fn.Return<ServiceStartResult, E | ProviderError, R> {
   for (const service of Object.values(plan.services)) {

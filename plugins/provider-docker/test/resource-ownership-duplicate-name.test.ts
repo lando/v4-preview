@@ -3,7 +3,16 @@ import { join } from "node:path";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { loadAppliedPlanStrict, makeRuntimeProvider, persistAppliedPlan } from "@lando/provider-docker";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  ProviderId,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { webFor, withInventory } from "./resource-ownership-support.ts";
 
@@ -58,7 +67,9 @@ test("a stopped app with no live resources still reserves its name without autho
     expect(result.failure.remediation).toMatch(/Change.*name:.*\.lando\.yml.*destroy.*other/iu);
     expect(mutations).toEqual([]);
     expect(await Effect.runPromise(store.summary(rootB))).toBeUndefined();
-    expect<AppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, appA.id))).toEqual(appA);
+    expect<AppliedAppPlan | undefined>(
+      await Effect.runPromise(loadAppliedPlanStrict(state, appA.id)),
+    ).toEqual(appliedPlanRecord(appA));
   });
 });
 
@@ -78,7 +89,7 @@ test.each(["provider", "owner-key", "owner-root", "app-id"] as const)(
     await withInventory(async ({ plan, root, store }) => {
       const foreignRoot = AbsolutePath.make(join(root, "foreign"));
       const valid = appAt(plan, foreignRoot);
-      const previous: AppPlan = {
+      const previous: AppPlan = makeAppPlanFixture({
         ...valid,
         provider: damage === "provider" ? ProviderId.make("podman") : valid.provider,
         id: damage === "app-id" ? AppId.make("different") : valid.id,
@@ -86,7 +97,8 @@ test.each(["provider", "owner-key", "owner-root", "app-id"] as const)(
           appRoot: damage === "owner-root" ? root : foreignRoot,
           ownerKey: damage === "owner-key" ? "invalid-owner" : appIdentityKey("owner", foreignRoot),
         },
-      };
+        primaryService: valid.primaryService,
+      });
 
       const result = await Effect.runPromise(store.prepare(appAt(plan, root), previous).pipe(Effect.result));
 

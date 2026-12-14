@@ -4,6 +4,7 @@ import { AbsolutePath, AppId, ServiceConnection, ServiceRoute, ServiceState } fr
 import { FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 
+import { readGlobalLandofile } from "../global-app/catalog.ts";
 import { resolveGlobalPlacement } from "../global-app/placement.ts";
 import {
   GlobalReconciliationPending,
@@ -22,7 +23,6 @@ import {
   observeService,
 } from "./connection-collector.ts";
 import { connectionActivity, serviceStateOf } from "./connection-state.ts";
-import { readGlobalLandofile } from "./global-plan.ts";
 
 export interface GlobalStatusOptions {
   readonly services?: ReadonlyArray<string>;

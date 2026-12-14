@@ -9,7 +9,7 @@ export const source = {
   tags: ["joomla", "php", "apache", "mariadb"],
   extends: "lamp",
   config: {
-    services: { appserver: { framework: "joomla", allowOverride: true, uploadDirs: ["images"] } },
+    services: { appserver: { allowOverride: true, uploadDirs: ["images"] } },
     tooling: {
       joomla: {
         service: "appserver",

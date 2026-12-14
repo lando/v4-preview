@@ -19,9 +19,9 @@ import {
   ScratchAppError,
   type ScratchAppNotFoundError,
   ScratchRunTargetError,
-  type ScratchSourceUnresolvedError,
+  ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type ConfigService,
   type FileSystem,
@@ -111,7 +111,7 @@ const usageError = (message: string): ScratchAppError =>
 
 const resolveRunService = (
   requested: string | undefined,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ScratchRunTargetError> => {
   const available = Object.keys(plan.services).sort();
   if (requested !== undefined && requested.length > 0) {
@@ -154,14 +154,27 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
   const registry = yield* RuntimeProviderRegistry;
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const { handle, plan } = yield* deps.acquireWithPlan({
-        source: { kind: "recipe", ref: options.from ?? DEFAULT_SCRATCH_RUN_RECIPE },
-        isolate: options.mount ? "cwd" : "baked",
-        detached: false,
-        ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
-        ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
-        ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
-      });
+      const { handle, plan } = yield* deps
+        .acquireWithPlan({
+          source: { kind: "recipe", ref: options.from ?? DEFAULT_SCRATCH_RUN_RECIPE },
+          isolate: options.mount ? "cwd" : "baked",
+          detached: false,
+          ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
+          ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
+          ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+        })
+        .pipe(
+          mapFailures((cause) =>
+            cause instanceof ScratchSourceUnresolvedError
+              ? new ScratchSourceUnresolvedError({
+                  message: cause.message,
+                  source: cause.source,
+                  attempts: cause.attempts,
+                  remediation: `Check --from or try \`lando scratch:run --from ${DEFAULT_SCRATCH_RUN_RECIPE} -- pwd\`.`,
+                })
+              : cause,
+          ),
+        );
       const service = yield* resolveRunService(options.service, plan);
       const provider = yield* registry.select(plan).pipe(
         mapFailures(

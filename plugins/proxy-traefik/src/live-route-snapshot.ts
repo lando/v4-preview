@@ -4,7 +4,7 @@ import { PortNumber, ServiceName } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { type AcquisitionState, readAcquisitionState } from "./port-acquisition-state.ts";
+import type { AcquisitionState } from "./port-acquisition-state.ts";
 import { defaultDomainFile, defaultIssuerFile } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { type RouteSnapshot, decodeRouteSnapshot } from "./route-evidence-match.ts";
@@ -27,10 +27,10 @@ export type LiveRouteObservation = {
 export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
   function* (
     dependencies: TraefikProxyDependencies,
+    acquisition: AcquisitionState | undefined,
     ingressSchemes: ReadonlyArray<IngressScheme>,
     ownedSchemes: ReadonlyArray<IngressScheme> = [],
   ) {
-    const acquisition = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
     if (
       acquisition === undefined ||
       dependencies.httpClient === undefined ||
@@ -106,8 +106,3 @@ export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
       Effect.catch(() => Effect.succeed(undefined)),
     ),
 );
-
-export const readLiveRouteSnapshot = (
-  dependencies: TraefikProxyDependencies,
-  ingressSchemes: ReadonlyArray<IngressScheme>,
-) => observeLiveRoutes(dependencies, ingressSchemes).pipe(Effect.map((observed) => observed?.snapshot));

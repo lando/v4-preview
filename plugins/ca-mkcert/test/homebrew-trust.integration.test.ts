@@ -14,7 +14,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Duration, Effect, Schema, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Duration, Effect, Schema, Stream } from "effect";
 
 /**
  * Proves `lando setup` makes Homebrew's own curl trust the local CA on a Linuxbrew host.
@@ -75,40 +76,21 @@ const DoctorEnvelope = Schema.Struct({
 });
 const decodeSetup = Schema.decodeUnknownSync(Schema.fromJsonString(SetupEnvelope));
 const decodeDoctor = Schema.decodeUnknownSync(Schema.fromJsonString(DoctorEnvelope));
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-  source: "homebrew-trust-live",
-  runtime: 4,
-} as const;
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("brew"),
   type: "brew",
   provider: ProviderId.make("lando"),
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata,
-  endpoints: [],
-};
+});
 const slug = `homebrew-trust-${crypto.randomUUID().slice(0, 8)}`;
-const plan: AppPlan = {
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make(slug),
   name: "Homebrew trust live",
   slug,
-  valueModel: 1,
   provider: service.provider,
   root: AbsolutePath.make("/tmp/homebrew-trust-live"),
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 test.skipIf(skipReason !== undefined)(
   "lando setup makes Homebrew curl trust the local CA and reruns as a no-op",

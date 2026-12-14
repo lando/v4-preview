@@ -7,7 +7,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { type LifecycleDialect, dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { composeKnobsForDialect } from "../src/podman/compose-knobs.ts";
@@ -19,46 +20,30 @@ import { bringUp } from "./support/service-creation.ts";
 const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-27T00:00:00Z"),
-  source: "container-runtime/compose-knobs-request-body.test.ts",
-  runtime: 4 as const,
-};
 
 const planWithCompose = (
   compose: Record<string, unknown>,
   hostAliases: ServicePlan["hostAliases"] = [],
 ): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "web",
     provider: providerId,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
     hostAliases,
-    metadata,
     extensions: { compose },
-  };
+  });
 
-  return {
+  return makeExecutableAppPlanFixture({
     id: AppId.make("compose-knob-request-body"),
-    valueModel: 1,
     name: "Compose Knob Request Body",
     slug: "compose-knob-request-body",
     root: AbsolutePath.make("/tmp/lando-compose-knob-request-body"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
     networking: { perAppBridge: { name: "compose-knob-request-network", driver: "bridge" } },
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const captureCreateRequest = async (

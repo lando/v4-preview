@@ -2490,7 +2490,6 @@
     "core/test/build/dependency-audit-workflow.test.ts": 2,
     "core/test/build/node-releases-bump-workflow.test.ts": 2,
     "core/test/build/opentui-acceptance-cleanup.test.ts": 2,
-    "core/test/build/sanitize-compiled-binary.test.ts": 2,
     "core/test/build/schema-compatibility-identities.test.ts": 2,
     "core/test/build/stock-artifact-age-canary-workflow.test.ts": 2,
     "core/test/build/x-extension-console-port-proof.test.ts": 2,

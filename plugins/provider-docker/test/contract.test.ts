@@ -10,6 +10,7 @@ import {
   fixtureHelperOptionsFor,
   fixtureHelperProfileStubBind,
   installSupervisedExecFixture,
+  profileSnapshotPutResponse,
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
@@ -47,6 +48,8 @@ import {
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
   runProviderContract,
   runProviderContractMatrix,
   runProviderDataPlaneContract,
@@ -94,69 +97,64 @@ const attachBytesFrame = (stream: 1 | 2, payload: Uint8Array) => {
 };
 const attachFrame = (stream: 1 | 2, text: string) => attachBytesFrame(stream, textEncoder.encode(text));
 
-const makeService = (overrides: Partial<Pick<ServicePlan, "command" | "entrypoint">> = {}): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: [
-    "node",
-    "-e",
-    "console.log('lando-contract-ready'); setInterval(() => console.log('lando-contract-tick'), 250)",
-  ],
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "accelerated",
-      mountKey: "app-mount",
-    },
-    {
-      type: "bind",
-      source: "/tmp/lando-sdk-cache",
-      target: PortablePath.make("/cache"),
-      readOnly: true,
-      realization: "accelerated",
-      mountKey: "mount-cace0001",
-    },
-  ],
-  endpoints: [
-    {
-      kind: "published",
-      port: 31080,
-      protocol: "http",
-      name: "http",
-      publication: { bindAddress: "127.0.0.1", hostPort: 31080 },
-    },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...overrides,
-});
+const makeService = (overrides: Partial<Pick<ServicePlan, "command" | "entrypoint">> = {}): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: [
+      "node",
+      "-e",
+      "console.log('lando-contract-ready'); setInterval(() => console.log('lando-contract-tick'), 250)",
+    ],
+    environment: {},
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "accelerated",
+        mountKey: "app-mount",
+      },
+      {
+        type: "bind",
+        source: "/tmp/lando-sdk-cache",
+        target: PortablePath.make("/cache"),
+        readOnly: true,
+        realization: "accelerated",
+        mountKey: "mount-cace0001",
+      },
+    ],
+    endpoints: [
+      {
+        kind: "published",
+        port: 31080,
+        protocol: "http",
+        name: "http",
+        publication: { bindAddress: "127.0.0.1", hostPort: 31080 },
+      },
+    ],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+    ...overrides,
+  });
 
-const makePlan = (service = makeService()): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "My App",
-  slug: "myapp",
-  root: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
-  provider: providerId,
-  services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (service = makeService()): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    root: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
+    provider: providerId,
+    services: { [serviceName]: service },
+    primaryService: undefined,
+  });
 
 const imageInspectAndPullResponse = (
   images: Set<string>,
@@ -382,6 +380,8 @@ const makeFakeApi = () => {
           execs.set(execId, 0);
           return { status: 201, body: JSON.stringify({ Id: execId }) };
         }
+        const archive = profileSnapshotPutResponse(request, containerIds);
+        if (archive !== undefined) return archive;
         if (request.path.endsWith("/start")) {
           const key = decodeURIComponent(request.path.slice("/containers/".length, -"/start".length));
           const name = existing.has(key) ? key : key.replace(/(?:-g\d+)?-id$/u, "");
@@ -947,6 +947,8 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
           idToName.set(id, createdName);
           return { status: 201, body: JSON.stringify({ Id: id }) };
         }
+        const archive = profileSnapshotPutResponse(request, containerIds);
+        if (archive !== undefined) return archive;
         if (request.path.endsWith("/start")) {
           const name = resolveContainerName(
             decodeURIComponent(request.path.slice("/containers/".length, -"/start".length)),
@@ -1037,48 +1039,38 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
 
 const dbServiceName = ServiceName.make("db");
 
-const makeDbService = (): ServicePlan => ({
-  name: dbServiceName,
-  type: "postgres",
-  provider: providerId,
-  artifact: { kind: "ref", ref: "postgres:16-alpine" },
-  command: ["postgres"],
-  environment: { DB_PASSWORD: "hunter2" },
-  mounts: [
-    {
-      type: "volume",
-      store: "myapp_db_data",
-      target: PortablePath.make("/var/lib/postgresql/data"),
-      readOnly: false,
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const makeDbService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: dbServiceName,
+    type: "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "postgres:16-alpine" },
+    command: ["postgres"],
+    environment: { DB_PASSWORD: "hunter2" },
+    mounts: [
+      {
+        type: "volume",
+        store: "myapp_db_data",
+        target: PortablePath.make("/var/lib/postgresql/data"),
+        readOnly: false,
+      },
+    ],
+  });
 
-const makeMultiServicePlan = (opts: { includeStores?: boolean } = {}): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "My App",
-  slug: "myapp",
-  root: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
-  provider: providerId,
-  services: { [dbServiceName]: makeDbService(), [serviceName]: makeService() },
-  routes: [],
-  stores: opts.includeStores
-    ? [
-        { name: "myapp_db_data", scope: "app" as const, kind: "data" as const },
-        { name: "lando-cache-npm", scope: "global" as const, kind: "cache" as const, key: "npm" },
-      ]
-    : [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makeMultiServicePlan = (opts: { includeStores?: boolean } = {}): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    root: AbsolutePath.make("/tmp/lando-sdk-contract-myapp"),
+    provider: providerId,
+    services: { [dbServiceName]: makeDbService(), [serviceName]: makeService() },
+    stores: opts.includeStores
+      ? [
+          { name: "myapp_db_data", scope: "app" as const, kind: "data" as const },
+          { name: "lando-cache-npm", scope: "global" as const, kind: "cache" as const, key: "npm" },
+        ]
+      : [],
+    primaryService: undefined,
+  });
 
 describe("provider-docker RuntimeProvider contract", () => {
   test("flushes the final buffered chunk when a named-pipe chunked stream closes", async () => {
@@ -1365,6 +1357,8 @@ describe("provider-docker RuntimeProvider contract", () => {
       "POST /images/create?fromImage=node&tag=22-alpine",
       "GET /images/node%3A22-alpine/json",
       "POST /containers/create?name=lando-myapp--web",
+      "GET /containers/lando-myapp--web-id/json",
+      "PUT /containers/lando-myapp--web-id/archive?path=%2Fetc",
       "POST /networks/lando_bridge_network/connect",
       "POST /containers/lando-myapp--web/start",
       "GET /containers/lando-myapp--web/json",
@@ -1678,7 +1672,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "linux", dockerApi: fake.api }))),
     );
     const base = makeService();
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       ...base,
       mounts: [
         ...base.mounts,
@@ -1689,7 +1683,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           readOnly: false,
         },
       ],
-    };
+    });
     const plan = {
       ...makePlan(service),
       root: AbsolutePath.make("/canonical/creation-root"),
@@ -1785,6 +1779,8 @@ describe("provider-docker RuntimeProvider contract", () => {
       "POST /images/create?fromImage=node&tag=22-alpine",
       "GET /images/node%3A22-alpine/json",
       "POST /containers/create?name=lando-myapp--web",
+      "GET /containers/lando-myapp--web-id/json",
+      "PUT /containers/lando-myapp--web-id/archive?path=%2Fetc",
       "POST /networks/lando_bridge_network/connect",
       "POST /containers/lando-myapp--web/start",
       "GET /containers/lando-myapp--web/json",
@@ -1831,7 +1827,7 @@ describe("provider-docker RuntimeProvider contract", () => {
       "win32:passed",
       "wsl:passed",
     ]);
-  });
+  }, 15_000);
 
   test.each(["db", "web"])("retains containers and networks when %s start fails", async (failedService) => {
     const fake = makeFakeApiWithHooks({ failStartFor: new Set([`lando-myapp--${failedService}`]) });

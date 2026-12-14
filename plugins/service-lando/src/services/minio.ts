@@ -44,18 +44,25 @@ const minioPorts = (ctx: Pick<ServiceFeatureContext, "config" | "normalizedConfi
   return { apiPort: selectPort(ctx.normalizedConfig), consolePort };
 };
 
-// The names MinIO accepts as buckets.
-const BUCKET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/u;
-const isBucketName = (name: string): boolean => BUCKET_NAME.test(name) && !name.includes("..");
+// MinIO validates S3 requests with minio-go's CheckValidBucketNameStrict
+// and reserves "minio" for its own endpoints.
+const isBucketName = (name: string): boolean =>
+  /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u.test(name) &&
+  !/\.\.|\.-|-\./u.test(name) &&
+  !/^(\d+\.){3}\d+$/u.test(name) &&
+  name !== "minio";
 
 const defaultBucketNameFor = (dataName: string): string => {
+  // Existing paths depend on one hyphen per unsupported UTF-16 code unit before lowercasing.
   const name = dataName
-    .replace(/[^A-Za-z0-9._-]/g, "-")
+    .replace(/[^A-Za-z0-9.-]/g, "-")
     .replace(/\.{2,}/g, ".")
     .slice(0, 63)
-    .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
-  if (name.length >= 3) return name;
-  return name.length === 0 ? "app" : `${name}-bucket`;
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .toLowerCase();
+  if (name.length === 0) return "app";
+  if (name.length < 3 || name === "minio") return `${name}-bucket`;
+  return isBucketName(name) ? name : name.replaceAll(".", "-");
 };
 
 // An authored name is used verbatim, so it must already be one MinIO accepts.
@@ -63,7 +70,7 @@ const assertBucketName = (bucket: string | undefined): void => {
   if (bucket === undefined || isBucketName(bucket)) return;
   throw new ServiceConfigIssue(
     ["bucket"],
-    "MinIO bucket names are 3 to 63 letters, digits, dots, hyphens, or underscores, start and end with a letter or digit, and have no two dots in a row.",
+    "MinIO bucket names must be 3 to 63 lowercase ASCII letters, digits, hyphens, or dots. Each dot-separated part must start and end with a letter or digit. The name cannot be minio or consist of four numeric parts.",
     "Use a bucket name such as uploads, or remove bucket to derive a name from the app's data name.",
   );
 };
@@ -88,11 +95,10 @@ const MINIO_EXTRA_ARGS = extraArgsCommandOptions([
 
 const applyMinioFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
-  const appName = dataNameFor(ctx);
   const { apiPort, consolePort } = minioPorts(ctx);
   const rootUser = service.environment?.MINIO_ROOT_USER ?? "lando";
   const rootPassword = service.environment?.MINIO_ROOT_PASSWORD ?? MINIO_DEFAULT_PASSWORD;
-  const bucket = service.bucket ?? defaultBucketNameFor(appName);
+  const bucket = service.bucket ?? defaultBucketNameFor(dataNameFor(ctx));
 
   if (service.image?.trim()) ctx.setArtifact({ kind: "ref", ref: service.image });
   ctx.addEnv("MINIO_ROOT_USER", rootUser);
@@ -114,7 +120,7 @@ const applyMinioFeature = (ctx: ServiceFeatureContext): void => {
       target: DATA_TARGET,
       readOnly: false,
     },
-    { seededOwners: [] },
+    { owner: "planned-user", seededOwners: [] },
   );
   ctx.setHealthcheck(commandHealthcheck(["mc", "ready", "local"], 30));
 

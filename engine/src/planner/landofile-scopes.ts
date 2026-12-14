@@ -18,7 +18,7 @@ import { ConfigExpressionError } from "@lando/sdk/errors";
 import { type ExpressionContext, expressionScopeMemberPaths } from "@lando/sdk/expressions";
 import { executableExpressionPath } from "@lando/sdk/landofile/execution-sites";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type CompilationContext,
   type GlobalConfig,
   IdentityScopedLandofile,
@@ -136,7 +136,7 @@ export const materializeServiceScopeSites = Effect.fn("Landofile.serviceSites")(
   return result;
 });
 
-export const serviceCredsScopeForPlan = (plan: AppPlan): ServiceCredsScope =>
+export const serviceCredsScopeForPlan = (plan: AppPlanBase): ServiceCredsScope =>
   Object.fromEntries(
     Object.values(plan.services).map((service) => [
       service.name,
@@ -147,7 +147,7 @@ export const serviceCredsScopeForPlan = (plan: AppPlan): ServiceCredsScope =>
 /** Replay non-service declarations for tooling, which gets service facts from the plan. */
 export const materializeLandofileScopesForPlan = Effect.fn("Landofile.planScopes")(function* (
   input: MaterializeLandofileScopesInput,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ) {
   const identity = yield* materializeLandofileScopes(input);
   const { services: _services, ...nonServiceDocument } = identity.landofile;

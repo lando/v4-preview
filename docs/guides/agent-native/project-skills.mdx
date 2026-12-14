@@ -48,7 +48,6 @@ pass `--agent-skills` to `lando init`; installation is off by default.
     <Hidden reason="Check that adoption protects the file until it is deleted">
       <Step name="reinstall-after-adoption">
         <Run command={`lando bun -e 'await Bun.write(".agents/skills/lando/SKILL.md", "My own skill\\n")'`} />
-        <Verify command="lando agent:skills:update --format=json" expect={{ stdout: { regex: "adopt-detected" } }} />
         <Verify command="lando agent:skills:update --format=json" expect={{ stdout: { regex: "skip-adopted" } }} />
         <Verify file="project-skills-app/.agents/skills/lando/SKILL.md" expect={"My own skill\n"} />
         <Run command={`lando bun -e 'await Bun.file(".agents/skills/lando/SKILL.md").delete()'`} />

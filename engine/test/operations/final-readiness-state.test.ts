@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import type { AppPlan } from "@lando/sdk/schema";
 import { UrlScanner } from "@lando/sdk/services";
-import { makeTestUrlScanner } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestUrlScanner } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -14,10 +14,10 @@ for (const phase of ["readiness", "final-inspect"] as const) {
       // Given a running service whose lifecycle changes after a successful healthcheck.
       let checked = false;
       let observations = 0;
-      const plannedApp: AppPlan = {
+      const plannedApp: AppPlan = makeAppPlanFixture({
         ...plan,
         services: {
-          [web.name]: {
+          [web.name]: makeServicePlanFixture({
             ...web,
             healthcheck: {
               kind: "command",
@@ -26,9 +26,10 @@ for (const phase of ["readiness", "final-inspect"] as const) {
               timeoutSeconds: 1,
               intervalSeconds: 1,
             },
-          },
+          }),
         },
-      };
+        primaryService: plan.primaryService,
+      });
       const scanner = makeTestUrlScanner();
       const harness = makeHarness({
         plannedApp,

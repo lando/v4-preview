@@ -1,6 +1,6 @@
 import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { type AdoptionReceipt, decideDataRootOwnership } from "@lando/container-runtime/native-ownership";
-import { type AppPlan, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import { PathsService, type ProviderRuntimeSnapshot, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
@@ -9,7 +9,7 @@ export const currentDataRoot = Effect.flatMap(PathsService, (paths) =>
   canonicalMissingAppRoot(paths.roots.userDataRoot),
 );
 
-export const localAppliedRecord = (plan: Pick<AppPlan, "identity">, dataRoot: string): boolean =>
+export const localAppliedRecord = (plan: Pick<AppPlanBase, "identity">, dataRoot: string): boolean =>
   plan.identity?.dataRoot === undefined || plan.identity.dataRoot === dataRoot;
 
 export const serviceInDataRoot = (

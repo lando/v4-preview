@@ -1,4 +1,4 @@
-import type { AppPlan, ProviderCapabilities } from "@lando/sdk/schema";
+import type { AppPlanBase, ProviderCapabilities } from "@lando/sdk/schema";
 import { ComposeProjectFieldKey } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 
@@ -9,7 +9,7 @@ export type ComposeProjectFieldUse = {
 type ComposeProjectFieldCapabilityView = Pick<ProviderCapabilities, "composeSpec" | "composeProjectFields">;
 
 export const collectComposeProjectFields = (
-  extensions: AppPlan["extensions"],
+  extensions: AppPlanBase["extensions"],
 ): ReadonlyArray<ComposeProjectFieldUse> => {
   const compose = extensions.compose;
   if (!Predicate.isObject(compose)) return [];

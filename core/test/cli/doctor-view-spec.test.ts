@@ -5,10 +5,10 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { Effect, Layer } from "effect";
-import { inputDoctorOptions, metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor";
+import { validateCliFlagValues } from "../../src/cli/command-input";
+import { inputDoctorOptions, metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor";
 import { makeDoctorReport } from "../../src/cli/commands/doctor-report-model";
 import { selectDoctorView } from "../../src/cli/commands/doctor-view";
-import { validateCliFlagValues } from "../../src/cli/flag-value-validation";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command";
 

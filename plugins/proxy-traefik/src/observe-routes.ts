@@ -1,6 +1,6 @@
 import type { AppRouteOwner, RouteEvidence, RoutePlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { readLiveRouteSnapshot } from "./live-route-snapshot.ts";
+import { observeLiveRoutes } from "./live-route-snapshot.ts";
 import { readOwnedBackendTransports } from "./owned-backend-transports.ts";
 import { readAcquisitionState } from "./port-acquisition-state.ts";
 import { defaultDomainFile } from "./proxy-paths.ts";
@@ -23,18 +23,23 @@ export const observeRoutes = Effect.fn("TraefikRouter.observeRoutes")(function* 
   const unknown: RouteEvidence = { configuredAuthorities, observation: { status: "unknown" } };
   if (requestedRoutes.length === 0) return { configuredAuthorities, observation: { status: "missing" } };
   if (ports === undefined) return unknown;
-  const snapshot = yield* readLiveRouteSnapshot(dependencies, requestedRoutes.flatMap(routeSchemes)).pipe(
+  // Prove ingress on the same ports we report as configured.
+  const observed = yield* observeLiveRoutes(
+    dependencies,
+    acquisition,
+    requestedRoutes.flatMap(routeSchemes),
+  ).pipe(
     Effect.timeout("5 seconds"),
     Effect.catch(() => Effect.succeed(undefined)),
   );
-  if (snapshot === undefined) return unknown;
+  if (observed === undefined) return unknown;
   const references = yield* readOwnedBackendTransports(dependencies, owner, requestedRoutes).pipe(
     Effect.catch(() => Effect.succeed(undefined)),
   );
   if (references === undefined) return unknown;
   const matches = requestedRoutes.flatMap((route, index) =>
     routeSchemes(route).map((scheme) => ({
-      matched: matchesLiveRoute(snapshot, owner, {
+      matched: matchesLiveRoute(observed.snapshot, owner, {
         route,
         scheme,
         serversTransport: references[index] === undefined ? undefined : `${references[index]}@file`,

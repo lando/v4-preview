@@ -15,7 +15,7 @@ describe("config translation schemas", () => {
   test("retains the base string projection when publishing document bytes", () => {
     // Given the historical wire contract without format assertions.
     // When the owning bytes field is projected.
-    const projected = schema.getJsonSchema("ConfigTranslateDocumentBytes");
+    const projected = schema.getJsonSchemaWithDeprecations(schema.ConfigTranslateDocumentBytes);
     // Then publication preserves the wire contract and field description.
     expect(projected).toEqual({
       $schema: "https://json-schema.org/draft/2020-12/schema",

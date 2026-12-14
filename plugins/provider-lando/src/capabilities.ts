@@ -95,7 +95,7 @@ export const linuxResourceControl = (platform: HostPlatform, host: DelegatedScop
  *
  * - `secrets` — content comes from top-level entries (`file`,
  *   `content`, `environment`, or `external`). Those entries survive only in
- *   `AppPlan.extensions.compose`; they are never normalized into provider
+ *   `AppPlanBase.extensions.compose`; they are never normalized into provider
  *   input, so there is no source content to mount.
  * - `profiles` — Compose starts a profiled service only when its profile is
  *   activated. Lando has no profile-activation surface, so declaring support

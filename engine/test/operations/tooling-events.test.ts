@@ -9,7 +9,6 @@ import {
   type CurrentExecutableAppPlan,
   GlobalConfig,
   type LandofileEvents,
-  ProviderId,
   ServiceName,
   type ToolingInvocationInput,
   type ToolingTaskShape,
@@ -27,9 +26,14 @@ import {
   type StreamFrameSinkFrame,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
@@ -49,25 +53,9 @@ import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"),
-  source: "tooling-events.test",
-  runtime: 4 as const,
-} as const;
-
-const service = {
-  name: ServiceName.make("web"),
+const service = makeServicePlanFixture({
   type: "node",
-  provider: ProviderId.make("test"),
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 /**
  * Records the shell text of every executed step so bracket ordering is observable
@@ -94,8 +82,7 @@ const harness = (input: {
   const selections: string[] = [];
   const redaction = makeRedactionService();
   const resolverLayer = testEnvironmentResolverLayerFor(redaction);
-  const basePlan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const basePlan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("tooling-events"),
     name: "tooling-events",
     slug: "tooling-events",
@@ -104,14 +91,9 @@ const harness = (input: {
     primaryService: service.name,
     services: {
       [service.name]: service,
-      [ServiceName.make("worker")]: { ...service, name: ServiceName.make("worker") },
+      [ServiceName.make("worker")]: makeServicePlanFixture({ ...service, name: ServiceName.make("worker") }),
     },
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const plan = attachInvocationAuthority(
     attachEffectiveTooling(
       input.events === undefined ? basePlan : withProjectEvents(basePlan, input.events),

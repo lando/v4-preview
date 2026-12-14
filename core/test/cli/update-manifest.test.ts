@@ -27,7 +27,7 @@ import { ProcessRunner, StateStore, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { buildBugReport } from "../../src/cli/bug-report.ts";
-import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta/update.ts";
+import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 
 const encoder = new TextEncoder();

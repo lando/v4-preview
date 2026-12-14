@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { type AppPlan, PortablePath, serviceAppMount } from "@lando/sdk/schema";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
@@ -13,10 +13,10 @@ import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { makeHarness, plan, runStart, web } from "./start-progress-topology-support.ts";
 
 const app = { kind: "user" as const, id: plan.id, root: plan.root };
-const planned: AppPlan = {
+const planned: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -31,7 +31,7 @@ const planned: AppPlan = {
           mountKey: "app-mount",
         },
       ],
-    },
+    }),
   },
   fileSync: [
     {
@@ -47,12 +47,13 @@ const planned: AppPlan = {
       },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 const target = { plan: planned, root: planned.root, app };
-const ordinary: AppPlan = {
+const ordinary: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -64,9 +65,10 @@ const ordinary: AppPlan = {
           realization: "passthrough",
         },
       ],
-    },
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 type LifecycleOperation = ReturnType<
   typeof stopAppForTarget | typeof destroyAppForTarget | typeof restartApp | typeof rebuildApp
 >;

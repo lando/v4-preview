@@ -1,5 +1,5 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import { type AppPlan, type NetworkingPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppPlanBase, type NetworkingPlan, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeRouteAccumulator } from "../planner/route-identity.ts";
 
@@ -15,8 +15,8 @@ const bridge = (network: NetworkingPlan | undefined) => {
 };
 
 export const globalSiblingConflicts = Effect.fn("GlobalApp.siblingConflicts")(function* (
-  selected: AppPlan,
-  prior: AppPlan,
+  selected: AppPlanBase,
+  prior: AppPlanBase,
   sibling: { readonly id: string; readonly routes: boolean },
 ) {
   const conflicts: GlobalSiblingConflict[] = [];

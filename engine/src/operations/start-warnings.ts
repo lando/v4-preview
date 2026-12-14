@@ -1,8 +1,10 @@
-import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
+import { checkLocalOverrideGit } from "@lando/landofile/lint";
+import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { selectBuildPrepareWarnings } from "./build-prepare-warning.ts";
 import { selectDotenvWarnings } from "./dotenv-warning.ts";
 import {
@@ -12,6 +14,7 @@ import {
 } from "./framework-env-shadow.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
 import { selectLowPortWarnings } from "./low-port-warning.ts";
+import { phpEolWarnings } from "./php-eol.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvWarnings } from "./phpunit-env-shadow.ts";
 import {
   planHasRailsService,
@@ -20,12 +23,27 @@ import {
 } from "./rails-database-env.ts";
 
 /** The advisories a plan's services earn when their containers are created. */
-export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning[] => [
+export const selectStartWarnings = (plan: AppPlanBase): readonly LandoCommandWarning[] => [
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),
   ...selectBuildPrepareWarnings(plan),
 ];
+
+/** An override belongs to the app, not to each plan an accelerated start resumes or applies. */
+export const publishLocalOverrideWarnings = Effect.fnUntraced(function* (root: string) {
+  const { ports } = yield* scopedLandofileRuntimeInputs;
+  if (ports.gitFileStates === undefined) return;
+  const { warnings } = yield* checkLocalOverrideGit(root, ports.gitFileStates);
+  yield* publishCommandWarnings(
+    warnings.map<LandoCommandWarning>(({ file, layer, reason, message, suggestion }) => ({
+      code: "LANDO_LOCAL_OVERRIDE_GIT",
+      message,
+      remediation: suggestion,
+      context: { file, layer, reason },
+    })),
+  );
+});
 
 /**
  * Every operation that creates or recreates service containers publishes these for the plan it
@@ -33,7 +51,7 @@ export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning
  * with PHP or Rails services also read the app's PHPUnit or Rails database config files, which
  * the pure selector cannot decide.
  */
-export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlan) {
+export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const fileSystem = yield* FileSystem;
   const isUserPlan = buildAppKind(plan) === "user";
   const phpunit =
@@ -48,6 +66,7 @@ export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlan) 
       : undefined;
   yield* publishCommandWarnings([
     ...selectStartWarnings(plan),
+    ...(yield* phpEolWarnings(plan)),
     ...(phpunit === undefined ? [] : selectPhpunitEnvWarnings(plan, phpunit)),
     ...(railsDatabase === undefined ? [] : selectRailsDatabaseWarnings(plan, railsDatabase)),
     ...(frameworkEnv === undefined ? [] : selectFrameworkEnvWarnings(plan, frameworkEnv)),

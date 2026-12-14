@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
-import { renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
+import { BUILT_IN_COMMAND_META, resolveTopLevelAliases } from "../../src/cli/built-in-command-meta.ts";
+import { HELP_TOPICS, renderColdAllHelp } from "../../src/cli/cold-help.ts";
 import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
   BUNDLED_COMMAND_DESCRIPTORS,
   BUNDLED_PLUGIN_MANIFESTS,
 } from "../../src/cli/generated/bundled-command-descriptors.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 import { buildHelpCatalog } from "../../src/cli/help-catalog.ts";
-import { pluginHelpRows } from "../../src/cli/plugin-command-help.ts";
-import { HELP_TOPICS } from "../../src/cli/root-help-topics.ts";
+import { pluginHelpRows } from "../../src/cli/help-dispatch.ts";
 
 const plugins = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   id: descriptor.id,
@@ -19,10 +18,10 @@ const plugins = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   source: "bundled" as const,
 }));
 const declaredCommands = [
-  ...Object.values(COMMAND_REGISTRY_MANIFEST.commands).map((entry) => ({
-    id: entry.spec.id,
-    hidden: entry.hidden,
-    tokens: [entry.spec.id, ...entry.aliases],
+  ...BUILT_IN_COMMAND_META.map((meta) => ({
+    id: meta.id,
+    hidden: meta.hidden === true,
+    tokens: [meta.id, ...resolveTopLevelAliases(meta)],
   })),
   ...BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
     id: descriptor.id,
@@ -76,7 +75,7 @@ test("every declared invocation token routes to its canonical owner without sile
   }
 });
 
-test("invocation claims have one owner, with only recipes and scratch sharing help-topic ownership", () => {
+test("invocation claims have one owner, with only recipes, scratch, and templates sharing help-topic ownership", () => {
   expect(new Set(declaredCommands.map((entry) => entry.id)).size).toBe(declaredCommands.length);
   const claims = new Map<string, Set<string>>();
   for (const entry of declaredCommands) {
@@ -89,9 +88,10 @@ test("invocation claims have one owner, with only recipes and scratch sharing he
   expect([...claims.keys()].toSorted()).toEqual([...catalog.byToken.keys()].toSorted());
   for (const [token, owners] of claims) expect(owners.size, token).toBe(1);
   const sharedTopics = HELP_TOPICS.filter((topic) => claims.has(topic));
-  expect(sharedTopics.toSorted()).toEqual(["recipes", "scratch"]);
+  expect(sharedTopics.toSorted()).toEqual(["recipes", "scratch", "templates"]);
   expect(catalog.resolve("recipes")?.id).toBe("meta:recipes:list");
   expect(catalog.resolve("scratch")?.id).toBe("apps:scratch:start");
+  expect(catalog.resolve("templates")?.id).toBe("meta:templates:list");
 });
 
 test("every bundled descriptor matches its owning plugin manifest in both directions", () => {

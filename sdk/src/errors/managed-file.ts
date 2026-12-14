@@ -13,7 +13,7 @@ import { StateStoreError } from "./state-store.ts";
  */
 export class ManagedFileError extends Schema.TaggedError<ManagedFileError>()("ManagedFileError", {
   reason: Schema.Literals(["io", "decode", "conflict", "path", "format"]),
-  operation: Schema.Literals(["plan", "apply", "remove", "status", "adopt", "release"]),
+  operation: Schema.Literals(["plan", "apply", "remove"]),
   path: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Unknown),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
@@ -45,24 +45,21 @@ export class ManagedFileError extends Schema.TaggedError<ManagedFileError>()("Ma
 }
 
 /**
- * The single tagged error raised by the multi-file transaction coordinator and
- * by the transaction guard consulted before native file loading and `start`.
+ * The single tagged error raised by coupled multi-file batch updates and the
+ * Landofile snapshot boundary consulted before loading or mutating an app root.
  *
- * `reason` discriminates the failure: `blocked` identifies a transaction whose
- * recovery preflight found a conflicting on-disk state and which now requires
- * manual resolution, `conflict` covers a concurrent edit detected against the
- * recorded before/after plan, `path` covers containment, symlink, and link-count
- * rejections, `journal` covers an unreadable or out-of-order recovery record,
- * `lock` covers cooperative canonical-root lock contention, `checkpoint` covers
- * an interrupted durability boundary, and `io` covers filesystem failures.
- * `pending-transaction` rejects a candidate read while a prepared or committing
- * transaction awaits recovery; candidate reads never perform that recovery.
+ * `reason` discriminates the failure: `conflict` identifies a concurrent or
+ * diverged on-disk edit (preserving user files and listing `conflicting`,
+ * `applied`, `pending`, and `backups` paths so users and agents can reconcile
+ * and retry without manual journal deletion), `path` covers containment,
+ * symlink, and link-count rejections, `journal` covers an unreadable,
+ * newer-version, or out-of-order recovery record, `lock` covers cooperative
+ * canonical-root lock contention, `checkpoint` covers an interrupted durability
+ * boundary, `io` covers filesystem failures, and `pending-transaction` rejects
+ * a read-only inspection while a coupled multi-file batch is mid-commit.
  *
- * The canonical-root lock is cooperative and the digest recheck performed
- * immediately before each mutation is not a compare-and-swap. Together they
- * serialize cooperating Lando writers and detect a noncooperative edit, but they
- * do not make the edit set atomic across the filesystem. Payloads carry paths,
- * digests, and modes only; raw file bytes never reach this error.
+ * Payloads carry paths, digests, and modes only; raw file bytes never reach
+ * this error.
  */
 export class ManagedFileTransactionError extends Schema.TaggedError<ManagedFileTransactionError>()(
   "ManagedFileTransactionError",
@@ -74,7 +71,6 @@ export class ManagedFileTransactionError extends Schema.TaggedError<ManagedFileT
       "journal",
       "lock",
       "checkpoint",
-      "blocked",
       "pending-transaction",
     ]),
     phase: Schema.Literals(["prepare", "commit", "inspect", "cleanup", "recover"]),
@@ -88,6 +84,10 @@ export class ManagedFileTransactionError extends Schema.TaggedError<ManagedFileT
         description: "Payload-free diagnostic for the underlying operation failure.",
       }),
     ),
+    applied: Schema.optionalKey(Schema.Array(Schema.String)),
+    pending: Schema.optionalKey(Schema.Array(Schema.String)),
+    conflicting: Schema.optionalKey(Schema.Array(Schema.String)),
+    backups: Schema.optionalKey(Schema.Array(Schema.String)),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
       Schema.check(Schema.isMaxLength(256)),
     ),
@@ -97,8 +97,6 @@ export class ManagedFileTransactionError extends Schema.TaggedError<ManagedFileT
     switch (this.reason) {
       case "pending-transaction":
         return "A pending managed-file transaction must finish recovery before this read.";
-      case "blocked":
-        return "A blocked managed-file transaction requires manual resolution.";
       case "conflict":
         return "A managed-file transaction conflicts with a changed file.";
       case "path":

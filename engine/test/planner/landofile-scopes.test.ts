@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { ConfigExpressionError } from "@lando/sdk/errors";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Result, Schema } from "effect";
+import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import {
   configExpressionIssuePath,
   materializeLandofileScopes,
@@ -113,38 +114,26 @@ test("advances recorded identity and connection sites without rescanning produce
 });
 
 test("reconstructs trusted scope only from persisted connection facts including port", () => {
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: "demo",
+  const plan = makeAppPlanFixture({
+    id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
-    root: "/app",
-    provider: "lando",
+    root: AbsolutePath.make("/app"),
+    provider: ProviderId.make("lando"),
     services: {
-      db: {
-        name: "db",
+      [ServiceName.make("db")]: makeServicePlanFixture({
+        name: ServiceName.make("db"),
         type: "postgres",
-        provider: "lando",
+        provider: ProviderId.make("lando"),
         environment: { POSTGRES_PASSWORD: "must-not-be-used" },
-        mounts: [],
-        endpoints: [],
         plannedPort: 5432,
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
-        extensions: {},
         connection: {
           family: "postgres",
           port: 5544,
           creds: { user: "lando", database: "app", password: { _tag: "SecretRef", reference: "DB" } },
         },
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
-    extensions: {},
   });
   const scope = serviceCredsScopeForPlan(plan);
   expect(scope.db).toEqual({
@@ -159,33 +148,20 @@ test("reconstructs trusted scope only from persisted connection facts including 
 });
 
 test("rehydrates the peer listen port recorded on the plan when it has no connection", () => {
-  const plan = Schema.decodeUnknownSync(AppPlan)({
-    id: "demo",
+  const plan = makeAppPlanFixture({
+    id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
-    root: "/app",
-    provider: "lando",
+    root: AbsolutePath.make("/app"),
+    provider: ProviderId.make("lando"),
     services: {
-      edge: {
-        name: "edge",
+      [ServiceName.make("edge")]: makeServicePlanFixture({
+        name: ServiceName.make("edge"),
         type: "nginx",
-        provider: "lando",
-        environment: {},
-        mounts: [],
-        endpoints: [],
+        provider: ProviderId.make("lando"),
         plannedPort: 8080,
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
-        extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
-    extensions: {},
   });
   expect(serviceCredsScopeForPlan(plan).edge).toEqual({
     url: { _tag: "RouteText", parts: [{ service: "edge", encoding: "raw" }] },

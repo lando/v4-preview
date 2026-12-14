@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { ConfigLintRuleId } from "./config-lint-rules.ts";
+import { ConfigLintRuleId, ConfigLintSeverity } from "./config-lint-rules.ts";
 import { DuplicateMappingKey } from "./duplicate-mapping-key.ts";
 import { LandofileLayer } from "./landofile-reference.ts";
 import { ValidationIssue, ValidationIssuePath } from "./validation-issue.ts";
@@ -21,11 +21,12 @@ export const ConfigLintViolation = Schema.Struct({
     description:
       "Machine-readable cause within a registered rule. landofile.load findings carry a nested diagnostic rule or the load failure's tag; reasons are not restricted to registered rule identifiers.",
   }),
-  severity: Schema.Literals(["error", "warning"]).annotate({
-    description: "Whether the finding prevents configuration validity.",
+  severity: ConfigLintSeverity.annotate({
+    description: "Errors invalidate configuration; warnings and informational findings do not.",
   }),
   /** Object keys and array indexes. Empty for the document root. */
   path: ValidationIssuePath,
+  displayPath: ValidationIssue.fields.displayPath,
   /** Human-readable description of the violation. */
   message: Schema.String,
   /** Likely fix, such as the closest allowed key or a Compose disposition. */

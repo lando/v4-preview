@@ -1,6 +1,10 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, type ServiceName, StorageResetRequest, planDataId } from "@lando/sdk/schema";
+import {
+  ProviderUnavailableError,
+  type ServiceNotFoundError,
+  type ServiceStorageResetError,
+} from "@lando/sdk/errors";
+import { type AppPlanBase, type ServiceName, StorageResetRequest, planDataId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
@@ -11,12 +15,17 @@ import { validateRequested } from "./service-selection.ts";
 import type { StorageResetProof } from "./storage-reset.ts";
 import { invalidRequest, selectionChanged } from "./storage-reset-refusals.ts";
 import {
+  type PlannedStorageReset,
   type StorageResetScope,
   type StorageResetSelection,
   selectStorageReset,
 } from "./storage-reset-selection.ts";
 
-const select = (plan: AppPlan, services: ReadonlyArray<ServiceName>, scope: StorageResetScope) =>
+const select = <P extends AppPlanBase>(
+  plan: P,
+  services: ReadonlyArray<ServiceName>,
+  scope: StorageResetScope,
+): Effect.Effect<PlannedStorageReset<P>, ServiceStorageResetError | ServiceNotFoundError> =>
   validateRequested(plan, services).pipe(
     Effect.flatMap((requested) =>
       Effect.fromResult(selectStorageReset(plan, { services: requested, scope })),
@@ -32,7 +41,7 @@ interface VolumeReceipt {
 }
 
 const volumeReceipt = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
   store: StorageResetSelection["reset"][number]["store"],
 ) {
@@ -94,7 +103,7 @@ export type ReviewedStorageReset = Pick<
  * was open. Runs on the locked proof, before any holder stops.
  */
 export const requireReviewedVolumes = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   selection: StorageResetSelection,
   reviewed: ReviewedStorageReset,
   proven: StorageResetProof,
@@ -130,13 +139,22 @@ const disclosedMounts = (entries: StorageResetSelection["reset"]): ReadonlyArray
     .sort();
 
 /** Refuse extra keys even on nested scopes, so malformed input cannot widen a reset. */
-export const decodeStorageResetRequest = (plan: AppPlan, request: unknown) =>
+export const decodeStorageResetRequest = (plan: AppPlanBase, request: unknown) =>
   Schema.decodeUnknownEffect(StorageResetRequest)(request, { onExcessProperty: "error" }).pipe(
     mapFailures((cause) => invalidRequest(plan, cause.message)),
   );
 
-export const planReviewedStorageReset = Effect.fnUntraced(function* (
-  plan: AppPlan,
+export const planReviewedStorageReset = <P extends AppPlanBase>(
+  plan: P,
+  services: ReadonlyArray<ServiceName>,
+  request: {
+    readonly resetStorage: StorageResetRequest;
+    readonly reviewed?: ReviewedStorageReset;
+  },
+) => planReviewedStorageResetImpl(plan, services, request);
+
+const planReviewedStorageResetImpl = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
   services: ReadonlyArray<ServiceName>,
   request: {
     readonly resetStorage: StorageResetRequest;

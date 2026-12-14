@@ -23,8 +23,8 @@ import {
   type ServiceType,
   type ServiceTypeProjectFileInput,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
-
 import {
   NODE_FEATURE_ID,
   node22ServiceType,
@@ -92,19 +92,15 @@ const planFor = async (request: PlanRequest): Promise<readonly [AppPlan, Service
     featureOverrides: new Map([[featureId, feature]]),
     ...(projectFiles === undefined ? {} : { projectFiles }),
   });
-  const plan: AppPlan = {
+  const plan: AppPlan = makeAppPlanFixture({
     id: appId,
     name: String(appId),
     slug: String(appId),
     root: appRoot,
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
     metadata: planMetadata,
-    extensions: {},
-  };
+  });
   return [plan, service] as const;
 };
 
@@ -222,11 +218,12 @@ describe("catalog package installs — live provider", () => {
         [ServiceName.make("pg")]: { type: "postgres:19" },
         [ServiceName.make("maria")]: { type: "mariadb:11.8" },
       });
-      const plan: AppPlan = {
+      const plan: AppPlan = makeAppPlanFixture({
         ...planned,
         id: AppId.make("php-db-clients-smoke"),
         provider: providerId,
-      };
+        primaryService: planned.primaryService,
+      });
       const service = plan.services[serviceName];
       if (service === undefined) throw new Error("web service missing");
       const buildKey = await Effect.runPromise(buildKeyForService(provider, service));

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
-import { makeHostGitTransport } from "@lando/source-acquisition/git";
+import { makeHostGitTransport } from "@lando/git/transport";
 import { FIRST, MIDDLE, TIP, withGitRecipeRepository } from "../_support/git-recipe-http.ts";
 import { makeTestProcessRunner } from "../_support/recipe-source-session.ts";
 

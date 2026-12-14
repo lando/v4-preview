@@ -48,7 +48,7 @@ describe("test shards", () => {
     expect(files.length).toBeGreaterThan(0);
     expect(new Set(files).size).toBe(files.length);
     expect(files).toContain("plugins/provider-podman/test/desktop.test.ts");
-    expect(files).toContain("scripts/ci-podman-install.test.ts");
+    expect(files).toContain("scripts/bench-paired.test.ts");
     expect(files.some((file) => file.startsWith("docs/test/"))).toBe(false);
     const command = localUnitTestCommand(files);
     expect(command.slice(4)).toEqual(files.map((path) => `./${path}`));
@@ -81,6 +81,25 @@ describe("test shards", () => {
       ["a", "new"],
     ]);
   });
+});
+
+test("each Windows batch writes its own report when a results directory is set", async () => {
+  const files = await collectShardedTestFiles();
+  const results = await mkdtemp(join(tmpdir(), "lando-shard-results-"));
+  process.env.LANDO_TEST_RESULTS_DIR = results;
+  try {
+    const outfiles = localUnitTestCommands(files, "win32", "unit").map((command) =>
+      command.find((arg) => arg.startsWith("--reporter-outfile=")),
+    );
+    expect(outfiles.slice(0, 2)).toEqual([
+      `--reporter-outfile=${join(results, "unit.xml")}`,
+      `--reporter-outfile=${join(results, "unit.2.xml")}`,
+    ]);
+    expect(new Set(outfiles).size).toBe(outfiles.length);
+  } finally {
+    delete process.env.LANDO_TEST_RESULTS_DIR;
+    await rm(results, { recursive: true, force: true });
+  }
 });
 
 test("bounds Windows command lines while preserving every collected file exactly once", async () => {

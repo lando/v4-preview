@@ -10,7 +10,7 @@ import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt
 import type { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-result";
 import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/errors";
-import { CommandStop, type CommandStopShape, RuntimeCwd } from "@lando/sdk/services";
+import { CommandStop, type CommandStopShape, HostEnvironment, RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
 import type { McpAppGeneration, McpAppGenerationsShape, McpGenerationCommand } from "./apps";
@@ -34,6 +34,7 @@ export interface McpCallTarget {
   readonly toolId: string;
   /** Effective directory: `appPath` resolved against the session directory. */
   readonly cwd: string;
+  readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
   /** True when the call named an app explicitly. */
   readonly explicit: boolean;
   /** Contracts advertised when the call arrived. */
@@ -143,7 +144,11 @@ export const selectCallOwner = Effect.fnUntraced(function* (
       message: `The selected app's ${toolId} contract was not advertised when this call arrived.`,
       remediation: "List tools again (tools/list) to read the updated contract, then retry the call.",
     });
-  const callContext = Context.add(generation.context, RuntimeCwd, call.cwd);
+  const callContext = Context.add(
+    Context.add(generation.context, RuntimeCwd, call.cwd),
+    HostEnvironment,
+    call.hostEnvironment,
+  );
   const nested = makeNestedExecute(
     Context.add(Context.add(callContext, ConfirmationPrompt, call.prompt), CommandStop, call.stop),
     call.output,

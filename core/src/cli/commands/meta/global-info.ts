@@ -1,9 +1,9 @@
-import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import {
   type LoadGlobalPlanServices,
   type LoadObservedGlobalPlanError,
   loadObservedGlobalPlan,
-} from "@lando/engine/operations/global-plan";
+} from "@lando/engine/global-app/catalog";
+import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import { infoForPlan } from "@lando/engine/operations/info";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {
@@ -11,7 +11,7 @@ import type {
   LandofileLoadExpressionError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, InfoAppResult } from "@lando/sdk/schema";
+import type { AppPlanBase, InfoAppResult } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { RenderContext } from "../../renderer-boundary";
@@ -35,9 +35,9 @@ export const renderGlobalInfoResult = (result: GlobalInfoResult, ctx?: RenderCon
   renderInfoAppResult(result, ctx, false);
 
 const selectPlanForServices = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   requested: ReadonlyArray<string> | undefined,
-): Effect.Effect<AppPlan, ToolingExecError> => {
+): Effect.Effect<AppPlanBase, ToolingExecError> => {
   if (requested === undefined || requested.length === 0) return Effect.succeed(plan);
   return selectGlobalServices({
     commandId: "meta:global:info",

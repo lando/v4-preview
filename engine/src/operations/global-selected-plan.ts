@@ -1,7 +1,7 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import { mountedStoreNames } from "./mounted-stores.ts";
 
-export const selectGlobalPlan = (plan: AppPlan, ids: ReadonlySet<string>): AppPlan => {
+export const selectGlobalPlan = (plan: AppPlanBase, ids: ReadonlySet<string>): AppPlanBase => {
   const services = Object.fromEntries(Object.entries(plan.services).filter(([id]) => ids.has(id)));
   const stores = mountedStoreNames(services);
   const networking = plan.networking;

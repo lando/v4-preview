@@ -1,4 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
+import { mariaDatabases, postgresDatabases } from "../source-database.ts";
 import {
   composerOption,
   composerTool,
@@ -7,7 +8,12 @@ import {
   phpOption,
   webrootOption,
 } from "../source-php.ts";
-import { defaultRoutes, postgresUrl } from "../source-web.ts";
+import { databaseUrl, defaultRoutes } from "../source-web.ts";
+
+const doctrineUrl =
+  databaseUrl('{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}') +
+  '?serverVersion={{ split(recipe.database, ":")[1] }}' +
+  '{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}';
 
 export const source = {
   id: "symfony",
@@ -19,7 +25,7 @@ export const source = {
   options: {
     php: phpOption,
     database: {
-      type: { kind: "enum", values: ["postgres:16", "mariadb:11.4"] },
+      type: { kind: "enum", values: [...postgresDatabases, ...mariaDatabases] },
       default: "postgres:16",
       prompt: { message: "Database" },
     },
@@ -31,11 +37,11 @@ export const source = {
     primary: "appserver",
     services: {
       appserver: {
-        ...phpAppserver("symfony"),
+        ...phpAppserver(),
         allowOverride: true,
         port: 80,
         environment: {
-          DATABASE_URL: `${postgresUrl}?serverVersion=16&charset=utf8`,
+          DATABASE_URL: doctrineUrl,
           REDIS_URL: "redis://cache:6379",
         },
         depends_on: ["database", "cache"],
@@ -55,20 +61,5 @@ export const source = {
       "create-project": createProjectTool,
     },
   },
-  variants: [
-    {
-      when: '{{ eq(options.database, "mariadb:11.4") }}',
-      config: {
-        services: {
-          appserver: {
-            environment: {
-              DATABASE_URL:
-                "mysql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=11.4.0-MariaDB&charset=utf8mb4",
-            },
-          },
-        },
-      },
-    },
-  ],
   messages: [{ text: "Run 'lando start' inside the new app directory to bring Symfony up." }],
 } as const satisfies RecipeSource;

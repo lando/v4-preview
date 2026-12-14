@@ -1,4 +1,6 @@
 import { resolve } from "node:path";
+import { activeRendererMode } from "@lando/engine/runtime/cli-options";
+import { makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
 import { RecipeMissingAnswerError } from "@lando/sdk/errors";
 import type { PromptBatchOptions, RecipeManifest, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
@@ -11,7 +13,6 @@ import { getRecipeCatalog } from "../../recipes/catalog";
 import { type PreparedRecipeInit, prepareRecipeInit } from "../../recipes/prepared-init";
 import type { PromptAnswers } from "../../recipes/prompts/index";
 import { readAnswersFile } from "../prompts/answer-flags";
-import { activeRendererMode } from "../renderer-mode-state";
 import { withAppNameDefault } from "./init-app-name";
 import { chromeForInitNamePrompt } from "./init-app-name-chrome";
 import { resolveInitDestination } from "./init-destination";
@@ -50,14 +51,14 @@ const resolveRecipeSelection = async (
 ): Promise<string> => {
   if (options.recipe !== undefined && options.recipe !== "") return options.recipe;
   if (options.nonInteractive === true || interaction === undefined || options.yes === true) {
-    return "node-postgres";
+    return "empty";
   }
   const collected = await interaction.promptAll([buildRecipeSelectPrompt()], {
     cwd: options.cwd,
     mode: "interactive",
   });
   const picked = collected[RECIPE_SELECT_PROMPT];
-  return typeof picked === "string" ? picked : (sortedRecipeCatalog()[0]?.id ?? "node-postgres");
+  return typeof picked === "string" ? picked : (sortedRecipeCatalog()[0]?.id ?? "empty");
 };
 
 export const stripSecretInitAnswers = (
@@ -101,7 +102,7 @@ type InternalPromptBatchOptions = PromptBatchOptions & {
 };
 
 export const prepareInitApp = async (
-  options: InitAppOptions,
+  options: InitAppOptions & { readonly userDataRoot?: string },
 ): Promise<{
   readonly prepared: PreparedRecipeInit;
   readonly directory: string;
@@ -114,20 +115,15 @@ export const prepareInitApp = async (
   const { cwd } = options;
   const prompter = options.interaction ?? defaultInitPrompter(options.signal);
   const interactivePrompter = options.nonInteractive === true ? undefined : prompter;
-  const sourceOptions = parseInitSourceFlags({
-    source: options.source,
-    url: options.url,
-    package: options.package,
-    id: options.id,
-    path: options.path,
-  });
-  const remoteRef = sourceOptions.url ?? sourceOptions.package ?? sourceOptions.id;
+  const sourceOptions = parseInitSourceFlags(options);
   const recipeRef =
-    sourceOptions.source !== undefined && remoteRef !== undefined
-      ? remoteRef
-      : await resolveRecipeSelection(options, interactivePrompter);
+    sourceOptions.url ??
+    sourceOptions.package ??
+    sourceOptions.id ??
+    (await resolveRecipeSelection(options, interactivePrompter));
   const { resolution, questionnaire: manifest } = await acquireInitRecipe(
     options,
+    sourceOptions,
     recipeRef,
     interactivePrompter,
   );
@@ -192,6 +188,17 @@ export const prepareInitApp = async (
         return typeof value === "string" ? [[name, value]] : [];
       }),
   );
+  if (options.userDataRoot !== undefined && options.privateFileAccess !== undefined) {
+    const userDataRoot = options.userDataRoot;
+    const boundary = makeSnapshotBoundary({
+      journalRoot: () => userDataRoot,
+      privateFileAccess: options.privateFileAccess,
+    });
+    await Effect.runPromise(
+      boundary.ensureConsistent(directory),
+      options.signal === undefined ? undefined : { signal: options.signal },
+    );
+  }
   const prepared = await Effect.runPromise(
     prepareRecipeInit({
       compiled,

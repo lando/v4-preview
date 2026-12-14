@@ -7,7 +7,7 @@ import type { IncludeVerifyReport } from "@lando/core/cli/operations";
 import { AppIncludesVerifyResultSchema, renderIncludesVerifyResult } from "@lando/core/cli/operations";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Cause, Effect, Exit, Schema } from "effect";
-import { appIncludesVerifySpec } from "../../src/cli/command-specs/app/includes/verify.ts";
+import { appIncludesVerifySpec } from "../../src/cli/command-specs/app-extensions.ts";
 import { appIncludesVerify } from "../../src/cli/commands/app-includes-verify.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";

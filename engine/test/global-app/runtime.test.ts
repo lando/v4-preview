@@ -7,6 +7,7 @@ import {
   PortNumber,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { GlobalAppService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
@@ -211,8 +212,9 @@ const dockerGlobalPublications = (input: { readonly labeled: boolean; readonly b
     Layer.provide(
       Layer.succeed(RuntimeProviderRegistry, {
         ...harness.runtimeProviderRegistry,
-        appliedPlansFor: (root) => Effect.succeed(root === plan.root ? [plan] : []),
-        resolveAppliedPlan: (root) => Effect.succeed(root === plan.root ? plan : undefined),
+        appliedPlansFor: (root) => Effect.succeed(root === plan.root ? [appliedPlanRecord(plan)] : []),
+        resolveAppliedPlan: (root) =>
+          Effect.succeed(root === plan.root ? appliedPlanRecord(plan) : undefined),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -303,7 +305,7 @@ test.each([
       getStatus: Effect.succeed({ state: "running" }),
       appliedPlans: Effect.sync(() => {
         calls.push("read applied");
-        return applied;
+        return applied.map(appliedPlanRecord);
       }),
       list: () =>
         Effect.succeed([

@@ -70,7 +70,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         yes: true,
@@ -127,7 +126,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal",
         nonInteractive: true,
         answers: {
@@ -175,7 +173,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const wordpress = await initApp({
         cwd: dir,
-        full: false,
         recipe: "wordpress",
         nonInteractive: true,
         answers: { name: "wp-adjacent", php: "8.3", redis: "false" },
@@ -187,7 +184,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const lemp = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lemp",
         nonInteractive: true,
         answers: { name: "lemp-adjacent", php: "8.3" },
@@ -201,7 +197,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const laravel = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-adjacent", php: "8.3", database: "postgres:16", worker: "true" },
@@ -218,7 +213,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal",
         nonInteractive: true,
         yes: true,
@@ -237,7 +231,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const promise = initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
@@ -250,7 +243,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const promise = initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
@@ -263,7 +255,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal-cms",
         nonInteractive: true,
         yes: true,
@@ -295,7 +286,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal-contrib",
         nonInteractive: true,
         yes: true,
@@ -331,7 +321,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "wordpress-plugin",
         nonInteractive: true,
         yes: true,
@@ -367,7 +356,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "no-composer", composer: "false" },
@@ -385,7 +373,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         yes: true,
@@ -419,7 +406,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "symfony",
         nonInteractive: true,
         yes: true,
@@ -450,7 +436,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: {
@@ -486,7 +471,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-scheduler", scheduler: "true" },
@@ -508,7 +492,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const noComposer = initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
@@ -518,7 +501,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const relativeWebroot = initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
@@ -531,7 +513,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "backdrop",
         nonInteractive: true,
         yes: true,
@@ -542,7 +523,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('composer: "2"');
       expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: backdrop");
+      expect(yaml).not.toContain("framework:");
       expect(yaml).toContain("allowOverride: true");
       expect(yaml).toContain("bee:");
       expect(yaml).toContain("BACKDROP_SETTINGS");
@@ -566,7 +547,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "joomla",
         nonInteractive: true,
         yes: true,
@@ -577,7 +557,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('composer: "2"');
       expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: joomla");
+      expect(yaml).not.toContain("framework:");
       expect(yaml).toContain("joomla:");
       expect(Bun.YAML.parse(yaml)).toMatchObject({
         tooling: { joomla: { cmd: [":php-local", "cli/joomla.php"] } },
@@ -596,7 +576,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "craft",
         nonInteractive: true,
         yes: true,
@@ -607,7 +586,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('composer: "2"');
       expect(yaml).toContain("webroot: web");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: craft");
+      expect(yaml).not.toContain("framework:");
       expect(yaml).toContain("CRAFT_DB_DRIVER: mysql");
       expect(yaml).toContain("CRAFT_DB_PASSWORD:");
       expect(yaml).toContain("PRIMARY_SITE_URL:");
@@ -639,7 +618,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "mean",
         nonInteractive: true,
         yes: true,
@@ -668,7 +646,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "mean",
         nonInteractive: true,
         answers: { name: "mean-redis", node: "22", redis: "true" },
@@ -687,7 +664,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const promise = initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "php85-incompat", php: "8.5", composer: "2.7.7" },

@@ -6,7 +6,7 @@ import type {
   RouterPortsExhausted,
   RouterWatcherError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ProxyApplyResult, RouterConfig } from "@lando/sdk/schema";
+import type { AppPlanBase, ProxyApplyResult, RouterConfig } from "@lando/sdk/schema";
 import type { RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect, Result } from "effect";
@@ -20,7 +20,7 @@ import { routeOwnerFromPlan } from "./route-owner.ts";
 
 export const applyAppRoutes = Effect.fn("Lifecycle.applyAppRoutes")(function* (
   proxy: RouterServiceShape,
-  plan: AppPlan,
+  plan: AppPlanBase,
   events: ProgressEmitter,
   landofileRouter?: RouterConfig,
 ): Effect.fn.Return<
@@ -58,7 +58,7 @@ export const applyAppRoutes = Effect.fn("Lifecycle.applyAppRoutes")(function* (
 
 export const publishAppRoutes = Effect.fn("Lifecycle.publishAppRoutes")(function* (
   proxy: RouterServiceShape,
-  plan: AppPlan,
+  plan: AppPlanBase,
   landofileRouter?: RouterConfig,
 ) {
   const defaultDomain = yield* resolveProxyDefaultDomain;

@@ -14,26 +14,21 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ExecChunk } from "@lando/sdk/services";
-import { DateTime, Effect, Stream } from "effect";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
 const providerId = ProviderId.make("lando");
 export const appId = AppId.make("execapp");
 const appRoot = AbsolutePath.make("/tmp/lando-exec-app");
 export const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "exec.integration.test",
-  runtime: 4 as const,
-};
 
-export const node: ServicePlan = {
+export const node: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("node"),
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -46,28 +41,17 @@ export const node: ServicePlan = {
       realization: "passthrough",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-export const plan: AppPlan = {
-  valueModel: 1,
+export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Exec App",
   slug: "execapp",
   root: appRoot,
   provider: providerId,
   services: { [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const frame = (stream: "stdout" | "stderr", text: string): Uint8Array => {
   const payload = textEncoder.encode(text);

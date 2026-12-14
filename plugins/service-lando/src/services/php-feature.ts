@@ -2,9 +2,7 @@ import {
   ARTIFACT_REFRESH_EXTENSION,
   DEBUGGER_HOST_ALIAS,
   HOST_GATEWAY_TARGET,
-  PortablePath,
   STOCK_TAG_REFRESH_AFTER_MS,
-  landoCacheStoreName,
 } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema, absurd } from "effect";
@@ -24,9 +22,10 @@ import {
   authoredListenPort,
 } from "./apache.ts";
 import { generatedHttpsEndpoint, nativeTlsEligible, nativeTlsListener } from "./apache-native-tls.ts";
-import { SUPPORTED_PHP_VERSIONS } from "./default-images.ts";
+import { PHP_SECURITY_SUPPORT_THROUGH, SUPPORTED_PHP_VERSIONS } from "./default-images.ts";
 import { landoErrorPagesBuildStep } from "./http-errors.ts";
 import { phpBaselineBuildStep } from "./php-baseline.ts";
+import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
@@ -44,13 +43,6 @@ import { phpXdebugBuildStep, phpXdebugConfigEnv, resolvePhpXdebug } from "./php-
 
 export const PHP_FEATURE_ID = "service-lando.php";
 export const PHP_FEATURE_PRIORITY = 600;
-export const PHP_COMPOSER_CACHE = {
-  store: landoCacheStoreName("composer"),
-  target: PortablePath.make("/var/lib/lando/composer-cache"),
-  readOnly: false,
-  kind: "cache",
-  key: "composer",
-} as const;
 const PhpFeatureConfig = Schema.Struct({
   allowOverride: Schema.Boolean,
   version: Schema.Literals(SUPPORTED_PHP_VERSIONS),
@@ -71,12 +63,17 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   }
   if (policy.reference !== undefined) ctx.setArtifact({ kind: "ref", ref: policy.reference });
   const stock = policy.artifactSource === "stock";
-  if (stock) ctx.addExtension(ARTIFACT_REFRESH_EXTENSION, { afterMs: STOCK_TAG_REFRESH_AFTER_MS });
+  if (stock) {
+    ctx.addExtension(ARTIFACT_REFRESH_EXTENSION, { afterMs: STOCK_TAG_REFRESH_AFTER_MS });
+    // Evaluate support when the cached plan runs.
+    ctx.addExtension("@lando/php-security-support", PHP_SECURITY_SUPPORT_THROUGH);
+  }
   const xdebug = resolvePhpXdebug(service.xdebug);
   const composerRelease = resolvePhpComposer(service.composer);
   if (stock && composerRelease !== false) {
     const { store, target, readOnly } = PHP_COMPOSER_CACHE;
-    ctx.addStorage({ store, target, readOnly });
+    ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
+    // The Composer launcher gives each writer its own directory below this root.
     if (service.environment?.COMPOSER_CACHE_DIR === undefined) ctx.addEnv("COMPOSER_CACHE_DIR", target);
   }
   if (stock) {
@@ -170,8 +167,11 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
     return {
       handledServiceFields: [
         "ini",
+        "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
-        ...(via === "apache" && policy.processAuthority === "lando" ? ["uploadDirs" as const] : []),
+        ...(via === "apache" && policy.processAuthority === "lando"
+          ? (["uploadDirs", "allowOverride"] as const)
+          : []),
       ],
     };
   }),

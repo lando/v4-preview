@@ -2,15 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { bringUp, makePodmanApiClient } from "@lando/provider-lando";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 // Runtime counterpart to `compose-knobs-bringup.test.ts`. That suite pins the
 // create-request body this provider sends; this one pins that Podman actually
@@ -21,25 +15,12 @@ const appId = AppId.make("composeknobsapp");
 const appRoot = AbsolutePath.make("/tmp/lando-compose-knobs-app");
 const containerName = "lando-composeknobsapp--web";
 const liveSocketPath = process.env.LANDO_TEST_PODMAN_SOCKET ?? "";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-27T00:00:00Z"),
-  source: "compose-knobs.integration.test",
-  runtime: 4 as const,
-};
 
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: providerId,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: {
     compose: {
       privileged: true,
@@ -47,24 +28,19 @@ const web: ServicePlan = {
       extra_hosts: { "knob-check.lando": "10.42.0.9" },
     },
   },
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Compose Knobs App",
   slug: "composeknobsapp",
   root: appRoot,
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-const limited: ServicePlan = {
+const limited: ServicePlan = makeServicePlanFixture({
   ...web,
   extensions: {
     compose: {
@@ -76,8 +52,12 @@ const limited: ServicePlan = {
       },
     },
   },
-};
-const limitedPlan: AppPlan = { ...plan, services: { [limited.name]: limited } };
+});
+const limitedPlan: AppPlan = makeAppPlanFixture({
+  ...plan,
+  services: { [limited.name]: limited },
+  primaryService: plan.primaryService,
+});
 
 // A container that has its own cgroup holds every requested limit in its cgroup files.
 const expectedCgroupFiles = {

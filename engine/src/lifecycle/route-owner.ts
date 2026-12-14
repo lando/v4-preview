@@ -1,7 +1,7 @@
 import {
   type AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
   type AppRouteOwner,
   appIdentityKey,
   planAppIdentity,
@@ -20,7 +20,7 @@ export const routeOwnerFromRoot = (id: string, canonicalRoot: AbsolutePath): App
 });
 
 export const routeOwnerFromPlan = (
-  plan: Pick<AppPlan, "id" | "root" | "identity" | "extensions">,
+  plan: Pick<AppPlanBase, "id" | "root" | "identity" | "extensions">,
 ): AppRouteOwner => {
   if (!Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY))
     return { id: plan.id, ownerKey: planAppIdentity(plan).ownerKey };
@@ -32,7 +32,10 @@ export const routeOwnerFromPlan = (
 export const routeOwnerFromGlobalTeardown = (resolved: {
   readonly paths: { readonly root: AbsolutePath };
   readonly evidence:
-    | { readonly kind: "applied"; readonly plan: Pick<AppPlan, "id" | "root" | "identity" | "extensions"> }
+    | {
+        readonly kind: "applied";
+        readonly plan: Pick<AppPlanBase, "id" | "root" | "identity" | "extensions">;
+      }
     | { readonly kind: "orphans" | "owned" | "absent" };
 }): AppRouteOwner => {
   const evidence = resolved.evidence;

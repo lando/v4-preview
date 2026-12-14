@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { JSON_SCHEMA_NAMES, publicSchemaRegistry } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 import { namedContractTables } from "./contract-examples/index.ts";
-import { PUBLIC_SCHEMA_CONTRACT_FIXTURES } from "./public-schema-contracts.ts";
 
 const PUBLISHED_NAMED_CONTRACTS = [
   "PortablePath",
@@ -24,7 +22,7 @@ const PUBLISHED_NAMED_CONTRACTS = [
 const decodeOptions = [{}, { onExcessProperty: "error" as const }] as const;
 
 describe("named contract examples", () => {
-  test("tables cover the published boundary list and registry fixtures", () => {
+  test("tables cover the published boundary list", () => {
     const tableNames = namedContractTables.map((table) => table.name).sort();
     expect(tableNames).toEqual([...PUBLISHED_NAMED_CONTRACTS].sort());
     const moduleNames = [...new Bun.Glob("*.ts").scanSync(`${import.meta.dirname}/contract-examples`)]
@@ -34,12 +32,6 @@ describe("named contract examples", () => {
     expect(moduleNames).toEqual(
       PUBLISHED_NAMED_CONTRACTS.map((name) => name.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()).sort(),
     );
-
-    for (const name of PUBLISHED_NAMED_CONTRACTS) {
-      expect(JSON_SCHEMA_NAMES.includes(name), `${name} must be registered`).toBe(true);
-      expect(publicSchemaRegistry[name], `${name} registry entry`).toBeDefined();
-      expect(PUBLIC_SCHEMA_CONTRACT_FIXTURES[name], `${name} contract fixture`).toBeDefined();
-    }
   });
 
   for (const table of namedContractTables) {

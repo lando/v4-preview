@@ -1,14 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
 import { acquireColdConfig } from "@lando/paths";
-import { InteractionService, ManagedFileTransactionGuard } from "@lando/sdk/services";
+import { InteractionService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { AppConfigMigrateResultSchema } from "../../src/cli/commands/app-config-migrate.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
+import { interruptBeforeBatchPublication } from "../_support/interrupted-managed-file-batch.ts";
 import { appConfigMigrateWithOwnerOnlyFileAccess as appConfigMigrate } from "../_support/private-file-access.ts";
 import {
   conflictingSecondEdgeFixture,
@@ -33,7 +34,7 @@ const setup = async () => {
   const recipes = new Map([
     [fixture.target.identity.recipeId, { snapshot: fixture.target, migrations: fixture.migrations }],
   ]);
-  return { cwd, recipes, text };
+  return { cwd, recipes, text, dataRoot: join(cwd, "state") };
 };
 
 test("previews all hunks without changing bytes when dry-run is non-interactive", async () => {
@@ -89,7 +90,7 @@ test("preserves an edit made while migration approval is pending", async () => {
   // Then prepare reports a conflict and the concurrent bytes survive
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "AppConfigMigrateCommitError", phase: "prepare", reason: "conflict" },
+    failure: { _tag: "AppConfigMigrateCommitError", phase: "commit", reason: "conflict" },
   });
   expect(await Bun.file(path).text()).toBe(concurrent);
 });
@@ -97,71 +98,38 @@ test("preserves an edit made while migration approval is pending", async () => {
 test("inspects pending recovery without locking when dry-run input is invalid", async () => {
   // Given
   const input = await setup();
-  await Bun.write(join(input.cwd, ".lando.yml"), "invalid: [");
-  let ensured = false;
-  const report = {
-    id: "journal-1",
-    state: "blocked" as const,
-    action: "manual-resolution" as const,
-    targets: [".lando.yml"],
-  };
-  // When
-  const result = await Effect.runPromise(
-    appConfigMigrate({ ...input, dryRun: true }).pipe(
-      Effect.provideService(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () =>
-            Effect.sync(() => {
-              ensured = true;
-            }),
-          pending: () => Effect.succeed(report),
-        }),
-      ),
-      Effect.result,
-    ),
+  const path = join(input.cwd, ".lando.yml");
+  const invalid = "invalid: [";
+  await Bun.write(path, invalid);
+  const batches = await interruptBeforeBatchPublication(
+    {
+      appRoot: input.cwd,
+      operations: [{ kind: "write", path: ".lando.yml", content: input.text }],
+    },
+    input.dataRoot,
   );
+  // When
+  const result = await Effect.runPromise(appConfigMigrate({ ...input, dryRun: true }).pipe(Effect.result));
   // Then
-  expect(ensured).toBe(false);
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "ManagedFileTransactionError", reason: "blocked", phase: "inspect" },
+    failure: { _tag: "ManagedFileTransactionError", reason: "pending-transaction", phase: "inspect" },
   });
+  expect(await Bun.file(path).text()).toBe(invalid);
+  expect(await Effect.runPromise(batches.readJournal(input.cwd))).toMatchObject({ state: "committing" });
 });
 
-test("does not call ensureConsistent on a clean dry-run", async () => {
+test("does not create state or a backup on a clean dry-run", async () => {
   // Given
   const input = await setup();
-  let ensured = false;
-  let pendingCalls = 0;
   // When
-  const result = await Effect.runPromise(
-    appConfigMigrate({ ...input, dryRun: true, nonInteractive: true }).pipe(
-      Effect.provideService(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () =>
-            Effect.sync(() => {
-              ensured = true;
-            }),
-          pending: () =>
-            Effect.sync(() => {
-              pendingCalls += 1;
-              return null;
-            }),
-        }),
-      ),
-    ),
-  );
+  const result = await Effect.runPromise(appConfigMigrate({ ...input, dryRun: true, nonInteractive: true }));
   // Then
-  expect(ensured).toBe(false);
-  expect(pendingCalls).toBe(1);
+  expect(await readdir(input.cwd)).toEqual([".lando.yml"]);
   expect(result.mode).toBe("dry-run");
 });
 
-test("writes the final producer through the coordinator when all hunks are approved", async () => {
+test("writes the final producer and verified backup without a batch journal", async () => {
   // Given
   const input = await setup();
   // When
@@ -184,6 +152,11 @@ test("writes the final producer through the coordinator when all hunks are appro
     }),
   );
   expect(written).toMatchObject({ recipe: { producer: makeMigrationFixture().target.identity } });
+  const digest = new Bun.CryptoHasher("sha256").update(input.text).digest("hex");
+  expect(await Bun.file(join(input.cwd, `.lando.yml.bak.${digest}`)).text()).toBe(input.text);
+  expect(await readdir(input.dataRoot, { recursive: true })).not.toEqual(
+    expect.arrayContaining([expect.stringMatching(/(?:^|[/\\])transaction\.json$/u)]),
+  );
 });
 
 test("commits the satisfied first edge to disk when the second edge blocks", async () => {

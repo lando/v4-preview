@@ -10,7 +10,7 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { retireGlobalReplacement } from "../../src/operations/global-retained-plan.ts";
 import { byTag, makeHarness, plan } from "./start-progress-topology-support.ts";
@@ -19,21 +19,23 @@ const root = AbsolutePath.make("/tmp/lando-global-retained-volumes/global");
 const nextRoot = AbsolutePath.make("/tmp/lando-global-retained-volumes/next");
 const dataRoot = AbsolutePath.make("/tmp/lando-global-retained-volumes/data");
 
-const globalPlan = (at: AbsolutePath, stores: AppPlan["stores"], identityRoot?: AbsolutePath): AppPlan => ({
-  ...plan,
-  id: AppId.make("global"),
-  name: "global",
-  slug: "global",
-  root: at,
-  provider: ProviderId.make("lando"),
-  services: {},
-  routes: [],
-  stores,
-  fileSync: [],
-  ...(identityRoot === undefined
-    ? {}
-    : { identity: { appRoot: at, ownerKey: appIdentityKey("owner", at), dataRoot: identityRoot } }),
-});
+const globalPlan = (at: AbsolutePath, stores: AppPlan["stores"], identityRoot?: AbsolutePath): AppPlan =>
+  makeAppPlanFixture({
+    ...plan,
+    id: AppId.make("global"),
+    name: "global",
+    slug: "global",
+    root: at,
+    provider: ProviderId.make("lando"),
+    services: {},
+    routes: [],
+    stores,
+    fileSync: [],
+    ...(identityRoot === undefined
+      ? {}
+      : { identity: { appRoot: at, ownerKey: appIdentityKey("owner", at), dataRoot: identityRoot } }),
+    primaryService: plan.primaryService,
+  });
 
 const dataStore = { name: "old-data", kind: "data" as const, scope: "app" as const };
 

@@ -1,0 +1,6 @@
+name: node-cache-keep-id
+primary: app
+services:
+  app:
+    type: "node:22"
+    user: "1000:1000"

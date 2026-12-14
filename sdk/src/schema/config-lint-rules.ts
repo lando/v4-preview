@@ -4,6 +4,8 @@ import { Record, Schema } from "effect";
 // Registered config diagnostic metadata
 // ============================================================================
 
+export const ConfigLintSeverity = Schema.Literals(["error", "warning", "info"]);
+
 export const ConfigLintRuleDescriptor = Schema.Struct({
   stages: Schema.NonEmptyArray(
     Schema.Literals([
@@ -17,7 +19,7 @@ export const ConfigLintRuleDescriptor = Schema.Struct({
       "script",
     ]),
   ).annotate({ description: "Validation stages that can report this rule." }),
-  severities: Schema.NonEmptyArray(Schema.Literals(["error", "warning"])).annotate({
+  severities: Schema.NonEmptyArray(ConfigLintSeverity).annotate({
     description: "Severities emitted by this rule's producers.",
   }),
   summary: Schema.String.annotate({ description: "What the rule checks." }),
@@ -228,6 +230,12 @@ export const CONFIG_LINT_RULES = {
       "A project user the plan deliberately did not realize: an explicit `projectUser: false` opt-out, or a provider that cannot map one container id to the host user.",
     examplePaths: ["services.web.projectUser"],
   },
+  "service.php-eol": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary: "A stock PHP service uses a version that no longer receives upstream security fixes.",
+    examplePaths: ["services.appserver.type"],
+  },
   "service.phpunit-env": {
     stages: ["planning"],
     severities: ["warning"],
@@ -386,6 +394,14 @@ export const CONFIG_LINT_RULES = {
       },
     ],
   },
+  "landofile.host-access": {
+    stages: ["script"],
+    severities: ["info"],
+    summary:
+      "A project declares a host script under .lando/scripts. This finding reports its presence, not whether it will run.",
+    examplePaths: [".lando/scripts/example.bun.sh"],
+    reasons: [{ id: "script", summary: "Lando discovered a project Bun Shell script." }],
+  },
   "landofile.host-shell": {
     stages: ["resolve", "planning", "global-config"],
     severities: ["error"],
@@ -398,6 +414,17 @@ export const CONFIG_LINT_RULES = {
     severities: ["error"],
     summary: "`lando doctor --app` found no Landofile, or conflicting Landofile forms, for the app.",
     examplePaths: ["(root)"],
+  },
+  "landofile.local-override-git": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "Git tracks a local or user override or would add it to the index. If lint finds a credential in the file, it reports `env.committed-secret-literal` instead.",
+    examplePaths: ["(root)"],
+    reasons: [
+      { id: "local-file-not-ignored", summary: "Git does not ignore the untracked override." },
+      { id: "local-file-tracked", summary: "Git tracks the override, even if an ignore rule matches it." },
+    ],
   },
   "router.bind-address-global-only": {
     stages: ["effective"],

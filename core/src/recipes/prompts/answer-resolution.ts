@@ -1,7 +1,7 @@
+import { validateTypedAnswer } from "@lando/scaffold/prompt-validation";
 import { RecipeMissingAnswerError, RecipePromptValidationError } from "@lando/sdk/errors";
 import type { PromptAnswer, RecipePrompt } from "@lando/sdk/schema";
 import { coerceAnswer } from "./coerce.ts";
-import { validateTypedAnswer } from "./validation.ts";
 
 export const canOmitAnswer = (prompt: RecipePrompt): boolean =>
   prompt.validate?.optional === true && prompt.default === undefined;

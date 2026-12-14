@@ -3,7 +3,7 @@ import { orDieWithRole } from "@lando/sdk/command-result";
 
 import { FileSyncDriftError, FileSyncStartError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
   type FileSyncSessionRef,
@@ -104,7 +104,7 @@ const runFileSyncSetup = Effect.fnUntraced(function* (engine: FileSyncEngineShap
 });
 
 export const startFileSyncSessions = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   events: ProgressEmitter,
   managed?: StartManagedScope,
   boundEngine?: FileSyncEngineShape,
@@ -291,7 +291,7 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
  * those services' sessions after apply so the job's writes are on the host before the
  * operation reports success.
  */
-export const flushPreparedFileSyncSessions = Effect.fnUntraced(function* (plan: AppPlan) {
+export const flushPreparedFileSyncSessions = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const prepared = plan.fileSync.filter(({ session }) =>
     Schema.is(BuildPrepareStamp)(plan.services[session.service]?.extensions[BUILD_PREPARE_EXTENSION_KEY]),
   );

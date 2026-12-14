@@ -14,7 +14,7 @@ import {
   makeSystemPodmanMachineRunner,
 } from "@lando/provider-lando";
 import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";
-import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import { GlobalConfig, ProviderId, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ConfigService,
@@ -56,7 +56,10 @@ const makeRegistryLayer = (module: LandoPluginModule, paths: ReturnType<typeof m
   return makeRuntimeProviderRegistry([module], ownerOnlyFileAccess).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => plan })),
+        Layer.succeed(
+          AppPlanSanitizer,
+          AppPlanSanitizer.of({ sanitizeForPersistence: (plan) => appliedPlanRecord(plan) }),
+        ),
         Layer.succeed(
           ConfigService,
           ConfigService.of({ load, get: (key) => Effect.map(load, (c) => c[key]) }),

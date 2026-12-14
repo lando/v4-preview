@@ -48,10 +48,9 @@ import type {
   UserLandofileError,
 } from "@lando/sdk/services";
 import type { Effect } from "effect";
+import type { LoadGlobalPlanError, globalInstall } from "../../src/global-app/catalog.ts";
 import type { loadUserLandofile } from "../../src/landofile/app-resolution.ts";
 import type { EnsureGlobalServicesError } from "../../src/operations/ensure-global-services.ts";
-import type { globalInstall } from "../../src/operations/global-install.ts";
-import type { LoadGlobalPlanError } from "../../src/operations/global-plan.ts";
 import type { OrphanTeardownError } from "../../src/operations/orphan-teardown.ts";
 import type { RemoteSyncCommandError } from "../../src/operations/remote.ts";
 import type { ShareListCommandError } from "../../src/operations/share.ts";

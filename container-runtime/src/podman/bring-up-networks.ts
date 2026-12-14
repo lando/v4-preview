@@ -1,5 +1,5 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, type AuthoredNetworkPlan, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import { type AppPlanBase, type AuthoredNetworkPlan, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
 import { ownsSharedCrossAppNetwork } from "../data-root-labels.ts";
@@ -70,7 +70,7 @@ export const preflightExternalNetwork = Effect.fnUntraced(function* (
 export const ensurePrivateNetwork = Effect.fnUntraced(function* (
   request: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>,
   input: {
-    readonly plan: AppPlan;
+    readonly plan: AppPlanBase;
     readonly name: string;
     readonly driver: string;
     readonly labels?: Readonly<Record<string, string>>;
@@ -158,7 +158,7 @@ export const ensurePrivateNetwork = Effect.fnUntraced(function* (
 export const ensureAuthoredNetwork = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   input: {
-    readonly plan: AppPlan;
+    readonly plan: AppPlanBase;
     readonly network: AuthoredNetworkPlan;
     readonly adoptionReceipts?: readonly AdoptionReceipt[] | undefined;
   },

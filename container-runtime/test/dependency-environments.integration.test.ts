@@ -8,7 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime, Deferred, Effect, Fiber, Stream } from "effect";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
@@ -38,11 +39,6 @@ for (const target of [
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");
       const dialect = target.kind === "lando" ? libpodLifecycleDialect : dockerLifecycleDialect;
       const slug = `depenv-${crypto.randomUUID().slice(0, 12)}`;
-      const metadata = {
-        source: "dependency-environments-live",
-        runtime: 4,
-        resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-      } as const;
       const image = "docker.io/library/alpine:3.22";
       const jobName = ServiceName.make("test-env");
       const consumerName = ServiceName.make("consumer");
@@ -50,49 +46,38 @@ for (const target of [
         provider,
         type: "compose",
         init: true,
-        environment: {},
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        hostAliases: [],
-        metadata,
-        extensions: {},
         artifact: { kind: "ref", ref: image },
       } satisfies Partial<ServicePlan>;
-      const consumer: ServicePlan = {
+      const consumer: ServicePlan = makeServicePlanFixture({
         ...common,
         name: consumerName,
         command: ["tail", "-f", "/dev/null"],
         dependsOn: [{ service: jobName, condition: "service_completed_successfully", required: true }],
-      };
-      const job: ServicePlan = {
+      });
+      const job: ServicePlan = makeServicePlanFixture({
         ...common,
         name: jobName,
         command: ["true"],
         dependsOn: [],
         extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "test", consumers: [consumerName] } },
-      };
-      const plan: AppPlan = {
-        valueModel: 1,
+      });
+      const plan: AppPlan = makeExecutableAppPlanFixture({
         id: AppId.make(slug),
         slug,
         name: slug,
         root: AbsolutePath.make(`/tmp/${slug}`),
         provider,
-        metadata,
         services: { [jobName]: job, [consumerName]: consumer },
-        routes: [],
-        stores: [],
-        fileSync: [],
-        extensions: {},
-      };
+      });
       const nativeJob = serviceContainerName(plan, jobName);
       const nativeConsumer = serviceContainerName(plan, consumerName);
       const observe = (name: string) => request({ method: "GET", path: `/containers/${name}/json` });
-      const changedCommand = (command: ServicePlan["command"]): AppPlan => ({
-        ...plan,
-        services: { ...plan.services, [jobName]: { ...job, command } },
-      });
+      const changedCommand = (command: NonNullable<ServicePlan["command"]>): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          services: { ...plan.services, [jobName]: makeServicePlanFixture({ ...job, command }) },
+          primaryService: plan.primaryService,
+        });
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {

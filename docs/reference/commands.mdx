@@ -656,6 +656,34 @@ Flags:
 | `--service, -s` | Select a service whose storage to reset (repeatable). |
 | `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
+## `lando apps:create`
+
+Create project files from a bundled, local, or files-only Git template.
+
+Aliases: `lando create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | New or empty output directory. |
+| `template` | Local directory or Git locator with optional ref and subdirectory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--describe` | Show the template questions without applying it. |
+| `--dry-run` | Plan the output files without writing them. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--trust` | Approve a Git template for this run without selecting defaults. |
+| `--yes, -y` | Use default answers and approve a Git template for this run. |
+
 ## `lando apps:gc`
 
 Report or clean up user apps whose folders no longer exist.
@@ -692,7 +720,6 @@ Flags:
 | `--answer` | Recipe answer in key=value form (repeatable). |
 | `--answers` | Path to a JSON answers file. |
 | `--checksum` | Expected SHA-256 of a --source=tarball archive (64 hex chars). |
-| `--full` | Use full recipe defaults instead of prompts. |
 | `--id` | Recipe id for --source=registry. |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--name` | App name (slugified for the project id). |
@@ -700,7 +727,7 @@ Flags:
 | `--option` | Recipe option in key=value form (repeatable). |
 | `--package` | npm package spec <name>[@version] (for --source=npm). |
 | `--path` | Subdirectory within a remote recipe source. |
-| `--recipe` | Recipe to apply. |
+| `--recipe` | Bundled recipe id or local directory (e.g. ./my-recipe). Non-interactive default: empty. |
 | `--registry-url` | Override the registry base URL for --source=registry or --source=npm, including npm recipe parents. |
 | `--source` | Remote recipe source (git, tarball, npm, registry). |
 | `--trust` | Allow a local recipe.ts and its imports to run on the host. |
@@ -826,7 +853,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--answer` | Recipe answer in key=value form (repeatable). |
-| `--from` | Recipe reference for the disposable scratch app (default: the bundled toolbox). |
+| `--from` | Bundled recipe id or local directory (e.g. ./my-recipe). Defaults to toolbox. |
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
 | `--service` | Service to run the command in (default: the app's primary service). |
@@ -847,7 +874,7 @@ Flags:
 | `--detach` | Return after acquiring the scratch app. |
 | `--exclude` | Add a path pattern to the .lando/fork-ignore and built-in exclusions for a fully isolated fork (repeatable; up to 128 patterns, 512 UTF-8 bytes each). |
 | `--fork` | Fork an existing app. |
-| `--from` | Recipe reference to materialize as a scratch app. |
+| `--from` | Bundled recipe id or local directory (e.g. ./my-recipe). |
 | `--hostname` | Keep this exact planned route hostname unchanged (repeatable). |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--isolate` | Scratch isolation mode. Defaults to full for forks and baked for recipes. Use cwd to share app-relative mounts from your working directory; writes can change host files. (one of `full`, `baked`, `cwd`) |
@@ -1075,7 +1102,7 @@ Flags:
 | `--assume` | What-if fact as path=value: needs.<job>.result, needs.<job>.outputs.<name>, or an allowed github field; repeatable. |
 | `--base-ref` | Target branch of the pull request. |
 | `--changed-file` | A path the event changed; repeat for each file. |
-| `--diff` | Read a pull request's changed files from local git: committed changes from merge-base(<base>, HEAD) to HEAD. |
+| `--diff` | Compare local commits to HEAD from the previous tip for a push or the merge base for a pull request. |
 | `--event` | Event to plan for (required). (one of `push`, `pull_request`, `workflow_dispatch`, `workflow_call`, `schedule`) |
 | `--event-path` | Event payload JSON file, as GitHub would deliver it. |
 | `--input` | Workflow input as name=value; repeatable. |
@@ -1135,7 +1162,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-runs`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`
@@ -1408,22 +1435,22 @@ Flags:
 
 ## `lando meta:plugin:add`
 
-Install a plugin (npm source) with manifest validation and trust prompt.
+Install a plugin from npm or Git after validating its manifest.
 
-Aliases: `lando plugin:add`
+Aliases: `lando plugin:add`, `lando plugin:install`
 
 Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `spec` | Plugin spec (npm package name with optional @version). |
+| `spec` | npm name[@version], [github:]owner/repo[/subdir][@ref], or Git URL[@ref][#subdir]. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
 | `--force` | Re-install even if already present. |
-| `--trust` | Trust the plugin to run as host code and save that trust by package name. |
+| `--trust` | Allow host code for this install. For npm only, also save that trust by package name. |
 
 ## `lando meta:plugin:build`
 
@@ -1642,6 +1669,49 @@ Flags:
 | `--prune` | Remove eligible source-cache entries after rechecking reachability and leases. |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
+## `lando meta:templates:describe`
+
+Describe a bundled or local template and its questions.
+
+Aliases: `lando templates:describe`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `template` | Local template directory. |
+
+## `lando meta:templates:list`
+
+List bundled templates.
+
+Aliases: `lando templates`, `lando templates:list`
+
+## `lando meta:templates:validate`
+
+Check a bundled or local template and its planned files.
+
+Aliases: `lando templates:validate`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | Output directory. |
+| `template` | Local template directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--yes, -y` | Use default answers without prompting. |
+
 ## `lando meta:uninstall`
 
 Remove Lando-owned installed files after confirmation.
@@ -1671,7 +1741,8 @@ Flags:
 | --- | --- |
 | `--channel` | Release channel to resolve. (one of `stable`, `next`, `dev`) |
 | `--dry-run` | Verify update metadata without replacing the binary. |
-| `--only` | Update only core or registry-installed plugins. (one of `core`, `plugins`) |
+| `--only` | Update only core or installed npm and Git plugins. (one of `core`, `plugins`) |
+| `--trust-git` | Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit. |
 
 ## `lando meta:version`
 

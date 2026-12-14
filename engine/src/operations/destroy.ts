@@ -20,7 +20,6 @@ import {
   type EventService,
   type FileSystem,
   type LandofileService,
-  type ManagedFileTransactionGuard,
   type PathsService,
   RuntimeProviderRegistry,
   type StateStore,
@@ -49,7 +48,6 @@ export type DestroyAppError = SdkDestroyAppError | ComposeKeyRejectedError | Lan
 export type { DestroyAppOptions, DestroyAppResult } from "@lando/sdk/app";
 
 type DestroyAppServices =
-  | ManagedFileTransactionGuard
   | AppPlanner
   | DataMover
   | EventService
@@ -86,7 +84,8 @@ const runTeardown = Effect.fnUntraced(function* <E, R>(
           desired.plan.provider,
           yield* TeardownProvider,
         );
-        const target = placement.plan === undefined ? desired : { ...desired, plan: placement.plan };
+        const target: ResolvedAppTarget =
+          placement.plan === undefined ? desired : { ...desired, phase: "applied", plan: placement.plan };
         if (placement.superseded.length > 0) {
           const registry = yield* RuntimeProviderRegistry;
           yield* registry.resolveTeardownEvidence(target.root, {

@@ -46,7 +46,9 @@ export const checkTranscriptFrameDiscipline = (
       message: `Public transcript frame (${frame.kind}) at line ${frame.sourceLine} does not map to a visible scenario component; hidden steps, fixtures, and variables must be excluded.`,
     }));
 };
-const parseSourceHeader = (line: string): { readonly path: string; readonly line: number } | undefined => {
+export const parseSourceHeader = (
+  line: string,
+): { readonly path: string; readonly line: number } | undefined => {
   const match = /^\/\/ @source: (.+):(\d+)$/.exec(line.trim());
   if (match === null) return undefined;
   const parsed = Number.parseInt(match[2] ?? "", 10);

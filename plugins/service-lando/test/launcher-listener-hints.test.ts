@@ -529,6 +529,7 @@ describe("application listener authority", () => {
     ["python:3.12", "flask", "Flask", ["PORT", "FLASK_RUN_PORT"]],
     ["ruby:3.3", undefined, "Ruby", ["PORT"]],
     ["ruby:3.3", "rails", "Rails", ["PORT"]],
+    ["ruby:3.3", "sinatra", "Sinatra", ["PORT"]],
     ["go:1.23", undefined, "Go", ["PORT"]],
     ["dotnet:8.0", undefined, "ASP.NET Core", ["ASPNETCORE_HTTP_PORTS"]],
   ] as const) {

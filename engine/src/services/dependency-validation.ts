@@ -1,6 +1,6 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
+  type AppPlanBase,
   DependencyPlan,
   HealthcheckPlan,
   effectiveReadiness,
@@ -21,7 +21,7 @@ const ownService = <T>(services: Readonly<Record<string, T>>, name: string): T |
 
 export const validateServiceDependencies = Effect.fn("AppPlanner.validateDependencies")(function* (
   appRoot: string,
-  services: AppPlan["services"] | Readonly<Record<string, unknown>>,
+  services: AppPlanBase["services"] | Readonly<Record<string, unknown>>,
 ): Effect.fn.Return<void, LandofileValidationError> {
   const servicePlans = Schema.decodeUnknownSync(DependencyServicePlans)(services);
 
