@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { commandFailureCause, mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
@@ -40,6 +40,7 @@ export interface BatchOptions {
   readonly privateFileAccess: PrivateFileAccess;
   /** Generated files may keep recovery backups only while the transaction is pending. */
   readonly backupRetention?: "permanent" | "transaction";
+  readonly parallelCreateTail?: string;
   readonly checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>;
 }
 
@@ -215,9 +216,8 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
       ),
     );
 
-    const touchedPaths: string[] = [];
-    for (const [index, entry] of entriesWithBackups.entries()) {
-      const published = yield* batchIO("commit", () =>
+    const publish = (entry: BatchEntry, index: number) =>
+      batchIO("commit", () =>
         publishBatchEntry({
           root: journal.root,
           batchId: journal.id,
@@ -227,9 +227,30 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
           privateFileAccess: options.privateFileAccess,
           phase: "commit",
         }),
-      ).pipe(Effect.uninterruptible);
-      touchedPaths.push(published);
-      yield* fireCheckpoint("after-mutation", index);
+      ).pipe(
+        Effect.uninterruptible,
+        Effect.tap(() => fireCheckpoint("after-mutation", index)),
+      );
+
+    const prefix = options.parallelCreateTail;
+    const inTail = (entry: BatchEntry) =>
+      entry.kind === "create" && prefix !== undefined && entry.path.startsWith(`${prefix}${sep}`);
+    const tailStart =
+      options.checkpoint === undefined && journal.readConditions.length === 0
+        ? entriesWithBackups.findIndex(inTail)
+        : -1;
+    const parallel = tailStart !== -1 && entriesWithBackups.slice(tailStart).every(inTail);
+    const ordered = parallel ? entriesWithBackups.slice(0, tailStart) : entriesWithBackups;
+    const touchedPaths = yield* Effect.forEach(ordered, publish);
+    if (parallel) {
+      // Every tail entry is an independent, no-replace create. Journal indices
+      // stay fixed and in-flight publications drain before the lock is released.
+      const published = yield* Effect.forEach(
+        entriesWithBackups.slice(tailStart),
+        (entry, index) => publish(entry, tailStart + index),
+        { concurrency: 8 },
+      );
+      touchedPaths.push(...published);
     }
     if (touchedPaths.length > 0) {
       yield* batchIO("commit", () => syncUniqueDirectories(touchedPaths)).pipe(Effect.uninterruptible);

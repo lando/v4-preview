@@ -226,6 +226,7 @@ export const withTemplateMutation = <A, E, R>(
 
 export const templateBatches = Effect.fnUntraced(function* (
   checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>,
+  parallelCreateTail?: string,
 ) {
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
@@ -233,6 +234,7 @@ export const templateBatches = Effect.fnUntraced(function* (
     journalRoot: () => paths.roots.userDataRoot,
     privateFileAccess,
     ...(checkpoint === undefined ? {} : { checkpoint }),
+    ...(parallelCreateTail === undefined ? {} : { parallelCreateTail }),
   });
 });
 

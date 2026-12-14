@@ -256,7 +256,7 @@ export const publishPluginFiles = (
   withTemplateMutation(
     root,
     Effect.gen(function* () {
-      const batches = yield* templateBatches(checkpoint);
+      const batches = yield* templateBatches(checkpoint, "node_modules");
       const status = yield* inspectDestination(root);
       const destinationWitness = yield* attempt(root, "inspect the plugin destination", () =>
         witnessOf(root, "dir"),

@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
-import type { BatchRequest } from "../src/batch.ts";
-import { failure, fixture, scoped } from "./batch-fixture.ts";
+import { type BatchRequest, makeManagedFileBatches } from "../src/batch.ts";
+import { failure, fixture, ownerOnlyFileAccess, scoped } from "./batch-fixture.ts";
 
 const crash = (
   dataRoot: string,
@@ -55,6 +55,52 @@ test("allows siblings that merely share a file-name prefix", async () => {
   expect(await readFile(join(appRoot, "root/file"), "utf8")).toBe("first");
   expect(await readFile(join(appRoot, "root/file-other/child"), "utf8")).toBe("second");
 });
+
+test("a failed parallel create waits for its sibling and recovers a non-prefix result", async () => {
+  const { appRoot, dataRoot, batches } = await fixture();
+  const rightStarted = Promise.withResolvers<void>();
+  const leftFailing = Promise.withResolvers<void>();
+  let rightFinished = false;
+  const coordinator = makeManagedFileBatches({
+    journalRoot: () => dataRoot,
+    parallelCreateTail: "node_modules",
+    privateFileAccess: {
+      ...ownerOnlyFileAccess,
+      verify: async (path) => {
+        await ownerOnlyFileAccess.verify(path);
+        if (path.endsWith("1.stage")) {
+          await rightStarted.promise;
+          leftFailing.resolve();
+          throw new Error("private stage verification failed");
+        }
+        if (path.endsWith("2.stage")) {
+          rightStarted.resolve();
+          await leftFailing.promise;
+          expect(await readFile(join(appRoot, "package.json"), "utf8")).toBe("authored");
+          rightFinished = true;
+        }
+      },
+    },
+  });
+  const result = await failure(
+    coordinator.run({
+      appRoot,
+      operations: [
+        { kind: "create", path: "package.json", content: "authored" },
+        { kind: "create", path: "node_modules/left", content: "left" },
+        { kind: "create", path: "node_modules/right", content: "right" },
+      ],
+    }),
+  );
+  expect(result).toMatchObject({ reason: "io", phase: "commit" });
+  expect(rightFinished).toBe(true);
+  await expect(lstat(join(appRoot, "node_modules/left"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(appRoot, "node_modules/right"), "utf8")).toBe("right");
+  expect(await scoped(batches.pending(appRoot))).toMatchObject({ state: "committing" });
+  expect(await scoped(batches.recover(appRoot))).toMatchObject({ action: "recovered" });
+  expect(await readFile(join(appRoot, "node_modules/left"), "utf8")).toBe("left");
+  expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+}, 20_000);
 
 test("#3067 preserves an empty canonical backup and publishes complete bytes to an alternate name", async () => {
   const { appRoot, batches } = await fixture();
