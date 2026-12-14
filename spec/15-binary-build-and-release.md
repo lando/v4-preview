@@ -44,7 +44,7 @@ The deprecation gate runs immediately after codegen. For Lando-owned surfaces, i
 
 ### 17.2 Codegen catalog
 
-`scripts/codegen-catalog.ts` is the machine-readable ordered catalog consumed by `scripts/codegen.ts`. Every entry has exactly one ownership class: `committed-pin`, `committed-workflow`, or `derived`. Identical inputs MUST produce byte-identical outputs.
+`scripts/codegen-catalog.ts` is the machine-readable ordered catalog consumed by `scripts/codegen.ts`. Every entry has exactly one ownership class: `committed-pin` or `derived`. Identical inputs MUST produce byte-identical outputs.
 
 | Generator | Inputs | Outputs | Gate |
 |---|---|---|---|
@@ -71,14 +71,6 @@ The deprecation gate runs immediately after codegen. For Lando-owned surfaces, i
 | `warning-code-reference` | `COMMAND_WARNING_CODES` | `docs/reference/warning-codes.mdx` | Derived regeneration, reference-rendering tests, and docs build |
 | `opentui-native-stubs` | Native-root catalog, release targets, installed OpenTUI metadata, lockfile | Target mapping and non-target stubs | Derived drift and per-target relocated smoke |
 | `php-base-images` | PHP prerequisites and supported versions | Versioned PHP Dockerfiles | Derived drift and image tests |
-| `ci-workflow` | CI platform and supply-chain configuration | PR CI workflow | Committed-workflow regeneration and diff |
-| `nightly-workflow` | Shared CI configuration | Nightly workflow | Committed-workflow regeneration and diff |
-| `release-workflow` | Release stages and targets | Release workflow | Committed-workflow regeneration and diff |
-| `provider-matrix-workflow` | Provider matrix configuration | Provider-matrix workflow | Committed-workflow regeneration and diff |
-| `runtime-bundle-workflow` | Runtime-bundle release configuration | Runtime-bundle workflow | Committed-workflow regeneration and diff |
-| `compose-vendor-bump-workflow` | Compose vendor helpers | Compose vendor-bump workflow | Committed-workflow regeneration and diff |
-| `tomcat-bump-workflow` | Paired Tomcat maintenance policy and action pins | Tomcat maintenance workflow | Committed-workflow regeneration, proposal behavior, and CI dispatch checks |
-| `node-releases-bump-workflow` | Node release maintenance policy and action pins | Node release-schedule maintenance workflow | Committed-workflow regeneration and diff |
 
 Network-dependent maintenance generators for runtime bundles, Compose vendor bytes, upstream Compose fixtures, paired Tomcat images/configuration, and the Node release-schedule pin remain outside `bun run codegen`; their dedicated workflows or maintainer commands own pin updates and live verification. Planned error, event, service, template-step, API-report, acceptance-index, Mutagen-client, and plugin-template generators remain deferred until corresponding scripts exist.
 
@@ -90,9 +82,9 @@ Compose-vendor, Tomcat, Node release, Xdebug, nightly automation, and `ci` runs 
 
 Compose-vendor, Tomcat, Node release, and Xdebug maintenance automation MUST own the rolling PR's title and, in the body, only the report that ends at the first line starting with `<!-- maintenance-report:end -->` and starts at the nearest preceding line starting with `<!-- maintenance-report:start -->`, preserving reviewer text outside that section; a body without such a pair MUST be replaced by the marked report. It MUST NOT force-push the rolling branch. Compose-vendor automation MUST run the coverage gate while building its proposal report and lead with the result, including the gate output and the steps to fix it when the gate fails. It MUST NOT classify keys automatically or block or fail the proposal because the coverage gate fails.
 
-Workflow generators MUST take every action from `.github/actions/pins.yml`, which holds one line per action pinning a full commit SHA labeled with its exact release (`owner/repo@<sha> # vX.Y.Z`), and MUST emit that text unchanged. Renovate then moves a pin in that file and in the committed workflows with identical text, so `codegen:check` stays clean without a regeneration step. Runner labels, job containers, and action inputs remain generator-owned, and the dependency updater MUST NOT edit them.
+Workflows under `.github/workflows/` and local composite actions under `.github/actions/` are maintained directly; no generator emits them. Every third-party action MUST be pinned to a full commit SHA labeled with its exact release (`owner/repo@<sha> # vX.Y.Z`), and Renovate moves those pins in place. `core/test/build/workflow-job-env-contexts.test.ts` and `check:test-ownership` check YAML validity, pinning, local action references, and test-selection bindings.
 
-Pin manifests and generated workflows remain committed. Pure build products are derived and need not be Git sources of truth. `bun run codegen` runs the catalog in dependency order; `bun run codegen:check` is the pure-drift gate. Semantic gates such as schema compatibility, guide coverage, public transcripts, and boundaries remain separate.
+Pin manifests and workflows remain committed. Pure build products are derived and need not be Git sources of truth. `bun run codegen` runs the catalog in dependency order; `bun run codegen:check` is the pure-drift gate. Semantic gates such as schema compatibility, guide coverage, public transcripts, and boundaries remain separate.
 
 ### 17.3 Asset embedding
 
