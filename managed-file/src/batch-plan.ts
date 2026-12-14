@@ -217,9 +217,14 @@ export const planBatch = async (
     });
   }
 
-  const allPaths = [...seenTargets];
-  if (allPaths.some((p) => allPaths.some((o) => o !== p && o.startsWith(`${p}${sep}`)))) {
-    throw batchError("path", "prepare");
+  for (const target of seenTargets) {
+    for (
+      let parent = dirname(target);
+      parent !== root && parent !== dirname(parent);
+      parent = dirname(parent)
+    ) {
+      if (seenTargets.has(parent)) throw batchError("path", "prepare");
+    }
   }
   return { entries: planned, directoryPolicy };
 };

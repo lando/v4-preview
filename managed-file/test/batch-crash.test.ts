@@ -25,6 +25,37 @@ const crash = (
   }
 };
 
+test.each([
+  ["root/file", "root/file/child/deep"],
+  ["root/file/child/deep", "root/file"],
+] as const)("refuses a file and nested child in the same plan: %s, %s", async (first, second) => {
+  const { appRoot, batches } = await fixture();
+  const result = await failure(
+    batches.run({
+      appRoot,
+      operations: [first, second].map((path) => ({ kind: "create", path, content: "data" })),
+    }),
+  );
+  expect(result).toMatchObject({ reason: "path", phase: "prepare" });
+  expect(await readdir(appRoot)).toEqual([]);
+  expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+});
+
+test("allows siblings that merely share a file-name prefix", async () => {
+  const { appRoot, batches } = await fixture();
+  await scoped(
+    batches.run({
+      appRoot,
+      operations: [
+        { kind: "create", path: "root/file", content: "first" },
+        { kind: "create", path: "root/file-other/child", content: "second" },
+      ],
+    }),
+  );
+  expect(await readFile(join(appRoot, "root/file"), "utf8")).toBe("first");
+  expect(await readFile(join(appRoot, "root/file-other/child"), "utf8")).toBe("second");
+});
+
 test("#3067 preserves an empty canonical backup and publishes complete bytes to an alternate name", async () => {
   const { appRoot, batches } = await fixture();
   const before = Buffer.from([0xff, 0x00, 0x09]);
