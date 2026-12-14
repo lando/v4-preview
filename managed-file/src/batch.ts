@@ -297,7 +297,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
       )
         throw batchError("conflict", "cleanup", { path: root });
     });
-    // A caller-created empty root has no partial targets to recover or remove.
+    // An empty root has no partial targets to recover or remove.
     // Only the exact matching private transaction is replaced.
     yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
     yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(

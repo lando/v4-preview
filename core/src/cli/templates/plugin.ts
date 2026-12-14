@@ -278,10 +278,23 @@ export const publishPluginFiles = (
       const request = templateBatchRequest(root, outputs);
       if (journal !== null) {
         if (!(yield* batches.matchesEmptyCreate(journal, request))) return yield* pendingConflict(root);
-        yield* verifyPluginDestination(root, journal);
-        yield* Effect.scoped(batches.recover(root, { id: journal.id, state: journal.state }));
-        if (journal.state === "committing") return [];
+        if (status === "empty" && destinationWitness !== undefined && journal.state === "committing") {
+          // An earlier restart may have removed the stage but left its journal.
+          yield* Effect.scoped(batches.restartEmptyCreate(request, destinationWitness));
+        } else {
+          yield* verifyPluginDestination(root, journal);
+          yield* Effect.scoped(batches.recover(root, { id: journal.id, state: journal.state }));
+          if (journal.state === "committing") return [];
+        }
       }
       return yield* publishInPlace(request, yield* checkDestination(root), batches, status === "missing");
     }),
+  ).pipe(
+    mapFailures((error) =>
+      error._tag === "ManagedFileTransactionError" &&
+      error.phase === "cleanup" &&
+      error.reason === "pending-transaction"
+        ? pendingConflict(root)
+        : error,
+    ),
   );

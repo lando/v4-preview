@@ -411,14 +411,29 @@ describe("interrupted plugin publication", () => {
     await rename(destination, moved);
 
     const changed = await recoverPlan(createSourceKit(), { description: "Different answers" });
-    expect(JSON.stringify(await runApply(publishPluginFiles(destination, changed)))).toContain(
-      "pending-transaction",
-    );
+    const refused = await runApply(publishPluginFiles(destination, changed));
+    expect(JSON.stringify(refused)).toContain("Retry with the same answers and authoring kit");
     expect(await lstat(destination).catch(() => null)).toBeNull();
     if (last.stageFile === undefined) throw new Error("Expected a pending stage file.");
     expect(await Bun.file(join(pending.stagingDir, last.stageFile)).exists()).toBe(true);
     expect(await Bun.file(join(moved, first.path)).exists()).toBe(true);
     expect((await runApply(publishPluginFiles(destination, await recoverPlan())))._tag).toBe("Success");
+  });
+
+  test("restarts after an interruption leaves an empty destination and no private stage", async () => {
+    const { journal: pending, first, last } = await interruptAfterFirstDependency();
+    const moved = join(root, "moved-plugin");
+    await rename(destination, moved);
+    await mkdir(destination);
+    // The stage is already gone but its committing record has not been cleared.
+    await rename(pending.stagingDir, join(root, "retired-stage"));
+
+    const retried = await recoverPlan();
+    const result = await runApply(publishPluginFiles(destination, retried));
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: "Success" });
+    expect(await Bun.file(join(destination, last.path)).exists()).toBe(true);
+    expect(await Bun.file(join(moved, first.path)).exists()).toBe(true);
+    expect(await journal()).toMatchObject({ _tag: "Success", value: null });
   });
 
   test("refuses unknown files within the partial kit, then retries after the user moves them", async () => {
