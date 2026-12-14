@@ -5,7 +5,6 @@ import { makeLanguageRuntime } from "./_language-runtime.ts";
 import type { ListenerContract } from "./_port-helpers.ts";
 
 export const SUPPORTED_GO_VERSIONS = ["1.22", "1.23"] as const;
-export type SupportedGoVersion = (typeof SUPPORTED_GO_VERSIONS)[number];
 const GO_ARTIFACTS = Object.fromEntries(
   SUPPORTED_GO_VERSIONS.map((version) => [version, `golang:${version}`]),
 );

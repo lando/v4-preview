@@ -3,7 +3,6 @@ import { lstat, mkdir, readFile, readdir, utimes, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import type { SourceAcquisitionError } from "../src/errors.ts";
 import {
   type GcOptions,
   type LockKeysResult,
@@ -263,4 +262,4 @@ export const ageEntryRelativeToClock = async (
   await setEntryMtimeMs(root, kind, id, clockNowMs - ageMs);
 };
 
-export type { GcOptions, LockKeysResult, SourceAcquisitionError, SourceGcReport, SourceStore };
+export type { GcOptions, LockKeysResult, SourceGcReport, SourceStore };

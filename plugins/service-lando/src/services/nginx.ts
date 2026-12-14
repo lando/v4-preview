@@ -43,7 +43,6 @@ export const NGINX_LISTENER = {
   when: "All nginx services",
   launcher: { setting: (port: number) => `listen ${port};` },
 } as const;
-export const DEFAULT_PORT = NGINX_LISTENER.port;
 const selectPort = primaryPortSelector(NGINX_LISTENER);
 export const APP_MOUNT_TARGET = "/app";
 

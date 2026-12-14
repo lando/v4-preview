@@ -107,15 +107,12 @@ export {
   type RemoveRuntimeDirDeps,
   chmodTreeUserWritable,
   defaultRemoveRuntimeDir,
-  defaultTerminateRuntimeBinProcesses,
   managedPodmanUnshareRmInvocation,
 } from "./uninstall-runtime-dir";
 export {
-  UNINSTALL_RUNTIME_DIR_LEFTOVER_MESSAGE,
   UninstallRuntimeDirError,
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
-  preferLeftoverRuntimePath,
   uninstallRuntimeDirRemediation,
 } from "./uninstall-runtime-error";
 

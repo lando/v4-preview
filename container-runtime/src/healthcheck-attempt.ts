@@ -23,11 +23,6 @@ export const unsupportedHealthcheckTarget = (
       "Apply this plan through the engine with host readiness runners, or use a service readiness probe.",
   });
 
-export const validateProbeTarget = (probe: HealthcheckPlan, service: ServiceName) => {
-  const invalid = probeTargetError(probe, service, "readiness");
-  return invalid === undefined ? Effect.void : Effect.fail(invalid);
-};
-
 export const validateHealthcheckExecution = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   executeReadinessAttempt?: ApplyOptions["executeReadinessAttempt"],

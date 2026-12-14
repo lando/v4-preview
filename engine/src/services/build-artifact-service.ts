@@ -66,6 +66,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
   readonly sourceStore: Option.Option<Context.Service.Shape<typeof BuildSourceStore>>;
   readonly storeKey: string;
   readonly cachedArtifacts: readonly ArtifactBuildResult[];
+  readonly previousBuildKey: string | undefined;
   readonly activity: { dispatched: boolean; dropped: boolean };
 }) {
   const { events, paths, progress, provider, plan, redaction, service, stateStore } = input;
@@ -73,7 +74,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
     Effect.gen(function* () {
       const context = redactedBuildContext(redaction.redactor, plan, service);
       const sourceArtifact = yield* resolveSourceArtifact(provider, service, {
-        refresh: input.refresh,
+        refresh: input.refresh && input.previousBuildKey === undefined,
         stateStore,
         events,
         redactor: redaction.redactor,
@@ -81,7 +82,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       const resolvedService = serviceWithResolvedDigest(service, sourceArtifact);
       const step = yield* buildStepFor(provider, resolvedService);
       const resolvedPlan =
-        resolvedService === service
+        plan.services[service.name] === resolvedService
           ? plan
           : { ...plan, services: { ...plan.services, [service.name]: resolvedService } };
       const transcriptPath = transcriptPathFor(paths.roots.userDataRoot, plan, step);
@@ -89,9 +90,9 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       const bucket = yield* openArtifactBuildResults(stateStore).pipe(
         mapFailures((cause) => buildResultsError(provider.id, cause)),
       );
+      // A forced build applies once per operation, including an early ephemeral step.
       if (
-        !input.refresh &&
-        service.pullPolicy !== "build" &&
+        (step.buildKey === input.previousBuildKey || (!input.refresh && service.pullPolicy !== "build")) &&
         input.cachedArtifacts.some(
           (entry) =>
             entry.providerId === provider.id &&
@@ -123,7 +124,11 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
           yield* progress.startTask(service, recordedTranscript);
           yield* publishArtifactBuildStepSkip(events, context, step);
           yield* progress.completeTask(service, `${String(service.name)} cached`);
-          return { service: serviceWithCachedArtifact(service, complete), dispatched: false };
+          return {
+            service: serviceWithCachedArtifact(service, complete),
+            buildKey: step.buildKey,
+            dispatched: false,
+          };
         }
       }
 
@@ -241,7 +246,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         timestamp: yield* timestamp,
       });
       yield* progress.completeTask(service, `Built ${String(service.name)}`);
-      return { service: serviceWithArtifact(service, artifact), dispatched: true };
+      return { service: serviceWithArtifact(service, artifact), buildKey: step.buildKey, dispatched: true };
     }),
   ).pipe(
     Effect.onExit((exit) => {

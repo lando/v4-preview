@@ -549,9 +549,6 @@ export const TEST_PRESETS = [
   },
 ] as const satisfies readonly ContributorTestPreset[];
 
-export type TestSelectionId = (typeof TEST_SELECTIONS)[number]["id"];
-export const testSelectionCommand = (id: TestSelectionId): string => `bun run test:selection ${id}`;
-
 export const selectorMatches = (selector: string, path: string): boolean =>
   selector.endsWith("/") ? path.startsWith(selector) : new Bun.Glob(selector).match(path);
 

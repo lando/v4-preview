@@ -21,6 +21,7 @@ export const DOCTOR_SECTION_LABELS = {
   "accelerated-starts": "Accelerated starts",
   "lando-roots": "Lando file ownership",
   "state-compatibility": "State compatibility",
+  "template-runs": "Template runs",
   "missing-app-roots": "Missing app roots",
   "orphaned-volume-snapshots": "Orphaned volume snapshots",
   "legacy-snapshot-catalogs": "Legacy snapshot catalogs",

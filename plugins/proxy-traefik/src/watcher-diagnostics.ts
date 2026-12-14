@@ -14,13 +14,6 @@ export const WATCHER_FAILURE_SUMMARIES = {
   other: "the file watcher failed",
 } as const satisfies Readonly<Record<WatcherFailureClass, string>>;
 
-export const WATCHER_FAILURE_CLASSES = [
-  "inotify-limit",
-  "disk",
-  "permission",
-  "other",
-] as const satisfies ReadonlyArray<WatcherFailureClass>;
-
 export const DETAIL_MAX_CHARS = 300;
 
 export type WatcherRemediation = {

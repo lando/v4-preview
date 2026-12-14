@@ -7,10 +7,6 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 
-export const unexpectedBun = async (): Promise<never> => {
-  throw new TypeError("Unexpected Bun execution");
-};
-
 export const processRunnerFor = (
   execute: (
     input: ProcessSpawnOptions,

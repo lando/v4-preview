@@ -214,7 +214,6 @@ export const terminateOwnedAgentRelayWorker = (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
 ) => withAgentRelayWorkerLock(app, options, (claim) => disposeAgentRelayWorker(claim, app, options));
-export const removeOwnedAgentRelayWorkerState = terminateOwnedAgentRelayWorker;
 
 export const registerAgentRelayControlToken = Effect.fnUntraced(function* (token: string) {
   const redaction = yield* Effect.serviceOption(RedactionService);

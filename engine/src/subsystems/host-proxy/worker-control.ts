@@ -19,7 +19,7 @@ const SHUTDOWN_WAIT_MS = 5_000;
 type ControlRecord = HostProxyControlRecord &
   Partial<Pick<HostProxyWorkerRecord, "token" | "sessionId" | "configDigest" | "appRoot" | "providerId">>;
 
-export type ProbeWorkerResult = "live" | "dead";
+type ProbeWorkerResult = "live" | "dead";
 
 export interface WorkerControlTerminationOptions {
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;

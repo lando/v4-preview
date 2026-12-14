@@ -10,6 +10,9 @@ import { type BatchPendingReport, makeBatchRecovery } from "./batch-recovery.ts"
 import { statMaybe } from "./fs-safety.ts";
 import { managedStateDirForRoot } from "./publish.ts";
 
+/** @public Core's declaration emit names the pending report returned by this boundary. */
+export type { BatchPendingReport } from "./batch-recovery.ts";
+
 export interface SnapshotBoundaryOptions {
   readonly journalRoot: () => string;
   readonly privateFileAccess: PrivateFileAccess;

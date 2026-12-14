@@ -3,12 +3,13 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { PLUGIN_NEW_TEMPLATE_IDS } from "@lando/engine/operations/plugin-scaffold";
-import { Effect } from "effect";
+import { PLUGIN_NEW_TEMPLATE_IDS, planPluginScaffold } from "@lando/engine/operations/plugin-scaffold";
+import { Effect, Exit } from "effect";
 import { pluginNew, renderPluginNewResult } from "../../src/cli/commands/plugin-new.ts";
 import { materializeStagedPlugin } from "../../src/cli/commands/plugin-new-scaffold.ts";
 import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
+import { authoringManifestPins } from "../../src/plugins/authoring-kit/dependencies.ts";
 import { createSourceKit } from "../plugins/fixtures/authoring-kit-fixture";
 import { listTree } from "./_util/fs-tree.ts";
 
@@ -141,8 +142,8 @@ describe("meta:plugin:new command", () => {
     expect(testSource).toContain('from "../src/index.ts"');
   });
 
-  test("every bundled plugin template id scaffolds a package without reading runtime template files", async () => {
-    for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
+  for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
+    test(`${template} scaffolds a package without reading runtime template files`, async () => {
       const destination = join(root, template);
       const result = await Effect.runPromise(
         pluginNew({
@@ -170,8 +171,8 @@ describe("meta:plugin:new command", () => {
               ? ["templateEngines"]
               : [],
       );
-    }
-  }, 30_000);
+    }, 30_000);
+  }
 
   test("non-interactive mode requires template, cspace, and description before writing files", async () => {
     const destination = join(root, "incomplete");
@@ -251,6 +252,36 @@ describe("meta:plugin:new command", () => {
     expect(stdout.text()).toBe("");
   });
 
+  test("does not create a destination when the authored files cannot be planned", async () => {
+    const destination = join(root, "invalid-plugin");
+    const kit = createSourceKit();
+
+    const exit = await Effect.runPromiseExit(
+      materializeStagedPlugin({
+        scaffold: { ...scaffoldAt(destination), description: "\ud800" },
+        source: kit.source,
+      }),
+    );
+
+    expect(exit._tag).toBe("Failure");
+    expect(JSON.stringify(exit)).toContain("unpaired UTF-16 surrogate");
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  test("removes the stage without publishing when kit preparation is interrupted", async () => {
+    const destination = join(root, "interrupted-plugin");
+    const controller = new AbortController();
+    const kit = createSourceKit({ onPayload: () => controller.abort() });
+
+    const exit = await Effect.runPromiseExit(
+      materializeStagedPlugin({ scaffold: scaffoldAt(destination), source: kit.source }),
+      { signal: controller.signal },
+    );
+
+    expect(Exit.hasInterrupts(exit)).toBe(true);
+    expect(await readdir(destination)).toEqual([]);
+  });
+
   test("publishes nothing and stays retryable when kit preparation fails", async () => {
     // Given: an empty destination and a kit whose payload fails after the scaffold is staged.
     const destination = join(root, "staged-plugin");
@@ -281,8 +312,16 @@ describe("meta:plugin:new command", () => {
       materializeStagedPlugin({ scaffold: scaffoldAt(destination), source: kit.source }),
     );
     expect(result.destination).toBe(destination);
-    expect(result.files).toContain(`vendor/lando-sdk-${kit.sdkDigest}.tgz`);
-    expect(await exists(join(destination, "package.json"))).toBe(true);
+    const plan = planPluginScaffold({
+      ...scaffoldAt(destination),
+      authoring: authoringManifestPins(kit.descriptor),
+    });
+    expect(result.files).toEqual(
+      [...Object.keys(plan.files), `vendor/lando-sdk-${kit.sdkDigest}.tgz`].sort(),
+    );
+    for (const [path, text] of Object.entries(plan.files))
+      expect(await readFile(join(destination, path), "utf8")).toBe(text);
+    expect(JSON.parse(plan.files["package.json"]).devDependencies["@lando/sdk"]).toBe(kit.specifier);
     expect(await exists(join(destination, "node_modules/effect/package.json"))).toBe(true);
     expect(await readdir(destination)).not.toContain(".lando-plugin-scaffold.stage");
   });

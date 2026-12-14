@@ -2,16 +2,13 @@ import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
-import type { ProcessRunner, ProviderStatus } from "@lando/sdk/services";
-import type { Context } from "effect";
+import type { ProviderStatus } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { withoutPodmanRedirectsDefined } from "./managed-invocation.ts";
 import {
   MANAGED_RUNTIME_BUNDLE_MARKER,
   type ManagedProcess,
   classifyManagedRuntime,
   managedProcessPids,
-  parseManagedMachineState,
 } from "./managed-status.ts";
 import type { RuntimeShutdownReceipt } from "./runtime-shutdown.ts";
 
@@ -138,34 +135,6 @@ export interface ManagedStatusPaths {
   readonly providerSocketPath: string;
   readonly providerPidPath: string;
 }
-
-export const inspectManagedMachine = Effect.fn("ManagedRuntime.inspectMachine")(function* (input: {
-  readonly runtimeBinDir: string;
-  readonly platform: "darwin" | "win32";
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly runner: Pick<Context.Service.Shape<typeof ProcessRunner>, "run">;
-}) {
-  const response = yield* input.runner.run({
-    cmd: join(input.runtimeBinDir, input.platform === "win32" ? "podman.exe" : "podman"),
-    args: ["machine", "inspect", "lando"],
-    env: withoutPodmanRedirectsDefined(input.env),
-    replaceEnv: true,
-    timeoutMs: 1500,
-  });
-  if (response.exitCode !== 0)
-    return yield* Effect.fail(
-      new ProviderUnavailableError({
-        providerId: "lando",
-        operation: "inspect",
-        message: "The Lando machine could not be inspected.",
-        remediation:
-          "Restore access to the installed managed Podman tooling and inspect the Lando machine before retrying.",
-      }),
-    );
-  const state = parseManagedMachineState(response.stdout);
-  if (state instanceof ProviderUnavailableError) return yield* Effect.fail(state);
-  return state;
-});
 
 export const inspectSilentManagedRuntime = (
   paths: ManagedStatusPaths,

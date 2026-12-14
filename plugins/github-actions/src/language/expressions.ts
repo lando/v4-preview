@@ -415,12 +415,3 @@ export const expressionDataFromUnknownSync = (
   };
   return convert(input);
 };
-export const expressionDataFromUnknown = (
-  input: unknown,
-  source: LanguageSource,
-  options: ExpressionOptions = {},
-) =>
-  Effect.try({
-    try: () => expressionDataFromUnknownSync(input, options),
-    catch: () => languageError("expression-limit", source),
-  });

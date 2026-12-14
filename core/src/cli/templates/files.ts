@@ -5,7 +5,12 @@ import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
-import { compileTemplateSource, invalidManifest } from "@lando/scaffold/template";
+import {
+  compileLocalTemplateChild,
+  compileTemplateDeclarations,
+  invalidManifest,
+  parseTemplateSource,
+} from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { PathsService } from "@lando/sdk/services";
@@ -69,19 +74,27 @@ const reservedFiles = new Set(
 const reservedDirectory = (parts: readonly string[]) =>
   parts.includes(".git") || parts.some((part, i) => part === ".lando" && parts[i + 1] === "scripts");
 
-/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
-export const checkDestination = Effect.fnUntraced(function* (directory: string) {
+export const inspectDestination = Effect.fnUntraced(function* (directory: string) {
   if (reservedDirectory(directory.toLowerCase().split(sep))) return yield* Effect.fail(policy(directory));
   const info = yield* Effect.tryPromise({
     try: () => statIfPresent(directory),
     catch: () => conflict(directory),
   });
-  if (!info) return false;
+  if (!info) return "missing" as const;
   if (info.isSymbolicLink()) return yield* Effect.fail(policy(directory));
   if (!info.isDirectory()) return yield* Effect.fail(conflict(directory));
-  const names = yield* Effect.tryPromise({ try: () => readdir(directory), catch: () => conflict(directory) });
-  if (names.length > 0) return yield* Effect.fail(conflict(directory));
-  return true;
+  const names = yield* Effect.tryPromise({
+    try: () => readdir(directory),
+    catch: () => conflict(directory),
+  });
+  return names.length > 0 ? ("occupied" as const) : ("empty" as const);
+});
+
+/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
+export const checkDestination = Effect.fnUntraced(function* (directory: string) {
+  const status = yield* inspectDestination(directory);
+  if (status === "occupied") return yield* Effect.fail(conflict(directory));
+  return status === "empty";
 });
 
 export const checkOutput = Effect.fnUntraced(function* (root: string, path: string) {
@@ -99,11 +112,17 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
   }
 });
 
+const bundledTemplate = (id: string) =>
+  Effect.promise(async () => {
+    const { findBundledTemplate } = await import("@lando/scaffold/bundled-templates");
+    const bundled = findBundledTemplate(id);
+    return bundled && { kind: "bundled" as const, ...bundled };
+  });
+
 export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
   const locator = parseLocalSourceLocator(ref);
   if (locator?.kind === "bare") {
-    const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
-    const bundled = findBundledTemplate(locator.name);
+    const bundled = yield* bundledTemplate(locator.name);
     if (bundled === undefined)
       return yield* Effect.fail(
         new TemplateSourceError({
@@ -113,7 +132,7 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
             "Run lando templates to see bundled templates, or pass a local directory such as ./starter.",
         }),
       );
-    return { kind: "bundled" as const, ...bundled };
+    return bundled;
   }
   if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
   const root = isHomeRelativeSource(locator.path)
@@ -125,9 +144,22 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
   const content = yield* io(() => readFile(manifest, "utf8"));
   const files = yield* stat(join(root, "files"));
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
-  const compiled = compileTemplateSource(content, files !== undefined);
+  const parsed = parseTemplateSource(content);
+  if (Result.isFailure(parsed)) return yield* Effect.fail(parsed.failure);
+  const declaration = parsed.success;
+  const parentId = declaration.extends;
+  const parent = parentId === undefined ? undefined : yield* bundledTemplate(parentId);
+  if (parentId !== undefined && parent === undefined)
+    return yield* Effect.fail(
+      invalidManifest(
+        `No bundled parent template is named ${parentId}. Run lando templates to see the available IDs.`,
+      ),
+    );
+  const compiled = parent
+    ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
+    : compileTemplateDeclarations(declaration, files !== undefined);
   if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
-  return { kind: "local" as const, root, source: compiled.success };
+  return { kind: "local" as const, root, source: compiled.success, parent };
 });
 
 export const inventory = Effect.fn("Template.inventory")(function* (
@@ -207,7 +239,11 @@ export const publish = (
         Effect.gen(function* () {
           const batch = yield* batches.prepare({
             appRoot: root,
-            operations: outputs.map(({ path, content }) => ({ kind: "create" as const, path, content })),
+            operations: outputs.map(({ path, content }) => ({
+              kind: "create" as const,
+              path,
+              content,
+            })),
           });
           prepared = true;
           return yield* batches.commit(batch);

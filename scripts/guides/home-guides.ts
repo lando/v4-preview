@@ -215,6 +215,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "derived-services",
+    guide: "docs/guides/services/derived-services.mdx",
+    sources: [
+      "engine/src/operations/service-config-owners.ts",
+      "engine/src/planner/clone-draft.ts",
+      "engine/src/planner/clone-image.ts",
+      "engine/src/planner/derived-build-inputs.ts",
+      "engine/src/planner/derived-service-config.ts",
+      "engine/src/planner/derived-service-drafts.ts",
+      "engine/src/planner/derived-source.ts",
+      "landofile/src/derived-services.ts",
+    ],
+  },
+  {
     feature: "docker-endpoint-selection",
     guide: "docs/guides/setup/provider-selection.mdx",
     sources: [
@@ -226,6 +240,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-git-global-ignore",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
+  },
+  {
+    feature: "doctor-template-runs",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
   },
   {
     feature: "doctor-unused-volumes",

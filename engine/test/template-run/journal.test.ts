@@ -1,10 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
-import { appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -12,7 +23,8 @@ import { Deferred, Effect, Fiber, Layer, Ref } from "effect";
 
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
-import { withTemplateRunJournal } from "../../src/template-run/journal.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
+import { readTemplateRunInventory, withTemplateRunJournal } from "../../src/template-run/journal.ts";
 import type {
   Checkpoint,
   DriftEvidence,
@@ -635,5 +647,125 @@ test.skipIf(process.platform !== "win32")(
         }),
       ).pipe(Effect.provide(layer)),
     );
+  },
+);
+
+test("read-only inventory projects only owned journals, without visiting missing projects or snapshots", async () => {
+  const { root, destination, path, layer, run } = await fixture();
+  const inventory = () =>
+    Effect.runPromise(readTemplateRunInventory().pipe(Effect.provide([layer, BunFileSystem.layer])));
+  expect(await inventory()).toMatchObject({ entries: [], unreadableRoot: null, truncated: false });
+  const missing = join(root, "missing");
+  const terminal = join(root, "terminal");
+  const mismatch = join(root, "mismatched");
+  const newer = join(root, "newer");
+  const corrupt = join(root, "corrupt");
+  const runRoot = join(root, "data", "template-runs");
+  const journalAt = (project: string) => join(runRoot, appIdentityKey("owner", project), "journal.json");
+
+  await run((journal) => journal.start({ inputs, steps: [{ id: "private-step" }] }), missing);
+  await run(
+    (journal) =>
+      Effect.gen(function* () {
+        yield* journal.start({ inputs, steps: [] });
+        yield* journal.next(resume);
+      }),
+    terminal,
+  );
+  await run((journal) => failedRun(journal), destination);
+  const missingBytes = await readFile(journalAt(missing), "utf8");
+  for (const [project, body] of [
+    [mismatch, missingBytes],
+    [newer, JSON.stringify({ version: 999, data: { private: "private-payload" } })],
+    [corrupt, "{private-payload"],
+  ] as const) {
+    const file = journalAt(project);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, body);
+  }
+  // Snapshot contents and unknown names are outside the inventory.
+  await mkdir(join(journalAt(missing), "..", "snapshot.git"));
+  await writeFile(join(journalAt(missing), "..", "snapshot.git", "private"), "do not read");
+  await mkdir(join(runRoot, "other"), { recursive: true });
+  await writeFile(join(runRoot, "other", "journal.json"), "not a journal candidate");
+  const watched = [path, ...[missing, terminal, mismatch, newer, corrupt].map(journalAt)];
+  const before = await Promise.all(watched.map((file) => readFile(file, "utf8")));
+  const beforeEntries = (await readdir(runRoot, { recursive: true })).sort();
+  const got = await inventory();
+  expect(got.entries).toHaveLength(6);
+  expect(got.entries).toContainEqual({
+    kind: "run",
+    path: journalAt(missing),
+    destination: AbsolutePath.make(missing),
+    phase: "planned",
+    completedSteps: 0,
+    totalSteps: 1,
+  });
+  expect(got.entries).toContainEqual(expect.objectContaining({ destination: terminal, phase: "completed" }));
+  expect(got.entries).toContainEqual(expect.objectContaining({ destination, phase: "failed-pending" }));
+  expect(got.entries).toContainEqual({
+    kind: "unreadable",
+    path: journalAt(newer),
+    reason: "This Lando version cannot read the journal version.",
+  });
+  for (const project of [mismatch, corrupt])
+    expect(got.entries).toContainEqual(
+      expect.objectContaining({ kind: "unreadable", path: journalAt(project) }),
+    );
+  for (const secret of ["private-payload", "private-step", inputs.answerDigest, "snapshot.git"])
+    expect(JSON.stringify(got)).not.toContain(secret);
+  expect(await Promise.all(watched.map((file) => readFile(file, "utf8")))).toEqual(before);
+  expect((await readdir(runRoot, { recursive: true })).sort()).toEqual(beforeEntries);
+  expect(await Bun.file(join(missing, ".lando.yml")).exists()).toBe(false);
+});
+
+test("limits journal candidates and does not mistake an unreadable namespace for an empty inventory", async () => {
+  const { root, layer } = await fixture();
+  const inventory = () =>
+    Effect.runPromise(readTemplateRunInventory().pipe(Effect.provide([layer, BunFileSystem.layer])));
+  const runRoot = join(root, "data", "template-runs");
+  await mkdir(join(runRoot, ".."), { recursive: true });
+  await writeFile(runRoot, "not a directory");
+  expect(await inventory()).toMatchObject({ entries: [], unreadableRoot: runRoot, truncated: false });
+  await rm(runRoot);
+  await mkdir(runRoot);
+  for (let index = 0; index <= 50; index += 1) {
+    const dir = join(runRoot, index.toString(16).padStart(64, "0"));
+    await mkdir(dir);
+    await writeFile(join(dir, "journal.json"), "{");
+  }
+  const result = await inventory();
+  expect(result).toMatchObject({ unreadableRoot: null, truncated: true, limit: 50 });
+  expect(result.entries).toHaveLength(50);
+  expect(result.entries.every((entry) => entry.kind === "unreadable")).toBe(true);
+});
+
+test.skipIf(process.platform === "win32")(
+  "does not follow linked run directories or journal files",
+  async () => {
+    const { root, layer } = await fixture();
+    const inventory = () =>
+      Effect.runPromise(readTemplateRunInventory().pipe(Effect.provide([layer, BunFileSystem.layer])));
+    const outside = join(root, "outside");
+    const runRoot = join(root, "data", "template-runs");
+    const journal = join(outside, "journal.json");
+    await mkdir(outside);
+    await writeFile(journal, "private outside bytes");
+    await mkdir(join(runRoot, ".."), { recursive: true });
+    await symlink(outside, runRoot, "dir");
+    expect(await inventory()).toMatchObject({ entries: [], unreadableRoot: runRoot });
+    await rm(runRoot);
+    await mkdir(runRoot);
+    const linked = join(runRoot, "a".repeat(64));
+    const containing = join(runRoot, "b".repeat(64));
+    await symlink(outside, linked, "dir");
+    await mkdir(containing);
+    await symlink(journal, join(containing, "journal.json"), "file");
+    const got = await inventory();
+    expect(got.entries).toMatchObject([
+      { kind: "unreadable", reason: "The run directory is not a regular directory." },
+      { kind: "unreadable", reason: "The journal is linked or is not a regular file." },
+    ]);
+    expect(await readFile(journal, "utf8")).toBe("private outside bytes");
   },
 );

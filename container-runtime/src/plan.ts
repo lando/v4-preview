@@ -7,13 +7,12 @@ import {
   canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { ContainerPlanError } from "./container-plan-error.ts";
-import { normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
 import { containerPortBindings } from "./service-create-request.ts";
 
 export { bindMountStrings, mountSuffix } from "./container-mounts.ts";
 export { serviceContainerName } from "./container-name.ts";
 export { commonContainerLabels, containerHostConfigFragment } from "./service-create-request.ts";
-export { ContainerPlanError, normalizeCommand, normalizeEntrypoint };
+export { ContainerPlanError };
 
 export interface MergeAppliedPlanOptions {
   /**

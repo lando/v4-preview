@@ -11,6 +11,7 @@ export * from "./deprecation.ts";
 export * from "./download.ts";
 export * from "./environment-value.ts";
 export * from "./errno.ts";
+export * from "./execution.ts";
 export * from "./file-sync.ts";
 export * from "./file-system.ts";
 export * from "./global.ts";

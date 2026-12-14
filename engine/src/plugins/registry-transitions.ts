@@ -24,7 +24,7 @@ export class PluginUnlinkNotLinkedCauseError extends Error {
 }
 
 /** The refusals a registry mutation can fail with; each names the conflicting plugin. */
-export type InstalledPluginRegistryRejection = PluginLinkConflictCauseError | PluginUnlinkNotLinkedCauseError;
+type InstalledPluginRegistryRejection = PluginLinkConflictCauseError | PluginUnlinkNotLinkedCauseError;
 
 export const isInstalledPluginRegistryRejection = (
   cause: unknown,

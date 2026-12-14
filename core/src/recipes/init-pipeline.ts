@@ -16,7 +16,6 @@ export {
   RecipeInitBlockedError,
   RecipeInitCommitError,
 } from "./init-pipeline/errors.ts";
-export { prepareRecipeInit } from "./prepared-init.ts";
 export interface RecipeLandofilePreviewRequest {
   readonly manifest: RecipeManifest;
   readonly decomposer: RecipeDecomposerFactory;

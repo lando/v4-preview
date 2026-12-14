@@ -88,7 +88,8 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(22);
+  expect(tools).toHaveLength(23);
+  expect(tools.map((tool) => tool.name)).toContain("meta:templates:list");
   expect(tools.map((tool) => tool.name)).toContain("app:check");
   expect(tools.map((tool) => tool.name)).toContain("db:snapshots");
   expect(tools.map((tool) => tool.name)).toContain("schedule:list");

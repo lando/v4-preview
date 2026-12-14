@@ -85,7 +85,6 @@
     "./install/record": "./src/install/record.ts",
     "./install/uninstall-discovery": "./src/install/uninstall-discovery.ts",
     "./landofile/app-resolution": "./src/landofile/app-resolution.ts",
-    "./lifecycle/events": "./src/lifecycle/events.ts",
     "./lifecycle/schema": "./src/lifecycle/schema.ts",
     "./lifecycle/service-certificates": "./src/lifecycle/service-certificates.ts",
     "./lifecycle/startup-completion": "./src/lifecycle/startup-completion.ts",

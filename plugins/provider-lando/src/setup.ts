@@ -47,12 +47,7 @@ import {
   reportUnverifiedOwnership,
 } from "./setup-machine-ownership.ts";
 
-export {
-  INTEL_MAC_UNSUPPORTED_REMEDIATION,
-  IntelMacUnsupportedError,
-  isIntelMacHost,
-  rejectIntelMacHost,
-} from "./host-support.ts";
+export { IntelMacUnsupportedError, isIntelMacHost } from "./host-support.ts";
 
 import { type CatatonitPackage, ensureManagedCatatonit } from "./catatonit-provision.ts";
 import { ensureManagedNft } from "./nft-provision.ts";

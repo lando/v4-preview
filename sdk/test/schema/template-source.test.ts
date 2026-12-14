@@ -44,6 +44,12 @@ describe("standalone template author source", () => {
     expect(validate(source)).toBe(true);
   });
 
+  test("accepts one bundled parent ID in an authored local template", () => {
+    const source = { ...identity, extends: "drupal-module", steps: [{ files: {} }] };
+    expect(Result.getOrThrow(decode(source, strict))).toEqual(source);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(true);
+  });
+
   test("publishes authored step definitions, not composed step definitions", () => {
     const artifact = getJsonSchema("TemplateSource");
     expect(artifact).toHaveProperty("$defs.TemplateFileStepSource");
@@ -69,7 +75,9 @@ describe("standalone template author source", () => {
 
   test.each([
     { typo: true },
-    { extends: "other" },
+    { extends: "./other" },
+    { extends: "git:https://example.invalid/sample" },
+    { extends: ["first", "second"] },
     { environments: {} },
     { target: "add" },
     { id: "Upper-case" },

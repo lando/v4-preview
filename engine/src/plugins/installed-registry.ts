@@ -13,7 +13,6 @@ import {
 } from "./registry-transitions.ts";
 
 export {
-  type InstalledPluginRegistryRejection,
   isInstalledPluginRegistryRejection,
   planInstalledPluginRegistryWrite,
 } from "./registry-transitions.ts";

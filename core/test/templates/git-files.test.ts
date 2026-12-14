@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { inspectDestination, verifyGitDestination } from "../../src/cli/templates/git-destination";
 import { inspectTemplate, prepareTemplateFiles } from "../../src/cli/templates/git-source";
+import { describeQuestions } from "../../src/cli/templates/questions";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -117,11 +118,12 @@ test.each(["", "steps:\n  - files: {}\n"])(
   "compiles the default file set and text questions (%#)",
   async (steps) => {
     const { root, files } = await fixture(
-      `questions:\n  - name: title\n    type: text\n    message: Title\n    default: Welcome\n${steps}`,
+      `questions:\n  - name: title\n    type: text\n    message: Title\n    default: Welcome\n    flag: page-title\n${steps}`,
     );
     await Bun.write(join(files, "readme.tmpl"), "# {{ answers.title }}");
     const { template, inventory } = await Effect.runPromise(inspectTemplate(root, "starter"));
     expect(template.steps).toEqual([{ files: { directory: "files" } }]);
+    expect(template.questions[0]?.flag).toBe("page-title");
     const output = await Effect.runPromise(
       prepareTemplateFiles(root, inventory, { answers: { title: template.questions[0]?.default } }),
     );
@@ -136,7 +138,9 @@ test.each([
   "steps:\n  - when: 'false'\n    files: {}\n",
   "steps:\n  - files: {}\n  - files: {}\n",
   "steps:\n  - message: ignored\n",
+  "extends: drupal-module\n",
   "lando:\n  recipe: lamp\n",
+  "questions:\n  - name: title\n    type: text\n    message: Title\n    flag: '{{ answers.other }}'\n",
   "questions:\n  - name: password\n    type: secret\n    message: Password\n",
   "questions:\n  - name: a\n    type: text\n    message: First\n  - name: a\n    type: text\n    message: Second\n",
   "target: existing\n",
@@ -148,6 +152,24 @@ test.each([
   expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "TemplateManifestError" },
+  });
+});
+
+test("rejects aliases that compete for the same template flag", async () => {
+  const { root, files } = await fixture(`questions:
+  - name: title
+    type: text
+    message: Title
+  - name: subtitle
+    type: text
+    message: Subtitle
+    flag: title
+`);
+  await Bun.write(join(files, "readme"), "starter");
+  const { template } = await Effect.runPromise(inspectTemplate(root, "starter"));
+  expect(await Effect.runPromise(Effect.result(describeQuestions(template.questions)))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: ["Duplicate question flag --title."] },
   });
 });
 

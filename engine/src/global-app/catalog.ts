@@ -1,6 +1,5 @@
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { withAppRootProvenance } from "@lando/landofile/provenance";
-import type { LandofileFinalizeOverrides } from "@lando/landofile/service";
 import { canonicalJson } from "@lando/sdk/digest";
 import { type AppPlacementError, GlobalAppError, type LandofileParseError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, type LoadScopedLandofile } from "@lando/sdk/schema";
@@ -65,16 +64,6 @@ export type LoadGlobalPlanServices =
   | StateStore
   | import("@lando/sdk/services").PathsService
   | import("@lando/sdk/services").PluginRegistry;
-
-export const globalLandofileOverrides = Effect.gen(function* () {
-  const provider = yield* hostProviderId;
-  const resolution = yield* readGlobalResolution({ providerId: provider });
-  return {
-    name: "global",
-    provider,
-    excludedServices: resolution.directlyExcludedIds,
-  } satisfies LandofileFinalizeOverrides;
-});
 
 export const readGlobalLandofile = Effect.fn("GlobalApp.readLandofile")(function* (
   options: { readonly resolution?: GlobalResolution; readonly services?: ReadonlyArray<string> } = {},

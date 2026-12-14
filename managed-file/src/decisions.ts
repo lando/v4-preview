@@ -25,13 +25,11 @@ import {
 
 export {
   type CommitGuard,
-  type DecideContext,
   type Decision,
   type ManagedFileBackend,
   failManaged,
   parsePerms,
   remediationForReason,
-  renderBody,
 } from "./service-types.ts";
 
 const conflictDecision = (ctx: DecideContext, desired: string, disk: string): Decision => {

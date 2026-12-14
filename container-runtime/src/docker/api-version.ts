@@ -279,9 +279,6 @@ export const extractDockerDaemonApiRange = (input: {
   };
 };
 
-export const dockerApiRangeHasEvidence = (range: DockerDaemonApiRange): boolean =>
-  range.apiVersion !== undefined || range.minApiVersion !== undefined;
-
 export const isDockerApiVersionError = (error: unknown): error is ProviderUnavailableError => {
   if (!(error instanceof ProviderUnavailableError)) return false;
   if (typeof error.details !== "object" || error.details === null) return false;

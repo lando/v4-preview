@@ -6,8 +6,10 @@ import {
   BuildPrepareJob,
   BuildPrepareStamp,
   type DataStorePlan,
+  type MountOrigin,
   type ServiceHomePlan,
   type ServicePlan,
+  canonicalMountEntry,
   effectiveExcludes,
   serviceAppMount,
 } from "@lando/sdk/schema";
@@ -52,7 +54,10 @@ const unknownReason = (
 };
 
 const dataVolumes = (service: ServicePlan, stores: ReadonlyMap<string, DataStorePlan>) => {
-  const volumes = new Map<string, { readonly store: string; readonly target: string }>();
+  const volumes = new Map<
+    string,
+    { readonly store: string; readonly target: string; readonly origin?: MountOrigin }
+  >();
   for (const mount of service.mounts) {
     if (mount.type !== "volume") continue;
     const store = stores.get(mount.store);
@@ -175,21 +180,31 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
     }
 
     const oldAppMount = serviceAppMount(previous);
+    if (oldAppMount === undefined) continue;
     const newAppMount = serviceAppMount(service);
-    if (oldAppMount === undefined || newAppMount === undefined) continue;
-    const excludes = new Set(effectiveExcludes(newAppMount));
+    const excludes = new Set(newAppMount === undefined ? [] : effectiveExcludes(newAppMount));
     for (const old of previous.mounts) {
       if (old.type !== "volume" || old.origin !== "derived") continue;
       if (discardedStores?.has(old.store)) continue;
       if (previous.home?.state === "persisted" && previous.home.target === old.target) continue;
-      if (!below(old.target, oldAppMount.target) || !below(old.target, newAppMount.target)) continue;
-      if (excludes.has(posix.relative(newAppMount.target, old.target))) continue;
-      const shadowed = service.mounts.some(
-        (mount) =>
-          mount.target === old.target ||
-          (below(mount.target, newAppMount.target) && below(old.target, mount.target)),
-      );
-      if (shadowed || !claimNotice(old.target)) continue;
+      if (!below(old.target, oldAppMount.target)) continue;
+      const next = desiredVolumes.get(old.target);
+      if (next !== undefined) {
+        if (next.origin !== "authored" || next.store === old.store) continue;
+        // A nested bind can have its own shadows. Only the applied app bind's excludes count.
+        const path = posix.relative(oldAppMount.target, old.target);
+        if (!effectiveExcludes(oldAppMount).some((entry) => canonicalMountEntry(entry) === path)) continue;
+      } else {
+        if (newAppMount === undefined || !below(old.target, newAppMount.target)) continue;
+        if (excludes.has(posix.relative(newAppMount.target, old.target))) continue;
+        const shadowed = service.mounts.some(
+          (mount) =>
+            mount.target === old.target ||
+            (below(mount.target, newAppMount.target) && below(old.target, mount.target)),
+        );
+        if (shadowed) continue;
+      }
+      if (!claimNotice(old.target)) continue;
       // App steps and a prepare job both run again on the replacement container; an advisory
       // step (the local CA install) reinstalls nothing the old volume held.
       const rerunsSetup =
@@ -198,8 +213,11 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
         ) || Schema.is(BuildPrepareStamp)(service.extensions[BUILD_PREPARE_EXTENSION_KEY]);
       yield* publishCommandWarnings([
         {
-          code: "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",
-          message: `Service ${service.name} will see app-mount contents at ${old.target} instead of volume ${old.store}.\nLando left ${old.store} untouched and did not copy its contents to the host.`,
+          code: next === undefined ? "LANDO_VOLUME_REPLACED_BY_APP_MOUNT" : "LANDO_DATA_VOLUME_NOT_CARRIED",
+          message:
+            next === undefined
+              ? `Service ${service.name} will see app-mount contents at ${old.target} instead of volume ${old.store}.\nLando left ${old.store} untouched and did not copy its contents to the host.`
+              : `Service ${service.name} will use volume ${next.store} at ${old.target} instead of volume ${old.store}.\nLando left ${old.store} untouched and did not copy its contents to ${next.store}.`,
           ...(rerunsSetup
             ? {}
             : { remediation: "Rerun the dependency install or other setup the service needs there." }),

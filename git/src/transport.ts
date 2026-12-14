@@ -7,7 +7,7 @@ import { httpsOrigin, isHttpGitUrl } from "./git-url.ts";
 import { GitTransportError } from "./transport-error.ts";
 
 export { makeHostGitTransport } from "./git-host.ts";
-export type { GitHttpClient, GitHttpRequest, GitHttpRequestFn, GitHttpResponse } from "./git-http.ts";
+export type { GitHttpClient, GitHttpRequest } from "./git-http.ts";
 export interface GitTransport {
   readonly resolve?: (input: GitInput) => Promise<string | undefined>;
   readonly fetch: (input: GitInput & { readonly dest: string }) => Promise<{ readonly commit: string }>;

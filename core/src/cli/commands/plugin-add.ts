@@ -26,8 +26,7 @@ import { failPluginNetworkPolicy, redactPluginPackageError } from "./plugin-pack
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 import { withPluginSourceSession } from "./plugin-source-session";
 
-export type { PluginAddOptions, PluginAddPrompter, PluginTrustStore } from "./plugin-add-options";
-export { globalTrustStore } from "./plugin-add-trust";
+export type { PluginAddOptions } from "./plugin-add-options";
 
 const REGISTRY_NAME_RE = /^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(@[^/\\\s:?#@]+)?$/i;
 

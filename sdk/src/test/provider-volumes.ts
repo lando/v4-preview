@@ -19,7 +19,7 @@ import { TEST_PROVIDER_ID } from "./_shared.ts";
 import { type TestProviderVolumesOptions, testVolumeCreationLabels } from "./provider-volume-labels.ts";
 import { testVolumeDatabaseProbe } from "./provider-volume-probe.ts";
 
-export type { TestProviderVolumesOptions, TestVolumeLabeler } from "./provider-volume-labels.ts";
+export type { TestProviderVolumesOptions } from "./provider-volume-labels.ts";
 
 type Environment = Readonly<Record<string, string>>;
 type TestVolume = {

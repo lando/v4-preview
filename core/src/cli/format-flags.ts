@@ -15,7 +15,6 @@ export {
   JSON_CONTROL_OFF,
   type JsonControl,
   OPT_IN_RESULT_FORMATS,
-  type OptInResultFormat,
   RESULT_FORMATS,
   type ResultFormat,
   type ResultFormatCapability,
