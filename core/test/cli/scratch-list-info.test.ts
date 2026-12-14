@@ -26,6 +26,8 @@ import {
   ScratchListResultSchema,
   renderScratchInfoResult,
   renderScratchListResult,
+  scratchInfo,
+  scratchList,
 } from "../../src/cli/commands/scratch.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { withService } from "../../src/testing/test-runtime.ts";
@@ -120,7 +122,7 @@ describe("scratch list/info JSON renderer snapshots", () => {
     expect(Schema.encodeSync(ScratchInfoResultSchema)(infoFixtureInput)).toEqual(expected);
   });
 
-  test("config source is summary-only in list and info renderers", () => {
+  test("list and info publish the config source kind without private provenance", () => {
     const source = {
       kind: "config" as const,
       sourceRootIdentity: `sha256:${"a".repeat(64)}`,
@@ -131,11 +133,7 @@ describe("scratch list/info JSON renderer snapshots", () => {
     };
     const info = { ...infoFixtureInput, source };
     const list = [{ ...infoFixtureInput, source }];
-    const expected = {
-      kind: source.kind,
-      sourceRootIdentity: source.sourceRootIdentity,
-      configDigest: source.configDigest,
-    };
+    const expected = { kind: "config" } as const;
     expect(Schema.encodeSync(ScratchListResultSchema)(list)[0]?.source).toEqual(expected);
     expect(Schema.encodeSync(ScratchInfoResultSchema)(info).source).toEqual(expected);
     expect(renderScratchListResult(list, "table")).toContain("\tconfig\t");
@@ -282,6 +280,26 @@ describe("ScratchAppService list/info backed by the registry", () => {
       expect(byId.get("scratch-detached-000002")?.source).toEqual({ kind: "fork" });
       expect(byId.get("scratch-detached-000002")?.mode).toBe("full");
       expect(byId.get("scratch-attached-000001")?.created).toBe("2026-05-31T18:00:00.000Z");
+    });
+  });
+
+  test("list and info project config provenance from the retained registry", async () => {
+    await withTempRoots(async ({ dataRoot }) => {
+      const id = "scratch-config-000010";
+      const source = {
+        kind: "config" as const,
+        sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+        configDigest: `sha256:${"b".repeat(64)}`,
+      };
+      await Effect.runPromise(seedRegistry(seedEntry(dataRoot, { id, source })));
+
+      const retained = await runScratch(Effect.flatMap(ScratchAppService, (service) => service.info(id)));
+      const listed = await runScratch(scratchList());
+      const info = await runScratch(scratchInfo(id));
+
+      expect(retained.source).toEqual(source);
+      expect(listed.find((entry) => entry.id === id)?.source).toEqual({ kind: "config" });
+      expect(info.source).toEqual({ kind: "config" });
     });
   });
 

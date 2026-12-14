@@ -30,16 +30,13 @@ import type {
   ScratchGcOptions,
   ScratchGcReport,
   ScratchHandle,
-  ScratchInfo,
   ScratchSource,
-  ScratchSummary,
 } from "@lando/sdk/services";
 import {
   CommandStop,
   RuntimeProviderRegistry,
   ScratchAppService,
   ScratchPublishedRoute,
-  ScratchSourceSummary,
 } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import { mergeAnswerSources, parseAnswerFlags, readAnswersFile } from "../prompts/answer-flags";
@@ -81,7 +78,12 @@ export interface ScratchStartResult {
   readonly rendered?: boolean;
 }
 
-export const ScratchSourceResultSchema = ScratchSourceSummary;
+// Registry digests identify acquisition inputs, not a public scratch source.
+export const ScratchSourceResultSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("fork") }),
+  Schema.Struct({ kind: Schema.Literal("recipe"), ref: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("config") }),
+]);
 
 export const ScratchAppRefResultSchema = Schema.Struct({
   kind: Schema.Literals(["user", "global", "scratch"]),
@@ -105,6 +107,7 @@ export const ScratchSummaryResultSchema = Schema.Struct({
 });
 
 export const ScratchListResultSchema = Schema.Array(ScratchSummaryResultSchema);
+export type ScratchListResult = typeof ScratchListResultSchema.Type;
 
 const ScratchMountPointResultSchema = Schema.Struct({
   service: Schema.String,
@@ -145,6 +148,8 @@ export const ScratchInfoResultSchema = Schema.Struct({
       "Routes the router confirms for this scratch. An exact entry carries its URL; a pattern entry has none. Present only when the scratch declares enabled routes; empty when none are confirmed.",
   }),
 });
+
+export type ScratchInfoResult = typeof ScratchInfoResultSchema.Type;
 
 export const ScratchStartResultSchema = Schema.Struct({
   handle: ScratchHandleResultSchema,
@@ -358,18 +363,22 @@ export const renderScratchStartResult = (result: ScratchStartResult): string | u
   return result.detached ? result.handle.id : `started: ${result.handle.id}`;
 };
 
-export const scratchList = (): Effect.Effect<
-  ReadonlyArray<ScratchSummary>,
-  ScratchAppError,
-  ScratchAppService
-> => Effect.flatMap(ScratchAppService, (service) => service.list());
+const scratchSourceResult = (source: ScratchSource): typeof ScratchSourceResultSchema.Type =>
+  source.kind === "config" ? { kind: "config" } : source;
 
-export const scratchSourceLabel = (source: ScratchSource): string =>
+export const scratchList = (): Effect.Effect<ScratchListResult, ScratchAppError, ScratchAppService> =>
+  Effect.flatMap(ScratchAppService, (service) =>
+    service
+      .list()
+      .pipe(Effect.map((rows) => rows.map((row) => ({ ...row, source: scratchSourceResult(row.source) })))),
+  );
+
+export const scratchSourceLabel = (source: typeof ScratchSourceResultSchema.Type): string =>
   source.kind === "recipe" ? `recipe:${source.ref}` : source.kind;
 
 const scratchStatusTone = summaryToneFromTable(SCRATCH_STATUS_TONES, "info");
 
-export const buildScratchListSummary = (result: ReadonlyArray<ScratchSummary>): SummaryDocument => {
+export const buildScratchListSummary = (result: ScratchListResult): SummaryDocument => {
   const rows = result.map((entry) => ({
     label: entry.id,
     tone: scratchStatusTone(entry.status),
@@ -396,7 +405,7 @@ export const buildScratchListSummary = (result: ReadonlyArray<ScratchSummary>): 
 };
 
 export const renderScratchListResult = (
-  result: ReadonlyArray<ScratchSummary>,
+  result: ScratchListResult,
   _format: ScratchListFormat = "table",
   ctx?: RenderContext,
 ): string => {
@@ -432,12 +441,16 @@ export const scratchResolve = (
 
 export const scratchInfo = (
   id: string,
-): Effect.Effect<ScratchInfo, ScratchIdCommandError, ScratchAppService> =>
+): Effect.Effect<ScratchInfoResult, ScratchIdCommandError, ScratchAppService> =>
   Effect.flatMap(validateScratchId(id), (validId) =>
-    Effect.flatMap(ScratchAppService, (service) => service.info(validId)),
+    Effect.flatMap(ScratchAppService, (service) =>
+      service
+        .info(validId)
+        .pipe(Effect.map((info) => ({ ...info, source: scratchSourceResult(info.source) }))),
+    ),
   );
 
-const renderInfoMounts = (info: ScratchInfo): ReadonlyArray<string> => {
+const renderInfoMounts = (info: ScratchInfoResult): ReadonlyArray<string> => {
   if (info.mounts.length === 0) return ["mounts: (none)"];
   return [
     "mounts:",
@@ -449,7 +462,7 @@ const renderInfoMounts = (info: ScratchInfo): ReadonlyArray<string> => {
   ];
 };
 
-const renderInfoEndpoints = (info: ScratchInfo): ReadonlyArray<string> => {
+const renderInfoEndpoints = (info: ScratchInfoResult): ReadonlyArray<string> => {
   const lines = info.endpoints.flatMap((service) =>
     service.endpoints.map((endpoint) => {
       const port = endpoint.protocol === "unix" ? "" : `:${endpoint.port}`;
@@ -460,7 +473,7 @@ const renderInfoEndpoints = (info: ScratchInfo): ReadonlyArray<string> => {
   return lines.length === 0 ? ["endpoints: (none)"] : ["endpoints:", ...lines];
 };
 
-const renderInfoNetwork = (info: ScratchInfo): string => {
+const renderInfoNetwork = (info: ScratchInfoResult): string => {
   const parts: string[] = [];
   if (info.network.perAppBridge !== undefined) parts.push(`bridge=${info.network.perAppBridge}`);
   if (info.network.sharedNetwork !== undefined) parts.push(`shared=${info.network.sharedNetwork}`);
@@ -468,7 +481,7 @@ const renderInfoNetwork = (info: ScratchInfo): string => {
 };
 
 export const renderScratchInfoResult = (
-  result: ScratchInfo,
+  result: ScratchInfoResult,
   _format: ScratchListFormat = "table",
 ): string => {
   return [
