@@ -7,7 +7,7 @@ import {
   parseTemplateSource,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import type { TemplateRenderContext } from "@lando/sdk/schema";
+import { TemplateQuestion, type TemplateRenderContext } from "@lando/sdk/schema";
 import { landoTemplateEngine } from "@lando/sdk/template";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
@@ -24,6 +24,7 @@ export const GitTemplateQuestion = Schema.Struct({
   type: Schema.Literal("text"),
   message: label,
   default: Schema.optionalKey(label.check(Schema.isPattern(/^(?!.*\{\{)/u))),
+  flag: TemplateQuestion.fields.flag,
 });
 const manifestError = (issue: string, others: readonly string[] = []) =>
   new TemplateManifestError({
@@ -53,7 +54,7 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
     )
   )
     return yield* manifestError(
-      "Questions must declare only a name, text type, message, and optional literal default.",
+      "Questions must declare only a name, text type, message, and optional literal default or flag.",
     );
   if (
     steps.length > 1 ||

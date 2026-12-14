@@ -112,7 +112,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const template = yield* loadTemplate(ref, cwd, homedir());
   const { source } = template;
   const { id, title, description, version, target, values } = source;
-  const { questions, known } = yield* describeQuestions(source);
+  const { questions, known } = yield* describeQuestions(source.questions);
   const identity = { id, version, source: template.kind };
   if (operation === "describe" || flags.describe === true)
     return { ...identity, title, description, target, questions, values, steps: source.steps };
