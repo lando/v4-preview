@@ -17,9 +17,9 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Context, Effect, Schema } from "effect";
 import { buildCommandCatalog, commandView } from "../../../src/cli/command-catalog.ts";
 import { buildHelpCatalog } from "../../../src/cli/help-catalog.ts";
-import { resolveInvocationHead } from "../../../src/cli/invocation.ts";
+import type { InvocationOwner } from "../../../src/cli/invocation-owner.ts";
 import { resolveInvocationOwner } from "../../../src/cli/invocation-owner.ts";
-import type { InvocationOwner } from "../../../src/cli/invocation-owner-policy.ts";
+import { resolveInvocationHead } from "../../../src/cli/invocation-parse.ts";
 import { createPluginCommandCatalog } from "../../../src/cli/plugin-command-catalog.ts";
 import type { CliInvocationContext } from "../../../src/runtime/invocation-context.ts";
 import { emptyToolingInput } from "../../_support/tooling-input.ts";
@@ -138,7 +138,7 @@ const dispatched = async (token: string, globalPolicy?: CommandAliasPolicy): Pro
   const owner = await ownerOf(token, globalPolicy);
   switch (owner.kind) {
     case "built-in":
-      return { source: "built-in", id: owner.entry.spec.id };
+      return { source: "built-in", id: owner.entry.id };
     case "tooling":
       return { source: "tooling", id: owner.route.commandId };
     case "plugin":

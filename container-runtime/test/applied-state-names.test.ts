@@ -27,7 +27,7 @@ const legacy = {
   },
 };
 
-test.each([1, 2, 3])("migrates v%s names without changing other persisted fields or ownership", (version) => {
+test.each([1, 2, 3])("migrates v%d names without changing other persisted fields or ownership", (version) => {
   const before = JSON.stringify(legacy);
 
   const result = migrateAppliedPlan(legacy, version);

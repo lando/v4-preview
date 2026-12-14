@@ -7,11 +7,8 @@ import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/com
 import { LandofileParseError, LandofileValidationError } from "@lando/sdk/errors";
 import { AppPlanner, LandofileService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-
-import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild";
-import { restartSpec } from "../../src/cli/command-specs/app/restart";
-import { startSpec } from "../../src/cli/command-specs/app/start";
-import { storageResetSpec } from "../../src/cli/command-specs/app/storage/reset";
+import { rebuildSpec, restartSpec, startSpec } from "../../src/cli/command-specs/app-lifecycle";
+import { storageResetSpec } from "../../src/cli/command-specs/app-storage";
 import { type AppRuntimeServices, makeLandoRuntime } from "../../src/runtime/layer";
 import { literalLandofile } from "../_support/value-contracts.ts";
 

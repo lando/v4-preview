@@ -3,8 +3,6 @@ import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { SourceAcquisitionError } from "./errors.ts";
 
-export type { ArchiveTransport } from "./types.ts";
-
 const safeEntryPath = (entryName: string): string => {
   const segments = entryName
     .replace(/\\/gu, "/")

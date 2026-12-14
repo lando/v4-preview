@@ -6,6 +6,7 @@ import { captureCompilationContext, composedCarrier } from "../compilation.ts";
 import { survivingSites } from "../compiled-sites.ts";
 import { composeKeyRejectedError, firstComposeRejection } from "../compose/rejections.ts";
 import { decodedPendingSites } from "../decoded-sites.ts";
+import { validateDerivedServices } from "../derived-services.ts";
 import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
 import { prepareDeferredExtraHosts } from "../extra-host-sites.ts";
 import type { LandofileRelaxedRead } from "../include-context.ts";
@@ -241,6 +242,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       );
     }
     const validated = yield* validateLandofile(file, extraHosts.value, assembled.provenance);
+    yield* validateDerivedServices(file, validated.services, assembled.provenance);
     const defaults = applyToolingIncludeDefaults(validated, tooling.defaults, {
       included: tooling.tooling.value,
       authored: ownOrigins,

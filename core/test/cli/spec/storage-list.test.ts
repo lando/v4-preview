@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { StorageListResult } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { storageListSpec } from "../../../src/cli/command-specs/app/storage/list";
+import { storageListSpec } from "../../../src/cli/command-specs/app-storage";
 
 test("the human inventory leads with service and path for each mount", () => {
   const result = Schema.decodeUnknownSync(StorageListResult)({

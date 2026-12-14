@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { bundledPluginModules } from "@lando/engine/composition";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { normalizePluginPolicy } from "@lando/engine/runtime/runtime-options";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
@@ -23,7 +26,7 @@ import {
 import { DeprecationService } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry, yamlRoundTripCorpus, yamlRoundTripRecord } from "@lando/sdk/test";
 import { Cause, type Context, DateTime, Effect, Exit, Layer, Schema } from "effect";
-import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
+import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import type { DoctorOptions } from "../../src/cli/commands/doctor.ts";
 import { appConfigFindings, appConfigForReport } from "../../src/cli/commands/doctor-app-config";
 import type {
@@ -114,11 +117,34 @@ const buildLayers = (
     DeprecationServiceLayer.layer,
   );
 
-const doctorReport = (options: DoctorOptions = {}) =>
-  collectRuntimeDoctor(options).pipe(Effect.provide(PluginRegistryLayer.layer));
+const doctorReport = (options: DoctorOptions = {}, portChecks?: string[]) => {
+  // These Traefik checks inspect host ports, which are outside this report fixture.
+  const plugins = bundledPluginModules().map((plugin) => {
+    if (plugin.name !== "@lando/proxy-traefik" || !plugin.doctorChecks) return plugin;
+    const doctorChecks = plugin.doctorChecks.map((check) => {
+      if (
+        check.id !== "preferred-host-ports" &&
+        check.id !== "proxy-advertised-ports" &&
+        check.id !== "proxy-loopback-ports"
+      )
+        return check;
+      const idle = () => {
+        portChecks?.push(check.id);
+        return Effect.succeed([]);
+      };
+      return { ...check, run: idle };
+    });
+    return { ...plugin, doctorChecks };
+  });
+  const graph = PluginContributionGraph.layer<never>(
+    { ...normalizePluginPolicy({ policy: "bundled-only" }), layers: [], cwd: isolatedUserDataRoot },
+    plugins,
+  );
+  return collectRuntimeDoctor(options).pipe(Effect.provide([PluginRegistryLayer.layer, graph]));
+};
 
-const run = (provider: typeof TestRuntimeProvider): Promise<DoctorReport> =>
-  Effect.runPromise(doctorReport({ env: {} }).pipe(Effect.provide(buildLayers(provider))));
+const run = (provider: typeof TestRuntimeProvider, portChecks?: string[]): Promise<DoctorReport> =>
+  Effect.runPromise(doctorReport({ env: {} }, portChecks).pipe(Effect.provide(buildLayers(provider))));
 
 const check = (section: DoctorSectionFinding["section"], input: DoctorFinding): DoctorSectionFinding => ({
   section,
@@ -317,12 +343,40 @@ describe("meta:doctor combined report", () => {
     expect(mcp?.status).toBe("pass");
   });
 
+  test.each([
+    ["lando", "status-check", "during this status check"],
+    ["podman", "provider-selection", "at provider selection"],
+  ])("doctor distinguishes %s registration from planning support", async (id, amd64Registration, when) => {
+    const provider = {
+      ...TestRuntimeProvider,
+      id,
+      capabilities: { ...TestRuntimeProvider.capabilities, architectureEmulation: false },
+      getStatus: Effect.succeed({ state: "running" as const, message: "ready", amd64Registration }),
+    };
+    const report = await Effect.runPromise(
+      doctorReport({ env: {}, sections: ["provider"] }).pipe(Effect.provide(buildLayers(provider))),
+    );
+    expect(report.provider?.runtimeStatus).toBe("ready");
+    expect(report.provider?.runtime?.message).toBe("ready");
+    expect(report.provider?.capabilities?.architectureEmulation).toBe(false);
+    expect(report.checks.find((check) => check.name === "selected-provider")).toMatchObject({
+      status: "pass",
+      context: { amd64Registration },
+    });
+    for (const all of [false, true]) {
+      expect(renderDoctorReport(report, undefined, { all })).toContain(
+        `Podman reported a registered linux/amd64 emulator ${when}. Lando cannot plan services that require emulation.`,
+      );
+    }
+  });
+
   test("renderDoctorReport surfaces provider, every section, and global-app", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const report = await run(provider);
     const text = renderDoctorReport(report, undefined, { all: true });
 
     expect(text).toContain("selected-provider: pass");
+    expect(text).not.toContain("Podman reported a registered linux/amd64 emulator");
     for (const name of ["certificate-authority", "network-trust", "subsystems", "global-app"]) {
       expect(text).toContain(`${name}:`);
     }
@@ -332,7 +386,8 @@ describe("meta:doctor combined report", () => {
 
   test("does not require app bootstrap — runs with only ConfigService + RuntimeProviderRegistry", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
-    const report = await run(provider);
+    const portChecks: string[] = [];
+    const report = await run(provider, portChecks);
     expect(report.checks.map((entry) => [entry.section, entry.name])).toEqual([
       ["provider", "selected-provider"],
       ["provider", "router-bind-address"],
@@ -349,6 +404,11 @@ describe("meta:doctor combined report", () => {
       ["state-compatibility", "state-compatibility"],
       ["legacy-snapshot-catalogs", "legacy-snapshot-catalogs"],
       ["filesystem-watch", "filesystem-watch"],
+    ]);
+    expect(portChecks.sort()).toEqual([
+      "preferred-host-ports",
+      "proxy-advertised-ports",
+      "proxy-loopback-ports",
     ]);
   });
 
@@ -504,14 +564,16 @@ describe("meta:doctor combined report", () => {
           severity: "warning",
           path: [],
           scopes: ["fragment"],
+          source: { file: "/app/.lando.user.ts", layer: "user", path: [] },
           message: "Unknown key.",
         },
       ],
     });
     expect(findings.map((finding) => finding.subject)).toEqual([
       "/app/.lando.yml#services.web",
-      "/app/.lando.yml#(root)",
+      "/app/.lando.user.ts#(root)",
     ]);
+    expect(findings[1]?.context.file).toBe("/app/.lando.user.ts");
   });
 
   test("version constraint producer returns undefined with no Landofile", async () => {
@@ -668,7 +730,7 @@ describe("meta:doctor combined report", () => {
     }
   });
 
-  test.each([1, 2])("doctor --app reports all %s unresolved includes", async (count) => {
+  test.each([1, 2])("doctor --app reports all %d unresolved includes", async (count) => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-include-")));
     await writeFile(

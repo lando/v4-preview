@@ -15,6 +15,7 @@ import { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { LandofileFinalizeOverrides } from "./pipeline/finalize-overrides.ts";
 import type { LandofileRuntimeInputs } from "./ports.ts";
 import { prepareLandofileSource, prepareLandofileValue } from "./source.ts";
+import { authoredSelector } from "./source-coordinates.ts";
 import { landofileValidationError, validationErrorFromCause } from "./validation.ts";
 
 export interface LandofileReplacement {
@@ -112,10 +113,14 @@ export const compileLandofileReplacement = Effect.fn("Landofile.compileReplaceme
       return yield* Effect.fail(
         landofileValidationError(
           error.file,
-          error.issues.map((issue) => ({
-            ...issue,
-            source: { file: candidate.source.file, layer: candidate.layer.layer, path: issue.path },
-          })),
+          error.issues.map((issue) => {
+            const displayPath = authoredSelector(candidate.source, candidate.source.value, issue.path);
+            return {
+              ...issue,
+              ...(displayPath === undefined ? {} : { displayPath }),
+              source: { file: candidate.source.file, layer: candidate.layer.layer, path: issue.path },
+            };
+          }),
         ),
       );
     }

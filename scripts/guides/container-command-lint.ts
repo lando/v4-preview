@@ -1,4 +1,4 @@
-import { COMMAND_REGISTRY_MANIFEST } from "../../core/src/cli/generated/command-registry-manifest.ts";
+import { BUILT_IN_COMMAND_META, resolveTopLevelAliases } from "../../core/src/cli/built-in-command-meta.ts";
 import { guideProseCommandArgvs } from "../../core/src/docs/guide-compiler/command-argv.ts";
 import {
   CONTAINER_COMMAND_CODE as CODE,
@@ -11,9 +11,9 @@ import { type GuideLintDiagnostic, diagnostic } from "./lint-diagnostic.ts";
 import type { MdxNode } from "./mdx.ts";
 
 const builtinIds = new Map<string, string>();
-for (const [id, command] of Object.entries(COMMAND_REGISTRY_MANIFEST.commands)) {
-  builtinIds.set(id, id);
-  for (const alias of command.aliases) builtinIds.set(alias, id);
+for (const meta of BUILT_IN_COMMAND_META) {
+  builtinIds.set(meta.id, meta.id);
+  for (const alias of resolveTopLevelAliases(meta)) builtinIds.set(alias, meta.id);
 }
 const containerIds = new Set(["app:exec", "app:ssh", "app:logs"]);
 const languages = new Set(["sh", "bash", "shell", "console", "zsh"]);

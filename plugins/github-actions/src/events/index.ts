@@ -41,6 +41,7 @@ export interface EventRequest {
   readonly baseRef?: string;
   readonly activity?: string;
   readonly changedFiles?: readonly string[];
+  readonly pathFilters?: "always-run";
   readonly schedule?: string;
 }
 export type NotMatchedReason =
@@ -180,10 +181,12 @@ const decide = (trigger: EventTrigger, request: EventRequest, budget: FilterBudg
       const ref = request.ref ?? "";
       const tag = ref.startsWith("refs/tags/");
       const name = ref.slice(tag ? "refs/tags/".length : "refs/heads/".length);
-      // Tag pushes never consult path filters.
+      // Tags and pushes of more than 1,000 commits bypass only the path filters.
       return (
         refFilters(trigger, tag ? "tag" : "branch", name, budget) ??
-        (tag ? undefined : pathFilters(trigger, request.changedFiles, budget)) ??
+        (tag || request.pathFilters === "always-run"
+          ? undefined
+          : pathFilters(trigger, request.changedFiles, budget)) ??
         matched
       );
     }

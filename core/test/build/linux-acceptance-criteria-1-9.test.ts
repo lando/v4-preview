@@ -45,10 +45,11 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
         "core/test/scripts/release.test.ts",
         "local rehearsal skips credential-gated work but still writes manifests",
       );
-      await expectPassingSpotCheck(
-        "core/test/build/ci-workflow.test.ts",
-        "rehearses the distribution flow on Linux x64 without publishing",
-      );
+      const nightly = await readFile(resolve(repoRoot, ".github/workflows/nightly.yml"), "utf8");
+      expect(nightly).toContain("distribution-rehearsal-linux-x64:");
+      expect(nightly).toContain("bun run scripts/dist-bundle.ts dist/bundle");
+      expect(nightly).toContain("bun run scripts/dist-bundle.ts --verify dist/bundle");
+      expect(nightly).toContain("./dist/bundle/lando-linux-x64 --version");
       if (isLinuxX64) {
         await expectPassingSpotCheck(
           "core/test/build/compile.test.ts",

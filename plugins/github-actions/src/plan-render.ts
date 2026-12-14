@@ -213,6 +213,18 @@ const describeComparison = ({ gitComparison, changedFiles }: WorkflowPlanReport[
       : changedFiles === "unknown"
         ? "unknown files"
         : count(changedFiles, "file");
+  if ("before" in gitComparison) {
+    const range = `${safeText(gitComparison.before.ref)}..HEAD`;
+    if (!("commitCount" in gitComparison))
+      return wrap(`Git tips: ${range}. Tag pushes skip path filters. No changed paths were read.`, "");
+    const commits = count(gitComparison.commitCount, "commit");
+    return wrap(
+      "pathFilters" in gitComparison
+        ? `Changes from git: ${range} (${commits}). Above 1,000 commits, matching workflows always run regardless of path filters.`
+        : `Changes from git: ${range} (${commits}, ${files}).`,
+      "",
+    );
+  }
   return wrap(`Changes from git: ${safeText(gitComparison.base.ref)}...HEAD (${files}).`, "");
 };
 
@@ -242,7 +254,9 @@ export const renderPlan = (report: WorkflowPlanReport): string => {
     ...(event.gitComparison === undefined
       ? []
       : wrap(
-          "Changed files are the committed changes since the merge base; workflow files come from the working tree.",
+          "before" in event.gitComparison
+            ? "The previous tip is caller-supplied. Workflow files come from the working tree."
+            : "Changed files are the committed changes since the merge base; workflow files come from the working tree.",
           "",
         )),
     ...(event.assumptions.length === 0

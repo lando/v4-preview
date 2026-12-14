@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { makeGitTransport } from "@lando/git/transport";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
@@ -41,7 +42,6 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
-import { makeGitTransport } from "@lando/source-acquisition/git";
 import {
   disposeTestSourceStore,
   makeTestProcessRunner,

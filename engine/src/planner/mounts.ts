@@ -14,6 +14,8 @@ import {
 } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
+import type { StorageOwnership } from "../services/draft.ts";
+import { readStorageOwnership } from "../services/storage-ownership.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import {
   type CompiledAuthoredMounts,
@@ -33,7 +35,11 @@ export const prepareServiceMounts = (input: {
   readonly normalizedConfig: ServiceConfig;
   readonly storage: ServiceConfig["storage"];
 }):
-  | { readonly servicePlan: ServicePlan; readonly storageByTarget: CompiledAuthoredMounts["storageByTarget"] }
+  | {
+      readonly servicePlan: ServicePlan;
+      readonly storageByTarget: CompiledAuthoredMounts["storageByTarget"];
+      readonly storageOwnership: StorageOwnership[];
+    }
   | LandofileValidationError
   | ServiceFeatureError => {
   const service = input.servicePlan;
@@ -62,12 +68,12 @@ export const prepareServiceMounts = (input: {
     mounts.filter((mount) => mount.type === "volume").map((mount) => mount.target),
   );
   const extension = serviceFeatureExtension(service.extensions);
-  const trees = extension?.dataTrees;
-  const dataTrees = Array.isArray(trees)
-    ? trees.filter((tree: { readonly target: string }) => volumes.has(tree.target))
-    : [];
+  const trees = readStorageOwnership(extension?.dataTrees);
+  if (trees instanceof ServiceFeatureError) return trees;
+  const dataTrees = trees.filter((tree) => volumes.has(tree.target));
   return {
     storageByTarget: authored.storageByTarget,
+    storageOwnership: dataTrees,
     servicePlan: {
       ...service,
       mounts: mounts.map((mount) =>

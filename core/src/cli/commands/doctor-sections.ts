@@ -16,6 +16,7 @@ import { databaseCredentialsDoctorChecks } from "./doctor-database-credentials";
 import { debuggerHostDoctor } from "./doctor-debugger";
 import { deprecationFindings, doctorDeprecations } from "./doctor-deprecations";
 import { filesystemWatchDoctor } from "./doctor-filesystem-watch";
+import { gitGlobalIgnoreDoctor } from "./doctor-git-global-ignore";
 import { DefaultGlobalAppDoctorLayer, globalAppDoctor } from "./doctor-global-app";
 import type { HostDnsResolver } from "./doctor-host-dns";
 import type { DoctorSectionRun } from "./doctor-host-fix";
@@ -28,6 +29,7 @@ import { orphanedSnapshotsDoctor } from "./doctor-orphaned-snapshots";
 import { rootOwnershipDoctor } from "./doctor-root-ownership";
 import { stateCompatibilityDoctor } from "./doctor-state-compatibility";
 import { subsystemDoctor } from "./doctor-subsystems";
+import { templateRunsDoctor } from "./doctor-template-runs";
 import { unusedVolumesDoctorChecks } from "./doctor-unused-volumes";
 import { appVersionConstraintsForReport } from "./doctor-version-constraint";
 
@@ -140,11 +142,25 @@ export const doctorSections = (input: {
       // The config tier provides roots but not file access, so the producer brings its own.
       run: rootOwnershipDoctor(redact, { fix: options.fix === true }).pipe(
         Effect.provide(BunFileSystem.layer),
+        Effect.flatMap((roots) =>
+          gitGlobalIgnoreDoctor(sourceEnv, redact).pipe(
+            Effect.map((git) => ({ ...roots, checks: [...roots.checks, ...git] })),
+          ),
+        ),
       ),
     }),
     configSection({
       id: "state-compatibility",
       run: stateCompatibilityDoctor(redact).pipe(Effect.map((checks): DoctorSectionResult => ({ checks }))),
+    }),
+    configSection({
+      id: "template-runs",
+      // Owner-local paths are available only from the explicit CLI selector.
+      when: () => false,
+      run: templateRunsDoctor(redact).pipe(
+        Effect.provide(BunFileSystem.layer),
+        Effect.map((checks): DoctorSectionResult => ({ checks })),
+      ),
     }),
     runtimeSection({
       id: "missing-app-roots",

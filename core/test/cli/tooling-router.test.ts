@@ -16,8 +16,8 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import type { LandofileShape } from "@lando/sdk/schema";
 import { Context, Effect, Result, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import { toolingName } from "../../src/cli/tooling-route.ts";
 import {
@@ -1071,7 +1071,7 @@ test.each(["scratch", "run", "scratch:list", "start", "destroy", "share:list", "
       // When
       const route = await Effect.runPromise(resolveToolingRoute(token, { cwd: root, cacheRoot }));
       // Then
-      expect(route).toMatchObject({ _tag: "built-in", commandId: resolveBuiltInCommand(token)?.spec.id });
+      expect(route).toMatchObject({ _tag: "built-in", commandId: resolveBuiltInCommand(token)?.id });
       expect(await Bun.file(marker).exists()).toBe(false);
     });
   },

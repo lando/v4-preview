@@ -113,6 +113,10 @@ export const RouteObjectInput = Schema.Struct({
   ).annotateKey({
     description: "Ordered provider-neutral route filters; names identify filters across layers.",
   }),
+}).annotate({
+  identifier: "RouteObjectInput",
+  title: "Route Object Input",
+  description: "Expanded authored route with optional ordered filters.",
 });
 export type RouteObjectInput = typeof RouteObjectInput.Type;
 
@@ -961,6 +965,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     providers: Schema.optionalKey(ProviderExtensionConfig).annotate({
       description: "Provider-specific service configuration keyed by provider id.",
     }),
+    from: Schema.optionalKey(ServiceName).annotate({
+      description:
+        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart; other service settings belong on the parent.",
+    }),
   }),
   [ExtensionRecord],
 );
@@ -1115,7 +1123,11 @@ export const ToolingTaskShape = Schema.Struct({
     description: "Task-local variables, overriding include and app-wide tooling variables.",
   }),
   deprecated: Schema.optionalKey(DeprecationNotice),
-}).pipe(Schema.annotateEncoded({ landoAuthoredInput: "ToolingTaskShape" }));
+})
+  .annotate({
+    description: "Structured tooling task declaration in a Landofile or tooling include.",
+  })
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "ToolingTaskShape" }));
 export type ToolingTaskShape = typeof ToolingTaskShape.Type;
 
 const TOOLING_TASK_FORMS = {

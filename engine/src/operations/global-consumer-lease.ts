@@ -14,7 +14,7 @@ import {
   admitsGlobalConsumers,
   withGlobalActivationPolicyGate,
 } from "../global-app/activation-scope.ts";
-import { globalPolicyIdentity } from "../global-app/mutation.ts";
+import { globalPolicyIdentity } from "../global-app/placement.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 
 type AdmissionCheck = Effect.Effect<void, AppPlacementError | GlobalAutoStartError | ServiceNotReadyError>;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PluginDoctorReport, getJsonSchema } from "@lando/sdk/schema";
+import { PluginDoctorReport, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const maximumReport: typeof PluginDoctorReport.Encoded = {
@@ -124,7 +124,7 @@ describe("PluginDoctorReport", () => {
   }
 
   test("publishes the context entry bound in JSON Schema", () => {
-    const jsonSchema = getJsonSchema("PluginDoctorReport");
+    const jsonSchema = getJsonSchemaWithDeprecations(PluginDoctorReport);
 
     expect(jsonSchema).toHaveProperty("properties.context.maxProperties", 32);
   });

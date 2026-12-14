@@ -111,7 +111,7 @@ const render = (
   });
 
 /** The Mustache `TemplateEngine` implementation. */
-export const mustacheEngine: TemplateEngine = {
+const mustacheEngine: TemplateEngine = {
   id: ENGINE_ID,
   extensions: EXTENSIONS,
   capabilities: { wholeFile: true, stringInterpolation: false, partials: false, unsafe: false },

@@ -15,28 +15,36 @@ recipe does. A remote tree is read as YAML only: a `recipe.ts` in the fetched
 tree is never evaluated. See [remote recipe sources](../recipes/remote-sources.mdx)
 for a complete `recipe.yml` and what `validate` reports before anything is written.
 
-Each source requires the flag that tells Lando where to find `recipe.yml`, and
-each fails fast, before any clone or download, when that flag is missing.
-`--source` only accepts `git`, `tarball`, `npm`, and `registry`; any other
-value is rejected outright.
+For Git, you can pass the repository directly to `--recipe`. If you use
+`--source`, choose `git`, `tarball`, `npm`, or `registry` and supply the
+matching location flag. Lando checks for that flag before it starts a download.
 
 ## git
 
+Pass a repository URL or a GitHub name to `--recipe`. For example, these
+commands both read `packages/my-recipe/recipe.yml` at tag `v2.1.0`:
+
 ```sh
-lando init --source=git --url=<git-url>
+lando init --recipe=github:acme/lando-recipes/packages/my-recipe@v2.1.0
+lando init --recipe=https://github.com/acme/lando-recipes.git@v2.1.0#packages/my-recipe
 ```
 
-Fetches the repository's default branch, then reads `recipe.yml` from its
-root. Lando fetches HTTP and HTTPS repositories itself, so you don't need Git
-installed for them. SSH URLs and local repository paths use host Git.
-Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
-`--url=https://github.com/acme/lando-recipes.git@v2.1.0`. Add `--path` when
-`recipe.yml` lives in a subdirectory of a monorepo:
+For GitHub, `acme/lando-recipes` also works without `github:`. Use `./` for
+a local directory instead. With a URL, put the tag, branch, or full commit
+SHA after `@` and the recipe directory after `#`. For example, in
+`deploy@git.example.test:team/recipes.git@main#php`, `deploy` is the SSH user,
+`main` is the branch, and `php` is the directory. Leave out the ref to use
+the default branch and the directory to read `recipe.yml` from the root.
+
+You can also pass the URL and directory separately. Replace `<git-url>`
+with the repository URL or the absolute path of a local Git repository:
 
 ```sh
 lando init --source=git --url=<git-url> --path=packages/my-recipe
 ```
 
+Public HTTP and HTTPS repositories don't need Git installed. SSH URLs and
+local repositories use Git on your host. Keep credentials out of the URL.
 A private HTTPS repository uses the credentials your Git credential helper
 stores for that server: when the server asks for credentials, Lando retries the
 fetch through host Git, which signs in with them, or with your SSH keys when
@@ -152,6 +160,24 @@ a clone.
     <Step name="unknown-source-value">
       <Run command="lando init --source=bogus --yes --no-interactive" expectExit={1} />
       <Verify errorTag="RecipeSourceError" expect={{ regex: "Unsupported init source" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="missing-source-selector" render={false} reason="Remote flags must not silently create an empty app">
+    <Step name="require-source">
+      <Run command="lando init --name=demo --package=example --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--package requires --source=npm" }} />
+      <Run command="lando init --name=demo --url=https://example.invalid/repo.git --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--url requires --source=git or --source=tarball" }} />
+      <Run command="lando init --name=demo --path=recipes/demo --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--path requires --source" }} />
+      <Run command="lando init --name=demo --id=drupal-10 --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--id requires --source=registry" }} />
+      <Run command="lando init --name=demo --checksum=sha256:abcd --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "--checksum requires --source=tarball" }} />
+    </Step>
+    <Step name="same-destination-remains-free">
+      <Run command="lando init --name=demo --no-interactive" />
+      <Verify file="demo/.lando.yml" expect={{ regex: "id: empty" }} />
     </Step>
   </Scenario>
 </Guide>

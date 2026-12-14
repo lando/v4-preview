@@ -439,6 +439,8 @@ function* assemblePlan(
     resolvedServices,
     appRoot,
     appSlug,
+    authoredServices: landofile.services,
+    primary,
   });
   const finalized = yield* finalizeServices({
     manifests,

@@ -3,7 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Predicate } from "effect";
+import {
+  renderClosureReviewMarkdown,
+  writeClosureReviewOutputs,
+} from "../../../scripts/closure-review-output.ts";
+import { evaluateClosureReviewInput } from "../../../scripts/closure-review-report.ts";
 
 type LaneId = "goal" | "qa" | "code-quality" | "security" | "context-history";
 type InconclusiveClass = "timeout" | "empty-output" | "instructions-only" | "no-repo-access";
@@ -33,55 +37,6 @@ type FindingInput = {
         readonly sources: readonly string[];
       };
 };
-
-type ClosureModule = {
-  readonly evaluateClosureReviewInput: (input: unknown, failingStoryIds?: readonly string[]) => ClosureReport;
-  readonly renderClosureReviewMarkdown: (report: ClosureReport) => string;
-  readonly writeClosureReviewOutputs: (input: {
-    readonly report: ClosureReport;
-    readonly reportPath: string;
-    readonly notePath: string;
-  }) => Promise<void>;
-};
-
-type ClosureReport = {
-  readonly schemaVersion: 1;
-  readonly approved: boolean;
-  readonly lanes: readonly {
-    readonly id: LaneId;
-    readonly disposition: string;
-    readonly evidence: readonly string[];
-    readonly inconclusiveClass?: InconclusiveClass;
-  }[];
-  readonly errors: readonly string[];
-};
-
-class ClosureModuleShapeError extends Error {
-  constructor() {
-    super("Closure review module did not expose the expected test seam.");
-    this.name = "ClosureModuleShapeError";
-  }
-}
-
-const closureModuleKeys = [
-  "evaluateClosureReviewInput",
-  "renderClosureReviewMarkdown",
-  "writeClosureReviewOutputs",
-] as const satisfies readonly (keyof ClosureModule)[];
-
-const isClosureModule = (value: unknown): value is ClosureModule =>
-  Predicate.isObjectOrArray(value) &&
-  closureModuleKeys.every((key) => typeof Reflect.get(value, key) === "function");
-
-const loadClosureModule = async (): Promise<ClosureModule> => {
-  const moduleUrl = new URL("../../../scripts/closure-review.ts", import.meta.url);
-  const loaded: unknown = await import(moduleUrl.href);
-  if (!isClosureModule(loaded)) throw new ClosureModuleShapeError();
-  return loaded;
-};
-
-const { evaluateClosureReviewInput, renderClosureReviewMarkdown, writeClosureReviewOutputs } =
-  await loadClosureModule();
 
 let tempDir: string;
 

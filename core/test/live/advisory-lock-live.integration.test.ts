@@ -20,7 +20,6 @@ import { ScenarioContextFactory, type ScenarioRunResult } from "@lando/core/test
 import { makeLandoPaths } from "@lando/paths";
 import { Effect, Fiber, Option, Schema } from "effect";
 
-import { withEnvVar } from "../_support/temp-cwd.ts";
 import { isScannerLiveEligible, managedProviderSocketPath } from "./scanner-live-fixture.ts";
 
 const binary = resolve(process.env.LANDO_SCENARIO_E2E_BINARY ?? join(import.meta.dir, "../../dist/lando"));
@@ -143,8 +142,7 @@ const appLockHolderPid = (app: string): number => {
   throw new Error(`No app lock record names ${app}.`);
 };
 
-const envFor = (name: string, value: string, run: Effect.Effect<ScenarioRunResult, unknown>) =>
-  Effect.promise(() => withEnvVar(name, value, () => Effect.runPromise(run)));
+const lockTimeout = (milliseconds: number) => ({ env: { LANDO_LOCK_TIMEOUT_MS: String(milliseconds) } });
 
 describe.serial("live advisory app locks", () => {
   test.skipIf(prerequisite !== undefined)(
@@ -169,7 +167,7 @@ describe.serial("live advisory app locks", () => {
               yield* waitForFile(ctx.testDir, HOLDING);
 
               // When a stop has no budget, it fails at once without announcing a wait.
-              const zero = yield* envFor("LANDO_LOCK_TIMEOUT_MS", "0", ctx.runCli(["stop", "--format=json"]));
+              const zero = yield* ctx.runCli(["stop", "--format=json"], lockTimeout(0));
               expect(zero.exitCode).not.toBe(0);
               expect(Schema.decodeUnknownSync(ErrorEnvelope)(zero.stdout).error).toMatchObject({
                 _tag: "AppLockTimeoutError",
@@ -178,11 +176,7 @@ describe.serial("live advisory app locks", () => {
 
               // When a second start has a short budget, its JSON stream announces the holder once and
               // ends with the timeout.
-              const waited = yield* envFor(
-                "LANDO_LOCK_TIMEOUT_MS",
-                "1500",
-                ctx.runCli(["start", "--format=json"]),
-              );
+              const waited = yield* ctx.runCli(["start", "--format=json"], lockTimeout(1500));
               expect(waited.exitCode).not.toBe(0);
               expect(lockWaits(waited)).toEqual([
                 expect.objectContaining({
@@ -199,7 +193,7 @@ describe.serial("live advisory app locks", () => {
               });
 
               // And human output names the holder and the tagged failure, not an internal error.
-              const human = yield* envFor("LANDO_LOCK_TIMEOUT_MS", "1500", ctx.runCli(["stop"]));
+              const human = yield* ctx.runCli(["stop"], lockTimeout(1500));
               expect(human.exitCode).not.toBe(0);
               expect(human.stderr).toContain(`Waiting for lando start in ${name} to finish`);
               expect(human.stderr).toContain("code: AppLockTimeoutError");
@@ -254,11 +248,7 @@ describe.serial("live advisory app locks", () => {
               yield* waitForFile(alpha.testDir, HOLDING);
 
               // When beta restarts while alpha is still starting, it does not wait for alpha.
-              const restarted = yield* envFor(
-                "LANDO_LOCK_TIMEOUT_MS",
-                "60000",
-                beta.runCli(["restart", "--format=json"]),
-              );
+              const restarted = yield* beta.runCli(["restart", "--format=json"], lockTimeout(60000));
               expect(restarted.exitCode, restarted.stdout).toBe(0);
               expect(lockWaits(restarted)).toEqual([]);
 
@@ -304,11 +294,7 @@ describe.serial("live advisory app locks", () => {
               yield* waitForFile(alpha.testDir, HOLDING);
 
               // When beta starts on the same cache, it does not wait for alpha's start to finish.
-              const started = yield* envFor(
-                "LANDO_LOCK_TIMEOUT_MS",
-                "60000",
-                beta.runCli(["start", "--format=json"]),
-              );
+              const started = yield* beta.runCli(["start", "--format=json"], lockTimeout(60000));
               expect(started.exitCode, started.stdout).toBe(0);
               expect(lockWaits(started)).toEqual([]);
 

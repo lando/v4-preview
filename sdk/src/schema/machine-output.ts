@@ -132,19 +132,29 @@ export const TaggedErrorJson = Schema.StructWithRest(
 
 /** JSON envelope for `--format json` (and the terminal `result` stream frame). `apiVersion` changes only on breaking envelope edits. */
 export const CommandResultEnvelope = Schema.Struct({
-  apiVersion: Schema.Literal("v4"),
-  command: Schema.String,
-  ok: Schema.Boolean,
-  result: Schema.optionalKey(Schema.Unknown),
+  apiVersion: Schema.Literal("v4").annotate({ description: "Machine output envelope schema version." }),
+  command: Schema.String.annotate({ description: "Canonical command identifier that produced this result." }),
+  ok: Schema.Boolean.annotate({ description: "Whether the command succeeded." }),
+  result: Schema.optionalKey(Schema.Unknown).annotate({
+    description: "Command-specific structured result payload on success.",
+  }),
   output: Schema.optionalKey(CommandOutput).annotate({
     description: "Bounded redacted command output tail.",
   }),
-  error: Schema.optionalKey(TaggedErrorJson),
-  warnings: Schema.Array(CommandWarning),
-  deprecations: Schema.Array(DeprecationUse),
+  error: Schema.optionalKey(TaggedErrorJson).annotate({
+    description: "Structured tagged error payload when ok is false.",
+  }),
+  warnings: Schema.Array(CommandWarning).annotate({
+    description: "Non-fatal structured warnings emitted during execution.",
+  }),
+  deprecations: Schema.Array(DeprecationUse).annotate({
+    description: "Deprecated surfaces observed during execution.",
+  }),
   trace: Schema.optionalKey(CommandTrace).annotate({
     description: "Optional command-invocation timing tree when tracing is enabled.",
   }),
+}).annotate({
+  description: "Versioned machine-output envelope returned by `--format=json` and streaming result frames.",
 });
 export type CommandResultEnvelope = typeof CommandResultEnvelope.Type;
 
@@ -162,7 +172,9 @@ export const StreamFrame = Schema.Union([
   }),
   Schema.TaggedStruct("event", { event: Schema.String, payload: Schema.Unknown }),
   Schema.TaggedStruct("result", { envelope: CommandResultEnvelope }),
-]);
+]).annotate({
+  description: "One newline-delimited JSON frame emitted by streaming CLI commands.",
+});
 export type StreamFrame = typeof StreamFrame.Type;
 
 /** Schema type a streaming command declares for its per-line `StreamFrame`s. */

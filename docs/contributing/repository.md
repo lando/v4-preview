@@ -221,9 +221,8 @@ The Biome 2 reformat commit is listed in `.git-blame-ignore-revs`. Set
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` once to skip it in
 `git blame`; GitHub's blame view applies the file automatically.
 
-Markdown and YAML stay outside Biome's scope. Enabling them would rewrite
-workflow YAML that codegen owns, and this repository has no Markdown formatter
-contract yet.
+Markdown and YAML stay outside Biome's scope. Edit workflow YAML directly in
+`.github/workflows/` and local actions in `.github/actions/`.
 
 ## Keep development and release artifacts distinct
 

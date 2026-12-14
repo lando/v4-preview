@@ -42,6 +42,11 @@ const readCliTelemetry = async (): Promise<boolean> => {
 };
 
 describe("CLI runtime telemetry precedence", () => {
+  test("the test preload disables telemetry in the CLI runtime", async () => {
+    expect(resolveCliTelemetryState()).toEqual({ enabled: false, source: "env" });
+    await expect(readCliTelemetry()).resolves.toBe(false);
+  });
+
   test("cold telemetry reads honor config.d", async () => {
     await withEnv({}, async (dir) => {
       // Given conflicting main-file and drop-in telemetry settings.

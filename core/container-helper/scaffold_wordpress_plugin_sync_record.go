@@ -20,6 +20,8 @@ type wordpressPluginSyncRecord struct {
 	Pending        bool                          `json:"pending,omitempty"`
 	WordPress      string                        `json:"wordpress"`
 	URL            string                        `json:"url"`
+	Kind           string                        `json:"kind"`
+	Slug           string                        `json:"slug"`
 	Database       wordpressPluginDatabaseRecord `json:"database"`
 	Admin          wordpressPluginAdminRecord    `json:"admin"`
 	ComposerDigest string                        `json:"composerDigest,omitempty"`
@@ -51,10 +53,6 @@ func (record wordpressPluginSyncRecord) valid() bool {
 		record.Admin.User != "" &&
 		record.Admin.Email != "" &&
 		record.Admin.Password != ""
-}
-
-func (record wordpressPluginSyncRecord) sameDatabase(other wordpressPluginDatabaseRecord) bool {
-	return record.Database == other
 }
 
 func (record wordpressPluginSyncRecord) hasPendingAdmin() bool {

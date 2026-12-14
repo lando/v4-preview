@@ -95,7 +95,6 @@ test.skipIf(process.platform === "win32").each(["bearer", "basic", "password"] a
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_USER_CACHE_ROOT: join(root, "cache"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
-        LANDO_TELEMETRY: "off",
       };
       const run = async (argv: readonly string[], overrides: Record<string, string> = {}, cwd = root) => {
         const child = Bun.spawn([process.execPath, cli, ...argv, "--format=json"], {

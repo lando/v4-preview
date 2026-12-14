@@ -155,6 +155,12 @@ yet. Selection and loading errors appear as their own findings.
 
 If doctor names a host prerequisite, fix it and rerun `lando setup`. If the managed runtime still cannot install and you have working system Docker, run `lando setup --provider=docker`. See [Pick a container provider](../setup/provider-selection.mdx).
 
+## Check your global Git ignore rules
+
+Run `lando doctor --section lando-roots` from any directory. With Git on your `PATH`, the `git-global-ignore` check warns if your global ignore file no longer covers a [personal Landofile](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git). For example, a later `!.lando.local.*` rule makes both local overrides visible to Git again. Even with `--fix`, doctor leaves the file alone.
+
+Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and file permissions. If you edited the Lando block, review it and add any missing rules yourself.
+
 ## Fix Lando files owned by root
 
 Running `lando` with `sudo` can leave files under Lando's data, config, and cache directories that belong to root, and your later runs cannot write them. Lando refuses to run as `sudo lando ...` against your own files, but files from older versions or from commands that ran as root can remain. The `lando-roots` section checks for them:
@@ -191,11 +197,52 @@ Doctor checks installed providers' records without selecting a provider or build
 
 Each `applied-state` warning gives the file's `path` and `reason` (`newer-version` or `unreadable`), plus `writtenBy` and format versions when available. Lando won't change the resources that file protects. Leave newer files in place and run the build that wrote them, or upgrade an installer-managed binary with `lando update`. For damaged files, restore a readable copy from a trusted backup.
 
+## Find saved template runs
+
+If Lando says a saved template run owns your destination, inspect it without starting a provider:
+
+```sh
+lando doctor --section template-runs
+```
+
+Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
+
+This section does not resume or undo a run, even with `--fix`. It reports unreadable journals and warns if it stops before checking every candidate.
+
 ## Inspect leftover snapshot images
 
 Read the orphan report before deleting anything. Without `--prune`, this command only reports candidates:
 
 <Guide>
+  <Scenario id="global-ignore-diagnosis" render={false} reason="Detect deleted and negated global rules without an app and leave the file alone under --fix.">
+    <Step name="diagnose-missing-coverage">
+      <Run runtime="library" displayCode="" code={`const check = ["doctor", "--section", "lando-roots", "--format=json"];
+const options = { env: { GIT_CONFIG_NOSYSTEM: "1" } };
+if (Bun.which("git")) {
+  const file = join(context.testDir, "host", "xdg", "git", "ignore");
+  const rules = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"];
+  yield* Effect.promise(() => Bun.write(file, rules.join("\n")));
+  const before = yield* context.runCli(check, options);
+  expect(JSON.parse(before.stdout).result.checks).toContainEqual(expect.objectContaining({ name: "git-global-ignore", status: "pass" }));
+  for (const [changed, missing] of [
+    [rules.slice(1).join("\n"), ".lando.local.yml"],
+    [[...rules, "!.lando.local.*"].join("\n"), ".lando.local.yml, .lando.local.ts"],
+  ] as const) {
+    yield* Effect.promise(() => Bun.write(file, changed));
+    const after = yield* context.runCli([...check, "--fix"], options);
+    expect(after.exitCode, after.stderr).toBe(0);
+    expect(JSON.parse(after.stdout).result.checks).toContainEqual(expect.objectContaining({
+      name: "git-global-ignore", status: "warn", recovery: "manual",
+      context: expect.objectContaining({ missing }),
+      solutions: [expect.objectContaining({ command: "lando setup" })],
+    }));
+    expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(changed);
+  }
+} else {
+  expect((yield* context.runCli(check, options)).exitCode).toBe(0);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="bounded-doctor-json" render={false} reason="Verify bounded report structure without depending on installed host state.">
     <Step name="read-one-check">
       <Run runtime="library" displayCode="lando doctor --section mcp --format=json --limit 1" code={`const run = yield* context.runCli(["doctor", "--section", "mcp", "--format=json", "--limit", "1"]);
@@ -238,6 +285,24 @@ expect(run.exitCode).toBe(0);
 expect(report.checks.some((check: { readonly section: string; readonly name: string; readonly status: string }) => check.section === "state-compatibility" && check.name === "state-compatibility" && check.status === "pass")).toBe(true);
 expect(report.checks.every((check: { readonly section: string }) => check.section === "global-config" || check.section === "state-compatibility")).toBe(true);
 expect(report.skipped).toEqual([]);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal inventory without a provider or repair.">
+    <Step name="inspect-template-run-journal">
+      <Run runtime="library" displayCode="lando doctor --section template-runs" code={`const data = join(context.testDir, "template-run-data");
+const file = join(data, "template-runs", "f".repeat(64), "journal.json");
+const args = ["doctor", "--section", "template-runs", "--format=json"];
+const options = { env: { LANDO_USER_DATA_ROOT: data } };
+const clean = yield* context.runCli(args, options);
+expect(clean.exitCode).toBe(0);
+expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
+const unreadable = "{private-template-data";
+yield* Effect.promise(() => Bun.write(file, unreadable));
+const check = yield* context.runCli([...args, "--fix"], options);
+expect(check.exitCode).toBe(0);
+expect(JSON.parse(check.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" });
+expect(check.stdout).not.toContain("private-template-data");
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);`} />
     </Step>
   </Scenario>
   <Scenario id="listeners-no-plan" render={false} reason="The test provider cannot observe real container listeners; verify the no-applied-plan skip instead.">
@@ -526,7 +591,7 @@ Each check has a `section`, a `name`, a `status` (`pass`, `warn`, or `fail`), a 
 
 Repeatable findings have a `subject`, such as an app root, journal path, or container name. Grouped text rows show up to three subjects and the number remaining, falling back to finding names when subjects are absent. Text shows the first three items of each context array unless you use `--all`, `--status`, or `--limit`, which print every record in full; it never splits scalar strings at commas. JSON and YAML preserve full arrays.
 
-The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
+The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-runs`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
 
 ```sh
 lando doctor --format=json | jq '.result.checks[] | select(.section == "subsystems")'

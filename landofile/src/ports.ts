@@ -1,8 +1,10 @@
+import type { GitFileState } from "@lando/git/git-file-states";
+import type { SnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
-import type { ManagedFileTransactionGuard, StateStoreShape } from "@lando/sdk/services";
+import type { StateStoreShape } from "@lando/sdk/services";
 import type { SourceTransports } from "@lando/source-acquisition";
-import type { Context, Effect } from "effect";
+import type { Effect } from "effect";
 
 /**
  * Runtime ports for Landofile resolution. Remote acquisition goes through
@@ -23,8 +25,7 @@ export interface LandofileRuntimePorts {
   ) => Effect.Effect<ReadonlyMap<string, GitFileState>>;
 }
 
-/** `tracked` is in the index; `untracked` would be added by `git add -A`; `ignored` never is. */
-export type GitFileState = "tracked" | "untracked" | "ignored";
+export type { GitFileState } from "@lando/git/git-file-states";
 
 export interface TemplateEngineInputs {
   readonly modules: ReadonlyArray<LandoPluginModule>;
@@ -34,7 +35,7 @@ export interface TemplateEngineInputs {
 export interface LandofileRuntimeInputs {
   /** Read cached include snapshots without acquiring or publishing new sources or lock pins. */
   readonly readOnly?: boolean;
-  readonly transactionGuard?: Context.Service.Shape<typeof ManagedFileTransactionGuard>;
+  readonly snapshotBoundary?: SnapshotBoundary;
   readonly stateStore?: StateStoreShape;
   readonly ports: LandofileRuntimePorts;
   readonly templates: TemplateEngineInputs;

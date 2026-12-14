@@ -300,6 +300,13 @@ expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
       <Run command="lando scratch:destroy dropped-mount" />
     </Step>
   </Scenario>
+  <Scenario id="git-scratch-locator" render={false} reason="Reject invalid Git sources before reserving a scratch, including when failed scratches are retained.">
+    <Step name="refuse-before-reservation">
+      <Run command="lando scratch:start --from git+file:///recipes.git@bad..ref --yes --detach --keep-on-failure --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: '"operation":\\s*"acquire"' }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: '"result":\\s*\\[\\s*\\]' } }} />
+    </Step>
+  </Scenario>
   <Scenario id="invalid-targeted-mount-precedes-missing-source" render={false} reason="A relative or root target is refused before a missing --source is resolved and creates no scratch">
     <Step name="reject-invalid-targets">
       <UseFixture name="cwd-destroy-source" />

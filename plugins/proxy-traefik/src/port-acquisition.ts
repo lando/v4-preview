@@ -249,4 +249,4 @@ export const chooseHelperBindPorts = (input: {
 };
 
 export type { ForwardProbeRole } from "./port-acquisition-bind.ts";
-export { probeBind, probeForward, probeTcpOpen } from "./port-acquisition-bind.ts";
+export { probeBind, probeForward } from "./port-acquisition-bind.ts";

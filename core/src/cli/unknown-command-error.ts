@@ -21,7 +21,7 @@ export interface UnknownCommandGuidance {
 }
 
 /**
- * Remediation for a reserved name no registered built-in answers yet, such as `create` or an unknown
+ * Remediation for a reserved name no registered built-in answers yet, such as an unknown
  * `scratch:*` command: the name stays Lando's, so no task or plugin answers it either.
  */
 export const reservedNameGuidance = (token: string): UnknownCommandGuidance | undefined => {

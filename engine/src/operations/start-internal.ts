@@ -1,4 +1,5 @@
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import { ensureConsistentRoot } from "@lando/landofile/service";
 import type { RedactionService } from "@lando/redaction/service";
 import type { StartAppError as SdkStartAppError, StartAppOptions, StartAppResult } from "@lando/sdk/app";
 import { causeRemediation } from "@lando/sdk/command-result";
@@ -22,7 +23,6 @@ import {
   type FileSystem,
   type GlobalAppService,
   type LandofileService,
-  ManagedFileTransactionGuard,
   type PathsService,
   type PluginRegistry,
   RouterService,
@@ -97,7 +97,6 @@ type StartAppServices =
   | FileSystem
   | GlobalAppService
   | LandofileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PluginRegistry
   | PrivateFileAccessService
@@ -113,7 +112,7 @@ const now = () => DateTime.nowUnsafe();
 
 /** Private preflight shared by start, restart, and rebuild before any app hook or provider action. */
 export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
-  ManagedFileTransactionGuard.pipe(Effect.flatMap((guard) => guard.ensureConsistent(String(target.root))));
+  ensureConsistentRoot(String(target.root));
 
 /**
  * Verify saved accelerated ownership and clear a prior drain before init hooks can write. A

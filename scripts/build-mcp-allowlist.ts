@@ -18,9 +18,13 @@
  */
 import { resolve } from "node:path";
 
-import { computeMcpDefaultAllowlist } from "@lando/mcp/allowlist";
-import { builtInCommandEntries } from "../core/src/cli/built-in-command-registry.ts";
-import { mcpRegistryFromBuiltIns } from "../core/src/cli/commands/meta/mcp.ts";
+import {
+  assertMcpAllowlistSafe,
+  computeMcpDefaultAllowlist,
+  isAppConfigMcpUnsafeId,
+  isMcpNeverAllowed,
+} from "@lando/mcp/allowlist";
+import { APP_CONFIG_MCP_META, BUILT_IN_COMMAND_META } from "../core/src/cli/built-in-command-meta.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 
@@ -32,11 +36,7 @@ const HEADER = `/**
  *
  * Regenerate via \`bun run scripts/build-mcp-allowlist.ts\`.
  *
- * Source of truth: built-in specs and bundled plugin descriptors with \`mcpAllowed: true\`.
- *
- * This is deliberately a literal-data module with no command or Effect imports,
- * so a consumer can read the default MCP allowlist without pulling the compiled
- * CLI command graph into scope (a cold-start regression).
+ * Source of truth: pure built-in command metadata and bundled plugin descriptors with \`mcpAllowed: true\`.
  */`;
 
 const renderModule = (ids: ReadonlyArray<string>): string => {
@@ -47,8 +47,14 @@ const renderModule = (ids: ReadonlyArray<string>): string => {
 };
 
 const main = async (): Promise<void> => {
-  const specs = mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.map((entry) => entry.spec);
-  const ids = computeMcpDefaultAllowlist([...specs, ...BUNDLED_COMMAND_DESCRIPTORS]);
+  const builtInSpecs = BUILT_IN_COMMAND_META.flatMap((meta) => {
+    if (isMcpNeverAllowed(meta.id)) return [];
+    assertMcpAllowlistSafe(meta);
+    if (isAppConfigMcpUnsafeId(meta.id) && meta.id !== "app:config") return [];
+    if (meta.id === "app:config") return [...APP_CONFIG_MCP_META];
+    return [meta];
+  });
+  const ids = computeMcpDefaultAllowlist([...builtInSpecs, ...BUNDLED_COMMAND_DESCRIPTORS]);
   await writeFormattedOutput(OUTPUT, renderModule(ids));
   console.log(`[build-mcp-allowlist] wrote ${OUTPUT} (${ids.length} tools)`);
 };

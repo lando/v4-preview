@@ -13,12 +13,10 @@ const knownConsumerPaths = [
   "README.md",
   ".github/pull_request_template.md",
   "AGENTS.md",
-  "scripts/build-release-workflow.ts",
   ".github/workflows/release.yml",
   "core/test/build/ci-runbook.test.ts",
   "core/test/build/branch-protection.test.ts",
   "core/test/build/paths-package-decision.test.ts",
-  "core/test/scripts/codegen-ci.test.ts",
 ] as const;
 
 describe("contributing docs", () => {

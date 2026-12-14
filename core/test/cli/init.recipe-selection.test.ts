@@ -176,7 +176,6 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
       );
       const result = await initApp({
         cwd: dir,
-        full: false,
         interaction,
       });
       expect(result.appName).toBe("valid-app");
@@ -193,7 +192,6 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
       const { prompter, calls } = fakePrompter({ name: "bypass-app" });
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "empty",
         interaction: prompter,
       });
@@ -220,15 +218,28 @@ describe("lando init — non-interactive recipe selection (US-031 AC2)", () => {
     });
   });
 
-  test("subprocess: --no-interactive without --recipe defaults to node-postgres", async () => {
+  test("rejects the retired --full flag before writing", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await runCli(["init", "--full", "--no-interactive", "--format=json"], dir);
+      expect(result.exitCode).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        error: { _tag: "UnknownCliFlagError", flag: "--full" },
+      });
+      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(false);
+    });
+  });
+
+  test("subprocess: --no-interactive without --recipe defaults to empty", async () => {
     await withTempCwd(async (dir) => {
       const result = await runCli(["init", "--no-interactive", "--answer=name=default-ci"], dir);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).not.toContain("Pick a recipe");
       expect(result.stderr).not.toContain("Pick a recipe");
       expect(result.stdout).toContain("Created default-ci at");
-      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(true);
-      expect(await Bun.file(join(dir, "server.js")).exists()).toBe(true);
+      expect(await Bun.file(join(dir, ".lando.yml")).text()).toContain("  id: empty\n");
+      expect(await Bun.file(join(dir, "server.js")).exists()).toBe(false);
+      expect(await Bun.file(join(dir, "package.json")).exists()).toBe(false);
     });
   });
 
@@ -239,7 +250,7 @@ describe("lando init — non-interactive recipe selection (US-031 AC2)", () => {
       expect(result.stdout).not.toContain("Pick a recipe");
       expect(result.stderr).not.toContain("Pick a recipe");
       expect(result.stdout).toContain("Created yes-app at");
-      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(true);
+      expect(await Bun.file(join(dir, ".lando.yml")).text()).toContain("  id: empty\n");
     });
   });
 });

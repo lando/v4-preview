@@ -19,7 +19,7 @@ import {
 } from "@lando/sdk/services";
 import { makeTestCertificateAuthority, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup";
 import { readSetupReadiness, writeSetupReadiness } from "../../src/cli/commands/setup-readiness";
 
 test.each(["provider", "ca", "selection-failure", "selection-defect"] as const)(

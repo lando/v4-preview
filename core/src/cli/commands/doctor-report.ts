@@ -1,7 +1,7 @@
 import { Context, Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { interruptOnAbort } from "../interrupt-on-abort";
 import type { DoctorOptions, DoctorSectionResult } from "./doctor";
-import { interruptOnAbort } from "./doctor-abort";
 import type {
   DoctorProvider,
   DoctorReport,
@@ -31,8 +31,8 @@ import { resolveSecretsRedactor } from "./secrets-redactor";
 
 export type { DoctorReport } from "./doctor-contract";
 export { DoctorReportSchema } from "./doctor-contract";
-export { type DoctorRenderOptions, buildDoctorReportSummary, renderDoctorReport } from "./doctor-render-text";
-export { doctorCompletion, makeDoctorReport, summarizeDoctorChecks } from "./doctor-report-model";
+export { buildDoctorReportSummary, renderDoctorReport } from "./doctor-render-text";
+export { doctorCompletion, makeDoctorReport } from "./doctor-report-model";
 
 /** A section's deferred fix, attributed to its report section. */
 interface DoctorSectionFix extends DoctorDeferredFix {

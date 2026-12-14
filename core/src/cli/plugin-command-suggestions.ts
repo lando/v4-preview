@@ -2,7 +2,7 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { closestKeys } from "@lando/sdk/schema";
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { suggestCommandForSuffix } from "./built-in-command-registry";
-import { isHelpTopic } from "./cold-help-rows";
+import { isHelpTopic } from "./cold-help";
 import type { CommandCatalog, CommandCatalogEntry } from "./command-catalog";
 import {
   UNKNOWN_COMMAND_FALLBACK,
@@ -28,7 +28,7 @@ export const namespaceHint = (token: string, catalog: CommandCatalog | undefined
 };
 
 const suggestable = (entry: CommandCatalogEntry | undefined): entry is CommandCatalogEntry =>
-  entry !== undefined && !entry.hidden && entry.deferred === undefined;
+  entry !== undefined && !entry.hidden && entry.unavailable === undefined;
 
 /**
  * Routable spellings nearest to what was typed, best first: space-separated

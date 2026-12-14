@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
-import type { Dirent } from "node:fs";
 import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { RootContent } from "mdast";
+import type { Nodes, RootContent } from "mdast";
 import { toMarkdown } from "mdast-util-to-markdown";
+import { discoverRecipeSources } from "./guides/discovery.ts";
 import { elementChildren, propsOf } from "./guides/mdx.ts";
 import type { GuideScenarioAst, GuideStepComponent, GuideStepNode, GuideVariant } from "./guides/model.ts";
 import { parseGuideScenarioAst } from "./guides/parser.ts";
@@ -117,6 +117,16 @@ export const stripRecipeReadme = (sourcePath: string, content: string): Readonly
   const guide = parseGuideScenarioAst(sourcePath, content);
   const guideNode = elementChildren(guide.root).find((child) => child.name === "Guide");
   const verbatim = guideNode !== undefined && propsOf(guideNode, sourcePath).scaffoldStrip === false;
+  if (!verbatim) {
+    // All variants share this tree and live one directory deeper than the source.
+    const pending: Nodes[] = [guide.root];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (node.type === "link" || node.type === "definition" || node.type === "image") {
+        if (node.url !== "" && !/^(?:[/?#]|[a-z][a-z\d+.-]*:)/iu.test(node.url)) node.url = `../${node.url}`;
+      }
+      if ("children" in node) pending.push(...node.children);
+    }
+  }
   return variantsOf(guide).map((variant) => {
     const fileName =
       variant === undefined || variant.pairs.length === 0
@@ -139,20 +149,9 @@ export const stripRecipeReadme = (sourcePath: string, content: string): Readonly
 };
 
 export const discoverRecipeReadmeMdxFiles = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> => {
-  let entries: ReadonlyArray<Dirent<string>>;
-  try {
-    entries = await readdir(resolve(root, "recipes"), { withFileTypes: true });
-  } catch (cause) {
-    if (isNotFound(cause)) return [];
-    throw cause;
-  }
-  const candidates = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => `recipes/${entry.name}/README.mdx`);
-  const existing = await Promise.all(
-    candidates.map(async (path) => ((await Bun.file(resolve(root, path)).exists()) ? path : undefined)),
-  );
-  return existing.filter((path): path is string => path !== undefined).sort((a, b) => a.localeCompare(b));
+  return (await discoverRecipeSources(root))
+    .filter((path) => path.endsWith(".mdx"))
+    .sort((a, b) => a.localeCompare(b));
 };
 export const buildRecipeReadmes = async (
   root = REPO_ROOT,

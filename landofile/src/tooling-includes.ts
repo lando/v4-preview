@@ -24,7 +24,6 @@ import { resolveEntries } from "./tooling-include-tree.ts";
 import type { ToolingIncludeError, ToolingSourceContext } from "./tooling-source.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
-export { hasToolingIncludes } from "./tooling-include-entries.ts";
 export type { ToolingIncludeError } from "./tooling-source.ts";
 
 export interface ResolveToolingIncludesOptions {

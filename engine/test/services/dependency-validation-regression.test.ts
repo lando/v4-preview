@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ServiceName } from "@lando/sdk/schema";
+import { CLONED_SERVICE_PROVENANCE_KEY, ServiceName } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 
 import { validateServiceDependencies } from "../../src/services/dependency-validation.ts";
@@ -57,6 +57,42 @@ test("reports a self dependency as a one-edge cycle", async () => {
       "Dependency cycle detected: web --[service_started]--> web. Remove or redirect one dependency edge; required: false does not break a dependency cycle.",
     issues: [{ path: ["services", "web", "depends_on"] }],
   });
+});
+
+test.each([
+  { target: "worker", cycle: "worker --[service_started]--> worker" },
+  { target: "db", cycle: "db --[service_started]--> worker --[service_started]--> db" },
+])("locates a derived cycle through $target at the source dependency", async ({ target, cycle }) => {
+  const edge = { service: target, condition: "service_started", required: true };
+  const services = {
+    web: { dependsOn: [edge] },
+    ...(target === "db"
+      ? { db: { dependsOn: [{ service: "worker", condition: "service_started", required: true }] } }
+      : {}),
+    worker: { dependsOn: [edge], provenance: { derivedFrom: "web" } },
+  };
+
+  const error = await Effect.runPromise(Effect.flip(validateServiceDependencies("/app", services)));
+
+  expect(error.issues).toMatchObject([{ path: ["services", "web", "depends_on"] }]);
+  expect(error.message).toContain(cycle);
+});
+
+test("keeps a generated companion's cycle path even with inherited derived provenance", async () => {
+  const services = {
+    worker: { dependsOn: [{ service: "companion", condition: "service_started", required: true }] },
+    companion: {
+      dependsOn: [{ service: "worker", condition: "service_started", required: true }],
+      provenance: {
+        derivedFrom: "web",
+        [CLONED_SERVICE_PROVENANCE_KEY]: { from: "worker", feature: "companion-feature" },
+      },
+    },
+  };
+
+  const error = await Effect.runPromise(Effect.flip(validateServiceDependencies("/app", services)));
+
+  expect(error.issues).toMatchObject([{ path: ["services", "companion", "depends_on"] }]);
 });
 
 test("treats __proto__ as missing unless it is an own service property", async () => {

@@ -94,7 +94,6 @@ for (const provider of providers)
           LANDO_CONFIG__default_provider_id: provider.id,
           LANDO_TEST_PODMAN_SOCKET: undefined,
           DOCKER_HOST: `unix://${provider.socketPath}`,
-          LANDO_TELEMETRY_ENABLED: "false",
         };
         const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
         const command = binary === undefined ? ([process.execPath, cliEntry] as const) : ([binary] as const);

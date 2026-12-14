@@ -316,17 +316,20 @@ const init = yield* context.runCli("lando init . --recipe django --name=django-e
 expect(init.exitCode, init.stdout).toBe(0);
 const setEnv = yield* context.runCli("lando app:config:set services.web.environment.DJANGO_SETTINGS_MODULE config.settings");
 expect(setEnv.exitCode, setEnv.stdout).toBe(0);
+const worker = yield* context.runCli("lando app:config:set services.worker '{from: web, command: python jobs.py}' --type yaml");
+expect(worker.exitCode, worker.stdout).toBe(0);
 yield* Effect.promise(() => Bun.write(join(context.testDir, "pytest.ini"), "[pytest]\nDJANGO_SETTINGS_MODULE = mysite.test_settings\n"));
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);
 const lintBody = JSON.parse(lint.stdout).result;
 expect(lintBody.valid).toBe(true);
-expect(lintBody.violations).toContainEqual(expect.objectContaining({
+const settings = lintBody.violations.filter((finding: { rule: string }) => finding.rule === "service.framework-env");
+expect(settings).toEqual([expect.objectContaining({
   rule: "service.framework-env",
   reason: "django-settings-module",
   severity: "warning",
   path: ["services", "web", "environment", "DJANGO_SETTINGS_MODULE"],
-}));
+})]);
 const start = yield* context.runCli("lando start --format=json");
 expect(start.exitCode, start.stderr).toBe(0);
 const startEnvelope = JSON.parse(start.stdout.trim().split("\n").at(-1) ?? "{}").envelope;

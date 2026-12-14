@@ -4,6 +4,7 @@ import {
   bunShellFrontMatterCoordinates,
   inspectBunShellScripts,
 } from "@lando/landofile/bun-sh-discovery";
+import { projectHostScript } from "@lando/landofile/project-host-inventory";
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
@@ -109,6 +110,17 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
       source: { layer: "script", file, path: [] },
       message: error.message,
       suggestion: error.remediation,
+    });
+  }
+  for (const file of inspection.discoveredPaths) {
+    const { kind, path, source } = projectHostScript(file);
+    findings.push({
+      rule: "landofile.host-access",
+      reason: kind,
+      severity: "info",
+      path,
+      source,
+      message: "Project declares a host script.",
     });
   }
   return findings;

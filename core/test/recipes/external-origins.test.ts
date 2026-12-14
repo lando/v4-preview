@@ -19,7 +19,6 @@ const fixture = async () => {
     recipe: join(root, "external"),
     options: {
       cwd: root,
-      full: false,
       name: "origin-app",
       destination: join(root, "app"),
       nonInteractive: true,

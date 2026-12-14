@@ -273,7 +273,6 @@ describe("start progress topology", () => {
 
     const parentId = startFileSyncTreeId(String(plan.id));
     const setupId = startChildTaskId(parentId, "setup");
-    const tags = harness.events.map((event) => event._tag);
     const treeStart = harness.events.findIndex(
       (event) => event._tag === "task.tree.start" && event.parentId === parentId,
     );
@@ -294,8 +293,10 @@ describe("start progress topology", () => {
     expect(detail).toBeGreaterThan(taskStart);
     expect(taskComplete).toBeGreaterThan(detail);
     expect(treeComplete).toBeGreaterThan(taskComplete);
-    expect(tags.filter((tag) => tag === "task.tree.start").length).toBeGreaterThan(1);
-    expect(startOwnedParentIds(harness.events).every((id) => id === parentId)).toBe(true);
+    expect(byTag(harness.events, "task.tree.start").map((event) => event.parentId)).toEqual([
+      parentId,
+      applyTreeId(String(plan.id)),
+    ]);
   });
 
   test("fails before apply when the live adapter becomes unavailable", async () => {

@@ -51,7 +51,9 @@ How the pieces combine:
 - `messages` prints the parent's next steps before the child's. A message doesn't run a command.
 - Scalar metadata (`title`, `description`, `version`, and the rest) comes from the child.
 
-`extends` accepts a bundled id, a relative path to another local recipe, or a remote reference like `github:acme/lando-recipes/drupal@v2.1.0`. A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A local parent may use `recipe.ts`. Lando asks before it evaluates that TypeScript on your host. A remote parent must use `recipe.yml`. If a remote parent on a branch or tag can't be refreshed because of a temporary network failure, Lando uses the commit it cached earlier and reports warning `LANDO_RECIPE_SOURCE_STALE`.
+`extends` accepts a bundled id, a local directory, or a remote reference. Use `./` or `../` for a relative path. For example, `./acme/base` reads a local directory, but `acme/base` selects a GitHub repository. The same [Git references as init](../cli/init-from-remote.mdx#git) work here: `github:acme/lando-recipes/drupal@v2.1.0` and `https://github.com/acme/lando-recipes.git@v2.1.0#drupal` both select the `drupal` directory at `v2.1.0`.
+
+A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A local parent may use `recipe.ts`. Lando asks before it evaluates that TypeScript on your host. A remote parent must use `recipe.yml`. If a remote parent on a branch or tag can't be refreshed because of a temporary network failure, Lando uses the commit it cached earlier and reports warning `LANDO_RECIPE_SOURCE_STALE`.
 
 ## Describe the combined recipe
 
@@ -73,6 +75,19 @@ lando init --recipe=./ --name=demo-app --yes
 `valid` is `true` and `readiness` is `ready`. Init creates `demo-app/` with `.lando.yml` and `extra.txt`. From inside `demo-app/`, `lando app:config --format=json` shows the combined result: `appserver.webroot` is `web`, and the inherited `database` service is `mariadb:11.4`.
 
 <Guide>
+  <Scenario id="git-parent-locator" render={false} reason="A Git URL in extends is checked before the parent is fetched.">
+    <Step name="refuse-invalid-parent-ref">
+      <Run runtime="library" displayCode="lando meta recipes validate ./child --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, "child", "recipe.yml"), [
+  "id: child", "title: Child", "description: Inherits a Git recipe.", "version: 1.0.0",
+  "extends: file:///recipes.git@bad..ref#base", "config: {}", "",
+].join("\n")));
+const result = yield* context.runCli("lando meta recipes validate ./child --format=json");
+expect(result.exitCode).toBe(1);
+expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError", kind: "clone-failed" });
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="describe-and-validate-lamp-child" render>
     <Step name="describe-combined">
       <UseFixture name="lamp-child" />

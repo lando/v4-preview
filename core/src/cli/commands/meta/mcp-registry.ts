@@ -14,7 +14,8 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { BUILT_IN_COMMAND_FACTS } from "../../built-in-command-facts";
-import { appConfigMcpSpecs } from "../../command-specs/app/config";
+import { builtInMeta } from "../../built-in-command-meta";
+import { appConfigMcpSpecs } from "../../command-specs/app-config";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import type { LandoCommandSpec } from "../../spec/command-spec";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
@@ -45,6 +46,19 @@ export interface ResolvedMcpOptions {
   readonly maxConcurrent?: number | undefined;
 }
 
+const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
+  const section = builtInMeta("meta:doctor").flags?.section;
+  if (section?.options === undefined)
+    throw new Error("Doctor section metadata must declare enumerated choices.");
+  return {
+    ...spec,
+    flags: {
+      ...spec.flags,
+      section: { ...section, options: section.options.filter((id) => id !== "template-runs") },
+    },
+  };
+};
+
 export const mcpRegistryFromBuiltIns = (
   entries: ReadonlyArray<{ readonly spec: McpCommandSpec }>,
 ): McpCommandRegistry => ({
@@ -54,7 +68,7 @@ export const mcpRegistryFromBuiltIns = (
     if (isAppConfigMcpUnsafeId(spec.id) && spec.id !== "app:config") return [];
     if (spec.id === "app:config")
       return appConfigMcpSpecs.map((spec: LandoCommandSpec) => ({ spec, kind: "command" as const }));
-    return [{ spec, kind: "command" }];
+    return [{ spec: spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec, kind: "command" }];
   }),
 });
 

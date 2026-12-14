@@ -219,7 +219,7 @@ export const buildDoctorReportSummary = (
     if (capabilities !== undefined) sections.push(capabilities);
   }
   const tone = doctorTone(report);
-  const header = [`version: ${report.version}`, ...providerHeader(report.provider)];
+  const header = [`version: ${report.version}`, ...providerHeader(report)];
   const steps = [...doctorNextSteps(report.checks, options)];
   if (report.page?.next !== undefined) {
     const args = [
@@ -249,7 +249,7 @@ export const renderDoctorReport = (
 ): string => {
   const document = buildDoctorReportSummary(report, options);
   if (isDecoratedContext(ctx)) return `\n${formatRailSummary(document, summaryPaintOptions(ctx))}`;
-  const lines = [`version: ${report.version}`, ...providerHeader(report.provider)];
+  const lines = [`version: ${report.version}`, ...providerHeader(report)];
   for (const section of document.sections) {
     lines.push(`${section.title}:`);
     for (const row of section.rows) {

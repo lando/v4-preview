@@ -1,1 +1,2 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@env.EXAMPLE= script.front-matter@env.LANDO_URL script.front-matter@env.SITE_URL
 name: route-fact-refusal

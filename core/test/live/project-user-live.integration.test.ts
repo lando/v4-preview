@@ -34,7 +34,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
         ],
         {
           cwd: root,
-          env: { ...env, LANDO_PROVIDER: providerId, LANDO_TELEMETRY_ENABLED: "false" },
+          env: { ...env, LANDO_PROVIDER: providerId },
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",
@@ -153,9 +153,24 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
 
       await must(["exec", service, "--", "sh", "-c", 'printf home > "$HOME/.lando-project-user"']);
 
-      const composer = await must(["composer", "require", "psr/log", "--no-interaction"]);
-      expect(composer.exitCode).toBe(0);
+      const fixture = { name: "lando/ownership-fixture", version: "1.0.0" };
+      await Bun.write(join(root, "fixture/composer.json"), JSON.stringify(fixture));
+      await must([
+        "composer",
+        "init",
+        "--no-interaction",
+        "--name=lando/ownership",
+        '--repository={"type":"path","url":"fixture","options":{"symlink":false}}',
+        '--repository={"packagist.org":false}',
+      ]);
+      await must(["composer", "require", `${fixture.name}:${fixture.version}`, "--no-interaction"]);
       expect(await hostOwner(join(root, "composer.json"))).toBe(hostOwnerId);
+      expect(await hostOwner(join(root, "composer.lock"))).toBe(hostOwnerId);
+
+      const installedManifest = `vendor/${fixture.name}/composer.json`;
+      const installed = await must(["exec", service, "--", "cat", `/app/${installedManifest}`]);
+      expect(JSON.parse(installed.stdout)).toEqual(fixture);
+      await expect(stat(join(root, installedManifest))).rejects.toMatchObject({ code: "ENOENT" });
 
       const rootIdentity = await must(["exec", "--user", "root", service, "--", "sh", "-c", "id -u; id -un"]);
       expect(rootIdentity.stdout.trim().split("\n")).toEqual(["0", "root"]);
@@ -205,7 +220,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
         ],
         {
           cwd: root,
-          env: { ...env, LANDO_PROVIDER: providerId, LANDO_TELEMETRY_ENABLED: "false" },
+          env: { ...env, LANDO_PROVIDER: providerId },
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",

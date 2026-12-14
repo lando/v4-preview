@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { type ScratchAcquireInput, ScratchAppService } from "@lando/core/services";
 import { MalformedCliFlagValueError, ScratchAppError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { appsScratchStartSpec } from "../../src/cli/command-specs/apps/scratch/start.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appsScratchStartSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
 import { scratchRunOptionsFromInput } from "../../src/cli/commands/scratch-run-input.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 

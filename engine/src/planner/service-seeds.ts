@@ -1,7 +1,9 @@
 import type { CapabilityError, LandofileLoadFailure, LandofileValidationError } from "@lando/sdk/errors";
 import { type LogSource, type PortNumber, ServiceName, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
+import { resolveDerivedServiceConfig } from "./derived-service-config.ts";
 import { loadTopLevelEnvFiles } from "./env-files.ts";
+import { normalizeBuildScripts } from "./extensions.ts";
 import {
   type ServiceCredsScope,
   orderServicesByCredsReferences,
@@ -105,7 +107,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     }
     const key = ServiceName.make(name);
     const service = landofile.services?.[key];
-    if (service === undefined) continue;
+    if (service === undefined || service.from !== undefined) continue;
     const context = serviceScopeContext({ ...input, services: serviceCredsScope });
     const resolved = yield* resolveSeed(input, topLevelEnvFiles, {
       name,
@@ -159,6 +161,56 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     const plannedPort = plannedPortFor(seed.serviceType.plannedPort, seed.service);
     serviceCredsScope[name] = serviceExpressionFacts(name, seed.resolution, plannedPort);
     resolvedByName.set(name, { ...seed, logSources: checked.logSources, plannedPort });
+  }
+  for (const [name, service] of Object.entries(landofile.services ?? {})) {
+    const { from } = service;
+    if (from === undefined || unavailable.has(name)) continue;
+    const parent = resolvedByName.get(from);
+    if (parent === undefined) {
+      const reasons = unavailable.get(from);
+      if (reasons !== undefined) unavailable.set(name, reasons);
+      else
+        issues.push(
+          attributePlannerIssue(input.provenance, {
+            rule: "landofile.service",
+            reason: "derived-service.missing-parent",
+            path: ["services", name, "from"],
+            message: "The derived service has no ordinary parent.",
+            suggestion: "Set from to an existing service that does not itself derive from another service.",
+          }),
+        );
+      continue;
+    }
+    if (normalizeBuildScripts(parent.service.build?.prepare).length > 0)
+      issues.push(
+        attributePlannerIssue(input.provenance, {
+          rule: "landofile.service",
+          reason: "derived-service.build-prepare",
+          path: ["services", name, "from"],
+          message: "The parent uses build.prepare, which cannot prepare this derived service independently.",
+          suggestion: "Move image setup to the parent's build.artifact or give this service its own build.",
+        }),
+      );
+    const resolved = yield* resolveDerivedServiceConfig({
+      name,
+      config: service,
+      parent,
+      sites: pendingSites,
+      context: serviceScopeContext({ ...input, services: serviceCredsScope }),
+      file: input.landofilePath,
+    }).pipe(
+      Effect.map(Result.succeed),
+      Effect.catchTag("ConfigExpressionError", (error) =>
+        input.mode === "diagnostic" ? Effect.succeed(Result.fail(error)) : Effect.fail(error),
+      ),
+    );
+    pendingSites = pendingSites.filter(({ path }) => path[0] !== "services" || path[1] !== name);
+    if (Result.isSuccess(resolved)) documents[ServiceName.make(name)] = resolved.success;
+    else {
+      const issue = attributePlannerIssue(input.provenance, expressionPlannerIssue(resolved.failure));
+      issues.push(issue);
+      unavailable.set(name, [issue]);
+    }
   }
   const services = Object.keys(landofile.services ?? {}).flatMap((name) => {
     const seed = resolvedByName.get(name);

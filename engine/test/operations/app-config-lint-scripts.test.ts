@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GlobalConfig } from "@lando/sdk/schema";
+import { type ConfigLintResult, GlobalConfig } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
@@ -44,6 +44,9 @@ const lint = async (
     await rm(root, { recursive: true, force: true });
   }
 };
+
+const defects = (result: ConfigLintResult) =>
+  result.violations.filter(({ rule }) => rule !== "landofile.host-access");
 
 test.each([
   { label: "missing block", content: "echo hi\n", path: [], message: /missing/ },
@@ -90,7 +93,7 @@ test.each([
   const filename = name ?? "bad.bun.sh";
   const { root, result } = await lint({ [filename]: content });
   expect(result.valid).toBe(false);
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({
       rule: "script.front-matter",
       severity: "error",
@@ -106,7 +109,7 @@ test("carries the stable reason for a semantic env refusal", async () => {
   const { root, result } = await lint({
     "bad.bun.sh": '# ---\n# env:\n#   SITE: "{{ env.HOME }}"\n# ---\necho hi',
   });
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({
       rule: "script.front-matter",
       reason: "other-scope",
@@ -120,7 +123,7 @@ test("reports YAML errors in physical script coordinates", async () => {
   const { result } = await lint({
     "bad.bun.sh": "#!/usr/bin/env bun\n\n# ---\n# desc: valid\n# flags: {invalid: true}\n# ---\necho hi",
   });
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({ rule: "script.front-matter", line: 5, column: 10 }),
   ]);
 });
@@ -129,7 +132,7 @@ test("locates nested schema keys in script front matter", async () => {
   const { result } = await lint({
     "bad.bun.sh": "# ---\n# flags:\n#   verbose:\n#     type: boolean\n# ---\necho hi",
   });
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({ path: ["flags", "verbose", "type"], line: 4, column: 7 }),
   ]);
 });
@@ -138,7 +141,7 @@ test("collects independent metadata defects within a script", async () => {
   const { result } = await lint({
     "bad.bun.sh": "# ---\n# sources:\n#   - src\n# wrapper: true\n# typo: x\n# ---\necho hi",
   });
-  expect(result.violations.map(({ path }) => path)).toEqual([["sources"], ["wrapper"], ["typo"]]);
+  expect(defects(result).map(({ path }) => path)).toEqual([["sources"], ["wrapper"], ["typo"]]);
 });
 
 test("reports duplicate canonical ids without stopping other script inspection", async () => {
@@ -148,7 +151,15 @@ test("reports duplicate canonical ids without stopping other script inspection",
     "build.bun.sh": content,
     "missing.bun.sh": "echo hi",
   });
-  expect(result.violations.map(({ rule }) => rule)).toEqual(["script.front-matter", "script.front-matter"]);
+  expect(defects(result).map(({ rule }) => rule)).toEqual(["script.front-matter", "script.front-matter"]);
+  expect(
+    result.violations
+      .filter(({ rule }) => rule === "landofile.host-access")
+      .map(({ source }) => (source?.layer === "script" ? source.file : undefined))
+      .sort(),
+  ).toEqual(
+    ["Build.bun.sh", "build.bun.sh", "missing.bun.sh"].map((file) => join(root, ".lando", "scripts", file)),
+  );
   expect(result.violations.some(({ message }) => message.includes("same canonical id app:build"))).toBe(true);
   expect(result.violations).toContainEqual(
     expect.objectContaining({
@@ -161,7 +172,7 @@ test("reports duplicate canonical ids without stopping other script inspection",
 test("reports the runtime Bun Shell body rejection with physical coordinates", async () => {
   const { root, result } = await lint({ "ops/bad.bun.sh": "# ---\n# desc: x\n# ---\necho ${NAME}" });
   expect(result.valid).toBe(false);
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({
       rule: "script.host-shell",
       path: [],
@@ -181,7 +192,9 @@ test.each([
   },
 ])("skips $label script bodies", async ({ metadata, landofile }) => {
   const { result } = await lint({ "bad.bun.sh": `# ---\n${metadata}\n# ---\necho \${NAME}` }, landofile);
-  expect(result).toMatchObject({ valid: true, violations: [] });
+  expect(result.valid).toBe(true);
+  expect(defects(result)).toEqual([]);
+  expect(result.violations).toMatchObject([{ rule: "landofile.host-access", severity: "info" }]);
 });
 
 test("retains script metadata and body findings when the Landofile cannot load", async () => {
@@ -191,7 +204,9 @@ test("retains script metadata and body findings when the Landofile cannot load",
   );
   expect(result.valid).toBe(false);
   expect(
-    result.violations.filter(({ source }) => source?.layer === "script").map(({ rule }) => rule),
+    defects(result)
+      .filter(({ source }) => source?.layer === "script")
+      .map(({ rule }) => rule),
   ).toEqual(["script.front-matter", "script.host-shell"]);
   expect(result.violations.some(({ rule }) => rule === "landofile.load")).toBe(true);
 });
@@ -213,12 +228,32 @@ test("skips a shadowed script body when a local load failure leaves a diagnostic
       "",
     ].join("\n"),
   );
-  expect(result.violations.map(({ rule, path }) => [rule, path])).toEqual([
+  expect(defects(result).map(({ rule, path }) => [rule, path])).toEqual([
     ["landofile.load", ["services", "other", "environment", "FOO"]],
   ]);
 });
 
 const script = "# ---\n# summary: Fixture\n# ---\necho hi\n";
+
+test("reports host script presence once, without script contents or a change to lint validity", async () => {
+  const clean = await lint({});
+  const { root, result } = await lint({
+    "ops/demo.bun.sh": "# ---\n# summary: Fixture\n# ---\n# metadata-only-canary\n",
+  });
+  expect(clean.result.violations).toEqual([]);
+  expect(result.valid).toBe(clean.result.valid);
+  expect(result.skipped).toEqual(clean.result.skipped);
+  expect(result.violations).toEqual([
+    {
+      rule: "landofile.host-access",
+      reason: "script",
+      severity: "info",
+      path: [],
+      source: { layer: "script", file: join(root, ".lando", "scripts", "ops", "demo.bun.sh"), path: [] },
+      message: "Project declares a host script.",
+    },
+  ]);
+});
 
 test.each([
   { file: "info.bun.sh", reason: "built-in-command-id", fixes: false },
@@ -229,7 +264,7 @@ test.each([
   const { root, result } = await lint({ [row.file]: script }, "name: scripts\n");
   // Then
   expect(result.valid).toBe(false);
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({
       rule: "script.front-matter",
       reason: row.reason,
@@ -250,7 +285,9 @@ test.each([
     // When
     const { result } = await lint({ "doctor.bun.sh": script }, `name: scripts\n${policy}`);
     // Then
-    expect(result).toMatchObject({ valid: true, violations: [] });
+    expect(result.valid).toBe(true);
+    expect(defects(result)).toEqual([]);
+    expect(result.violations).toMatchObject([{ rule: "landofile.host-access", severity: "info" }]);
   },
 );
 
@@ -260,7 +297,9 @@ test.each([{ disabled: ["doctor"] }, { enabled: false }])(
     // When
     const { result } = await lint({ "doctor.bun.sh": script }, "name: scripts\n", global);
     // Then
-    expect(result).toMatchObject({ valid: true, violations: [] });
+    expect(result.valid).toBe(true);
+    expect(defects(result)).toEqual([]);
+    expect(result.violations).toMatchObject([{ rule: "landofile.host-access", severity: "info" }]);
   },
 );
 
@@ -274,7 +313,7 @@ test("reports the script again when the app's own disabled list replaces the glo
     },
   );
   // Then
-  expect(result.violations).toEqual([
+  expect(defects(result)).toEqual([
     expect.objectContaining({ rule: "script.front-matter", reason: "built-in-alias" }),
   ]);
 });

@@ -39,7 +39,6 @@ export const MONGODB_LISTENER = {
   when: "All MongoDB services",
   launcher: { setting: (port: number) => `--port ${port}` },
 } as const;
-export const DEFAULT_PORT = MONGODB_LISTENER.port;
 const selectPort = primaryPortSelector(MONGODB_LISTENER);
 const FAMILY = "mongodb" as const;
 export const MONGODB_FEATURE_ID = "service-lando.mongodb";

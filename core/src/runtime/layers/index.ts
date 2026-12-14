@@ -2,7 +2,7 @@ import { withPluginLayerOverrides } from "@lando/engine/plugins/contribution-gra
 import type { BootstrapLayerInputs } from "@lando/engine/runtime/bootstrap-layer-support";
 import { superviseBootstrapLayer } from "@lando/engine/runtime/bootstrap-lifecycle";
 import type { BootstrapLevel } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
+import { EventService, type InteractionService, type RuntimeCwd } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
 import { makeAppBootstrapLayer } from "./app.ts";
 import { makeCommandsBootstrapLayer } from "./commands.ts";
@@ -13,6 +13,20 @@ import { makePluginsBootstrapBaseLayer } from "./plugins.ts";
 import { makeProviderBootstrapLayer } from "./provider.ts";
 import { makeScratchBootstrapLayer } from "./scratch.ts";
 import { makeToolingBootstrapLayer } from "./tooling.ts";
+
+type BaseHostServices = RuntimeCwd | InteractionService;
+
+export interface BootstrapServicesByLevel {
+  readonly none: Layer.Success<ReturnType<typeof makeNoneBootstrapLayer>> | BaseHostServices;
+  readonly minimal: Layer.Success<ReturnType<typeof makeMinimalBootstrapLayer>> | BaseHostServices;
+  readonly plugins: Layer.Success<ReturnType<typeof makePluginsBootstrapBaseLayer<never>>> | BaseHostServices;
+  readonly commands: Layer.Success<ReturnType<typeof makeCommandsBootstrapLayer>> | BaseHostServices;
+  readonly tooling: Layer.Success<ReturnType<typeof makeToolingBootstrapLayer>> | BaseHostServices;
+  readonly provider: Layer.Success<ReturnType<typeof makeProviderBootstrapLayer>> | BaseHostServices;
+  readonly global: Layer.Success<ReturnType<typeof makeGlobalBootstrapLayer>> | BaseHostServices;
+  readonly scratch: Layer.Success<ReturnType<typeof makeScratchBootstrapLayer>> | BaseHostServices;
+  readonly app: Layer.Success<ReturnType<typeof makeAppBootstrapLayer>> | BaseHostServices;
+}
 
 export const makeBootstrapLayer = (bootstrap: BootstrapLevel, inputs: BootstrapLayerInputs) => {
   switch (bootstrap) {

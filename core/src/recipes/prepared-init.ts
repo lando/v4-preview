@@ -26,7 +26,6 @@ import { planRecipeSupportFiles, renderRecipeSupportFiles } from "./support-file
 
 export type {
   PreparedRecipeInit,
-  PreparedRecipeOutput,
   RecipeInitPreparationRequest,
   RecipeInitPreview,
   RecipeInitReview,

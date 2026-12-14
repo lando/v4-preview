@@ -1,0 +1,3 @@
+add_action( 'wp_footer', function () {
+  echo '<p id="lando-edit-check">Edited on the host.</p>';
+} );

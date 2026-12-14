@@ -1,7 +1,7 @@
 // @generated
 // @source: docs/guides/corrupt-guide.mdx:7
 // @variant:
-
+// @guide: corrupt-guide
 import { test } from "bun:test";
 import { withScenarioContext } from "@lando/core/testing";
 import { Cause, Effect, Exit } from "effect";

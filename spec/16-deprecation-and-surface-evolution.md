@@ -38,6 +38,8 @@ Offline GitHub Actions inspection replaces the unreleased `yaml-alias` diagnosti
 
 The unreleased `ToolingVarDefault` and `ToolingVarPrompt` schemas are removed without aliases or a deprecation cycle: a literal var replaces `{ default }`, and a declared flag or arg, or a `vars.<name>.sh` command, replaces `{ prompt }` (§8.5.3). The removal updates the public-surface fixture and schema artifacts.
 
+`DataStoreOwnershipIntent` becomes a union discriminated by `owner` (§6.5.2). Plugins that passed `{ seededOwners }` add `owner: "planned-user"`, without an alias or a deprecation cycle. Recorded service-feature data trees without `owner` read as `planned-user`. A feature declaring `{ owner: "each-writer" }` supplies a `0:0` image directory with mode `1777` itself. This changes neither existing cache volume names nor ownership on disk.
+
 The unreleased `SnapshotAmbiguousError` is removed without an alias or a deprecation cycle: a reused snapshot label resolves to the newest match (§10.11). The removal updates the public-surface fixture.
 
 The unreleased `UrlScanner.detectCollisions`, `PortCollision`, and `PortCollisionError` are removed without an alias or a deprecation cycle, and `UrlScanner.scan` requires `options.urls`: the scanner probes the URLs it is given (§10.5.3). The removal updates the public-surface fixture.

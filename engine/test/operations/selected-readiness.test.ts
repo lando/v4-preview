@@ -90,7 +90,7 @@ test("selected info preserves full-plan completion intent without inspecting unr
   }
 });
 
-test.each([0, 1])("completion-intent services require verified exit 0 (actual %s)", async (exitCode) => {
+test.each([0, 1])("completion-intent services require verified exit 0 (actual %d)", async (exitCode) => {
   const provider = {
     ...TestRuntimeProvider,
     inspect: () => Effect.succeed(runtime({ status: "exited" as const, exitCode })),

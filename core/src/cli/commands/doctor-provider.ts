@@ -158,6 +158,14 @@ export const diagnosePrimaryProvider = (input: {
   if (input.runtimeVersion !== undefined) context.runtimeVersion = input.runtimeVersion;
   if (input.bundleVersion !== undefined) context.bundleVersion = input.bundleVersion;
   if (statusProbe !== undefined) context.statusProbe = statusProbe;
+  if (
+    runtime.running &&
+    "amd64Registration" in status &&
+    ((provider.id === "podman" && status.amd64Registration === "provider-selection") ||
+      (provider.id === "lando" && status.amd64Registration === "status-check"))
+  ) {
+    context.amd64Registration = status.amd64Registration;
+  }
   const orphanPids =
     status.orphanPids !== undefined && status.orphanPids.length > 0
       ? status.orphanPids

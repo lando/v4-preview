@@ -178,6 +178,7 @@
         "core/src/**",
         "data-mover/src/**",
         "engine/src/**",
+        "git/src/**",
         "http-client/src/**",
         "landofile/src/**",
         "managed-file/src/**",

@@ -189,6 +189,11 @@ export const unsupportedSecretReference = (
           suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and read ${name} from the environment in your program. extraArgs passes arguments without a shell.`,
         };
       case "service-command": {
+        const from = valueAtPath(input.document, ["services", String(path[1]), "from"]);
+        if (typeof from === "string")
+          return {
+            suggestion: `Set ${bindings("environment")} on the parent service named by from to the ${binding}. Write ${shell} in a string command, or read ${name} from the environment in your program when using argv.`,
+          };
         const compose =
           relative.length === 0
             ? `On type: compose, the string is split into arguments and is not a shell, so write sh -c with ${shell} inside one quoted argument.`

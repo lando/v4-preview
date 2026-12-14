@@ -1,35 +1,21 @@
 import { mapFailures } from "@lando/sdk/command-result";
-
-// Keep codecs pure and dependency-light; filesystem access and atomic writes
-// belong to callers.
-
 import { ManagedFileError } from "@lando/sdk/errors";
 import { LandofileEmitError, emitLandofileYaml, parseLandofile } from "@lando/sdk/landofile";
 import type { FileFormat } from "@lando/sdk/schema";
 import { Effect, Predicate } from "effect";
+import { visit } from "jsonc-parser";
 
-/** The `ManagedFileService` operation a codec call is serving, used only to tag errors. */
-export type ManagedFileOperation = "plan" | "apply" | "remove" | "status" | "adopt" | "release";
+export type ManagedFileOperation = "plan" | "apply" | "remove";
 
-/** Options for {@link encode}. */
-export interface EncodeOptions {
-  /** Operation tag attached to any raised {@link ManagedFileError}. Defaults to `apply`. */
+export interface CodecOptions {
   readonly operation?: ManagedFileOperation;
 }
 
-/** Options for {@link decode}. */
 export interface DecodeOptions {
-  /** Operation tag attached to any raised {@link ManagedFileError}. Defaults to `plan`. */
+  /** Refuse JSON whose members or number tokens would change on re-encoding. */
+  readonly losslessJson?: boolean;
   readonly operation?: ManagedFileOperation;
 }
-
-/** Options for {@link mergeManaged}. */
-export interface MergeOptions {
-  /** Operation tag attached to any raised {@link ManagedFileError}. Defaults to `apply`. */
-  readonly operation?: ManagedFileOperation;
-}
-
-const KEYS_MODE_UNSUPPORTED = "Structured keys-mode merge is not supported. Use `file` or `block` mode.";
 
 const fail = (
   reason: ManagedFileError["reason"],
@@ -45,12 +31,9 @@ const fail = (
     }),
   );
 
-// Shared by encode + decode so the env round-trip stays consistent: POSIX
-// env-var names. Keys outside this set cannot decode, so encode rejects them.
+// Shared by encode + decode so POSIX env keys and phpdotenv-compatible literal
+// values round-trip cleanly without interpolation.
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-// A bare value is one phpdotenv reads back unchanged: no whitespace, quote, `#`,
-// `$`, backslash, or escape sequence. Everything else is quoted.
 const ENV_BARE_VALUE_PATTERN = /^[A-Za-z0-9_@%+=:,./-]+$/u;
 
 const quoteEnvValue = (value: string): string => {
@@ -74,7 +57,7 @@ const encodeEnv = (
   if (!Predicate.isObject(value)) {
     return fail("format", operation, { remediation: "`env` content must be a key/value object." });
   }
-  const lines: Array<string> = [];
+  const lines: string[] = [];
   for (const [key, raw] of Object.entries(value)) {
     if (!ENV_KEY_PATTERN.test(key)) {
       return fail("format", operation, {
@@ -123,17 +106,42 @@ const decodeEnv = (text: string): Record<string, string> => {
   return result;
 };
 
-/**
- * Encode a value for the declared {@link FileFormat}. `text`/`javascript`/
- * `typescript` are written verbatim, `json` is pretty-printed, `env` becomes
- * `KEY=value` lines, and `yaml`/`landofile` delegate to the canonical
- * `@lando/sdk/landofile` serializer. `toml`/`ini` are reserved and fail with
- * `reason: "format"` because they are not implemented.
- */
+// JSON.parse silently collapses duplicate keys and rounds numbers. Inspect the
+// original tokens before using its result as the basis for an additive edit.
+const checkJsonForMerge = (text: string): void => {
+  const objects: Set<string>[] = [];
+  visit(
+    text,
+    {
+      onObjectBegin: () => {
+        objects.push(new Set());
+      },
+      onObjectEnd: () => {
+        objects.pop();
+      },
+      onObjectProperty: (key) => {
+        const members = objects.at(-1);
+        if (!members || members.has(key)) throw new SyntaxError("Duplicate JSON member.");
+        members.add(key);
+      },
+      onLiteralValue: (value, offset, length) => {
+        if (typeof value === "number" && JSON.stringify(value) !== text.slice(offset, offset + length)) {
+          throw new SyntaxError("JSON number cannot be rewritten verbatim.");
+        }
+      },
+      onError: () => {
+        throw new SyntaxError("Invalid JSON.");
+      },
+    },
+    { disallowComments: true, allowTrailingComma: false },
+  );
+};
+
+/** Encode structured or verbatim content for a supported {@link FileFormat}. */
 export const encode = (
   format: FileFormat,
   value: unknown,
-  opts: EncodeOptions = {},
+  opts: CodecOptions = {},
 ): Effect.Effect<string, ManagedFileError> => {
   const operation = opts.operation ?? "apply";
   switch (format) {
@@ -159,9 +167,7 @@ export const encode = (
     case "yaml":
     case "landofile":
       if (!Predicate.isObject(value)) {
-        return fail("format", operation, {
-          remediation: `\`${format}\` content must be an object.`,
-        });
+        return fail("format", operation, { remediation: `\`${format}\` content must be an object.` });
       }
       return Effect.try({
         try: () => emitLandofileYaml(value),
@@ -175,21 +181,14 @@ export const encode = (
             cause,
           }),
       });
-    case "toml":
-    case "ini":
-      return fail("format", operation, {
-        remediation: `\`${format}\` encoding is not supported. Use \`json\`, \`yaml\`, \`env\`, or \`text\`.`,
-      });
+    default: {
+      const unreachable: never = format;
+      return unreachable;
+    }
   }
 };
 
-/**
- * Decode existing on-disk content of the declared {@link FileFormat} back to a
- * structured value. `text`/`javascript`/`typescript` are returned verbatim,
- * `json` is parsed, `env` is read into a string map, and `yaml`/`landofile`
- * delegate to the canonical `@lando/sdk/landofile` parser. `toml`/`ini` are
- * reserved and not implemented.
- */
+/** Decode existing on-disk content of a supported {@link FileFormat}. */
 export const decode = (
   format: FileFormat,
   text: string,
@@ -203,7 +202,10 @@ export const decode = (
       return Effect.succeed(text);
     case "json":
       return Effect.try({
-        try: () => JSON.parse(text) as unknown,
+        try: () => {
+          if (opts.losslessJson) checkJsonForMerge(text);
+          return JSON.parse(text) as unknown;
+        },
         catch: (cause) =>
           new ManagedFileError({
             reason: "decode",
@@ -228,24 +230,9 @@ export const decode = (
             }),
         ),
       );
-    case "toml":
-    case "ini":
-      return fail("format", operation, {
-        remediation: `\`${format}\` decoding is not supported. Use \`json\`, \`yaml\`, \`env\`, or \`text\`.`,
-      });
+    default: {
+      const unreachable: never = format;
+      return unreachable;
+    }
   }
 };
-
-/**
- * Merge an owned structured subtree into existing content (keys mode).
- * Not implemented: every format fails with `reason: "format"` and the
- * established remediation so callers get a clear error instead of a no-op.
- */
-export const mergeManaged = (
-  _format: FileFormat,
-  _existing: unknown,
-  _ownedSubtree: unknown,
-  _marker: string,
-  opts: MergeOptions = {},
-): Effect.Effect<string, ManagedFileError> =>
-  fail("format", opts.operation ?? "apply", { remediation: KEYS_MODE_UNSUPPORTED });

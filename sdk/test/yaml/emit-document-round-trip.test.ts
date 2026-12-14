@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus, yamlRoundTripRecord } from "@lando/sdk/test";
-import { YamlEmitError, emitYamlDocument } from "@lando/sdk/yaml";
+import {
+  PLAIN_YAML_POLICY,
+  YamlEmitError,
+  emitYamlDocument,
+  readYamlDocument,
+  yamlDocumentValue,
+} from "@lando/sdk/yaml";
+import { Arbitrary, Schema } from "effect";
 import { parse } from "yaml";
+import { checkProperty } from "../../../test/property.ts";
+import { yamlKey, yamlText } from "./property-inputs.ts";
 
 test("emitYamlDocument preserves YAML 1.1 strings, numbers, and oversized mapping keys", () => {
   const plain = "A".repeat(1025);
@@ -140,3 +149,51 @@ test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 +
     expect(Object.is(Number(text), value)).toBe(true);
   },
 );
+
+test("emitYamlDocument round-trips generated finite JSON documents across YAML readers", () => {
+  type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+  const scalar = Arbitrary.schema(
+    Schema.Union([
+      Schema.Finite,
+      Schema.Boolean,
+      Schema.Null,
+      Schema.Literals([-0, 0, 1e21, 1e-7, Number.MAX_VALUE, Number.MIN_VALUE]),
+    ]),
+  );
+  const leaf: Arbitrary.Arbitrary<Json> = Arbitrary.schema(Schema.Boolean).pipe(
+    Arbitrary.flatMap((text): Arbitrary.Arbitrary<Json> => (text ? yamlText : scalar)),
+  );
+  const tree = (depth: number): Arbitrary.Arbitrary<Json> => {
+    if (depth === 0) return leaf;
+    const child = tree(depth - 1);
+    const array = Arbitrary.array(child, { maxLength: 4 });
+    const object = Arbitrary.array(Arbitrary.all([yamlKey, child]), { maxLength: 5 }).pipe(
+      Arbitrary.map((entries) =>
+        Object.fromEntries(entries.map(([{ key }, value]) => [key, value] as const)),
+      ),
+    );
+    const branches = { leaf, array, object };
+    return Arbitrary.schema(Schema.Literals(["leaf", "array", "object"])).pipe(
+      Arbitrary.flatMap((kind): Arbitrary.Arbitrary<Json> => branches[kind]),
+    );
+  };
+  const hasMergeKey = (value: Json): boolean =>
+    value !== null &&
+    typeof value === "object" &&
+    (Object.hasOwn(value, "<<") || Object.values(value).some(hasMergeKey));
+  return checkProperty(tree(2), { seed: 2604, runs: 1500 }, (value) => {
+    const doc = emitYamlDocument(value);
+    expect(doc.endsWith("\n") && !doc.endsWith("\n\n"), "single terminal newline").toBe(true);
+    for (const version of ["1.2", "1.1"] as const) {
+      expect(parse(doc, { version, uniqueKeys: false }), `YAML ${version}`).toStrictEqual(value);
+    }
+    // Bun.YAML has a known quoted merge-key limitation (#3286).
+    if (!hasMergeKey(value)) expect(Bun.YAML.parse(doc), "Bun.YAML").toStrictEqual(value);
+    if (typeof value === "number") {
+      // Lando's authored YAML requires a mapping root.
+      expect(yamlDocumentValue(readYamlDocument(`value: ${doc}`, PLAIN_YAML_POLICY)), "Lando").toStrictEqual({
+        value,
+      });
+    }
+  });
+});

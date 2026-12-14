@@ -1,7 +1,6 @@
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
-import { routerBackingServices } from "../global-app/router-admission.ts";
-import { publishGlobalRoutes } from "../operations/global-routes.ts";
+import { publishGlobalRoutes, routerBackingServices } from "../global-app/routing.ts";
 import { globalServiceGroupError, serviceGroups } from "../operations/global-service-groups.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
 import { reconcileRouterAppNetworks } from "./router-networks.ts";

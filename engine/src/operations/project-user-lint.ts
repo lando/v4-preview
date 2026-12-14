@@ -1,4 +1,5 @@
 import type { AppPlanBase, ConfigLintViolation } from "@lando/sdk/schema";
+import { serviceConfigOwners } from "./service-config-owners.ts";
 
 /**
  * Reports a project user the plan deliberately did not realize. Lint stays
@@ -6,7 +7,7 @@ import type { AppPlanBase, ConfigLintViolation } from "@lando/sdk/schema";
  * opt-out and an unsupported provider are choices or limits the author can act on.
  */
 export const projectUserLintFindings = (plan: AppPlanBase): ConfigLintViolation[] =>
-  Object.values(plan.services).flatMap((service) => {
+  serviceConfigOwners(plan.services, { includeGeneratedClones: true }).flatMap((service) => {
     const explanation = service.projectUserExplanation;
     if (explanation === undefined) return [];
     if (explanation.state !== "opted-out" && explanation.state !== "provider-unsupported") return [];

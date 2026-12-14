@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect, Fiber } from "effect";
-import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { FIXTURE_CLI_TIMEOUT_MS, decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { expectMssqlTransferPhaseSuccess } from "./mssql-transfer-evidence.ts";
 
 const alive = (pid: number) => {
   try {
@@ -39,6 +40,56 @@ test("preserves completed CLI output and nonzero status", async () => {
   );
   expect(result).toEqual({ exitCode: 7, stdout: "stdout\n", stderr: "stderr\n" });
 });
+
+test.each([
+  { phase: "start", exitCode: 143, output: "partial output", tag: "unavailable" },
+  { phase: "set-online", exitCode: 134, output: "partial output", tag: "unavailable" },
+  { phase: "start", exitCode: 134, output: "ServiceExecError", tag: "ServiceExecError" },
+  { phase: "start", exitCode: 134, output: "UnlistedCredentialCanary", tag: "unlisted" },
+] as const)(
+  "keeps only safe $phase failure evidence after app cleanup",
+  async ({ phase, exitCode, output, tag }) => {
+    const root = await mkdtemp(join(tmpdir(), "mssql-transfer-evidence-"));
+    const outputCanary = "output-credential-canary";
+    const argsCanary = "argv-sql-canary";
+    const envCanary = "inherited-credential-canary";
+    const envelope = {
+      apiVersion: "v4",
+      command: "app:start",
+      ok: false,
+      error: { _tag: output, message: outputCanary, remediation: outputCanary },
+      warnings: [],
+      deprecations: [],
+    };
+    const noise = `${outputCanary}\n`.repeat(500);
+    const stdout = output === "partial output" ? noise : noise + JSON.stringify({ _tag: "result", envelope });
+    const child = [
+      `console.log(${JSON.stringify(stdout)});`,
+      "console.error(process.argv.at(-1), process.env.LANDO_FIXTURE_CANARY);",
+      `process.exit(${exitCode});`,
+    ].join(" ");
+    const run = expectMssqlTransferPhaseSuccess(phase, () =>
+      Effect.runPromise(
+        runFixtureCli([process.execPath, "-e", child, argsCanary], root, {
+          ...process.env,
+          LANDO_FIXTURE_CANARY: envCanary,
+        }),
+      ),
+    ).finally(() => rm(root, { recursive: true, force: true }));
+    const failure = await run.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    const message = (failure as Error).message;
+    expect(message).toContain(`MSSQL_TRANSFER_FAILURE {"phase":"${phase}","exitCode":${exitCode}`);
+    expect(message).toMatch(/"elapsedMs":\d+/u);
+    expect(message).toContain(`"timeoutMs":${FIXTURE_CLI_TIMEOUT_MS}`);
+    expect(message).toContain(`"errorTag":"${tag}"`);
+    for (const canary of [outputCanary, argsCanary, envCanary, "UnlistedCredentialCanary"]) {
+      expect(message).not.toContain(canary);
+    }
+    expect(message.length).toBeLessThan(350);
+    await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
 test.each(["interruption", "deadline"] as const)(
   "reaps the fixture CLI before %s returns, even when the child ignores SIGTERM",

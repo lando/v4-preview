@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import {
   type FragmentResult,
@@ -10,11 +9,6 @@ import { assertUnderRoot, includeError } from "./include-guard.ts";
 import { includeReadError } from "./include-read-error.ts";
 import { type SourceFileSnapshot, readSourceFile } from "./source-file.ts";
 
-export const fileExists = (path: string): Promise<boolean> =>
-  stat(path).then(
-    () => true,
-    () => false,
-  );
 export const readFragment = async (path: string, source: string): Promise<SourceFileSnapshot> => {
   try {
     return await readSourceFile(path);

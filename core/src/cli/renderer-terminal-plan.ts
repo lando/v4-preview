@@ -10,9 +10,11 @@ import type { CommandWarningsShape } from "@lando/engine/services/command-warnin
 import { redactLineText } from "@lando/redaction/line-stream";
 import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
+import type { FormatSummaryOptions } from "@lando/renderer/summary";
 import { type ProjectedFailure, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { CommandInputValidationError, JqExpressionError } from "@lando/sdk/errors";
 import { streamStyle } from "@lando/sdk/renderer";
+import type { ColorMode } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Exit, type Schema } from "effect";
 import {
@@ -20,12 +22,11 @@ import {
   commandInterruptionExitCode,
   isHostSigintInterruption,
 } from "./command-interruption";
-import type { RenderedOutput, SettledCommand } from "./command-settlement";
 import { commandStdioExitCode } from "./command-stdio";
-import type { DiagnosticReport, RenderedResult } from "./diagnostic-report";
-import { dimBugReportDetails } from "./diagnostic-text";
-import { failureEvidenceLine } from "./failure-evidence";
-import { type RenderContext, isDecoratedContext } from "./render-context";
+import { type DiagnosticReport, type RenderedResult, dimBugReportDetails } from "./diagnostic-report";
+import { failureEvidenceLine } from "./failure-diagnostic";
+import type { ResultFormat } from "./format-flags";
+import type { RenderedOutput, SettledCommand } from "./renderer-command-runner";
 import type { MachineResultEmitters, MachineTerminal } from "./renderer-machine-output";
 import type { RendererMode } from "./renderer-selection";
 import {
@@ -36,6 +37,37 @@ import {
   warningMessage,
 } from "./terminal-document";
 import { recordCliDefect } from "./terminal-failure";
+
+/** The terminal facts a human result renderer paints for. */
+export interface RenderContext {
+  readonly mode: RendererMode;
+  readonly format: ResultFormat;
+  readonly columns: number | undefined;
+  readonly isTTY: boolean;
+  readonly proxyDefaultDomain?: string;
+  readonly colorMode: ColorMode;
+  /** Exact-value redactor for summary fields; apply before paint, never after. */
+  readonly redact?: (text: string) => string;
+}
+
+export const isDecoratedContext = (ctx?: RenderContext): boolean =>
+  ctx?.mode === "lando" && streamStyle(ctx.isTTY, ctx.colorMode).styled;
+
+/**
+ * OSC 8 wraps existing labels only in the default `lando` renderer on a TTY
+ * whose color mode is not `never`. `--renderer=plain` advertises
+ * `color: false`, so it stays escape-free.
+ */
+export const contextAllowsHyperlinks = (ctx?: RenderContext): boolean =>
+  ctx?.mode === "lando" && ctx.isTTY && ctx.colorMode !== "never";
+
+/** Columns + before-paint redactor for {@link formatSummary}. */
+export const summaryPaintOptions = (ctx?: RenderContext): FormatSummaryOptions => ({
+  color: ctx === undefined || streamStyle(ctx.isTTY, ctx.colorMode).color,
+  hyperlinks: contextAllowsHyperlinks(ctx),
+  ...(ctx?.columns === undefined ? {} : { columns: ctx.columns }),
+  ...(ctx?.redact === undefined ? {} : { redact: ctx.redact }),
+});
 
 type FailedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "failed" }>;
 type CompletedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "completed" }>;

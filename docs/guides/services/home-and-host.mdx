@@ -86,6 +86,8 @@ For a persisted home, Lando also warns when it can no longer determine the home 
 
 When the service type stays the same, the notice includes a `storage:` declaration to reattach the previous volume at its previous target. If you change the service type, export the data from the old service first and import it using the new service's supported tools. Mounting one database engine's data directory into another is not a data conversion, so Lando does not suggest reattachment for a type change.
 
+If you [replace an excluded directory's overlay with a data volume](../setup/file-sync-excludes.mdx#choose-between-a-directory-overlay-and-a-shared-volume), the warning uses the same code but doesn't suggest reattaching the overlay.
+
 To reattach an old home volume when the service type is unchanged, declare it as storage with the complete name from the notice. Replace the example `store:` value below with that name in your app's `.lando.yml`:
 
 ```yaml

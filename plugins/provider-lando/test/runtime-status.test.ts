@@ -248,6 +248,33 @@ describe("provider-lando runtime status", () => {
     expect(status.message).toContain("runtime socket reachable");
   });
 
+  test("getStatus reports only the current amd64 registration without declaring emulation", async () => {
+    const host = { arch: "arm64", os: "linux", emulatedArchitectures: ["linux/amd64"] };
+    let calls = 0;
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        sanitizeAppliedPlan: stripHostProxyRunLando,
+        platform: "darwin",
+        arch: "arm64",
+        podmanApi: {
+          ...reachableApi(),
+          info: Effect.sync(() => {
+            calls++;
+            return { host };
+          }),
+        },
+      }),
+    );
+    const initialCalls = calls;
+    const ready = { state: "running", message: "runtime socket reachable" } as const;
+    const registered = { ...ready, amd64Registration: "status-check" };
+    expect(await Effect.runPromise(provider.getStatus)).toEqual(registered);
+    host.emulatedArchitectures = [];
+    expect(await Effect.runPromise(provider.getStatus)).toEqual(ready);
+    expect(calls - initialCalls).toBe(2);
+    expect(provider.capabilities.architectureEmulation).toBe(false);
+  });
+
   test("teardownRuntimeService is a no-op when provider is not managing a runtime", async () => {
     const provider = await Effect.runPromise(
       makeRuntimeProvider({

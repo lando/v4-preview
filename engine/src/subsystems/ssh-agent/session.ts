@@ -156,12 +156,6 @@ export const sidecarSocketCheck = (upstream: AgentRelayUpstream, probe = probeSs
     }),
   );
 
-export const sidecarSocketState = (upstream: AgentRelayUpstream, probe = probeSshAgent) =>
-  sidecarSocketCheck(upstream, probe).pipe(
-    Effect.map(({ state }) => state),
-    Effect.catch(() => Effect.succeed("starting" as const)),
-  );
-
 export const runtimeSshAgentReady = runtimeSshAgentState.pipe(Effect.map((state) => state === "ready"));
 
 export const SSH_SIDECAR_READINESS_POLICY = {

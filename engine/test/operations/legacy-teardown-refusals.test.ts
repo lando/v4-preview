@@ -2,13 +2,15 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LandofileValidationError, ManagedFileTransactionError } from "@lando/sdk/errors";
+import { makeLandoPaths } from "@lando/paths";
+import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
-import { LandofileService, ManagedFileTransactionGuard } from "@lando/sdk/services";
+import { LandofileService, PathsService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { openJournal } from "../../src/operations/accelerated-start-journal.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { stopApp } from "../../src/operations/stop.ts";
+import { divergentBatch, interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
 import { current, fixture, stale, target } from "./legacy-teardown-support.ts";
 
 test("destroy confirmation refusal preserves every legacy realization and its volumes", async () => {
@@ -55,46 +57,44 @@ test("destroy confirmation refusal preserves every legacy realization and its vo
   }
 });
 
-const blockedTransaction = new ManagedFileTransactionError({
-  reason: "blocked",
-  phase: "recover",
-  path: current.root,
-  cause: "invariant",
-  remediation: "Resolve the managed-file conflict.",
-});
-const blockedGuard = {
-  assertReadable: () => Effect.void,
-  pending: () => Effect.succeed(null),
-  ensureConsistent: () => Effect.fail(blockedTransaction),
-};
-
-test("destroy refuses a blocked transaction before retiring either name", async () => {
+test("destroy refuses a divergent transaction before retiring either name", async () => {
   const harness = fixture();
+  const batch = await interruptManagedFileBatch({
+    appRoot: current.root,
+    dataRoot: harness.userDataRoot,
+    diverge: true,
+  });
   try {
     const result = await Effect.runPromise(
       destroyApp({}, target).pipe(
-        Effect.provideService(ManagedFileTransactionGuard, blockedGuard),
+        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
         Effect.provide(harness.layer),
         Effect.result,
       ),
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ManagedFileTransactionError", reason: "blocked" },
+      failure: { _tag: "ManagedFileTransactionError", reason: "conflict", phase: "recover" },
     });
     expect(harness.applied.map((plan) => plan.id)).toEqual([stale.id, current.id]);
     expect([...harness.containers]).toEqual([stale.id, current.id]);
+    expect(await Bun.file(batch.path).text()).toBe(divergentBatch);
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });
   }
 });
 
-test("stop retires no name, so a blocked transaction does not stop it", async () => {
+test("stop retires no name and leaves a divergent transaction pending", async () => {
   const harness = fixture();
+  const batch = await interruptManagedFileBatch({
+    appRoot: current.root,
+    dataRoot: harness.userDataRoot,
+    diverge: true,
+  });
   try {
     const result = await Effect.runPromise(
       stopApp({}, target).pipe(
-        Effect.provideService(ManagedFileTransactionGuard, blockedGuard),
+        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
         Effect.provide(harness.layer),
       ),
     );
@@ -102,6 +102,8 @@ test("stop retires no name, so a blocked transaction does not stop it", async ()
     expect(harness.applied.map((plan) => plan.id)).toEqual([stale.id, current.id]);
     expect([...harness.containers]).toEqual([stale.id, current.id]);
     expect([...harness.running]).toEqual([]);
+    expect(await batch.pending()).toMatchObject({ state: "committing" });
+    expect(await Bun.file(batch.path).text()).toBe(divergentBatch);
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });
   }

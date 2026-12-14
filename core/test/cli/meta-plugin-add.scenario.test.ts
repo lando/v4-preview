@@ -23,7 +23,7 @@ import {
 import type { NpmPackument, NpmRegistryTransport } from "@lando/source-acquisition";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, type Exit, Layer, Queue, Stream } from "effect";
-import { pluginAddSpec } from "../../src/cli/command-specs/meta/plugin/add.ts";
+import { pluginAddSpec } from "../../src/cli/command-specs/meta-plugin.ts";
 import { pluginAdd } from "../../src/cli/commands/plugin-add.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
@@ -350,10 +350,10 @@ describe("meta:plugin:add command", () => {
     expect(trustStore.size).toBe(0);
   });
 
-  test("rejects non-registry specs with NotImplementedError and no phase words", async () => {
+  test("rejects unsupported directory specs with NotImplementedError and no phase words", async () => {
     const exit = await Effect.runPromiseExit(
       pluginAdd({
-        spec: "git+https://example.test/plugin.git",
+        spec: "file:./my-plugin",
         trust: true,
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
@@ -362,7 +362,7 @@ describe("meta:plugin:add command", () => {
     if (exit._tag === "Failure") {
       const cause = JSON.stringify(exit.cause);
       expect(cause).toContain("NotImplementedError");
-      expect(cause).toContain("only supports npm registry specs");
+      expect(cause).toContain("npm registry specs");
       expect(cause).toContain("not supported");
       expect(cause).not.toMatch(/\bAlpha\b/);
       expect(cause).not.toMatch(/\bBeta\b/);

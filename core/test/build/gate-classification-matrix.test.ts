@@ -68,7 +68,6 @@ describe("gate classification matrix", () => {
       Object.fromEntries([...matrix].filter(([, classification]) => classification === "semantic")),
     ).toEqual({
       "check:guide-coverage": "semantic",
-      "check:schema-compatibility": "semantic",
       "check:public-transcripts": "semantic",
       "check:boundaries": "semantic",
     });
@@ -130,7 +129,6 @@ describe("gate classification matrix", () => {
     // Then
     expect(matrix.get("codegen:check")).toBe("pure drift");
     expect(matrix.get("check:codegen-drift")).not.toBe("pure drift");
-    expect(matrix.get("check:deprecations")).not.toBe("pure drift");
     expect(matrix.get("typecheck")).not.toBe("pure drift");
     expect(matrix.get("codegen")).not.toBe("pure drift");
   });

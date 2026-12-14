@@ -30,7 +30,8 @@ const baseline = { ...defaults };
 const outputSelections = new AsyncLocalStorage<CliOutputSelections>();
 const currentOutputSelections = () => outputSelections.getStore() ?? baseline;
 
-export const withCliOutputSelections = <A>(run: () => A): A => outputSelections.run({ ...defaults }, run);
+export const withCliOutputSelections = <A>(run: () => A, initial?: Partial<CliOutputSelections>): A =>
+  outputSelections.run({ ...defaults, ...initial }, run);
 
 export const activeLogLevel = (): LogLevel => currentOutputSelections().logLevel;
 export const setActiveLogLevel = (level: LogLevel): void => {
@@ -151,8 +152,6 @@ export const resolveCliTelemetryState = (
   env: Readonly<Record<string, string | undefined>> = process.env,
   coldConfig?: ColdConfigSnapshot,
 ): CliTelemetryState => telemetryFromSources(flagEnabled, { env, coldConfig });
-
-export const resolveCliTelemetryEnabled = (): boolean => resolveCliTelemetryState().enabled;
 
 export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
   options: LandoRuntimeOptions & { readonly bootstrap: TBootstrap },

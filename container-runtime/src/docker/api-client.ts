@@ -46,14 +46,8 @@ import {
 } from "./api-version.ts";
 import { type DockerTlsMaterial, dockerTlsFailure, openTlsConnection } from "./tls.ts";
 
-export type { DockerApiPrefixSource } from "./api-prefix.ts";
 export { resetDockerApiPrefixCache } from "./api-prefix.ts";
-export {
-  DOCKER_API_MAX_TESTED_VERSION,
-  DOCKER_API_PREFERRED_VERSION,
-  DOCKER_API_PREFIX,
-  isDockerApiVersionError,
-} from "./api-version.ts";
+export { DOCKER_API_PREFIX, isDockerApiVersionError } from "./api-version.ts";
 
 export interface DockerApiClient extends EngineApiClient {
   /**

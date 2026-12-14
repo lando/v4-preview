@@ -12,7 +12,7 @@ import type { HostProxyOpenError } from "./open-target.ts";
 
 export const HOST_PROXY_MAX_FRAME_BYTES = 1024 * 1024;
 
-export const WireRequest = Schema.Struct({
+const WireRequest = Schema.Struct({
   sessionId: Schema.String,
   appId: Schema.String,
   token: Schema.String,
@@ -20,7 +20,7 @@ export const WireRequest = Schema.Struct({
   depth: Schema.Number,
   request: HostProxyRequest,
 });
-export type WireRequest = typeof WireRequest.Type;
+type WireRequest = typeof WireRequest.Type;
 
 const WireOk = Schema.TaggedStruct("ok", {
   stdout: Schema.String,
@@ -35,7 +35,7 @@ const WireError = Schema.TaggedStruct("error", {
   reason: Schema.optionalKey(Schema.String),
   remediation: Schema.optionalKey(Schema.String),
 });
-export type WireError = typeof WireError.Type;
+type WireError = typeof WireError.Type;
 
 export const WireResponse = Schema.Union([WireOk, WireError]);
 export type WireResponse = typeof WireResponse.Type;
@@ -78,10 +78,6 @@ export const errorResponse = (error: HostProxyTransportError): WireError => ({
   ...("reason" in error ? { reason: error.reason } : {}),
   ...("remediation" in error && error.remediation !== undefined ? { remediation: error.remediation } : {}),
 });
-
-export const writeResponse = (socket: { end(value: string): void }, response: WireResponse): void => {
-  socket.end(`${JSON.stringify(response)}\n`);
-};
 
 export const validateWireRequest = (
   message: WireRequest,

@@ -22,10 +22,7 @@ export interface ContributorTestPreset extends TestSelectors {
 }
 
 export const UNIT_SHARD_COUNT = 4;
-export const NIGHTLY_TIER_TESTS = [
-  "core/test/scripts/codegen-ci.test.ts",
-  "core/test/build/linux-acceptance-criteria-10-14.test.ts",
-] as const;
+export const NIGHTLY_TIER_TESTS = ["core/test/build/linux-acceptance-criteria-10-14.test.ts"] as const;
 const builds = CI_PLATFORMS.map(({ id }) => ({ workflow: "ci.yml", job: `build-${id}` }));
 const providers = CI_PLATFORMS.map(({ id }) => ({
   workflow: "ci.yml",
@@ -179,6 +176,7 @@ export const TEST_SELECTIONS = [
     id: "compiled-template-rendering",
     paths: [
       "core/test/build/template-rendering-compiled.integration.test.ts",
+      "core/test/build/template-create-compiled.integration.test.ts",
       "core/test/build/recipe-support-files-compiled.integration.test.ts",
     ],
     jobs: builds,
@@ -481,7 +479,6 @@ export const TEST_SELECTIONS = [
       "plugins/service-lando/test/tomcat-port.test.ts",
       "core/test/scripts/tomcat-update.test.ts",
       "core/test/scripts/tomcat-catalog.test.ts",
-      "core/test/build/tomcat-bump-workflow.test.ts",
     ],
     jobs: [{ workflow: "tomcat-bump.yml", job: "bump" }],
   },
@@ -492,17 +489,12 @@ export const TEST_SELECTIONS = [
       "plugins/service-lando/test/node-inference.test.ts",
       "core/test/scripts/node-releases-update.test.ts",
       "core/test/scripts/node-releases-catalog.test.ts",
-      "core/test/build/node-releases-bump-workflow.test.ts",
     ],
     jobs: [{ workflow: "node-releases-bump.yml", job: "bump" }],
   },
   {
     id: "xdebug-bump",
-    paths: [
-      "core/test/scripts/xdebug-update.test.ts",
-      "core/test/build/xdebug-bump-workflow.test.ts",
-      "plugins/service-lando/test/php-xdebug.test.ts",
-    ],
+    paths: ["core/test/scripts/xdebug-update.test.ts", "plugins/service-lando/test/php-xdebug.test.ts"],
     jobs: [{ workflow: "xdebug-bump.yml", job: "bump" }],
   },
 ] as const satisfies readonly TestSelection[];
@@ -514,10 +506,9 @@ export const TEST_PRESETS = [
     ignore: ["**/*.integration.test.ts"],
     paths: [
       "sdk/test/schema/",
-      "core/test/build/x-extension-*.test.ts",
       "core/test/build/schema-snapshot.test.ts",
-      "core/test/build/schema-compatibility*.test.ts",
-      "scripts/schema-compatibility/",
+      "core/test/build/persisted-store-registration.test.ts",
+      "core/test/build/persisted-store-roundtrip.test.ts",
     ],
   },
   {
@@ -557,9 +548,6 @@ export const TEST_PRESETS = [
     ],
   },
 ] as const satisfies readonly ContributorTestPreset[];
-
-export type TestSelectionId = (typeof TEST_SELECTIONS)[number]["id"];
-export const testSelectionCommand = (id: TestSelectionId): string => `bun run test:selection ${id}`;
 
 export const selectorMatches = (selector: string, path: string): boolean =>
   selector.endsWith("/") ? path.startsWith(selector) : new Bun.Glob(selector).match(path);

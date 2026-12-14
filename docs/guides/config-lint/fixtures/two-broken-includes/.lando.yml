@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.load@includes.0
 name: broken-includes
 includes:
   - ./missing-a.yml

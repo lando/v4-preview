@@ -1,0 +1,262 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { commandFailureCause, mapFailures, orDieWithRole } from "@lando/sdk/command-result";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import { Effect, Schema } from "effect";
+import {
+  type BatchCheckpoint,
+  type BatchReceipt,
+  type PreparedBatch,
+  buildBatchReceipt,
+  publishBatchEntry,
+  stagePlannedEntry,
+  verifyCommitEntries,
+} from "./batch-entry.ts";
+import { ManagedFileTransactionError, batchError, batchIO } from "./batch-error.ts";
+import {
+  type BatchEntry,
+  type BatchJournal,
+  type BatchJournalStore,
+  type BatchLock,
+  bumpGeneration,
+  openBatchJournal,
+  removeStagingWorkspace,
+} from "./batch-journal.ts";
+import { BatchRequest, planBatch, verifyReadConditions } from "./batch-plan.ts";
+import { makeBatchRecovery } from "./batch-recovery.ts";
+import {
+  ensureContainedDirectories,
+  ensurePrivateDirectory,
+  syncUniqueDirectories,
+} from "./fs-directories.ts";
+import { canonicalRoot } from "./fs-safety.ts";
+
+export type { BatchCheckpoint, BatchJournal, BatchReceipt, PreparedBatch };
+export { BatchRequest, ManagedFileTransactionError };
+
+export interface BatchOptions {
+  readonly journalRoot: () => string;
+  readonly privateFileAccess: PrivateFileAccess;
+  /** Generated files may keep recovery backups only while the transaction is pending. */
+  readonly backupRetention?: "permanent" | "transaction";
+  readonly checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>;
+}
+
+const PREPARE_CHECKPOINTS = new Set<BatchCheckpoint>([
+  "staging-recorded",
+  "backup-created",
+  "stage-created",
+  "prepared",
+]);
+
+/**
+ * Coupled multi-file batch coordinator:
+ * - Persists a `staging` journal BEFORE creating any stage files (#3068).
+ * - Stages payloads inside an owner-only workspace outside Git-visible paths.
+ * - Publishes verified immutable backups via complete inodes (#3067).
+ * - Persists `readConditions` so crash recovery enforces the same prerequisites.
+ */
+export const makeManagedFileBatches = (options: BatchOptions) => {
+  const fireCheckpoint = (point: BatchCheckpoint, index = -1, phase?: "prepare" | "commit" | "recover") =>
+    Effect.suspend(() => options.checkpoint?.(point, index) ?? Effect.void).pipe(
+      Effect.catchCause(() =>
+        Effect.fail(
+          batchError("checkpoint", phase ?? (PREPARE_CHECKPOINTS.has(point) ? "prepare" : "commit")),
+        ),
+      ),
+    );
+  const recovery = makeBatchRecovery({
+    journalRoot: options.journalRoot,
+    privateFileAccess: options.privateFileAccess,
+    ...(options.checkpoint === undefined
+      ? {}
+      : { checkpoint: (point, index) => fireCheckpoint(point, index, "recover") }),
+  });
+
+  const leases = new WeakMap<
+    PreparedBatch,
+    {
+      readonly journal: BatchJournal;
+      readonly entriesWithBackups: readonly BatchEntry[];
+      readonly store: BatchJournalStore;
+      readonly lock: BatchLock;
+    }
+  >();
+
+  const prepare = Effect.fn("ManagedFileBatch.prepare")(function* (input: BatchRequest) {
+    const request = yield* Schema.decodeUnknownEffect(BatchRequest)(input).pipe(
+      Effect.catchCause((cause) => Effect.failCause(commandFailureCause(cause))),
+      mapFailures(() => batchError("path", "prepare")),
+    );
+    const root = yield* batchIO("prepare", () => canonicalRoot(request.appRoot));
+    const store = yield* openBatchJournal({
+      root,
+      userDataRoot: options.journalRoot(),
+      createDirectory: true,
+      phase: "prepare",
+      privateFileAccess: options.privateFileAccess,
+    });
+    const lock = yield* store.acquireLock("prepare");
+    const existing = yield* store.read;
+    if (existing !== null) {
+      if (existing.state === "staging") {
+        yield* batchIO("cleanup", () => removeStagingWorkspace(existing.stagingDir, store.dir));
+        yield* store.finish(lock);
+      } else {
+        return yield* Effect.fail(
+          batchError("pending-transaction", "prepare", {
+            path: root,
+            pending: existing.entries.map((entry) => entry.path),
+          }),
+        );
+      }
+    }
+
+    const planned = yield* batchIO("prepare", () => planBatch(root, request));
+    const id = randomUUID();
+    const stagingDir = join(store.dir, "staging", id);
+    const prepared: PreparedBatch = Object.freeze({ id, journalPath: store.path });
+    let committed = false;
+
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        leases.delete(prepared);
+        if (committed) return;
+        const current = yield* store.read;
+        if (current?.id !== id || current.state !== "staging") return;
+        yield* batchIO("cleanup", () => removeStagingWorkspace(stagingDir, store.dir));
+        yield* store.finish(lock);
+      }).pipe(orDieWithRole("cleanup")),
+    );
+
+    const journalBody = {
+      id,
+      root,
+      stagingDir,
+      readConditions: [...(request.readConditions ?? [])],
+      directoryPolicy: [...planned.directoryPolicy],
+      entries: planned.entries.map((item) => item.entry),
+    };
+    yield* store.stage(lock, journalBody);
+    yield* fireCheckpoint("staging-recorded");
+    yield* batchIO("prepare", () => ensurePrivateDirectory(stagingDir, store.dir, true));
+
+    const runStage = (item: (typeof planned.entries)[number], index: number) =>
+      stagePlannedEntry({
+        root,
+        stagingDir,
+        entry: item.entry,
+        beforeBytes: item.beforeBytes,
+        afterBytes: item.afterBytes,
+        index,
+        privateFileAccess: options.privateFileAccess,
+        backupRetention: options.backupRetention ?? "permanent",
+        ...(options.checkpoint === undefined
+          ? {}
+          : {
+              onBackup: () => Effect.runPromise(fireCheckpoint("backup-created", index)),
+              onStage: () => Effect.runPromise(fireCheckpoint("stage-created", index)),
+            }),
+      });
+    const staged =
+      options.checkpoint === undefined
+        ? yield* batchIO("prepare", () => Promise.all(planned.entries.map(runStage)))
+        : yield* Effect.forEach(planned.entries, (item, index) =>
+            batchIO("prepare", () => runStage(item, index)),
+          );
+    const backupPaths = staged.flatMap((s) => (s.backupPath === undefined ? [] : [s.backupPath]));
+    if (backupPaths.length > 0) yield* batchIO("prepare", () => syncUniqueDirectories(backupPaths));
+    yield* batchIO("prepare", () => syncUniqueDirectories([join(stagingDir, "_"), stagingDir]));
+
+    leases.set(prepared, {
+      journal: { ...journalBody, state: "staging" },
+      entriesWithBackups: staged.map((s) => s.entry),
+      store,
+      lock,
+    });
+    yield* fireCheckpoint("prepared");
+    return {
+      prepared,
+      markCommitted: () => {
+        committed = true;
+      },
+    };
+  });
+
+  const commitPrepared = Effect.fn("ManagedFileBatch.commit")(function* (
+    prepared: PreparedBatch,
+    onCommitted?: () => void,
+  ): Effect.fn.Return<BatchReceipt, ManagedFileTransactionError> {
+    const lease = leases.get(prepared);
+    if (lease === undefined) return yield* Effect.fail(batchError("journal", "commit"));
+    leases.delete(prepared);
+    const { journal, entriesWithBackups, store, lock } = lease;
+
+    yield* batchIO("commit", () =>
+      verifyReadConditions({ root: journal.root, conditions: journal.readConditions, phase: "commit" }),
+    );
+    yield* batchIO("commit", () => verifyCommitEntries(journal.root, entriesWithBackups));
+    yield* store.beginCommit(lock, entriesWithBackups);
+    onCommitted?.();
+    yield* fireCheckpoint("committing");
+    yield* batchIO("commit", () =>
+      ensureContainedDirectories(
+        journal.root,
+        journal.directoryPolicy.map((dir) => dir.path),
+      ),
+    );
+
+    const touchedPaths: string[] = [];
+    for (const [index, entry] of entriesWithBackups.entries()) {
+      const published = yield* batchIO("commit", () =>
+        publishBatchEntry({
+          root: journal.root,
+          batchId: journal.id,
+          stagingDir: journal.stagingDir,
+          entry,
+          index,
+          privateFileAccess: options.privateFileAccess,
+          phase: "commit",
+        }),
+      ).pipe(Effect.uninterruptible);
+      touchedPaths.push(published);
+      yield* fireCheckpoint("after-mutation", index);
+    }
+    if (touchedPaths.length > 0) {
+      yield* batchIO("commit", () => syncUniqueDirectories(touchedPaths)).pipe(Effect.uninterruptible);
+    }
+    yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
+    yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(
+      Effect.uninterruptible,
+    );
+    yield* store.finish(lock);
+    yield* fireCheckpoint("committed");
+    const receipt = buildBatchReceipt(journal.id, entriesWithBackups);
+    return options.backupRetention === "transaction" ? { ...receipt, backups: [] } : receipt;
+  });
+
+  const readJournal = Effect.fn("ManagedFileBatch.readJournal")(function* (appRoot: string) {
+    const root = yield* batchIO("inspect", () => canonicalRoot(appRoot));
+    const store = yield* openBatchJournal({
+      root,
+      userDataRoot: options.journalRoot(),
+      createDirectory: false,
+      privateFileAccess: options.privateFileAccess,
+    });
+    return yield* store.read;
+  });
+
+  return {
+    prepare: (request: BatchRequest) => prepare(request).pipe(Effect.map(({ prepared }) => prepared)),
+    commit: (prepared: PreparedBatch) => commitPrepared(prepared),
+    run: Effect.fn("ManagedFileBatch.run")((request: BatchRequest) =>
+      Effect.scoped(
+        prepare(request).pipe(Effect.flatMap((p) => commitPrepared(p.prepared, p.markCommitted))),
+      ),
+    ),
+    readJournal,
+    recover: recovery.recover,
+    discard: recovery.discard,
+    pending: recovery.pending,
+  };
+};

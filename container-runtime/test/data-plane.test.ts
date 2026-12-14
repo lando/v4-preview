@@ -97,7 +97,7 @@ describe("snapshot artifact removal", () => {
     },
   );
 
-  test.each([200, 204, 404])("native removal accepts HTTP %s", async (status) => {
+  test.each([200, 204, 404])("native removal accepts HTTP %d", async (status) => {
     const requests: string[] = [];
     const engine = new FakeEngine().fail("image.delete", { status, body: "" });
     engine.observers.set("image.delete", (request) => requests.push(`${request.method} ${request.path}`));
@@ -1687,7 +1687,7 @@ describe("borrowed ephemeral mounts", () => {
 
 for (const mode of ["run", "runStream"] as const) {
   test.each([200, 201, 409, 202, 204, 500, 503])(
-    `${mode} classifies ephemeral volume HTTP %s before acquiring container`,
+    `${mode} classifies ephemeral volume HTTP %d before acquiring container`,
     async (status) => {
       const requests: Array<{ method: string; path: string }> = [];
       const privateBody = "unregistered-volume-body".repeat(50000);

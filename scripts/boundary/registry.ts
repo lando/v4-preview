@@ -57,7 +57,7 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
   {
     rule: invocationCwdRule,
     seamJustification:
-      "Package edges cannot ensure invocation-scoped path resolution; direct ambient cwd reads are confined to host ingress and standalone host adapters.",
+      "Package edges cannot ensure invocation-scoped path resolution. The @lando/git extraction removes the standalone Git file-state probe from the engine services scan: it now takes an explicit repository root at a host-adapter boundary. The rule still covers its engine caller.",
   },
   {
     rule: machineOutputRule,

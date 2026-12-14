@@ -14,10 +14,16 @@ export const renderScenarioTest = (
   scenario: GuideScenarioNode,
   requestedVariant: GuideVariant | undefined,
   hostPlatform: GuidePlatform,
+  repoPrefix = "../../../../..",
 ): string => {
+  const body = scenario.caseSource;
   const resolved = resolveScenario(guide, scenario, requestedVariant);
   const disposition = scenarioDisposition(guide, scenario, requestedVariant, hostPlatform);
   const variant = resolved.variant;
+  const axes =
+    body && variant?.pairs.length
+      ? `, variant: ${JSON.stringify(Object.fromEntries(variant.pairs.map(({ axis, value }) => [axis, value])))}`
+      : "";
   const timeout = scenario.timeout ?? guide.frontmatter.timeout;
   const usesLibraryRuntime = resolved.runMode === "library";
   const usesE2eRuntime = disposition.layer === "e2e";
@@ -26,6 +32,21 @@ export const renderScenarioTest = (
     renderCleanupFinalizer(step, guide.sourcePath, index),
   );
   const cleanupFinalizers = finalizers.filter(Boolean).join("\n");
+  const interruptible = body !== undefined || cleanupFinalizers !== "";
+  const teardownBudget = Math.max(1, Math.min(120_000, Math.floor(timeout / 4)));
+  const deadlineMs = body === undefined ? timeout - teardownBudget : timeout;
+  const hardTimeoutMs = body === undefined ? timeout : timeout + teardownBudget;
+  const timeoutError =
+    body === undefined
+      ? "The scenario ran out of time; its cleanup steps ran before the test timeout."
+      : "The case ran out of time.";
+  const caseSetup =
+    body === undefined
+      ? ""
+      : `  const { cases } = await import(${JSON.stringify(`${repoPrefix}/${body.path}`)});
+  const selected: import("${repoPrefix}/scripts/guides/guide-case.ts").GuideCase | undefined = cases[${body.index}];
+  if (selected?.id !== ${JSON.stringify(scenario.id)}) throw new Error("Case changed. Regenerate the guide tests.");
+`;
   const steps = resolved.steps
     .map((step, index) => {
       const isCleanup = finalizers[index] !== "";
@@ -102,21 +123,23 @@ export const renderScenarioTest = (
       ? "LandoTesting.withScenarioContext"
       : "withScenarioContext";
   return `// @generated
-// @source: ${guide.sourcePath}:${scenario.line}
+// @source: ${body?.path ?? guide.sourcePath}:${scenario.line}${body ? `\n// @source-end: ${body.endLine}` : ""}
 // @scenario: ${scenario.id}
 ${scenario.render === false ? "// @render: false\n" : ""}${variantHeader}${variantAnnotations}
+// @guide: ${guide.frontmatter.id}
 
 import { join } from "node:path";
 
 import { expect, test } from "bun:test";
 import { Cause, Effect, Exit, Result, Schema } from "effect";
+import * as eventSchemas from "@lando/sdk/events";
 import { publicSchemaRegistry } from "@lando/sdk/schema";
 import type { ScenarioRunResult } from "@lando/core/testing";
 ${usesLibraryRuntime ? 'import * as LandoCore from "@lando/core";\nimport * as LandoTesting from "@lando/core/testing";' : usesE2eRuntime ? 'import { ScenarioContextFactory, hasLiveProviderSocket } from "@lando/core/testing";' : 'import { withScenarioContext } from "@lando/core/testing";'}
 
 ${usesE2eRuntime ? 'const e2eGateEnabled = process.env.LANDO_GUIDE_E2E === "1";' : ""}
 
-const schemas: Readonly<Record<string, Schema.Top>> = publicSchemaRegistry;
+const schemas: Readonly<Record<string, unknown>> = { ...eventSchemas, ...publicSchemaRegistry };
 const machineError = Schema.Struct({
   _tag: Schema.optionalKey(Schema.String),
   code: Schema.optionalKey(Schema.String),
@@ -174,7 +197,7 @@ const matchesOperator = (actual: unknown, operator: string, value: unknown): boo
       return typeof value === "string" && new RegExp(value).test(String(actual));
     case "schema": {
       const schema = typeof value === "string" && Object.hasOwn(schemas, value) ? schemas[value] : undefined;
-      return schema !== undefined && Schema.is(Schema.toEncoded(schema))(actual);
+      return Schema.isSchema(schema) && Schema.is(Schema.toEncoded(schema))(actual);
     }
     case "anyOf":
       return Array.isArray(value) && value.some((item) => matchesExpected(actual, item));
@@ -191,10 +214,10 @@ ${
 `
     : ""
 }${
-  cleanupFinalizers === ""
+  !interruptible
     ? ""
     : `  const controller = new AbortController();
-  // The first signal tears the app down; a second one terminates as usual.
+  // The first signal interrupts the case or triggers scenario cleanup.
   const interrupt = () => {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
@@ -207,27 +230,27 @@ ${
   const deadline = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, ${timeout - Math.min(120_000, Math.floor(timeout / 4))});
+  }, ${deadlineMs});
   try {
 `
-}  const exit = await Effect.runPromiseExit(
-    ${contextRunner}({ guideId: ${JSON.stringify(guide.frontmatter.id)}, scenarioId: ${JSON.stringify(scenario.id)}, render: ${scenario.render}${scenario.faults === undefined ? "" : `, faults: ${JSON.stringify(scenario.faults)}`} }, (context) =>
+}${caseSetup}  const exit = await Effect.runPromiseExit(
+    ${contextRunner}({ guideId: ${JSON.stringify(guide.frontmatter.id)}, scenarioId: ${JSON.stringify(scenario.id)}, render: ${scenario.render}${axes}${scenario.faults === undefined ? "" : `, faults: ${JSON.stringify(scenario.faults)}`} }, (context) =>
       Effect.gen(function* () {
         let lastRun: ScenarioRunResult | undefined;
         // <Verify event> asserts on what the most recent CLI invocation published.
         let lastEvents: ScenarioRunResult["events"] = [];
-${variableSetup === "" ? "" : `${variableSetup}\n`}${cleanupFinalizers === "" ? "" : `${cleanupFinalizers}\n`}${steps}
+${variableSetup === "" ? "" : `${variableSetup}\n`}${cleanupFinalizers === "" ? "" : `${cleanupFinalizers}\n`}${body === undefined ? steps : "        yield* selected.run(context);"}
       }),
-    ),${cleanupFinalizers === "" ? "" : "\n    { signal: controller.signal },"}
+    ),${!interruptible ? "" : "\n    { signal: controller.signal },"}
   );
 ${
-  cleanupFinalizers === ""
+  !interruptible
     ? ""
-    : `  if (timedOut) throw new Error("The scenario ran out of time; its cleanup steps ran before the test timeout.");
+    : `  if (timedOut) throw new Error(${JSON.stringify(timeoutError)});
 `
 }  if (Exit.isFailure(exit)) throw new Error(Cause.pretty(exit.cause), { cause: exit.cause });
   expect.hasAssertions();${
-    cleanupFinalizers === ""
+    !interruptible
       ? ""
       : `
   } finally {
@@ -236,6 +259,6 @@ ${
     process.off("SIGTERM", interrupt);
   }`
   }
-}, ${timeout});
+}, ${hardTimeoutMs});
 ${skips === "" ? "" : `\n${skips}\n`}`;
 };

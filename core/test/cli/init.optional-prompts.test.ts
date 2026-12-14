@@ -41,7 +41,6 @@ config:
         recipe,
         destination: join(root, "output"),
         name: "optional-example",
-        full: false,
         nonInteractive: true,
         answers,
         privateFileAccess: ownerOnlyFileAccess,

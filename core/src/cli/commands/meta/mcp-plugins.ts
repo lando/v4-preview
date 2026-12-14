@@ -18,9 +18,9 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import { validateEventCommandInput } from "../../event-command-input";
 import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-command-target";
-import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../format-flag-metadata";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import { requireConfirmation } from "../../require-confirmation";
+import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../spec/format-capabilities";
 import { MCP_BUILT_IN_COMMAND_FACTS, type McpCommandRegistry } from "./mcp-registry";
 
 /**

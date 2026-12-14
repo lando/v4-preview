@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Context, DateTime, Effect, Layer, Stream } from "effect";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
+import { execSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { attachExecHostIo } from "../../src/cli/exec-host-io.ts";
 
 const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0x80, 0xfe, 0x7f, 0x00]);

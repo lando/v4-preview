@@ -29,7 +29,7 @@ authors no `appMount` entries for it.
 ## Generated services
 
 - `appserver`: `php:<8.1-8.6>`, app-relative webroot `public`.
-- `database`: `mariadb:11.4` or `postgres:16` (prompt: `database`).
+- `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8) or PostgreSQL (15 through 19).
 - With `database=sqlite`, no database service is generated. `appserver` declares
   `sqlite.path: database/database.sqlite` beneath its `/app` mount. Composer
   creates and migrates this file when it creates the Laravel project.

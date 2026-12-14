@@ -59,38 +59,41 @@ export interface PackageLicense {
   readonly files: readonly { readonly path: string; readonly text: string }[];
 }
 
+export const contributingInputs = (metafile: Pick<Bun.BuildMetafile, "outputs">): readonly string[] => {
+  const inputs = new Set<string>();
+  for (const output of Object.values(metafile.outputs)) {
+    for (const [input, contribution] of Object.entries(output.inputs)) {
+      if (contribution.bytesInOutput > 0) inputs.add(input);
+    }
+  }
+  return [...inputs];
+};
+
+export const readPackageMetadata = async (root: string) =>
+  Schema.decodeUnknownSync(PackageMetadata)(await Bun.file(resolve(root, "package.json")).json());
+
 export const discoverBundledPackageRoots = async (
   metafile: Pick<Bun.BuildMetafile, "outputs">,
   cwd: string,
 ): Promise<readonly string[]> => {
   const roots = new Set<string>();
-  for (const output of Object.values(metafile.outputs)) {
-    for (const [input, contribution] of Object.entries(output.inputs)) {
-      if (contribution.bytesInOutput === 0) continue;
-      const normalized = input.replaceAll("\\", "/");
-      const matches = [...normalized.matchAll(/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/g)];
-      const match = matches.at(-1);
-      if (match === undefined) continue;
-      const packageRoot = await realpath(resolve(cwd, normalized.slice(0, match.index + match[0].length)));
-      if (roots.has(packageRoot)) continue;
-      const metadata = Schema.decodeUnknownSync(PackageMetadata)(
-        await Bun.file(resolve(packageRoot, "package.json")).json(),
-      );
-      if (
-        metadata.name.startsWith("@lando/") &&
-        !packageRoot.replaceAll("\\", "/").includes("/node_modules/")
-      )
-        continue;
-      roots.add(packageRoot);
-    }
+  for (const input of contributingInputs(metafile)) {
+    const normalized = input.replaceAll("\\", "/");
+    const matches = [...normalized.matchAll(/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/g)];
+    const match = matches.at(-1);
+    if (match === undefined) continue;
+    const packageRoot = await realpath(resolve(cwd, normalized.slice(0, match.index + match[0].length)));
+    if (roots.has(packageRoot)) continue;
+    const metadata = await readPackageMetadata(packageRoot);
+    if (metadata.name.startsWith("@lando/") && !packageRoot.replaceAll("\\", "/").includes("/node_modules/"))
+      continue;
+    roots.add(packageRoot);
   }
   return [...roots].sort();
 };
 
 export const readPackageLicense = async (root: string): Promise<PackageLicense> => {
-  const metadata = Schema.decodeUnknownSync(PackageMetadata)(
-    await Bun.file(resolve(root, "package.json")).json(),
-  );
+  const metadata = await readPackageMetadata(root);
   const files: { path: string; text: string }[] = [];
   const visit = async (directory: string): Promise<void> => {
     for (const entry of await readdir(resolve(root, directory), { withFileTypes: true })) {

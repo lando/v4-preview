@@ -70,7 +70,7 @@ test.skipIf(socket === undefined && !required)(
       LANDO_TEST_DOCKER_SOCKET: undefined,
       LANDO_TEST_WINDOWS_DOCKER_SOCKET: undefined,
       LANDO_CONFIG__default_provider_id: "podman",
-      LANDO_TELEMETRY_ENABLED: "false",
+      LANDO_CONFIG__TELEMETRY__ENABLED: "0",
     };
     const command = binary === undefined ? ([process.execPath, cliEntry] as const) : ([binary] as const);
     const lando = async (args: readonly string[]) => {

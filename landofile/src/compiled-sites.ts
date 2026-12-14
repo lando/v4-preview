@@ -31,12 +31,11 @@ export * from "./invocation-sites.ts";
 export { routeUrlSiteError } from "./route-url-expression.ts";
 export { isPublicRouteFact, isServiceUrlInvocationPath, serviceUrlReads } from "./service-url-reads.ts";
 export {
-  dynamicToolingNames,
   dynamicToolingReferenceIssues,
   serviceUrlPlacementIssues,
 } from "./tooling-dynamic-references.ts";
 export { consumedToolingInputs, toolingInvocationIssues } from "./tooling-invocation-input.ts";
-export { readsToolingData, toolingDataNames } from "./tooling-provenance.ts";
+export { toolingDataNames } from "./tooling-provenance.ts";
 export { bindToolingShellSite } from "./tooling-shell-binding.ts";
 
 export const authoredSiteId = (source: ValidationIssueSource): string => JSON.stringify(source);

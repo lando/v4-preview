@@ -1,13 +1,8 @@
 #!/usr/bin/env bun
 import { copyFile, mkdir, readFile } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { containerHelperNotices } from "@lando/container-runtime/container-helper/notices";
 import { $ } from "bun";
-import {
-  type DeprecationReleaseOffender,
-  type DeprecationReleaseResult,
-  checkDeprecationReleaseGate,
-} from "./check-deprecations.ts";
 import {
   type ManifestInvariantResult,
   type ManifestInvariantViolation,
@@ -72,11 +67,6 @@ export interface ReleaseStageContext {
   readonly now: () => number;
 }
 
-export type DeprecationGate = (input: {
-  readonly env: ReleaseEnvironment;
-  readonly target: ArtifactTarget;
-}) => Promise<DeprecationReleaseResult>;
-
 export type ManifestGate = (input: {
   readonly env: ReleaseEnvironment;
   readonly target: ArtifactTarget;
@@ -89,7 +79,6 @@ interface ReleaseOptions {
   readonly hostPlatform?: NodeJS.Platform;
   readonly runner?: ReleaseRunner;
   readonly logger?: (line: string) => void;
-  readonly deprecationGate?: DeprecationGate;
   readonly manifestGate?: ManifestGate;
   readonly now?: () => number;
 }
@@ -1661,39 +1650,6 @@ const runManifestGate = async (
   );
 };
 
-const defaultDeprecationGate: DeprecationGate = ({ env }) => checkDeprecationReleaseGate({ env });
-
-const deprecationGateRemediation =
-  "Remove every surface whose removeIn has arrived (or fix the flagged deprecation metadata) before releasing.";
-
-const formatDeprecationOffender = (offender: DeprecationReleaseOffender): string => {
-  const location = relative(process.cwd(), offender.file) || offender.file;
-  const removeIn = offender.removeIn === undefined ? "" : ` removeIn=${offender.removeIn}`;
-  const action = offender.expectedAction ?? offender.reason;
-  return `  - ${offender.exportName} (${location}:${offender.line})${removeIn}: ${action}`;
-};
-
-const runDeprecationGate = async (
-  gate: DeprecationGate,
-  { env, target, logger }: ReleaseStageContext,
-): Promise<void> => {
-  const result = await gate({ env, target });
-  if (result.ok) {
-    logger("[release] deprecation gate passed (no surfaces past removeIn).");
-    return;
-  }
-  const detail = result.offenders.map(formatDeprecationOffender).join("\n");
-  throw new ReleaseStageError(
-    "deprecation-gate",
-    artifactFamilyForStage({ forBinary: true, forLibrary: true }, target),
-    "bun run scripts/check-deprecations.ts",
-    deprecationGateRemediation,
-    new Error(
-      `Deprecation gate blocked release; ${result.offenders.length} surface(s) must be removed or fixed:\n${detail}`,
-    ),
-  );
-};
-
 export const runRelease = async ({
   target = "all",
   throughStage,
@@ -1701,7 +1657,6 @@ export const runRelease = async ({
   hostPlatform = process.platform,
   runner = defaultRunner,
   logger = console.log,
-  deprecationGate = defaultDeprecationGate,
   manifestGate = defaultManifestGate,
   now = () => Date.now(),
 }: ReleaseOptions = {}): Promise<void> => {
@@ -1732,7 +1687,6 @@ export const runRelease = async ({
     }
 
     if (stage.id === "1-codegen") {
-      await runDeprecationGate(deprecationGate, context);
       await runManifestGate(manifestGate, context);
     }
   }

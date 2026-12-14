@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CommandAliasConflictError } from "@lando/sdk/errors";
-import { EmptyResultSchema, validateCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { EmptyResultSchema, validateCommandSpec } from "../../src/cli/spec/command-spec.ts";
 
 describe("validateCommandSpec alias reservation", () => {
   test("rejects a foreign command spec claiming the bare run alias", () => {

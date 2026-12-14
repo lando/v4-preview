@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { sha256Hex } from "@lando/sdk/digest";
-
 import { SDK_MARKER_FILE } from "./catalog.ts";
 import { type KitContentEntry, kitContentDigest } from "./descriptor.ts";
 import { assertSdkDeclarationReceipt } from "./sdk-receipt.ts";
@@ -12,14 +10,7 @@ import { normalizeLineEndings, sdkSourceFiles } from "./sdk-tree.ts";
  * generator writes the receipt after compiling, and packing a real workspace refuses a
  * stale or missing one.
  */
-export {
-  SDK_DECLARATION_RECEIPT_FILE,
-  type SdkDeclarationReceipt,
-  readSdkDeclarationReceipt,
-  sdkContentDigest,
-  sdkDeclarationReceiptPath,
-  writeSdkDeclarationReceipt,
-} from "./sdk-receipt.ts";
+export { writeSdkDeclarationReceipt } from "./sdk-receipt.ts";
 
 import { deterministicPackageTarball } from "./tarball.ts";
 
@@ -30,8 +21,6 @@ interface SdkManifest {
   readonly peerDependencies?: Readonly<Record<string, string>>;
   readonly peerDependenciesMeta?: Readonly<Record<string, { readonly optional?: boolean }>>;
 }
-
-export type { SdkSourceFile } from "./sdk-tree.ts";
 
 export interface SdkExport {
   readonly key: string;
@@ -186,6 +175,3 @@ export const readInstalledSdkDigest = async (packageDirectory: string): Promise<
   const parsed = (await marker.json()) as { digest?: unknown };
   return typeof parsed.digest === "string" ? parsed.digest : undefined;
 };
-
-export const sha256OfFile = async (path: string): Promise<string> =>
-  sha256Hex(new Uint8Array(await Bun.file(path).arrayBuffer()));

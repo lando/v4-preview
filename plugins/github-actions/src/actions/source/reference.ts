@@ -28,7 +28,6 @@ export interface DockerActionReference extends Located {
   readonly image: string;
   readonly digest?: string;
 }
-export type ActionReference = LocalActionReference | RepositoryActionReference | DockerActionReference;
 export interface ResolvedRepositoryReference extends RepositoryActionReference {
   readonly commit: string;
   readonly provenance: "immutable-pin" | "trusted-fixture";

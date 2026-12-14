@@ -1,3 +1,4 @@
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import type {
   ArtifactBuildScript,
   ArtifactBuildScriptStep,
@@ -11,6 +12,7 @@ import { Predicate } from "effect";
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
 import type { DraftServicePlan } from "../services/draft.ts";
 import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
+import { readStorageOwnership } from "../services/storage-ownership.ts";
 
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
 export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
@@ -98,19 +100,6 @@ export const serviceFeatureBuildSteps = (extensions: ServicePlan["extensions"]):
   return Array.isArray(buildSteps) ? buildSteps.map((step) => ({ ...(step as ServiceBuildStepIntent) })) : [];
 };
 
-/** Data trees a service declared the planned user must own, across passes. */
-const serviceFeatureDataTrees = (
-  extensions: ServicePlan["extensions"],
-): Array<{ target: string; seededOwners: ReadonlyArray<string> }> => {
-  const trees = serviceFeatureExtension(extensions)?.dataTrees;
-  return Array.isArray(trees)
-    ? trees.map((tree) => {
-        const entry = tree as { target: string; seededOwners: ReadonlyArray<string> };
-        return { target: entry.target, seededOwners: [...entry.seededOwners] };
-      })
-    : [];
-};
-
 export const toAppFeatureDraft = ({
   name,
   servicePlan,
@@ -123,8 +112,11 @@ export const toAppFeatureDraft = ({
   readonly serviceResolution: ServiceTypeResolution;
   readonly featureIds: ReadonlyArray<string>;
   readonly primary: boolean;
-}): AppFeatureServiceDraft => {
+}): AppFeatureServiceDraft | ServiceFeatureError => {
+  const storageOwnership = readStorageOwnership(serviceFeatureExtension(servicePlan.extensions)?.dataTrees);
+  if (storageOwnership instanceof ServiceFeatureError) return storageOwnership;
   const appMount = serviceAppMount(servicePlan);
+  const { derivedFrom: _derivedFrom, ...provenance } = serviceResolution.metadata ?? {};
   return {
     name: servicePlan.name,
     serviceName: name,
@@ -179,11 +171,11 @@ export const toAppFeatureDraft = ({
         readOnly: mount.readOnly,
         ...(mount.subpath === undefined ? {} : { subpath: mount.subpath }),
       })),
-    storageOwnership: serviceFeatureDataTrees(servicePlan.extensions),
+    storageOwnership,
     endpoints: servicePlan.endpoints.map((endpoint) => ({ ...endpoint })),
     dependsOn: servicePlan.dependsOn.map((dependency) => ({ ...dependency })),
     hostAliases: servicePlan.hostAliases.map((alias) => ({ ...alias })),
-    ...(serviceResolution.metadata === undefined ? {} : { provenance: serviceResolution.metadata }),
+    ...(serviceResolution.metadata === undefined ? {} : { provenance }),
   };
 };
 

@@ -616,11 +616,7 @@ const printedUnitSelection = (changed: readonly string[]): readonly string[] => 
 };
 
 test("names the schema-contracts preset when a schema path changed", () => {
-  for (const path of [
-    "sdk/src/schema/landofile.ts",
-    "sdk/compatibility-exceptions/port-removal.json",
-    "scripts/schema-compatibility/internal-stores.ts",
-  ]) {
+  for (const path of ["sdk/src/schema/landofile.ts", "scripts/persisted-stores/internal-stores.ts"]) {
     const hint = printedUnitSelection([path]).find((line) => line.includes("schema-contracts"));
     expect(hint ?? "", path).toContain("bun run test:selection schema-contracts");
     expect(hint ?? "", path).toContain("bun run codegen");
@@ -970,8 +966,32 @@ test("a guide page under the shared fixture root is not itself a fixture depende
   ]);
 });
 
-test("a case file and an uncovered source select no guide", async () => {
+test("a companion selects its guide on add or removal and honors the case skip", async () => {
   const root = await guideRepository();
+  const path = "docs/guides/demo.cases.ts";
+  expect(await guideIdsFor(root, [path])).toEqual(["demo"]);
+  await put(
+    root,
+    path,
+    `export const cases = [{
+    id: "compare", reason: "Compare version results", layer: "scenario", tags: [],
+    skip: { reason: "Waiting for another version" }, run: context => context.runCli("version")
+  }];`,
+  );
+  const selection = await selectAffectedGuides({ root, changed: [path], entries: demoEntries });
+  expect(selection.diagnostics).toEqual([]);
+  expect(selection.selectedPaths).toEqual([path]);
+  expect(selection.guides[0]?.variants.find((v) => v.scenarioId === "compare")).toMatchObject({
+    layer: "scenario",
+    skip: { reason: "Waiting for another version" },
+  });
+});
+
+test("an unowned case file and an uncovered source select no guide", async () => {
+  const root = await guideRepository();
+  const orphan = "docs/guides/demo/fixtures/app/orphan.cases.ts";
+  await put(root, orphan, "export const cases = [];\n");
+  expect(await guideIdsFor(root, [orphan])).toEqual([]);
   expect(await guideIdsFor(root, ["docs/guides/demo/cases.cases.ts"])).toEqual([]);
   expect(await guideIdsFor(root, ["pkg/src/not-covered-anywhere.ts"])).toEqual([]);
 });

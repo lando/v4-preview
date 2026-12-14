@@ -3,12 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileParseError, ManagedFileTransactionError } from "@lando/sdk/errors";
-import { LandofileService, ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
+import { LandofileService, StateStore } from "@lando/sdk/services";
 import { Cause, Effect, Layer, Result } from "effect";
 import * as legacyKeys from "../src/legacy-keys.ts";
 import { legacyLoadFailure } from "../src/legacy-load-failure.ts";
 import { composeLandofileRootLayers } from "../src/root-compile.ts";
 import { layer, loadLandofileLayers } from "../src/service.ts";
+import { snapshotBoundaryWithReadiness } from "./snapshot-boundary-fixture.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 let root: string;
@@ -36,26 +37,17 @@ test("composes legacy root layers without classifying their dialect", async () =
 });
 
 test.each([
-  ["defect", Cause.die(new TypeError("transaction guard defect"))],
+  ["defect", Cause.die(new TypeError("snapshot boundary defect"))],
   ["interruption", Cause.interrupt(42)],
 ] as const)("discovery preserves the original %s cause", async (_kind, cause) => {
   // Given: a prerequisite that terminates without a typed load failure.
   const serviceLayer = layer({
+    snapshotBoundary: snapshotBoundaryWithReadiness({
+      ensureConsistent: () => Effect.failCause(cause),
+    }),
     ports: makeTestLandofilePorts(root),
     templates: { modules: [], context: { env: {}, scope: "test", bootstrapLevel: "minimal" } },
-  }).pipe(
-    Layer.provide(Layer.succeed(StateStore, makeTestLandofileStateStore())),
-    Layer.provide(
-      Layer.succeed(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () => Effect.failCause(cause),
-          pending: () => Effect.succeed(null),
-        }),
-      ),
-    ),
-  );
+  }).pipe(Layer.provide(Layer.succeed(StateStore, makeTestLandofileStateStore())));
   // When
   const exit = await Effect.runPromiseExit(
     Effect.flatMap(LandofileService, (service) => service.discover).pipe(Effect.provide(serviceLayer)),
@@ -180,38 +172,33 @@ test.each([
   expect(Result.isFailure(result) && result.failure._tag).toBe(tag);
 });
 
-test("blocks pending transactions before inspecting legacy content", async () => {
+test("preserves a recovery conflict instead of classifying legacy content", async () => {
   // Given
   await writeFile(join(root, ".lando.yml"), "recipe: lamp\nconfig: {}\n");
   const failure = new ManagedFileTransactionError({
-    reason: "blocked",
+    reason: "conflict",
     phase: "recover",
-    path: root,
+    path: ".lando.yml",
     cause: "invariant",
+    conflicting: [".lando.yml"],
+    pending: [".lando.local.yml"],
     remediation: "Resolve the journal.",
   });
-  let calls = 0;
   // When
   const result = await Effect.runPromise(
-    load().pipe(
-      Effect.provideService(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          assertReadable: () => Effect.void,
-          ensureConsistent: () =>
-            Effect.suspend(() => {
-              calls++;
-              return Effect.fail(failure);
-            }),
-          pending: () => Effect.succeed(null),
-        }),
-      ),
-      Effect.result,
-    ),
+    loadLandofileLayers(root, join(root, ".lando.yml"), {
+      ports: makeTestLandofilePorts(root),
+      templates: { modules: [] },
+      snapshotBoundary: snapshotBoundaryWithReadiness({ ensureConsistent: () => Effect.fail(failure) }),
+    }).pipe(Effect.result),
   );
   // Then
-  expect(Result.isFailure(result) && result.failure).toBe(failure);
-  expect(calls).toBe(1);
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    _tag: "ManagedFileTransactionError",
+    reason: "conflict",
+    conflicting: [".lando.yml"],
+    pending: [".lando.local.yml"],
+  });
 });
 
 test("detects legacy raw keys after a native syntax error", async () => {

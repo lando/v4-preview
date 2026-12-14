@@ -503,7 +503,7 @@ describe("GlobalAppService Landofile materialization", () => {
 describe("globalInstall command operation", () => {
   test("materializes both global Landofile files", async () => {
     await withTempRoots(async (dataRoot) => {
-      const { globalInstall } = await import("@lando/engine/operations/global-install");
+      const { globalInstall } = await import("@lando/engine/global-app/catalog");
       const result = await runWithGlobalApp(globalInstall({}));
 
       expect(result).toEqual({

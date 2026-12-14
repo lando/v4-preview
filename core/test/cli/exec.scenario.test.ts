@@ -29,8 +29,8 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Stream, Struct } from "effect";
-import { execSpec } from "../../src/cli/command-specs/app/exec";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input";
+import { execSpec } from "../../src/cli/command-specs/app-exec";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec";
 import { environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
 import { agentEnvConfigServiceLayer, emptyConfigServiceLayer } from "./agent-env-test-config.ts";

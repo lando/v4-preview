@@ -17,10 +17,10 @@ lando plugin:trust @lando/plugin-php
 lando plugin:add @lando/plugin-php --trust
 ```
 
-An untrusted package can be unpacked on disk without its `postinstall` script
+An untrusted npm package can be unpacked on disk without its `postinstall` script
 running. The presence of package files does not prove that the script ran.
 
-## Trust a name
+## Trust an npm name
 
 ```sh
 lando plugin:trust @lando/plugin-php
@@ -30,7 +30,15 @@ lando plugin:trust list
 Trusted names persist in `<userConfRoot>/plugin-trust.yml`. Organization
 wildcards are not supported.
 
-`--trust` on `plugin:add` also persists that name; `plugin:add` has no `--yes`. A non-interactive add without `--trust` fails with `PluginTrustRequiredError` (reason `non-interactive`) when the package has no `scripts.postinstall`, and nothing is installed. If the package has `scripts.postinstall` and you omit `--trust`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
+`--trust` on an npm install also persists that name; `plugin:add` has no `--yes`. A non-interactive add without `--trust` or a prior grant fails with `PluginTrustRequiredError` (reason `non-interactive`) when the package has no `scripts.postinstall`, and nothing is installed. If the package has `scripts.postinstall`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
+
+## Approve a Git install
+
+For [Git plugins](./install-from-npm.mdx#install-from-git), approve each install
+at the prompt or pass `--trust` for that install only. Without approval, Lando
+doesn't install the plugin or run scripts. This holds even if you trust the same
+name on npm or trust the checkout as an authoring root. Git approval never
+adds a name to `plugin:trust list`.
 
 ## Trust a checkout
 
@@ -43,15 +51,15 @@ lando meta:plugin:trust-authoring-root /absolute/path/to/plugin
 
 ## When postinstall runs
 
-`plugin:add` unpacks without running scripts. A trusted name with a non-empty `scripts.postinstall` then runs `bun install` in that package directory with the Bun that Lando ships.
+`plugin:add` unpacks without running scripts. For an approved package with a non-empty `scripts.postinstall`, Lando then runs `bun install` in the staged package directory with the Bun that Lando ships.
 
-A name that is not trusted skips that step. A trusted script that exits nonzero
+A trusted script that exits nonzero
 fails the add with `PluginPackageOperationError`, operation `postinstall`, and
 the script's exit code; the CLI exits `1`. In your terminal the script's output
 streams as it runs, and the error points you back to it. Under `--format=json`
 the output is collected into the envelope instead. The plugin isn't activated,
-but the trust you granted stays in place, so fix the package's script or
-dependencies and run `lando plugin:add` again. See
+but any saved npm name stays trusted. Fix the package's script or
+dependencies and run `lando plugin:add` again. Git needs fresh approval. See
 [Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands)
 for the envelope and error fields.
 

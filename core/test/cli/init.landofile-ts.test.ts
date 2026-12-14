@@ -140,7 +140,6 @@ describe("node-ts recipe pipeline", () => {
         initApp({
           cwd: dir,
           destination,
-          full: false,
           recipe: "lamp",
           name: "existing",
           nonInteractive: true,
@@ -155,7 +154,6 @@ describe("node-ts recipe pipeline", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "demo-app" },
@@ -202,7 +200,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "node-ts-app" },
@@ -218,7 +215,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "discovered-ts-app" },
@@ -239,7 +235,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "env-driven-ts-app" },
@@ -258,7 +253,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "plannable-ts-app" },
@@ -291,7 +285,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "byte-parity-app" },

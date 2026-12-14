@@ -5,10 +5,6 @@ import { PathsService } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import type { DoctorFinding, DoctorSectionResult, DoctorSkipInput, DoctorSolution } from "./doctor-contract";
-import {
-  buildHostProxyAllowlistDoctorCheck,
-  currentHostProxyAllowlistFreshness,
-} from "./doctor-host-proxy-allowlist";
 import { HostProxyDoctorFileSystem } from "./doctor-host-proxy-filesystem";
 import { compareCodePointStrings } from "./doctor-host-proxy-order";
 import {
@@ -45,12 +41,9 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
   const { redactor } = yield* resolveSecretsRedactor({
     sourceEnv: { ...(options.sourceEnv ?? (yield* CliInvocation).env) },
   });
-  const freshness = currentHostProxyAllowlistFreshness();
   const checks: DoctorFinding[] = [];
   const skipped: DoctorSkipInput[] = [];
   const result = (): DoctorSectionResult => ({ checks, ...(skipped.length === 0 ? {} : { skipped }) });
-  const allowlistCheck = buildHostProxyAllowlistDoctorCheck(freshness);
-  if (allowlistCheck !== undefined) checks.push(allowlistCheck);
   const limits = options.limits ?? DEFAULT_LIMITS;
   const deadline = (yield* Clock.currentTimeMillis) + limits.budgetMs;
   const rootStateOption = yield* fileSystem

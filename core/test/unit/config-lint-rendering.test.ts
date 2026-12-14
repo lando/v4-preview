@@ -3,7 +3,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ConfigLintResult, type ConfigLintViolation } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Layer } from "effect";
-import { appConfigLintSpec } from "../../src/cli/command-specs/app/config/lint.ts";
+import { appConfigLintSpec } from "../../src/cli/command-specs/app-config.ts";
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderConfigLintViolations } from "../../src/cli/commands/config-lint-rendering.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";

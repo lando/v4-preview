@@ -345,7 +345,6 @@ describe("lando init — canonical common-stack recipes", () => {
       await withTempCwd(async (dir) => {
         const result = await initApp({
           cwd: dir,
-          full: false,
           recipe: canonical.recipe,
           nonInteractive: true,
           answers: canonical.answers,
@@ -401,7 +400,6 @@ describe("lando init — transaction and user-owned scaffolds", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-postgres",
         nonInteractive: true,
         yes: true,

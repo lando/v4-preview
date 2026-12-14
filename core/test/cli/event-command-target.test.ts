@@ -8,7 +8,7 @@ import { Cause, Context, DateTime, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { loadPluginSpec, resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
 
-const builtInEntry = builtInCommandEntries.find((entry) => entry.spec.id === "app:start");
+const builtInEntry = builtInCommandEntries.find((entry) => entry.id === "app:start");
 if (builtInEntry === undefined) throw new Error("Missing built-in app:start command entry.");
 
 const makePlan = (): AppPlan =>
@@ -189,7 +189,7 @@ describe("resolveEventCommandTarget", () => {
     // Then
     expect(target.kind).toBe("built-in");
     expect(target.spec.id).toBe("app:start");
-    expect(target.spec).toBe(builtInEntry.spec);
+    expect(target.spec).toBe(await builtInEntry.load());
   });
 
   test("classifies plugin-owned commands even when they share a core namespace", async () => {

@@ -12,12 +12,11 @@ import { outputDrainWaiters, outputStreams } from "./output-streams.ts";
 
 export type { RendererNarrationIO } from "@lando/sdk/renderer";
 export {
-  BROKEN_PIPE_EXIT_CODE,
   detachStdioWrites,
+  /** @public Core's broken-pipe tests import this in Bun subprocess eval scripts to exercise real stdio. */
   installBrokenPipeExitPolicy,
   isBrokenPipeError,
   onStdioBrokenPipe,
-  writeStdioLine,
 } from "./native-stdio.ts";
 export interface RendererIO extends RendererContractIO {
   readonly stdin?: ReadableStream<Uint8Array>;
@@ -26,8 +25,6 @@ export interface RendererIO extends RendererContractIO {
   readonly writePrompt?: (chunk: string) => Promise<true>;
 }
 export { RendererHost } from "./host.ts";
-
-const processEvents: NodeJS.EventEmitter = process;
 
 interface RendererInputStream {
   readonly isTTY?: boolean;
@@ -191,11 +188,8 @@ export const createStdioRendererIO = (
     get: (stream, key) => {
       if (key === "on" || key === "off")
         return (event: string, listener: () => void) => {
-          if (event === "resize" && stream === process.stderr) {
-            if (key === "on") process.on("SIGWINCH", listener);
-            else processEvents.off("SIGWINCH", listener);
-          } else if (key === "on") stream.on(event, listener);
-          else stream.off(event, listener);
+          // Bun can deliver SIGWINCH before refreshing columns and rows. Use the stream's resize event.
+          stream[key](event, listener);
           return narrationTerminal;
         };
       if (key === "write")
