@@ -17,6 +17,8 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result, Schema } from "effect";
 
+import { isSafePathSegment } from "../../path-segment";
+
 export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
   message: Schema.String,
   remediation: Schema.String,
@@ -59,10 +61,6 @@ const statIfPresent = (path: string) =>
     throw error;
   });
 const stat = (path: string) => io(() => statIfPresent(path));
-const safePart = (part: string) =>
-  part.length > 0 &&
-  !/[\\/:\p{Cc}]|[. ]$/u.test(part) &&
-  !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part);
 const reservedFiles = new Set(
   LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
     `${basename}.yml`,
@@ -101,7 +99,11 @@ export const checkDestination = Effect.fnUntraced(function* (directory: string) 
 export const checkOutputPath = Effect.fnUntraced(function* (_root: string, path: string) {
   const parts = path.split("/");
   const normalized = path.toLowerCase().split("/");
-  if (!parts.every(safePart) || reservedDirectory(normalized) || reservedFiles.has(normalized.at(-1) ?? ""))
+  if (
+    !parts.every(isSafePathSegment) ||
+    reservedDirectory(normalized) ||
+    reservedFiles.has(normalized.at(-1) ?? "")
+  )
     return yield* Effect.fail(policy(path));
 });
 
@@ -179,7 +181,7 @@ export const inventory = Effect.fn("Template.inventory")(function* (
 ) {
   let base = root;
   for (const part of directory.split("/")) {
-    if (!safePart(part)) return yield* Effect.fail(policy(directory));
+    if (!isSafePathSegment(part)) return yield* Effect.fail(policy(directory));
     base = join(base, part);
     const info = yield* stat(base);
     if (!info && directory === "files" && mergeOnly) return [];
