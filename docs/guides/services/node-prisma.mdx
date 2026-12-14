@@ -45,7 +45,7 @@ services:
     type: "postgres:18"
 ```
 
-Lando fills `DATABASE_URL` from the Postgres service's own credentials, and it points at `database:5432`, not `localhost`. `web` runs the `dev` script after `:node-install-run` installs packages. `condition: service_healthy` holds `web` until Postgres answers, and `readiness` holds `lando start` until `/ready` does. See [Make start wait for your app](./wait-for-your-app.mdx).
+Lando fills `DATABASE_URL` from the Postgres service's own credentials, and it points at `database:5432`, not `localhost`. When `web` starts, `:node-install-run` installs packages and then runs the `dev` script. `condition: service_healthy` holds `web` until Postgres answers, and `readiness` holds `lando start` until `/ready` does. See [Make start wait for your app](./wait-for-your-app.mdx).
 
 ## Save the project files
 
@@ -108,14 +108,20 @@ const prisma = new PrismaClient({
 });
 
 createServer(async (req, res) => {
-  if (req.url === "/ready") {
-    await prisma.$queryRaw`SELECT 1`;
-    res.end("ok\n");
-    return;
+  try {
+    if (req.url === "/ready") {
+      await prisma.$queryRaw`SELECT 1`;
+      res.end("ok\n");
+      return;
+    }
+    const notes = await prisma.note.findMany({ orderBy: { id: "desc" } });
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(notes));
+  } catch (error) {
+    console.error(error);
+    res.statusCode = 503;
+    res.end("database unavailable\n");
   }
-  const notes = await prisma.note.findMany({ orderBy: { id: "desc" } });
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(notes));
 }).listen(3000);
 ```
 
@@ -129,6 +135,8 @@ lando npx prisma migrate dev --name init
 
 `web` isn't running yet, so Lando starts it [parked](./park-a-service.mdx) with the app mounted, after bringing up `database` first. That's why the tools work before the first `lando start`. `migrate dev` writes `prisma/migrations/<timestamp>_init/migration.sql` and applies it. Commit that folder with the schema.
 
+The second install prints an npm warning that `prisma` and `@prisma/engines` have install scripts no `allowScripts` entry covers. npm 11 runs them anyway, so the install is complete, including the schema engine that `migrate` uses.
+
 ## Start and check a row
 
 ```sh
@@ -137,7 +145,7 @@ lando psql -c "INSERT INTO notes (body) VALUES ('hello from psql')"
 lando info
 ```
 
-Open the `web` URL from `lando info`. It returns a JSON array with one note whose `body` is `hello from psql`, read through Prisma. `/ready` answers `ok` once the client can reach Postgres.
+Open the `web` URL from `lando info`. It returns a JSON array with one note whose `body` is `hello from psql`, read through Prisma. `/ready` answers `ok` once the client can reach Postgres, and `503` while it can't, so the server keeps running if you stop or restart `database`.
 
 On a fresh clone, `lando start` alone gets you here: it installs packages, generates the client, and applies every committed migration.
 
@@ -145,13 +153,13 @@ Add `generated/` and `node_modules` to your `.gitignore`, so a clone starts with
 
 ## Change the schema
 
-Add a field to the model in `prisma/schema.prisma`:
+In `prisma/schema.prisma`, add a `pinned` field to the `Note` model, after `body`:
 
 ```prisma
   pinned    Boolean  @default(false)
 ```
 
-Put it after `body`. Then create the migration and regenerate the client:
+Then create the migration and regenerate the client:
 
 ```sh
 lando npx prisma migrate dev --name add-pinned
@@ -161,7 +169,7 @@ lando npx prisma migrate status
 
 Prisma 7 doesn't regenerate the client after `migrate dev`, so run `generate` yourself. `node --watch` reloads the server when the generated files change, and the JSON now carries `"pinned":false`. `migrate status` should end with `Database schema is up to date!`.
 
-To apply committed migrations without a start, for example against a database that already exists:
+The `dev` script runs `migrate deploy` on every start. To apply committed migrations without restarting `web`, run it yourself:
 
 ```sh
 lando npx prisma migrate deploy
@@ -201,7 +209,14 @@ lando npx prisma migrate reset --force
     </Step>
     <Step name="park">
       <Run command="lando npm --version" />
+      <Verify command="lando exec web -- node --version" expect={{ stdout: { regex: "^v24[.]" } }} />
     </Step>
+    <Hidden reason="Confirm the first Node tool parked web and left database running normally">
+      <Step name="parked">
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[^}]*\"status\":\\s*\"running\",\\s*\"parked\":\\s*true" } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"database\"[^}]*\"status\":\\s*\"running\",\\s*\"(?!parked)" } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="Save the project files where the reader does">
       <Step name="project-files">
         <Run command="lando exec web -- mkdir -p /app/prisma" />
@@ -213,7 +228,8 @@ lando npx prisma migrate reset --force
     </Hidden>
     <Step name="install">
       <Run command="lando npm install '@prisma/client@^7' '@prisma/adapter-pg@^7'" />
-      <Run command="lando npm install --save-dev 'prisma@^7'" />
+      <Verify command="lando npm install --save-dev 'prisma@^7'" expect={{ stderr: { regex: "npm warn install-scripts[\\s\\S]*@prisma/engines@7[.]" } }} />
+      <Verify command="lando exec web -- ls /app/node_modules/@prisma/engines" expect={{ stdout: { regex: "schema-engine-" } }} />
       <Run command="lando npx prisma migrate dev --name init" />
       <Verify command="lando exec web -- ls /app/prisma/migrations" expect={{ stdout: { regex: "_init" } }} />
     </Step>
@@ -227,6 +243,14 @@ lando npx prisma migrate reset --force
     <Hidden reason="Check the routed URL's readiness in the structured start result">
       <Step name="route">
         <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\",\\s*\"url\":\\s*\"[^\"]+\",\\s*\"verdict\":\\s*\"ready\"" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Stop database under the running server, then start it again">
+      <Step name="database-down">
+        <Run command="lando stop -s database" />
+        <Fetch url="{{route:web}}/ready" expect={{ status: 503, body: { regex: "database unavailable" } }} />
+        <Run command="lando start" />
+        <Fetch url="{{route:web}}/ready" expect={{ status: 200, body: { regex: "ok" } }} />
       </Step>
     </Hidden>
     <Hidden reason="Make the schema edit the reader makes">
@@ -244,6 +268,17 @@ lando npx prisma migrate reset --force
     <Step name="deploy">
       <Run command="lando npx prisma migrate deploy" />
     </Step>
+    <Hidden reason="Mark the package volume to tell a kept volume from a new one">
+      <Step name="mark-packages">
+        <Run command="lando exec web -- touch /app/node_modules/.guide-marker" />
+      </Step>
+    </Hidden>
+    <Step name="tear-down">
+      <Run command="lando destroy -y" />
+      <Run command="lando start" />
+      <Verify command="lando exec web -- test -e /app/node_modules/.guide-marker" />
+      <Verify command="lando psql -tA -c 'SELECT count(*) FROM notes'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
     <Hidden reason="Recreate the empty volumes of a fresh clone">
       <Step name="reset-volumes">
         <Run command="lando exec web -- rm -rf /app/generated" />
@@ -253,6 +288,7 @@ lando npx prisma migrate reset --force
     </Hidden>
     <Step name="fresh-clone">
       <Run command="lando start" />
+      <Verify command="lando exec web -- test -e /app/node_modules/.guide-marker" expectExit={1} />
       <Verify command="lando exec web -- test -d /app/generated/prisma" />
       <Fetch url="{{route:web}}/ready" expect={{ status: 200, body: { regex: "ok" } }} />
       <Verify command="lando psql -c 'SELECT count(*) FROM _prisma_migrations'" expect={{ stdout: { regex: "\\b2\\b" } }} />
@@ -276,7 +312,7 @@ Remove the app containers and networks and keep your source, Postgres data, and 
 lando destroy -y
 ```
 
-Add `--volumes` only to delete every row in Postgres too.
+Add `--volumes` only if you also want to delete the app's volumes: every row in Postgres and the `node_modules` volume Lando installs packages into.
 
 ## Keep building
 

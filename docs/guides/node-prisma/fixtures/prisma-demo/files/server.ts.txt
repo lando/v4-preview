@@ -7,12 +7,18 @@ const prisma = new PrismaClient({
 });
 
 createServer(async (req, res) => {
-  if (req.url === "/ready") {
-    await prisma.$queryRaw`SELECT 1`;
-    res.end("ok\n");
-    return;
+  try {
+    if (req.url === "/ready") {
+      await prisma.$queryRaw`SELECT 1`;
+      res.end("ok\n");
+      return;
+    }
+    const notes = await prisma.note.findMany({ orderBy: { id: "desc" } });
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(notes));
+  } catch (error) {
+    console.error(error);
+    res.statusCode = 503;
+    res.end("database unavailable\n");
   }
-  const notes = await prisma.note.findMany({ orderBy: { id: "desc" } });
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(notes));
 }).listen(3000);
