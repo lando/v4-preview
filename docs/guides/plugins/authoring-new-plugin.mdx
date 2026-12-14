@@ -22,7 +22,9 @@ lando meta:plugin:new @acme/lando-plugin-demo . \
 For a non-interactive run, supply every required value as shown above.
 `--no-interactive` does not choose a package name for you. After the command
 succeeds, check `package.json` and `src/index.ts` before adapting the plugin.
-The template is built into the CLI, not read from files on disk.
+The template is built into the CLI, not read from files on disk. Lando plans
+the files before creating the destination. It publishes the scaffold only
+after the files and authoring kit are ready.
 
 ## Pick a template
 
