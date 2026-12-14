@@ -87,6 +87,8 @@ Setup continues if Git is missing or Lando can't safely update the file. For exa
 
 Run `lando doctor --section lando-roots` to [check the rules](../subsystems/doctor-walkthrough.mdx#check-your-global-git-ignore-rules). If you install Git later, run `lando setup` again.
 
+If `lando uninstall --purge` can't locate your global ignore file, it keeps the Lando configuration directory in case your file is stored there. The [purge dry run](../setup/uninstall-and-purge.mdx#review-global-git-ignore-rules) shows what will be kept.
+
 ## Preview what setup changes
 
 `--dry-run` shows the host changes setup would make, the exact commands it would run, and whether sudo would need your password. It changes nothing: it never prompts, downloads nothing, and writes no configuration:

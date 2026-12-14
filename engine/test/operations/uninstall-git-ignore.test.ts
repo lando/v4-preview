@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
@@ -116,3 +117,92 @@ describe.skipIf(!Bun.which("git"))("uninstall global Git ignore rules", () => {
     },
   );
 });
+
+test
+  .skipIf(!Bun.which("git") || process.platform === "win32")
+  .each(["config", "init", "check-ignore"] as const)(
+  "purge protects a nested excludes file when Git %s fails",
+  async (phase) => {
+    const roots = makeUninstallRoots("lando-uninstall-git-protection-");
+    const ignore = join(roots.userConfRoot, "ignore");
+    const sentinel = join(roots.userConfRoot, "sentinel");
+    const original = "# personal sentinel rule\n*.personal\n";
+    const gitBin = join(roots.root, "bin");
+    try {
+      await mkdir(roots.userConfRoot);
+      await mkdir(roots.userDataRoot);
+      await mkdir(gitBin);
+      await writeFile(join(roots.root, ".gitconfig"), "[core]\nexcludesFile = ~/config/ignore\n");
+      await writeFile(ignore, original);
+      await writeFile(sentinel, "other configuration");
+      const git = Bun.which("git");
+      if (!git) throw new Error("Git unavailable");
+      await symlink(git, join(gitBin, "real-git"));
+      await writeFile(
+        join(gitBin, "git"),
+        `#!/bin/sh\nif [ "$1" = "${phase}" ]; then exit 42; fi\nexec "\${0%/*}/real-git" "$@"\n`,
+        { mode: 0o700 },
+      );
+      const options = sandboxUninstallOptions(roots, {
+        env: { HOME: roots.root, PATH: `${gitBin}${delimiter}${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: "1" },
+        yes: true,
+        purge: true,
+      });
+      const run = (dryRun: boolean) =>
+        Effect.runPromise(
+          uninstall({ ...options, dryRun }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        );
+      const preview = await run(true);
+      const result = await run(false);
+      expect(result.failed).toBe(false);
+      expect(result.steps.find((step) => step.id === "git-global-ignore")).toMatchObject({
+        status: "skipped",
+        target: phase === "config" ? "Git global excludes file" : ignore,
+        detail: "Could not verify the global Git ignore file. Review it manually.",
+      });
+      expect(await readFile(ignore, "utf8")).toBe(original);
+      expect(preview.steps.find((step) => step.id === "user-conf-root")?.detail).toContain(
+        phase === "config" ? roots.userConfRoot : ignore,
+      );
+      expect(existsSync(sentinel)).toBe(phase === "config");
+      expect(existsSync(roots.userDataRoot)).toBe(false);
+    } finally {
+      await rm(roots.root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("git"))(
+  "purge removes the config root when Git explicitly disables global excludes",
+  async () => {
+    const roots = makeUninstallRoots("lando-uninstall-git-disabled-");
+    const env = {
+      HOME: roots.root,
+      PATH: process.env.PATH,
+      GIT_CONFIG_NOSYSTEM: "1",
+      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    };
+    try {
+      await mkdir(roots.userConfRoot);
+      await mkdir(roots.userDataRoot);
+      await writeFile(join(roots.root, ".gitconfig"), "[core]\nexcludesFile =\n");
+      await writeFile(join(roots.userConfRoot, "sentinel"), "Lando configuration");
+      // Setup must still leave an explicit empty excludesFile alone.
+      expect(await Effect.runPromise(planGitGlobalIgnore({ env, userDataRoot: roots.userDataRoot }))).toEqual(
+        {
+          status: "unsafe",
+        },
+      );
+      const result = await Effect.runPromise(
+        uninstall(sandboxUninstallOptions(roots, { env, yes: true, purge: true })).pipe(
+          Effect.provide(PrivateFileAccessService.layer),
+        ),
+      );
+      expect(result.failed).toBe(false);
+      expect(result.steps.find((step) => step.id === "git-global-ignore")?.status).toBe("skipped");
+      expect(existsSync(roots.userConfRoot)).toBe(false);
+    } finally {
+      await rm(roots.root, { recursive: true, force: true });
+    }
+  },
+);
