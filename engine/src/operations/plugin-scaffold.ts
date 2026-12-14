@@ -1,10 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
 import { quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
 import { Schema } from "effect";
 
-export const PLUGIN_NEW_TEMPLATE_IDS = [
+export const PLUGIN_SCAFFOLD_VARIANTS = [
   "service-type",
   "provider",
   "tooling-engine",
@@ -15,36 +13,11 @@ export const PLUGIN_NEW_TEMPLATE_IDS = [
   "bare",
 ] as const;
 
-export type PluginNewTemplateId = (typeof PLUGIN_NEW_TEMPLATE_IDS)[number];
-
-export interface PluginNewResult {
-  readonly name: string;
-  readonly destination: string;
-  readonly template: PluginNewTemplateId;
-  readonly cspace: string;
-  readonly files: ReadonlyArray<string>;
-}
-
-export const PluginNewResultSchema = Schema.Struct({
-  name: Schema.String,
-  destination: Schema.String,
-  template: Schema.Literals([
-    "service-type",
-    "provider",
-    "tooling-engine",
-    "template-engine",
-    "route-filter",
-    "config-translator",
-    "recipe",
-    "bare",
-  ]),
-  cspace: Schema.String,
-  files: Schema.Array(Schema.String),
-});
+type PluginScaffoldVariant = (typeof PLUGIN_SCAFFOLD_VARIANTS)[number];
 
 interface PluginScaffoldPlanInput {
   readonly name: string;
-  readonly template: PluginNewTemplateId;
+  readonly template: PluginScaffoldVariant;
   readonly cspace: string;
   readonly description: string;
   readonly authoring: {
@@ -53,12 +26,8 @@ interface PluginScaffoldPlanInput {
   };
 }
 
-export interface PluginScaffoldInput extends PluginScaffoldPlanInput {
-  readonly destination: string;
-}
-
 const contributionForTemplate = (
-  template: PluginNewTemplateId,
+  template: PluginScaffoldVariant,
   cspace: string,
 ): Readonly<Record<string, readonly string[]>> | undefined => {
   const id = `${cspace}-example`;
@@ -235,26 +204,7 @@ const renderFiles = (input: PluginScaffoldPlanInput, manifest: AuthoredPluginMan
   "test/plugin.test.ts": renderTest(manifest.name),
   "tsconfig.json": renderTsconfig(),
   "README.md": renderReadme(input),
-  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n.lando-plugin-build/\n.lando-plugin-build.lck\n",
 });
 
-/** Render once without touching disk. Materialization only writes these built-in files. */
-export const planPluginScaffold = (input: PluginScaffoldPlanInput) => {
-  const files = Object.freeze(renderFiles(input, authoredManifest(input)));
-  const { name, template, cspace } = input;
-
-  return {
-    files,
-    materialize: async (destination: string): Promise<PluginNewResult> => {
-      for (const [relativePath, content] of Object.entries(files)) {
-        const target = join(destination, relativePath);
-        await mkdir(join(target, ".."), { recursive: true });
-        await writeFile(target, content);
-      }
-      return { name, destination, template, cspace, files: Object.keys(files).sort() };
-    },
-  };
-};
-
-export const materializePluginScaffold = async (input: PluginScaffoldInput): Promise<PluginNewResult> =>
-  planPluginScaffold(input).materialize(input.destination);
+export const planPluginScaffold = (input: PluginScaffoldPlanInput) =>
+  Object.freeze(renderFiles(input, authoredManifest(input)));

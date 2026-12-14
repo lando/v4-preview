@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { sha256Hex } from "@lando/sdk/digest";
 import * as Schema from "effect/Schema";
 
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
@@ -13,7 +14,9 @@ const scaffoldResult = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       ok: Schema.Literal(true),
-      result: Schema.Struct({ files: Schema.Array(Schema.String) }),
+      result: Schema.Struct({
+        files: Schema.Array(Schema.Struct({ path: Schema.String, digest: Schema.String })),
+      }),
     }),
   ),
 );
@@ -21,7 +24,7 @@ const scaffoldResult = Schema.decodeUnknownSync(
 let root: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "lando-plugin-new-compiled-"));
+  root = await mkdtemp(join(tmpdir(), "lando-plugin-template-compiled-"));
 });
 
 afterEach(async () => {
@@ -29,7 +32,7 @@ afterEach(async () => {
 });
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
-  "compiled meta:plugin:new parity",
+  "compiled plugin template parity",
   () => {
     test("writes the same project bytes as the source CLI, including the conventional build-info path", async () => {
       const compiledCli = await ensureCompiledCli();
@@ -50,10 +53,12 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         const run = await runCaptured(
           [
             ...cli,
-            "meta:plugin:new",
-            "@acme/lando-plugin-parity",
+            "create",
             "plugin",
-            "--template",
+            "plugin",
+            "--package",
+            "@acme/lando-plugin-parity",
+            "--variant",
             "bare",
             "--cspace",
             "acme",
@@ -72,13 +77,14 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       const sourceProject = await scaffold("source", [process.execPath, resolve(coreRoot, "bin/lando.ts")]);
       const compiledProject = await scaffold("compiled", [compiledCli]);
 
-      expect(sourceProject.files).toContain("package.json");
-      expect(sourceProject.files).toContain("tsconfig.json");
+      expect(sourceProject.files.map(({ path }) => path)).toContain("package.json");
+      expect(sourceProject.files.map(({ path }) => path)).toContain("tsconfig.json");
       expect(compiledProject.files).toEqual(sourceProject.files);
-      for (const file of sourceProject.files) {
-        expect(await readFile(join(compiledProject.root, file))).toEqual(
-          await readFile(join(sourceProject.root, file)),
-        );
+      for (const { path, digest } of sourceProject.files) {
+        const sourceBytes = await readFile(join(sourceProject.root, path));
+        const compiledBytes = await readFile(join(compiledProject.root, path));
+        expect(compiledBytes).toEqual(sourceBytes);
+        expect(sha256Hex(compiledBytes)).toBe(digest);
       }
 
       const tsconfig = JSON.parse(await readFile(join(compiledProject.root, "tsconfig.json"), "utf8")) as {

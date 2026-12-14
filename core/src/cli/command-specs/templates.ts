@@ -18,12 +18,14 @@ import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
   TemplateTargetError,
-  checkDestination,
+  checkOutputPath,
+  conflict,
   inspectDestination,
   loadTemplate,
   publish,
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
+import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
 import {
   DescribedQuestion,
   describeQuestions,
@@ -142,13 +144,23 @@ const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,
   suppliedPath: string | undefined,
   picking: boolean,
+  permitPluginRetry: boolean,
 ) {
+  const inspect = Effect.fnUntraced(function* (requested: string) {
+    const status = yield* inspectDestination(requested);
+    const destination = yield* canonicalMissingAppRoot(requested);
+    const canonicalStatus = requested === destination ? status : yield* inspectDestination(destination);
+    const occupied =
+      status === "occupied" ? requested : canonicalStatus === "occupied" ? destination : undefined;
+    const recovering =
+      occupied !== undefined && permitPluginRetry && (yield* hasPendingPluginPublication(destination));
+    return { destination, conflictPath: recovering ? undefined : occupied, recovering };
+  });
   if (suppliedPath !== undefined || !picking) {
     const requested = resolve(cwd, suppliedPath ?? ".");
-    yield* checkDestination(requested);
-    const destination = yield* canonicalMissingAppRoot(requested);
-    if (requested !== destination) yield* checkDestination(destination);
-    return destination;
+    const result = yield* inspect(requested);
+    if (result.conflictPath !== undefined) return yield* conflict(result.conflictPath);
+    return result;
   }
 
   const interaction = yield* InteractionService;
@@ -165,11 +177,8 @@ const resolveDestination = Effect.fnUntraced(function* (
         message: "A destination is required.",
         remediation: "Enter a path to a missing or empty directory.",
       });
-    const requested = resolve(cwd, answer);
-    const status = yield* inspectDestination(requested);
-    const destination = yield* canonicalMissingAppRoot(requested);
-    const canonicalStatus = requested === destination ? status : yield* inspectDestination(destination);
-    if (status !== "occupied" && canonicalStatus !== "occupied") return destination;
+    const result = yield* inspect(resolve(cwd, answer));
+    if (result.conflictPath === undefined) return result;
     message = "That folder is not empty. Enter a new or empty folder.";
   }
 });
@@ -211,7 +220,14 @@ const runTemplate = Effect.fn("Template.create")(function* (
     if (!questions.some((question) => question.name === answer))
       return yield* templateUsageError(operation, `Unknown question ${answer}.`);
   const name = yield* projectName(flags);
-  const destination = yield* resolveDestination(cwd, options.destination ?? name, picking);
+  const dryRun = operation === "validate" || flags["dry-run"] === true;
+  const bundledPlugin = template.kind === "bundled" && id === "plugin";
+  const { destination, recovering } = yield* resolveDestination(
+    cwd,
+    options.destination ?? name,
+    picking,
+    bundledPlugin && !dryRun,
+  );
   const mode = "new" as const;
   const instance = name ?? basename(destination);
   if (!instance || /[\r\n]/u.test(instance))
@@ -234,11 +250,29 @@ const runTemplate = Effect.fn("Template.create")(function* (
     },
     options,
   );
-  const { outputs, steps, messages } = yield* planFiles(template, scopes);
+  const verifyOutput = recovering ? checkOutputPath : undefined;
+  const ordinary = yield* planFiles(template, scopes, verifyOutput);
+  const plugin = bundledPlugin
+    ? yield* planPluginFiles(scopes, ordinary.outputs, undefined, verifyOutput)
+    : undefined;
+  const { steps } = ordinary;
+  const messages =
+    plugin === undefined
+      ? ordinary.messages
+      : [
+          ...ordinary.messages,
+          dryRun
+            ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
+            : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
+        ];
+  const outputs = plugin?.outputs ?? ordinary.outputs;
   if (operation === "validate" || flags["dry-run"] !== true)
     yield* validateTemplateChecks(source, scopes.answers);
-  const dryRun = operation === "validate" || flags["dry-run"] === true;
-  const backups = dryRun ? [] : yield* publish(destination, outputs);
+  const backups = dryRun
+    ? []
+    : plugin === undefined
+      ? yield* publish(destination, outputs)
+      : yield* publishPluginFiles(destination, plugin);
   return {
     ...identity,
     mode,

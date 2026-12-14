@@ -494,9 +494,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/plugin-build-package.ts",
       "core/src/cli/commands/plugin-build.ts",
-      "core/src/cli/commands/plugin-new-publish.ts",
-      "core/src/cli/commands/plugin-new-scaffold.ts",
-      "core/src/cli/commands/plugin-new.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
@@ -928,6 +925,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-plugin",
+    guide: "templates/plugin/README.mdx",
+    sources: [
+      "templates/plugin/template.yml",
+      "templates/plugin/files/**",
+      "core/src/cli/templates/plugin.ts",
+    ],
   },
   {
     feature: "unindexed-alias-routing",

@@ -2,33 +2,23 @@ import type { BigIntStats } from "node:fs";
 import { link, lstat, open, readFile, unlink } from "node:fs/promises";
 
 /** A name Lando must create but may never replace. */
-export class ExclusivePublishError extends Error {
+class ExclusivePublishError extends Error {
   override readonly name = "ExclusivePublishError";
 
-  constructor(readonly path: string) {
+  constructor(path: string) {
     super(`Refusing to replace ${path}: it appeared while Lando was writing it.`);
   }
 }
 
-/**
- * What Lando created, and the witness that tells it apart from something that replaced or
- * edited it. Files carry size and modification time as well, so an in-place edit is visible.
- */
-export interface CreatedWitness {
-  readonly path: string;
+/** File witnesses include metadata to detect an in-place edit; directory witnesses allow new children. */
+interface EntryWitness {
   readonly dev: bigint;
   readonly ino: bigint;
   readonly size?: bigint;
   readonly mtimeNs?: bigint;
 }
 
-export interface ExclusiveCreation {
-  readonly path: string;
-  readonly witness: CreatedWitness;
-}
-
-const fileWitness = (path: string, info: BigIntStats): CreatedWitness => ({
-  path,
+const fileWitness = (info: BigIntStats): EntryWitness => ({
   dev: info.dev,
   ino: info.ino,
   size: info.size,
@@ -39,7 +29,7 @@ const fileWitness = (path: string, info: BigIntStats): CreatedWitness => ({
 export const witnessOf = async (
   path: string,
   kind: "dir" | "file" = "file",
-): Promise<CreatedWitness | undefined> => {
+): Promise<EntryWitness | undefined> => {
   const info = await lstat(path, { bigint: true }).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined;
     throw cause;
@@ -47,13 +37,14 @@ export const witnessOf = async (
   if (info === undefined) return undefined;
   return kind === "dir"
     ? info.isDirectory()
-      ? { path, dev: info.dev, ino: info.ino }
+      ? { dev: info.dev, ino: info.ino }
       : undefined
-    : fileWitness(path, info);
+    : fileWitness(info);
 };
 
 /** A witness still describes the same entry and, for files, unchanged observed metadata. */
-export const witnessUnchanged = (expected: CreatedWitness, actual: CreatedWitness): boolean =>
+export const witnessUnchanged = (expected: EntryWitness, actual: EntryWitness | undefined): boolean =>
+  actual !== undefined &&
   expected.dev === actual.dev &&
   expected.ino === actual.ino &&
   expected.size === actual.size &&
@@ -67,13 +58,9 @@ const modeOf = (mode: bigint): number => Number(mode & 0o777n);
  * Create `target` from a fully staged file without replacing an existing name: a hard link
  * creates it atomically (and keeps the source mode) and fails when it exists; a filesystem
  * without hard links falls back to an exclusively opened copy that carries the source mode.
- * The entry is reported as soon as it exists, and a failed copy removes only that entry.
+ * A failed copy removes only its own entry.
  */
-export const publishExclusive = async (
-  staged: string,
-  target: string,
-  created: (entry: ExclusiveCreation) => void = () => {},
-): Promise<void> => {
+export const publishExclusive = async (staged: string, target: string): Promise<void> => {
   const source = await witnessOf(staged);
   if (source === undefined) throw new Error(`Missing staged file ${staged}.`);
   try {
@@ -82,40 +69,32 @@ export const publishExclusive = async (
     const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
     if (code === "EEXIST") throw new ExclusivePublishError(target);
     if (!LINK_UNSUPPORTED.has(String(code))) throw cause;
-    await copyExclusive(staged, target, created);
+    await copyExclusive(staged, target);
     return;
   }
-  const witness = { ...source, path: target };
-  created({ path: target, witness });
-  const current = await witnessOf(target);
-  if (current === undefined || !witnessUnchanged(witness, current))
+  if (!witnessUnchanged(source, await witnessOf(target)))
     throw new Error(`The published file ${target} changed during publication.`);
 };
 
-export const copyExclusive = async (
-  staged: string,
-  target: string,
-  created: (entry: ExclusiveCreation) => void,
-): Promise<void> => {
+const copyExclusive = async (staged: string, target: string): Promise<void> => {
   const source = await lstat(staged, { bigint: true });
   const handle = await open(target, "wx").catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "EEXIST")
       throw new ExclusivePublishError(target);
     throw cause;
   });
-  let completed: CreatedWitness;
+  let completed: EntryWitness;
   try {
     if (process.platform !== "win32") await handle.chmod(modeOf(source.mode));
     await handle.writeFile(await readFile(staged));
     // Record the completed contents, not the zero-length file at exclusive creation.
     // On failure the same open handle lets us identify the partially written file.
-    completed = fileWitness(target, await handle.stat({ bigint: true }));
+    completed = fileWitness(await handle.stat({ bigint: true }));
   } catch (cause) {
     const partial = await handle.stat({ bigint: true }).then(
-      (info) => fileWitness(target, info),
+      (info) => fileWitness(info),
       () => undefined,
     );
-    if (partial !== undefined) created({ path: target, witness: partial });
     await handle.close();
     const current = await witnessOf(target);
     if (current !== undefined) {
@@ -132,9 +111,7 @@ export const copyExclusive = async (
     }
     throw cause;
   }
-  created({ path: target, witness: completed });
   await handle.close();
-  const current = await witnessOf(target);
-  if (current === undefined || !witnessUnchanged(completed, current))
+  if (!witnessUnchanged(completed, await witnessOf(target)))
     throw new Error(`The published file ${target} changed during publication.`);
 };

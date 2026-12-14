@@ -22,7 +22,7 @@ import {
   openBatchJournal,
   removeStagingWorkspace,
 } from "./batch-journal.ts";
-import { BatchRequest, planBatch, verifyReadConditions } from "./batch-plan.ts";
+import { BatchRequest, matchesEmptyCreateIntent, planBatch, verifyReadConditions } from "./batch-plan.ts";
 import { makeBatchRecovery } from "./batch-recovery.ts";
 import {
   ensureContainedDirectories,
@@ -41,6 +41,8 @@ export interface BatchOptions {
   readonly backupRetention?: "permanent" | "transaction";
   readonly checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>;
 }
+
+const stagingDirectory = (stateDir: string, id: string): string => join(stateDir, "staging", id);
 
 const PREPARE_CHECKPOINTS = new Set<BatchCheckpoint>([
   "staging-recorded",
@@ -114,7 +116,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
 
     const planned = yield* batchIO("prepare", () => planBatch(root, request));
     const id = randomUUID();
-    const stagingDir = join(store.dir, "staging", id);
+    const stagingDir = stagingDirectory(store.dir, id);
     const prepared: PreparedBatch = Object.freeze({ id, journalPath: store.path });
     let committed = false;
 
@@ -160,7 +162,13 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
       });
     const staged =
       options.checkpoint === undefined
-        ? yield* batchIO("prepare", () => Promise.all(planned.entries.map(runStage)))
+        ? yield* Effect.forEach(
+            planned.entries,
+            (item, index) => batchIO("prepare", () => runStage(item, index)).pipe(Effect.uninterruptible),
+            // A bundled offline kit can contain thousands of files. Bound open
+            // stage handles and wait for in-flight writes before scoped cleanup.
+            { concurrency: 16 },
+          )
         : yield* Effect.forEach(planned.entries, (item, index) =>
             batchIO("prepare", () => runStage(item, index)),
           );
@@ -246,6 +254,18 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     return yield* store.read;
   });
 
+  /** A pending journal belongs to this exact create plan and private staging directory. */
+  const matchesEmptyCreate = Effect.fnUntraced(function* (journal: BatchJournal, request: BatchRequest) {
+    if (!/^[0-9a-f-]{36}$/u.test(journal.id) || !matchesEmptyCreateIntent(journal, request)) return false;
+    const store = yield* openBatchJournal({
+      root: request.appRoot,
+      userDataRoot: options.journalRoot(),
+      createDirectory: false,
+      privateFileAccess: options.privateFileAccess,
+    });
+    return journal.stagingDir === stagingDirectory(store.dir, journal.id);
+  });
+
   return {
     prepare: (request: BatchRequest) => prepare(request).pipe(Effect.map(({ prepared }) => prepared)),
     commit: (prepared: PreparedBatch) => commitPrepared(prepared),
@@ -255,6 +275,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
       ),
     ),
     readJournal,
+    matchesEmptyCreate,
     recover: recovery.recover,
     discard: recovery.discard,
     pending: recovery.pending,

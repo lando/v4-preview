@@ -185,7 +185,10 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
     yield* checkpoint("recovered");
   });
 
-  const recover = Effect.fn("ManagedFileBatch.recover")(function* (appRoot: string) {
+  const recover = Effect.fn("ManagedFileBatch.recover")(function* (
+    appRoot: string,
+    expected?: Pick<BatchJournal, "id" | "state">,
+  ) {
     const root = yield* batchIO("recover", () => canonicalRoot(appRoot));
     const store = yield* openBatchJournal({
       root,
@@ -196,6 +199,8 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
     });
     const lock = yield* store.acquireLock("recover");
     const journal = yield* store.read;
+    if (expected !== undefined && (journal?.id !== expected.id || journal.state !== expected.state))
+      return yield* Effect.fail(batchError("pending-transaction", "recover", { path: root }));
     if (journal === null) return null;
     if (journal.state === "staging") {
       yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(

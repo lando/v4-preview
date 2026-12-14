@@ -151,3 +151,40 @@ test.each(["retry", "discard"] as const)(
     await expect(lstat(journal.stagingDir)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+test("an interrupted empty-tree create has one exact request and staging identity", async () => {
+  const { appRoot, dataRoot, batches } = await fixture();
+  const request: BatchRequest = {
+    appRoot,
+    operations: [
+      { kind: "create", path: "project.txt", content: "authored" },
+      { kind: "create", path: "nested/tool", content: "dependency", mode: 0o755 },
+    ],
+  };
+  crash(dataRoot, "after-mutation", request);
+  const journal = await scoped(batches.readJournal(appRoot));
+  if (journal === null) throw new Error("Missing durable create journal");
+  expect(journal.state).toBe("committing");
+  expect(await scoped(batches.matchesEmptyCreate(journal, request))).toBe(true);
+  const [first, second] = request.operations;
+  if (first?.kind !== "create" || second?.kind !== "create") throw new Error("Expected create operations");
+  for (const operations of [
+    [{ ...first, content: "different" }, second],
+    [first, { ...second, mode: 0o644 }],
+    [second, first],
+    [first, { ...second, path: "nested/other" }],
+  ]) {
+    expect(await scoped(batches.matchesEmptyCreate(journal, { ...request, operations }))).toBe(false);
+  }
+  expect(
+    await scoped(batches.matchesEmptyCreate({ ...journal, stagingDir: join(dataRoot, "foreign") }, request)),
+  ).toBe(false);
+  expect(await scoped(batches.matchesEmptyCreate({ ...journal, directoryPolicy: [] }, request))).toBe(false);
+  await expect(lstat(join(appRoot, "nested/tool"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await scoped(batches.readJournal(appRoot))).toEqual(journal);
+  expect(await scoped(batches.recover(appRoot, { id: journal.id, state: journal.state }))).toEqual({
+    id: journal.id,
+    action: "recovered",
+  });
+  expect(await readFile(join(appRoot, "nested/tool"), "utf8")).toBe("dependency");
+});
