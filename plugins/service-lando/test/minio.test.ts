@@ -25,12 +25,15 @@ const minioService = (serviceDefinition: Record<string, unknown>): ServiceConfig
   return service;
 };
 
-const planMinioService = (serviceDefinition: Record<string, unknown>) =>
+const planMinioService = (
+  serviceDefinition: Record<string, unknown>,
+  names: { appName: string; dataName?: string } = { appName: "myapp" },
+) =>
   composeServicePlan({
     serviceType: minioServiceType,
     service: minioService(serviceDefinition),
     appRoot: "/srv/apps/myapp",
-    appName: "myapp",
+    ...names,
     serviceName: "storage",
     metadata,
     featureOverrides,
@@ -273,19 +276,33 @@ describe("minio ServiceType", () => {
     expect(plan.user).toBe("1000:1000");
   });
 
-  test.each(["my uploads", "ab", "-uploads", "uploads.", "a..b", "team/uploads", "u".repeat(64)])(
-    "rejects the authored bucket %j, which MinIO would not accept",
-    async (bucket) => {
-      await expect(planMinioService({ type: "minio", bucket })).rejects.toMatchObject({
-        _tag: "ServiceFeatureError",
-        feature: MINIO_FEATURE_ID,
-        cause: { path: ["bucket"], suggestion: expect.any(String) },
-        remediation: expect.any(String),
-      });
-    },
-  );
+  test.each([
+    "my uploads",
+    "ab",
+    "-uploads",
+    "uploads-",
+    "uploads.",
+    "a..b",
+    "a.-b",
+    "a-.b",
+    "Uploads",
+    "team_uploads",
+    "192.168.1.1",
+    "999.0.0.1",
+    "minio",
+    "team/uploads",
+    "u".repeat(64),
+  ])("rejects the authored bucket %j, which MinIO would not accept", async (bucket) => {
+    await expect(planMinioService({ type: "minio", bucket })).rejects.toMatchObject({
+      _tag: "ServiceFeatureError",
+      feature: MINIO_FEATURE_ID,
+      message: expect.stringContaining("The name cannot be minio or consist of four numeric parts."),
+      cause: { path: ["bucket"], suggestion: expect.any(String) },
+      remediation: expect.any(String),
+    });
+  });
 
-  test.each(["assets.example.com", "Team_Uploads", "abc", "u".repeat(63)])(
+  test.each(["assets.example.com", "team-uploads", "a.b", "1.2.3", "1.2.3.a", "abc", "u".repeat(63)])(
     "uses the authored bucket %j verbatim",
     async (bucket) => {
       const plan = await planMinioService({ type: "minio", bucket });
@@ -295,23 +312,26 @@ describe("minio ServiceType", () => {
   );
 
   test.each([
-    ["My App", "My-App"],
+    ["team  photos", "team--photos"],
+    ["team++photos", "team--photos"],
+    ["aKb", "a-b"],
+    ["My App", "my-app"],
+    ["Team_Uploads", "team-uploads"],
+    ["assets.example.com", "assets.example.com"],
+    ["a..b", "a.b"],
+    ["10.0.0.1", "10-0-0-1"],
+    ["minio", "minio-bucket"],
+    ["a.-b", "a--b"],
+    [`${"a".repeat(62)}-x`, "a".repeat(62)],
     ["a", "a-bucket"],
     ["_app_", "app"],
     ["u".repeat(64), "u".repeat(63)],
     ["...", "app"],
-  ])("derives a MinIO-valid default bucket from data name %j", async (dataName, bucket) => {
-    const plan = await composeServicePlan({
-      serviceType: minioServiceType,
-      service: minioService({ type: "minio" }),
-      appRoot: "/srv/apps/myapp",
-      appName: "myapp",
-      dataName,
-      serviceName: "storage",
-      metadata,
-      featureOverrides,
-    });
+  ])("keeps the bucket derived from %j across an app rename", async (dataName, bucket) => {
+    const original = await planMinioService({ type: "minio" }, { appName: dataName });
+    const renamed = await planMinioService({ type: "minio" }, { appName: "renamed", dataName });
 
-    expect(plan.environment?.MINIO_BUCKET).toBe(bucket);
+    expect(original.environment?.MINIO_BUCKET).toBe(bucket);
+    expect(renamed.environment?.MINIO_BUCKET).toBe(bucket);
   });
 });

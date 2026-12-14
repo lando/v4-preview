@@ -1,10 +1,10 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 
 import { listGitVisibleFiles } from "../git-changes.ts";
+import { readExecutableGuide } from "./cases.ts";
 import { discoverGuideMdxFiles, pathTouchesSharedFixture, sharedGuideFixturesRoot } from "./discovery.ts";
 import { sharedFixtureRootsFor } from "./fixture-dependencies.ts";
 import { HOME_GUIDES } from "./home-guides.ts";
-import { parseGuideScenarioAst } from "./parser.ts";
 
 export interface HomeGuideEntry {
   /** Kebab-case feature id. One feature never has two home guides. */
@@ -41,6 +41,7 @@ interface ValidateHomeGuidesInput {
 }
 
 export interface HomeGuideRegistry {
+  readonly guidePaths: readonly string[];
   readonly entries: readonly HomeGuideEntry[];
   readonly diagnostics: readonly RegistryDiagnostic[];
   /**
@@ -199,7 +200,7 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
     if (!input.guides.has(guidePath)) {
       add(
         "registry.unknown-guide",
-        `Home guide "${guidePath}" is not returned by guide discovery (docs/guides/**/*.mdx and recipes/<id>/README.mdx). Fix the path or move the page into a discovery root.`,
+        `Home guide "${guidePath}" is not returned by guide discovery (docs/guides/**/*.mdx, recipes/<id>/README.mdx, and templates/<id>/README.mdx). Fix the path or move the page into a discovery root.`,
       );
       continue;
     }
@@ -212,7 +213,7 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
     if (parsed.scenarioCount === 0) {
       add(
         "registry.guide-without-scenario",
-        `Home guide "${guidePath}" has no <Scenario>. A row needs a scenario that exercises its sources; add one or drop the row.`,
+        `Home guide "${guidePath}" has no <Scenario> or TypeScript case. A row needs a scenario that exercises its sources; add one or drop the row.`,
       );
     }
   }
@@ -241,7 +242,14 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
     );
   };
 
-  return { entries: input.entries, diagnostics, ownersOf, guide, sharedFixtureOwnersOf };
+  return {
+    entries: input.entries,
+    guidePaths: [...input.guides.keys()],
+    diagnostics,
+    ownersOf,
+    guide,
+    sharedFixtureOwnersOf,
+  };
 };
 
 interface LoadHomeGuideRegistryOptions {
@@ -264,7 +272,7 @@ export const loadHomeGuideRegistry = async (
   for (const guidePath of paths) {
     if (!guides.has(guidePath)) continue;
     try {
-      const ast = parseGuideScenarioAst(guidePath, await Bun.file(resolve(root, guidePath)).text());
+      const ast = await readExecutableGuide(root, guidePath);
       guides.set(guidePath, {
         kind: "parsed",
         guideId: ast.frontmatter.id,

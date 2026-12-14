@@ -3,7 +3,7 @@
 > **Part 21 of 22** · [Index](./README.md)
 > **Read next:** [22 Agent-Based Development](./22-agent-development.md)
 
-**Templates** generate projects and add to existing ones. A template asks questions, writes files, runs steps in containers, and writes Lando configuration. `lando create` applies one. It composes recipes (§8.8), the `lando` template engine (§7.3), source acquisition (§12.8), scratch apps (§21), and execution sessions (§22). It is authored design, not a shipped feature.
+**Templates** generate projects and add to existing ones. A template asks questions, writes files, runs steps in containers, and writes Lando configuration. `lando create` applies one. It composes recipes (§8.8), the `lando` template engine (§7.3), source acquisition (§12.8), scratch apps (§21), and execution sessions (§22). This part defines the full design; [the roadmap](./ROADMAP.md) records implementation status.
 
 ---
 
@@ -33,6 +33,8 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 
 ### 23.2 Commands
 
+**Initial Git scope.** `lando create` takes an explicit Git locator, resolves it to a commit, and applies a files-only template from the selected directory (§23.3–§23.6). It uses the template's `template.yml` and `files/`, not a copy of the repository or its Git metadata. It MUST NOT run source code, start an app, or require a provider. A request outside this scope MUST fail before writing the destination, never silently omit requested work. The full command family and run lifecycle below extend this scope.
+
 | Canonical id | Alias | Contract |
 |---|---|---|
 | `apps:create` | `create` | Apply a template: `[<template>] [<destination>]` |
@@ -53,21 +55,21 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 
 ### 23.3 Sources and locators
 
-One locator grammar, `SourceLocator`, names every remote or local source: `apps:create <template>`, `apps:init --recipe`, `apps:scratch:start --from`, `extends:` in recipes and templates, and template references inside a manifest. There are no per-scheme flags.
+One locator grammar, `SourceLocator`, names every remote or local source: `apps:create <template>`, `apps:init --recipe`, `apps:scratch:start --from`, `extends:` in recipes and templates, and template references inside a manifest. There are no per-scheme flags. `@lando/source-acquisition` owns the Git forms below. Includes (§7.7.1) and plugin installs and updates (§9.6) MUST use the same Git parser while retaining their own rules for non-Git sources.
 
 | Form | Resolution |
 |---|---|
 | bare id (`[a-z0-9][a-z0-9-]*`) | Bundled, then installed plugins, then the reviewed index, in that order |
-| `./`, `../`, `/`, `~/`, or an absolute path | Local directory |
-| `owner/name[/subdir][@ref]` | Shorthand for the `github:` form |
+| `./`, `../`, `/`, `~/`, an absolute path, or a Windows relative path with backslashes on Windows (e.g. `.\starter`, `templates\foo`) | Local directory |
+| `owner/repo[/subdir][@ref]` | Shorthand for the `github:` form |
 | `github:owner/repo[/subdir][@ref]` | Git source on GitHub |
-| git URL (`https://`, `git+https://`, `ssh://`, `git@host:`) with optional `@ref` and `#subdir` | Git source |
+| `URL[@ref][#subdir]` | HTTP(S) or SSH Git URL (including `git+` forms), scp-style `git@host:path`, or a `file:` URL naming a Git repository |
 | `npm:name[@version][#subdir]` | npm package |
 | `archive:<https-url>[#subdir]` | Archive; `--checksum` is the expected SHA-256 |
 | `plugin:<plugin>/<id>` | Template or recipe contributed by that plugin (§23.14) |
 | `index:<name>` | Reviewed-index entry, never a fallback |
 
-Acquisition goes through the source store (§12.8) with its integrity rules. A git `@ref` is a tag, branch, or full commit. A reference from one remote source to another (`extends`, `requires`, a `template` step) MUST pin a full commit or an exact npm version; an unpinned nested reference fails compilation.
+Acquisition goes through the source store (§12.8) with its integrity rules. A Git `@ref` is a literal tag, branch, or full commit; the `@` in a transport identity is not a ref separator. A subpath selects content inside the resolved tree, never a different checkout or a path outside it. Only a `file:` Git URL requests committed content from a local repository; a directory path is not a Git locator. A reference from one remote source to another (`extends`, `requires`, a `template` step) MUST pin a full commit or an exact npm version; an unpinned nested reference fails compilation.
 
 A bundled id shadows a plugin id, and a plugin id shadows an index name; the shadowed claim is reported as a diagnostic, never silently dropped. When a locator resolves to a recipe directory and the command is `apps:create`, Lando applies the implicit template whose only content is that recipe as its Lando part.
 
@@ -319,13 +321,13 @@ Plugin step kinds and commands run as trusted host code, which is the only way a
 | run snapshot | `<userDataRoot>/template-runs/<destination-key>/snapshot.git/` | Private checkpoint repository; removed with its journal |
 | `source-index` | `<userCacheRoot>/source-index.json` | Cached reviewed index with its fetch time |
 
-`<destination-key>` is `appIdentityKey("owner", <canonical destination>)`. Journals and consents carry digests, paths, and modes, never file bytes or secrets. An unfinished run found by `lando doctor` is reported with the commands that resume or abort it.
+`<destination-key>` is `appIdentityKey("owner", <canonical destination>)`. Journals and consents carry digests, paths, and modes, never file bytes or secrets. Read-only discovery uses `lando doctor --section template-runs` (§10.9.1). Until the public resume and abort workflow is available, preserve the journal rather than offering commands that do not exist. When those commands are available, report the applicable ones with each unfinished run.
 
 The journal issues one action at a time under the canonical app lock. Each journal session acquires and owns its app lock. Callers open the session outside other app mutations. Reads and transitions enforce the same journal invariants. An inconsistent or unsupported record stops recovery and remains available for inspection. Checkpoint preparation precedes durable step intent. An active step found after lock reacquisition is interrupted. Before issuing an effect, the journal commits its intent and returns a receipt token tied to the lock session, run, revision, and action. A missing receipt leaves the same recovery target pending. The snapshot adapter must verify whether repeating or confirming that effect is safe and recheck its worktree evidence before writing. A receipt names excluded paths in `notRestored`. An error restoring covered paths leaves recovery pending.
 
 An explicit resume or abort request identifies the recovery scope. Recovery of captured paths requires evidence from the current lock session for the journal revision and requested scope that the worktree can be restored without overwriting post-failure edits. A fresh inspection supersedes earlier evidence. Missing, stale, inconclusive, or changed evidence leaves the journal and destination untouched. A kept failure retains its checkpoint while the caller preserves or reconciles the edits. Whole-run teardown ownership is recorded independently of the completed step prefix, so group rewind does not discard it. Terminal state blocks new execution while private snapshots are removed. Cleanup can be retried before deleting the journal.
 
-The snapshot integration must stage ignored paths in Lando’s own write and merge set even if those paths are already tracked by the project, without consulting its Git metadata. It must account for skipped nested repositories and ignored paths and restore captured modes and empty directories from the journal. The runtime must verify ownership before teardown and recover ownership evidence if it is interrupted after creating the app, volumes, or directory and before recording their receipts. It must test interruption after intent is durable, during a step or restoration, and after an effect succeeds but before its receipt is durable. Read-only doctor discovery will use journal identity and phase without exposing answer digests. The runtime must also project skipped steps, such as a redundant `gitInit`, into the result. The runtime must derive secret-bearing answer identity with a durable per-user keyed digest so the journal does not offer an offline guess check.
+The snapshot integration must stage ignored paths in Lando’s own write and merge set even if those paths are already tracked by the project, without consulting its Git metadata. It must account for skipped nested repositories and ignored paths and restore captured modes and empty directories from the journal. The runtime must verify ownership before teardown and recover ownership evidence if it is interrupted after creating the app, volumes, or directory and before recording their receipts. It must test interruption after intent is durable, during a step or restoration, and after an effect succeeds but before its receipt is durable. Read-only doctor discovery uses journal identity and phase without exposing answer digests. The runtime must also project skipped steps, such as a redundant `gitInit`, into the result. The runtime must derive secret-bearing answer identity with a durable per-user keyed digest so the journal does not offer an offline guess check.
 
 ### 23.16 Errors
 

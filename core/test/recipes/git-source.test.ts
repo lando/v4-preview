@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
+import { makeGitTransport } from "@lando/git/transport";
 import { RecipeSourceError } from "@lando/sdk/errors";
 import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
-import { makeGitTransport } from "@lando/source-acquisition/git";
 
 import { resolveGitRecipeSource } from "../../src/recipes/git-source.ts";
 import {

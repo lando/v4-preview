@@ -38,6 +38,21 @@ const mapped = (content: string) => {
 };
 
 describe("published recipe option tables", () => {
+  const maria = ["mariadb:11.4", "mariadb:11.8", "mariadb:10.11"];
+  const postgres = ["postgres:16", "postgres:17", "postgres:18", "postgres:19", "postgres:15"];
+
+  test.each([
+    ["laravel", "postgres:19"],
+    ["symfony", "mariadb:11.8"],
+    ["lamp", "mysql:8.4"],
+    ["joomla", "mysql:9.7"],
+    ["backdrop", "mariadb:10.11"],
+  ] as const)("retains the %s database selection %s", (recipe, database) => {
+    const result = mapped(`recipe: ${recipe}\nconfig: {database: "${database}"}\n`);
+    expect(result.options.database).toBe(database);
+    expect(result.invalid).toEqual([]);
+  });
+
   test("contains exactly the Lando 3 recipe catalog, aliases and hosters", () => {
     expect([...LANDO3_RECIPE_OPTION_MAPS.keys()]).toEqual([
       "drupal",
@@ -91,7 +106,10 @@ describe("published recipe option tables", () => {
       recipeId,
       options: {
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-        database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0"] },
+        database: {
+          kind: "enum",
+          values: [...maria, "mysql:8.0", "mysql:8.4", "mysql:9.7"],
+        },
         composer: { kind: "enum", values: ["2", "2.7.7", "false"] },
         webroot: { kind: "string" },
       },
@@ -112,7 +130,10 @@ describe("published recipe option tables", () => {
       recipeId: "laravel",
       options: {
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-        database: { kind: "enum", values: ["mariadb:11.4", "postgres:16"] },
+        database: {
+          kind: "enum",
+          values: [...maria, ...postgres],
+        },
         composer: { kind: "enum", values: ["2", "2.7.7"] },
         webroot: { kind: "string" },
         worker: { kind: "boolean" },
@@ -132,7 +153,10 @@ describe("published recipe option tables", () => {
       recipeId: "symfony",
       options: {
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-        database: { kind: "enum", values: ["postgres:16", "mariadb:11.4"] },
+        database: {
+          kind: "enum",
+          values: [...postgres, ...maria],
+        },
         composer: { kind: "enum", values: ["2", "2.7.7"] },
         webroot: { kind: "string" },
       },

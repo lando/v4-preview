@@ -42,9 +42,8 @@ export const PluginNewResultSchema = Schema.Struct({
   files: Schema.Array(Schema.String),
 });
 
-export interface PluginScaffoldInput {
+interface PluginScaffoldPlanInput {
   readonly name: string;
-  readonly destination: string;
   readonly template: PluginNewTemplateId;
   readonly cspace: string;
   readonly description: string;
@@ -52,6 +51,10 @@ export interface PluginScaffoldInput {
     readonly devDependencies: Readonly<Record<string, string>>;
     readonly overrides: Readonly<Record<string, Readonly<Record<string, string>>>>;
   };
+}
+
+export interface PluginScaffoldInput extends PluginScaffoldPlanInput {
+  readonly destination: string;
 }
 
 const contributionForTemplate = (
@@ -75,34 +78,40 @@ const contributionForTemplate = (
   }
 };
 
-const renderPackageJson = (input: PluginScaffoldInput): string => {
+const authoredManifest = (input: PluginScaffoldPlanInput) => {
   const contributes = contributionForTemplate(input.template, input.cspace);
-  const manifest = Schema.decodeSync(PluginManifest)({
+  return {
     name: input.name,
     version: "0.0.0",
-    api: 4,
+    api: 4 as const,
     description: input.description,
     entry: "./src/index.ts",
     requires: { "@lando/core": "^4.0.0" },
     ...(contributes === undefined ? {} : { contributes }),
-  });
+  };
+};
+
+type AuthoredPluginManifest = ReturnType<typeof authoredManifest>;
+
+const renderPackageJson = (input: PluginScaffoldPlanInput, manifest: AuthoredPluginManifest): string => {
   return `${JSON.stringify(
     {
-      name: input.name,
-      description: input.description,
-      version: "0.0.0",
+      name: manifest.name,
+      description: manifest.description,
+      version: manifest.version,
       type: "module",
       license: "MIT",
-      main: "./src/index.ts",
-      types: "./src/index.ts",
-      exports: { ".": "./src/index.ts" },
+      main: manifest.entry,
+      types: manifest.entry,
+      exports: { ".": manifest.entry },
       files: ["./src", "./dist", "!./dist/**/*.tsbuildinfo", "./plugin.yaml", "./README.md"],
       keywords: ["lando", "lando-plugin", `lando-${input.template}`],
       lando: { manifest: "./plugin.yaml" },
-      landoPlugin: manifest,
+      landoPlugin: Schema.decodeSync(PluginManifest)(manifest),
       // Lando supplies its own SDK and Effect at runtime. These pins exist so the project
       // typechecks, tests, and builds on its own, and nothing here is installed from a registry.
-      ...input.authoring,
+      devDependencies: input.authoring.devDependencies,
+      overrides: input.authoring.overrides,
       scripts: {
         test: "lando meta:plugin:test",
         build: "lando meta:plugin:build",
@@ -116,20 +125,19 @@ const renderPackageJson = (input: PluginScaffoldInput): string => {
   )}\n`;
 };
 
-const renderPluginYaml = (input: PluginScaffoldInput): string => {
-  const contributes = contributionForTemplate(input.template, input.cspace);
+const renderPluginYaml = (manifest: AuthoredPluginManifest): string => {
   const lines = [
-    `name: ${quoteYamlScalar(input.name)}`,
-    "version: 0.0.0",
-    "api: 4",
-    `description: ${quoteYamlScalar(input.description)}`,
-    "entry: ./src/index.ts",
+    `name: ${quoteYamlScalar(manifest.name)}`,
+    `version: ${manifest.version}`,
+    `api: ${manifest.api}`,
+    `description: ${quoteYamlScalar(manifest.description)}`,
+    `entry: ${manifest.entry}`,
     "requires:",
-    '  "@lando/core": ^4.0.0',
+    `  "@lando/core": ${manifest.requires["@lando/core"]}`,
   ];
-  if (contributes !== undefined) {
+  if (manifest.contributes !== undefined) {
     lines.push("contributes:");
-    for (const [key, values] of Object.entries(contributes)) {
+    for (const [key, values] of Object.entries(manifest.contributes)) {
       lines.push(`  ${yamlMappingKeyText(key, "  ")}:`);
       for (const value of values) lines.push(`    - ${yamlScalarText(value)}`);
     }
@@ -137,22 +145,8 @@ const renderPluginYaml = (input: PluginScaffoldInput): string => {
   return `${lines.join("\n")}\n`;
 };
 
-const renderIndexTs = (input: PluginScaffoldInput): string => {
-  const contributes = contributionForTemplate(input.template, input.cspace);
-  return `import { Schema } from "effect";\n\nimport { definePlugin } from "@lando/sdk/plugins";\nimport { PluginManifest } from "@lando/sdk/schema";\n\nimport { Config } from "./config";\nimport { Greeter } from "./service";\n\nexport const PLUGIN_NAME = ${JSON.stringify(input.name)} as const;\n\nexport const manifest = Schema.decodeSync(PluginManifest)(${JSON.stringify(
-    {
-      name: input.name,
-      version: "0.0.0",
-      api: 4,
-      description: input.description,
-      entry: "./src/index.ts",
-      requires: { "@lando/core": "^4.0.0" },
-      ...(contributes === undefined ? {} : { contributes }),
-    },
-    null,
-    2,
-  )});\n\nexport const config = Config;\n\nexport const services = Greeter.layer;\n\nexport const plugin = definePlugin({\n  name: PLUGIN_NAME,\n  manifest,\n  layer: services,\n});\n`;
-};
+const renderIndexTs = (manifest: AuthoredPluginManifest): string =>
+  `import { Schema } from "effect";\n\nimport { definePlugin } from "@lando/sdk/plugins";\nimport { PluginManifest } from "@lando/sdk/schema";\n\nimport { Config } from "./config";\nimport { Greeter } from "./service";\n\nexport const PLUGIN_NAME = ${JSON.stringify(manifest.name)} as const;\n\nexport const manifest = Schema.decodeSync(PluginManifest)(${JSON.stringify(manifest, null, 2)});\n\nexport const config = Config;\n\nexport const services = Greeter.layer;\n\nexport const plugin = definePlugin({\n  name: PLUGIN_NAME,\n  manifest,\n  layer: services,\n});\n`;
 
 const renderConfigTs = (): string =>
   `import { withDefaultKey } from "@lando/sdk/schema";\nimport { Schema } from "effect";\n\nexport const Config = Schema.Struct({\n  enabled: Schema.Boolean.pipe(withDefaultKey(true, { description: "Enable the plugin feature." })),\n});\n\nexport type Config = typeof Config.Type;\n`;
@@ -229,33 +223,38 @@ const renderTsconfig = (): string =>
     2,
   )}\n`;
 
-const renderReadme = (input: PluginScaffoldInput): string =>
+const renderReadme = (input: PluginScaffoldPlanInput): string =>
   `# ${input.name}\n\n${input.description}\n\nTemplate: \`${input.template}\`\nContribution namespace: \`${input.cspace}\`\n\n## Development\n\n- \`lando bun run typecheck\` typechecks the plugin with Lando's own TypeScript.\n- \`lando meta:plugin:test\` runs the plugin test suite.\n- \`lando meta:plugin:build\` builds publishable artifacts.\n- \`lando meta:plugin:link\` links this plugin into the local Lando plugin registry.\n`;
 
-const renderFiles = (input: PluginScaffoldInput): Readonly<Record<string, string>> => ({
-  "package.json": renderPackageJson(input),
-  "plugin.yaml": renderPluginYaml(input),
-  "src/index.ts": renderIndexTs(input),
+const renderFiles = (input: PluginScaffoldPlanInput, manifest: AuthoredPluginManifest) => ({
+  "package.json": renderPackageJson(input, manifest),
+  "plugin.yaml": renderPluginYaml(manifest),
+  "src/index.ts": renderIndexTs(manifest),
   "src/config.ts": renderConfigTs(),
-  "src/service.ts": renderServiceTs(input.name),
-  "test/plugin.test.ts": renderTest(input.name),
+  "src/service.ts": renderServiceTs(manifest.name),
+  "test/plugin.test.ts": renderTest(manifest.name),
   "tsconfig.json": renderTsconfig(),
   "README.md": renderReadme(input),
-  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n",
+  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n.lando-plugin-build/\n.lando-plugin-build.lck\n",
 });
 
-export const materializePluginScaffold = async (input: PluginScaffoldInput): Promise<PluginNewResult> => {
-  const files = renderFiles(input);
-  for (const [relativePath, content] of Object.entries(files)) {
-    const target = join(input.destination, relativePath);
-    await mkdir(join(target, ".."), { recursive: true });
-    await writeFile(target, content);
-  }
+/** Render once without touching disk. Materialization only writes these built-in files. */
+export const planPluginScaffold = (input: PluginScaffoldPlanInput) => {
+  const files = Object.freeze(renderFiles(input, authoredManifest(input)));
+  const { name, template, cspace } = input;
+
   return {
-    name: input.name,
-    destination: input.destination,
-    template: input.template,
-    cspace: input.cspace,
-    files: Object.keys(files).sort(),
+    files,
+    materialize: async (destination: string): Promise<PluginNewResult> => {
+      for (const [relativePath, content] of Object.entries(files)) {
+        const target = join(destination, relativePath);
+        await mkdir(join(target, ".."), { recursive: true });
+        await writeFile(target, content);
+      }
+      return { name, destination, template, cspace, files: Object.keys(files).sort() };
+    },
   };
 };
+
+export const materializePluginScaffold = async (input: PluginScaffoldInput): Promise<PluginNewResult> =>
+  planPluginScaffold(input).materialize(input.destination);

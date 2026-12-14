@@ -1,6 +1,4 @@
-export type { ProbeWorkerResult } from "./worker-control.ts";
 export { probeWorker } from "./worker-control.ts";
-export type { TerminateHostProxyWorkerOptions, TerminateOwnershipResult } from "./worker-ownership.ts";
 export {
   removeOwnedHostProxyWorkerState,
   replaceExistingHostProxyWorker,

@@ -1,2 +1,3 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@.
 name: script-alias-conflict
 services: {}

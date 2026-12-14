@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 import {
   builtInCommandCatalog,
   builtInCommandEntries,
-  deferredBuiltInCommandIds,
   isBuiltInCommandImplemented,
   notImplementedErrorForCommand,
+  unavailableBuiltInCommandIds,
 } from "../../src/cli/built-in-command-registry.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
@@ -25,8 +25,8 @@ const fixturePath = resolve(import.meta.dirname, "fixtures/deferred-commands.jso
 
 const fixture: FixtureFile = JSON.parse(readFileSync(fixturePath, "utf-8")) as FixtureFile;
 
-const deferredCommandPlan = (commandId: string) =>
-  builtInCommandEntries.find((entry) => entry.spec.id === commandId)?.spec.deferred;
+const unavailableCommandPlan = (commandId: string) =>
+  builtInCommandEntries.find((entry) => entry.id === commandId)?.meta.unavailable;
 
 interface RunResult {
   readonly exitCode: number;
@@ -110,14 +110,14 @@ describe("deferred command remediation contract", () => {
   });
 
   test("meta:global:rebuild is implemented, not deferred", () => {
-    expect(deferredCommandPlan("meta:global:rebuild")).toBeUndefined();
+    expect(unavailableCommandPlan("meta:global:rebuild")).toBeUndefined();
     expect(isBuiltInCommandImplemented("meta:global:rebuild")).toBe(true);
   });
 
-  test("registry-owned deferred metadata covers every fixture entry", () => {
+  test("registry-owned unavailable metadata covers every fixture entry", () => {
     for (const entry of fixture.commands) {
-      const plan = deferredCommandPlan(entry.id);
-      expect(plan, `${entry.id} must have a registered deferral plan`).toBeDefined();
+      const plan = unavailableCommandPlan(entry.id);
+      expect(plan, `${entry.id} must have registered unavailability metadata`).toBeDefined();
     }
   });
 
@@ -133,9 +133,9 @@ describe("deferred command remediation contract", () => {
     }
   });
 
-  test("every non-MVP compiled command has a registered deferral plan", () => {
-    const missing = deferredBuiltInCommandIds.filter((id) => deferredCommandPlan(id) === undefined);
-    expect(missing, "every deferred built-in command id must carry a deferral plan").toEqual([]);
+  test("every unavailable compiled command has registered unavailability metadata", () => {
+    const missing = unavailableBuiltInCommandIds.filter((id) => unavailableCommandPlan(id) === undefined);
+    expect(missing, "every unavailable built-in command id must carry unavailability metadata").toEqual([]);
   });
 
   test("fixture only contains canonical command ids that exist in the compiled registry", () => {
@@ -187,10 +187,12 @@ describe("deferred command remediation contract", () => {
     }
   });
 
-  test("every plan entry surfaces actionable remediation", () => {
-    for (const entry of builtInCommandEntries.filter((candidate) => candidate.status.kind === "deferred")) {
-      const commandId = entry.spec.id;
-      const plan = entry.status.kind === "deferred" ? entry.status.plan : undefined;
+  test("every unavailable entry surfaces actionable remediation", () => {
+    for (const entry of builtInCommandEntries.filter(
+      (candidate) => candidate.meta.unavailable !== undefined,
+    )) {
+      const commandId = entry.id;
+      const plan = entry.meta.unavailable;
       expect(plan).toBeDefined();
       if (plan === undefined) continue;
       expect(plan.remediation, `${commandId}: remediation must explain availability`).toContain(

@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import { AGENT_SESSION_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { makeLandoPaths } from "@lando/paths";
 import type { PruneStorageOptions, StoragePruneResult } from "@lando/sdk/app";
 import {
   failureOutcomeFromCause,
@@ -19,18 +21,14 @@ import {
   ProviderId,
   StoragePruneResult as StoragePruneResultSchema,
 } from "@lando/sdk/schema";
-import {
-  AppPlanner,
-  ManagedFileTransactionGuard,
-  type RuntimeProviderShape,
-  StateStore,
-} from "@lando/sdk/services";
+import { AppPlanner, PathsService, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
+import { beforeBatch, interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
 import { target as acceleratedTarget, recoveryHarness } from "./accelerated-start-recovery-support.ts";
 import { web } from "./start-progress-topology-support.ts";
 import {
@@ -700,29 +698,33 @@ test.each(["interactive preview", "execution"] as const)(
     await f.seedUnheld();
     const landofile = join(desired.root, ".lando.yml");
     await writeFile(landofile, "name: read-only-prune\nservices: {}\n");
-    // The loader reads the guard from the caller's context, so the effect must see this one.
-    const readOnlyLandofile = Layer.provideMerge(
-      layerDefault,
-      Layer.merge(
-        Layer.succeed(ManagedFileTransactionGuard, {
-          assertReadable: () => Effect.void,
-          ensureConsistent: () => Effect.die("prune must not recover or clean up journals"),
-          pending: () => Effect.succeed(null),
-        }),
-        Layer.effect(StateStore, StateStore),
-      ),
-    );
+    const dataRoot = await mkdtemp(join(tmpdir(), "lando-prune-batch-"));
+    const readOnlyLandofile = Layer.provide(layerDefault, Layer.effect(StateStore, StateStore));
     const run =
       mode === "interactive preview"
         ? Effect.asVoid(previewStoragePrune(f.target, { prepare: true }))
         : Effect.asVoid(pruneAppStorage(undefined, f.target));
     try {
-      const exit = await Effect.runPromise(
-        Effect.exit(run.pipe(Effect.provide(readOnlyLandofile), Effect.provide(f.layer))),
+      const batch = await interruptManagedFileBatch({ appRoot: desired.root, dataRoot });
+      const generation = await f.generation(queueStore);
+      const result = await Effect.runPromise(
+        run.pipe(
+          Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
+          Effect.provide(readOnlyLandofile),
+          Effect.provide(f.layer),
+          Effect.result,
+        ),
       );
-      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ManagedFileTransactionError", reason: "pending-transaction" },
+      });
+      expect(await Bun.file(batch.path).text()).toBe(beforeBatch);
+      expect(await batch.pending()).toMatchObject({ state: "committing" });
+      expect(await f.generation(queueStore)).toBe(generation);
     } finally {
       await rm(landofile, { force: true });
+      await rm(dataRoot, { force: true, recursive: true });
     }
   },
 );

@@ -2,7 +2,7 @@
 // @source: docs/guides/second-guide.mdx:7
 // @scenario: verifies
 // @variant:
-
+// @guide: second-guide
 import { test } from "bun:test";
 import { withScenarioContext } from "@lando/core/testing";
 import { Cause, Effect, Exit } from "effect";

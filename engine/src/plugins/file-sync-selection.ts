@@ -7,7 +7,7 @@ import {
 } from "@lando/sdk/schema";
 import { Result } from "effect";
 
-export type FileSyncBindMountPerformance = "native" | "slow";
+type FileSyncBindMountPerformance = "native" | "slow";
 
 export interface FileSyncCandidateDefinition {
   readonly id: string;

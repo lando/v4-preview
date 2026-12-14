@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
 import * as Schema from "effect/Schema";
-import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
-import { renderProviderMatrixWorkflow } from "../../../scripts/build-provider-matrix-workflow.ts";
+
+const workflowsDir = resolve(import.meta.dirname, "../../../.github/workflows");
 
 const decodeWorkflow = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -17,10 +18,10 @@ const decodeWorkflow = Schema.decodeUnknownSync(
 );
 
 test.each([
-  ["ci", renderCiWorkflow, ["selection", "ci"]],
-  ["provider-matrix", renderProviderMatrixWorkflow, ["container-helper"]],
-] as const)("%s does no work on drafts and admits ready PRs", (_name, render, entryJobs) => {
-  const workflow = decodeWorkflow(Bun.YAML.parse(render()));
+  ["ci", "ci.yml", ["selection", "ci"]],
+  ["provider-matrix", "provider-matrix.yml", ["container-helper"]],
+] as const)("%s does no work on drafts and admits ready PRs", async (_name, file, entryJobs) => {
+  const workflow = decodeWorkflow(Bun.YAML.parse(await Bun.file(resolve(workflowsDir, file)).text()));
   expect([...workflow.on.pull_request.types]).toEqual([
     "opened",
     "synchronize",

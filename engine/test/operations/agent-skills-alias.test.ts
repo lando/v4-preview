@@ -27,7 +27,6 @@ for (const source of ["explicit", "discovered"] as const) {
       const backend = await Effect.runPromise(
         makeDiskBackend({
           defaultBase: () => root,
-          ledgerRoot: () => join(root, "data"),
           privateFileAccess: ownerOnlyFileAccess,
         }),
       );
@@ -49,7 +48,7 @@ for (const source of ["explicit", "discovered"] as const) {
         ),
       );
 
-      // When update discovers the app from its canonical cwd and binds that ledger.
+      // When update discovers the app from its canonical cwd.
       const canonicalRoot = await Effect.runPromise(resolveAgentSkillsAppRoot({ cwd: app }));
       const canonicalService = await Effect.runPromise(factory.forBase(canonicalRoot));
       const result = await Effect.runPromise(

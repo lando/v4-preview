@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
-import { HelpCommandDescriptor } from "../../src/cli/help-command-descriptor.ts";
+import { HelpCommandDescriptor } from "../../src/cli/cli-help.ts";
 
 type Descriptor = Schema.Schema.Type<typeof HelpCommandDescriptor>;
 

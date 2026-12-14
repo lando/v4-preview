@@ -2,7 +2,7 @@ import {
   type LoadGlobalPlanServices,
   type LoadObservedGlobalPlanError,
   loadObservedGlobalPlan,
-} from "@lando/engine/operations/global-plan";
+} from "@lando/engine/global-app/catalog";
 import {
   type FollowLogsAppOptions,
   type LogsAppOptions,
@@ -17,7 +17,6 @@ import type { RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/servic
 import { Effect } from "effect";
 
 export { renderLogsAppResult as renderGlobalLogsResult } from "../logs";
-export type { FollowLogsAppOptions as FollowGlobalLogsOptions, LogsAppOptions as GlobalLogsOptions };
 
 export type GlobalLogsResult = LogsAppResult;
 export type GlobalLogsError =

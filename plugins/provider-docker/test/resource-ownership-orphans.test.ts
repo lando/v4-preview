@@ -14,7 +14,7 @@ const NetworkBody = Schema.Struct({
 const ContainerBody = Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) });
 
 test.each([204, 403, 409])(
-  "successful apply cleans orphan networks only after replacing containers (HTTP %s)",
+  "successful apply cleans orphan networks only after replacing containers (HTTP %d)",
   async (status) => {
     await withInventory(async ({ plan, state, store, root }) => {
       // Given

@@ -13,7 +13,7 @@ import {
   type SetupReadinessRecorder,
   makeSetupReadinessRecorder,
   runFileSyncSetupStep,
-} from "../../src/cli/command-specs/meta/setup-steps.ts";
+} from "../../src/cli/commands/setup/setup-steps.ts";
 import type { ResolvedSetupNetworkTrust } from "../../src/cli/commands/setup-network-trust.ts";
 import { type SetupReadinessStep, setupReadinessPath } from "../../src/cli/commands/setup-readiness.ts";
 

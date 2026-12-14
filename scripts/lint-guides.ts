@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { readdir } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { Result } from "effect";
 import type { Root } from "mdast";
@@ -8,7 +7,8 @@ import { type SourceLinkInventory, createSourceLinkInventory } from "../docs/src
 import { decodeGuideFrontmatterEither } from "../sdk/src/docs/components/index.ts";
 import type { GuidePlatform } from "../sdk/src/docs/guide-frontmatter.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
-import { discoverGuideMdxFiles, resolveHostGuidePlatform } from "./build-guide-scenarios.ts";
+import { resolveHostGuidePlatform } from "./build-guide-scenarios.ts";
+import { orphanCaseErrors, readGuideCases } from "./guides/cases.ts";
 import {
   CONTAINER_COMMAND_BASELINE_PATH,
   CONTAINER_COMMAND_CODE,
@@ -16,6 +16,7 @@ import {
 } from "./guides/container-command-baseline.ts";
 import { lintContainerCommandCoverage } from "./guides/container-command-lint.ts";
 import type { CoverageLintDocument } from "./guides/coverage-lint-input.ts";
+import { discoverGuideSources, walkSources } from "./guides/discovery.ts";
 import { lintE2eDestroyVolumes } from "./guides/e2e-destroy-lint.ts";
 import { lintComponentSyntax, lintEditorial } from "./guides/editorial-lint.ts";
 import {
@@ -61,6 +62,7 @@ const lintParsed = (
   sourcePath: string,
   root: Root,
   options: GuideLintContentOptions,
+  cases: GuideScenarioAst["scenarios"] = [],
 ): GuideLintResult & { readonly guide?: GuideScenarioAst; readonly snippets?: readonly FixtureSnippet[] } => {
   try {
     const diagnostics: GuideLintDiagnostic[] = [];
@@ -102,7 +104,7 @@ const lintParsed = (
     if (options.sourceLinks !== undefined)
       diagnostics.push(...lintGuideLinks(sourcePath, root, options.sourceLinks));
     if (canParseGuide) {
-      const guide = parseGuideRoot(sourcePath, root);
+      const guide = parseGuideRoot(sourcePath, root, { cases });
       diagnostics.push(...lintE2eDestroyVolumes(guide));
       return { diagnostics, guide, snippets: fixtureLint.snippets };
     }
@@ -132,7 +134,7 @@ const lintResolvedTranscripts = (guide: GuideScenarioAst, hostPlatform: GuidePla
       diagnostics.push(
         ...checkScenarioSourceMap(
           renderScenarioTest(guide, scenario, variant, hostPlatform),
-          guide.sourcePath,
+          scenario.caseSource?.path ?? guide.sourcePath,
           scenario.line,
         ),
       );
@@ -154,23 +156,8 @@ const discoverLintFiles = async (
   root: string,
   guideRoot: string | undefined,
 ): Promise<ReadonlyArray<string>> => {
-  if (guideRoot === undefined) return discoverGuideMdxFiles(root);
-  const walk = async (dir: string): Promise<ReadonlyArray<string>> => {
-    const entries = await readdir(dir, { withFileTypes: true });
-    return (
-      await Promise.all(
-        entries.map(async (entry) => {
-          const child = resolve(dir, entry.name);
-          return entry.isDirectory()
-            ? walk(child)
-            : entry.isFile() && entry.name.endsWith(".mdx")
-              ? [relative(root, child).split("\\").join("/")]
-              : [];
-        }),
-      )
-    ).flat();
-  };
-  return [...(await walk(resolve(root, guideRoot)))].sort((a, b) => a.localeCompare(b));
+  if (guideRoot === undefined) return discoverGuideSources(root);
+  return walkSources(root, relative(root, resolve(root, guideRoot)).split("\\").join("/"));
 };
 export const lintGuides = async (
   root = REPO_ROOT,
@@ -183,7 +170,9 @@ export const lintGuides = async (
   const sourceLinks = await createSourceLinkInventory(root, DOCS_BASE, DOCS_SITE, {
     skipInvalidFrontmatter: true,
   });
-  for (const sourcePath of await discoverLintFiles(root, options.guideRoot)) {
+  const sources = await discoverLintFiles(root, options.guideRoot);
+  for (const error of orphanCaseErrors(sources)) diagnostics.push(errorDiagnostic(error.sourcePath, error));
+  for (const sourcePath of sources.filter((path) => path.endsWith(".mdx"))) {
     const content = await Bun.file(resolve(root, sourcePath)).text();
     let mdx: Root;
     let frontmatter: Record<string, unknown> = {};
@@ -199,7 +188,11 @@ export const lintGuides = async (
       typeof frontmatter.id === "string"
         ? await buildFixtureInventory(root, frontmatter.id, options.guideRoot)
         : [];
-    const result = lintParsed(sourcePath, mdx, { fixtures, sourceLinks });
+    const cases = await readGuideCases(root, sourcePath).catch((error) => {
+      diagnostics.push(errorDiagnostic(sourcePath, error));
+      return [];
+    });
+    const result = lintParsed(sourcePath, mdx, { fixtures, sourceLinks }, cases);
     documents.push({
       sourcePath,
       root: mdx,

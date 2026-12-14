@@ -1,5 +1,6 @@
 import { withAgentContextEnv } from "@lando/engine/config/agent-env";
 import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
 import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
 import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
@@ -44,7 +45,6 @@ import {
  */
 import { DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { loadUserLandofile } from "../app-resolution";
 import { serviceLoginShellCommand, withSessionNoHistoryEnv } from "../service-login-shell";
 import { cancellableTerminalStdin } from "./terminal-stdin";
 

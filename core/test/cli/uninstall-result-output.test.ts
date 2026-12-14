@@ -7,7 +7,7 @@ import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance"
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
-import { metaUninstallSpec } from "../../src/cli/command-specs/meta/uninstall.ts";
+import { metaUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 

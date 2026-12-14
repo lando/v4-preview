@@ -1,12 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { appsScratchDestroySpec } from "../../src/cli/command-specs/apps/scratch/destroy.ts";
-import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
-import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
-import { validateCommandCliFlags } from "../../src/cli/flag-value-validation.ts";
+import { flagDefinitionsForCommand, validateCommandCliFlags } from "../../src/cli/command-input.ts";
+import { appsScratchDestroySpec } from "../../src/cli/command-specs/apps-scratch.ts";
+import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import {
   pluginFlagDefinitions,
@@ -15,6 +11,7 @@ import {
   renderPluginOwnedCommandHelp,
 } from "../../src/cli/run-plugin-owned-command.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const tokensFor = (spec: ExecutableCommandSpec, argv: ReadonlyArray<string>) =>
   splitCommandTokens(argv, specOwnerPolicy(spec, pluginFlagDefinitions(spec)), "all").command;
@@ -42,7 +39,7 @@ beforeAll(async () => {
 });
 
 const effectiveCommands = () => [
-  ...builtInCommandEntries.map(({ spec }) => ({ id: spec.id, flags: flagDefinitionsForCommand(spec) })),
+  ...loadedBuiltIns.map(({ spec }) => ({ id: spec.id, flags: flagDefinitionsForCommand(spec) })),
   ...pluginSpecs.map((spec) => ({ id: spec.id, flags: pluginFlagDefinitions(spec) })),
 ];
 

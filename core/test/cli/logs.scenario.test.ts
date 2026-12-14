@@ -47,9 +47,9 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Redacted, Schema, Stream, Struct } from "effect";
-import { logsSpec } from "../../src/cli/command-specs/app/logs.ts";
-import { appsScratchLogsSpec } from "../../src/cli/command-specs/apps/scratch/logs.ts";
-import { globalLogsSpec } from "../../src/cli/command-specs/meta/global/logs.ts";
+import { logsSpec } from "../../src/cli/command-specs/app-exec.ts";
+import { appsScratchLogsSpec } from "../../src/cli/command-specs/apps-scratch.ts";
+import { globalLogsSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 

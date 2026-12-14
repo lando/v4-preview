@@ -17,10 +17,12 @@ interface RecipeOptionMap {
 export const PHP_VERSIONS: ReadonlyArray<string> = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"];
 const enumeration = (values: ReadonlyArray<string>): RecipeOptionSpec => ({ kind: "enum", values });
 const composerRename = { composer_version: "composer" } as const;
+const mariaDatabases = ["mariadb:11.4", "mariadb:11.8", "mariadb:10.11"];
+const postgresDatabases = ["postgres:16", "postgres:17", "postgres:18", "postgres:19", "postgres:15"];
 const lampOptions = {
   options: {
     php: enumeration(PHP_VERSIONS),
-    database: enumeration(["mariadb:11.4", "mysql:8.0"]),
+    database: enumeration([...mariaDatabases, "mysql:8.0", "mysql:8.4", "mysql:9.7"]),
     composer: enumeration(["2", "2.7.7", "false"]),
     webroot: { kind: "string" },
   },
@@ -85,7 +87,7 @@ export const LANDO3_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = n
       recipeId: "laravel",
       options: {
         php: enumeration(PHP_VERSIONS),
-        database: enumeration(["mariadb:11.4", "postgres:16"]),
+        database: enumeration([...mariaDatabases, ...postgresDatabases]),
         composer: enumeration(["2", "2.7.7"]),
         webroot: { kind: "string" },
         worker: { kind: "boolean" },
@@ -106,7 +108,7 @@ export const LANDO3_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = n
       recipeId: "symfony",
       options: {
         php: enumeration(PHP_VERSIONS),
-        database: enumeration(["postgres:16", "mariadb:11.4"]),
+        database: enumeration([...postgresDatabases, ...mariaDatabases]),
         composer: enumeration(["2", "2.7.7"]),
         webroot: { kind: "string" },
       },

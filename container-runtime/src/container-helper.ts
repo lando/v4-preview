@@ -22,6 +22,8 @@
 import { basename, dirname, join, relative } from "node:path";
 import { type ContainerHelperArtifact, type MountPlan, mountTargetCovers } from "@lando/sdk/schema";
 
+export { CONTAINER_HELPER_PROFILE_HOOK, containerHelperProfileHook } from "./container-helper/profile.ts";
+
 export const CONTAINER_HELPER_FILE = "lando-container-helper";
 export const CONTAINER_HELPER_TARGET = "/run/lando/helper";
 
@@ -189,51 +191,6 @@ export const reservedHelperTargetConflict = (
       };
   return undefined;
 };
-
-/**
- * Distro login profiles (`/etc/profile` on Debian, Alpine, and RHEL) reset PATH,
- * so a login shell loses what `lando exec` sees: an authored PATH and the image's
- * own entries such as `/usr/local/go/bin`. Sourced through the profile stub,
- * after the other `/etc/profile.d` scripts, this hook reads the PATH the shell was started with from its initial
- * environment, keeps it verbatim, and appends each entry the profiles added that
- * it lacks. User dotfiles run later and can still prepend. It changes no shell
- * option or IFS, needs only `tr`, and does nothing when that PATH is unreadable,
- * empty, or holds a newline, or when PATH is readonly.
- */
-export const CONTAINER_HELPER_PROFILE_HOOK = `# Lando: login profiles reset PATH. Restore the PATH this shell started with,
-# then append the entries the profiles added.
-__lando_soh=$(printf '\\001')
-__lando_path=$(tr '\\n\\000' '\\001\\n' 2>/dev/null <"/proc/$$/environ" | while IFS= read -r __lando_record; do
-  case $__lando_record in
-    PATH=*)
-      printf '%s' "\${__lando_record#PATH=}"
-      break
-      ;;
-  esac
-done) || :
-case $__lando_path in
-  "" | *"$__lando_soh"*) ;;
-  *)
-    if (PATH=$__lando_path) 2>/dev/null; then
-      __lando_merged=$__lando_path
-      __lando_rest=\${PATH-}:
-      while [ -n "$__lando_rest" ]; do
-        __lando_entry=\${__lando_rest%%:*}
-        __lando_rest=\${__lando_rest#*:}
-        if [ -n "$__lando_entry" ]; then
-          case :$__lando_merged: in
-            *":$__lando_entry:"*) ;;
-            *) __lando_merged=$__lando_merged:$__lando_entry ;;
-          esac
-        fi
-      done
-      PATH=$__lando_merged
-      export PATH
-    fi
-    ;;
-esac
-unset __lando_soh __lando_path __lando_record __lando_merged __lando_rest __lando_entry
-`;
 
 /** Where every service sources the stub; the `zz-` prefix orders it after other profile scripts. */
 export const CONTAINER_HELPER_PROFILE_TARGET = "/etc/profile.d/zz-lando-service-path.sh";

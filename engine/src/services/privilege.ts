@@ -38,7 +38,7 @@ import {
   refreshTicket,
 } from "./privilege-session.ts";
 
-export { PRIVILEGE_CREDENTIALS_REMEDIATION, type PrivilegeHandoff } from "./privilege-session.ts";
+export type { PrivilegeHandoff } from "./privilege-session.ts";
 
 export type ElevationTransport =
   | { readonly _tag: "direct" }

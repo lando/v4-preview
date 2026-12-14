@@ -9,6 +9,7 @@ import {
 } from "../../../scripts/build-guide-scenarios.ts";
 import { missingGeneratedGuideIds } from "../../../scripts/guides/dev-guides-pipeline.ts";
 import { computeAffectedGuides, parseDevGuidesArgs } from "../../../scripts/guides/dev-guides-selection.ts";
+import { isRecipeGuideSource } from "../../../scripts/guides/discovery.ts";
 import { type DevGuidesWorkspace, makeDevGuidesWorkspace } from "./fixtures/dev-guides-workspace.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -46,6 +47,21 @@ const guideContent = (guideId: string, run = '<Run command="version" />'): strin
     "</Guide>",
     "",
   ].join("\n");
+
+const versionCase = (expected: number, checkMode = false): string => `import { expect } from "bun:test";
+import { Effect } from "effect";
+import type { GuideCase } from "../../scripts/guides/guide-case.ts";
+export const cases: readonly GuideCase[] = [
+  {
+    id: "compare", reason: "Check the version result", tags: ["case"], layer: "scenario",
+    run: context => Effect.gen(function* () {
+      const result = yield* context.runCli("version");
+      expect(result.exitCode).toBe(${expected});
+      ${checkMode ? 'expect(["first", "second"]).toContain(context.variant.mode ?? "");' : ""}
+    }),
+  },
+];
+`;
 
 const writeGuide = async (guideId: string, content: string): Promise<string> => {
   const { root } = await fixtureWorkspace();
@@ -196,6 +212,21 @@ describe("computeAffectedGuides", () => {
     expect(computeAffectedGuides("docs/guides/nested/beta.mdx", ctx)).toEqual(["beta"]);
   });
 
+  test("watching a removed companion selects its surviving page and ignores unrelated recipe files", () => {
+    const page = "recipes/demo/README.mdx";
+    const file = "recipes/demo/README.cases.ts";
+    expect(isRecipeGuideSource(page)).toBe(true);
+    expect(isRecipeGuideSource(file)).toBe(true);
+    expect(isRecipeGuideSource("recipes/demo/subdir/README.cases.ts")).toBe(false);
+    expect(isRecipeGuideSource("recipes/demo/.scaffold/default.md")).toBe(false);
+    expect(
+      computeAffectedGuides(file, {
+        allGuideIds: ["demo", "other"],
+        guidePathToId: new Map([[page, "demo"]]),
+      }),
+    ).toEqual(["demo"]);
+  });
+
   test("a production-source change affects every guide", () => {
     expect(computeAffectedGuides("core/src/foo.ts", ctx)).toEqual(["alpha", "beta"]);
     expect(computeAffectedGuides("sdk/src/bar.ts", ctx)).toEqual(["alpha", "beta"]);
@@ -284,6 +315,105 @@ describe.serial("dev:guides one-shot pipeline", () => {
       await removeGuide(guideId);
     }
   });
+
+  test("runs a recipe case alongside MDX and records only an internal transcript", async () => {
+    const { root } = await fixtureWorkspace();
+    const guideId = "dev-guides-recipe";
+    const dir = resolve(root, "recipes", guideId);
+    try {
+      await Bun.write(
+        resolve(dir, "README.mdx"),
+        guideContent(guideId).replace("provider: test", "provider: test\naxes:\n  mode: [first, second]"),
+      );
+      await Bun.write(resolve(dir, "README.cases.ts"), versionCase(0, true));
+      const result = await runDevGuides(["--once", `recipes/${guideId}/README.cases.ts`]);
+      const output = result.stdout + result.stderr;
+      expect(result.exitCode, output).toBe(0);
+      expect(output).toContain("4 pass");
+      expect(output).toContain(`${guideId}:compare`);
+      for (const mode of ["first", "second"]) {
+        const transcript = `guides/${guideId}/compare.mode=${mode}.json`;
+        expect(await Bun.file(resolve(root, "dist/transcripts", transcript)).json()).toMatchObject({
+          guideId,
+          scenarioId: "compare",
+          render: false,
+          exitStatus: "pass",
+        });
+        expect(await Bun.file(resolve(root, "dist/transcripts/public", transcript)).exists()).toBe(false);
+      }
+    } finally {
+      await rm(dir, { force: true, recursive: true });
+    }
+  }, 120_000);
+
+  test("maps a failing companion to the assertion line and keeps the generated frame", async () => {
+    const { root } = await fixtureWorkspace();
+    const id = "dev-guides-case";
+    const source = `docs/guides/${id}.cases.ts`;
+    try {
+      const page = await writeGuide(id, guideContent(id));
+      await Bun.write(resolve(root, source), versionCase(1));
+      const result = await runDevGuides(["--once", page]);
+      const output = result.stdout + result.stderr;
+      expect(result.exitCode).toBe(1);
+      expect(output).toContain(`at ${source}:9`);
+      expect(output).toContain("Generated: ");
+      const rerun = output.match(/^Re-run: bun (.+)$/m)?.[1];
+      expect(rerun).toBe(`run docs:scenario ${id} --scenario compare`);
+      await Bun.write(resolve(root, source), versionCase(0));
+      const fixed = Bun.spawnSync([process.execPath, ...(rerun ?? "").split(" ")], {
+        cwd: root,
+        env: workspaceEnv(),
+      });
+      const report = fixed.stdout.toString() + fixed.stderr.toString();
+      expect(fixed.exitCode, report).toBe(0);
+      expect(report).toContain(`${id}:compare`);
+      expect(report).toContain("1 pass");
+      expect(report).not.toContain(`${id}:runs`);
+    } finally {
+      await rm(resolve(root, source), { force: true });
+      await removeGuide(id);
+    }
+  }, 120_000);
+
+  test("watch waits on a missing owner and recovers when the companion is removed and the page arrives", async () => {
+    const { root } = await fixtureWorkspace();
+    const id = "dev-guides-watch-case";
+    const source = `docs/guides/${id}.cases.ts`;
+    await Bun.write(resolve(root, source), versionCase(0));
+    const proc = Bun.spawn([process.execPath, "run", "scripts/dev-guides.ts", source], {
+      cwd: root,
+      env: workspaceEnv(),
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    let log = "";
+    const output = (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of proc.stderr as unknown as AsyncIterable<Uint8Array>)
+        log += decoder.decode(chunk);
+    })();
+    const until = async (ready: () => Promise<boolean> | boolean) => {
+      const deadline = Date.now() + 20_000;
+      while (!(await ready()) && Date.now() < deadline) await Bun.sleep(50);
+      expect(await ready(), log).toBe(true);
+    };
+    try {
+      await until(() => log.includes("watching for changes"));
+      await unlink(resolve(root, source));
+      await until(() => log.includes("no guide found"));
+      await Bun.sleep(650);
+      expect(log.match(/no guide found/g)).toHaveLength(1);
+      await writeGuide(id, guideContent(id));
+      await until(() => Bun.file(resolve(generatedRoot(root), id, "runs.test.ts")).exists());
+    } finally {
+      proc.kill("SIGINT");
+      await proc.exited;
+      await output;
+      await rm(resolve(root, source), { force: true });
+      await removeGuide(id);
+    }
+  }, 60_000);
 
   test("runs a green guide and reports a pass", async () => {
     const guideId = "dev-guides-green";

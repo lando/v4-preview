@@ -72,6 +72,7 @@ If you are looking for a public surface or policy:
 | Forbidden runtime dependencies | 02 | §2.6 |
 | `@lando/core` package exports | 02 | §2.7 |
 | Runtime layers, dependency direction, and source layout | 03 | §3.1 + §3.3 |
+| Private `@lando/git` inspection and transports, `@lando/source-acquisition` Git locators and commit store | 03 + 12 + 21 | §3.3 + §12.8 + §23.3 |
 | Bootstrap levels and fast paths | 03 | §3.2 |
 | Core Effect service tags | 03 | §3.4 |
 | Host execution directory identity, environment snapshots, and PWD precedence | 03 | §3.4 |
@@ -102,12 +103,14 @@ If you are looking for a public surface or policy:
 | Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, and signal guarantees | 06 | §6.2.1 |
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
+| Authored derived services: `from`, process replacement, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.7 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
 | File-sync eligibility, shared policy, and provider prepared-volume support | 04 + 05 | §4.3 + §4.4 + §5.4 |
 | Canonical file-sync execution bundle and retained flat session history | 06 | §6.4 |
 | Current/recorded app names, retained data name, and planned/applied project-file policy in info | 06 | §6.10 |
 | Storage scopes, ownership proof and selection, labels, and cache volumes | 06 | §6.5 |
+| `ServiceFeatureContext.addStorage` ownership intent (`planned-user`, `each-writer`) and shared-cache writer directories | 06 | §6.5.2 + §6.2.3 + §6.12.1 |
 | Logical endpoint identity, authored endpoint shorthand and `kind` objects, plan and applied `kind` discriminators, mandatory endpoint normalization with route-declared numeric HTTP listeners, hostnames, numeric-last-label route and default-domain policy, routes, `RouteFilter.kind`, and cross-app priority | 06 | §6.6 |
 | Independent native healthcheck and lifecycle readiness authoring, defaults, disabling, credential-driven SQL Server `unhealthy` startup rows, terminal dependency evidence, observed listener diagnosis, and start-failure retention | 06 | §6.7 |
 | Engine readiness-attempt delegation, provider start-graph ownership, and private bounded capture | 05 + 11 | §5.3 + §10.5.1 |
@@ -153,6 +156,7 @@ If you are looking for a public surface or policy:
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
 | Six-layer Landofile merge, endpoint alias and filter-kind identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
+| Private overrides: per-user Git excludes, setup and uninstall ownership, start, lint and doctor warnings | 06 + 07 + 11 | §6.15 + §7.2 + §7.8 + §10.8 + §10.9 |
 | Compilation carrier and evaluation stages | 07 | §7.2.1 |
 | External file loading, expressions, and templates | 07 | §7.3 |
 | Landofile self-port scope, planner text rendering, and deferred list-form `extra_hosts` | 07 | §7.3.1 |
@@ -216,7 +220,7 @@ If you are looking for a public surface or policy:
 | Library compatibility and non-goals | 09 | §16.9 + §16.10 |
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
-| Plugin install, loading, trust, and updates | 10 | §9.6 + §9.7 |
+| Plugin install, loading, trust, Git commit pins and source-preserving updates | 10 | §9.6 + §9.7 |
 | `LandoPluginContext` capabilities | 10 | §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands | 10 | §9.10 |
@@ -309,7 +313,7 @@ If you are looking for a public surface or policy:
 | Local-development UX/performance and execution acceptance | 20 | §22.10 + §22.12 |
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
-| `apps:create`, `--add`, and the `meta:templates:*` commands | 21 | §23.2 |
+| `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands | 21 | §23.2 |
 | `SourceLocator` grammar and the reviewed source index | 21 | §23.3 |
 | Template manifest, questions, per-question flags, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |

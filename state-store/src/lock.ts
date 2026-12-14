@@ -13,7 +13,7 @@ import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from 
 import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
 
-export { LockHolder, type LockHolderContext } from "./lock-holder.ts";
+export { LockHolder } from "./lock-holder.ts";
 export { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
 export { lockTimeout, lockWaitBudget, resolveOperationLockTimeoutMs } from "./lock-wait.ts";
 export { NativeLockError, UnsafeSentinelError } from "./native-lock.ts";

@@ -192,10 +192,12 @@ describe("source links", () => {
     await put("docs/guides/example.mdx", "---\nslug: custom/example\n---\n# Example\n");
     await put("docs/guides/INDEX.md", "# Not published\n");
     await put("recipes/lamp/README.mdx", "# Recipe\n");
+    await put("templates/starter/README.mdx", "# Template\n");
+    await put("templates/starter/nested/README.mdx", "# Not published\n");
     await put("output/schemas/global-config.schema.json", "editor bytes\n");
     for (const command of [
       ["git", "init", "--quiet"],
-      ["git", "add", "docs", "recipes"],
+      ["git", "add", "docs", "recipes", "templates"],
     ]) {
       const result = Bun.spawnSync(command, { cwd: directory });
       expect(result.exitCode).toBe(0);
@@ -207,6 +209,8 @@ describe("source links", () => {
     expect(actual.pages.get(resolve(directory, "docs/guides/example.mdx"))).toBe("custom/example");
     expect(actual.pages.has(resolve(directory, "docs/guides/INDEX.md"))).toBe(false);
     expect(actual.pages.get(resolve(directory, "recipes/lamp/README.mdx"))).toBe("recipes/lamp");
+    expect(actual.pages.get(resolve(directory, "templates/starter/README.mdx"))).toBe("templates/starter");
+    expect(actual.pages.has(resolve(directory, "templates/starter/nested/README.mdx"))).toBe(false);
     await publishSchemaAssets(actual, resolve(directory, "output"));
     expect(await readFile(resolve(directory, "output/schemas/global-config.json"), "utf8")).toBe(
       '{"type":"object"}\n',

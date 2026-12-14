@@ -48,6 +48,26 @@ describe("lando init git source parsing", () => {
     ).toEqual({ source: "git", url: "https://example.test/repo.git", path: "packages/foo" });
   });
 
+  test("implicit Git accepts --path as an override of the inline subdirectory", () => {
+    expect(
+      parseInitSourceFlags({
+        recipe: "https://example.test/repo.git@main#example",
+        path: "packages/foo",
+      }),
+    ).toEqual({ source: "git", url: "https://example.test/repo.git", ref: "main", path: "packages/foo" });
+  });
+
+  test.each([
+    [{ package: "demo", url: "foo" }, "--package"],
+    [{ url: "foo", path: "example", id: "demo" }, "--url"],
+    [{ path: "example", id: "demo", checksum: "sha256:abcd" }, "--id"],
+    [{ source: " ", checksum: "sha256:abcd" }, "--checksum"],
+  ] as const)("implicit Git rejects source-only flags %j at parsing", (flags, source) => {
+    expect(() => parseInitSourceFlags({ recipe: "git+file:///missing.git@main#example", ...flags })).toThrow(
+      expect.objectContaining({ _tag: "RecipeSourceError", kind: "unsupported-source", source }),
+    );
+  });
+
   test("shared parser rejects --source=git without --url with one message", () => {
     expect(() => parseInitSourceFlags({ source: "git" })).toThrow(
       "lando init --source=git requires --url=<git-url>.",
@@ -111,7 +131,6 @@ describe("lando init git source native CLI dispatch", () => {
             try {
               await initApp({
                 cwd: dir,
-                full: false,
                 source: "git",
                 url: "https://example.test/recipe.git",
                 name: "git-app",
@@ -150,7 +169,6 @@ describe.skipIf(Bun.which("git") === null)("lando init git source stale fallback
         LANDO_USER_CONF_ROOT: join(root, "conf"),
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
-        LANDO_TELEMETRY: "off",
       };
       const init = async (name: string) => {
         const proc = Bun.spawn({

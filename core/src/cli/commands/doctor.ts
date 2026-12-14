@@ -7,7 +7,7 @@ import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Option, Result } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { interruptOnAbort } from "./doctor-abort";
+import { interruptOnAbort } from "../interrupt-on-abort";
 import { collectArtifactRefreshDoctorCheck } from "./doctor-artifact-refresh";
 import type { DoctorFinding, DoctorProvider, DoctorSectionResult, DoctorSkipInput } from "./doctor-contract";
 import { providerKindFor } from "./doctor-contract";

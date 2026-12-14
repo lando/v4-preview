@@ -10,6 +10,7 @@ import {
   fixtureHelperOptionsFor,
   fixtureHelperProfileStubBind,
   installSupervisedExecFixture,
+  profileSnapshotPutResponse,
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
@@ -379,6 +380,8 @@ const makeFakeApi = () => {
           execs.set(execId, 0);
           return { status: 201, body: JSON.stringify({ Id: execId }) };
         }
+        const archive = profileSnapshotPutResponse(request, containerIds);
+        if (archive !== undefined) return archive;
         if (request.path.endsWith("/start")) {
           const key = decodeURIComponent(request.path.slice("/containers/".length, -"/start".length));
           const name = existing.has(key) ? key : key.replace(/(?:-g\d+)?-id$/u, "");
@@ -944,6 +947,8 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
           idToName.set(id, createdName);
           return { status: 201, body: JSON.stringify({ Id: id }) };
         }
+        const archive = profileSnapshotPutResponse(request, containerIds);
+        if (archive !== undefined) return archive;
         if (request.path.endsWith("/start")) {
           const name = resolveContainerName(
             decodeURIComponent(request.path.slice("/containers/".length, -"/start".length)),
@@ -1352,6 +1357,8 @@ describe("provider-docker RuntimeProvider contract", () => {
       "POST /images/create?fromImage=node&tag=22-alpine",
       "GET /images/node%3A22-alpine/json",
       "POST /containers/create?name=lando-myapp--web",
+      "GET /containers/lando-myapp--web-id/json",
+      "PUT /containers/lando-myapp--web-id/archive?path=%2Fetc",
       "POST /networks/lando_bridge_network/connect",
       "POST /containers/lando-myapp--web/start",
       "GET /containers/lando-myapp--web/json",
@@ -1772,6 +1779,8 @@ describe("provider-docker RuntimeProvider contract", () => {
       "POST /images/create?fromImage=node&tag=22-alpine",
       "GET /images/node%3A22-alpine/json",
       "POST /containers/create?name=lando-myapp--web",
+      "GET /containers/lando-myapp--web-id/json",
+      "PUT /containers/lando-myapp--web-id/archive?path=%2Fetc",
       "POST /networks/lando_bridge_network/connect",
       "POST /containers/lando-myapp--web/start",
       "GET /containers/lando-myapp--web/json",

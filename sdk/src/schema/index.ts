@@ -1,6 +1,15 @@
 export { BuildStepSkipEvent } from "../events/app.ts";
 export { PostGlobalRebuildEvent, PreGlobalRebuildEvent } from "../events/global.ts";
 export { PostHttpCallEvent, PreHttpCallEvent } from "../events/http-call.ts";
+export {
+  ExecutionArtifactRef,
+  ExecutionObservation,
+  ExecutionOperationMetadata,
+  ExecutionPolicy,
+  ExecutionProcessRequest,
+  ExecutionProcessResult,
+  ExecutionSessionOptions,
+} from "../execution/contracts.ts";
 export { override, reset } from "../landofile/merge-directives.ts";
 export * from "./agent-forwarding.ts";
 export * from "./app-plan.ts";
@@ -75,7 +84,7 @@ export { parseShortVolume } from "./compose-volumes.ts";
 export * from "./config.ts";
 export * from "./config-key.ts";
 export * from "./config-lint.ts";
-export * from "./config-lint-rules.ts";
+export { CONFIG_LINT_RULES, ConfigLintRuleDescriptor, ConfigLintRuleId } from "./config-lint-rules.ts";
 export * from "./config-translate.ts";
 export * from "./config-view.ts";
 export * from "./container-destination.ts";
@@ -217,6 +226,7 @@ export * from "./sqlite.ts";
 export * from "./storage-reset.ts";
 export * from "./subscriber.ts";
 export * from "./template.ts";
+export * from "./template-source.ts";
 export * from "./template-steps.ts";
 export * from "./tool-manifest.ts";
 export * from "./tooling-input.ts";

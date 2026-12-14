@@ -50,7 +50,6 @@
     "journal",
     "lock",
     "checkpoint",
-    "blocked",
     "pending-transaction"
   ],
   "noProviderInstalledErrorFields": ["_tag", "message", "remediation"],
@@ -226,6 +225,9 @@
       "waitFor:<Name extends string>(name:Name,options?:EventWaitOptions<Name>) => Effect.Effect<EventFor<Name>,EventError>",
       "waitForAny:<const Names extends string[]>(specs:EventWaitSpecs<Names>,options?:EventWaitAnyOptions) => Effect.Effect<EventFor<Names[number]&string>,EventError>"
     ],
+    "ExecutionSessionService": [
+      "open:(options:ExecutionSessionOptions) => Effect.Effect<ExecutionSession,ExecutionPolicyError|ExecutionSessionClosedError,Scope.Scope>"
+    ],
     "FileSyncEngine": [
       "appLifecycle?:{ invalidateDrain:(app:AppRef) => Effect.Effect<void,FileSyncStartError>;drain:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;dispose:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;completeDisposal:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;disposalPhase:(app:AppRef) => Effect.Effect<FileSyncDisposalPhase,FileSyncStopError>;}",
       "bindPreparedTargets?:(plan:AppPlanBase,targets:ReadonlyArray<PreparedFileSyncTarget>) => Effect.Effect<FileSyncEngineShape&{ boundApp:AppRef },FileSyncStartError>",
@@ -300,17 +302,9 @@
       "warn:(message:string,data?:Readonly<Record<string,unknown>>) => Effect.Effect<void,EventError>"
     ],
     "ManagedFileService": [
-      "adopt:(path:PortablePath) => Effect.Effect<void,ManagedFileError>",
       "apply:(files:ReadonlyArray<ManagedFile>,opts?:ManagedFileApplyOptions) => Effect.Effect<ManagedFileResult,ManagedFileError,Scope.Scope>",
       "plan:(files:ReadonlyArray<ManagedFile>) => Effect.Effect<ManagedFilePlan,ManagedFileError>",
-      "release:(path:PortablePath) => Effect.Effect<void,ManagedFileError>",
-      "remove:(selector:ManagedFileSelector) => Effect.Effect<ManagedFileResult,ManagedFileError>",
-      "status:Effect.Effect<ReadonlyArray<ManagedFileInfo>,ManagedFileError>"
-    ],
-    "ManagedFileTransactionGuard": [
-      "assertReadable:(appRoot:string) => Effect.Effect<void,ManagedFileTransactionError>",
-      "ensureConsistent:(appRoot:string) => Effect.Effect<void,ManagedFileTransactionError>",
-      "pending:(appRoot:string) => Effect.Effect<ManagedFileTransactionPendingReport|null,ManagedFileTransactionError>"
+      "remove:(selector:ManagedFileSelector) => Effect.Effect<ManagedFileResult,ManagedFileError>"
     ],
     "PathsService": [
       "agentRelayRunDir:(kind:\"ssh\"|\"gpg\",appId:string,appRoot:string) => string",
@@ -818,6 +812,12 @@
       "DownloaderUnavailableError",
       "EnvironmentValueResolutionError",
       "EventError",
+      "ExecutionArtifactError",
+      "ExecutionCapabilityUnavailableError",
+      "ExecutionError",
+      "ExecutionPolicyError",
+      "ExecutionProcessStateError",
+      "ExecutionSessionClosedError",
       "FILE_IO_REASONS",
       "FileIoError",
       "FileIoOperation",
@@ -1058,6 +1058,12 @@
       "DeprecationUsedEvent",
       "DiffRenderEvent",
       "DownloadProgressEvent",
+      "ExecutionEvent",
+      "ExecutionOperationFinishedEvent",
+      "ExecutionOperationStartedEvent",
+      "ExecutionSessionClosedEvent",
+      "ExecutionSessionClosingEvent",
+      "ExecutionSessionOpenedEvent",
       "GlobalStartTriggeredBy",
       "GlobalStopTriggeredBy",
       "HostProxyRequestRedacted",
@@ -1168,6 +1174,17 @@
       "TunnelReadyEvent",
       "TunnelStatusEvent",
       "commandWarningEvent"
+    ],
+    "./execution": [
+      "ExecutionAcquireInput",
+      "ExecutionArtifactRef",
+      "ExecutionObservation",
+      "ExecutionOperationMetadata",
+      "ExecutionPolicy",
+      "ExecutionProcessRequest",
+      "ExecutionProcessResult",
+      "ExecutionSessionOptions",
+      "ExecutionSessionService"
     ],
     "./expressions": [
       "AccessExpressionNode",
@@ -1379,6 +1396,7 @@
       "decodeKeymapConfig",
       "describeFailure",
       "escapeDiagnosticText",
+      "formatDiagnosticPaths",
       "formatDurationSuffix",
       "formatLockHolder",
       "formatLockWaitNotice",
@@ -1668,6 +1686,13 @@
       "EventTaskStep",
       "EventsPlan",
       "ExecAppResult",
+      "ExecutionArtifactRef",
+      "ExecutionObservation",
+      "ExecutionOperationMetadata",
+      "ExecutionPolicy",
+      "ExecutionProcessRequest",
+      "ExecutionProcessResult",
+      "ExecutionSessionOptions",
       "ExecutionSite",
       "FailureRole",
       "FetchProps",
@@ -1817,7 +1842,6 @@
       "MailpitServiceConfig",
       "ManagedFile",
       "ManagedFileAction",
-      "ManagedFileInfo",
       "ManagedFilePlan",
       "ManagedFileResult",
       "MatcherAnyOf",
@@ -2107,7 +2131,9 @@
       "TabsProps",
       "TaggedErrorJson",
       "TelemetryConfig",
+      "TemplateQuestion",
       "TemplateRenderContext",
+      "TemplateSource",
       "TmpfsMountPlan",
       "TomcatServiceConfig",
       "ToolArtifactEntry",
@@ -2351,8 +2377,7 @@
       "validationIssuesFromSchemaIssue",
       "volumesRemovedAny",
       "wholeTemplatePattern",
-      "withDefaultKey",
-      "withSchemaDeprecations"
+      "withDefaultKey"
     ],
     "./schema/services": [
       "AdminerServiceConfig",
@@ -2438,6 +2463,7 @@
       "ConfigTranslatorRegistry",
       "ContainerHelperAssets",
       "DataMover",
+      "DataStoreOwnershipIntent",
       "DatabaseCredentialConvergence",
       "DatabaseCredentialConvergenceResult",
       "Dataset",
@@ -2448,6 +2474,7 @@
       "EphemeralBindMount",
       "EphemeralMountSource",
       "EventService",
+      "ExecutionSessionService",
       "FileSyncEngine",
       "FileSystem",
       "GlobalAppService",
@@ -2457,7 +2484,6 @@
       "LandofileService",
       "Logger",
       "ManagedFileService",
-      "ManagedFileTransactionGuard",
       "OnlineAcquisition",
       "PathsService",
       "PluginRegistry",

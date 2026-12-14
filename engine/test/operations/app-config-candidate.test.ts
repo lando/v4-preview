@@ -3,9 +3,9 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
+import { makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
 import { makeLandoPaths } from "@lando/paths";
-import { ManagedFileTransactionError } from "@lando/sdk/errors";
-import { EventService, ManagedFileTransactionGuard, PathsService, StateStore } from "@lando/sdk/services";
+import { EventService, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
@@ -14,6 +14,8 @@ import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operation
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { beforeBatch, interruptManagedFileBatch } from "../services/interrupted-managed-file-batch.ts";
 
 const previous = globalThis.__landoEngineCompositionInputs;
 let root = "";
@@ -21,6 +23,7 @@ let app = "";
 const original = "name: original\nruntime: 4\n";
 const remote = "includes:\n  - source: github:acme/shared\n    path: fragment.yml\n";
 let clones = 0;
+let beforeReadable: (() => Effect.Effect<void>) | undefined;
 let store = makeStateStore({
   privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
 });
@@ -31,6 +34,7 @@ beforeEach(async () => {
   await mkdir(app);
   await writeFile(join(app, ".lando.yml"), original);
   clones = 0;
+  beforeReadable = undefined;
   const cacheRoot = join(root, "cache");
   store = makeStateStore({
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
@@ -41,9 +45,20 @@ beforeEach(async () => {
       systemPluginRoot: cacheRoot,
     },
   });
+  const boundary = makeSnapshotBoundary({
+    journalRoot: () => join(root, "state"),
+    privateFileAccess: ownerOnlyFileAccess,
+  });
   const inputs: LandofileRuntimeInputs = {
     templates: { modules: [] },
     stateStore: store,
+    snapshotBoundary: {
+      ...boundary,
+      assertReadable: (appRoot) =>
+        Effect.suspend(() => beforeReadable?.() ?? Effect.void).pipe(
+          Effect.andThen(boundary.assertReadable(appRoot)),
+        ),
+    },
     ports: {
       resolveUserCacheRoot: () => join(root, "cache"),
       resolveUserIncludesDir: () => join(root, "includes"),
@@ -305,27 +320,23 @@ test("a dry-run edit reports a merge with a concurrent change and writes nothing
 
 const externalSaves = (file: string, contents: (check: number) => string | undefined) => {
   let checks = 0;
-  return ManagedFileTransactionGuard.of({
-    assertReadable: () =>
-      Effect.promise(async () => {
-        const content = contents(++checks);
-        if (content !== undefined) await writeFile(file, content);
-      }),
-    ensureConsistent: () => Effect.die("Candidate must not recover"),
-    pending: () => Effect.succeed(null),
-  });
+  beforeReadable = () =>
+    Effect.promise(async () => {
+      const content = contents(++checks);
+      if (content !== undefined) await writeFile(file, content);
+    });
 };
 
 test("edit merges again with an external save observed during candidate validation", async () => {
   const file = join(app, ".lando.yml");
   const external = `${original}x-external: preserved\n`;
   // The third readiness check runs inside candidate validation, after the save's own comparison.
-  const guard = externalSaves(file, (check) => (check === 3 ? external : undefined));
+  externalSaves(file, (check) => (check === 3 ? external : undefined));
   const outcome = await run(
     appConfigEdit({
       cwd: app,
       editorRunner: async ({ content }) => ({ kind: "edited", content: `x-editor: yes\n${content}` }),
-    }).pipe(Effect.provideService(ManagedFileTransactionGuard, guard)),
+    }),
   );
   expect(outcome).toMatchObject({ changed: true, merged: true });
   expect(await Bun.file(file).text()).toBe(`x-editor: yes\n${external}`);
@@ -334,12 +345,9 @@ test("edit merges again with an external save observed during candidate validati
 test("edit stops merging after three attempts when the file keeps changing", async () => {
   const file = join(app, ".lando.yml");
   const buffer = `x-editor: yes\n${original}`;
-  const guard = externalSaves(file, (check) =>
-    check >= 3 ? `${original}x-external: "${check}"\n` : undefined,
-  );
+  externalSaves(file, (check) => (check >= 3 ? `${original}x-external: "${check}"\n` : undefined));
   const outcome = await run(
     appConfigEdit({ cwd: app, editorRunner: async () => ({ kind: "edited", content: buffer }) }).pipe(
-      Effect.provideService(ManagedFileTransactionGuard, guard),
       Effect.result,
     ),
   );
@@ -366,22 +374,14 @@ test.each(["set", "unset", "create"] as const)(
     } else {
       await writeFile(file, before);
     }
-    let checks = 0;
-    const guard = ManagedFileTransactionGuard.of({
-      assertReadable: () =>
-        Effect.promise(async () => {
-          if (++checks === 2) await writeFile(file, external);
-        }),
-      ensureConsistent: () => Effect.die("Candidate must not recover"),
-      pending: () => Effect.succeed(null),
-    });
+    externalSaves(file, (check) => (check === 2 ? external : undefined));
     const mutation = Effect.gen(function* () {
       if (verb === "unset") {
         return yield* appConfigUnset({ cwd: app, key: "x-ordinary" });
       }
       return yield* appConfigSet({ cwd: app, key: "x-ordinary", value: "after", type: "string" });
     });
-    const outcome = await run(mutation.pipe(Effect.provideService(ManagedFileTransactionGuard, guard)));
+    const outcome = await run(mutation);
     expect(outcome.changed).toBe(true);
     expect(await Bun.file(file).text()).toBe(
       verb === "unset"
@@ -395,19 +395,12 @@ test.each(["set", "unset", "create"] as const)(
 test("app config set gives up when the file keeps changing during validation", async () => {
   const file = join(app, ".lando.yml");
   let checks = 0;
-  const guard = ManagedFileTransactionGuard.of({
-    assertReadable: () =>
-      Effect.promise(async () => {
-        if (++checks >= 2) await writeFile(file, `${original}x-external: ${checks}\n`);
-      }),
-    ensureConsistent: () => Effect.die("Candidate must not recover"),
-    pending: () => Effect.succeed(null),
+  externalSaves(file, (check) => {
+    checks = check;
+    return check >= 2 ? `${original}x-external: ${check}\n` : undefined;
   });
   const outcome = await run(
-    appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }).pipe(
-      Effect.provideService(ManagedFileTransactionGuard, guard),
-      Effect.result,
-    ),
+    appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }).pipe(Effect.result),
   );
   expect(outcome).toMatchObject({
     _tag: "Failure",
@@ -423,17 +416,13 @@ test("parallel config writes under one inherited lock each land on the other's r
   const readyToRead = Promise.withResolvers<void>();
   const readyToValidate = Promise.withResolvers<void>();
   let checks = 0;
-  const guard = ManagedFileTransactionGuard.of({
-    assertReadable: () =>
-      Effect.promise(async () => {
-        const check = ++checks;
-        if (check === 2) readyToRead.resolve();
-        if (check === 4) readyToValidate.resolve();
-        await (check <= 2 ? readyToRead.promise : readyToValidate.promise);
-      }),
-    ensureConsistent: () => Effect.die("Candidate must not recover"),
-    pending: () => Effect.succeed(null),
-  });
+  beforeReadable = () =>
+    Effect.promise(async () => {
+      const check = ++checks;
+      if (check === 2) readyToRead.resolve();
+      if (check === 4) readyToValidate.resolve();
+      await (check <= 2 ? readyToRead.promise : readyToValidate.promise);
+    });
   const results = await run(
     withAppMutationLock(
       { id: "fixture", root: app, kind: "user" },
@@ -442,7 +431,7 @@ test("parallel config writes under one inherited lock each land on the other's r
         (key) => Effect.result(appConfigSet({ cwd: app, key, value: "written", type: "string" })),
         { concurrency: "unbounded" },
       ),
-    ).pipe(Effect.provideService(ManagedFileTransactionGuard, guard)),
+    ),
   );
   expect(results.map((result) => result._tag)).toEqual(["Success", "Success"]);
   const written = await Bun.file(join(app, ".lando.yml")).text();
@@ -607,31 +596,15 @@ test("a rejected effective candidate does not publish pins", async () => {
 
 test("inference propagates a pending transaction without recovering it", async () => {
   // Given
-  const guard = ManagedFileTransactionGuard.of({
-    assertReadable: () =>
-      Effect.fail(
-        new ManagedFileTransactionError({
-          reason: "pending-transaction",
-          phase: "inspect",
-          path: app,
-          cause: "invariant",
-          remediation: "Recover the transaction with an ordinary load.",
-        }),
-      ),
-    ensureConsistent: () => Effect.die("Candidate must not recover"),
-    pending: () => Effect.succeed({ id: "pending", state: "prepared", action: "recover", targets: [] }),
-  });
+  const batch = await interruptManagedFileBatch({ appRoot: app, dataRoot: join(root, "state") });
   // When
-  const result = await run(
-    appConfigSet({ cwd: app, key: "runtime", value: "4" }).pipe(
-      Effect.provideService(ManagedFileTransactionGuard, guard),
-      Effect.result,
-    ),
-  );
+  const result = await run(appConfigSet({ cwd: app, key: "runtime", value: "4" }).pipe(Effect.result));
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "ManagedFileTransactionError", reason: "pending-transaction", phase: "inspect" },
   });
   expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(original);
+  expect(await Bun.file(batch.path).text()).toBe(beforeBatch);
+  expect(await batch.pending()).toMatchObject({ state: "committing" });
 });

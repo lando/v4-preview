@@ -59,7 +59,6 @@ for (const provider of providers) {
         LANDO_TEST_DOCKER_SOCKET: provider.id === "docker" ? provider.socketPath : undefined,
         LANDO_TEST_WINDOWS_DOCKER_SOCKET: undefined,
         DOCKER_HOST: `unix://${provider.socketPath}`,
-        LANDO_TELEMETRY_ENABLED: "false",
       };
       const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
       const command =

@@ -25,6 +25,7 @@ export interface ExportEntry {
 export const declarationTsconfigContents = async (
   pluginRoot: string,
   entries: ReadonlyArray<{ readonly source: string }>,
+  outputDirectory: string,
 ): Promise<string> => {
   const hasBaseTsconfig = await stat(join(pluginRoot, "tsconfig.json")).then(
     (entry) => entry.isFile(),
@@ -37,7 +38,9 @@ export const declarationTsconfigContents = async (
       incremental: false,
       declaration: true,
       emitDeclarationOnly: true,
-      outDir: "./dist",
+      outDir: outputDirectory,
+      declarationDir: outputDirectory,
+      outFile: null,
       rootDir: declarationRootDir(entries),
       noEmit: false,
     },
@@ -175,13 +178,13 @@ const packageForDist = (pkg: PackageJson, entries: ReadonlyArray<ExportEntry>, e
   };
 };
 
-export const writeDistPackageJson = async (
-  pluginRoot: string,
+export const writeArtifactPackageJson = async (
+  outputDirectory: string,
   pkg: PackageJson,
   entries: ReadonlyArray<ExportEntry>,
 ): Promise<void> => {
   const defaultEntry = entries.find((item) => item.key === ".") ?? entries[0];
   if (defaultEntry === undefined) return;
   const out = packageForDist(pkg, entries, defaultEntry.js);
-  await writeFile(join(pluginRoot, "dist", "package.json"), `${JSON.stringify(out, null, 2)}\n`);
+  await writeFile(join(outputDirectory, "package.json"), `${JSON.stringify(out, null, 2)}\n`, { flag: "wx" });
 };

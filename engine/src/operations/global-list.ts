@@ -1,6 +1,6 @@
+import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
 import { GlobalContributionStateSchema, readGlobalResolution } from "@lando/engine/global-app/resolution";
 import { makeGlobalAppService } from "@lando/engine/global-app/service";
-import { readGlobalLandofile } from "@lando/engine/operations/global-plan";
 import { withReadOnlyLandofile } from "@lando/engine/services/landofile-live";
 import { ConfigService, FileSystem, GlobalAppService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";

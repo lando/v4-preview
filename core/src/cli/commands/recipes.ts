@@ -1,4 +1,5 @@
 import { dirname, isAbsolute, resolve } from "node:path";
+import { isHomeRelativeSource } from "@lando/scaffold/local-source-locator";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { PromptChoice, RecipeManifest } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
@@ -62,7 +63,7 @@ export type RecipesValidateResult = typeof RecipesValidateResultSchema.Type;
 const inspectionRef = (ref: string, cwd: string, pathOnly: boolean): string => {
   const local =
     pathOnly || isAbsolute(ref) || ref.startsWith(".") || ref.includes("/") || /\.(?:ya?ml|ts)$/.test(ref);
-  if (!local || ref.startsWith("~/")) return ref;
+  if (!local || isHomeRelativeSource(ref)) return ref;
   const path = resolve(cwd, ref);
   return /\.(?:ya?ml|ts)$/.test(path) ? dirname(path) : path;
 };
@@ -128,7 +129,6 @@ const inspectRecipe = Effect.fn("Recipes.inspect")(function* (
     }),
   );
 });
-export type RecipesManifestError = Effect.Error<ReturnType<typeof inspectRecipe>>;
 const choiceValue = (choice: PromptChoice): string =>
   typeof choice === "object" && choice !== null ? String(choice.value) : String(choice);
 const promptsFromManifest = (manifest: RecipeManifest) =>

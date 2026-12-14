@@ -1,9 +1,4 @@
-import { rm } from "node:fs/promises";
-import {
-  type PluginAddResult,
-  finalizePluginInstall,
-  validatePluginManifest,
-} from "@lando/engine/operations/plugin-install";
+import { type PluginAddResult, finalizePluginInstall } from "@lando/engine/operations/plugin-install";
 
 import {
   ConfigError,
@@ -17,8 +12,7 @@ import {
   PromptValidationError,
 } from "@lando/sdk/errors";
 import { PluginTrustStore as PersistentPluginTrustStore } from "@lando/sdk/services";
-import { SourceAcquisitionError } from "@lando/source-acquisition";
-import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
+import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Schema } from "effect";
 import { bunSelfInstall } from "./bun-self-runner";
 import type { PluginAddOptions } from "./plugin-add-options";
@@ -32,10 +26,9 @@ import { failPluginNetworkPolicy, redactPluginPackageError } from "./plugin-pack
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 import { withPluginSourceSession } from "./plugin-source-session";
 
-export type { PluginAddOptions, PluginAddPrompter, PluginTrustStore } from "./plugin-add-options";
-export { globalTrustStore } from "./plugin-add-trust";
+export type { PluginAddOptions } from "./plugin-add-options";
 
-const REGISTRY_NAME_RE = /^(@[^/]+\/)?[a-z0-9][a-z0-9._-]*(@[^/\s]+)?$/i;
+const REGISTRY_NAME_RE = /^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(@[^/\\\s:?#@]+)?$/i;
 
 const PLUGIN_ADD_COMMAND_ID = "meta:plugin:add" as const;
 
@@ -68,17 +61,21 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         new NotImplementedError({
           message: "Plugin spec is required.",
           commandId: "meta:plugin:add",
-          remediation: "Pass an npm package spec, e.g. `lando plugin:add @lando/plugin-php`.",
+          remediation: "Pass an npm package spec or a Git repository, e.g. `lando plugin:add owner/repo`.",
         }),
       );
     }
-    if (!REGISTRY_NAME_RE.test(options.spec)) {
+    const git = parseGitLocator(options.spec);
+    if (
+      git === undefined &&
+      (!REGISTRY_NAME_RE.test(options.spec) || options.expectedGitCommit !== undefined)
+    ) {
       return yield* Effect.fail(
         new NotImplementedError({
-          message: `meta:plugin:add only supports npm registry specs (got ${options.spec}).`,
+          message: "This source is not supported. Use npm registry specs or a valid Git locator.",
           commandId: "meta:plugin:add",
           remediation:
-            "Git URL, tarball, and file: sources are not supported. Pass a registry spec like `@lando/plugin-php@1.0.0`.",
+            "Pass a registry spec like `@lando/plugin-php@1.0.0` or a Git repository without embedded credentials.",
         }),
       );
     }
@@ -87,65 +84,35 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
     yield* Effect.promise(() => ensurePluginsRoot(pluginsRoot));
 
     const installScope = yield* Effect.scope;
-    const parsedSpec = yield* Effect.try({
-      try: () => parseNpmPackageSpec(options.spec),
-      catch: (cause) =>
-        new PluginPackageOperationError({
-          message: `Plugin package resolve failed for ${options.spec}.`,
-          commandId: PLUGIN_ADD_COMMAND_ID,
-          operation: "resolve",
-          packageSpec: options.spec,
-          cwd: pluginsRoot,
-          detail: cause instanceof Error ? cause.message : String(cause),
-          remediation: Schema.is(SourceAcquisitionError)(cause)
-            ? cause.remediation
-            : "Pass a package name with an optional exact version or dist-tag.",
-        }),
-    });
-    const packageName = parsedSpec.name;
-    const requestedSelector = options.requestedSelector ?? parsedSpec.version ?? "latest";
     // Session Scope spans materialize + copy only; plugin staging outlives the
     // source lease and is cleaned by the install scope's finalizer.
     const installed = yield* withPluginSourceSession(options, (session) =>
-      acquirePluginPackage({ options, pluginsRoot, session, installScope }).pipe(
+      acquirePluginPackage({
+        options,
+        pluginsRoot,
+        session,
+        installScope,
+        ...(git === undefined ? {} : { git }),
+      }).pipe(
         Effect.catchIf(
           (cause): cause is PluginPackageOperationError => cause instanceof PluginPackageOperationError,
           (cause) => redactPluginPackageError(cause).pipe(Effect.flip),
         ),
       ),
     );
-    const createdPackageDir = installed.created ? installed.stagingRoot : undefined;
-    const targetDir = installed.targetDir;
-    const packageDir = installed.packageDir;
-
-    const { manifest } = yield* Effect.tryPromise({
-      try: () => validatePluginManifest(packageDir),
-      catch: (cause) =>
-        cause instanceof PluginManifestError
-          ? cause
-          : new PluginManifestError({
-              message: `Failed to validate plugin manifest: ${String(cause)}`,
-              issues: [{ path: [], message: String(cause) }],
-              remediation:
-                "Check the plugin package.json and correct the reported manifest issues before adding it.",
-            }),
-    });
+    const { packageDir, targetDir, manifest, trustName } = installed;
     if (
       options.expectedManifest !== undefined &&
       (manifest.name !== options.expectedManifest.name ||
         manifest.version !== options.expectedManifest.version ||
         !equalRequirements(manifest.requires, options.expectedManifest.requires))
     ) {
-      const mismatchedPackageDir = createdPackageDir;
-      if (mismatchedPackageDir !== undefined) {
-        yield* Effect.promise(() => rm(mismatchedPackageDir, { recursive: true, force: true }));
-      }
       return yield* Effect.fail(
         new PluginManifestError({
-          message: `Extracted plugin manifest for ${manifest.name}@${manifest.version} does not match advertised npm metadata.`,
+          message: `Extracted plugin manifest for ${manifest.name}@${manifest.version} does not match the planned update.`,
           pluginName: manifest.name,
-          issues: [{ path: [], message: "name, version, and requires must match the registry packument" }],
-          remediation: "Publish a package whose name, version, and requires match its npm registry metadata.",
+          issues: [{ path: [], message: "name, version, and requires must match the planned metadata" }],
+          remediation: "Check that the plugin manifest matches the update metadata.",
         }),
       );
     }
@@ -153,12 +120,16 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
     const hasPostinstall = yield* Effect.promise(() => packageDeclaresPostinstall(packageDir));
     const persistentStoreOption = yield* Effect.serviceOption(PersistentPluginTrustStore);
     const persistentStore = persistentStoreOption._tag === "Some" ? persistentStoreOption.value : undefined;
-    const trustName = packageName;
-
     const trustStoreForRollback = options.trustStore ?? globalTrustStore;
-    const hadTrustBefore = trustStoreForRollback.has(trustName);
+    const hadTrustBefore = installed.git === undefined && trustStoreForRollback.has(trustName);
     const trustSource = yield* Effect.tryPromise({
       try: async (): Promise<PluginAddResult["trustSource"]> => {
+        if (installed.git !== undefined) {
+          return ensureTrust(
+            { packageName: trustName, manifestName: manifest.name, gitCommit: installed.git.commit },
+            options,
+          );
+        }
         if (hasPostinstall && options.trust !== true && options.expectedActivation === undefined) {
           if (trustStoreForRollback.has(trustName)) return "session";
           if (
@@ -175,18 +146,22 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       catch: (cause) => cause,
     }).pipe(Effect.catch((cause) => (isTrustFailure(cause) ? Effect.fail(cause) : Effect.die(cause))));
 
-    if (hasPostinstall && trustSource !== "untrusted" && createdPackageDir !== undefined) {
+    const rollbackTrust = () => {
+      if (
+        installed.git === undefined &&
+        !hadTrustBefore &&
+        trustSource !== "session" &&
+        trustSource !== "untrusted"
+      ) {
+        trustStoreForRollback.delete(trustName);
+      }
+    };
+    if (hasPostinstall && trustSource !== "untrusted" && installed.stagingRoot !== undefined) {
       const postinstallExit = yield* bunSelfInstall({
         cwd: packageDir,
         callerSubsystem: `plugin-install:meta:plugin:add:${manifest.name}`,
       }).pipe(
-        Effect.tapError(() =>
-          Effect.promise(async () => {
-            if (createdPackageDir !== undefined)
-              await rm(createdPackageDir, { recursive: true, force: true });
-            if (!hadTrustBefore && trustSource !== "session") trustStoreForRollback.delete(trustName);
-          }),
-        ),
+        Effect.tapError(() => Effect.sync(rollbackTrust)),
         Effect.catchTag("BunChildNetworkPolicyError", (error) =>
           failPluginNetworkPolicy(error, {
             commandId: PLUGIN_ADD_COMMAND_ID,
@@ -196,11 +171,7 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         ),
       );
       if (postinstallExit.exitCode !== 0) {
-        const failedPackageDir = createdPackageDir;
-        if (failedPackageDir !== undefined) {
-          yield* Effect.promise(() => rm(failedPackageDir, { recursive: true, force: true }));
-        }
-        if (!hadTrustBefore && trustSource !== "session") trustStoreForRollback.delete(trustName);
+        rollbackTrust();
         return yield* Effect.fail(
           yield* redactPluginPackageError(
             new PluginPackageOperationError({
@@ -228,23 +199,19 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         name: manifest.name,
         version: manifest.version,
         path: targetDir ?? packageDir,
-        requestedSelector,
+        ...(installed.git === undefined
+          ? { requestedSelector: installed.requestedSelector }
+          : { git: installed.git }),
       },
       cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot),
       ...(options.expectedActivation === undefined ? {} : { expectedActivation: options.expectedActivation }),
       ...(options.expectedRegistry === undefined ? {} : { expectedRegistry: options.expectedRegistry }),
       expectedManifest: manifest,
+      ...(installed.git !== undefined && (trustSource === "flag" || trustSource === "prompt")
+        ? { approvedGitCommit: installed.git.commit }
+        : {}),
       ...(targetDir === undefined ? {} : { stagedPath: packageDir }),
-    }).pipe(
-      Effect.tapCause(() =>
-        Effect.promise(async () => {
-          if (createdPackageDir !== undefined) await rm(createdPackageDir, { recursive: true, force: true });
-          if (!hadTrustBefore && trustSource !== "session" && trustSource !== "untrusted") {
-            trustStoreForRollback.delete(trustName);
-          }
-        }),
-      ),
-    );
+    }).pipe(Effect.tapCause(() => Effect.sync(rollbackTrust)));
 
     return {
       pluginName: manifest.name,
@@ -254,6 +221,7 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       entry: targetDir ?? packageDir,
       trusted: trustSource !== "untrusted",
       trustSource,
+      ...(installed.git === undefined ? {} : { gitCommit: installed.git.commit }),
     };
   },
   Effect.scoped,
@@ -261,8 +229,14 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
 );
 
 export const renderPluginAddResult = (result: PluginAddResult): string =>
-  `installed: ${result.pluginName}@${result.pluginVersion}\ntrusted: ${result.trustSource}\nplugins-root: ${result.pluginsRoot}${
-    result.trusted
-      ? ""
-      : `\nremediation: run \`lando meta:plugin:trust ${result.trustName}\` to allow the plugin postinstall path.`
-  }`;
+  [
+    `installed: ${result.pluginName}@${result.pluginVersion}`,
+    ...(result.gitCommit === undefined ? [] : [`git-commit: ${result.gitCommit}`]),
+    `trusted: ${result.trustSource}`,
+    `plugins-root: ${result.pluginsRoot}`,
+    ...(result.trusted
+      ? []
+      : [
+          `remediation: run \`lando meta:plugin:trust ${result.trustName}\` to allow the plugin postinstall path.`,
+        ]),
+  ].join("\n");

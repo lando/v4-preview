@@ -1,10 +1,10 @@
+import { activeColorMode } from "@lando/engine/runtime/cli-options";
 import { COLOR_ENV_VAR, envColorMode, hostColorMode, isColorMode } from "@lando/renderer/color";
 import { type RendererIO, withColorMode } from "@lando/renderer/io";
 import { ColorSelectionError } from "@lando/sdk/errors";
 import { COLOR_MODES, type ColorMode } from "@lando/sdk/schema";
 
 import { scanLandoFlags } from "./lando-flags";
-import { activeColorMode } from "./renderer-mode-state";
 
 type HostEnv = Readonly<Record<string, string | undefined>>;
 

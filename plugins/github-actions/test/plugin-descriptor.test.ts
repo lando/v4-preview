@@ -32,9 +32,11 @@ it("publishes only inspection, planning, and git comparison operations and exact
   expect(Object.keys(packageJson.exports).sort()).toEqual([".", "./errors", "./operations", "./schema"]);
   expect(packageJson.dependencies["@actions/workflow-parser"]).toBe("0.3.61");
   expect(packageJson.dependencies.yaml).toBe("2.9.1");
-  expect(Object.keys(packageJson.dependencies).filter((name) => name.startsWith("@lando/"))).toEqual([
-    "@lando/sdk",
-  ]);
+  expect(
+    Object.keys(packageJson.dependencies)
+      .filter((name) => name.startsWith("@lando/"))
+      .sort(),
+  ).toEqual(["@lando/git", "@lando/sdk"]);
 });
 
 it("keeps parser, planner, and filesystem implementations outside the root and both help closures", async () => {

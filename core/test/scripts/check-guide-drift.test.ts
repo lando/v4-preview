@@ -184,10 +184,14 @@ test.each([
   expect(result.stderr).not.toContain("registry.");
 });
 
-test("a .cases.ts change beside the guide is not a guide change", async () => {
-  const root = await fixture({ "docs/guides/demo/example.cases.ts": "export const cases = [];\n" });
+test("a test-only companion edit does not satisfy public guide drift", async () => {
+  const root = await fixture();
   await put(root, "src/covered.ts", "export const a = 2;\n");
-  await put(root, "docs/guides/demo/example.cases.ts", "export const cases = [1];\n");
+  await put(
+    root,
+    "docs/guides/demo.cases.ts",
+    'export const cases = [{id:"extra",reason:"Checks the version",layer:"scenario",tags:[],run: ctx => ctx.runCli("version")}];',
+  );
 
   const result = await gate(root);
   expect(result.exitCode).toBe(1);

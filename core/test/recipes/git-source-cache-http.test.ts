@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { makeGitTransport } from "@lando/source-acquisition/git";
+import { makeGitTransport } from "@lando/git/transport";
 import { resolveGitRecipeSource } from "../../src/recipes/git-source.ts";
 import { createGitRepository } from "../_support/git-repository.ts";
 import {

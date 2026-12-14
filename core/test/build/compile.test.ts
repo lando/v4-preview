@@ -93,8 +93,6 @@ describe("compiled binary build command", () => {
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled Linux x64 binary", () => {
   test("builds an executable lando binary with version and help fast paths", async () => {
     const buildEnv = { ...process.env, LANDO_CONTAINER_HELPER_DIR: await stubContainerHelperDir() };
-    const manifest = await runCommand([process.execPath, "run", "build:manifest"], { env: buildEnv });
-    expect(manifest.exitCode).toBe(0);
     // Never `build:compile`: it writes core/dist/lando, the binary developer tooling runs.
     const relocatedRoot = await mkdtemp(resolve(tmpdir(), "lando-opentui-compiled-"));
     const buildDir = resolve(relocatedRoot, "build");

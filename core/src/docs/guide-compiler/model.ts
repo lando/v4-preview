@@ -79,6 +79,8 @@ export type GuideScenarioBodyItem =
   | GuideHiddenBlock
   | GuideSkipBlock;
 export interface GuideScenarioNode extends ScenarioProps {
+  /** A test-only body imported from the guide's companion module. */
+  readonly caseSource?: { readonly path: string; readonly index: number; readonly endLine: number };
   readonly source?: MdxNode;
   readonly line: number;
   readonly steps: ReadonlyArray<GuideStepNode>;

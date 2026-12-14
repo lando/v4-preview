@@ -21,7 +21,7 @@ import { Result } from "effect";
 import { connectionActivity } from "./connection-state.ts";
 import { clientConnectionUrls, connectionHost, connectionUrl } from "./connection-url.ts";
 
-export { connectionActivity, serviceStateOf } from "./connection-state.ts";
+export { serviceStateOf } from "./connection-state.ts";
 
 const endpointRef = ({ port, transport, names, primary }: LogicalEndpoint): EndpointRef => ({
   port,

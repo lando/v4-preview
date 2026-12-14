@@ -1,0 +1,14 @@
+name: alert-worker
+primary: web
+services:
+  web:
+    type: "node:22"
+    endpoints: []
+    environment:
+      EVENT_LOG: events.txt
+    build:
+      artifact:
+        - echo ERROR > /opt/alert-levels
+  worker:
+    from: web
+    command: tail -f "$EVENT_LOG" | grep --line-buffered -f /opt/alert-levels

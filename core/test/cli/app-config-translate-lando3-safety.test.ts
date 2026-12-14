@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { makeManagedFileTransactionGuard } from "@lando/managed-file/transaction";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
@@ -55,7 +55,7 @@ test("single-layer conversion refuses legacy context before staging", () =>
     expect((await readdir(root)).sort()).toEqual(Object.keys(originals).sort());
   }));
 
-test("guard blocks manual resolution when a prepared source is edited", () =>
+test("recovery reports and preserves a source edited after the commit was recorded", () =>
   withFixture(async ({ root, run, journalRoot }) => {
     // Given
     const edited = `${originals[".lando.local.yml"]}# concurrent edit\n`;
@@ -63,25 +63,28 @@ test("guard blocks manual resolution when a prepared source is edited", () =>
       run({
         write: true,
         transactionCheckpoint: (point) =>
-          point === "prepared"
+          point === "committing"
             ? Effect.promise(async () => {
                 await Bun.write(join(root, ".lando.local.yml"), edited);
+                throw new Error("interrupted");
               })
             : Effect.void,
       }),
     );
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
     // When
-    const recovery = await failure(
-      makeManagedFileTransactionGuard({
-        journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }).ensureConsistent(root),
-    );
+    const batches = makeManagedFileBatches({ journalRoot, privateFileAccess: ownerOnlyFileAccess });
+    const recovery = await failure(Effect.scoped(batches.recover(root)));
     // Then
     expect(recovery).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ManagedFileTransactionError", reason: "blocked" },
+      failure: {
+        _tag: "ManagedFileTransactionError",
+        reason: "conflict",
+        conflicting: [".lando.local.yml"],
+        pending: expect.arrayContaining([".lando.yml", ".lando.dist.yml", ".lando.recipe.yml"]),
+        backups: expect.arrayContaining([expect.stringMatching(/^\.lando\.local\.yml\.bak\./u)]),
+      },
     });
     expect(await snapshot(root)).toEqual({ ...originals, ".lando.local.yml": edited });
   }));

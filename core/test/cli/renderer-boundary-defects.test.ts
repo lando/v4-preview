@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { activeLogLevel, setActiveLogLevel } from "@lando/engine/runtime/cli-options";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { FailureRoleAnnotation } from "@lando/sdk/command-result";
@@ -6,7 +7,6 @@ import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Cause, Context, Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
-import { activeLogLevel, setActiveLogLevel } from "../../src/cli/renderer-mode-state";
 import { commitTerminalFailure } from "./terminal-failure-fixture";
 
 test("terminal failure sets the process exit code when no setter is supplied", async () => {

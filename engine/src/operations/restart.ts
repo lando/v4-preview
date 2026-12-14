@@ -14,7 +14,6 @@ import type {
   FileSystem,
   GlobalAppService,
   LandofileService,
-  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   RouterService,
@@ -44,7 +43,6 @@ type RestartAppServices =
   | FileSystem
   | GlobalAppService
   | LandofileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PrivateFileAccessService
   | PluginRegistry

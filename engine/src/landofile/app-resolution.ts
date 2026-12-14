@@ -25,7 +25,6 @@ import { scopedLandofileRuntimeInputs, withReadOnlyLandofile } from "../services
 import { assertLandoVersionConstraint } from "./version-constraint.ts";
 
 export type {
-  AppliedAppTarget,
   DesiredAppTarget,
   ResolvedAppTarget,
   UserLandofileError,
@@ -36,10 +35,7 @@ export {
   withResolvedCwd,
   withTargetPlan,
 } from "@lando/landofile/app-resolution";
-export {
-  type LandoVersionConstraintOptions,
-  assertLandoVersionConstraint,
-} from "./version-constraint.ts";
+export { assertLandoVersionConstraint } from "./version-constraint.ts";
 
 export const makeEngineUserAppResolution = (inputs: LandofileRuntimeInputs): UserAppResolution =>
   makeUserAppResolution({

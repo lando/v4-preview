@@ -172,7 +172,7 @@ test.each(["/etc/passwd", "/application/README", "/app/../README", "/app/escape"
   },
 );
 
-test.each([0, 7])("publishes redacted pre/post events for opener exit %s", async (exitCode) => {
+test.each([0, 7])("publishes redacted pre/post events for opener exit %d", async (exitCode) => {
   const runner = recorder(exitCode);
   const recorded = lifecycle();
   const result = await Effect.runPromise(

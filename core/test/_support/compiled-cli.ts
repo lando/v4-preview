@@ -29,10 +29,12 @@ const runBuildStep = async (
 export const compileCliTo = async (
   outfile: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  preload?: string,
 ) => {
   await runBuildStep(
     [
       process.execPath,
+      ...(preload === undefined ? [] : ["--preload", preload]),
       resolve(scriptsRoot, "build-compiled-binary.ts"),
       "--outfile",
       outfile,

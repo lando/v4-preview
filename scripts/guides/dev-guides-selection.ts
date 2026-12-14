@@ -1,3 +1,5 @@
+import { pagePathFor } from "./discovery.ts";
+
 export interface DevGuidesOptions {
   readonly once: boolean;
   /** Zero paths runs every guide; several paths are accepted only with `--once`. */
@@ -38,7 +40,7 @@ export const parseDevGuidesArgs = (args: ReadonlyArray<string>): DevGuidesOption
  */
 export const computeAffectedGuides = (changedPath: string, ctx: AffectedGuidesContext): readonly string[] => {
   if (ctx.singleGuideId !== undefined) return [ctx.singleGuideId];
-  const mapped = ctx.guidePathToId.get(normalize(changedPath));
+  const mapped = ctx.guidePathToId.get(pagePathFor(normalize(changedPath)));
   if (mapped !== undefined) return [mapped];
   return uniqueSorted(ctx.allGuideIds);
 };

@@ -31,8 +31,16 @@ const id = "0b5d4f3a-8a0e-4b7f-9a1b-2c3d4e5f6a7b";
 const replacedName = `.lando-replaced-${id}`;
 const importName = `.lando-import-${id}`;
 
-const runShell = async (cwd: string, script: string) => {
-  const child = Bun.spawn(["bash", "-c", script], { cwd, stdout: "pipe", stderr: "pipe" });
+// The shell contract tests cover ordering, not a flush of the runner's filesystems.
+const fixtureScript = (script: string, failSync = false) =>
+  `sync() { ${failSync ? "return 1" : ":"}; }\n${script}`;
+
+const runShell = async (cwd: string, script: string, failSync = false) => {
+  const child = Bun.spawn(["bash", "-c", fixtureScript(script, failSync)], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
@@ -53,7 +61,12 @@ const oneFileTar = (name: string, contents: string): Uint8Array => {
 };
 
 const runShellWithStdin = async (cwd: string, script: string, input: Uint8Array) => {
-  const child = Bun.spawn(["bash", "-c", script], { cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", "-c", fixtureScript(script)], {
+    cwd,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   child.stdin.write(input);
   child.stdin.end();
   const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
@@ -118,6 +131,22 @@ describe("volume archive publication", () => {
 
       expect(rerun.exitCode).toBe(0);
       expect(await readFile(join(root, "new.txt"), "utf8")).toBe("new");
+    });
+  });
+
+  test("flushes after evacuating old entries and before publishing staged entries", async () => {
+    await withRoot(async (root) => {
+      await writeFile(join(root, "old.txt"), "old");
+      await seedStaging(root, [["new.txt", "new"]]);
+
+      const result = await runShell(root, volumeArchivePublishScript(id), true);
+
+      expect(result.exitCode).toBe(1);
+      expect((await readdir(root)).sort()).toEqual(
+        [importName, replacedName, `.lando-installing-${id}`].sort(),
+      );
+      expect(await readFile(join(root, replacedName, "old.txt"), "utf8")).toBe("old");
+      expect(await readFile(join(root, importName, "new.txt"), "utf8")).toBe("new");
     });
   });
 

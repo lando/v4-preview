@@ -9,5 +9,11 @@
   },
   "include": ["./src/**/*.ts"],
   "exclude": ["./dist", "./node_modules"],
-  "references": [{ "path": "../sdk" }, { "path": "../paths" }, { "path": "../state-store" }]
+  "references": [
+    { "path": "../sdk" },
+    { "path": "../paths" },
+    { "path": "../state-store" },
+    { "path": "../git" },
+    { "path": "../redaction" }
+  ]
 }

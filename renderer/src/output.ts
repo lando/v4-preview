@@ -3,7 +3,7 @@
  *
  * Maps a resolved {@link RendererMode} to the concrete `Renderer` service layer,
  * event-consumer layer, and notification-consumer layer, and exposes the small
- * write helpers (`writeStdout`/`writeResultLine`/`writeDiagnosticLine`/optional
+ * write helpers (`writeResultLine`/`writeDiagnosticLine`/optional
  * emitters) plus the streaming `StreamFrameSink` layer used by the command
  * boundary. The JSON branch of the stream sink is byte-stable machine output.
  */
@@ -101,9 +101,6 @@ const requireRenderer = Effect.serviceOption(Renderer).pipe(
       : Effect.succeed(option.value),
   ),
 );
-
-export const writeStdout = (chunk: string): Effect.Effect<void> =>
-  requireRenderer.pipe(Effect.flatMap((renderer) => renderer.output.stdout(chunk)));
 
 export const writeResultLine = (text: string): Effect.Effect<void> =>
   requireRenderer.pipe(Effect.flatMap((renderer) => renderer.output.stdout(`${text}\n`)));

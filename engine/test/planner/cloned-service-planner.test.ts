@@ -653,7 +653,7 @@ describe("project-user home preparation", () => {
     const ownership = buildSteps(service).find((step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID);
     const command = ownership?.command;
     if (!Array.isArray(command)) throw new TypeError("expected an argv ownership step");
-    expect(command.join(" ")).toContain("chown -R '1000:1001' '/home/project'");
+    expect(command.join(" ")).toContain("chown -R '1000:1001' '/home/project'; chmod 0755 '/home/project'");
   });
 });
 

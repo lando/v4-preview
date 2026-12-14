@@ -2,8 +2,7 @@ import { decodeOrFail } from "@lando/landofile/decode";
 import { RecipeManifestValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { RecipeSource, type ValidationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
-import { Effect, Predicate } from "effect";
-import { parseRecipeYaml } from "./manifest/parser";
+import { Predicate } from "effect";
 
 const sourceRemediation = (value: unknown): string | undefined => {
   if (!Predicate.isObject(value)) return undefined;
@@ -55,9 +54,3 @@ export const validateRecipeSourceObject = (source: string, value: unknown) =>
         sourceRemediation(value) ?? "Correct the reported fields in the recipe manifest source file.",
     });
   })(encodeLandofileSourceValue(value), { onExcessProperty: "error", errors: "all" });
-
-/** Author boundary only: authored snapshots/prompts are rejected, never adapted. */
-export const parseRecipeSource = (source: string, content: string) =>
-  parseRecipeYaml({ source, content }).pipe(
-    Effect.flatMap((value) => validateRecipeSourceObject(source, value)),
-  );

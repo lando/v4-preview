@@ -6,9 +6,9 @@ import { LandofileLayer } from "./landofile-reference.ts";
 // Shared diagnostic contracts
 // =============================================================================
 
-export const ValidationIssuePath = Schema.Array(Schema.Union([Schema.String, Schema.Number])).annotate({
+export const ValidationIssuePath = Schema.Array(Schema.Union([Schema.String, Schema.Natural])).annotate({
   description:
-    "Location of the issue: object keys as strings, array positions as numbers. Empty for the document root.",
+    "Location of the issue: strings are object keys, and nonnegative safe integers are array indices. The document root is an empty array.",
 });
 export type ValidationIssuePath = typeof ValidationIssuePath.Type;
 
@@ -68,6 +68,10 @@ export const ValidationIssue = Schema.Struct({
       "Registered diagnostic rule identifier. Plugins must use a registered identifier or omit rule.",
   }),
   path: ValidationIssuePath,
+  displayPath: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Selector for the authored source path when a list entry has a unique literal identity. The indexed path and source.path remain authoritative.",
+  }),
   kind: Schema.optionalKey(Schema.Literals(["type", "value", "missing", "unexpected"])).annotate({
     description:
       "Decoder classification: type means the value has the wrong JSON kind for every accepted form; value means the kind fits but a literal, enum, range, pattern, or other check rejects it; missing means a required key is absent; unexpected means the key is not allowed. Omitted when unknown.",

@@ -1,27 +1,48 @@
 import { CORE_VERSION } from "@lando/engine/version";
-import type { CommandResultEnvelopeFormat } from "@lando/sdk/command-result";
-import { encodeCommandResult } from "@lando/sdk/command-result";
+import { RedactionService } from "@lando/redaction/service";
+import { type CommandResultEnvelopeFormat, encodeCommandResult } from "@lando/sdk/command-result";
 import { ToolingCommandUnavailableError } from "@lando/sdk/errors";
 import { ValidationIssue } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import {
   CliInvocation,
   type CliInvocationContext,
   processInvocationContext,
 } from "../runtime/invocation-context";
-import { type ThisAppHelpRow, commonRows } from "./cold-help-rows";
+import { HelpCommandDescriptor, HelpCommandTargetDescriptor, toolingHelpFields } from "./cli-help";
+import { type ThisAppHelpRow, commonRows, moreRows } from "./cold-help";
 import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
 import { emitResultLine } from "./compiled-runtime";
-import { HelpCommandDescriptor, toolingHelpFields } from "./help-command-descriptor";
-import { publishHelpCatalog } from "./help-publication";
-import { helpRedactor } from "./help-redaction";
+import { publishCommandDiagnostic, publishDiagnosticSummary } from "./diagnostic-report";
 import type { PluginCommandListing } from "./plugin-command-catalog";
 import { PluginMetadata } from "./plugin-command-diagnostic";
-import { moreRows } from "./root-help-topics";
-import type { ToolingMetadataStatus } from "./tooling-cache-status";
+import { DEFAULT_RENDERER_MODE, type RendererMode } from "./renderer-selection";
+import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
 import { type ToolingAvailability, spellingsRoutedWithoutIndex } from "./tooling-route";
 
 const HELP_CATALOG_COMMAND = "cli:help" as const;
+
+export const helpRedactor = Effect.gen(function* () {
+  const service = yield* RedactionService;
+  return yield* service.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+}).pipe(Effect.provide(RedactionService.layer));
+
+export const redactHelpText = (
+  text: string,
+  context?: CliInvocationContext,
+  metadata?: ToolingMetadataStatus,
+): Promise<string> => {
+  const effect = Effect.map(helpRedactor, (redactor) =>
+    [
+      redactor.redactString(text),
+      ...(metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString)),
+    ].join("\n"),
+  );
+  return Effect.runPromise(
+    context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context)),
+  );
+};
 
 const HelpCatalogRow = HelpCommandDescriptor;
 
@@ -67,6 +88,83 @@ export const HelpCatalogResult = Schema.Struct({
 export type HelpCatalogResult = typeof HelpCatalogResult.Type;
 type HelpCatalogRow = typeof HelpCatalogRow.Type;
 
+export const HelpTargetResult = Schema.Struct({
+  version: Schema.String,
+  platform: Schema.String,
+  arch: Schema.String,
+  target: HelpCommandTargetDescriptor,
+});
+
+type HelpTarget = typeof HelpTargetResult.Type.target;
+
+export const publishHelpDescriptor = <
+  A extends HelpCatalogResult["all"][number] | typeof HelpCommandTargetDescriptor.Type,
+>(
+  descriptor: A,
+  redactor: Pick<Redactor, "redactString">,
+): A => {
+  switch (descriptor.source) {
+    case "built-in":
+      return descriptor;
+    case "plugin":
+      return {
+        ...descriptor,
+        ...(descriptor.loadError === undefined
+          ? {}
+          : { loadError: publishDiagnosticSummary(descriptor.loadError, redactor) }),
+      };
+    case "tooling":
+      return {
+        ...descriptor,
+        ...(descriptor.loadError === undefined
+          ? {}
+          : { loadError: publishCommandDiagnostic(descriptor.loadError, redactor) }),
+      };
+    default:
+      return descriptor satisfies never;
+  }
+};
+
+export const publishHelpCatalog = (
+  catalog: HelpCatalogResult,
+  redactor: Pick<Redactor, "redactString">,
+): HelpCatalogResult => {
+  const metadata = catalog.pluginMetadata;
+  const tooling = catalog.toolingMetadata;
+  const rows = (entries: HelpCatalogResult["all"]) =>
+    entries.map((entry) => publishHelpDescriptor(entry, redactor));
+  return {
+    ...catalog,
+    pluginMetadata:
+      metadata.status === "unavailable"
+        ? publishDiagnosticSummary(metadata, redactor)
+        : {
+            ...metadata,
+            ...(metadata.diagnostics === undefined
+              ? {}
+              : {
+                  diagnostics: metadata.diagnostics.map((entry) => publishDiagnosticSummary(entry, redactor)),
+                }),
+          },
+    toolingMetadata:
+      tooling.status === "unavailable"
+        ? {
+            ...tooling,
+            remediation: publishDiagnosticSummary({ message: tooling.remediation }, redactor).message,
+            ...(tooling.reason === "rebuild-failed"
+              ? { error: publishDiagnosticSummary(tooling.error, redactor) }
+              : {}),
+          }
+        : tooling,
+    sections: {
+      common: rows(catalog.sections.common),
+      thisApp: rows(catalog.sections.thisApp),
+      more: rows(catalog.sections.more),
+    },
+    all: rows(catalog.all),
+  };
+};
+
 const listedAvailability = (availability: ToolingAvailability): boolean => {
   switch (availability._tag) {
     case "Ready":
@@ -79,9 +177,11 @@ const listedAvailability = (availability: ToolingAvailability): boolean => {
   }
 };
 
+type ToolingHelpRow = ThisAppHelpRow<ToolingAvailability>;
+
 /** Rows for a catalog's own tooling: each by a spelling that reaches it, or marked shadowed. */
-const toolingRows = (catalog: CommandCatalog): readonly ThisAppHelpRow[] => [
-  ...catalog.entries.flatMap((entry): ThisAppHelpRow[] =>
+const toolingRows = (catalog: CommandCatalog): readonly ToolingHelpRow[] => [
+  ...catalog.entries.flatMap((entry): ToolingHelpRow[] =>
     entry.source !== "tooling" || entry.hidden || !listedAvailability(entry.availability)
       ? []
       : [
@@ -94,7 +194,7 @@ const toolingRows = (catalog: CommandCatalog): readonly ThisAppHelpRow[] => [
           },
         ],
   ),
-  ...catalog.shadowed.flatMap((entry): ThisAppHelpRow[] =>
+  ...catalog.shadowed.flatMap((entry): ToolingHelpRow[] =>
     entry.hidden || !listedAvailability(entry.availability)
       ? []
       : [
@@ -113,13 +213,16 @@ const toolingRows = (catalog: CommandCatalog): readonly ThisAppHelpRow[] => [
 export const thisAppHelpRows = (
   view: CommandView,
   plugins: PluginCommandListing["rows"] = [],
-): readonly ThisAppHelpRow[] =>
+): readonly ToolingHelpRow[] =>
   toolingRows(buildCommandCatalog(plugins, view)).toSorted(
     (left, right) =>
       left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId),
   );
 
-const toCatalogRow = (row: ThisAppHelpRow, source: "built-in" | "tooling"): HelpCatalogRow => ({
+const toCatalogRow = (
+  row: ThisAppHelpRow<ToolingAvailability>,
+  source: "built-in" | "tooling",
+): HelpCatalogRow => ({
   typeable: row.primary,
   extras: [...row.extras],
   canonicalId: row.canonicalId,
@@ -138,7 +241,13 @@ export const buildHelpCatalog = (
   metadata?: ToolingMetadataStatus,
   plugins?: PluginCommandListing,
 ): HelpCatalogResult => {
-  const common = commonRows(view?.policy).map((row) => toCatalogRow(row, "built-in"));
+  const common = commonRows(view?.policy).map((row) => ({
+    typeable: row.primary,
+    extras: [...row.extras],
+    canonicalId: row.canonicalId,
+    summary: row.summary,
+    source: "built-in" as const,
+  }));
   const catalog = buildCommandCatalog(plugins?.rows ?? [], view);
   const tooling = toolingRows(catalog).map((row) => toCatalogRow(row, "tooling"));
   const more = moreRows(plugins?.topics).map((row) => ({
@@ -198,6 +307,7 @@ export const printHelpCatalogJson = (
   metadata?: ToolingMetadataStatus,
   plugins?: PluginCommandListing,
   context: CliInvocationContext = processInvocationContext(),
+  rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
 ): Promise<void> =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -212,6 +322,34 @@ export const printHelpCatalogJson = (
         redactor,
         format,
       });
-      yield* Effect.promise(() => emitResultLine(line, context));
+      yield* Effect.promise(() => emitResultLine(line, context, rendererMode));
+    }).pipe(Effect.provideService(CliInvocation, context)),
+  );
+
+export const printMachineHelpTarget = (
+  target: HelpTarget,
+  format: CommandResultEnvelopeFormat,
+  context: CliInvocationContext = processInvocationContext(),
+  rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
+): Promise<void> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const redactor = yield* helpRedactor;
+      const line = yield* encodeCommandResult({
+        command: HELP_CATALOG_COMMAND,
+        resultSchema: HelpTargetResult,
+        outcome: {
+          _tag: "success",
+          value: {
+            version: CORE_VERSION,
+            platform: process.platform,
+            arch: process.arch,
+            target: publishHelpDescriptor(target, redactor),
+          },
+        },
+        redactor,
+        format,
+      });
+      yield* Effect.promise(() => emitResultLine(line, context, rendererMode));
     }).pipe(Effect.provideService(CliInvocation, context)),
   );

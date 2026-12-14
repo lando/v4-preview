@@ -7,7 +7,8 @@ import { Result, Schema } from "effect";
 import { redactPublicTranscript } from "../core/src/docs/render/index.ts";
 import { PublicTranscript } from "../sdk/src/docs/components/index.ts";
 import { GuideId, type GuidePlatform } from "../sdk/src/docs/guide-frontmatter.ts";
-import { discoverGuideMdxFiles } from "./guides/discovery.ts";
+import { orphanCaseErrors, readExecutableGuide } from "./guides/cases.ts";
+import { discoverGuideMdxFiles, discoverGuideSources } from "./guides/discovery.ts";
 import type { GuideScenarioAst } from "./guides/model.ts";
 import { parseGuideScenarioAst } from "./guides/parser.ts";
 import {
@@ -81,17 +82,34 @@ export const buildGuideScenarioAst = async (
   root = REPO_ROOT,
   options: BuildGuideScenarioOptions = {},
 ): Promise<ReadonlyArray<GuideScenarioAst>> => {
-  const files = await discoverGuideMdxFiles(root);
-  const asts = await Promise.all(
-    files.map(async (sourcePath) =>
-      parseGuideScenarioAst(sourcePath, await Bun.file(resolve(root, sourcePath)).text()),
-    ),
-  );
+  const sources = await discoverGuideSources(root);
+  const [orphan] = orphanCaseErrors(sources);
+  if (orphan) throw orphan;
+  const files = sources.filter((path) => path.endsWith(".mdx"));
+  const asts = await Promise.all(files.map((path) => readExecutableGuide(root, path)));
+  const pathsById = new Map<string, string>();
+  for (const guide of asts) {
+    const { id } = guide.frontmatter;
+    const previous = pathsById.get(id);
+    if (previous !== undefined) {
+      throw new Error(
+        `Guide id "${id}" is used by both ${previous} and ${guide.sourcePath}. Give each guide a distinct id.`,
+      );
+    }
+    pathsById.set(id, guide.sourcePath);
+  }
   const only = options.onlyGuides === undefined ? undefined : new Set(options.onlyGuides);
   return asts
     .filter((guide) => only === undefined || only.has(guide.frontmatter.id))
     .sort((a, b) => a.sourcePath.localeCompare(b.sourcePath));
 };
+export const generatedScenarioPath = (
+  guideId: string,
+  scenarioId: string,
+  variant: Parameters<typeof publicTranscriptVariantSuffix>[0],
+  outputRoot = DEFAULT_GENERATED_GUIDE_TEST_ROOT,
+): string => `${outputRoot}/${guideId}/${scenarioId}${publicTranscriptVariantSuffix(variant)}.test.ts`;
+
 export const publicTranscriptRelativePath = (
   guideId: string,
   scenarioId: string,
@@ -185,8 +203,14 @@ export const emitGuideScenarioTests = async (
   const outputs = asts.flatMap((guide) =>
     guide.scenarios.flatMap((scenario) =>
       variantsOf(guide).map((variant) => ({
-        path: `${outputRoot}/${guide.frontmatter.id}/${scenario.id}${publicTranscriptVariantSuffix(variant)}.test.ts`,
-        content: renderScenarioTest(guide, scenario, variant, platform),
+        path: generatedScenarioPath(guide.frontmatter.id, scenario.id, variant, outputRoot),
+        content: renderScenarioTest(
+          guide,
+          scenario,
+          variant,
+          platform,
+          relative(resolve(root, outputRoot, guide.frontmatter.id), root).replaceAll("\\", "/"),
+        ),
       })),
     ),
   );

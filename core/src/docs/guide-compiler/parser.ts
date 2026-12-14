@@ -215,7 +215,11 @@ const parseScenario = (node: MdxNode, sourcePath: string): GuideScenarioNode => 
 export const parseGuideRoot = (
   sourcePath: string,
   root: Root,
-  options: { readonly presentation?: boolean; readonly frontmatter?: Record<string, unknown> } = {},
+  options: {
+    readonly cases?: readonly GuideScenarioNode[];
+    readonly presentation?: boolean;
+    readonly frontmatter?: Record<string, unknown>;
+  } = {},
 ): GuideScenarioAst => {
   const [guide, duplicate] = elementChildren(root).filter((child) => child.name === "Guide");
   if (guide !== undefined && duplicate !== undefined) {
@@ -264,19 +268,19 @@ export const parseGuideRoot = (
     options.frontmatter ?? parseFrontmatter(sourcePath, firstYaml(root)),
   );
   if (guide !== undefined) propsOf(guide, sourcePath);
-  const ast = {
+  const scenarios =
+    guide === undefined
+      ? []
+      : elementChildren(guide)
+          .filter((child) => child.name === "Scenario")
+          .map((child) => parseScenario(child, sourcePath));
+  return resolveGuide({
     sourcePath,
     frontmatter,
     root,
     guideLine: guide === undefined ? 1 : lineOf(guide),
-    scenarios:
-      guide === undefined
-        ? []
-        : elementChildren(guide)
-            .filter((child) => child.name === "Scenario")
-            .map((child) => parseScenario(child, sourcePath)),
-  };
-  return resolveGuide(ast);
+    scenarios: options.cases ? [...scenarios, ...options.cases] : scenarios,
+  });
 };
 export const parseGuideScenarioAst = (sourcePath: string, content: string): GuideScenarioAst =>
   parseGuideRoot(sourcePath, processor.parse(content));

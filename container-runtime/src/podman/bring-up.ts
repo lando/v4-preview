@@ -53,7 +53,7 @@ import type {
 } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
 import { serviceProcessIntent } from "../command-supervision.ts";
-import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
+import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
@@ -156,6 +156,7 @@ import {
 import { type ExecOptions, exec, execStream } from "./exec.ts";
 import { containerConsoleLogs } from "./logs.ts";
 import { isNetworkConnected, networkConnectRequest } from "./network-connect.ts";
+import { isUnstartedServiceContainer, seedServiceEnvironment } from "./seed-service-environment.ts";
 import {
   bringDownStaleServiceContainers,
   listLabeledServiceContainers,
@@ -910,6 +911,17 @@ const identityFromCreateResponse = (
   );
 };
 
+const seedEnvironmentForStart = (deps: BringUpDeps, service: ServicePlan, identity: string | undefined) => {
+  // Never write by the reusable container name when the engine supplied no native id.
+  if (!wantsServiceEnvironmentSnapshot(service) || identity === undefined) return Effect.void;
+  return seedServiceEnvironment({
+    service,
+    identity,
+    request: (input) => request(deps, input),
+    failure: (message) => podmanFailure(deps, { service, operation: "bringUp.environmentSnapshot", message }),
+  });
+};
+
 interface CreateContainerResult {
   readonly endpoints: ReadonlyArray<EndpointPlan>;
   readonly identity?: string;
@@ -929,9 +941,15 @@ const createContainer = Effect.fnUntraced(function* (
   yield* prepareCreationEnvironment(deps, plan, service);
   let preparedImage = prepared ?? (yield* prepareCreateImage(deps, service));
   let createRequest = yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage);
+  const createIdentity = (response: EngineHttpResponse) =>
+    identityFromCreateResponse(deps, plan, service, name, response).pipe(
+      Effect.tap((identity) =>
+        response.status === 409 ? Effect.void : seedEnvironmentForStart(deps, service, identity),
+      ),
+    );
   const response = yield* request(deps, { method: "POST", ...createRequest });
   if (response.status === 201 || response.status === 200 || response.status === 409) {
-    const identity = yield* identityFromCreateResponse(deps, plan, service, name, response);
+    const identity = yield* createIdentity(response);
     return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   if (
@@ -955,7 +973,7 @@ const createContainer = Effect.fnUntraced(function* (
       ...(yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage)),
     });
     if (retry.status === 201 || retry.status === 200 || retry.status === 409) {
-      const identity = yield* identityFromCreateResponse(deps, plan, service, name, retry);
+      const identity = yield* createIdentity(retry);
       return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
     }
     if (!isHostPortBindRejection(retry)) {
@@ -989,7 +1007,7 @@ const createContainer = Effect.fnUntraced(function* (
   createRequest = yield* buildCreateRequest(deps, plan, service, name, rebound, preparedImage);
   const bindRetry = yield* request(deps, { method: "POST", ...createRequest });
   if (bindRetry.status === 201 || bindRetry.status === 200 || bindRetry.status === 409) {
-    const identity = yield* identityFromCreateResponse(deps, plan, service, name, bindRetry);
+    const identity = yield* createIdentity(bindRetry);
     return { endpoints: rebound, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   return yield* Effect.fail(
@@ -1299,6 +1317,8 @@ const startService = Effect.fnUntraced(function* (
   }
   const startRef = needsIdentity && startedIdentity !== undefined ? startedIdentity : name;
   if (!before.running) {
+    if (isUnstartedServiceContainer(before.body))
+      yield* seedEnvironmentForStart(deps, service, startedIdentity);
     const response = yield* startContainer(deps, startRef);
     if (response.status !== 204 && response.status !== 304) {
       const assigned = createAssignedHostPorts(

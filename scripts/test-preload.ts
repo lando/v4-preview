@@ -12,8 +12,15 @@
  */
 import "./require-derived-codegen-preload.ts";
 import { installProcessTestRoots } from "./test-preload-roots.ts";
+import { TEST_RESULTS_DIR_ENV } from "./test-results.ts";
 
 installProcessTestRoots();
+// Runners that tests start must not write fixture results into CI's results directory.
+delete process.env[TEST_RESULTS_DIR_ENV];
+
+// Pass process.env to CLI children. Bun.spawn defaults to the original environment.
+// Fixtures that scrub LANDO_CONFIG__ must set this opt-out again.
+process.env.LANDO_CONFIG__TELEMETRY__ENABLED = "0";
 
 // Bundled plugins load the first time a test reads the engine composition, so
 // a test that never reads it never evaluates them. `test:affected` relies on

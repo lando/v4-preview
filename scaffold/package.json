@@ -17,8 +17,11 @@
   },
   "exports": {
     "./bundled-recipes": "./src/bundled-recipes.ts",
+    "./bundled-templates": "./src/bundled-templates.ts",
     "./catalog": "./src/generated/catalog.ts",
-    "./local-source-locator": "./src/local-source-locator.ts"
+    "./local-source-locator": "./src/local-source-locator.ts",
+    "./prompt-validation": "./src/prompt-validation.ts",
+    "./template": "./src/template.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "dependencies": {

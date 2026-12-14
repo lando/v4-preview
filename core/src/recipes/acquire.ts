@@ -4,7 +4,7 @@ import { compileRecipeSource } from "@lando/sdk/recipes";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { Cause, Effect, Exit } from "effect";
 import type { InitAppOptions } from "../cli/commands/init";
-import { parseInitSourceFlags } from "../cli/commands/init-source";
+import type { ParsedInitSourceFlags } from "../cli/commands/init-source";
 import type { InteractionPrompter } from "../interaction/prompter";
 import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { resolveGitRecipeSource } from "./git-source";
@@ -52,6 +52,7 @@ export const parseResolvedRecipe = async (resolved: ResolvedRecipe, context: Fla
 
 export const acquireInitRecipe = async (
   options: InitAppOptions,
+  flags: ParsedInitSourceFlags,
   recipeRef: string,
   interaction: InteractionPrompter | undefined,
 ) => {
@@ -68,7 +69,6 @@ export const acquireInitRecipe = async (
     return sources;
   };
 
-  const flags = parseInitSourceFlags(options);
   const { onWarn } = options;
   const parse = (resolved: ResolvedRecipe) =>
     parseResolvedRecipe(resolved, {

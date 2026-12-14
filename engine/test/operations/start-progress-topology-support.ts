@@ -57,7 +57,6 @@ import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
 import { terminateOwnedHostProxyWorkersInRoot } from "../../src/subsystems/host-proxy/worker-ownership.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { admitPublishedEvent } from "../_support/event-service-double.ts";
-import * as TestLandofileLayers from "../services/landofile-layer.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
@@ -434,7 +433,6 @@ export const makeHarness = (
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
     Layer.succeed(StateStore, fixtureStore),
-    TestLandofileLayers.layerTransactionGuard,
     Layer.succeed(
       LandofileService,
       LandofileService.of({

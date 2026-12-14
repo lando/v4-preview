@@ -31,6 +31,17 @@ const sourceName = (source: unknown): string | undefined => {
   return undefined;
 };
 
+/** A selector describes the source. Keep the effective path visible if the entry moved. */
+export const formatDiagnosticPaths = (
+  effective: string,
+  indexed: string | undefined,
+  displayPath: unknown,
+) => {
+  if (!indexed) return { primary: effective };
+  const authored = typeof displayPath === "string" ? displayPath : indexed;
+  return effective === indexed ? { primary: authored } : { primary: effective, authored };
+};
+
 /** One `<path>: <message>` line. Omit `redact` only for already-projected diagnostics. */
 export const formatStructuredIssue = (
   issue: unknown,
@@ -51,17 +62,18 @@ export const formatStructuredIssue = (
   const position =
     typeof line === "number" ? `:${line}${typeof column === "number" ? `:${column}` : ""}` : "";
   const sourcePath = typeof source === "object" && source !== null ? Reflect.get(source, "path") : undefined;
-  const authored = issuePathText(sourcePath);
+  const { primary, authored } = formatDiagnosticPaths(
+    where,
+    issuePathText(sourcePath),
+    Reflect.get(issue, "displayPath"),
+  );
   const recipe =
     typeof source === "object" && source !== null && Reflect.get(source, "layer") === "recipe"
       ? Reflect.get(source, "recipe")
       : undefined;
   const location =
     typeof sourceFile === "string" ? `${escapeDiagnosticText(redact(sourceFile))}${position}: ` : "";
-  const original =
-    authored !== undefined && authored.length > 0 && authored !== where
-      ? ` (authored ${escapeDiagnosticText(redact(authored))})`
-      : "";
+  const original = authored !== undefined ? ` (authored ${escapeDiagnosticText(redact(authored))})` : "";
   const declaring = typeof recipe === "string" ? ` (recipe ${escapeDiagnosticText(redact(recipe))})` : "";
   const related: unknown = Reflect.get(issue, "related");
   const relations = Array.isArray(related)
@@ -77,7 +89,7 @@ export const formatStructuredIssue = (
         })
         .join("")
     : "";
-  return `${location}${where.length === 0 ? "" : `${redact(where)}: `}${shownMessage}${hint}${original}${declaring}${relations}`;
+  return `${location}${primary.length === 0 ? "" : `${escapeDiagnosticText(redact(primary))}: `}${shownMessage}${hint}${original}${declaring}${relations}`;
 };
 
 type Redact = (component: string) => string;

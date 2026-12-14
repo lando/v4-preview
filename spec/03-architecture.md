@@ -63,10 +63,14 @@ paths/              pure root and path resolution (including `databaseAdminSeedP
 state-store/        durable state (including the private database admin seed)
 redaction/          canonical redaction implementation
 http-client/        outbound HTTP boundary
+git/                Git repository and ignore inspection, bundled and host Git transports
+source-acquisition/ source locators, verified acquisition, and the shared source store
 plugins/            bundled plugin packages
 scripts/            codegen and repository gates
 test/               cross-package tests
 ```
+
+The private `@lando/git` primitive owns shared Git inspection and transport, not consumer policy. `@lando/source-acquisition` uses those transports for immutable sources (§12.8); inspecting a checkout or acquiring a snapshot neither synchronizes application code (§10.12.1) nor manages worktrees (§24.8).
 
 ### 3.4 Core Effect services
 

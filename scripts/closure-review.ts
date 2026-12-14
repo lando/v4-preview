@@ -2,26 +2,6 @@
 import { readFile } from "node:fs/promises";
 
 import { valueAfter } from "./_acceptance-harness.ts";
-
-export {
-  type WriteClosureReviewOutputsInput,
-  renderClosureReviewMarkdown,
-  writeClosureReviewOutputs,
-} from "./closure-review-output.ts";
-export {
-  type ClosureDisposition,
-  type ClosureFindingReport,
-  type ClosureFindingResolution,
-  type ClosureFindingResolutionFixed,
-  type ClosureFindingResolutionLinkedStory,
-  type ClosureInconclusiveClass,
-  type ClosureLaneId,
-  type ClosureLaneReport,
-  type ClosureReviewReport,
-  evaluateClosureReviewInput,
-  failedClosureReviewReport,
-} from "./closure-review-report.ts";
-
 import { writeClosureReviewOutputs } from "./closure-review-output.ts";
 import { evaluateClosureReviewInput, failedClosureReviewReport } from "./closure-review-report.ts";
 

@@ -34,7 +34,6 @@ export { makeResourceOwnershipStore } from "./resource-ownership.ts";
 export type { ForeignRecordRelease } from "./resource-ownership-groups.ts";
 export {
   type InventoryGroup,
-  inventoryAdoptions,
   inventoryResources,
 } from "./resource-ownership-inventory.ts";
 export { hasResourceOwnershipRecords, listResourceOwnershipRecords } from "./resource-ownership-records.ts";

@@ -3,6 +3,19 @@ import { PortablePath } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { resolveScratchIsolation } from "../../src/scratch-app/isolation-options.ts";
 
+test.each(["https", "HTTPS", "git+https"])(
+  "scratch admission rejects %s credentials without echoing them in the error",
+  (scheme) => {
+    const source = { kind: "recipe", ref: `${scheme}://private-canary@host/r.git` } as const;
+    const result = resolveScratchIsolation(source, {});
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ScratchAppError", operation: "acquire" },
+    });
+    expect(JSON.stringify(result)).not.toContain("private-canary");
+  },
+);
+
 test.each([
   { source: { kind: "fork" }, mode: "full" },
   { source: { kind: "recipe", ref: "lamp" }, mode: "baked" },

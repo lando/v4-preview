@@ -1,0 +1,66 @@
+---
+id: template-drupal-module
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [template, drupal]
+---
+
+# Create a Drupal module
+
+Use the bundled `drupal-module` template to create a module without a running container.
+For a `site-news` directory, the default Drupal machine name is `site_news`. Use
+`--project` if you want a different machine name.
+
+<Guide>
+  <Scenario id="create-module">
+    <Step name="preview">
+      <Run runtime="library" displayCode="lando create drupal-module site-news --yes --dry-run" code={`const { existsSync } = yield* Effect.promise(() => import("node:fs"));
+const preview = yield* context.runCli("lando create drupal-module site-news --yes --dry-run");
+expect(preview.exitCode, preview.stderr).toBe(0);
+expect(preview.stdout).toContain("site_news.info.yml");
+expect(existsSync(join(context.testDir, "site-news"))).toBe(false);`} />
+    </Step>
+    <Step name="create">
+      <Run runtime="library" displayCode="lando create drupal-module site-news --yes" code={`const { readdirSync } = yield* Effect.promise(() => import("node:fs"));
+const created = yield* context.runCli("lando create drupal-module site-news --yes");
+expect(created.exitCode, created.stderr).toBe(0);
+const destination = join(context.testDir, "site-news");
+expect(readdirSync(destination)).toEqual(["site_news.info.yml"]);
+const contents = yield* Effect.promise(() => Bun.file(join(destination, "site_news.info.yml")).text());
+expect(Bun.YAML.parse(contents)).toEqual({ name: "site_news", type: "module", core_version_requirement: "^11 || ^12" });`} />
+    </Step>
+
+    To develop the module in a Drupal site, initialize the [Drupal contrib recipe](../../docs/guides/recipes/drupal-contrib-workflow.mdx) with the same machine name.
+
+    <Step name="initialize">
+      <Run runtime="library" displayCode="lando init site-news --recipe drupal-contrib --name=site-news --yes --answer=project=site_news" code={`const file = join(context.testDir, "site-news", "site_news.info.yml");
+const before = yield* Effect.promise(() => Bun.file(file).text());
+const init = yield* context.runCli("lando init site-news --recipe drupal-contrib --name=site-news --yes --answer=project=site_news");
+expect(init.exitCode, init.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(before);
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stderr).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
+  name: "site-news",
+  recipe: { id: "drupal-contrib", options: { type: "module", project: "site_news" } },
+  services: { appserver: { appMount: { target: "/app/web/modules/custom/site_news" } } },
+});`} />
+    </Step>
+  </Scenario>
+  <Scenario id="module-name" render={false} reason="Check the destination default, invalid names and existing modules">
+    <Step name="validate">
+      <Run runtime="library" displayCode="" code={`const template = join(process.cwd(), "templates", "drupal-module");
+const create = (...args: string[]) => context.runCli(["create", template, ...args, "--format=json"]);
+const invalid = yield* create("invalid", "--project=../escape");
+expect(invalid.exitCode).toBe(1);
+expect(JSON.parse(invalid.stdout).error._tag).toBe("PromptValidationError");
+const created = yield* create("site_news", "--yes");
+expect(created.exitCode, created.stderr).toBe(0);
+const repeat = yield* create("site_news", "--yes");
+expect(repeat.exitCode).toBe(1);
+expect(JSON.parse(repeat.stdout).error._tag).toBe("TemplateConflictError");`} />
+      <Verify file="site_news/site_news.info.yml" expect={{ regex: "^name: 'site_news'" }} />
+    </Step>
+  </Scenario>
+</Guide>

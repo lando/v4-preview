@@ -1,25 +1,28 @@
 /**
  * The `# lando-lint: expect-invalid <reason>` marker a guide fixture Landofile carries on line 1
- * when it is deliberately invalid authoring input. lint:guides holds every marked fixture to
- * failing native authoring decode and every unmarked one to passing it.
+ * when it deliberately fails native authoring decode. A reason beginning with
+ * `app:config:lint ` instead names the expected app lint violations (`rule@path` tokens).
  */
 const MARKER = /^\s*# lando-lint: expect-invalid\s+(.+)$/;
 
-export interface ExpectInvalidMarker {
-  readonly line: number;
-  readonly reason: string;
-}
+export type ExpectInvalidMarker = { readonly line: number } & (
+  | { readonly stage: "schema"; readonly reason: string }
+  | { readonly stage: "app-lint"; readonly violations: readonly string[] }
+);
 
 /** Every marker line, wherever it sits; lint:guides reports one that is not on line 1. */
 export const expectInvalidMarkers = (content: string): ReadonlyArray<ExpectInvalidMarker> =>
   content
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
-    .flatMap((line, index) => {
+    .flatMap((line, index): readonly ExpectInvalidMarker[] => {
       const reason = MARKER.exec(line)?.[1]?.trim();
-      return reason === undefined ? [] : [{ line: index + 1, reason }];
+      if (reason === undefined) return [];
+      const appLint = "app:config:lint ";
+      return reason.startsWith(appLint)
+        ? [{ line: index + 1, stage: "app-lint", violations: reason.slice(appLint.length).split(/\s+/) }]
+        : [{ line: index + 1, stage: "schema", reason }];
     });
 
-/** The reason from the line-1 marker, or undefined when the fixture claims to be valid input. */
-export const expectInvalidReason = (content: string): string | undefined =>
-  expectInvalidMarkers(content).find(({ line }) => line === 1)?.reason;
+export const expectInvalidMarker = (content: string): ExpectInvalidMarker | undefined =>
+  expectInvalidMarkers(content).find(({ line }) => line === 1);

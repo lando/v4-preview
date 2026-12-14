@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { definePlugin } from "@lando/sdk/plugins";
-import { EmbeddingPluginPolicy, PluginManifest, getJsonSchema } from "@lando/sdk/schema";
+import {
+  EmbeddingPluginPolicy,
+  PluginContribution,
+  PluginManifest,
+  getJsonSchema,
+  getJsonSchemaWithDeprecations,
+} from "@lando/sdk/schema";
 import { Layer, Result, Schema } from "effect";
 
 describe("PluginManifest", () => {
@@ -338,7 +344,7 @@ describe("PluginContribution.configTranslators", () => {
   });
 
   test("publishes configTranslators in the PluginContribution JSON schema", () => {
-    const jsonSchema = getJsonSchema("PluginContribution") as {
+    const jsonSchema = getJsonSchemaWithDeprecations(PluginContribution) as {
       readonly properties?: Record<string, unknown>;
     };
 

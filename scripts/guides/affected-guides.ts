@@ -6,8 +6,9 @@ import {
   processor,
 } from "../../core/src/docs/guide-compiler/mdx.ts";
 import type { GuidePlatform } from "../../sdk/src/docs/guide-frontmatter.ts";
-import { DEFAULT_GENERATED_GUIDE_TEST_ROOT, resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
-import { discoverGuideMdxFiles, pathTouchesGuide, sharedGuideFixturesRoot } from "./discovery.ts";
+import { generatedScenarioPath, resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
+import { readExecutableGuide } from "./cases.ts";
+import { pagePathFor, pathTouchesGuide, sharedGuideFixturesRoot } from "./discovery.ts";
 import { scenarioDisposition } from "./disposition.ts";
 import {
   type HomeGuideEntry,
@@ -15,8 +16,6 @@ import {
   loadHomeGuideRegistry,
 } from "./home-guide-registry.ts";
 import type { GuideVariant } from "./model.ts";
-import { parseGuideScenarioAst } from "./parser.ts";
-import { publicTranscriptVariantSuffix } from "./public-transcript.ts";
 import { variantsOf } from "./variants.ts";
 
 export interface AffectedScenarioVariant {
@@ -101,7 +100,7 @@ const guideIdIndex = async (
  * `docs/guides/<id>/fixtures/` selects the guide with that frontmatter id.
  * A shared fixture selects every discovered guide that consumes it.
  * Reasons accumulate, so one path can be both a covered source and a guide or
- * fixture change. Case files (`.cases.ts`) select nothing.
+ * fixture change. A case change selects its page even when the case was removed.
  */
 export const selectAffectedGuides = async (
   input: SelectAffectedGuidesInput,
@@ -124,7 +123,7 @@ export const selectAffectedGuides = async (
       sourceOwnership: [],
     };
   }
-  const discovered = await discoverGuideMdxFiles(input.root);
+  const discovered = registry.guidePaths;
   const discoveredSet = new Set(discovered.map(normalize));
   const reasons = new Map<string, string[]>();
   const selectedPaths = new Set<string>();
@@ -137,7 +136,14 @@ export const selectAffectedGuides = async (
   };
 
   for (const path of changed) {
-    if (path.endsWith(".cases.ts")) continue;
+    if (path.endsWith(".cases.ts")) {
+      const owner = pagePathFor(path);
+      if (discoveredSet.has(owner)) {
+        select(owner, `${path} cases of ${owner}`);
+        selectedPaths.add(path);
+      }
+      continue;
+    }
     let matched = false;
     for (const owner of registry.ownersOf(path)) {
       select(owner.guide, `${path} -> feature ${owner.feature}`);
@@ -167,9 +173,9 @@ export const selectAffectedGuides = async (
   const guides: Array<AffectedGuide> = [];
   const parseDiagnostics: Array<RegistryDiagnostic> = [];
   for (const guidePath of [...reasons.keys()].sort()) {
-    let ast: ReturnType<typeof parseGuideScenarioAst>;
+    let ast: Awaited<ReturnType<typeof readExecutableGuide>>;
     try {
-      ast = parseGuideScenarioAst(guidePath, await Bun.file(resolve(input.root, guidePath)).text());
+      ast = await readExecutableGuide(input.root, guidePath);
     } catch (error) {
       const detail = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
       parseDiagnostics.push({
@@ -186,7 +192,7 @@ export const selectAffectedGuides = async (
           label: variantLabel(variant),
           layer: disposition.layer,
           timeoutMs: scenario.timeout ?? ast.frontmatter.timeout,
-          generatedFile: `${DEFAULT_GENERATED_GUIDE_TEST_ROOT}/${ast.frontmatter.id}/${scenario.id}${publicTranscriptVariantSuffix(variant)}.test.ts`,
+          generatedFile: generatedScenarioPath(ast.frontmatter.id, scenario.id, variant),
           ...(disposition.skip === undefined ? {} : { skip: disposition.skip }),
         };
       }),

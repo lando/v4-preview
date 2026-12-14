@@ -124,7 +124,7 @@ suite("compiled CLI managed MCP command completion", () => {
   }, 60_000);
 
   test.each([0, 7])(
-    "executes exact container argv through MCP with exit %s",
+    "executes exact container argv through MCP with exit %d",
     async (exitCode) => {
       // Given: an explicit exec argument vector with a space-bearing shell argument.
       const app = current();

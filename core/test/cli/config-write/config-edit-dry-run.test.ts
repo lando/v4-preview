@@ -3,18 +3,22 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-
-import { appConfigOptionsFromInput, appConfigSpec } from "../../../src/cli/command-specs/app/config";
-import { appConfigEditSpec } from "../../../src/cli/command-specs/app/config/verbs";
+import {
+  compiledCommandInputFromArgv,
+  flagDefinitionsForCommand,
+  validateCommandCliFlags,
+} from "../../../src/cli/command-input";
+import {
+  appConfigEditSpec,
+  appConfigOptionsFromInput,
+  appConfigSpec,
+} from "../../../src/cli/command-specs/app-config";
 import {
   globalConfigOptionsFromInput,
+  metaGlobalConfigEditSpec,
   metaGlobalConfigSpec,
-} from "../../../src/cli/command-specs/meta/global/config";
-import { metaGlobalConfigEditSpec } from "../../../src/cli/command-specs/meta/global/config-verbs";
+} from "../../../src/cli/command-specs/meta-global";
 import { globalConfigEdit } from "../../../src/cli/commands/meta/global-config";
-import { flagDefinitionsForCommand } from "../../../src/cli/compiled-argv";
-import { compiledCommandInputFromArgv } from "../../../src/cli/compiled-input";
-import { validateCommandCliFlags } from "../../../src/cli/flag-value-validation";
 import { globalConfigLayer } from "../../_support/global-config-layer";
 
 describe("global config edit dry-run persistence", () => {

@@ -39,6 +39,56 @@ const populate = async (dest: string, child = "./nested/child.yml") => {
   await Bun.write(join(dest, "fragments", "leaf.yml"), "services:\n  web:\n    type: php\n");
 };
 
+test("SSH fragments reload offline when path and version replace inline selectors", async () => {
+  const source = "deploy@git.example.test:team/recipe.git";
+  const base = options();
+  const path = "fragments/parent.yml";
+  const version = "topic/one";
+  const calls: Array<{ readonly url: string; readonly ref: string | undefined }> = [];
+  await Effect.runPromise(
+    resolveAuthoredDocument({
+      ...base,
+      landofile: { includes: [`${source}@${version}#${path}`] },
+      deps: gitDeps({
+        fetch: async ({ dest, url, ref }) => {
+          calls.push({ url, ref });
+          await populate(dest);
+          return { commit: SHA };
+        },
+      }),
+    }),
+  );
+  expect(calls).toEqual([{ url: source, ref: version }]);
+  const loaded = await Effect.runPromise(
+    resolveAuthoredDocument({ ...base, landofile: { includes: [{ source, version, path }] }, deps: {} }),
+  );
+  expect(loaded.services?.[ServiceName.make("web")]?.type).toBe("php");
+});
+
+test("a Git include rejects HTTP userinfo before fetching or writing a lock", async () => {
+  const source = "https://private-canary@host/r.git";
+  const calls: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.result(
+      resolveAuthoredDocument({
+        ...options(),
+        landofile: { includes: [{ source, path: "fragments/parent.yml" }] },
+        deps: gitDeps({
+          fetch: async ({ dest, url }) => {
+            calls.push(url);
+            await populate(dest);
+            return { commit: SHA };
+          },
+        }),
+      }),
+    ),
+  );
+  expect(calls).toEqual([]);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileIncludeError" } });
+  expect(JSON.stringify(result)).not.toContain("private-canary");
+  expect(await Bun.file(join(root, ".lando.lock.yml")).exists()).toBe(false);
+});
+
 test("warm git symlink fragment keeps relative children inside its snapshot", async () => {
   const parent = "includes:\n  - ./child.yml\n";
   const child = "services:\n  web:\n    type: php\n";

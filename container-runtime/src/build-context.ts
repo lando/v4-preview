@@ -99,7 +99,7 @@ const walkContext = async (
   root: string,
   dir: string,
   patterns: ReadonlyArray<DockerignorePattern>,
-): Promise<ReadonlyArray<BuildContextEntry>> => {
+): Promise<BuildContextEntry[]> => {
   const dirents = await readdir(dir, { withFileTypes: true });
   const entries = await Promise.all(
     dirents.map(async (dirent) => {
@@ -127,7 +127,7 @@ const walkContext = async (
       return [entry];
     }),
   );
-  return entries.flat().sort((left, right) => left.name.localeCompare(right.name));
+  return entries.flat();
 };
 
 const tarEntry = (entry: BuildContextEntry): Uint8Array => {
@@ -172,6 +172,8 @@ export const packBuildContext = async (root: string): Promise<PackedBuildContext
   await lstat(root);
   const patterns = await readDockerignore(root);
   const entries = await walkContext(root, root, patterns);
+  // Locale collation can leave distinct archive paths in filesystem order.
+  entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
   return { entries, tar: tarStream(entries), digest: await contextContentDigest(entries) };
 };
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, open, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { Effect } from "effect";
@@ -363,3 +363,60 @@ describe("owner-only private file access", () => {
     120_000,
   );
 });
+
+test.skipIf(process.platform !== "win32")(
+  "private snapshot directories pass their owner-only ACL to descendants and reject widening",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-private-tree-"));
+    const dir = join(root, "snapshot.git");
+    const objects = join(dir, "objects");
+    const file = join(objects, "fixture-object");
+    const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
+    if (systemRoot === undefined) throw new Error("native Windows system root is unavailable");
+    try {
+      await mkdir(dir);
+      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        await access.enforce(dir, "directory");
+        await access.verify(dir, "directory");
+        await mkdir(objects);
+        await writeFile(file, "synthetic object");
+        await access.verify(dir, "directory");
+        const powershell = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        const expected = [
+          "$ErrorActionPreference = 'Stop'",
+          "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+          "foreach ($path in @($env:LANDO_TEST_ACL_DIRECTORY, $env:LANDO_TEST_ACL_FILE)) {",
+          "  $rules = @((Get-Acl -LiteralPath $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))",
+          "  if ($rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid -or -not $rules[0].IsInherited) { exit 1 }",
+          "}",
+        ].join("\n");
+        const proof = Bun.spawnSync([powershell, "-NoProfile", "-NonInteractive", "-Command", expected], {
+          env: {
+            ...Object.fromEntries(
+              Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"),
+            ),
+            PSModulePath: win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+            LANDO_TEST_ACL_DIRECTORY: objects,
+            LANDO_TEST_ACL_FILE: file,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(proof.exitCode, proof.stderr.toString()).toBe(0);
+
+        const widened = await Effect.runPromise(
+          nativeProcessRunner.run({
+            cmd: win32.join(systemRoot, "System32", "icacls.exe"),
+            args: [dir, "/grant", "*S-1-1-0:(OI)(CI)(R)"],
+          }),
+        );
+        expect(widened.exitCode).toBe(0);
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);

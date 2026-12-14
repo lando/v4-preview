@@ -3,6 +3,7 @@ import {
   GuideHiddenScenarioReasonError,
   NotImplementedError,
 } from "@lando/core/errors";
+import { GuideCaseError } from "./cases.ts";
 import { GuidePropError, GuideRootError, GuideSemanticError, GuideStructureError } from "./diagnostic.ts";
 import { type MdxNode, lineOf } from "./mdx.ts";
 
@@ -42,6 +43,15 @@ export const formatErrorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error);
 };
 export const errorDiagnostic = (sourcePath: string, error: unknown): GuideLintDiagnostic => {
+  if (error instanceof GuideCaseError) {
+    const prefix = `${error.sourcePath}:${error.line}: `;
+    return {
+      ...error,
+      line: error.line,
+      column: 1,
+      message: error.message.startsWith(prefix) ? error.message.slice(prefix.length) : error.message,
+    };
+  }
   if (error instanceof GuidePropError || error instanceof GuideStructureError)
     return {
       ...error,

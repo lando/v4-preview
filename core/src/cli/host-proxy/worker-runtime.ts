@@ -14,7 +14,7 @@ import {
   type CliInvocationContext,
   processInvocationContext,
 } from "../../runtime/invocation-context";
-import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "../generated/host-proxy-allowlist";
+import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "../built-in-command-meta";
 import { hostProxyChildExecutor, hostProxyChildOpenExecutor } from "./call-spawn";
 import { WorkerInput } from "./worker-config";
 import { watchWorkerDirectory } from "./worker-directory";

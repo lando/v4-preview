@@ -7,7 +7,7 @@ import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { InteractionService, type InteractionServiceShape, type LandoEvent } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
-import { storageResetSpec } from "../../../src/cli/command-specs/app/storage/reset";
+import { storageResetSpec } from "../../../src/cli/command-specs/app-storage";
 import { storageResetConfirmation } from "../../../src/cli/commands/storage";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
 import { makeInteractionService } from "../../../src/interaction/service";

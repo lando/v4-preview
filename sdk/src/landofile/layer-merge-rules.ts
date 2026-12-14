@@ -67,7 +67,7 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
       };
     case "log-id":
       return {
-        preserveDuplicates: false,
+        preserveDuplicates: true,
         entries,
         key: (item: unknown) => {
           if (!isPlainRecord(item)) return undefined;
@@ -91,7 +91,7 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
       return {
         entries,
         key: fieldKey("name"),
-        preserveDuplicates: false,
+        preserveDuplicates: true,
         matched: (value: unknown) => value,
       };
     case "filter-name-or-kind":

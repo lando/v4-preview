@@ -5,6 +5,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
   type AppIdentity,
+  type LandofileShape,
   type LoadScopedLandofile,
   type ProviderId,
   ServiceName,
@@ -39,8 +40,13 @@ import {
   validateResolvedLandofile,
 } from "./resolved-validation.ts";
 import { applyRouteDemandedCertificates } from "./route-certificate-defaults.ts";
-import { type PlanningUnavailableSite, resolveServiceSeeds } from "./service-seeds.ts";
+import {
+  type PlanningUnavailableSite,
+  type ResolvedServiceSeed,
+  resolveServiceSeeds,
+} from "./service-seeds.ts";
 import { contributionId, resolveHostFacts } from "./service-types.ts";
+import type { ToolingServiceContribution } from "./tooling-composition.ts";
 import { toolingAndEventIssues } from "./tooling-event-issues.ts";
 import { materializeWholeDocument, pendingAfterSeeds } from "./whole-document-expressions.ts";
 
@@ -274,16 +280,28 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       landofile,
       provenance,
       primary: primaryElection.primary,
-      services: effectiveSeeds.services.map((entry) => ({
-        name: entry.name,
-        serviceTypeId: entry.serviceType.id,
-        ...entry.resolution,
-      })),
+      services: toolingServices(landofile, effectiveSeeds.services),
     }),
   };
   if (issues.length > 0) return { _tag: "Invalid" as const, issues, resolution, dependentSkips };
   return { _tag: "Resolved" as const, resolution, dependentSkips };
 });
+
+const toolingServices = (
+  landofile: LandofileShape,
+  seeds: readonly ResolvedServiceSeed[],
+): readonly ToolingServiceContribution[] => {
+  const byName = new Map(seeds.map((entry) => [entry.name, entry]));
+  return Object.entries(landofile.services ?? {}).flatMap(([name, service]): ToolingServiceContribution[] => {
+    const seed = byName.get(service.from ?? name);
+    if (seed === undefined) return [];
+    const serviceTypeId = seed.serviceType.id;
+    if (service.from === undefined) return [{ name, serviceTypeId, ...seed.resolution }];
+    const { launchers } = seed.resolution;
+    // A worker can use the source's launchers but does not duplicate its implicit tasks or DB client.
+    return [{ name, serviceTypeId, ...(launchers === undefined ? {} : { launchers }) }];
+  });
+};
 
 export const resolveLandofileForLint = <E>(input: KnownEventSetInput<ProviderPlacement | undefined, E>) =>
   resolveLandofile(input, "diagnostic");

@@ -17,13 +17,13 @@ import {
   workerStatePath,
 } from "./worker-state-file.ts";
 
-export interface TerminateHostProxyWorkerOptions {
+interface TerminateHostProxyWorkerOptions {
   readonly paths?: RootOverrides;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
   readonly privateFileAccess: PrivateFileAccess;
 }
 
-export type TerminateOwnershipResult = "terminated" | "absent";
+type TerminateOwnershipResult = "terminated" | "absent";
 
 /**
  * Retiring the app's host-proxy removes the whole run directory. Stopping the app or replacing its

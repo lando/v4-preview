@@ -157,5 +157,3 @@ export const layerWith = (
       return ConfigTranslatorRegistry.of({ list });
     }),
   );
-
-export const layer = Layer.suspend(() => layerWith());

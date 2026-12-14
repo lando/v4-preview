@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
+import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const nonHiddenBuiltInCount = Object.values(COMMAND_REGISTRY_MANIFEST.commands).filter(
-  (entry) => !entry.hidden,
-).length;
+const nonHiddenBuiltInCount = BUILT_IN_COMMAND_META.filter((entry) => entry.hidden !== true).length;
 
 // Outside any app so app commandAliases and tooling can't change help dispatch.
 const runCli = (argv: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: tmpdir() }, argv);

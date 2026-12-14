@@ -6,18 +6,12 @@ export interface CiPlatform {
   readonly timeoutMinutes: number;
   readonly providerTimeoutMinutes: number;
   readonly liveProviderIntegration: boolean;
-  /**
-   * Legs the generated guide scenario job runs as. Split a cell whose p90 passes 75% of its
-   * 30-minute cap instead of raising the cap, which stays a stall detector.
-   */
-  readonly guideScenarioShards: number;
 }
 
 /**
  * Test execution uses one current host; portable builds retain the older glibc baseline.
  */
 export const LINUX_X64_TEST_RUNNER = "ubuntu-26.04";
-export const LINUX_X64_CI_RUNNERS = [LINUX_X64_TEST_RUNNER] as const;
 
 /** Reference Linux x64 runner — older glibc for portable compiled binaries. */
 export const LINUX_X64_PRIMARY_RUNNER = "ubuntu-24.04";
@@ -37,7 +31,6 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     timeoutMinutes: 30,
     providerTimeoutMinutes: 20,
     liveProviderIntegration: false,
-    guideScenarioShards: 1,
   },
   {
     id: "darwin-x64",
@@ -47,7 +40,6 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     timeoutMinutes: 30,
     providerTimeoutMinutes: 20,
     liveProviderIntegration: false,
-    guideScenarioShards: 2,
   },
   {
     id: "linux-arm64",
@@ -57,7 +49,6 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     timeoutMinutes: 30,
     providerTimeoutMinutes: 25,
     liveProviderIntegration: false,
-    guideScenarioShards: 1,
   },
   {
     id: "linux-x64",
@@ -69,7 +60,6 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     // runs about 36 minutes; keep headroom above it.
     providerTimeoutMinutes: 50,
     liveProviderIntegration: true,
-    guideScenarioShards: 1,
   },
   {
     id: "windows-x64",
@@ -79,7 +69,6 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     timeoutMinutes: 35,
     providerTimeoutMinutes: 20,
     liveProviderIntegration: false,
-    guideScenarioShards: 2,
   },
   {
     id: "windows-arm64",
@@ -92,7 +81,6 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     timeoutMinutes: 35,
     providerTimeoutMinutes: 20,
     liveProviderIntegration: false,
-    guideScenarioShards: 3,
   },
 ];
 

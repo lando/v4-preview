@@ -108,7 +108,6 @@ describe("init recipe output through the command renderer", () => {
               userDataRoot: join(root, "data"),
               recipe: "drupal-cms",
               name: "cms-output",
-              full: false,
               yes: true,
               nonInteractive: true,
               events,
@@ -241,7 +240,6 @@ describe("init recipe output through the command renderer", () => {
         userDataRoot: join(root, "data"),
         recipe: "drupal-cms",
         name: "cms-messages",
-        full: false,
         yes: true,
         nonInteractive: true,
       });

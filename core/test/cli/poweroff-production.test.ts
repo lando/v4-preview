@@ -15,7 +15,7 @@ import { createRedactor } from "@lando/sdk/secrets";
 import type { AppliedOrphanGroup, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { poweroffSpec } from "../../src/cli/command-specs/apps/poweroff";
+import { poweroffSpec } from "../../src/cli/command-specs/apps";
 import {
   PoweroffResultSchema,
   PoweroffStopError,

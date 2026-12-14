@@ -1,0 +1,12 @@
+id: drupal-module
+title: Drupal module
+description: Create a Drupal module with a single .info.yml file.
+version: 0.1.0
+questions:
+  - name: project
+    type: text
+    message: Module machine name
+    default: '{{ replace(lower(destination.name), "-", "_") }}'
+    validate:
+      pattern: "^[a-z][a-z0-9_]*$"
+      message: Start with a lowercase letter and use only lowercase letters, digits and underscores.

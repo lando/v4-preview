@@ -1,7 +1,7 @@
 import { lstat, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
-import { type TransactionOptions, makeManagedFileTransactions } from "@lando/managed-file/transaction";
+import { type BatchOptions, makeManagedFileBatches } from "@lando/managed-file/batch";
 import { mapFailures } from "@lando/sdk/command-result";
 import { InitTargetExistsError } from "@lando/sdk/errors";
 import type { ConfigTranslateDiagnostic, RecipeManifest } from "@lando/sdk/schema";
@@ -16,7 +16,6 @@ export {
   RecipeInitBlockedError,
   RecipeInitCommitError,
 } from "./init-pipeline/errors.ts";
-export { prepareRecipeInit } from "./prepared-init.ts";
 export interface RecipeLandofilePreviewRequest {
   readonly manifest: RecipeManifest;
   readonly decomposer: RecipeDecomposerFactory;
@@ -26,16 +25,14 @@ export interface RecipeLandofilePreviewRequest {
   readonly appRoot?: string;
   readonly encoder: ConfigTranslatorShape;
 }
-export interface RecipeInitPipelineRequest extends TransactionOptions {
+export interface RecipeInitPipelineRequest extends BatchOptions {
   readonly prepared: PreparedRecipeInit;
 }
 export interface RecipeLandofilePreview {
   readonly text: string;
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
-export type RecipeInitReceipt = Effect.Success<
-  ReturnType<ReturnType<typeof makeManagedFileTransactions>["run"]>
->;
+export type RecipeInitReceipt = Effect.Success<ReturnType<ReturnType<typeof makeManagedFileBatches>["run"]>>;
 export interface RecipeInitPipelineResult {
   readonly landofilePath: string;
   readonly auxiliaryFiles: readonly string[];
@@ -95,11 +92,13 @@ export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(functio
         remediation: "Check destination permissions before retrying initialization.",
       }),
   });
-  const transactions = makeManagedFileTransactions(request);
-  const receipt = yield* transactions
+  const batches = makeManagedFileBatches(request);
+  // Publish auxiliary files before the canonical Landofile so an interrupted init recovers cleanly.
+  const orderedOutputs = [...plan.outputs.slice(1), ...plan.outputs.slice(0, 1)];
+  const receipt = yield* batches
     .run({
       appRoot: plan.appRoot,
-      operations: plan.outputs.map(({ destination, content, mode }) => ({
+      operations: orderedOutputs.map(({ destination, content, mode }) => ({
         kind: "create",
         path: destination,
         content,
@@ -111,7 +110,7 @@ export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(functio
       Effect.catchCause((cause) =>
         Effect.gen(function* () {
           const journal = Cause.hasFails(cause)
-            ? yield* transactions.readJournal(plan.appRoot).pipe(Effect.orElseSucceed(() => null))
+            ? yield* batches.readJournal(plan.appRoot).pipe(Effect.orElseSucceed(() => null))
             : null;
           return yield* Effect.failCause(cause).pipe(
             mapFailures((error) => {

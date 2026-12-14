@@ -46,11 +46,15 @@ export const withHome = (home?: ServiceHomePlan): AppPlan =>
 export const paths = ["start", "rebuild", "selected rebuild", "restart", "selected restart"] as const;
 type CommandPath = (typeof paths)[number];
 
-export const runNotice = async (previous: AppPlan, desired: AppPlan) => {
+export const runNotice = async (
+  previous: AppPlan,
+  desired: AppPlan,
+  discardedStores?: ReadonlySet<string>,
+) => {
   const harness = makeHarness({ plannedApp: desired });
   try {
     await Effect.runPromise(
-      withVolumeTransitionNotices(publishVolumeTransitionNotices(previous, desired)).pipe(
+      withVolumeTransitionNotices(publishVolumeTransitionNotices(previous, desired, discardedStores)).pipe(
         Effect.provide(harness.layer),
       ),
     );

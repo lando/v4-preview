@@ -4,14 +4,13 @@ import { DeprecationRecorder, HostEnvironment, makeDeprecationRecorder } from "@
 import { LockHolder } from "@lando/state-store/lock-holder";
 import { Effect } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
-import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
-
-const commandAliases: Readonly<Record<string, { readonly aliases: ReadonlyArray<string> }>> =
-  COMMAND_REGISTRY_MANIFEST.commands;
+import { BUILT_IN_COMMAND_META_BY_ID, resolveTopLevelAliases } from "./built-in-command-meta";
 
 /** How a user types the command (`lando start` for `app:start`), recorded on locks it holds. */
-const holderCommandLabel = (commandId: string): string =>
-  `lando ${commandAliases[commandId]?.aliases[0] ?? commandId}`;
+const holderCommandLabel = (commandId: string): string => {
+  const meta = BUILT_IN_COMMAND_META_BY_ID[commandId];
+  return `lando ${(meta === undefined ? undefined : resolveTopLevelAliases(meta)[0]) ?? commandId}`;
+};
 
 /**
  * Provides the invocation's host context, lock-holder label, and a fresh

@@ -74,7 +74,7 @@ export const runInstallLifecycleJourney = async (options: LifecycleOptions) => {
     LANDO_SYSTEM_PLUGIN_ROOT: paths.roots.systemPluginRoot,
     LANDO_PROVIDER: options.provider,
     LANDO_RENDERER: "plain",
-    LANDO_TELEMETRY: "0",
+    LANDO_CONFIG__TELEMETRY__ENABLED: "0",
     ...(process.env.LANDO_RUNTIME_BUNDLE_MANIFEST
       ? { LANDO_RUNTIME_BUNDLE_MANIFEST: process.env.LANDO_RUNTIME_BUNDLE_MANIFEST }
       : {}),

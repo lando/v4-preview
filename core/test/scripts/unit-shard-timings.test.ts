@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
-import { pinnedActionRef } from "../../../scripts/action-pins.ts";
-import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { localUnitTestCommand, runUnitTestCommand } from "../../../scripts/test-shards.ts";
 import { parseTestTimings } from "../../../scripts/test-timing-data.ts";
 import { runMeasuredUnitShard, shardTimingWarnings } from "../../../scripts/unit-shard-timings.ts";
@@ -73,8 +71,9 @@ test.each([
   }
 });
 
-test("CI routes failed-shard timings outside the baseline refresh artifact names", () => {
+test("CI routes failed-shard timings outside the baseline refresh artifact names", async () => {
   const strings = Schema.Record(Schema.String, Schema.String);
+  const ciWorkflow = await Bun.file(resolve(import.meta.dirname, "../../../.github/workflows/ci.yml")).text();
   const { jobs } = Schema.decodeUnknownSync(
     Schema.Struct({
       jobs: Schema.Record(
@@ -95,12 +94,10 @@ test("CI routes failed-shard timings outside the baseline refresh artifact names
         }),
       ),
     }),
-  )(Bun.YAML.parse(renderCiWorkflow()));
+  )(Bun.YAML.parse(ciWorkflow));
   const steps = jobs["unit-tests-linux-x64-shard"]?.steps ?? [];
   const testStep = steps.findIndex((step) => step.run?.startsWith("bun run test:unit:shard "));
-  const upload = steps
-    .slice(testStep + 1)
-    .find((step) => step.uses === pinnedActionRef("actions/upload-artifact"));
+  const upload = steps.slice(testStep + 1).find((step) => step.uses?.startsWith("actions/upload-artifact@"));
 
   expect(steps[testStep]?.env?.LANDO_TEST_SHARD_TIMINGS).toBe("${{ runner.temp }}/unit-test-timings.json");
   expect(upload).toMatchObject({

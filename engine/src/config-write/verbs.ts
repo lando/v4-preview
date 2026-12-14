@@ -142,7 +142,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         file: input.file,
         path: input.key,
         issues,
-        remediation: failureRemediation(reported, { key: input.key, path }, input.schema),
+        remediation: failureRemediation(reported, { file: input.file, key: input.key, path }, input.schema),
       }),
     );
   });

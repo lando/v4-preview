@@ -10,6 +10,7 @@ import { plannedPortFor } from "./self-read-hint.ts";
 
 export const materializeServicePort = Effect.fnUntraced(function* (input: {
   readonly service: ServiceConfig;
+  readonly portConfig?: ServiceConfig;
   readonly serviceType: ServiceType;
   readonly sites: DeferredExpressionSites;
   readonly context: ExpressionContext;
@@ -23,7 +24,7 @@ export const materializeServicePort = Effect.fnUntraced(function* (input: {
   const first = sites[0];
   if (first === undefined) return service;
   const select = serviceType.plannedPort;
-  const planned = plannedPortFor(select, service);
+  const planned = plannedPortFor(select, input.portConfig ?? service);
   if (planned === undefined) {
     return yield* Effect.fail(
       new ConfigExpressionError({

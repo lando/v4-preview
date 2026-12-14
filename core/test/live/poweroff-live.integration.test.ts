@@ -59,7 +59,7 @@ const lando = async (cwd: string, args: readonly string[]) => {
     [...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args, "--format=json"],
     {
       cwd,
-      env: { ...inherited, LANDO_PROVIDER: "lando", LANDO_TELEMETRY_ENABLED: "false" },
+      env: { ...inherited, LANDO_PROVIDER: "lando" },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

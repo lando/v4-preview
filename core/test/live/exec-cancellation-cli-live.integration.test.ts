@@ -77,7 +77,7 @@ for (const variant of variants.flatMap((entry) =>
           LANDO_PROVIDER: "docker",
           DOCKER_HOST: "unix:///var/run/docker.sock",
           LANDO_AGENT_ENV: "0",
-          LANDO_TELEMETRY_ENABLED: "false",
+          LANDO_CONFIG__TELEMETRY__ENABLED: "0",
           LANDO_CONTAINER_HELPER_DIR: resolve(import.meta.dir, "../../container-helper/dist"),
         };
         const cli = (args: string[]) =>
