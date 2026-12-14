@@ -48,6 +48,8 @@ const violationLocation = (violation: ConfigLintViolation): string => {
   return formatted.length === 0 ? "(root)" : formatted;
 };
 
+const findingStatus = { error: "fail", warning: "warn", info: "pass" } as const;
+
 export const appConfigFindings = (result: ConfigLintResult): ReadonlyArray<DoctorFinding> => {
   if (result.violations.length === 0)
     return [
@@ -68,8 +70,8 @@ export const appConfigFindings = (result: ConfigLintResult): ReadonlyArray<Docto
     return {
       name: violation.rule,
       subject: `${file}#${location}`,
-      status: violation.severity === "error" ? "fail" : "warn",
-      severity: violation.severity === "error" ? "error" : "warn",
+      status: findingStatus[violation.severity],
+      severity: violation.severity === "warning" ? "warn" : violation.severity,
       context: {
         file,
         location,

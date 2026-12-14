@@ -98,6 +98,9 @@ describe("discoverBunShellScripts", () => {
         "BunShellScriptEmptyError",
       ]);
       expect(inspected.scripts.map(({ id }) => id)).toEqual(["app:valid"]);
+      expect(inspected.discoveredPaths).toEqual(
+        ["bad.bun.sh", "empty.bun.sh", "valid.bun.sh"].map((file) => join(root, ".lando", "scripts", file)),
+      );
       const strict = await expectFailureTag(discoverBunShellScripts({ appRoot: root }));
       expect(strict._tag).toBe("BunShellScriptFrontMatterError");
       expect(await Effect.runPromise(discoverBunShellScripts({ appRoot: root, skipInvalid: true }))).toEqual(
@@ -117,6 +120,15 @@ describe("discoverBunShellScripts", () => {
       expect(failure.message).toContain("same canonical id");
     });
   });
+  test("does not turn a failed directory read into an empty inspection", async () => {
+    await withAppRoot(async (root) => {
+      await writeFile(join(root, ".lando"), "# not a directory");
+      const inspected = await Effect.runPromise(inspectBunShellScripts({ appRoot: root }));
+      expect(inspected.discoveredPaths).toEqual([]);
+      expect(inspected.problems).toMatchObject([{ file: join(root, ".lando", "scripts"), io: true }]);
+    });
+  });
+
   test("returns an empty list when .lando/scripts is absent", async () => {
     await withAppRoot(async (root) => {
       const scripts = await Effect.runPromise(discoverBunShellScripts({ appRoot: root }));
