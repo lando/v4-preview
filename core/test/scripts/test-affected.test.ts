@@ -10,7 +10,11 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
-import { formatSourceOwnershipReport, printUnitSelection } from "../../../scripts/test-affected-report.ts";
+import {
+  formatSourceOwnershipReport,
+  printGuides,
+  printUnitSelection,
+} from "../../../scripts/test-affected-report.ts";
 import {
   affectedRunOutcome,
   affectedTestCommand,
@@ -1041,6 +1045,57 @@ test("lists each variant with the compiler's skip kind for this host", async () 
   expect(variant.get("modes mode=one")?.state).toBe("will-run");
   expect(variant.get("modes mode=two")?.skip?.kind).toBe("variant");
 });
+
+test.each([6, 7])(
+  "lists PR CI admission separately from local admission (%i extra candidates)",
+  async (count) => {
+    const root = await guideRepository();
+    const guide = "docs/guides/live-demo.mdx";
+    await put(
+      root,
+      guide,
+      guideFile(
+        "live-demo",
+        [
+          scenario("long", ' layer="e2e" timeout={900000}'),
+          scenario("smoke", ' layer="e2e" timeout={900000} tags={["@smoke"]}'),
+          scenario("windows", ' layer="e2e" platforms={["win32"]}'),
+          ...Array.from({ length: count }, (_, i) =>
+            scenario(`candidate-${i}`, ' layer="e2e" platforms={["linux"]} timeout={600000}'),
+          ),
+        ].join("\n"),
+      ),
+    );
+    const selection = await selectAffectedGuides({
+      root,
+      changed: [guide],
+      entries: demoEntries,
+      hostPlatform: "win32",
+    });
+    expect(selection.diagnostics).toEqual([]);
+    const plan = affectedGuideRunPlan(selection, {});
+
+    const lines: string[] = [];
+    const original = console.log;
+    try {
+      console.log = (line: string) => lines.push(line);
+      printGuides(plan);
+    } finally {
+      console.log = original;
+    }
+
+    expect(lines.find((line) => line.includes("live-demo:long:"))).toMatch(
+      /PR CI:.*nightly.*900000ms\s*>\s*600000ms/,
+    );
+    expect(lines.find((line) => line.includes("live-demo:smoke:"))).toMatch(/PR CI:.*run/);
+    expect(lines.find((line) => line.includes("live-demo:windows:"))).toMatch(/PR CI:.*skip.*linux/i);
+    const candidates = lines.filter((line) => line.includes("live-demo:candidate-"));
+    expect(candidates).toHaveLength(count);
+    for (const line of candidates) {
+      expect(line).toMatch(count === 6 ? /PR CI:.*run/ : /PR CI:.*nightly.*7.*6/);
+    }
+  },
+);
 
 test("e2e variants count as not admitted until the caller sets LANDO_GUIDE_E2E=1", async () => {
   const root = await guideRepository();

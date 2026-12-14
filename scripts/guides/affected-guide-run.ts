@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AffectedGuidesSelection, AffectedScenarioVariant } from "./affected-guides.ts";
+import { planChangedE2eAdmission } from "./changed-e2e-admission.ts";
 
 interface AffectedGuideSummary {
   readonly guides: number;
@@ -19,6 +20,7 @@ export interface PlannedGuideVariant {
   readonly layer: string;
   readonly state: VariantRunState;
   readonly skip?: { readonly kind: string; readonly reason: string };
+  readonly prCi?: string;
 }
 
 export interface PlannedGuide {
@@ -111,19 +113,30 @@ const stateOf = (variant: AffectedScenarioVariant, admitted: boolean): VariantRu
   return "will-run";
 };
 
+const prCiDisposition = (variant: AffectedScenarioVariant, deferral: string | undefined): string => {
+  if (variant.prCiSkip !== undefined) return `skip (${variant.prCiSkip.reason})`;
+  if (deferral !== undefined) return `deferred to nightly (${deferral})`;
+  return "will run";
+};
+
 const planGuides = (selection: AffectedGuidesSelection, env: NodeJS.ProcessEnv): readonly PlannedGuide[] => {
   const admitted = e2eAdmitted(env);
+  const { deferred } = planChangedE2eAdmission(selection.guides);
   return selection.guides.map((guide) => ({
     guide: guide.guide,
     guideId: guide.guideId,
     reasons: guide.reasons,
-    variants: guide.variants.map((variant) => ({
-      scenarioId: variant.scenarioId,
-      label: variant.label,
-      layer: variant.layer,
-      state: stateOf(variant, admitted),
-      ...(variant.skip === undefined ? {} : { skip: variant.skip }),
-    })),
+    variants: guide.variants.map((variant) => {
+      const reason = deferred.get(variant.generatedFile);
+      return {
+        scenarioId: variant.scenarioId,
+        label: variant.label,
+        layer: variant.layer,
+        state: stateOf(variant, admitted),
+        ...(variant.skip === undefined ? {} : { skip: variant.skip }),
+        ...(variant.layer === "e2e" ? { prCi: prCiDisposition(variant, reason) } : {}),
+      };
+    }),
   }));
 };
 
