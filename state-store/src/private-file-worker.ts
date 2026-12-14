@@ -35,6 +35,7 @@ const ACL_ASSERTIONS = aclAssertions("[Security.AccessControl.InheritanceFlags]:
 
 const FILE_ACL_OPERATIONS = `
 $isCore = $PSVersionTable.PSEdition -eq 'Core'
+if ($isCore) { Add-Type -AssemblyName System.IO.FileSystem.AccessControl }
 $accessSection = [Security.AccessControl.AccessControlSections]::Access
 $specialFile = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
 function Read-FileAcl([string]$path) {

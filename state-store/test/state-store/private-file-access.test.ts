@@ -53,6 +53,9 @@ describe("owner-only private file access", () => {
     expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Write-FileAcl $path $acl $attributes");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.File]::GetAccessControl($path, $accessSection)");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.FileSystemAclExtensions]::GetAccessControl");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
+    );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("WindowsIdentity]::GetCurrent()");
   });
 
