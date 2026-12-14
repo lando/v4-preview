@@ -41,7 +41,6 @@ export {
   fetchInitForNetwork,
   shouldBypassProxy,
 } from "@lando/sdk/network-trust";
-export type { NetworkTrustPlan };
 export { resolveNetworkTrustPlan };
 
 export class CaPemLoadError extends Schema.TaggedError<CaPemLoadError>()("CaPemLoadError", {

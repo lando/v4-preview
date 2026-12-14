@@ -224,6 +224,7 @@ export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFi
   });
 };
 export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateDeclarations>>;
+/** @public Core's template declarations reference this type through inferred return values. */
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";
 
 export const compileLocalTemplateChild = (

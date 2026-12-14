@@ -63,7 +63,6 @@ export const ComposeGpusField = Schema.Union([
   description:
     'GPU access as the Compose literal "all" or a device-request list; canonical output preserves "all" or uses device objects with options canonicalized to maps.',
 });
-export type ComposeGpus = typeof ComposeGpusField.Type;
 
 // ============================================================================
 // Resource limits - values a container engine can represent

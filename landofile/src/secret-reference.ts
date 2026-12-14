@@ -45,14 +45,3 @@ export const exactSecretReference = (
   const raw = exactSecretReferenceId(value);
   return raw === undefined ? undefined : Result.merge(parseSecretReference(raw));
 };
-
-export const isServiceEnvironmentSecretReference = (
-  value: string,
-  path: ReadonlyArray<string | number>,
-): boolean =>
-  path.length === 4 &&
-  path[0] === "services" &&
-  typeof path[1] === "string" &&
-  path[2] === "environment" &&
-  typeof path[3] === "string" &&
-  exactSecretReferenceId(value) !== undefined;

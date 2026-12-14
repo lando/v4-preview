@@ -50,7 +50,6 @@ export const APACHE_LISTENER = {
   launcher: { setting: (port: number) => `Listen ${port}` },
   image: { setting: (port: number) => `Listen ${port}` },
 } as const;
-export const DEFAULT_PORT = APACHE_LISTENER.port;
 const selectPort = primaryPortSelector(APACHE_LISTENER);
 export const APP_MOUNT_TARGET = "/app";
 

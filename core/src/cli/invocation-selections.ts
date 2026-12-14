@@ -58,14 +58,7 @@ import {
 import { renderPreCommandFailure } from "./spec/command-boundary";
 
 export type { TraceSelection } from "./renderer-selection";
-export {
-  DEFAULT_LOG_LEVEL,
-  LOG_LEVEL_ENV_VAR,
-  extractLogLevelFlags,
-  isLogLevel,
-  resolveLogLevel,
-  resolveTrace,
-} from "./renderer-selection";
+export { resolveLogLevel } from "./renderer-selection";
 
 /** Immutable output & diagnostic selections resolved once per CLI invocation. */
 export interface CliOutputSelection {

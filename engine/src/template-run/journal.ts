@@ -385,4 +385,6 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
 });
+
+/** @public Names the journal error in inferred declarations emitted by Core's template commands. */
 export { TemplateRunStateError } from "./journal-state.ts";

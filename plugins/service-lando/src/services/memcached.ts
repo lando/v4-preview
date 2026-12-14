@@ -13,7 +13,6 @@ export const MEMCACHED_LISTENER = {
   when: "All Memcached services",
   launcher: { setting: (port: number) => `-p ${port}` },
 } as const;
-export const DEFAULT_PORT = MEMCACHED_LISTENER.port;
 const selectPort = primaryPortSelector(MEMCACHED_LISTENER);
 export const MEMCACHED_FEATURE_ID = "service-lando.memcached";
 

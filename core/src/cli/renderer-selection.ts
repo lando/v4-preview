@@ -220,9 +220,6 @@ export const failureRendererSelection = (options: Omit<ResolveRendererModeOption
   };
 };
 
-export const formatRendererSelectionError = (error: RendererSelectionError): string =>
-  `${error._tag}\n${error.message}\n${error.remediation}`;
-
 export const LOG_LEVEL_ENV_VAR = "LANDO_LOG_LEVEL" as const;
 export const DEFAULT_LOG_LEVEL: LogLevel = "none";
 

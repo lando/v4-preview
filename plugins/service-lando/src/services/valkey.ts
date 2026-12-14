@@ -14,7 +14,6 @@ export const VALKEY_LISTENER = {
   when: "All Valkey services",
   launcher: { setting: (port: number) => `--port ${port}` },
 } as const;
-export const DEFAULT_PORT = VALKEY_LISTENER.port;
 const selectPort = primaryPortSelector(VALKEY_LISTENER);
 const DATA_TARGET = PortablePath.make("/data");
 export const VALKEY_FEATURE_ID = "service-lando.valkey";

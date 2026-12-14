@@ -13,7 +13,7 @@ import { Effect, Result } from "effect";
 import type { BunShellFrontMatterProblem } from "./bun-sh-frontmatter.ts";
 import { BUN_SHELL_SCRIPT_EXTENSION, canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 
-export { BUN_SHELL_SCRIPT_EXTENSION, canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
+export { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 
 import { inspectScriptContent, readScriptContent, scriptServiceProblem } from "./bun-sh-inspection.ts";
 import { isBunShellScriptMetadataFailure } from "./bun-sh-metadata.ts";

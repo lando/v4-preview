@@ -1,4 +1,3 @@
-export type { ArchiveTransport, GitTransport, NpmRegistryTransport } from "@lando/source-acquisition";
 export type {
   LandofileIncludeDeps,
   LandofileRelaxedRead,
@@ -6,7 +5,6 @@ export type {
   ResolveLandofileIncludesOptions,
 } from "./include-context.ts";
 export { resolveLandofileIncludeLayers, resolveLandofileIncludes } from "./include-resolve.ts";
-export { hasResolvableIncludes } from "./include-source.ts";
 export {
   type IncludeUpdateEntry,
   type IncludeUpdateReport,

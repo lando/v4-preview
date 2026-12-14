@@ -13,18 +13,13 @@ import { ToolingProvenance, UNKNOWN_TOOLING_ORIGIN, toolingIssueSource } from ".
 
 export {
   type EffectiveTooling,
-  compareOrdinal,
   compileEffectiveTooling,
   connectionClientOwners,
-  toolingBeforeDefaults,
-  toolingContributors,
 } from "./tooling-composition.ts";
 export {
   type EffectiveToolingResolution,
   type ToolingProvenance,
   resolveEffectiveTooling,
-  toolingIssueLocations,
-  toolingIssueSource,
   toolingOriginAt,
 } from "./tooling-provenance.ts";
 

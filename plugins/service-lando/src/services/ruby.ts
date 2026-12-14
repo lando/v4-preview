@@ -5,7 +5,6 @@ import { type LanguageFrameworkPreset, makeLanguageRuntime } from "./_language-r
 import { rubyServiceLaunchers } from "./ruby-local-launcher.ts";
 
 export const SUPPORTED_RUBY_VERSIONS = ["3.3"] as const;
-export type SupportedRubyVersion = (typeof SUPPORTED_RUBY_VERSIONS)[number];
 const RUBY_ARTIFACTS = Object.fromEntries(
   SUPPORTED_RUBY_VERSIONS.map((version) => [version, `ruby:${version}-slim`]),
 );

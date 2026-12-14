@@ -90,7 +90,6 @@ export const ComposeScalarMapField = Schema.Union([ComposeScalarMapInput, Schema
 export const ComposeSysctlsField = ComposeScalarMapField.annotate({
   description: "Kernel parameters as a Compose scalar map or KEY=value list; canonicalized to a scalar map.",
 });
-export type ComposeSysctls = typeof ComposeSysctlsField.Type;
 
 export const ComposeExtraHostsField = Schema.Union([ComposeExtraHostsMapInput, Schema.Array(Schema.String)])
   .pipe(
@@ -132,4 +131,3 @@ export const ComposeExtraHostsField = Schema.Union([ComposeExtraHostsMapInput, S
     description:
       "Additional host mappings as a hostname-to-address map or HOST=IP and HOST:IP list; canonicalized to a hostname map.",
   });
-export type ComposeExtraHosts = typeof ComposeExtraHostsField.Type;

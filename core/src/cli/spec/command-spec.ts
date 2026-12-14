@@ -278,8 +278,6 @@ export const validateCommandSpec = (spec: {
   );
 };
 
-export const isCanonicalLandoCommandId = (commandId: string): boolean => /^(app|apps|meta):/.test(commandId);
-
 export const formatCommandError = (
   input: ProjectedFailure & {
     readonly commandId: string;
