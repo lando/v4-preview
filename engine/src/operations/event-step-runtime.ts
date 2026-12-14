@@ -25,6 +25,7 @@ import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import type { ToolingStepLeaf } from "../tooling/step-program.ts";
 import type {
@@ -205,6 +206,7 @@ const runInvocation = Effect.fnUntraced(function* (
   } = {},
 ) {
   const runtime = yield* toolingRuntime(tool);
+  const scratch = yield* inlineScratchInvocation(options.plan);
   const compiled =
     invocationOptions.compiled ??
     (yield* compileToolingInvocations({
@@ -220,6 +222,7 @@ const runInvocation = Effect.fnUntraced(function* (
         path: toolingSourcePathForPlan(options.plan, tool),
         task: tool,
       },
+      ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
       ...(invocationOptions.user === undefined ? {} : { user: invocationOptions.user }),
       ...(invocationOptions.env === undefined ? {} : { env: invocationOptions.env }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -290,8 +293,15 @@ const runTask = Effect.fnUntraced(function* (
 ) {
   const startedAt = yield* Clock.currentTimeMillis;
   const task = effectiveToolingForPlan(options.plan)?.[leaf.task];
+  const scratch = yield* inlineScratchInvocation(options.plan);
   const variableRedaction = yield* options.redactorFor({ env: [leaf.vars] });
   if (task === undefined) {
+    if (scratch !== undefined)
+      return yield* new ToolingCompileError({
+        message: `Unknown scratch event tooling task: ${leaf.task}.`,
+        tool: leaf.task,
+        remediation: "Declare the task in the supplied scratch configuration.",
+      });
     if (options.hostRunner === undefined)
       return yield* Effect.fail(
         new ToolingCompileError({
@@ -344,6 +354,7 @@ const runTask = Effect.fnUntraced(function* (
     lookupKey: leaf.task,
     task: client.task,
     source: { path: toolingSourcePathForPlan(options.plan, leaf.task), task: leaf.task },
+    ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
   const runtime = yield* toolingRuntime(leaf.task);
