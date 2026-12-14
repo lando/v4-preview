@@ -62,6 +62,7 @@ const typedOption = (descriptor: RecipeOptionType, value: unknown): unknown => {
 export const typedInitAnswers = (
   types: Readonly<Record<string, RecipeOptionType>>,
   values: PromptAnswers,
+  prompts: readonly RecipePrompt[],
 ): PromptAnswers =>
   Object.fromEntries(
     Object.entries(values).map(([name, value]) => {
@@ -74,7 +75,9 @@ export const typedInitAnswers = (
           promptType: descriptor.kind,
           issue: "Option does not match its declared type.",
           message: `Invalid answer for recipe option ${name}.`,
-          remediation: "Supply a value matching the recipe option descriptor.",
+          remediation:
+            prompts.find((prompt) => prompt.name === name)?.validate?.message ??
+            "Supply a value matching the recipe option descriptor.",
         });
       return [name, typed];
     }),

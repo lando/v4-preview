@@ -150,7 +150,7 @@ export const prepareInitApp = async (
     options.destination ?? cwd,
   );
   const presetAnswers = await composeAnswers(options, prompts);
-  typedInitAnswers(manifest.snapshot.optionTypes, stripSecretInitAnswers(prompts, presetAnswers));
+  typedInitAnswers(manifest.snapshot.optionTypes, stripSecretInitAnswers(prompts, presetAnswers), prompts);
   const reviewEligible =
     options.yes !== true &&
     options.nonInteractive !== true &&
@@ -179,6 +179,7 @@ export const prepareInitApp = async (
   const publicAnswers = typedInitAnswers(
     compiled.snapshot.optionTypes,
     stripSecretInitAnswers(prompts, collected),
+    prompts,
   );
   const appName = collected[APP_NAME_PROMPT];
   if (typeof appName !== "string" || appName === "") {
