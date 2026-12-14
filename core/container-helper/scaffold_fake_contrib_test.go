@@ -66,6 +66,16 @@ func fakeContribComposer(args []string, env map[string]string) int {
 			}
 		}
 		writeFakeJSON(path, manifest)
+	case "config":
+		path := filepath.Join(dir, "composer.json")
+		manifest := readFakeJSON(path)
+		key, value := args[len(args)-2], args[len(args)-1]
+		if value == "true" {
+			manifest[key] = true
+		} else {
+			manifest[key] = value
+		}
+		writeFakeJSON(path, manifest)
 	case "install":
 		if dir != env["LANDO_DRUPAL_CONTRIB_APP_ROOT"] || !isRegularFile(filepath.Join(dir, "composer.json")) {
 			return 2

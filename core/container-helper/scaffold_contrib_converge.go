@@ -26,16 +26,11 @@ func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) erro
 		return err
 	}
 	changes := planContribChanges(previous, desired, site)
-	composer := filepath.Join(o.appRoot, "composer.json")
-	needsDev := contribComposerNeedsDevStability(desired.Require["drush/drush"])
-	hasDev := false
-	if needsDev {
-		hasDev, err = contribComposerHasDevStability(composer)
-		if err != nil {
-			return err
-		}
+	stability, err := contribStabilityEdits(filepath.Join(o.appRoot, "composer.json"), desired)
+	if err != nil {
+		return err
 	}
-	if len(changes.names) == 0 && (!needsDev || hasDev) && drupalContribComplete(o.appRoot) {
+	if len(changes.names) == 0 && len(stability) == 0 && drupalContribComplete(o.appRoot) {
 		if built {
 			return nil
 		}
@@ -49,10 +44,11 @@ func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) erro
 	if err != nil {
 		return err
 	}
-	if err := applyContribDrushStability(composer, desired.Require["drush/drush"]); err != nil {
+	if err := s.contribComposerConfig(o.appRoot, stability); err != nil {
 		return errors.Join(err, manifests.restore())
 	}
-	if needsDev && !hasDev && len(changes.names) == 0 {
+	if len(stability) > 0 && len(changes.names) == 0 {
+		// Only the stability changed, so Drush resolves again with it.
 		changes.names = []string{"drush/drush"}
 	}
 	if err := s.applyContribChanges(changes); err != nil {

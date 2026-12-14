@@ -8,9 +8,13 @@ import (
 
 var drupalMajorPattern = regexp.MustCompile(`^[0-9]+$`)
 
-// drupalDrushConstraint is the Drush range that still ships site:install on
-// Drupal 10 and 11. Contrib maps Drupal 12 to a different Drush constraint.
-const drupalDrushConstraint = "^12.5 || ^13.8"
+// Drush ranges that still ship site:install. Drush 13 does not install on
+// Drupal 12 and Drush 15 has no site:install, so Drupal 12 uses Drush's
+// unreleased 14.x branch.
+const (
+	drupalDrushConstraint   = "^12.5 || ^13.8"
+	drupal12DrushConstraint = "^14@dev"
+)
 
 func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int {
 	if len(args) == 0 || !drupalMajorPattern.MatchString(args[0]) {
