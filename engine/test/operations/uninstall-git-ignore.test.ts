@@ -6,7 +6,11 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { planGitGlobalIgnore } from "../../src/services/git-global-ignore.ts";
-import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
+import {
+  makeDarwinDefaultUninstallRoots,
+  makeUninstallRoots,
+  sandboxUninstallOptions,
+} from "./uninstall-support.ts";
 
 test.skipIf(!Bun.which("git") || process.platform === "win32").each(["read-only", "outside home", "symlink"])(
   "purge preserves personal rules in an uneditable global excludes file (%s)",
@@ -166,6 +170,61 @@ test
       );
       expect(existsSync(sentinel)).toBe(phase === "config");
       expect(existsSync(roots.userDataRoot)).toBe(false);
+    } finally {
+      await rm(roots.root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("git"))(
+  "purge reports blocked cleanup on a combined data root and can retry with known Git excludes",
+  async () => {
+    const roots = makeDarwinDefaultUninstallRoots();
+    const bin = join(roots.root, "empty-path");
+    const git = join(roots.userConfRoot, "git");
+    const file = join(git, "ignore");
+    const data = join(roots.userDataRoot, "app-data.txt");
+    try {
+      expect(roots.userDataRoot).toBe(roots.userConfRoot);
+      await mkdir(git, { recursive: true });
+      await mkdir(bin);
+      await writeFile(file, "*.personal\n");
+      await writeFile(data, "test data");
+      const options = sandboxUninstallOptions(roots, {
+        env: { HOME: roots.root, PATH: bin, GIT_CONFIG_NOSYSTEM: "1" },
+        yes: true,
+        purge: true,
+      });
+      const run = (dryRun: boolean) =>
+        Effect.runPromise(
+          uninstall({ ...options, dryRun }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        );
+      const preview = await run(true);
+      expect(preview.steps.find((step) => step.id === "user-data-root")).toMatchObject({
+        status: "manual",
+        detail: expect.stringContaining("configuration and data share a directory"),
+      });
+      const result = await run(false);
+      expect(result.failed).toBe(true);
+      expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({ outcome: "failed" });
+      expect(await readFile(data, "utf8")).toBe("test data");
+      expect(await readFile(file, "utf8")).toBe("*.personal\n");
+
+      const retry = await Effect.runPromise(
+        uninstall({
+          ...options,
+          env: {
+            HOME: roots.root,
+            XDG_CONFIG_HOME: roots.userConfRoot,
+            PATH: process.env.PATH,
+            GIT_CONFIG_NOSYSTEM: "1",
+            ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          },
+        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+      );
+      expect(retry.failed).toBe(false);
+      expect(existsSync(data)).toBe(false);
+      expect(await readFile(file, "utf8")).toBe("*.personal\n");
     } finally {
       await rm(roots.root, { recursive: true, force: true });
     }

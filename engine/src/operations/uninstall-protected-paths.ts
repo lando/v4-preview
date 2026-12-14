@@ -104,7 +104,7 @@ export const assertPurgeTreeResolvable = async (target: string): Promise<void> =
 export const makePurgePathGuard = (
   registry: HostMaintenanceRegistryShape | undefined,
   input: HostUninstallInput,
-  gitProtectedPath?: string,
+  gitProtection?: { readonly path: string; readonly kind: "file" | "unknown" },
 ) => {
   const sources = (registry?.maintainers ?? []).flatMap((maintainer) => {
     const read = maintainer.uninstall?.protectedPaths;
@@ -121,14 +121,25 @@ export const makePurgePathGuard = (
           },
         ];
   });
-  if (sources.length === 0 && gitProtectedPath === undefined) return undefined;
+  if (sources.length === 0 && gitProtection === undefined) return undefined;
 
   return async (): Promise<PurgeProtection> => {
     try {
       const holes: ResolvedProtectedPath[] = [];
-      if (gitProtectedPath !== undefined) {
-        const canonical = await resolvePath(gitProtectedPath);
-        if (canonical !== undefined) holes.push({ path: gitProtectedPath, canonical });
+      if (gitProtection !== undefined) {
+        const canonical = await resolvePath(gitProtection.path);
+        if (canonical !== undefined) {
+          if (gitProtection.kind === "unknown") {
+            const data = await resolvePath(input.userDataRoot);
+            if (data !== undefined && isPathWithin(canonical, data)) {
+              throw unresolved(
+                "Git's global ignore file is unknown and Lando configuration and data share a directory.",
+                "Make Git available and fix its global ignore configuration, then rerun uninstall.",
+              );
+            }
+          }
+          holes.push({ path: gitProtection.path, canonical });
+        }
       }
       for (const source of sources) {
         const result = await Effect.runPromiseExit(Effect.suspend(() => source.read(source.input)));

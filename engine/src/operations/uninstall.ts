@@ -778,9 +778,12 @@ const buildUninstallPlanWithContributions = async (
       (root) =>
         isPathWithin(root, gitIgnorePath) || isPathWithin(canonicalRoot(root), canonicalRoot(gitIgnorePath)),
     );
-  // Unknown excludes location: protect the config root, not just the Git edit.
-  const gitProtectedPath =
-    gitIgnorePath === undefined ? userConfRoot : nestedIgnore ? gitIgnorePath : undefined;
+  const gitProtection =
+    gitIgnorePath === undefined
+      ? { kind: "unknown" as const, path: userConfRoot }
+      : nestedIgnore && typeof gitIgnorePath === "string"
+        ? { kind: "file" as const, path: gitIgnorePath }
+        : undefined;
   const checkProtectedPaths =
     mode === "purge"
       ? makePurgePathGuard(
@@ -790,7 +793,7 @@ const buildUninstallPlanWithContributions = async (
             userDataRoot,
             receipts,
           },
-          gitProtectedPath,
+          gitProtection,
         )
       : undefined;
   const recursiveTargets = new Map<string, readonly string[]>();
