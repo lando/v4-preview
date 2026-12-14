@@ -235,7 +235,7 @@ const renderFiles = (input: PluginScaffoldPlanInput, manifest: AuthoredPluginMan
   "test/plugin.test.ts": renderTest(manifest.name),
   "tsconfig.json": renderTsconfig(),
   "README.md": renderReadme(input),
-  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n",
+  ".gitignore": "node_modules/\ndist/\n.tsbuildinfo\n.lando-plugin-build/\n.lando-plugin-build.lck\n",
 });
 
 /** Render once without touching disk. Materialization only writes these built-in files. */

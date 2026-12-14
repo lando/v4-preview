@@ -9,7 +9,8 @@ import { type NpmRegistryConfig, loadNpmRegistryConfig } from "../../recipes/npm
 import { publishWithCredential } from "./npm-publish-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { pluginBuild } from "./plugin-build";
-import { isArtifactStale, listOutputs, outputDirectoryExists } from "./plugin-build-files";
+import { isArtifactStale, listOutputs } from "./plugin-build-files";
+import { assertPluginBuildSettled, withPluginArtifact } from "./plugin-build-output";
 import { entriesFromExports, readPackageJson } from "./plugin-build-package";
 import { resolvePluginPackageRoot } from "./plugin-package-root";
 import { pluginTest } from "./plugin-test";
@@ -184,11 +185,13 @@ export const pluginPublish = Effect.fn("PluginPublish.publish")(function* (
     // Reusing a fresh `dist/` skips build and test, so the project pins and the vendored
     // SDK are validated here instead: a replaced archive never reaches a publish.
     yield* validatePluginAuthoring(pluginRoot);
-    const stale = yield* Effect.promise(() => isArtifactStale(pluginRoot, sources));
+    if (dryRun) yield* assertPluginBuildSettled(pluginRoot);
+    const stale = yield* isArtifactStale(pluginRoot, sources);
     let rebuilt = false;
     if (stale) {
       const build = yield* pluginBuild({
         cwd: pluginRoot,
+        recoverPending: !dryRun,
         ...bunOptions,
       });
       rebuilt = true;
@@ -219,36 +222,38 @@ export const pluginPublish = Effect.fn("PluginPublish.publish")(function* (
       }
     }
 
-    const packageContents = (yield* Effect.promise(() => outputDirectoryExists(pluginRoot)))
-      ? yield* Effect.promise(() => listOutputs(pluginRoot))
-      : [];
-
-    let published = false;
-    let exitCode = 0;
-    if (!dryRun) {
-      const credential = npmConfig.credentialFor(registry, registry);
-      if (credential === undefined) {
-        return yield* Effect.fail(
-          new PluginPublishAuthError({
-            message: `No registry auth for ${registry} in ${npmConfig.path}.`,
-            remediation: npmConfig.authRemediation(registry),
-            registry,
-          }),
-        );
-      }
-      const publish = yield* publishWithCredential(
-        credential,
-        { registry, packageName: typeof pkg.name === "string" ? pkg.name : manifest.name, tag },
-        {
-          cwd: join(pluginRoot, "dist"),
-          verb: "publish",
-          callerSubsystem: `plugin-authoring:meta:plugin:publish:${manifest.name}`,
-          ...bunOptions,
-        },
-      );
-      exitCode = publish.exitCode;
-      published = exitCode === 0;
+    const credential = dryRun ? undefined : npmConfig.credentialFor(registry, registry);
+    if (!dryRun && credential === undefined) {
+      return yield* new PluginPublishAuthError({
+        message: `No registry auth for ${registry} in ${npmConfig.path}.`,
+        remediation: npmConfig.authRemediation(registry),
+        registry,
+      });
     }
+    const { packageContents, published, exitCode } = yield* withPluginArtifact(pluginRoot, dryRun, (root) =>
+      Effect.gen(function* () {
+        const packageContents = yield* Effect.tryPromise({
+          try: () => listOutputs(root),
+          catch: () =>
+            new PluginPublishValidationError({
+              message: "Unable to list the files in the built plugin.",
+              remediation: "Check that dist is readable and retry publishing.",
+            }),
+        });
+        if (credential === undefined) return { packageContents, published: false, exitCode: 0 };
+        const publish = yield* publishWithCredential(
+          credential,
+          { registry, packageName: typeof pkg.name === "string" ? pkg.name : manifest.name, tag },
+          {
+            cwd: join(root, "dist"),
+            verb: "publish",
+            callerSubsystem: `plugin-authoring:meta:plugin:publish:${manifest.name}`,
+            ...bunOptions,
+          },
+        );
+        return { packageContents, published: publish.exitCode === 0, exitCode: publish.exitCode };
+      }),
+    );
 
     yield* publishCompleteEvent(published, exitCode);
 

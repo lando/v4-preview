@@ -10,10 +10,13 @@ tags: [docs, cli, template, git]
 
 `lando create` writes files from a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview either without approval. Writing files from Git requires your approval each time.
 
-Looking for a starter that ships with Lando? Run `lando templates` to list them, or
-follow [Create a Drupal module](../../../templates/drupal-module/README.mdx) to use one by name.
+Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
+In a script, run `lando templates` to list bundled IDs and pass one to `lando create`. See
+[Create a Drupal module](../../../templates/drupal-module/README.mdx) for an example.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
+
+Use `--describe` to see the questions before choosing answers. Use `--dry-run` to preview the files with those answers. Run them separately.
 
 For a nested local template, use `./starters/site`. On Windows, `starters\site` also works. Without the `./` prefix, `starters/site` names a GitHub repository.
 
@@ -114,10 +117,18 @@ const fs = yield* Effect.promise(() => import("node:fs/promises"));
 const repo = join(context.testDir, "starters");
 const site = join(repo, "site");
 const write = (path: string, data: string | Uint8Array) => Effect.promise(() => Bun.write(join(site, path), data));
-const manifest = ["id: site", "title: Site", "description: A starter page", "version: 1.0.0", "questions:", "  - name: title", "    type: text", "    message: Page title", "    default: Home", ""].join("\n");
+const manifest = [
+  "id: site", "title: Site", "description: A starter page", "version: 1.0.0", "questions:",
+  "  - name: title", "    type: text", "    message: Page title", "    default: Home",
+  "  - name: name", "    type: text", "    message: Site label", "    default: Default label", "    flag: site-name",
+  "  - name: subtitle", "    type: text", "    message: Subtitle", "    default: Details", "    flag: page-subtitle",
+  "  - name: output", "    type: text", "    message: Output label", "    default: Standard", "    flag: format", "",
+].join("\n");
 yield* write("template.yml", manifest);
 yield* write("files/README.md.tmpl", "# {{ answers.title }}\n");
 yield* write("files/assets/icon.bin", new Uint8Array([0, 255, 32]));
+yield* write("files/label.txt.tmpl", "{{ answers.name }}");
+yield* write("files/subtitle.txt.tmpl", "{{ answers.subtitle }} - {{ answers.output }}");
 yield* write("template.ts", "throw new Error('Do not load template code')");
 const git = (...args: string[]) => Effect.promise(async () => {
   const child = Bun.spawn(["git", ...args], { cwd: repo, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: {
@@ -148,12 +159,52 @@ const invoke = (args: string) => Effect.gen(function* () {
   expect(body.command).toBe("apps:create");
   return body;
 });
-const command = "create " + locator + " demo --answer title=Welcome";
+const demo = "create " + locator + " demo";
+const answers = { title: "Welcome", name: "Public", subtitle: "Details", output: "Standard" };
+const generic = Object.entries(answers).map(([key, value]) => "--answer " + key + "=" + value).join(" ");
+const remaining = "--answer name=Public --answer output=Standard";
+const namedFlags = "--title=Welcome --page-subtitle=Details " + remaining;
+const command = demo + " " + generic;
 const described = yield* invoke("apps:create " + locator + " --describe");
-expect(described.result).toMatchObject({ status: "described", source: { kind: "git", commit, subdir: "site" }, questions: [{ name: "title", default: "Home" }] });
+expect(described.result).toMatchObject({ status: "described", source: { kind: "git", commit, subdir: "site" } });
+expect(described.result.questions).toEqual([
+  { name: "title", address: "title", flag: "title", type: "text", message: "Page title", default: "Home" },
+  { name: "name", address: "name", type: "text", message: "Site label", default: "Default label" },
+  { name: "subtitle", address: "subtitle", flag: "page-subtitle", type: "text", message: "Subtitle", default: "Details" },
+  { name: "output", address: "output", type: "text", message: "Output label", default: "Standard" },
+]);
+const description = yield* context.runCli(["lando", "create", locator, "--describe"]);
+expect(description.exitCode, description.stderr).toBe(0);
+expect(description.stdout).toContain("--title: Page title");
+expect(description.stdout).toContain("--answer name=…: Site label");
+expect(description.stdout).toContain("--page-subtitle: Subtitle");
+expect(description.stdout).toContain("--answer output=…: Output label");
 const planned = yield* invoke(command + " --dry-run");
-expect(planned.result).toMatchObject({ status: "planned", files: [{ path: "README.md", rendered: true, byteLength: 10 }, { path: "assets/icon.bin", rendered: false, byteLength: 3 }] });
+expect(planned.result).toMatchObject({ status: "planned", files: [
+  { path: "README.md", rendered: true, byteLength: 10 },
+  { path: "assets/icon.bin", rendered: false, byteLength: 3 },
+  { path: "label.txt", rendered: true, byteLength: 6 },
+  { path: "subtitle.txt", rendered: true, byteLength: 18 },
+] });
 expect(JSON.stringify(planned)).not.toContain("Welcome");
+yield* Effect.promise(() => Bun.write(join(context.testDir, "answers.json"), JSON.stringify(answers)));
+for (const form of ["--title Welcome --page-subtitle Details " + remaining, namedFlags, "--answers answers.json"]) {
+  const alternate = yield* invoke(demo + " " + form + " --dry-run");
+  expect(alternate.result.files).toEqual(planned.result.files);
+}
+const missing = Bun.pathToFileURL(join(context.testDir, "missing-source")).href;
+for (const [args, message] of [
+  [[locator, "demo", "--unknown=No"], "Unknown template flag --unknown."],
+  [[locator, "demo", "--title"], "Missing value for --title."],
+  [[locator, "demo", "--site-name=NotAllowed"], "Unknown template flag --site-name."],
+  [[locator, "demo", "--subtitle=NotTheFlag"], "Unknown template flag --subtitle."],
+  [[missing, "demo", "--answer", "title=A", "--answer", "title=B"], "Invalid or duplicate template answer."],
+  [[missing, "demo", "--answers", "missing-answers.json"], "Expected a JSON file of string answers."],
+] as const) {
+  const refused = yield* context.runCli(["lando", "create", ...args, "--format=json"]);
+  expect(refused.exitCode).not.toBe(0);
+  expect(refused.stdout).toContain(message);
+}
 expect((yield* invoke(command + " --no-interactive")).error._tag).toBe("TemplateConsentRequiredError");
 expect((yield* invoke("create " + url + "#site demo --yes")).error._tag).toBe("TemplateManifestError");
 expect((yield* invoke("create " + url + "#../site demo --yes")).error._tag).toBe("TemplateSourceError");
@@ -161,9 +212,14 @@ const badUrl = yield* context.runCli("lando create https://user:fixture-credenti
 expect(JSON.parse(badUrl.stdout).error._tag).toBe("TemplateSourceError");
 expect(badUrl.stdout + badUrl.stderr).not.toContain("fixture-credential");
 expect(yield* Effect.promise(() => fs.readdir(context.testDir))).not.toContain("demo");
-const created = yield* invoke(command + " -y");
+const created = yield* invoke(demo + " " + namedFlags + " -y");
 expect(created.result).toMatchObject({ status: "created", consent: "yes", files: planned.result.files });
 const readme = join(context.testDir, "demo", "README.md");
+expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "demo", "label.txt")).text())).toBe("Public");
+expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "demo", "subtitle.txt")).text())).toBe("Details - Standard");
+const named = yield* invoke("create " + locator + " --name named-site --answers answers.json --yes");
+expect(named.result.files).toEqual(planned.result.files);
+expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "named-site", "label.txt")).text())).toBe("Public");
 expect(yield* Effect.promise(() => Bun.file(readme).text())).toBe("# Welcome\n");
 expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "demo", "assets", "icon.bin")).bytes())).toEqual(new Uint8Array([0, 255, 32]));
 expect((yield* invoke("create " + locator + " demo --trust")).error._tag).toBe("TemplateTargetError");
@@ -188,13 +244,15 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --describe
 
 `@v1` selects a tag. You can also use a branch or a full commit. Leave it off for the repository's default branch. `#site` selects the directory that contains `template.yml`. Omit it if the template is at the repository root. Keep credentials out of the URL.
 
-Suppose the template asks for a text answer named `title`. Pass it with `--answer` and repeat the flag for other questions:
+Suppose `--describe` lists `--title`. Use that flag to answer the question. If a question uses a reserved name like `name`, use `--answer name=value` instead; `--name` still selects the project directory. You can also use `--answer title=Welcome` or pass a JSON answer file with `--answers`.
 
 ```sh
-lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer title=Welcome --dry-run --format=json
+lando create 'https://github.com/your-team/starters.git@v1#site' demo --title=Welcome --dry-run --format=json
 ```
 
 `--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit.
+
+If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths.
 
 ## Approve and write a Git template
 
@@ -222,6 +280,8 @@ questions:
     message: Page title
     default: Home
 ```
+
+A text question may provide a different CLI spelling with `flag: page-title`. The answer is still `title` in `--answer title=Welcome`, answer files, and template expressions. If the question name or flag is reserved, use `--answer` instead.
 
 Put `# {{ answers.title }}` in `files/README.md.tmpl`. The example creates `demo/README.md` with the heading `# Welcome`. Only `.tmpl` files render as UTF-8. They can read `answers`, `template.id`, `template.version`, `destination.name`, `destination.path` and `mode` (`new`), not your environment. Other ordinary files copy byte for byte.
 

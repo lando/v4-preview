@@ -228,6 +228,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
   },
   {
+    feature: "doctor-template-runs",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+  },
+  {
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],

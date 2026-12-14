@@ -45,25 +45,27 @@ export const DescribedQuestion = TemplateQuestion.mapFields(
   // The choices check applies unchanged to the projected choice fields.
   { unsafePreserveChecks: true },
 );
-type DescribedQuestion = typeof DescribedQuestion.Type;
-
 const questionFlag = (question: TemplateQuestion) => {
   const key = question.flag ?? question.name;
-  return reserved.has(key) ? undefined : key;
+  return reserved.has(question.name) || reserved.has(key) ? undefined : key;
 };
 
-export const describeQuestions = Effect.fnUntraced(function* (source: CompiledTemplateSource) {
-  const questions: DescribedQuestion[] = [];
-  const known = new Map<string, DescribedQuestion>();
-  for (const declaration of source.questions) {
+type NamedQuestion = Pick<TemplateQuestion, "name" | "type">;
+
+export const describeQuestions = Effect.fnUntraced(function* <Q extends TemplateQuestion>(
+  declarations: readonly Q[],
+) {
+  const questions = declarations.map((declaration) => {
     const question = Struct.pick(declaration, describedKeys);
     const flag = questionFlag(declaration);
-    const description = { ...question, address: question.name, ...(flag ? { flag } : {}) };
-    if (flag) {
-      if (known.has(flag)) return yield* Effect.fail(invalidManifest(`Duplicate question flag --${flag}.`));
-      known.set(flag, description);
-    }
-    questions.push(description);
+    return { ...question, address: declaration.name, ...(flag ? { flag } : {}) };
+  });
+  const known = new Map<string, NamedQuestion>();
+  for (const question of questions) {
+    if (!question.flag) continue;
+    if (known.has(question.flag))
+      return yield* Effect.fail(invalidManifest(`Duplicate question flag --${question.flag}.`));
+    known.set(question.flag, question);
   }
   return { questions, known };
 });
@@ -76,23 +78,20 @@ export const templateUsageError = (operation: TemplateOperation, message: string
     message,
     remediation:
       operation === "create-git"
-        ? "Run lando create <git-locator> --describe to check question names."
+        ? "Run lando create <git-locator> --describe to check question names and flags."
         : "Run lando create ./template --describe to check question names and flags.",
   });
 
-export const templateArguments = Effect.fnUntraced(function* (
-  known: ReadonlyMap<string, DescribedQuestion>,
-  {
-    flags,
-    tokens,
-    cwd,
-    operation,
-  }: {
-    readonly flags: Readonly<Record<string, unknown>>;
-    readonly tokens: readonly string[];
-    readonly cwd: string;
-    readonly operation: TemplateOperation;
-  },
+interface TemplateArgumentInput {
+  readonly flags: Readonly<Record<string, unknown>>;
+  readonly tokens: readonly string[];
+  readonly cwd: string;
+  readonly operation: TemplateOperation;
+}
+
+export const bindTemplateTokens = Effect.fnUntraced(function* (
+  known: ReadonlyMap<string, NamedQuestion>,
+  { tokens, operation }: Pick<TemplateArgumentInput, "tokens" | "operation">,
 ) {
   const usage = (message: string) => templateUsageError(operation, message);
   const named = new Map<string, string>();
@@ -120,6 +119,15 @@ export const templateArguments = Effect.fnUntraced(function* (
       question.type === "multiselect" && previous !== undefined ? `${previous},${value}` : value,
     );
   }
+  return { destination, named: Object.fromEntries(named) };
+});
+
+export const readTemplateAnswers = Effect.fnUntraced(function* ({
+  flags,
+  cwd,
+  operation,
+}: Omit<TemplateArgumentInput, "tokens">) {
+  const usage = (message: string) => templateUsageError(operation, message);
   const file = stringFlag(flags, "answers");
   const fromFile =
     file === undefined
@@ -140,16 +148,23 @@ export const templateArguments = Effect.fnUntraced(function* (
       remediation: "Pass each answer once as --answer key=value.",
     });
   if (pairs.some((pair) => pair.indexOf("=") < 1)) return yield* usage("Use --answer key=value.");
-  const explicit = { ...fromFile, ...supplied, ...Object.fromEntries(named) };
   return {
-    destination,
-    explicit,
+    explicit: { ...fromFile, ...supplied },
     ...resolveInteractivityGate({
       yes: flags.yes === true,
       interactive: flags.interactive === true,
       noInteractive: flags["no-interactive"] === true || flags.format === "json",
     }),
   };
+});
+
+export const templateArguments = Effect.fnUntraced(function* (
+  known: ReadonlyMap<string, NamedQuestion>,
+  input: TemplateArgumentInput,
+) {
+  const { destination, named } = yield* bindTemplateTokens(known, input);
+  const { explicit, ...interaction } = yield* readTemplateAnswers(input);
+  return { destination, explicit: { ...explicit, ...named }, ...interaction };
 });
 
 export const projectName = (flags: Readonly<Record<string, unknown>>) => {

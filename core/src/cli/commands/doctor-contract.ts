@@ -25,6 +25,7 @@ export const DOCTOR_SECTION_IDS = [
   "accelerated-starts",
   "lando-roots",
   "state-compatibility",
+  "template-runs",
   "missing-app-roots",
   "orphaned-volume-snapshots",
   "legacy-snapshot-catalogs",

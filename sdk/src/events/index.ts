@@ -5,6 +5,7 @@ export * from "./cli.ts";
 export * from "./data.ts";
 export * from "./deprecation.ts";
 export * from "./download.ts";
+export * from "./execution.ts";
 export * from "./global.ts";
 export * from "./host-proxy.ts";
 export * from "./http-call.ts";

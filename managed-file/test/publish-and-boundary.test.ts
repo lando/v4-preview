@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { makeManagedFileBatches } from "../src/batch.ts";
 import { BATCH_JOURNAL_KEY } from "../src/batch-journal.ts";
 import { managedStateDirForRoot, publishSingleFile } from "../src/publish-index.ts";
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
@@ -35,6 +36,52 @@ test("publishSingleFile updates one file with a verified backup and leaves no jo
   expect(await readFile(join(appRoot, result.backup ?? ""), "utf8")).toBe(before);
   expect(await Effect.runPromise(boundary.pending(appRoot))).toBeNull();
 });
+
+test("transaction-only backups protect an interrupted generated-file commit without adding output files", async () => {
+  const { appRoot } = await fixture();
+  const dataRoot = join(appRoot, ".private");
+  const dist = join(appRoot, "dist");
+  await mkdir(dataRoot);
+  await mkdir(dist);
+  await writeFile(join(dist, "index.js"), "old bundle");
+  await writeFile(join(dist, "legacy.js"), "old chunk");
+  const options = {
+    journalRoot: () => dataRoot,
+    privateFileAccess: ownerOnlyFileAccess,
+    backupRetention: "transaction" as const,
+  };
+  const interrupted = makeManagedFileBatches({
+    ...options,
+    checkpoint: (point, index) =>
+      point === "after-mutation" && index === 0 ? Effect.fail("simulated interruption") : Effect.void,
+  });
+
+  expect(
+    await failure(
+      interrupted.run({
+        appRoot,
+        operations: [
+          { kind: "write", path: "dist/index.js", content: "new bundle" },
+          { kind: "remove", path: "dist/legacy.js" },
+        ],
+      }),
+    ),
+  ).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "checkpoint", phase: "commit" });
+  const pending = await scoped(interrupted.pending(appRoot));
+  expect(pending?.state).toBe("committing");
+  const backup = pending?.backups.find((path) => path.endsWith("0.before"));
+  if (backup === undefined) throw new Error("Expected a private staged backup");
+  expect(backup.replaceAll("\\", "/")).toMatch(/^\.private\//u);
+  expect(await readFile(join(appRoot, backup), "utf8")).toBe("old bundle");
+  expect((await readdir(dist)).sort()).toEqual(["index.js", "legacy.js"]);
+
+  const resumed = makeManagedFileBatches(options);
+  await scoped(resumed.recover(appRoot));
+  expect(await scoped(resumed.pending(appRoot))).toBeNull();
+  expect(await readdir(dist)).toEqual(["index.js"]);
+  expect(await readFile(join(dist, "index.js"), "utf8")).toBe("new bundle");
+  await expect(lstat(join(appRoot, backup))).rejects.toMatchObject({ code: "ENOENT" });
+}, 20_000);
 
 test("publishSingleFile rejects expectedBefore mismatch without mutating the target", async () => {
   const { appRoot, dataRoot } = await fixture();

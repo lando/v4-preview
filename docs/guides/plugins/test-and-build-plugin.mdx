@@ -59,10 +59,24 @@ reported and rerun. The envelope shape and the other failure tags are in
 lando meta:plugin:build
 ```
 
-Build reads `package.json` `exports`, compiles those entrypoints to `./dist` as
-ESM for Bun, emits declaration files, then writes `dist/package.json`. Nested
-`dist/` under a source export tree, or `package.json` `exports` that mix source
-and dist entrypoints, are rejected rather than built.
+Build reads `package.json` `exports` and stages the Bun bundles and declarations
+before updating `dist/`. A compiler failure leaves the last successful output
+alone. On rebuild, Lando removes stale files only when its local build receipt
+proves they are unchanged generated outputs. Files you added are left alone
+unless they conflict with a new output. If Lando reports a conflict, move the
+listed files out of `dist/` and rerun the build. This also keeps edited files
+from an earlier build out of the next package.
+
+Nested `dist/` under a source export tree, or `package.json` `exports` that mix
+source and dist entrypoints, are rejected rather than built. Lando keeps local
+build state in `.lando-plugin-build/` and uses `.lando-plugin-build.lck` to
+coordinate publication. Neither belongs in the published artifact. Publish
+won't use an incomplete build. If Lando reports one, let a running build
+finish or rerun the build command after an interruption.
+
+If Lando says the build receipt is malformed or belongs to another checkout,
+leave `dist/` and `.lando-plugin-build/` intact. Restore a known-good receipt for
+this checkout and its outputs, or build in a separate clean checkout.
 
 The published metadata lists your other runtime dependencies but leaves out the
 scaffold's local `@lando/sdk` and `effect` development dependencies. Lando

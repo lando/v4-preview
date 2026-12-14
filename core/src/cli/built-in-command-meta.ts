@@ -1365,6 +1365,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "accelerated-starts",
           "lando-roots",
           "state-compatibility",
+          "template-runs",
           "missing-app-roots",
           "orphaned-volume-snapshots",
           "legacy-snapshot-catalogs",
@@ -1930,6 +1931,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "plugins",
     topLevelAlias: ["templates", "templates:list"],
     aliases: ["templates", "templates:list"],
+    mcpAllowed: true,
   },
   {
     id: "meta:templates:describe",
