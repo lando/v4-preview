@@ -38,8 +38,10 @@ says so. The site's webroot is always `/app/web`.
 
 The site's `composer.json` lives in the volume, not in your repository. It
 requires `drupal/core-recommended` and `drupal/core-dev` at the recipe's
-`drupal` constraint, plus Drush and Drupal Coder. It also requires everything
-in your extension's `require` and `require-dev`, with your constraints. Lando
+`drupal` constraint, plus Drupal Coder and a Drush release that still has
+`site:install`: Drush 12.5 or 13 for Drupal 10 and 11, and Drush's 14.x branch
+for [Drupal 12](#change-the-drupal-core-constraint). It also requires everything in
+your extension's `require` and `require-dev`, with your constraints. Lando
 doesn't install your extension as a Composer package: Drupal finds it at the
 mounted path. Your extension's `composer.json` is never changed.
 
@@ -123,24 +125,42 @@ Composer.
 ## Change the Drupal core constraint
 
 Set `recipe.options.drupal` in `.lando.yml` to a Composer constraint, then
-restart or sync:
+restart. Drupal 12 needs PHP 8.5 or newer, so moving to it changes both
+options. Keep the rest of the `recipe:` block:
 
 ```yaml
 recipe:
   id: drupal-contrib
   options:
-    drupal: "^10"
+    php: "8.5"
+    drupal: "^12"
 ```
+
+Restart, then check the Drupal and Drush versions:
 
 ```sh
-lando drupal-contrib-sync
-lando composer show drupal/core-recommended
+lando restart
+lando drush status --field=drupal-version
+lando composer show drush/drush
 ```
 
-The sync moves `drupal/core-recommended` and `drupal/core-dev` to the new
-constraint and updates the rest of the site with them, because Drush and the
-test tools share Drupal's Symfony packages. This changes packages, not the
-database schema of an installed site.
+The restart moves the appserver to PHP 8.5. The sync then moves
+`drupal/core-recommended` and `drupal/core-dev` to the new constraint and
+updates the rest of the site with them, because Drush and the test tools share
+Drupal's Symfony packages. This changes packages, not the database schema of an
+installed site.
+
+Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so
+for Drupal 12 the sync requires Drush from its unreleased 14.x branch. That
+branch depends on packages with no stable release, so the sync also sets the
+site's Composer `minimum-stability` to `dev`. With `prefer-stable: true`, which
+the sync adds if the site lacks it, every other package stays on a stable
+release. Moving back to Drupal 11 leaves both settings in place.
+
+`lando phpunit` doesn't run on Drupal 12 yet. Drupal 12 release packages leave
+out core's test framework, so PHPUnit stops with
+`Cannot open bootstrap script "/app/web/core/tests/bootstrap.php"`. Follow
+[issue #3596](https://github.com/lando/v4-preview/issues/3596) for updates.
 
 ## Inspect the generated services
 
@@ -155,8 +175,8 @@ database schema of an installed site.
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
-`--answer=database=postgres:16`, or `--answer='drupal=^10'` when you want those
-instead.
+or `--answer=database=postgres:16` when you want those instead. For Drupal 12,
+pass `--answer=php=8.5 --answer='drupal=^12'`.
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`) and
 set `SIMPLETEST_BASE_URL` to `http://edge:{{ services.edge.port }}`. `edge` mounts the same `site`
@@ -242,7 +262,7 @@ service, site sync, and tooling. They do not download Drupal:
   <Scenario id="contrib-theme-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-contrib-theme" display="hello" />
-      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=^10" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=^12" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
@@ -261,6 +281,7 @@ service, site sync, and tooling. They do not download Drupal:
     <Step name="start">
       <Run command="lando start" />
       <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^11\\." } }} />
+      <Verify command="lando composer show drush/drush --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?13\\." } }} />
       <Verify command="lando phpunit tests/src/Unit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
       <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
     </Step>
@@ -270,7 +291,7 @@ service, site sync, and tooling. They do not download Drupal:
     </Step>
   </Scenario>
 
-  <Scenario id="extension-journey" layer="e2e" timeout={900000} render={false} reason="Exercise tests, linters, site install, dependency sync, and a core switch on a module checkout">
+  <Scenario id="extension-journey" layer="e2e" timeout={900000} render={false} reason="Exercise tests, linters, site install, and dependency sync on a module checkout">
     <Step name="init">
       <UseFixture name="example-module" />
       <Run command="lando init . --recipe drupal-contrib --name=contrib-journey --yes --answer=project=example" />
@@ -299,15 +320,38 @@ service, site sync, and tooling. They do not download Drupal:
       <Run command="lando drupal-contrib-sync" />
       <Verify command="lando composer show psr/clock --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"psr/clock\"" } }} />
     </Step>
-    <Hidden reason="Edit recipe.options.drupal through the mounted checkout, as a reader edits .lando.yml">
-      <Step name="set-core-constraint">
-        <Run command="lando exec appserver -- sed -i 's/drupal: .*/drupal: ^10/' .lando.yml" />
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="drupal-12-switch" layer="e2e" timeout={1200000} render={false} reason="Move a Drupal 11 site to PHP 8.5 and Drupal 12, then install it with Drush">
+    <Step name="init">
+      <UseFixture name="example-module" />
+      <Run command="lando init . --recipe drupal-contrib --name=contrib-twelve --yes --answer=project=example" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Edit recipe.options.php and recipe.options.drupal through the mounted checkout, as a reader edits .lando.yml">
+      <Step name="set-drupal-12">
+        <Run command="lando exec appserver -- sed -i -e '/php:/s/8.4/8.5/' -e 's/drupal: .*/drupal: ^12/' .lando.yml" />
       </Step>
     </Hidden>
-    <Step name="change-core-version">
+    <Step name="restart">
       <Run command="lando restart" />
-      <Verify command="lando composer show drupal/core-recommended --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?10\\." } }} />
+      <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^12\\." } }} />
+      <Verify command="lando composer show drush/drush" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 14\\.x-dev" } }} />
     </Step>
+    <Step name="install-site">
+      <Run command="lando drush site:install standard --db-url=mysql://lando:lando@database/contrib-twelve --site-name=Example --account-name=admin --account-mail=admin@example.com -y" />
+      <Verify command="lando drush status --field=bootstrap" expect={{ stdout: { regex: "Successful" } }} />
+      <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
+    </Step>
+    <Hidden reason="Tripwire for #3596: Drupal 12 release packages omit core/tests, so PHPUnit cannot bootstrap">
+      <Step name="phpunit-tripwire">
+        <Verify command="lando phpunit tests/src/Unit" expectExit={2} expect={{ stdout: { regex: "Cannot open bootstrap script" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />

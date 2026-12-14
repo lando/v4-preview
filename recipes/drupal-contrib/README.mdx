@@ -57,7 +57,8 @@ without restarting.
 ## Choose stack options
 
 Pass `--answer` for nginx plus FPM, another PHP, another database, or another
-core constraint. PHP 8.6 is a valid `--answer=php=8.6`.
+core constraint. PHP 8.6 is a valid `--answer=php=8.6`. Drupal 12 needs PHP 8.5
+or newer, so pair `--answer='drupal=^12'` with `--answer=php=8.5` or later.
 
 ```sh
 lando init . --recipe drupal-contrib --name=example --yes \
@@ -100,7 +101,7 @@ For dependency changes, switching Drupal core, and fixing a failed sync, see
   <Scenario id="non-default-options" render>
     <Step name="init">
       <Variable name="appName" value="drupal-contrib-nginx" display="example-theme" />
-      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=^10" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=^12" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
