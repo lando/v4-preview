@@ -134,7 +134,7 @@ test("a removed shadow warns once for its service, not again for the service's p
 });
 
 test.each([
-  ["authored storage", withMounts(appMount, { ...vendorShadow, origin: "authored", store: "custom" })],
+  ["unlisted store", withMounts(appMount, { ...vendorShadow, origin: "authored", store: "custom" })],
   ["a different derived store", withMounts(appMount, { ...vendorShadow, store: "dependency-environment" })],
   ["tmpfs", withMounts(appMount, { type: "tmpfs", target: vendorShadow.target, readOnly: false })],
   ["authored bind", withMounts(appMount, { ...bindMount, origin: "authored", target: vendorShadow.target })],
