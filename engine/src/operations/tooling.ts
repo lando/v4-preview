@@ -263,20 +263,24 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
 
   const events = yield* Effect.serviceOption(EventService);
   const usesContainer = requiresProvider(compiled.normalized);
-  // Bracket steps can target a container even when the body runs on the host.
-  const prepareContainerStep = yield* prepareToolingContainerStep(
-    { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
-    {
-      tool: options.name,
-      key: toolingLookupKey,
-      authored: authoredTaskNames.has(toolingLookupKey),
-      shape: client.task,
-    },
-    {
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.confirmParkedStart === undefined ? {} : { confirmParkedStart: options.confirmParkedStart }),
-    },
-  );
+  // Retained scratches exec only; ordinary tooling may start idle body or bracket targets.
+  const prepareContainerStep = inlineScratch
+    ? undefined
+    : yield* prepareToolingContainerStep(
+        { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+        {
+          tool: options.name,
+          key: toolingLookupKey,
+          authored: authoredTaskNames.has(toolingLookupKey),
+          shape: client.task,
+        },
+        {
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(options.confirmParkedStart === undefined
+            ? {}
+            : { confirmParkedStart: options.confirmParkedStart }),
+        },
+      );
   const run = withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
