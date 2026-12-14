@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { listAppStorage } from "@lando/engine/operations/storage-list";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { APP_CONFIG_MCP_UNSAFE_IDS } from "@lando/mcp/allowlist";
-import type { McpCommandEntry } from "@lando/mcp/registry";
+import { type McpCommandEntry, deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
@@ -527,6 +527,17 @@ describe("mcpFlagsFromParsed", () => {
 });
 
 describe("mcpRegistryFromBuiltIns", () => {
+  test("doctor neither advertises nor validates its CLI-only template-runs selector", () => {
+    const doctor = fullRegistry().commandEntries.find(({ spec }) => spec.id === "meta:doctor")?.spec;
+    if (doctor === undefined) throw new Error("missing MCP doctor");
+    expect(JSON.stringify(deriveToolInputSchema(doctor))).not.toContain("template-runs");
+    expect(() => validateToolInput(doctor, { flags: { section: ["template-runs"] } })).toThrow(
+      McpToolInputError,
+    );
+    expect(validateToolInput(doctor, { flags: { section: ["network-trust"] } }).flags).toEqual({
+      section: ["network-trust"],
+    });
+  });
   test("projects registered built-in command specs", () => {
     const spec = entry("app:info", "Show app info").spec;
     const registry = mcpRegistryFromBuiltIns([{ spec }]);

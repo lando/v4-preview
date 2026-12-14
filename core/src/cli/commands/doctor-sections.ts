@@ -29,6 +29,7 @@ import { orphanedSnapshotsDoctor } from "./doctor-orphaned-snapshots";
 import { rootOwnershipDoctor } from "./doctor-root-ownership";
 import { stateCompatibilityDoctor } from "./doctor-state-compatibility";
 import { subsystemDoctor } from "./doctor-subsystems";
+import { templateRunsDoctor } from "./doctor-template-runs";
 import { unusedVolumesDoctorChecks } from "./doctor-unused-volumes";
 import { appVersionConstraintsForReport } from "./doctor-version-constraint";
 
@@ -151,6 +152,15 @@ export const doctorSections = (input: {
     configSection({
       id: "state-compatibility",
       run: stateCompatibilityDoctor(redact).pipe(Effect.map((checks): DoctorSectionResult => ({ checks }))),
+    }),
+    configSection({
+      id: "template-runs",
+      // Owner-local paths are available only from the explicit CLI selector.
+      when: () => false,
+      run: templateRunsDoctor(redact).pipe(
+        Effect.provide(BunFileSystem.layer),
+        Effect.map((checks): DoctorSectionResult => ({ checks })),
+      ),
     }),
     runtimeSection({
       id: "missing-app-roots",
