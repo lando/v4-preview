@@ -327,3 +327,117 @@ export const readCheckpointManifest = async ({
     throw invalidSnapshot();
   }
 };
+
+type PathAssessment = {
+  readonly path: string;
+} & (
+  | { readonly status: "already-correct" }
+  | { readonly status: "conflicting"; readonly reason: "checkpoint-difference" }
+  | { readonly status: "unverified"; readonly reason: "not-captured" | "unsafe-or-unreadable" }
+);
+
+/**
+ * Verify retained bytes before comparing checkpoint entries. Directory results describe the
+ * directory itself, not its descendants. Omitted paths are never deletion
+ * candidates, even if a completed step reported creating them.
+ */
+export const inspectCheckpointRecovery = async (options: Parameters<typeof readCheckpointManifest>[0]) => {
+  const entries = await readCheckpointManifest(options);
+  const { root, signal } = options;
+  const children = new Map<string, ManifestEntry[]>();
+  for (const entry of entries) {
+    const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+    const siblings = children.get(parent) ?? [];
+    siblings.push(entry);
+    children.set(parent, siblings);
+  }
+
+  const paths: PathAssessment[] = [];
+  const conflict = (path: string) =>
+    paths.push({ path, status: "conflicting", reason: "checkpoint-difference" });
+  const unsafe = (path: string) => paths.push({ path, status: "unverified", reason: "unsafe-or-unreadable" });
+  const unavailable = (parent: string, report: (path: string) => void) => {
+    for (const entry of children.get(parent) ?? []) {
+      report(entry.path);
+      if (entry.kind === "directory") unavailable(entry.path, report);
+    }
+  };
+
+  const walk = async (parent: string, expected?: Stats): Promise<void> => {
+    signal?.throwIfAborted();
+    const absolute = parent === "" ? root : join(root, ...parent.split("/"));
+    await assertUnredirected(absolute);
+    const before = await fs.lstat(absolute);
+    if (!before.isDirectory() || (expected !== undefined && !sameContent(before, expected)))
+      throw new Error("Worktree directory changed during inspection.");
+    const remaining = new Set((await fs.readdir(absolute)).sort());
+    for (const entry of children.get(parent) ?? []) {
+      signal?.throwIfAborted();
+      const name = entry.path.slice(parent === "" ? 0 : parent.length + 1);
+      if (!remaining.delete(name)) {
+        conflict(entry.path);
+        if (entry.kind === "directory") unavailable(entry.path, conflict);
+        continue;
+      }
+      const path = join(absolute, name);
+      const start = paths.length;
+      try {
+        await assertUnredirected(path);
+        const info = await fs.lstat(path);
+        if (
+          info.isSymbolicLink() ||
+          (!info.isFile() && !info.isDirectory()) ||
+          (info.isFile() && info.nlink !== 1)
+        )
+          throw new Error("Unsafe worktree entry.");
+        // A newly introduced nested repository is outside checkpoint coverage.
+        if (info.isDirectory() && (await exists(join(path, ".git")))) throw new Error("Nested repository.");
+        if ((entry.kind === "directory") !== info.isDirectory()) {
+          conflict(entry.path);
+          if (entry.kind === "directory") unavailable(entry.path, unsafe);
+          continue;
+        }
+        const correctMode = (info.mode & 0o7777) === entry.mode;
+        const correctBytes =
+          entry.kind === "directory" ||
+          (await git.hashBlob({ object: await readRegular(path, info) })).oid === entry.oid;
+        if (correctMode && correctBytes) paths.push({ path: entry.path, status: "already-correct" });
+        else conflict(entry.path);
+        if (entry.kind === "directory") await walk(entry.path, info);
+      } catch {
+        signal?.throwIfAborted();
+        paths.length = start;
+        unsafe(entry.path);
+        if (entry.kind === "directory") unavailable(entry.path, unsafe);
+      }
+    }
+    // Do not open omitted paths or enumerate their descendants.
+    for (const name of remaining) {
+      if (name.toLowerCase() === ".git") continue;
+      paths.push({
+        path: parent === "" ? name : `${parent}/${name}`,
+        status: "unverified",
+        reason: "not-captured",
+      });
+    }
+    if (!sameContent(before, await fs.lstat(absolute)))
+      throw new Error("Worktree changed during inspection.");
+    await assertUnredirected(absolute);
+  };
+
+  try {
+    await walk("");
+  } catch {
+    signal?.throwIfAborted();
+    paths.length = 0;
+    unavailable("", unsafe);
+  }
+
+  // No production template step persists a path-level receipt tied to the run
+  // and checkpoint revision. Neither matching bytes nor drift establishes who
+  // changed a path, so this observation cannot authorize any recovery effect.
+  return {
+    entries,
+    assessment: { recovery: "unverified", reason: "no-run-bound-path-receipts", paths },
+  } as const;
+};

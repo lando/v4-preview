@@ -1,6 +1,6 @@
 import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { captureCheckpointTree, readCheckpointManifest } from "@lando/git/checkpoint";
+import { captureCheckpointTree, inspectCheckpointRecovery } from "@lando/git/checkpoint";
 import { isPathWithin } from "@lando/paths";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -115,7 +115,7 @@ export const readLockedTemplateCheckpoint = Effect.fnUntraced(function* (
       const info = await checkedDirectory(gitdir);
       await verifyAccess(gitdir, info, access);
       signal.throwIfAborted();
-      return await readCheckpointManifest({ root: destination, gitdir, checkpoint, signal });
+      return await inspectCheckpointRecovery({ root: destination, gitdir, checkpoint, signal });
     },
     () =>
       new TemplateRunStateError({

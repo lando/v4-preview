@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -870,11 +871,7 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
       // Exposed preview metadata is not the source of authority for inspection.
       Object.assign(grouped.recovery.checkpoint, { ref: "untrusted-preview" });
       const manifest = yield* journal.inspectRecoveryCheckpoint(grouped.observed);
-      expect(manifest).toEqual({
-        kind: "verified-checkpoint-manifest",
-        ref: groupedRef,
-        entries: manifest.entries,
-      });
+      expect(manifest).toMatchObject({ kind: "verified-checkpoint-manifest", ref: groupedRef });
       expect(manifest.entries.map(({ path }) => path)).toEqual([
         ".gitignore",
         "prefix.txt",
@@ -882,6 +879,20 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
         "tool.txt",
       ]);
       expect(JSON.stringify(manifest)).not.toContain("fixture");
+      expect(manifest.assessment).toMatchObject({
+        recovery: "unverified",
+        reason: "no-run-bound-path-receipts",
+      });
+      expect(manifest.assessment.paths).toContainEqual({
+        path: "first.txt",
+        status: "unverified",
+        reason: "not-captured",
+      });
+      expect(manifest.assessment.paths).toContainEqual({
+        path: "nested",
+        status: "unverified",
+        reason: "not-captured",
+      });
       expect(yield* journal.inspectRecoveryCheckpoint(grouped.observed)).toEqual(manifest);
       const whole = action(yield* journal.next(abort), "recovery-blocked");
       expect((yield* Effect.result(journal.inspectRecoveryCheckpoint(grouped.observed)))._tag).toBe(
@@ -889,10 +900,13 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
       );
       if (whole.recovery.checkpoint === undefined) throw new Error("Expected the whole-run checkpoint.");
       const initial = yield* journal.inspectRecoveryCheckpoint(whole.observed);
-      expect(initial).toEqual({
+      expect(initial).toMatchObject({
         kind: "verified-checkpoint-manifest",
         ref: whole.recovery.checkpoint.ref,
-        entries: initial.entries,
+      });
+      expect(initial.assessment).toMatchObject({
+        recovery: "unverified",
+        reason: "no-run-bound-path-receipts",
       });
       expect(initial.ref).not.toBe(manifest.ref);
       expect(initial.entries.map(({ path }) => path)).toEqual([".gitignore", "settings", "tool.txt"]);
@@ -907,6 +921,88 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
   expect(await treeFingerprint(snapshot)).toEqual(retained);
   expect(await treeFingerprint(destination)).toEqual(projectFiles);
 });
+
+test.skipIf(process.platform === "win32")(
+  "assesses mixed recovery paths without attributing drift or changing bytes",
+  async () => {
+    const { root, destination, path, run } = await fixture();
+    await mkdir(destination);
+    const file = (name: string) => join(destination, name);
+    await mkdir(file(".git"));
+    await writeFile(file(".git/index"), "original git metadata");
+    await writeFile(file(".gitignore"), "*.local\n");
+    await mkdir(file("empty"));
+    await mkdir(file("redirected"));
+    await writeFile(file("redirected/child"), "original child");
+    await mkdir(file("nested-after"));
+    await writeFile(file("nested-after/child"), "original child");
+    for (const name of ["correct", "changed", "missing", "mode", "linked", "hardlinked"])
+      await writeFile(file(name), "original", { mode: 0o644 });
+    await chmod(file("mode"), 0o644);
+    await writeFile(file("ignored.local"), "ignored original");
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "child"), "outside sentinel");
+    // The normal legacy journal contains no post-failure path ownership evidence.
+    await run(failedCapturedRun);
+    await writeFile(file("changed"), "unattributed change");
+    await rm(file("missing"));
+    await chmod(file("mode"), 0o600);
+    await rm(file("linked"));
+    await symlink(join(outside, "child"), file("linked"));
+    await rm(file("hardlinked"));
+    await link(join(outside, "child"), file("hardlinked"));
+    await writeFile(file("nested-after/.git"), "gitdir: elsewhere\n");
+    await rm(file("redirected"), { recursive: true });
+    await symlink(outside, file("redirected"), "dir");
+    await writeFile(file("empty/new"), "not in checkpoint");
+    await writeFile(file("ignored.local"), "ignored change");
+    await writeFile(file("new"), "unknown creator");
+
+    const snapshot = join(path, "..", "snapshot.git");
+    const original = await treeFingerprint(destination);
+    const retained = await treeFingerprint(snapshot);
+    const journalBytes = await readFile(path);
+    const sentinel = await treeFingerprint(outside);
+    await run((journal) =>
+      Effect.gen(function* () {
+        for (const request of [resume, abort]) {
+          const preview = action(yield* journal.next(request), "recovery-blocked");
+          const { assessment } = yield* journal.inspectRecoveryCheckpoint(preview.observed);
+          expect(assessment).toEqual({
+            recovery: "unverified",
+            reason: "no-run-bound-path-receipts",
+            paths: [
+              { path: ".gitignore", status: "already-correct" },
+              { path: "changed", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "correct", status: "already-correct" },
+              { path: "empty", status: "already-correct" },
+              { path: "empty/new", status: "unverified", reason: "not-captured" },
+              { path: "hardlinked", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "linked", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "missing", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "mode", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "nested-after", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "nested-after/child", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "redirected", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "redirected/child", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "ignored.local", status: "unverified", reason: "not-captured" },
+              { path: "new", status: "unverified", reason: "not-captured" },
+            ],
+          });
+          expect(yield* journal.next(request)).toMatchObject({
+            kind: "recovery-blocked",
+            drift: "unverified",
+          });
+        }
+      }),
+    );
+    expect(await treeFingerprint(destination)).toEqual(original);
+    expect(await treeFingerprint(snapshot)).toEqual(retained);
+    expect(await readFile(path)).toEqual(journalBytes);
+    expect(await treeFingerprint(outside)).toEqual(sentinel);
+  },
+);
 
 test("inspection rejects a stale journal revision and invalid retained metadata without modifying either tree", async () => {
   const { destination, path, run } = await fixture();
