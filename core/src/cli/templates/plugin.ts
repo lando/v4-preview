@@ -282,6 +282,6 @@ export const publishPluginFiles = (
         yield* Effect.scoped(batches.recover(root, { id: journal.id, state: journal.state }));
         if (journal.state === "committing") return [];
       }
-      return yield* publishInPlace(request, yield* checkDestination(root), batches);
+      return yield* publishInPlace(request, yield* checkDestination(root), batches, status === "missing");
     }),
   );

@@ -389,6 +389,38 @@ describe("interrupted plugin publication", () => {
       expect(await readFile(join(destination, output.path))).toEqual(Buffer.from(output.content));
   });
 
+  test("restarts the exact publication after the interrupted destination is moved away", async () => {
+    const { planned, first, last } = await interruptAfterFirstDependency();
+    const moved = join(root, "moved-plugin");
+    await rename(destination, moved);
+
+    const retried = await recoverPlan();
+    const result = await runApply(publishPluginFiles(destination, retried));
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: "Success" });
+    for (const output of planned.outputs)
+      expect(await readFile(join(destination, output.path))).toEqual(Buffer.from(output.content));
+    expect(await Bun.file(join(destination, last.path)).exists()).toBe(true);
+    expect(await Bun.file(join(moved, first.path)).exists()).toBe(true);
+    expect(await Bun.file(join(moved, last.path)).exists()).toBe(false);
+    expect(await journal()).toMatchObject({ _tag: "Success", value: null });
+  });
+
+  test("preserves a moved publication when the new plan does not match", async () => {
+    const { journal: pending, first, last } = await interruptAfterFirstDependency();
+    const moved = join(root, "moved-plugin");
+    await rename(destination, moved);
+
+    const changed = await recoverPlan(createSourceKit(), { description: "Different answers" });
+    expect(JSON.stringify(await runApply(publishPluginFiles(destination, changed)))).toContain(
+      "pending-transaction",
+    );
+    expect(await lstat(destination).catch(() => null)).toBeNull();
+    if (last.stageFile === undefined) throw new Error("Expected a pending stage file.");
+    expect(await Bun.file(join(pending.stagingDir, last.stageFile)).exists()).toBe(true);
+    expect(await Bun.file(join(moved, first.path)).exists()).toBe(true);
+    expect((await runApply(publishPluginFiles(destination, await recoverPlan())))._tag).toBe("Success");
+  });
+
   test("refuses unknown files within the partial kit, then retries after the user moves them", async () => {
     const interrupted = await interruptAfterFirstDependency();
     const competing = join(destination, "node_modules", "keep.txt");

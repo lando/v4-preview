@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { commandFailureCause, mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
@@ -266,6 +267,45 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     return journal.stagingDir === stagingDirectory(store.dir, journal.id);
   });
 
+  const restartEmptyCreate = Effect.fnUntraced(function* (
+    request: BatchRequest,
+    created: { readonly dev: bigint; readonly ino: bigint },
+  ) {
+    const root = yield* batchIO("cleanup", () => canonicalRoot(request.appRoot));
+    if (root !== request.appRoot) return yield* Effect.fail(batchError("path", "cleanup", { path: root }));
+    const store = yield* openBatchJournal({
+      root,
+      userDataRoot: options.journalRoot(),
+      createDirectory: false,
+      phase: "cleanup",
+      privateFileAccess: options.privateFileAccess,
+    });
+    if ((yield* store.read) === null) return;
+    const lock = yield* store.acquireLock("recover");
+    const journal = yield* store.read;
+    if (journal === null || journal.state === "staging") return;
+    if (!(yield* matchesEmptyCreate(journal, request)))
+      return yield* Effect.fail(batchError("pending-transaction", "cleanup", { path: root }));
+    yield* batchIO("cleanup", async () => {
+      const current = await lstat(root, { bigint: true });
+      if (
+        !current.isDirectory() ||
+        current.dev !== created.dev ||
+        current.ino !== created.ino ||
+        (await canonicalRoot(root)) !== root ||
+        (await readdir(root)).length !== 0
+      )
+        throw batchError("conflict", "cleanup", { path: root });
+    });
+    // A caller-created empty root has no partial targets to recover or remove.
+    // Only the exact matching private transaction is replaced.
+    yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
+    yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(
+      Effect.uninterruptible,
+    );
+    yield* store.finish(lock);
+  });
+
   return {
     prepare: (request: BatchRequest) => prepare(request).pipe(Effect.map(({ prepared }) => prepared)),
     commit: (prepared: PreparedBatch) => commitPrepared(prepared),
@@ -276,6 +316,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     ),
     readJournal,
     matchesEmptyCreate,
+    restartEmptyCreate,
     recover: recovery.recover,
     discard: recovery.discard,
     pending: recovery.pending,

@@ -251,6 +251,7 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
   request: BatchRequest,
   existed: boolean,
   coordinator?: Effect.Success<ReturnType<typeof templateBatches>>,
+  restartMissingCreate = false,
 ) {
   const root = request.appRoot;
   // A recursive mkdir cannot distinguish a newly created leaf from an adopted one.
@@ -272,9 +273,11 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
   if (!existed && created === undefined) yield* checkDestination(root);
   if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
   const batches = coordinator ?? (yield* templateBatches());
+  const restart = restartMissingCreate && created?.isDirectory() && created.ino !== 0n ? created : undefined;
   let prepared = false;
   const receipt = yield* Effect.scoped(
     Effect.gen(function* () {
+      if (restart !== undefined) yield* Effect.scoped(batches.restartEmptyCreate(request, restart));
       const batch = yield* batches.prepare(request);
       prepared = true;
       return yield* batches.commit(batch);
@@ -283,11 +286,12 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
     // The inner scope has cleaned its stages before this runs. Under the app
     // mutation lock, only discard our own empty leaf on a pre-commit failure;
     // retain any recovery journal, adopted root or independently added contents.
+    // A failed restart may remove its own empty leaf without touching the older journal.
     Effect.onExit((exit) =>
       Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
         ? Effect.gen(function* () {
             if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-            if ((yield* batches.readJournal(root)) !== null) return;
+            if (restart === undefined && (yield* batches.readJournal(root)) !== null) return;
             yield* Effect.tryPromise({
               try: async () => {
                 const current = await lstat(root, { bigint: true });
