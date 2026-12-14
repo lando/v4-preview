@@ -78,6 +78,7 @@ func TestDrupalScaffoldAdoptsBeforeWebrootValidation(t *testing.T) {
 	for _, webroot := range []string{".", "public/site", "absolute"} {
 		for _, composer := range []bool{false, true} {
 			fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+			writeFakePHP(t, fixture, "8.2")
 			configured := webroot
 			root := filepath.Join(fixture.appRoot, webroot)
 			if webroot == "absolute" {

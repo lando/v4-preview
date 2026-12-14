@@ -1,7 +1,6 @@
 package main
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,14 +13,14 @@ func completedContrib(t *testing.T, extension string) (*scaffoldFixture, string)
 	mount := contribTestMount(t, f, "module", "example", "type: module\n")
 	path := filepath.Join(mount, "composer.json")
 	writeContribTestFile(t, path, extension)
-	runContribSync(t, f, "^11")
+	runContribSync(t, f, "11")
 	clearContribCalls(t, f)
 	return f, path
 }
 
-func runContribSync(t *testing.T, f *scaffoldFixture, constraint string) {
+func runContribSync(t *testing.T, f *scaffoldFixture, version string) {
 	t.Helper()
-	if code := f.run(t, contribSyncCommand, "module", "example", constraint); code != 0 {
+	if code := f.run(t, contribSyncCommand, "module", "example", version); code != 0 {
 		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
 	}
 }
@@ -57,7 +56,7 @@ func TestDrupalContribSyncChangesCoreConstraint(t *testing.T) {
 			update := []string{wd, "update", "--with-all-dependencies", "--no-interaction"}
 			if mode == "fail-update" {
 				f.env["LANDO_TEST_COMPOSER_MODE"] = mode
-				code := f.run(t, contribSyncCommand, "module", "example", "^10")
+				code := f.run(t, contribSyncCommand, "module", "example", "10")
 				if code != 1 || !strings.Contains(f.stderr.String(), "lando drupal-contrib-sync") {
 					t.Fatalf("sync exited %d: %s", code, f.stderr.String())
 				}
@@ -67,10 +66,10 @@ func TestDrupalContribSyncChangesCoreConstraint(t *testing.T) {
 				clearContribCalls(t, f)
 				delete(f.env, "LANDO_TEST_COMPOSER_MODE")
 				// The failed run restored composer.json, so the retry makes the same edits again.
-				runContribSync(t, f, "^10")
+				runContribSync(t, f, "10")
 				assertContribCalls(t, f, prod, dev, update)
 			} else {
-				runContribSync(t, f, "^10")
+				runContribSync(t, f, "10")
 				assertContribCalls(t, f, prod, dev, update)
 			}
 			assertContribSiteMode(t, dir)
@@ -106,7 +105,7 @@ func TestDrupalContribSyncAddsDropsAndMovesOnlyManagedDependencies(t *testing.T)
 			writeFakeJSON(path, manifest)
 			writeContribTestFile(t, extension, tc.after)
 
-			runContribSync(t, f, "^11")
+			runContribSync(t, f, "11")
 
 			wd := "--working-dir=" + f.appRoot
 			assertContribCalls(t, f, append([]string{wd}, tc.edit...), []string{wd, "update", "--with-all-dependencies", "--no-interaction", "acme/module"})
@@ -123,7 +122,7 @@ func TestDrupalContribSyncInstallsMissingVendor(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.appRoot, "vendor")); err != nil {
 		t.Fatal(err)
 	}
-	runContribSync(t, f, "^11")
+	runContribSync(t, f, "11")
 	assertContribCalls(t, f, []string{"--working-dir=" + f.appRoot, "install", "--no-interaction"})
 	if !drupalContribComplete(f.appRoot) {
 		t.Fatal("site is still incomplete after repairing vendor")
@@ -135,7 +134,7 @@ func TestDrupalContribSyncLeavesSiteOwnedDependencies(t *testing.T) {
 	f, extension := completedContrib(t, `{"require":{"acme/root":"^9"}}`)
 	for _, declared := range []string{`{"require":{"acme/root":"^10"}}`, `{}`} {
 		writeContribTestFile(t, extension, declared)
-		runContribSync(t, f, "^11")
+		runContribSync(t, f, "11")
 		assertContribCalls(t, f)
 	}
 	site, err := readContribComposer(f.appRoot)
@@ -151,7 +150,7 @@ func TestDrupalContribSyncConvergesUnderSharedLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.release()
-	if code := f.run(t, contribSyncCommand, "module", "example", "^10"); code != 1 ||
+	if code := f.run(t, contribSyncCommand, "module", "example", "10"); code != 1 ||
 		!strings.Contains(f.stderr.String(), "Another Lando scaffold is already running") {
 		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
 	}
@@ -163,55 +162,11 @@ func TestDrupalContribSyncTreatsUnusableRecordAsEmpty(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _ := completedContrib(t, `{}`)
 			writeContribTestFile(t, contribMarker(f), tc.content)
-			runContribSync(t, f, "^11")
+			runContribSync(t, f, "11")
 			// Nothing proves which core the site has, so it resolves the whole site again.
 			assertContribCalls(t, f, []string{"--working-dir=" + f.appRoot, "update", "--with-all-dependencies", "--no-interaction"})
 			if record := loadContribSyncRecord(contribMarker(f)); record.Version != 1 || record.Require["drupal/core-recommended"] != "^11" {
 				t.Fatalf("record was not recovered: %+v", record)
-			}
-		})
-	}
-}
-
-func TestDesiredContribRequirements(t *testing.T) {
-	for _, tc := range []struct {
-		name            string
-		site, extension contribComposerManifest
-		previous        contribSyncRecord
-		prod, dev       map[string]string
-	}{
-		{"defaults", contribComposerManifest{}, contribComposerManifest{}, contribSyncRecord{},
-			map[string]string{"drupal/core-recommended": "^11", "drush/drush": drupalDrushConstraint},
-			map[string]string{"drupal/core-dev": "^11", "drupal/coder": "*"}},
-		{"optional core, skip rules, explicit tools and buckets", contribComposerManifest{Require: map[string]string{"drupal/core-project-message": "^10"}}, contribComposerManifest{
-			Name: "drupal/example", Require: map[string]string{"php": "^8.4", "ext-json": "*", "drupal/core": "^10", "drupal/example": "*", "drupal/coder": "^8", "acme/a": "^1"},
-			RequireDev: map[string]string{"drush/drush": "^13", "drupal/core-composer-scaffold": "^10", "acme/a": "^2", "acme/b": "^3"}},
-			contribSyncRecord{},
-			map[string]string{"drupal/core-recommended": "^11", "drupal/core-project-message": "^11", "drupal/coder": "^8", "acme/a": "^1"},
-			map[string]string{"drupal/core-dev": "^11", "drush/drush": "^13", "acme/b": "^3"}},
-		{"site-owned package stays with the site until a sync manages it",
-			contribComposerManifest{Require: map[string]string{"acme/site": "^1", "acme/managed": "^1"}},
-			contribComposerManifest{Require: map[string]string{"acme/site": "^2", "acme/managed": "^2"}},
-			contribSyncRecord{Version: 1, Require: map[string]string{"acme/managed": "^1"}, RequireDev: map[string]string{}},
-			map[string]string{"drupal/core-recommended": "^11", "drush/drush": drupalDrushConstraint, "acme/managed": "^2"},
-			map[string]string{"drupal/core-dev": "^11", "drupal/coder": "*"}},
-		{"without a valid record the extension's requirements win",
-			contribComposerManifest{Require: map[string]string{"acme/site": "^1"}},
-			contribComposerManifest{Require: map[string]string{"acme/site": "^2"}},
-			contribSyncRecord{},
-			map[string]string{"drupal/core-recommended": "^11", "drush/drush": drupalDrushConstraint, "acme/site": "^2"},
-			map[string]string{"drupal/core-dev": "^11", "drupal/coder": "*"}},
-		{"site-owned Drush and Coder keep their constraints",
-			contribComposerManifest{Require: map[string]string{"drush/drush": "^12"}, RequireDev: map[string]string{"drupal/coder": "^8"}},
-			contribComposerManifest{},
-			contribSyncRecord{Version: 1, Require: map[string]string{}, RequireDev: map[string]string{}},
-			map[string]string{"drupal/core-recommended": "^11"},
-			map[string]string{"drupal/core-dev": "^11"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := desiredContribRequirements("^11", tc.site, tc.extension, tc.previous)
-			if err != nil || !maps.Equal(got.Require, tc.prod) || !maps.Equal(got.RequireDev, tc.dev) {
-				t.Fatalf("desired = %+v, err = %v, want %v / %v", got, err, tc.prod, tc.dev)
 			}
 		})
 	}
@@ -232,7 +187,7 @@ func TestDrupalContribSyncRestoresComposerFilesWhenItFails(t *testing.T) {
 	// The extension asks for a package Composer can't resolve.
 	writeContribTestFile(t, extension, `{"require":{"acme/missing":"^1"}}`)
 	f.env["LANDO_TEST_COMPOSER_MODE"] = "fail-update"
-	if code := f.run(t, contribSyncCommand, "module", "example", "^11"); code != 1 {
+	if code := f.run(t, contribSyncCommand, "module", "example", "11"); code != 1 {
 		t.Fatalf("failing sync exited %d: %s", code, f.stderr.String())
 	}
 	for i, file := range files {
@@ -242,7 +197,7 @@ func TestDrupalContribSyncRestoresComposerFilesWhenItFails(t *testing.T) {
 	delete(f.env, "LANDO_TEST_COMPOSER_MODE")
 	writeContribTestFile(t, extension, `{}`)
 	clearContribCalls(t, f)
-	if code := f.run(t, contribSyncCommand, "module", "example", "^11"); code != 0 ||
+	if code := f.run(t, contribSyncCommand, "module", "example", "11"); code != 0 ||
 		!strings.Contains(f.stdout.String(), "is up to date") {
 		t.Fatalf("sync after the failure exited %d: %s", code, f.stderr.String())
 	}
@@ -255,10 +210,10 @@ func TestDrupalContribSyncRestoresAHandEditedManagedPackage(t *testing.T) {
 	manifest := readFakeJSON(site)
 	manifest["require"].(map[string]any)["drush/drush"] = "^12"
 	writeFakeJSON(site, manifest)
-	runContribSync(t, f, "^11")
+	runContribSync(t, f, "11")
 	wd := "--working-dir=" + f.appRoot
 	assertContribCalls(t, f,
-		[]string{wd, "require", "--no-update", "--no-interaction", "drush/drush:" + drupalDrushConstraint},
+		[]string{wd, "require", "--no-update", "--no-interaction", "drush/drush:^12.5 || ^13.8"},
 		[]string{wd, "update", "--with-all-dependencies", "--no-interaction", "drush/drush"})
 }
 
@@ -267,7 +222,7 @@ func TestDrupalContribSyncConvergesASiteWithoutMarker(t *testing.T) {
 	if err := os.Remove(contribMarker(f)); err != nil {
 		t.Fatal(err)
 	}
-	runContribSync(t, f, "^11")
+	runContribSync(t, f, "11")
 	// Nothing records what was applied, so the site resolves again instead of restaging.
 	assertContribCalls(t, f, []string{"--working-dir=" + f.appRoot, "update", "--with-all-dependencies", "--no-interaction"})
 	if record := loadContribSyncRecord(contribMarker(f)); record.Version != 1 {
@@ -280,11 +235,11 @@ func TestDrupalContribSyncConvergesAfterResumingWithNewInputs(t *testing.T) {
 	mount := contribTestMount(t, f, "module", "example", "type: module\n")
 	extension := filepath.Join(mount, "composer.json")
 	writeContribTestFile(t, extension, `{}`)
-	args := []string{"module", "example", "^11"}
+	args := []string{"module", "example", "11"}
 	f.kill(t, contribSyncCommand, "hook-composer-install", args...)
 	writeContribTestFile(t, extension, `{"require":{"acme/new":"^1"}}`)
 	clearContribCalls(t, f)
-	runContribSync(t, f, "^11")
+	runContribSync(t, f, "11")
 	wd := "--working-dir=" + f.appRoot
 	assertContribCalls(t, f,
 		[]string{wd, "require", "--no-update", "--no-interaction", "acme/new:^1"},

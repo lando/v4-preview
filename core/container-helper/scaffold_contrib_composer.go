@@ -53,10 +53,8 @@ func (s *scaffold) contribComposerEdit(dir, step string, dev bool, packages []st
 }
 
 func (s *scaffold) contribComposerConfig(dir string, edits [][2]string) error {
-	for _, edit := range edits {
-		if err := s.contribComposer(dir, "config", []string{"--working-dir=" + dir, "config", "--no-plugins", "--no-interaction", edit[0], edit[1]}); err != nil {
-			return err
-		}
+	if err := s.drupalComposerConfig(dir, edits); err != nil {
+		return fmt.Errorf("Drupal contrib sync: Composer config failed; fix the Composer error, then rerun lando drupal-contrib-sync: %w", err)
 	}
 	return nil
 }
@@ -87,7 +85,7 @@ func stageDrupalContrib(s *scaffold, manifest *scaffoldManifest, o drupalContrib
 	}
 	// A first build has applied nothing yet: the template's own requirements stay with the site.
 	nothingApplied := contribSyncRecord{Version: 1, Require: map[string]string{}, RequireDev: map[string]string{}}
-	desired, err := desiredContribRequirements(o.constraint, site, extension, nothingApplied)
+	desired, err := o.desiredRequirements(site, extension, nothingApplied)
 	if err != nil {
 		return err
 	}
@@ -97,7 +95,7 @@ func stageDrupalContrib(s *scaffold, manifest *scaffoldManifest, o drupalContrib
 			return err
 		}
 	}
-	stability, err := contribStabilityEdits(filepath.Join(stage, "composer.json"), desired)
+	stability, err := drupalStabilityEdits(filepath.Join(stage, "composer.json"), desired.drush())
 	if err != nil {
 		return err
 	}
@@ -135,22 +133,22 @@ func (manifest contribComposerManifest) declares(name string) bool {
 	return false
 }
 
-// desiredContribRequirements is the managed set: core at the constraint, the
+// desiredRequirements is the managed set: core at the constraint, the
 // extension's own requirements, and Drush and Coder where the extension names
 // neither. A package the site already declares without the previous sync
 // having added it belongs to the site, as the recommended project's own
 // requirements and anything added with lando composer do, and keeps its
 // constraint. Without a valid previous record nothing proves who added a
 // package, so the extension's requirements win.
-func desiredContribRequirements(constraint string, site, extension contribComposerManifest, previous contribSyncRecord) (contribSyncRecord, error) {
+func (o drupalContribOptions) desiredRequirements(site, extension contribComposerManifest, previous contribSyncRecord) (contribSyncRecord, error) {
 	desired := contribSyncRecord{
 		Version:    1,
-		Require:    map[string]string{"drupal/core-recommended": constraint},
-		RequireDev: map[string]string{"drupal/core-dev": constraint},
+		Require:    map[string]string{"drupal/core-recommended": o.constraint},
+		RequireDev: map[string]string{"drupal/core-dev": o.constraint},
 	}
 	for _, name := range []string{"drupal/core-composer-scaffold", "drupal/core-project-message"} {
 		if _, declared := site.Require[name]; declared {
-			desired.Require[name] = constraint
+			desired.Require[name] = o.constraint
 		}
 	}
 	seen := make(map[string]bool)
@@ -176,7 +174,7 @@ func desiredContribRequirements(constraint string, site, extension contribCompos
 		}
 		version := "*"
 		if name == "drush/drush" {
-			version = contribDrushConstraint(constraint)
+			version = o.major.Drush
 		}
 		desired.bucket(dev)[name] = version
 	}

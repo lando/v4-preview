@@ -21,10 +21,10 @@ const defaults = { ...drupalContribDefaults };
 const alternatives = {
   project: "hello_theme",
   type: "theme",
-  drupal: "^10",
-  php: "8.3",
+  drupal: "12",
+  php: "8.5",
   webserver: "nginx",
-  database: "postgres:16",
+  database: "postgres:18",
   composer: "2.7.7",
 };
 const validInput: RecipeDecomposeInput = { producer: drupalContribProducer, options: defaults, secrets: {} };
@@ -169,6 +169,8 @@ describe("drupal-contrib decomposition", () => {
     { options: { ...defaults, project: "my-module" }, path: "options.project" },
     { options: { ...defaults, type: "theme-engine" }, path: "options.type" },
     { options: { ...defaults, drupal: 11 }, path: "options.drupal" },
+    { options: { ...defaults, drupal: "^11" }, path: "options.drupal" },
+    { options: { ...defaults, drupal: "11.4.0" }, path: "options.drupal" },
     { options: { ...defaults, drupal: "^11; rm -rf /" }, path: "options.drupal" },
     { options: { ...defaults, php: "5.6" }, path: "options.php" },
     { options: { ...defaults, webserver: "caddy" }, path: "options.webserver" },
@@ -194,7 +196,7 @@ describe("drupal-contrib decomposition", () => {
 
   test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.messages).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(5);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

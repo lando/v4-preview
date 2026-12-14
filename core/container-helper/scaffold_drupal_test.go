@@ -37,6 +37,15 @@ func TestDrupalScaffoldRejectsInvalidArgumentsBeforeComposer(t *testing.T) {
 	if len(fixture.calls(t)) == 0 {
 		t.Fatal("the major argument did not reach Composer")
 	}
+	if warning := fixture.stderr.String(); strings.Count(warning, "2026-12-09") != 1 || !strings.Contains(warning, "11 or 12") {
+		t.Fatalf("expected one Drupal 10 end-of-life warning with alternatives: %s", warning)
+	}
+
+	unsupported := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+	if code := unsupported.run(t, "drupal-scaffold", "13", "web", "--testing=false"); code != 1 ||
+		!strings.Contains(unsupported.stderr.String(), "Supported majors: 10, 11, 12.") || len(unsupported.calls(t)) != 0 {
+		t.Fatalf("unsupported major reached Composer or lacked remediation: %s", unsupported.stderr.String())
+	}
 
 	for _, testCase := range [][]string{{}, {"eleven"}, {"10", "11"}, {"11", "public/site", "--testing=false"}, {"11", "vendor", "--testing=false"}} {
 		invalid := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
@@ -72,6 +81,7 @@ func TestDrupalScaffoldCompletionAndRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	callsBeforeRetry := fixture.calls(t)
+	writeFakePHP(t, fixture, "8.2")
 	if code := fixture.run(t, "drupal-scaffold", "11", "/app/web", "--testing=false"); code != 0 {
 		t.Fatalf("completed scaffold tried to acquire the lock: %s", fixture.stderr.String())
 	}

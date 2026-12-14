@@ -3,18 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 )
 
 var drupalMajorPattern = regexp.MustCompile(`^[0-9]+$`)
-
-// Drush ranges that still ship site:install. Drush 13 does not install on
-// Drupal 12 and Drush 15 has no site:install, so Drupal 12 uses Drush's
-// unreleased 14.x branch.
-const (
-	drupalDrushConstraint   = "^12.5 || ^13.8"
-	drupal12DrushConstraint = "^14@dev"
-)
 
 func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int {
 	if len(args) == 0 || !drupalMajorPattern.MatchString(args[0]) {
@@ -23,6 +16,10 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 	intent, err := parseDrupalSiteIntent(args[1:], args[0])
 	if errors.Is(err, errDrupalSiteArgs) {
 		return reportDrupalScaffoldUsage(streams, drupalScaffoldUsage)
+	}
+	major, err := lookupDrupalMajor(intent.Major)
+	if err != nil {
+		return scaffoldResult(err, streams)
 	}
 	appRoot := envValue(streams.env, "LANDO_DRUPAL_APP_ROOT")
 	if appRoot == "" {
@@ -39,6 +36,9 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 		crash,
 	)
 	err = s.executeDrupalSite(intent, func(stage string, _ *scaffoldManifest) error {
+		if err := major.beforeComposer(streams); err != nil {
+			return err
+		}
 		if err := s.runCommand(
 			appRoot,
 			"composer",
@@ -53,7 +53,14 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 		if err != nil {
 			return fmt.Errorf("Drupal scaffold could not prepare the Composer layout: %w", err)
 		}
-		if err := s.runCommand(appRoot, "composer", "--working-dir="+stage, "require", "--no-update", "drush/drush:"+drupalDrushConstraint); err != nil {
+		stability, err := drupalStabilityEdits(filepath.Join(stage, "composer.json"), major.Drush)
+		if err != nil {
+			return err
+		}
+		if err := s.drupalComposerConfig(stage, stability); err != nil {
+			return fmt.Errorf("Drupal scaffold could not configure Composer stability: %w", err)
+		}
+		if err := s.runCommand(appRoot, "composer", "--working-dir="+stage, "require", "--no-update", "drush/drush:"+major.Drush); err != nil {
 			return fmt.Errorf("Drupal scaffold could not declare Drush: %w", err)
 		}
 		if err := s.runCommand(appRoot, "composer", intent.devArgs(stage, constraint)...); err != nil {

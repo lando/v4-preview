@@ -29,7 +29,7 @@ takes a few minutes while Composer downloads Drupal. Every later `lando start`,
 and `composer.json` and updates it only when something changed.
 `lando drush status` reports the Drupal version once the site is ready.
 
-`--yes` keeps Drupal `^11`, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
+`--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
 `module`, and machine name `example`. The machine name must match the root
 info file. Pass `--answer=type=theme` or `--answer=type=profile` when that file
 says so. The site's webroot is always `/app/web`.
@@ -38,10 +38,10 @@ says so. The site's webroot is always `/app/web`.
 
 The site's `composer.json` lives in the volume, not in your repository. It
 requires `drupal/core-recommended` and `drupal/core-dev` at the recipe's
-`drupal` constraint, plus Drupal Coder and a Drush release that still has
-`site:install`: Drush 12.5 or 13 for Drupal 10 and 11, and Drush's 14.x branch
-for [Drupal 12](#change-the-drupal-core-constraint). It also requires everything in
-your extension's `require` and `require-dev`, with your constraints. Lando
+`drupal` version, plus Drupal Coder and a Drush release that still has
+`site:install`: Drush 12.5 or 13 for Drupal 11, and Drush's 14.x branch for
+[Drupal 12](#change-the-drupal-version). It also requires everything in your
+extension's `require` and `require-dev`, with your constraints. Lando
 doesn't install your extension as a Composer package: Drupal finds it at the
 mounted path. Your extension's `composer.json` is never changed.
 
@@ -122,18 +122,22 @@ constraint. To pin Drush or Coder, require them in your extension's
 nothing changed, it reports that the site is up to date without contacting
 Composer.
 
-## Change the Drupal core constraint
+## Change the Drupal version
 
-Set `recipe.options.drupal` in `.lando.yml` to a Composer constraint, then
-restart. Drupal 12 needs PHP 8.5 or newer, so moving to it changes both
-options. Keep the rest of the `recipe:` block:
+Set `recipe.options.drupal` in `.lando.yml` to a Drupal version, then restart.
+The value is a major such as `"11"` or `"12"`, or a major and minor such as
+`"11.4"`. Quote it so YAML keeps it a string: unquoted, `11.10` is the number
+11.1.
+
+Drupal 12 needs PHP 8.5 or newer, so moving to it changes both options. Keep
+the rest of the `recipe:` block:
 
 ```yaml
 recipe:
   id: drupal-contrib
   options:
     php: "8.5"
-    drupal: "^12"
+    drupal: "12"
 ```
 
 Restart, then check the Drupal and Drush versions:
@@ -145,10 +149,24 @@ lando composer show drush/drush
 ```
 
 The restart moves the appserver to PHP 8.5. The sync then moves
-`drupal/core-recommended` and `drupal/core-dev` to the new constraint and
-updates the rest of the site with them, because Drush and the test tools share
-Drupal's Symfony packages. This changes packages, not the database schema of an
+`drupal/core-recommended` and `drupal/core-dev` to Drupal 12 and updates the
+rest of the site with them, because Drush and the test tools share Drupal's
+Symfony packages. This changes packages, not the database schema of an
 installed site.
+
+A major follows the newest release of that major: `"11"` requires Drupal core
+at `^11`. Add a minor to stay on one minor release, for example `"11.4"` to
+test against an older Drupal 11. Lando then requires `~11.4.0`, which takes
+patch releases of 11.4 and nothing newer.
+
+### Check what Drupal 12 needs
+
+If you set `drupal: "12"` and leave PHP at 8.4, the sync stops before it runs
+Composer and tells you to set `recipe.options.php` to 8.5 or newer. Fix the
+option and run `lando restart`.
+
+With PostgreSQL, Drupal 12 needs version 18. Choose `postgres:18` at init. The
+recipe's MariaDB and MySQL choices work with Drupal 12 as they are.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so
 for Drupal 12 the sync requires Drush from its unreleased 14.x branch. That
@@ -175,8 +193,9 @@ out core's test framework, so PHPUnit stops with
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
-or `--answer=database=postgres:16` when you want those instead. For Drupal 12,
-pass `--answer=php=8.5 --answer='drupal=^12'`.
+`--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
+want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
+and use `postgres:18` if you choose PostgreSQL.
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`) and
 set `SIMPLETEST_BASE_URL` to `http://edge:{{ services.edge.port }}`. `edge` mounts the same `site`
@@ -217,7 +236,7 @@ lando drupal-contrib-sync
 ```
 
 If Composer fails, for example because your extension requires a package that
-conflicts with the Drupal core constraint, fix the requirement and run
+conflicts with the Drupal version you chose, fix the requirement and run
 `lando drupal-contrib-sync` again. A failed sync puts the site's `composer.json`
 and `composer.lock` back the way they were, so the next run retries the same
 change. An interrupted first build resumes where it stopped.
@@ -249,7 +268,7 @@ service, site sync, and tooling. They do not download Drupal:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/modules/custom/example" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "selenium/standalone-chromium:155.0-20261010" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "SIMPLETEST_DB" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"module\",\\s*\"example\",\\s*\"\\^11\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"module\",\\s*\"example\",\\s*\"11\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\s*\\[\\s*\\{\\s*\"task\":\\s*\"drupal-contrib-sync\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"cmd\":\\s*\\[\\s*\":drupal-local\",\\s*\"phpstan\"" } }} />
     </Step>
@@ -262,7 +281,7 @@ service, site sync, and tooling. They do not download Drupal:
   <Scenario id="contrib-theme-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-contrib-theme" display="hello" />
-      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=^12" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=drupal=12" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
@@ -270,6 +289,9 @@ service, site sync, and tooling. They do not download Drupal:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SIMPLETEST_BASE_URL\":\\s*\"http://edge:\{\{ services\.edge\.port \}\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql\\W+:\\W+mysql\\W+\\}\\}://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"12\"" } }} />
     </Step>
   </Scenario>
 
@@ -291,13 +313,14 @@ service, site sync, and tooling. They do not download Drupal:
     </Step>
   </Scenario>
 
-  <Scenario id="extension-journey" layer="e2e" timeout={900000} render={false} reason="Exercise tests, linters, site install, and dependency sync on a module checkout">
+  <Scenario id="extension-journey" layer="e2e" timeout={1500000} render={false} reason="Exercise tests, linters, site install, and dependency sync on Drupal 11.4, then move the same site to PHP 8.5 and Drupal 12">
     <Step name="init">
       <UseFixture name="example-module" />
-      <Run command="lando init . --recipe drupal-contrib --name=contrib-journey --yes --answer=project=example" />
+      <Run command="lando init . --recipe drupal-contrib --name=contrib-journey --yes --answer=project=example --answer=drupal=11.4" />
     </Step>
     <Step name="test-and-lint">
       <Run command="lando start" />
+      <Verify command="lando composer show drupal/core-recommended --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?11\\.4\\." } }} />
       <Verify command="lando phpunit --filter ExampleUnitTest tests/src/Unit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
       <Verify command="lando phpunit tests/src/Kernel" expect={{ stdout: { regex: "(?:^|\\r?\\n)(?:OK \\(1 test, 1 assertion\\)|OK, but there were issues!\\r?\\nTests: 1, Assertions: 1, Deprecations: 1\\.)(?:\\r?\\n|$)" } }} />
       <Verify command="lando phpunit tests/src/FunctionalJavascript" expect={{ stdout: { regex: "OK \\(1 test" } }} />
@@ -320,30 +343,25 @@ service, site sync, and tooling. They do not download Drupal:
       <Run command="lando drupal-contrib-sync" />
       <Verify command="lando composer show psr/clock --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"psr/clock\"" } }} />
     </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y --volumes" />
-    </Step>
-  </Scenario>
-
-  <Scenario id="drupal-12-switch" layer="e2e" timeout={1200000} render={false} reason="Move a Drupal 11 site to PHP 8.5 and Drupal 12, then install it with Drush">
-    <Step name="init">
-      <UseFixture name="example-module" />
-      <Run command="lando init . --recipe drupal-contrib --name=contrib-twelve --yes --answer=project=example" />
-      <Run command="lando start" />
-    </Step>
-    <Hidden reason="Edit recipe.options.php and recipe.options.drupal through the mounted checkout, as a reader edits .lando.yml">
-      <Step name="set-drupal-12">
-        <Run command="lando exec appserver -- sed -i -e '/php:/s/8.4/8.5/' -e 's/drupal: .*/drupal: ^12/' .lando.yml" />
+    <Hidden reason="Drupal 12 on PHP 8.4: the sync stops before Composer and names the fix">
+      <Step name="php-gate">
+        <Run command={`lando exec appserver -- sed -i 's/drupal: .*/drupal: "12"/' .lando.yml`} />
+        <Verify command="lando drupal-contrib-sync" expectExit={1} expect={{ stderr: { regex: "Drupal 12 needs PHP 8\\.5 or newer; this appserver runs PHP 8\\.4\\. Set recipe\\.options\\.php to 8\\.5 or newer" } }} />
+        <Verify command="lando composer show drupal/core-recommended --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?11\\." } }} />
       </Step>
     </Hidden>
-    <Step name="restart">
+    <Hidden reason="Edit recipe.options.php through the mounted checkout, as a reader edits .lando.yml">
+      <Step name="set-php-8-5">
+        <Run command="lando exec appserver -- sed -i '/php:/s/8.4/8.5/' .lando.yml" />
+      </Step>
+    </Hidden>
+    <Step name="restart-on-drupal-12">
       <Run command="lando restart" />
       <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^12\\." } }} />
       <Verify command="lando composer show drush/drush" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 14\\.x-dev" } }} />
     </Step>
-    <Step name="install-site">
-      <Run command="lando drush site:install standard --db-url=mysql://lando:lando@database/contrib-twelve --site-name=Example --account-name=admin --account-mail=admin@example.com -y" />
+    <Step name="install-site-on-drupal-12">
+      <Run command="lando drush site:install standard --db-url=mysql://lando:lando@database/contrib-journey --site-name=Example --account-name=admin --account-mail=admin@example.com -y" />
       <Verify command="lando drush status --field=bootstrap" expect={{ stdout: { regex: "Successful" } }} />
       <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
     </Step>
