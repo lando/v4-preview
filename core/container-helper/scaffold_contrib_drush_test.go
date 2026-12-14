@@ -51,6 +51,9 @@ func TestContribDrushConstraint(t *testing.T) {
 		{"~11.5 || ~12.0", contribDrushMixedConstraint},
 		{"11 - 11.9", drupalDrushConstraint},
 		{"11 - 12.0", contribDrushMixedConstraint},
+		{"11 - 12@dev", contribDrushMixedConstraint},
+		{"12.0.0-beta1 - 12.1@beta", drupal12DrushConstraint},
+		{">=11@dev <12", drupalDrushConstraint},
 	} {
 		t.Run(tc.core, func(t *testing.T) {
 			if got := contribDrushConstraint(tc.core); got != tc.want {

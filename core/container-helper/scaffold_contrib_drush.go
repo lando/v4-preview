@@ -65,6 +65,7 @@ func contribStabilityEdits(path string, desired contribSyncRecord) ([][2]string,
 // constraint can select. An OR clause it cannot parse selects nothing.
 func contribCoreMajors(constraint string) map[int]bool {
 	majors := map[int]bool{}
+	constraint = contribStabilityFlag.ReplaceAllString(constraint, "")
 	for _, clause := range strings.Split(contribOperatorSpace.ReplaceAllString(constraint, "$1"), "|") {
 		clause = strings.TrimSpace(clause)
 		if clause == "" {
@@ -88,7 +89,7 @@ func contribCoreMajors(constraint string) map[int]bool {
 func contribClauseMajorBounds(clause string) (low, high int, ok bool) {
 	if m := contribHyphenRange.FindStringSubmatch(clause); m != nil {
 		left, _ := strconv.Atoi(m[1])
-		right, _ := strconv.Atoi(m[2])
+		right, _ := strconv.Atoi(m[3])
 		if right < left {
 			return 0, 0, false
 		}
@@ -117,12 +118,14 @@ func contribConstraintSeparator(r rune) bool {
 	return r == ',' || r == ' ' || r == '\t'
 }
 
+const contribVersion = `v?(\d+)((?:\.\d+)*)(?:\.[*x])?(?:-(?:dev|alpha|beta|rc)[0-9.]*)?`
+
+var contribStabilityFlag = regexp.MustCompile(`(?i)@(?:dev|alpha|beta|rc|stable)\b`)
 var contribOperatorSpace = regexp.MustCompile(`([<>=!^~])\s+`)
-var contribHyphenRange = regexp.MustCompile(`(?i)^v?(\d+)(?:\.\d+)*\s*-\s*v?(\d+)(?:\.\d+)*$`)
-var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|==?)?v?(\d+)((?:\.\d+)*)(?:\.[*x])?(?:-(?:dev|alpha|beta|rc)[0-9.]*)?$`)
+var contribHyphenRange = regexp.MustCompile(`(?i)^` + contribVersion + `\s*-\s*` + contribVersion + `$`)
+var contribConstraintToken = regexp.MustCompile(`(?i)^(\^|~|>=|<=|>|<|==?)?` + contribVersion + `$`)
 
 func contribTokenMajorRange(token string) (low, high int, ok bool) {
-	token, _, _ = strings.Cut(token, "@")
 	if token == "*" {
 		return 0, 1000, true
 	}
