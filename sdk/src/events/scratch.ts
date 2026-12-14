@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { AnyAppPlan } from "../schema/app-plan.ts";
 import { AppRef } from "../schema/networking.ts";
+import { ScratchSourceSummary } from "../schema/scratch-source.ts";
 import { Timestamp } from "./_shared.ts";
 
 // ============================================================================
@@ -24,15 +25,9 @@ const fields = {
     description:
       "Destroy initiator: explicit command, attached scope finalizer, poweroff, GC reap, or failed acquisition rollback.",
   }),
-  source: Schema.optionalKey(
-    Schema.Union([
-      Schema.Struct({ kind: Schema.Literal("fork").annotate({ description: "Forked source app." }) }),
-      Schema.Struct({
-        kind: Schema.Literal("recipe").annotate({ description: "Recipe source." }),
-        ref: Schema.String.annotate({ description: "Recipe reference." }),
-      }),
-    ]),
-  ).annotate({ description: "Recorded acquisition source; omitted when the registry entry is unavailable." }),
+  source: Schema.optionalKey(ScratchSourceSummary).annotate({
+    description: "Recorded acquisition source; omitted when the registry entry is unavailable.",
+  }),
   isolate: Schema.optionalKey(Schema.Literals(["full", "baked", "cwd"])).annotate({
     description: "Recorded isolation mode; omitted for unregistered orphans.",
   }),

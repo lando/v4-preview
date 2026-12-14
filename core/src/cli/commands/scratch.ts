@@ -39,6 +39,7 @@ import {
   RuntimeProviderRegistry,
   ScratchAppService,
   ScratchPublishedRoute,
+  ScratchSourceSummary,
 } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import { mergeAnswerSources, parseAnswerFlags, readAnswersFile } from "../prompts/answer-flags";
@@ -80,10 +81,7 @@ export interface ScratchStartResult {
   readonly rendered?: boolean;
 }
 
-export const ScratchSourceResultSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("fork") }),
-  Schema.Struct({ kind: Schema.Literal("recipe"), ref: Schema.String }),
-]);
+export const ScratchSourceResultSchema = ScratchSourceSummary;
 
 export const ScratchAppRefResultSchema = Schema.Struct({
   kind: Schema.Literals(["user", "global", "scratch"]),
@@ -367,7 +365,7 @@ export const scratchList = (): Effect.Effect<
 > => Effect.flatMap(ScratchAppService, (service) => service.list());
 
 export const scratchSourceLabel = (source: ScratchSource): string =>
-  source.kind === "fork" ? "fork" : `recipe:${source.ref}`;
+  source.kind === "recipe" ? `recipe:${source.ref}` : source.kind;
 
 const scratchStatusTone = summaryToneFromTable(SCRATCH_STATUS_TONES, "info");
 

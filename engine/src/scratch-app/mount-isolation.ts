@@ -1,7 +1,8 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type PortablePath, orderMounts } from "@lando/sdk/schema";
+import type { ExecutionPolicy } from "@lando/sdk/execution";
+import { type AppPlanBase, type MountPlan, type PortablePath, orderMounts } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -106,6 +107,40 @@ const sourceContained = async (root: string, source: string): Promise<boolean> =
     }
   }
 };
+
+/** Config workspaces grant access to copied, app-relative paths only. */
+export const assertScratchConfigMounts = Effect.fnUntraced(function* (
+  managedRoot: string,
+  policy: Pick<ExecutionPolicy, "allowAbsoluteMounts" | "mountRoots">,
+  mounts: readonly MountPlan[],
+) {
+  const denied = () =>
+    new ScratchAppError({
+      operation: "acquire",
+      message: "A config-backed scratch mount is outside its permitted root.",
+      remediation: "Use a path inside the copied workspace or explicitly authorize the absolute mount root.",
+    });
+  for (const mount of mounts) {
+    if (mount.type !== "bind") continue;
+    const roots =
+      mount.relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
+    let admitted = false;
+    for (const root of roots) {
+      const path = rootPathApi(root);
+      if (!path.isAbsolute(root) || !path.isAbsolute(mount.source)) continue;
+      if (
+        yield* Effect.tryPromise({
+          try: () => sourceContained(root, mount.source),
+          catch: denied,
+        })
+      ) {
+        admitted = true;
+        break;
+      }
+    }
+    if (!admitted) return yield* denied();
+  }
+});
 
 export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <
   P extends AppPlanBase,

@@ -120,6 +120,32 @@ describe("scratch list/info JSON renderer snapshots", () => {
     expect(Schema.encodeSync(ScratchInfoResultSchema)(infoFixtureInput)).toEqual(expected);
   });
 
+  test("config source is summary-only in list and info renderers", () => {
+    const source = {
+      kind: "config" as const,
+      sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+      configDigest: `sha256:${"b".repeat(64)}`,
+      config: { command: "raw-private-command" },
+      sourceRoots: ["/private/source-grant"],
+      mountRoots: ["/private/mount-grant"],
+    };
+    const info = { ...infoFixtureInput, source };
+    const list = [{ ...infoFixtureInput, source }];
+    const expected = {
+      kind: source.kind,
+      sourceRootIdentity: source.sourceRootIdentity,
+      configDigest: source.configDigest,
+    };
+    expect(Schema.encodeSync(ScratchListResultSchema)(list)[0]?.source).toEqual(expected);
+    expect(Schema.encodeSync(ScratchInfoResultSchema)(info).source).toEqual(expected);
+    expect(renderScratchListResult(list, "table")).toContain("\tconfig\t");
+    expect(renderScratchInfoResult(info, "table")).toContain("source: config");
+    for (const text of [renderScratchListResult(list, "table"), renderScratchInfoResult(info, "table")]) {
+      expect(text).not.toContain("raw-private-command");
+      expect(text).not.toContain("/private/");
+    }
+  });
+
   test("list table renderer surfaces id / source / mode / created / status", () => {
     const table = renderScratchListResult(listFixtureInput, "table");
     expect(table.split("\n")[0]).toBe("ID\tSOURCE\tMODE\tCREATED\tSTATUS");

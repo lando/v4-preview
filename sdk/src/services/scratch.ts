@@ -12,6 +12,7 @@ import type {
 import { type AbsolutePath, type AppRef, type IsolateMode, ServiceName } from "../schema/index.ts";
 import { exactRouteAddress, patternRouteAddress } from "../schema/route-address.ts";
 import type { ScratchForkExcludes } from "../schema/scratch-fork-excludes.ts";
+import type { ScratchSourceSummary } from "../schema/scratch-source.ts";
 
 export interface ScratchAppPaths {
   readonly base: AbsolutePath;
@@ -20,7 +21,8 @@ export interface ScratchAppPaths {
   readonly planCache: AbsolutePath;
 }
 
-export type ScratchSource = { readonly kind: "fork" } | { readonly kind: "recipe"; readonly ref: string };
+export { ScratchSourceSummary } from "../schema/scratch-source.ts";
+export type ScratchSource = typeof ScratchSourceSummary.Type;
 
 export type ScratchAcquireSource =
   | {
@@ -83,7 +85,7 @@ export type ScratchLifetimeStatus = "attached" | "detached" | "orphan";
 export interface ScratchSummary {
   readonly id: string;
   readonly app: AppRef;
-  /** Whether the scratch app came from a fork or a recipe. */
+  /** How the scratch app was acquired, without the config document. */
   readonly source: ScratchSource;
   /** Isolation mode the scratch app was started in (`full` | `baked` | `cwd`). */
   readonly mode: IsolateMode;

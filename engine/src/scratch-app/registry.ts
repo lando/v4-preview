@@ -2,7 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import type { StateStoreError } from "@lando/sdk/errors";
 
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type StateBucket, StateStore, type StateWrite } from "@lando/sdk/services";
+import { ScratchSourceSummary, type StateBucket, StateStore, type StateWrite } from "@lando/sdk/services";
 import { defineTransitions, illegalTransitionMessage, planTransition } from "@lando/sdk/transitions";
 import { Context, Effect, Layer, Schema } from "effect";
 
@@ -14,19 +14,19 @@ import { Context, Effect, Layer, Schema } from "effect";
 // live layer consumes the runtime's StateStore so configured roots and private-file
 // access are shared with the rest of the runtime.
 
-export const SCRATCH_REGISTRY_VERSION = 3 as const;
+export const SCRATCH_REGISTRY_VERSION = 4 as const;
 
 export const ScratchRegistryLayout = Schema.Literals(["legacy", "managed"]);
 export type ScratchRegistryLayout = typeof ScratchRegistryLayout.Type;
 
-const ScratchSourceSchema = Schema.Union([
+const LegacySourceSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("fork") }),
   Schema.Struct({ kind: Schema.Literal("recipe"), ref: Schema.String }),
 ]);
 
 const RegistryEntrySchema = Schema.Struct({
   id: Schema.String,
-  source: ScratchSourceSchema,
+  source: ScratchSourceSummary,
   isolate: Schema.Literals(["full", "baked", "cwd"]),
   detached: Schema.Boolean,
   shareGlobalStorage: Schema.optionalKey(Schema.Boolean),
@@ -42,7 +42,7 @@ export const ScratchRegistryEntriesSchema = Schema.Array(RegistryEntrySchema);
 
 const LegacyEntryFields = {
   id: Schema.String,
-  source: ScratchSourceSchema,
+  source: LegacySourceSchema,
   isolate: Schema.Literals(["full", "baked", "cwd"]),
   detached: Schema.Boolean,
   shareGlobalStorage: Schema.optionalKey(Schema.Boolean),
@@ -93,6 +93,10 @@ const withLegacyLayout = (
         return status satisfies never;
     }
   });
+
+const LegacyV3EntriesSchema = Schema.Array(
+  Schema.Struct({ ...RegistryEntrySchema.fields, source: LegacySourceSchema }),
+);
 
 const RegistryEnvelopeSchema = Schema.Struct({
   version: Schema.Literal(SCRATCH_REGISTRY_VERSION),
@@ -220,6 +224,7 @@ const openRegistryBucket = (
       onVersionMismatch: (raw, fromVersion) => {
         if (fromVersion === 1) return withLegacyLayout(Schema.decodeUnknownSync(LegacyV1EntriesSchema)(raw));
         if (fromVersion === 2) return withLegacyLayout(Schema.decodeUnknownSync(LegacyV2EntriesSchema)(raw));
+        if (fromVersion === 3) return Schema.decodeUnknownSync(LegacyV3EntriesSchema)(raw);
         Schema.decodeUnknownSync(Schema.Never)(fromVersion);
         return [];
       },
