@@ -76,3 +76,24 @@ func TestDrupalScaffoldPromotesDrupal12WithDevDrush(t *testing.T) {
 		t.Fatalf("scaffolded Drupal 12 needs dev stability with stable preference: %v", manifest)
 	}
 }
+
+func TestDrupalScaffoldPreservesStableComposerDefaults(t *testing.T) {
+	for _, major := range []string{"10", "11"} {
+		t.Run(major, func(t *testing.T) {
+			f := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
+
+			if code := f.run(t, "drupal-scaffold", major, "web", "--testing=false"); code != 0 {
+				t.Fatalf("scaffold exited %d: %s", code, f.stderr.String())
+			}
+
+			requirements, err := readContribComposer(f.appRoot)
+			if err != nil || requirements.Require["drush/drush"] != "^12.5 || ^13.8" {
+				t.Fatalf("Drush requirement = %q (%v), want ^12.5 || ^13.8", requirements.Require["drush/drush"], err)
+			}
+			manifest := readFakeJSON(filepath.Join(f.appRoot, "composer.json"))
+			if manifest["minimum-stability"] != nil || manifest["prefer-stable"] != nil {
+				t.Fatalf("scaffolding unexpectedly changed Composer stability: %v", manifest)
+			}
+		})
+	}
+}

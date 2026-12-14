@@ -1,8 +1,11 @@
 # drupal
 
-Use this recipe to run Drupal 11 with PHP, MariaDB or PostgreSQL, and Drush.
-Initialization configures the stack. The first `lando start` scaffolds Drupal
-and project-local Drush into the app root.
+Use this recipe to run Drupal with PHP, MariaDB or PostgreSQL, and Drush.
+Choose Drupal 11 (the default) or Drupal 12 at init. The first `lando start`
+scaffolds Drupal and project-local Drush into the app root. Drupal 12 needs
+PHP 8.5 or newer and PostgreSQL 18 if you choose PostgreSQL. Its scaffold
+installs Drush `14.x-dev` for `site:install`, sets Composer's
+`minimum-stability` to `dev`, and defaults `prefer-stable` to `true`.
 
 ## Host prerequisites
 
