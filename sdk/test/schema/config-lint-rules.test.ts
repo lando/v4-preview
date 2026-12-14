@@ -14,6 +14,7 @@ describe("config lint rule contracts", () => {
       { rule: "landofile.hostname", accepted: true },
       { rule: "script.front-matter", accepted: true },
       { rule: "script.host-shell", accepted: true },
+      { rule: "landofile.host-access", accepted: true },
     ])(
       `${schema === ConfigLintViolation ? "ConfigLintViolation" : "ValidationIssue"} validates rule $rule`,
       ({ rule, accepted }) => {
@@ -30,6 +31,18 @@ describe("config lint rule contracts", () => {
       },
     );
   }
+
+  test("decodes informational host script findings", () => {
+    const finding: ConfigLintViolation = {
+      rule: "landofile.host-access",
+      reason: "script",
+      severity: "info",
+      path: [],
+      message: "A project script is present.",
+      source: { layer: "script", file: "/app/.lando/scripts/demo.bun.sh", path: [] },
+    };
+    expect(Schema.decodeUnknownSync(ConfigLintViolation)(finding)).toEqual(finding);
+  });
 
   test("decodes script source locations on config findings", () => {
     const source = { layer: "script", file: "/app/.lando/scripts/deploy.bun.sh", path: ["flags", "verbose"] };

@@ -45,6 +45,14 @@ export type ProjectHostItem = Location & {
   readonly related?: readonly Location[];
 };
 
+export const projectHostScript = (file: string) =>
+  ({
+    kind: "script",
+    status: "effective",
+    path: [],
+    source: { file, layer: "script", path: [] },
+  }) as const satisfies ProjectHostItem;
+
 type BindObservation =
   | { readonly selection: "inactive" }
   | { readonly selection: "effective"; readonly canonicalSource: string };
@@ -498,13 +506,7 @@ export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput): Pr
         source: { file: layer.filePath, layer: layer.layer, path: [] },
       });
   }
-  for (const script of input.scripts)
-    items.push({
-      kind: "script",
-      status: "effective",
-      path: [],
-      source: { file: script.path, layer: "script", path: [] },
-    });
+  for (const { path } of input.scripts) items.push(projectHostScript(path));
   for (const { path, source } of input.unavailable)
     items.push({ ...authoredLocation(path, source), kind: "unavailable-authority", status: "unresolved" });
   if (items.some(({ status }) => status === "unresolved")) gaps.push("unresolved-authority");

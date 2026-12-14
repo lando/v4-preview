@@ -46,6 +46,8 @@ export interface BunShellScriptProblem extends Omit<BunShellFrontMatterProblem, 
 }
 
 export interface BunShellScriptInspection {
+  /** File paths observed before reading or validating any script. */
+  readonly discoveredPaths: readonly string[];
   readonly scripts: readonly DiscoveredBunShellScript[];
   readonly problems: readonly BunShellScriptProblem[];
   readonly files: readonly { readonly relativePath: string; readonly contentDigest: string }[];
@@ -137,6 +139,7 @@ export const inspectBunShellScripts = Effect.fn("Landofile.inspectBunShellScript
   if (Result.isFailure(entries)) {
     const error = entries.failure;
     return {
+      discoveredPaths: [],
       scripts: [],
       files: [],
       problems: [
@@ -211,6 +214,7 @@ export const inspectBunShellScripts = Effect.fn("Landofile.inspectBunShellScript
   }
 
   return {
+    discoveredPaths: [...new Set(entries.success.map(({ absolutePath }) => absolutePath))],
     scripts: out.sort((a, b) => a.id.localeCompare(b.id)),
     problems,
     files: files.sort((a, b) => a.relativePath.localeCompare(b.relativePath)),

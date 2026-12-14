@@ -43,7 +43,7 @@ import { HostExecutionDefaults } from "./host-execution-context.ts";
 
 const discoverScriptsForCwd = Effect.fnUntraced(function* (cwd: string) {
   const appRoot = yield* findAppRoot(cwd);
-  if (appRoot === undefined) return { scripts: [], problems: [], files: [] };
+  if (appRoot === undefined) return { discoveredPaths: [], scripts: [], problems: [], files: [] };
   return yield* inspectBunShellScripts({ appRoot });
 });
 
