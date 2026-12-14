@@ -34,6 +34,7 @@ tooling:
     service: e2e
     dir: /app
     cmd: [npx, playwright]
+    wrapper: true
 ```
 
 The image includes the browsers, not your project's `@playwright/test` package. Keep the package version below and the image tag on the same release.
@@ -118,7 +119,7 @@ Install dependencies in `e2e`, not `web`: each service has its own `node_modules
 
 ## Run a file or project
 
-The tooling entry appends your arguments to the project's Playwright command in `/app`:
+The tooling entry appends your arguments to the project's Playwright command in `/app`. With `wrapper: true`, flags such as `--version` and `--help` go to Playwright instead of Lando:
 
 ```sh
 lando playwright test e2e/home.spec.ts
@@ -150,7 +151,44 @@ The `--` separator passes `--trace` to Playwright instead of enabling Lando's ow
 
 Open [Playwright Trace Viewer](https://trace.playwright.dev/) in your host browser and select a `trace.zip` from `test-results/`. The viewer reads the file in your browser without uploading it. See [recording and viewing traces](https://playwright.dev/docs/trace-viewer) for more options.
 
-Headed tests and the interactive test generator need a display. They aren't part of this headless setup.
+
+## Watch the browser and record tests
+
+Headed runs, UI mode, and the test generator open browser windows, so they need a display. Add a `desktop` service that runs a virtual display with a web viewer, then point `e2e` at it. From the app directory on your host, run:
+
+```sh
+lando app:config:set services.desktop '{"type":"compose","image":"theasp/novnc:latest","appMount":false,"environment":{"RUN_XTERM":"no"},"endpoints":["ui=http:8080"]}' --type json
+lando app:config:set services.e2e.environment.DISPLAY desktop:0
+lando start
+```
+
+`desktop` runs an X server for display `:0`, a VNC server that mirrors it, and the noVNC web client on port 8080. With `DISPLAY` set to `desktop:0`, browsers in `e2e` draw their windows on that display over the app network. The X server accepts any client that can reach it, and the `ui` endpoint is the only one Lando plans for `desktop`, so the X port stays on the app network. The viewer has no password. The image is published for amd64 only.
+
+Check that the viewer answers inside the app:
+
+```sh
+lando exec e2e -- curl -fsS http://desktop:8080/vnc.html
+```
+
+The output is the noVNC page, with the title `noVNC`. Run `lando info`, open the `desktop` URL it prints with `/vnc.html?autoconnect=true&resize=scale` added, and you see an empty desktop. Use the URL exactly as printed; it can carry a fallback port such as `:8443`.
+
+Run the suite headed and watch it in that tab:
+
+```sh
+lando playwright test --headed
+```
+
+Chrome opens on the desktop, runs the test, and closes, and the runner reports one passing test. Without `--headed`, tests stay headless even with `DISPLAY` set.
+
+Open UI mode or the test generator the same way. Each one runs until you close its window or press Ctrl+C:
+
+{/* lando-lint: not-e2e Interactive and runs until closed; the e2e scenario starts the same Playwright commands in the background and checks their windows on the desktop. */}
+```sh
+lando playwright test --ui
+lando playwright codegen http://web:3000
+```
+
+UI mode opens the Playwright Test window, where you run tests and step through each one's timeline. The test generator opens Chrome at your app next to the Playwright Inspector, which writes test code as you click. Give it `http://web:3000` for the same reason as `baseURL`: the browser runs inside `e2e`. Copy the code from the Inspector into a spec file under `e2e/`. See [UI mode](https://playwright.dev/docs/test-ui-mode) and [the test generator](https://playwright.dev/docs/codegen) for what each window does.
 
 ## Keep the image and package together
 
@@ -191,7 +229,63 @@ The Node service type mounts the app at `/app` and keeps `e2e` running with an i
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"endpoints\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"playwright\":\\s*\\{[^}]*\"service\":\\s*\"e2e\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\\[\\s*\"npx\"\\s*,\\s*\"playwright\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"playwright\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"node\"\\s*,\\s*\"server\\.mjs\"\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="desktop" layer="e2e" timeout={600000} render={false} reason="Run the suite, add the desktop service, run headed, and open UI mode and the test generator on the desktop display">
+    <Step name="scaffold">
+      <UseFixture name="playwright-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Save the project files where the reader does">
+      <Step name="project-files">
+        <Run command="lando exec e2e -- mkdir -p /app/e2e" />
+        <Run command="lando exec e2e -- cp /app/files/package.json.txt /app/package.json" />
+        <Run command="lando exec e2e -- cp /app/files/playwright.config.ts.txt /app/playwright.config.ts" />
+        <Run command="lando exec e2e -- cp /app/files/home.spec.ts.txt /app/e2e/home.spec.ts" />
+      </Step>
+    </Hidden>
+    <Step name="suite">
+      <Run command="lando exec e2e -- npm install" />
+      <Verify command="lando playwright --version" expect={{ stdout: { regex: "1[.]64[.]1" } }} />
+      <Verify command="lando exec e2e -- curl -fsS http://web:3000" expect={{ stdout: { regex: "hello lando" } }} />
+      <Verify command="lando playwright test" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Step name="desktop">
+      <Run command={`lando app:config:set services.desktop '{"type":"compose","image":"theasp/novnc:latest","appMount":false,"environment":{"RUN_XTERM":"no"},"endpoints":["ui=http:8080"]}' --type json`} />
+      <Run command="lando app:config:set services.e2e.environment.DISPLAY desktop:0" />
+      <Run command="lando start" />
+      <Verify command="lando exec e2e -- curl -fsS http://desktop:8080/vnc.html" expect={{ stdout: { regex: "<title>noVNC</title>" } }} />
+      <Run command="lando info" />
+      <Fetch url="{{route:desktop}}/vnc.html" expect={{ status: 200, body: { regex: "noVNC" } }} />
+    </Step>
+    <Step name="headed">
+      <Verify command="lando playwright test --headed" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Hidden reason="Prove the headed pass used the desktop display: the same run fails without DISPLAY">
+      <Step name="no-display">
+        <Verify command="lando exec e2e -- env -u DISPLAY npx playwright test --headed" expectExit={1} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Start the test generator in the background and find its windows on the desktop">
+      <Step name="codegen">
+        <Run command={`lando exec e2e -- sh -c 'nohup npx playwright codegen http://web:3000 > /tmp/codegen.log 2>&1 &'`} />
+        <Verify command={`lando exec desktop -- sh -c 'for i in $(seq 1 60); do xwininfo -root -tree | grep -q "Playwright Inspector" && break; sleep 2; done; xwininfo -root -tree'`} expect={{ stdout: { regex: "Playwright Inspector - http://web:3000/" } }} />
+        <Run command="lando exec e2e -- pkill -f '[c]odegen'" />
+      </Step>
+    </Hidden>
+    <Hidden reason="Start UI mode in the background and find its window on the desktop">
+      <Step name="ui-mode">
+        <Run command={`lando exec e2e -- sh -c 'nohup npx playwright test --ui > /tmp/ui.log 2>&1 &'`} />
+        <Verify command={`lando exec desktop -- sh -c 'for i in $(seq 1 60); do xwininfo -root -tree | grep -q "Playwright Test" && break; sleep 2; done; xwininfo -root -tree'`} expect={{ stdout: { regex: "Playwright Test" } }} />
+        <Run command="lando exec e2e -- pkill -f '[t]est --ui'" />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

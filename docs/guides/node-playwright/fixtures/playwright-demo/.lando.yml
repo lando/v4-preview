@@ -14,3 +14,4 @@ tooling:
     service: e2e
     dir: /app
     cmd: [npx, playwright]
+    wrapper: true

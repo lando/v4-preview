@@ -2627,9 +2627,9 @@
         "digest": "7a07cec9f964825aca7f28fddfa28707839dfd570afa2e80c3f4dc807c453c60"
       },
       "after": {
-        "digest": "3d0e396b3afd394c60673c7627c39b93787f5695336a259c28103f2d7844844e"
+        "digest": "0fd4e2ed2613e72d26145cb7f3df7d11de85840b68c084040f925637d16e3b3a"
       },
-      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key. The authored primary now names the service at the top level."
+      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key. The authored primary now names the service at the top level. The playwright task sets wrapper: true so --version and --help reach Playwright."
     },
     "docs/guides/ollama/fixtures/ollama-demo": {
       "before": {

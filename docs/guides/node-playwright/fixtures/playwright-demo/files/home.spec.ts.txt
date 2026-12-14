@@ -1,0 +1,7 @@
+import { expect, test } from "@playwright/test";
+
+test("home page greets lando", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("Playwright demo");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("hello lando");
+});
