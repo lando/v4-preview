@@ -63,12 +63,26 @@ describe.skipIf(suppliedBinary === undefined)("compiled plugin authoring journey
       },
     });
     registryUrl = registry.url.href;
+    // Embedded Bun may materialize executable shims in the child's temp directory.
+    const childTemp = join(root, "tmp");
+    const localAppData = join(root, "local-app-data");
+    const roamingAppData = join(root, "roaming-app-data");
+    await Promise.all([childTemp, localAppData, roamingAppData].map((path) => mkdir(path)));
+    const inheritedFixtureRoots =
+      /^(LANDO_|BUN_|PWD$|PATH$|TEMP$|TMP$|TMPDIR$|HOME$|USERPROFILE$|LOCALAPPDATA$|APPDATA$|XDG_CONFIG_HOME$|XDG_DATA_HOME$|XDG_CACHE_HOME$|XDG_STATE_HOME$)/i;
     env = {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(([key]) => !/^(LANDO_|BUN_|PWD$|PATH$)/i.test(key)),
-      ),
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !inheritedFixtureRoots.test(key))),
       HOME: join(root, "home"),
       USERPROFILE: join(root, "home"),
+      TEMP: childTemp,
+      TMP: childTemp,
+      TMPDIR: childTemp,
+      LOCALAPPDATA: localAppData,
+      APPDATA: roamingAppData,
+      XDG_CONFIG_HOME: join(root, "xdg-config"),
+      XDG_DATA_HOME: join(root, "xdg-data"),
+      XDG_CACHE_HOME: join(root, "xdg-cache"),
+      XDG_STATE_HOME: join(root, "xdg-state"),
       PATH: windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32") : emptyPath,
       LANDO_USER_CONF_ROOT: join(root, "conf"),
       LANDO_USER_CACHE_ROOT: join(root, "cache"),
@@ -85,6 +99,13 @@ describe.skipIf(suppliedBinary === undefined)("compiled plugin authoring journey
       NO_COLOR: "1",
     };
     await mkdir(join(root, "home"), { recursive: true });
+    const resolvedTemp = await runCli(
+      ["bun", "-e", 'process.stdout.write(require("node:os").tmpdir())'],
+      root,
+    );
+    expect(resolvedTemp.exitCode, resolvedTemp.stderr).toBe(0);
+    expect(await realpath(resolvedTemp.stdout.trim())).toBe(await realpath(childTemp));
+
     app = join(root, "app");
     await mkdir(app);
     const scaffold = Schema.decodeUnknownSync(scaffoldSchema)(
