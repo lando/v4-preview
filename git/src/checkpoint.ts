@@ -196,3 +196,134 @@ export const captureCheckpointTree = async ({
   signal?.throwIfAborted();
   return { checkpoint: { ref, modes, emptyDirectories }, excluded };
 };
+
+type CheckpointMetadata = {
+  readonly ref: string;
+  readonly modes: Readonly<Record<string, number>>;
+  readonly emptyDirectories: readonly string[];
+};
+
+type ManifestEntry =
+  | { readonly kind: "directory"; readonly path: string; readonly mode: number }
+  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly oid: string };
+
+const objectId = /^[0-9a-f]{40}$/u;
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+const invalidSnapshot = () => new Error("The checkpoint snapshot could not be read safely.");
+
+/**
+ * Captured paths only: omissions (including children of empty trees) are not
+ * worktree absence evidence. Capture stores loose objects, never refs or packs.
+ */
+export const readCheckpointManifest = async ({
+  root,
+  gitdir,
+  checkpoint,
+  signal,
+}: {
+  readonly gitdir: string;
+  readonly root: string;
+  readonly checkpoint: CheckpointMetadata;
+  readonly signal?: AbortSignal;
+}): Promise<readonly ManifestEntry[]> => {
+  try {
+    signal?.throwIfAborted();
+    const store = normalize(gitdir);
+    if (!isAbsolute(root) || !isAbsolute(store) || inside(root, store) || inside(store, root))
+      throw invalidSnapshot();
+    const storeInfo = await fs.lstat(store);
+    if (!storeInfo.isDirectory()) throw invalidSnapshot();
+    await assertUnredirected(store);
+    const readObject = async (oid: string) => {
+      signal?.throwIfAborted();
+      if (!objectId.test(oid)) throw invalidSnapshot();
+      const path = join(store, "objects", oid.slice(0, 2), oid.slice(2));
+      await assertUnredirected(dirname(path));
+      const info = await fs.lstat(path);
+      if (!info.isFile() || info.nlink !== 1) throw invalidSnapshot();
+      const bytes = await readRegular(path, info);
+      // isomorphic-git synthesizes the empty tree without reading disk.
+      if (
+        oid === emptyTree &&
+        !Buffer.from(Bun.inflateSync(bytes, { windowBits: 15 })).equals(Buffer.from("tree 0\0"))
+      )
+        throw invalidSnapshot();
+      const deny = async () => {
+        throw invalidSnapshot();
+      };
+      // Confine Git to these bytes; no repository discovery or object fallback.
+      const object = await git.readObject({
+        fs: {
+          promises: {
+            readFile: async (requested: string) => {
+              if (normalize(requested) !== path) throw invalidSnapshot();
+              return bytes;
+            },
+            stat: async (requested: string) => {
+              if (normalize(requested) !== store) throw invalidSnapshot();
+              return storeInfo;
+            },
+            mkdir: deny,
+            readdir: deny,
+            rmdir: deny,
+            lstat: deny,
+            unlink: deny,
+            writeFile: deny,
+            readlink: deny,
+            symlink: deny,
+          },
+        },
+        gitdir: store,
+        oid,
+        format: "parsed",
+      });
+      signal?.throwIfAborted();
+      return object;
+    };
+
+    const modes = new Map(Object.entries(checkpoint.modes));
+    const empty = new Set(checkpoint.emptyDirectories);
+    if (empty.size !== checkpoint.emptyDirectories.length) throw invalidSnapshot();
+    const entries: ManifestEntry[] = [];
+    const walk = async (oid: string, parent: string): Promise<void> => {
+      const tree = await readObject(oid);
+      if (tree.type !== "tree" || tree.format !== "parsed") throw invalidSnapshot();
+      if (parent !== "" && (tree.object.length === 0) !== empty.delete(parent)) throw invalidSnapshot();
+      for (const entry of [...tree.object].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+        if (
+          entry.path.includes("/") ||
+          !validProjectPath(entry.path) ||
+          !(
+            (entry.type === "tree" && entry.mode === "040000") ||
+            (entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755"))
+          )
+        )
+          throw invalidSnapshot();
+        const path = parent === "" ? entry.path : `${parent}/${entry.path}`;
+        const mode = modes.get(path);
+        if (mode === undefined || !Number.isInteger(mode) || mode < 0 || mode > 0o7777)
+          throw invalidSnapshot();
+        // Consuming each metadata entry also rejects duplicate tree paths.
+        modes.delete(path);
+        if (entry.type === "tree") {
+          entries.push({ kind: "directory", path, mode });
+          await walk(entry.oid, path);
+        } else {
+          if ((mode & 0o111 ? "100755" : "100644") !== entry.mode) throw invalidSnapshot();
+          const blob = await readObject(entry.oid);
+          // isomorphic-git verifies the loose object's SHA against the requested OID.
+          if (blob.type !== "blob" || blob.format !== "content") throw invalidSnapshot();
+          entries.push({ kind: "file", path, mode, oid: entry.oid });
+        }
+      }
+    };
+    await walk(checkpoint.ref, "");
+    if (modes.size !== 0 || empty.size !== 0) throw invalidSnapshot();
+    signal?.throwIfAborted();
+    return entries;
+  } catch {
+    // The Git library and IO errors can carry filenames or arbitrary object bytes.
+    throw invalidSnapshot();
+  }
+};

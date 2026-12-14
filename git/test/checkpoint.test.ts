@@ -3,7 +3,13 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as git from "isomorphic-git";
-import { captureCheckpointTree } from "../src/checkpoint.ts";
+import { captureCheckpointTree, readCheckpointManifest } from "../src/checkpoint.ts";
+
+const modeAt = (modes: Readonly<Record<string, number>>, path: string) => {
+  const mode = modes[path];
+  if (mode === undefined) throw new Error(`Fixture checkpoint missing ${path}`);
+  return mode;
+};
 
 const fixture = async () => {
   const base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "lando-git-checkpoint-")));
@@ -29,6 +35,11 @@ test("captures ordinary and managed ignored files without using the project's Gi
   await fs.writeFile(join(root, "cache", "other.txt"), "leave it\n");
   await fs.writeFile(join(root, "other.ignored"), "leave it too\n");
   await fs.mkdir(join(root, "empty"), { mode: 0o751 });
+  if (process.platform !== "win32") {
+    await fs.chmod(join(root, "run.sh"), 0o755);
+    await fs.chmod(join(root, "cache", "managed.txt"), 0o640);
+    await fs.chmod(join(root, "empty"), 0o751);
+  }
   await fs.mkdir(join(root, "nested"));
   await fs.writeFile(join(root, "nested", ".git"), "gitdir: ../nothing\n");
   await fs.writeFile(join(root, "nested", "private.txt"), "nested bytes\n");
@@ -50,6 +61,20 @@ test("captures ordinary and managed ignored files without using the project's Gi
   expect(new TextDecoder().decode(captured.blob)).toBe("captured\n");
   expect(observed.checkpoint.emptyDirectories).toEqual(["empty"]);
   expect(observed.excluded).toEqual(["cache/other.txt", "nested", "other.ignored"]);
+  const manifest = await readCheckpointManifest({ root, gitdir, checkpoint: observed.checkpoint });
+  expect(manifest.map(({ path }) => path)).toEqual([
+    ".gitignore",
+    "cache",
+    "cache/managed.txt",
+    "empty",
+    "run.sh",
+  ]);
+  expect(manifest).toContainEqual({
+    kind: "file",
+    path: "cache/managed.txt",
+    oid: captured.oid,
+    mode: modeAt(observed.checkpoint.modes, "cache/managed.txt"),
+  });
   if (process.platform !== "win32") {
     expect(observed.checkpoint.modes["run.sh"]).toBe(0o755);
     expect(observed.checkpoint.modes["cache/managed.txt"]).toBe(0o640);
@@ -96,6 +121,9 @@ test("records an absent destination without creating it", async () => {
   const root = join(box.base, "not-created");
   const result = await captureCheckpointTree({ root, gitdir: box.gitdir, managedPaths: [] });
   expect((await git.readTree({ fs, gitdir: box.gitdir, oid: result.checkpoint.ref })).tree).toEqual([]);
+  expect(await readCheckpointManifest({ root, gitdir: box.gitdir, checkpoint: result.checkpoint })).toEqual(
+    [],
+  );
   expect(await fs.readdir(box.base)).not.toContain("not-created");
 });
 
@@ -128,7 +156,7 @@ test("refuses to write through redirected object storage", async () => {
   expect(await fs.readdir(outside)).toEqual([]);
 });
 
-test("records a directory whose children are all excluded as empty in the checkpoint", async () => {
+test("a captured empty tree does not expose or remove its excluded children", async () => {
   await using box = await fixture();
   const folder = join(box.root, "settings");
   await fs.mkdir(folder);
@@ -137,5 +165,113 @@ test("records a directory whose children are all excluded as empty in the checkp
   const snapshot = await captureCheckpointTree({ root: box.root, gitdir: box.gitdir, managedPaths: [] });
   expect(snapshot.checkpoint.emptyDirectories).toEqual(["settings"]);
   expect(snapshot.excluded).toEqual(["settings/user.local"]);
+  const entries = await readCheckpointManifest({
+    root: box.root,
+    gitdir: box.gitdir,
+    checkpoint: snapshot.checkpoint,
+  });
+  expect(entries.map(({ path }) => path)).toEqual([".gitignore", "settings"]);
+  expect(await fs.readdir(folder)).toEqual(["user.local"]);
   expect(await fs.readFile(join(folder, "user.local"), "utf8")).toBe("preserve this outside the snapshot");
+});
+
+test("inspects a retained checkpoint in parent-first order without reading or rewriting the project", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  await fs.mkdir(join(root, "dir"));
+  await fs.mkdir(join(root, "dir", "empty"));
+  await fs.writeFile(join(root, "dir", "tool"), "fixture bytes");
+  if (process.platform !== "win32") {
+    await fs.chmod(join(root, "dir"), 0o751);
+    await fs.chmod(join(root, "dir", "empty"), 0o700);
+    await fs.chmod(join(root, "dir", "tool"), 0o755);
+  }
+  await fs.writeFile(join(root, "other"), "other fixture bytes");
+  const { checkpoint } = await captureCheckpointTree({ root, gitdir, managedPaths: [] });
+  const snapshotFiles = (await fs.readdir(gitdir, { recursive: true })).sort();
+  const blob = await git.readBlob({ fs, gitdir, oid: checkpoint.ref, filepath: "dir/tool" });
+  const other = await git.readBlob({ fs, gitdir, oid: checkpoint.ref, filepath: "other" });
+  await fs.rm(root, { recursive: true });
+  const manifest = await readCheckpointManifest({ root, gitdir, checkpoint });
+  expect(manifest).toEqual([
+    { kind: "directory", path: "dir", mode: modeAt(checkpoint.modes, "dir") },
+    { kind: "directory", path: "dir/empty", mode: modeAt(checkpoint.modes, "dir/empty") },
+    { kind: "file", path: "dir/tool", mode: modeAt(checkpoint.modes, "dir/tool"), oid: blob.oid },
+    { kind: "file", path: "other", mode: modeAt(checkpoint.modes, "other"), oid: other.oid },
+  ]);
+  expect(JSON.stringify(manifest)).not.toContain("fixture bytes");
+  expect(await readCheckpointManifest({ root, gitdir, checkpoint })).toEqual(manifest);
+  expect((await fs.readdir(gitdir, { recursive: true })).sort()).toEqual(snapshotFiles);
+  expect(await fs.readdir(box.base)).toEqual(["snapshot.git"]);
+});
+
+test("rejects inconsistent metadata, missing objects, and mismatched tree or blob content", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  await fs.mkdir(join(root, "empty"));
+  await fs.writeFile(join(root, "tool"), "fixture bytes");
+  const { checkpoint } = await captureCheckpointTree({ root, gitdir, managedPaths: [] });
+  const toolMode = modeAt(checkpoint.modes, "tool");
+  const tool = await git.readBlob({ fs, gitdir, oid: checkpoint.ref, filepath: "tool" });
+  const empty = await git.readTree({ fs, gitdir, oid: checkpoint.ref, filepath: "empty" });
+  const objectPath = (oid: string) => join(gitdir, "objects", oid.slice(0, 2), oid.slice(2));
+  const complain = (value = checkpoint) =>
+    expect(readCheckpointManifest({ root, gitdir, checkpoint: value })).rejects.toThrow(
+      "The checkpoint snapshot could not be read safely.",
+    );
+  await complain({ ...checkpoint, ref: checkpoint.ref.toUpperCase() });
+  await complain({ ...checkpoint, modes: { tool: toolMode } });
+  await complain({ ...checkpoint, modes: { ...checkpoint.modes, extra: 0o644 } });
+  await complain({
+    ...checkpoint,
+    modes: { ...checkpoint.modes, tool: toolMode ^ 0o111 },
+  });
+  await complain({ ...checkpoint, emptyDirectories: [] });
+  await complain({ ...checkpoint, emptyDirectories: ["empty", "empty"] });
+  await complain({ ...checkpoint, emptyDirectories: ["empty", "tool"] });
+  await complain({ ...checkpoint, ref: tool.oid });
+  const duplicate: git.TreeObject[number] = {
+    mode: toolMode & 0o111 ? "100755" : "100644",
+    type: "blob",
+    path: "tool",
+    oid: tool.oid,
+  };
+  const duplicateRef = await git.writeTree({ fs, gitdir, tree: [duplicate, duplicate] });
+  await complain({ ref: duplicateRef, modes: { tool: toolMode }, emptyDirectories: [] });
+
+  const other = await git.writeBlob({ fs, gitdir, blob: new TextEncoder().encode("different fixture") });
+  const mismatched = await fs.readFile(objectPath(other));
+  for (const oid of [checkpoint.ref, tool.oid, empty.oid]) {
+    const path = objectPath(oid);
+    const original = await fs.readFile(path);
+    await fs.rm(path);
+    await complain();
+    expect(await Bun.file(path).exists()).toBe(false);
+    await fs.writeFile(path, mismatched);
+    await complain();
+    expect(await fs.readFile(path)).toEqual(mismatched);
+    await fs.writeFile(path, original);
+    expect(await readCheckpointManifest({ root, gitdir, checkpoint })).toHaveLength(2);
+  }
+  await expect(
+    readCheckpointManifest({ root, gitdir, checkpoint, signal: AbortSignal.abort() }),
+  ).rejects.toThrow();
+});
+
+test.skipIf(process.platform === "win32")("will not follow a linked loose checkpoint object", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  const { checkpoint } = await captureCheckpointTree({ root, gitdir, managedPaths: [] });
+  const file = join(gitdir, "objects", checkpoint.ref.slice(0, 2), checkpoint.ref.slice(2));
+  const outside = join(box.base, "outside-object");
+  await fs.rename(file, outside);
+  await fs.symlink(outside, file);
+  await expect(readCheckpointManifest({ root, gitdir, checkpoint })).rejects.toThrow(
+    "The checkpoint snapshot could not be read safely.",
+  );
+  await fs.unlink(file);
+  await fs.link(outside, file);
+  await expect(readCheckpointManifest({ root, gitdir, checkpoint })).rejects.toThrow(
+    "The checkpoint snapshot could not be read safely.",
+  );
 });
