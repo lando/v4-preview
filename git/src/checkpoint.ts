@@ -212,21 +212,21 @@ const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 const invalidSnapshot = () => new Error("The checkpoint snapshot could not be read safely.");
 
-/**
- * Captured paths only: omissions (including children of empty trees) are not
- * worktree absence evidence. Capture stores loose objects, never refs or packs.
- */
-export const readCheckpointManifest = async ({
-  root,
-  gitdir,
-  checkpoint,
-  signal,
-}: {
+type CheckpointManifestOptions = {
   readonly gitdir: string;
   readonly root: string;
   readonly checkpoint: CheckpointMetadata;
   readonly signal?: AbortSignal;
-}): Promise<readonly ManifestEntry[]> => {
+};
+
+/**
+ * Captured paths only: omissions (including children of empty trees) are not
+ * worktree absence evidence. Capture stores loose objects, never refs or packs.
+ */
+const readVerifiedCheckpoint = async (
+  { root, gitdir, checkpoint, signal }: CheckpointManifestOptions,
+  blobSizes?: Map<string, number>,
+): Promise<readonly ManifestEntry[]> => {
   try {
     signal?.throwIfAborted();
     const store = normalize(gitdir);
@@ -314,6 +314,7 @@ export const readCheckpointManifest = async ({
           const blob = await readObject(entry.oid);
           // isomorphic-git verifies the loose object's SHA against the requested OID.
           if (blob.type !== "blob" || blob.format !== "content") throw invalidSnapshot();
+          blobSizes?.set(path, blob.object.byteLength);
           entries.push({ kind: "file", path, mode, oid: entry.oid });
         }
       }
@@ -328,6 +329,8 @@ export const readCheckpointManifest = async ({
   }
 };
 
+export const readCheckpointManifest = (options: CheckpointManifestOptions) => readVerifiedCheckpoint(options);
+
 type PathAssessment = {
   readonly path: string;
 } & (
@@ -341,8 +344,9 @@ type PathAssessment = {
  * directory itself, not its descendants. Omitted paths are never deletion
  * candidates, even if a completed step reported creating them.
  */
-export const inspectCheckpointRecovery = async (options: Parameters<typeof readCheckpointManifest>[0]) => {
-  const entries = await readCheckpointManifest(options);
+export const inspectCheckpointRecovery = async (options: CheckpointManifestOptions) => {
+  const blobSizes = new Map<string, number>();
+  const entries = await readVerifiedCheckpoint(options, blobSizes);
   const { root, signal } = options;
   const children = new Map<string, ManifestEntry[]>();
   for (const entry of entries) {
@@ -397,11 +401,13 @@ export const inspectCheckpointRecovery = async (options: Parameters<typeof readC
           if (entry.kind === "directory") unavailable(entry.path, unsafe);
           continue;
         }
-        const correctMode = (info.mode & 0o7777) === entry.mode;
-        const correctBytes =
-          entry.kind === "directory" ||
-          (await git.hashBlob({ object: await readRegular(path, info) })).oid === entry.oid;
-        if (correctMode && correctBytes) paths.push({ path: entry.path, status: "already-correct" });
+        // A replaced file must not force reads beyond the verified checkpoint size.
+        const matches =
+          (info.mode & 0o7777) === entry.mode &&
+          (entry.kind === "directory" ||
+            (info.size === blobSizes.get(entry.path) &&
+              (await git.hashBlob({ object: await readRegular(path, info) })).oid === entry.oid));
+        if (matches) paths.push({ path: entry.path, status: "already-correct" });
         else conflict(entry.path);
         if (entry.kind === "directory") await walk(entry.path, info);
       } catch {

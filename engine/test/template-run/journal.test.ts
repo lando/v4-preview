@@ -936,7 +936,7 @@ test.skipIf(process.platform === "win32")(
     await writeFile(file("redirected/child"), "original child");
     await mkdir(file("nested-after"));
     await writeFile(file("nested-after/child"), "original child");
-    for (const name of ["correct", "changed", "missing", "mode", "linked", "hardlinked"])
+    for (const name of ["correct", "changed", "missing", "mode", "linked", "hardlinked", "longer"])
       await writeFile(file(name), "original", { mode: 0o644 });
     await chmod(file("mode"), 0o644);
     await writeFile(file("ignored.local"), "ignored original");
@@ -945,7 +945,8 @@ test.skipIf(process.platform === "win32")(
     await writeFile(join(outside, "child"), "outside sentinel");
     // The normal legacy journal contains no post-failure path ownership evidence.
     await run(failedCapturedRun);
-    await writeFile(file("changed"), "unattributed change");
+    await writeFile(file("changed"), "modified");
+    await writeFile(file("longer"), "unattributed change");
     await rm(file("missing"));
     await chmod(file("mode"), 0o600);
     await rm(file("linked"));
@@ -980,6 +981,7 @@ test.skipIf(process.platform === "win32")(
               { path: "empty/new", status: "unverified", reason: "not-captured" },
               { path: "hardlinked", status: "unverified", reason: "unsafe-or-unreadable" },
               { path: "linked", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "longer", status: "conflicting", reason: "checkpoint-difference" },
               { path: "missing", status: "conflicting", reason: "checkpoint-difference" },
               { path: "mode", status: "conflicting", reason: "checkpoint-difference" },
               { path: "nested-after", status: "unverified", reason: "unsafe-or-unreadable" },
