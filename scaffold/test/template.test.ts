@@ -2,9 +2,59 @@ import { expect, test } from "bun:test";
 import { TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
-import { compileTemplateSource } from "../src/template.ts";
+import { compileLocalTemplateChild, compileTemplateSource, parseTemplateSource } from "../src/template.ts";
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
+test("standalone compilation refuses an unresolved bundled parent", () => {
+  const error = Result.getOrThrow(
+    Result.flip(compileTemplateSource(`${base}\nextends: drupal-module`, false)),
+  );
+  expect(error.message).toContain("Only a local template");
+});
+
+test.each(["", "    step: upstream\n"])(
+  "rejects a bundled parent merge rather than reassigning or reattributing it (%j)",
+  (selector) => {
+    const parent = Result.getOrThrow(
+      compileTemplateSource(
+        `${base}
+steps:
+  - id: upstream
+    files: {}
+merges:
+  - path: data.json
+    format: json
+${selector}    set: {}
+`,
+        true,
+      ),
+    );
+    const child = Result.getOrThrow(
+      parseTemplateSource(`${base.replace("id: demo", "id: child")}
+extends: demo
+steps:
+  - files: {}
+`),
+    );
+    const error = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, true)));
+    expect(error.message).toContain("cannot use parent merges");
+  },
+);
+
+test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
+  "refuses to inherit parent prerequisites that are not composed: %j",
+  (prerequisites) => {
+    const parent = Result.getOrThrow(compileTemplateSource(base, true));
+    const child = Result.getOrThrow(
+      parseTemplateSource(`${base.replace("id: demo", "id: child")}\nextends: demo`),
+    );
+    const error = Result.getOrThrow(
+      Result.flip(compileLocalTemplateChild(child, { ...parent, ...prerequisites }, false)),
+    );
+    expect(error.message).toContain("requirements that inheritance does not support");
+  },
+);
+
 test("inserts the implicit files step before assigning merges", () => {
   const result = compileTemplateSource(
     base +

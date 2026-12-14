@@ -37,6 +37,7 @@ async function fixture() {
     root,
     env,
     file: (name: string, text: string) => writeFile(join(files, name), text),
+    removeFile: (name: string) => rm(join(files, name)),
     manifest: (text: string) =>
       writeFile(
         join(starter, "template.yml"),
@@ -66,6 +67,97 @@ describe.skipIf(suppliedBinary === undefined)("local template creation in the co
     }
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  test("appends local files and messages to a bundled parent", async () => {
+    await using site = await fixture();
+    await site.manifest(`extends: drupal-module
+steps:
+  - files: {}
+  - message: 'Created {{ answers.project }}'
+`);
+    await site.file("README.md.tmpl", "# {{ answers.project }}\n");
+    const described = await site.run(0, "templates:describe");
+    expect(described.result.extends).toBe("drupal-module");
+    expect(described.result.questions).toEqual([
+      expect.objectContaining({ name: "project", flag: "project" }),
+    ]);
+    const preview = await site.run(0, "create", "site-news", "--project=site_news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const defaults = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    expect(defaults.result.answers).toEqual({ project: "site_news" });
+    expect(defaults.result.files).toEqual(preview.result.files);
+    const applied = await site.run(0, "create", "site-news", "--project=site_news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files.map(({ path }: { path: string }) => path)).toEqual([
+      "site_news.info.yml",
+      "README.md",
+    ]);
+    expect(applied.result.messages).toEqual(["Created site_news"]);
+    const standalone = await site.runFor(0, "create", "drupal-module", "plain/site-news", "--yes");
+    expect(applied.result.files[0]).toEqual(standalone.result.files[0]);
+    expect(await readFile(join(site.destination, "site_news.info.yml"))).toEqual(
+      await readFile(join(standalone.result.destination, "site_news.info.yml")),
+    );
+    expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("# site_news\n");
+  }, 60_000);
+
+  test.each([
+    ["missing parent", "extends: no-such-bundled-template", "No bundled parent template is named"],
+    ["local parent", "extends: ./other", "Expected one bundled template ID"],
+    ["multiple parents", "extends: [drupal-module, another]", "extends:"],
+    ["omitted file step", "extends: drupal-module\nsteps:\n  - message: Ready", "explicit files step"],
+    ["placement", "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold", "before:"],
+    ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
+    [
+      "merge",
+      "extends: drupal-module\nmerges:\n  - path: package.json\n    format: json\n    set: {}\nsteps:\n  - files: {}",
+      "Remove child merges",
+    ],
+    [
+      "replacement",
+      "extends: drupal-module\nrules:\n  - match: '*.yml*'\n    replace: true\nsteps:\n  - files: {}",
+      "Remove child rules",
+    ],
+  ])(
+    "rejects %s in local inheritance without writing",
+    async (_name, manifest, error) => {
+      await using site = await fixture();
+      await site.manifest(manifest);
+      await site.file("README.md", "unchanged");
+      const result = await site.run(1, "create", "site-news", "--yes");
+      expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+      expect(result.error.message).toContain(error);
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    60_000,
+  );
+
+  test("rejects overlapping inherited outputs and invalid answers before publishing", async () => {
+    await using site = await fixture();
+    await site.manifest("extends: drupal-module\nsteps:\n  - files: {}");
+    const args = ["create", "site-news", "--yes"] as const;
+    // .tmpl keeps the two authored paths distinct on case-insensitive filesystems.
+    for (const name of ["site_news.info.yml", "SITE_NEWS.info.yml.tmpl"]) {
+      await site.file(name, "must not replace embedded parent bytes");
+      const duplicate = await site.run(1, ...args, "--project=site_news");
+      expect(duplicate.error._tag).toBe("TemplateConflictError");
+      expect(duplicate.error.path).toBe(name.replace(/\.tmpl$/u, ""));
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      await site.removeFile(name);
+    }
+
+    const answer = await site.run(1, ...args, "--project=not-a-machine-name");
+    expect(answer.error.message).toContain("lowercase");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await mkdir(site.destination);
+    const unrelated = join(site.destination, "unrelated");
+    await writeFile(unrelated, "keep me");
+    const occupied = await site.run(1, ...args, "--project=site_news");
+    expect(occupied.error).toMatchObject({ _tag: "TemplateConflictError" });
+    expect(await readdir(site.destination)).toEqual(["unrelated"]);
+    expect(await readFile(unrelated, "utf8")).toBe("keep me");
+  }, 60_000);
 
   test("names the invalid --name flag without suggesting --add", async () => {
     await using site = await fixture();

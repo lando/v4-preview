@@ -42,6 +42,7 @@ const Description = Schema.Struct({
   title: Schema.String,
   description: Schema.String,
   target: Schema.String,
+  extends: Schema.optionalKey(Schema.String),
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
   steps: Schema.Array(Schema.Unknown),
@@ -191,7 +192,16 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const { questions, known } = yield* describeQuestions(source.questions);
   const identity = { id, version, source: template.kind };
   if (operation === "describe" || flags.describe === true)
-    return { ...identity, title, description, target, questions, values, steps: source.steps };
+    return {
+      ...identity,
+      title,
+      description,
+      target,
+      ...(template.kind === "local" && template.parent ? { extends: template.parent.source.id } : {}),
+      questions,
+      values,
+      steps: source.steps,
+    };
   if (target === "existing") return yield* Effect.fail(targetError());
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
   for (const answer of Object.keys(options.explicit))
@@ -255,6 +265,7 @@ function render(result: typeof ResultSchema.Type) {
       ? [
           `${result.title} (${result.id} ${result.version})`,
           result.description,
+          ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
           ...result.questions.map(
             (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
           ),
