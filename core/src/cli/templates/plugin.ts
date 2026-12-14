@@ -133,19 +133,31 @@ const readKit = async (stage: string): Promise<readonly Output[]> => {
   const walk = async (parent: string) => {
     const directory = join(stage, parent);
     if ((await realpath(directory)) !== directory) throw new Error("The authoring kit stage was redirected.");
-    for (const name of (await readdir(directory)).sort()) {
+    const names = (await readdir(directory)).sort();
+    const readEntry = async (name: string) => {
       const path = posix.join(parent, name);
       const target = join(stage, path);
       const info = await lstat(target);
-      if (info.isDirectory()) await walk(path);
-      else if (info.isFile()) {
-        outputs.push({
+      if (info.isDirectory()) return { kind: "directory", path } as const;
+      if (!info.isFile()) throw new Error(`The staged dependency is not an ordinary file: ${path}`);
+      return {
+        kind: "file",
+        output: {
           path,
           content: await readFile(target),
           action: "copy",
           mode: process.platform !== "win32" && (info.mode & 0o111) !== 0 ? 0o755 : 0o644,
-        });
-      } else throw new Error(`The staged dependency is not an ordinary file: ${path}`);
+        },
+      } as const;
+    };
+    for (let offset = 0; offset < names.length; offset += 16) {
+      // Keep the sorted walk and drain reads before a failed stage can be removed.
+      const entries = await Promise.allSettled(names.slice(offset, offset + 16).map(readEntry));
+      for (const entry of entries) {
+        if (entry.status === "rejected") throw entry.reason;
+        if (entry.value.kind === "directory") await walk(entry.value.path);
+        else outputs.push(entry.value.output);
+      }
     }
   };
   await walk("node_modules");
