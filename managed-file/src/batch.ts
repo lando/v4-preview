@@ -44,6 +44,8 @@ export { BatchRequest, ManagedFileTransactionError };
 export interface BatchOptions {
   readonly journalRoot: () => string;
   readonly privateFileAccess: PrivateFileAccess;
+  /** Generated files may keep recovery backups only while the transaction is pending. */
+  readonly backupRetention?: "permanent" | "transaction";
   readonly checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>;
 }
 
@@ -155,6 +157,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
         afterBytes: item.afterBytes,
         index,
         privateFileAccess: options.privateFileAccess,
+        backupRetention: options.backupRetention ?? "permanent",
         ...(options.checkpoint === undefined
           ? {}
           : {
@@ -235,7 +238,8 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     );
     yield* store.finish(lock);
     yield* fireCheckpoint("committed");
-    return buildBatchReceipt(journal.id, entriesWithBackups);
+    const receipt = buildBatchReceipt(journal.id, entriesWithBackups);
+    return options.backupRetention === "transaction" ? { ...receipt, backups: [] } : receipt;
   });
 
   const readJournal = Effect.fn("ManagedFileBatch.readJournal")(function* (appRoot: string) {

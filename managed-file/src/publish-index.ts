@@ -1,3 +1,4 @@
+export { type FileSnapshot, readVerifiedFile, resolveContainedPath } from "./fs-safety.ts";
 export {
   type EnsureBackupInput,
   PublishConflictError,
