@@ -151,7 +151,6 @@ The `--` separator passes `--trace` to Playwright instead of enabling Lando's ow
 
 Open [Playwright Trace Viewer](https://trace.playwright.dev/) in your host browser and select a `trace.zip` from `test-results/`. The viewer reads the file in your browser without uploading it. See [recording and viewing traces](https://playwright.dev/docs/trace-viewer) for more options.
 
-
 ## Watch the browser and record tests
 
 Headed runs, UI mode, and the test generator open browser windows, so they need a display. Add a `desktop` service that runs a virtual display with a web viewer, then point `e2e` at it. From the app directory on your host, run:
@@ -162,7 +161,9 @@ lando app:config:set services.e2e.environment.DISPLAY desktop:0
 lando start
 ```
 
-`desktop` runs an X server for display `:0`, a VNC server that mirrors it, and the noVNC web client on port 8080. With `DISPLAY` set to `desktop:0`, browsers in `e2e` draw their windows on that display over the app network. The X server accepts any client that can reach it, and the `ui` endpoint is the only one Lando plans for `desktop`, so the X port stays on the app network. The viewer has no password. The image is published for amd64 only.
+`desktop` runs an X server for display `:0`, a VNC server that mirrors it, and the noVNC web client on port 8080. With `DISPLAY` set to `desktop:0`, browsers in `e2e` draw their windows on that display over the app network. The X server accepts any client that can reach it, and the `ui` endpoint is the only one Lando plans for `desktop`, so the X port stays on the app network. The viewer has no password. With the default `router.bindAddress` of `127.0.0.1`, the viewer is reachable only from your own machine. Don't bind the router to a LAN or public address while `desktop` is up, or anyone who can reach it can see and control that desktop.
+
+`theasp/novnc` publishes only the `latest` tag. That tag moves, so use this image for local work, not as a fixed version for a team or CI. The image is published for amd64 only. On Apple silicon or another arm64 host, `desktop` runs only if your provider emulates amd64, which Docker Desktop does on macOS and Windows. The default `lando` provider and Podman don't emulate it. Without emulation, the container engine still creates the container, and Docker warns that the image's platform doesn't match the host platform. The service then can't run the image, so `desktop` doesn't stay up and its viewer isn't available.
 
 Check that the viewer answers inside the app:
 
@@ -178,7 +179,7 @@ Run the suite headed and watch it in that tab:
 lando playwright test --headed
 ```
 
-Chrome opens on the desktop, runs the test, and closes, and the runner reports one passing test. Without `--headed`, tests stay headless even with `DISPLAY` set.
+Chromium opens on the desktop, runs the test, and closes, and the runner reports one passing test. Without `--headed`, tests stay headless even with `DISPLAY` set.
 
 Open UI mode or the test generator the same way. Each one runs until you close its window or press Ctrl+C:
 
@@ -188,7 +189,7 @@ lando playwright test --ui
 lando playwright codegen http://web:3000
 ```
 
-UI mode opens the Playwright Test window, where you run tests and step through each one's timeline. The test generator opens Chrome at your app next to the Playwright Inspector, which writes test code as you click. Give it `http://web:3000` for the same reason as `baseURL`: the browser runs inside `e2e`. Copy the code from the Inspector into a spec file under `e2e/`. See [UI mode](https://playwright.dev/docs/test-ui-mode) and [the test generator](https://playwright.dev/docs/codegen) for what each window does.
+UI mode opens the Playwright Test window, where you run tests and step through each one's timeline. The test generator opens Chromium at your app next to the Playwright Inspector, which writes test code as you click. Give it `http://web:3000` for the same reason as `baseURL`: the browser runs inside `e2e`. Copy the code from the Inspector into a spec file under `e2e/`. See [UI mode](https://playwright.dev/docs/test-ui-mode) and [the test generator](https://playwright.dev/docs/codegen) for what each window does.
 
 ## Keep the image and package together
 
@@ -214,7 +215,7 @@ The Node service type mounts the app at `/app` and keeps `e2e` running with an i
 
 ## Check the config
 
-`lando app:config:lint` validates the Landofile and `lando app:config` prints it resolved, without starting containers. These checks confirm the two services and the tooling entry. They don't run a browser:
+`lando app:config:lint` validates the Landofile and `lando app:config` prints it resolved, without starting containers. These checks confirm the services and the tooling entry. They don't run a browser:
 
 <Guide>
   <Scenario id="reader-path" render>
