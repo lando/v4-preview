@@ -94,7 +94,7 @@ describe("plugin scaffold", () => {
           "tsconfig.json",
         ]);
         expect(await Bun.file(join(destination, ".gitignore")).text()).toBe(
-          "node_modules/\ndist/\n.tsbuildinfo\n",
+          "node_modules/\ndist/\n.tsbuildinfo\n.lando-plugin-build/\n.lando-plugin-build.lck\n",
         );
 
         // Then: the generated sources keep the documented Effect 4 shapes.
