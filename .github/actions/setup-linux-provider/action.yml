@@ -50,8 +50,13 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        sudo apt-get update
-        sudo apt-get install -y uidmap fuse-overlayfs
+        if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null || ! command -v fuse-overlayfs >/dev/null; then
+          # The runner image also lists repositories Lando never installs from, such as
+          # packages.microsoft.com. One of those failing must not fail the job; the install
+          # still fails if the Ubuntu lists it needs were not refreshed.
+          sudo apt-get update || echo "::warning title=apt::apt-get update could not refresh every repository; installing from the lists it refreshed"
+          sudo apt-get install -y uidmap fuse-overlayfs
+        fi
         if ! grep -q "^$(id -un):" /etc/subuid; then
           echo "$(id -un):100000:65536" | sudo tee -a /etc/subuid
         fi
