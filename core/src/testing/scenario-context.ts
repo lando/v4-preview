@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { isPathWithin } from "@lando/paths";
-import { createBufferedRendererIO } from "@lando/renderer/io";
+import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import {
   annotateFailureRole,
   failureDefectCause,
@@ -816,7 +816,7 @@ const createRunCli = (
   setWorkingDirectory: (path: string) => void,
   runnerKind: ScenarioRunnerKind,
   env: Readonly<Record<string, string | undefined>>,
-  options: Pick<WithScenarioContextOptions, "runCli" | "faults">,
+  options: Pick<WithScenarioContextOptions, "runCli" | "faults" | "guideId" | "scenarioId">,
 ): ScenarioContext["runCli"] => {
   const { runCli: override, faults } = options;
   const runner: ArgvRunner =
@@ -824,11 +824,36 @@ const createRunCli = (
       ? selectRunner(runnerKind, events, getWorkingDirectory, setWorkingDirectory, env, faults)
       : (args, options) => Effect.tryPromise(() => override(args, options));
 
+  // Use only static case names and a call ordinal; argv, paths and output may contain secrets.
+  const authoringCase =
+    options.guideId === "authoring-new-plugin" && options.scenarioId === "scaffold-bare"
+      ? "scaffold-bare"
+      : options.guideId === "template-plugin" && options.scenarioId === "preview-standalone-plugin"
+        ? "preview-standalone-plugin"
+        : undefined;
+  const traceIO =
+    authoringCase !== undefined && process.env.LANDO_TEST_AUTHORING_STEPS === "1"
+      ? createStdioRendererIO()
+      : undefined;
+  let step = 0;
+
   return Effect.fn("ScenarioContext.runCli")(function* (command, options) {
     const started = yield* Clock.currentTimeMillis;
-    const result = yield* runner(yield* parseCommand(command), options);
+    const args = yield* parseCommand(command);
+    const stepNumber = traceIO === undefined ? 0 : ++step;
+    if (traceIO !== undefined) {
+      yield* Effect.sync(() => {
+        traceIO.writeStderr(`authoring-step case=${authoringCase} step=${stepNumber} start\n`);
+      });
+    }
+    const result = yield* runner(args, options);
     const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - started);
     yield* Effect.sync(() => {
+      if (traceIO !== undefined) {
+        traceIO.writeStderr(
+          `authoring-step case=${authoringCase} step=${stepNumber} elapsedMs=${durationMs}\n`,
+        );
+      }
       appendFrame({
         kind: "run",
         command: result.command,
