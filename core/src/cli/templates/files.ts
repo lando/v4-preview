@@ -5,7 +5,12 @@ import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
-import { compileTemplateSource, invalidManifest } from "@lando/scaffold/template";
+import {
+  compileLocalTemplateChild,
+  compileTemplateDeclarations,
+  invalidManifest,
+  parseTemplateSource,
+} from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { PathsService } from "@lando/sdk/services";
@@ -99,11 +104,17 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
   }
 });
 
+const bundledTemplate = (id: string) =>
+  Effect.promise(async () => {
+    const { findBundledTemplate } = await import("@lando/scaffold/bundled-templates");
+    const bundled = findBundledTemplate(id);
+    return bundled && { kind: "bundled" as const, ...bundled };
+  });
+
 export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
   const locator = parseLocalSourceLocator(ref);
   if (locator?.kind === "bare") {
-    const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
-    const bundled = findBundledTemplate(locator.name);
+    const bundled = yield* bundledTemplate(locator.name);
     if (bundled === undefined)
       return yield* Effect.fail(
         new TemplateSourceError({
@@ -113,7 +124,7 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
             "Run lando templates to see bundled templates, or pass a local directory such as ./starter.",
         }),
       );
-    return { kind: "bundled" as const, ...bundled };
+    return bundled;
   }
   if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
   const root = isHomeRelativeSource(locator.path)
@@ -125,9 +136,22 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
   const content = yield* io(() => readFile(manifest, "utf8"));
   const files = yield* stat(join(root, "files"));
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
-  const compiled = compileTemplateSource(content, files !== undefined);
+  const parsed = parseTemplateSource(content);
+  if (Result.isFailure(parsed)) return yield* Effect.fail(parsed.failure);
+  const declaration = parsed.success;
+  const parentId = declaration.extends;
+  const parent = parentId === undefined ? undefined : yield* bundledTemplate(parentId);
+  if (parentId !== undefined && parent === undefined)
+    return yield* Effect.fail(
+      invalidManifest(
+        `No bundled parent template is named ${parentId}. Run lando templates to see the available IDs.`,
+      ),
+    );
+  const compiled = parent
+    ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
+    : compileTemplateDeclarations(declaration, files !== undefined);
   if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
-  return { kind: "local" as const, root, source: compiled.success };
+  return { kind: "local" as const, root, source: compiled.success, parent };
 });
 
 export const inventory = Effect.fn("Template.inventory")(function* (

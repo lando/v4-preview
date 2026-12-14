@@ -92,6 +92,12 @@ export const TemplateSource = Schema.Struct({
   authors: authors.annotate({ description: "Template authors." }),
   tags,
   deprecated: deprecated.annotate({ description: "Template deprecation guidance." }),
+  extends: Schema.optionalKey(
+    patternString(KEBAB_CASE_ID_PATTERN, {
+      toJsonSchema: () => ({ pattern: KEBAB_CASE_ID_PATTERN.source }),
+      message: "Expected one bundled template ID.",
+    }).annotate({ description: "One bundled parent template ID, supported for local templates only." }),
+  ),
   target: Schema.optionalKey(
     Schema.Literals(["new", "existing", "either"]).annotate({
       description: "Supported project modes; defaults to new during compilation.",

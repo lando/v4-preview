@@ -180,6 +180,30 @@ expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "site", "READM
 
 Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando reports `TemplateConflictError`. Choose another destination to keep the existing files.
 
+## Add files to a bundled template
+
+If you only need to add a few files, use a bundled template as the starting point. Create `team-module/template.yml`:
+
+```yaml
+id: team-module
+title: Team Drupal module
+description: A Drupal module with the team's contributing notes
+version: 1.0.0
+extends: drupal-module
+steps:
+  - files: {}
+```
+
+Put your contributing notes in `team-module/files/CONTRIBUTING.md`. From the directory containing `team-module`, run:
+
+```sh
+lando templates:describe ./team-module
+lando create ./team-module site-news --project=site_news --yes --dry-run
+lando create ./team-module site-news --project=site_news --yes
+```
+
+The preview lists both `site_news.info.yml` and `CONTRIBUTING.md` without writing either file. The final command creates both under `site-news/`. The bundled template still owns the questions, including `--project`. Your local template can append files and messages, but it can't replace a bundled file. This works with local templates only, not templates fetched from Git.
+
 ## Preview a Git template
 
 Replace the URL below with your template's Git URL. This lists the questions and output paths before you answer anything:
