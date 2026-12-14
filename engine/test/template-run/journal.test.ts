@@ -703,7 +703,12 @@ test("read-only inventory projects only owned journals, without visiting missing
   });
   expect(got.entries).toContainEqual(expect.objectContaining({ destination: terminal, phase: "completed" }));
   expect(got.entries).toContainEqual(expect.objectContaining({ destination, phase: "failed-pending" }));
-  for (const project of [mismatch, newer, corrupt])
+  expect(got.entries).toContainEqual({
+    kind: "unreadable",
+    path: journalAt(newer),
+    reason: "This Lando version cannot read the journal version.",
+  });
+  for (const project of [mismatch, corrupt])
     expect(got.entries).toContainEqual(
       expect.objectContaining({ kind: "unreadable", path: journalAt(project) }),
     );

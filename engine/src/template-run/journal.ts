@@ -150,7 +150,7 @@ export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(f
     if (Result.isFailure(entry)) {
       const error = entry.failure;
       const reason =
-        error instanceof StateStoreError && error.reason === "version"
+        error instanceof StateStoreError && (error.reason === "version" || error.reason === "newer-version")
           ? "This Lando version cannot read the journal version."
           : error instanceof StateStoreError && error.reason === "decode"
             ? "The journal could not be decoded."
