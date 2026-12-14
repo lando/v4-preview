@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
+import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 
@@ -33,6 +34,8 @@ async function fixture() {
   return {
     destination,
     dataRoot,
+    root,
+    env,
     file: (name: string, text: string) => writeFile(join(files, name), text),
     manifest: (text: string) =>
       writeFile(
@@ -368,4 +371,86 @@ values:
     const valid = await site.run(0, "create", "site-news", "--yes", "--dry-run", "--project=site_news");
     expect(valid.result.answers.project).toBe("site_news");
   }, 60_000);
+});
+
+describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("shows a picker in a terminal and does not write on cancellation", async () => {
+    await using site = await fixture();
+    const cmd = [resolve(suppliedBinary ?? "")];
+    const output = await runPrompt(cmd, site.root, ["create", "--describe"], {
+      ...site.env,
+      LANDO_NO_OPENTUI_PROMPTS: "1",
+    });
+    expect(output).toContain("Pick a template");
+    expect(output).toContain("Drupal module");
+    expect(output).toContain("drupal-module");
+    expect(output).not.toContain("Where should Lando create the project?");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  test.skipIf(process.platform === "win32")(
+    "keeps the selected template when a mistyped destination already contains files",
+    async () => {
+      await using site = await fixture();
+      const projects = join(site.root, "projects");
+      await mkdir(projects);
+      await writeFile(join(projects, "keep.txt"), "untouched");
+      let output = "";
+      const decoder = new TextDecoder();
+      const child = Bun.spawn({
+        cmd: [resolve(suppliedBinary ?? ""), "create", "--dry-run"],
+        cwd: projects,
+        env: { ...site.env, TERM: "xterm-256color", LANDO_NO_OPENTUI_PROMPTS: "1" },
+        signal: AbortSignal.timeout(45_000),
+        terminal: {
+          rows: 34,
+          cols: 100,
+          data: (_terminal, data) => {
+            output += decoder.decode(data, { stream: true });
+          },
+        },
+      });
+      const enter = async (prompt: string, line: string) => {
+        for (let n = 0; n < 500 && child.exitCode === null; n++) {
+          if (output.includes(prompt)) {
+            child.terminal?.write(`${line}\r`);
+            return;
+          }
+          await Bun.sleep(20);
+        }
+        throw new Error(`Missing prompt "${prompt}": ${Bun.stripANSI(output).slice(-2000)}`);
+      };
+      try {
+        await enter("(value or index):", "drupal-module");
+        await enter("Where should Lando create the project?", ".");
+        await enter("That folder is not empty.", "site-news");
+        await enter("Module machine name", "");
+        expect(await child.exited, Bun.stripANSI(output)).toBe(0);
+        expect(Bun.stripANSI(output)).toContain("site_news.info.yml");
+        expect(await readdir(projects)).toEqual(["keep.txt"]);
+        expect(await readFile(join(projects, "keep.txt"), "utf8")).toBe("untouched");
+      } finally {
+        child.terminal?.close();
+        if (child.exitCode === null) child.kill("SIGKILL");
+        await child.exited;
+      }
+    },
+    50_000,
+  );
+
+  test("returns the missing template diagnostic in JSON without prompting or writing", async () => {
+    await using site = await fixture();
+    const result = await runCaptured(
+      [resolve(suppliedBinary ?? ""), "create", "--format=json"],
+      site.root,
+      site.env,
+    );
+    expect(result.exitCode, result.stderr + result.stdout).toBe(1);
+    expect(result.stderr).not.toContain("Pick a template");
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      _tag: "InteractionRequiredError",
+      remediation: expect.stringContaining("lando templates"),
+    });
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
 });

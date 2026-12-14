@@ -69,19 +69,27 @@ const reservedFiles = new Set(
 const reservedDirectory = (parts: readonly string[]) =>
   parts.includes(".git") || parts.some((part, i) => part === ".lando" && parts[i + 1] === "scripts");
 
-/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
-export const checkDestination = Effect.fnUntraced(function* (directory: string) {
+export const inspectDestination = Effect.fnUntraced(function* (directory: string) {
   if (reservedDirectory(directory.toLowerCase().split(sep))) return yield* Effect.fail(policy(directory));
   const info = yield* Effect.tryPromise({
     try: () => statIfPresent(directory),
     catch: () => conflict(directory),
   });
-  if (!info) return false;
+  if (!info) return "missing" as const;
   if (info.isSymbolicLink()) return yield* Effect.fail(policy(directory));
   if (!info.isDirectory()) return yield* Effect.fail(conflict(directory));
-  const names = yield* Effect.tryPromise({ try: () => readdir(directory), catch: () => conflict(directory) });
-  if (names.length > 0) return yield* Effect.fail(conflict(directory));
-  return true;
+  const names = yield* Effect.tryPromise({
+    try: () => readdir(directory),
+    catch: () => conflict(directory),
+  });
+  return names.length > 0 ? ("occupied" as const) : ("empty" as const);
+});
+
+/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
+export const checkDestination = Effect.fnUntraced(function* (directory: string) {
+  const status = yield* inspectDestination(directory);
+  if (status === "occupied") return yield* Effect.fail(conflict(directory));
+  return status === "empty";
 });
 
 export const checkOutput = Effect.fnUntraced(function* (root: string, path: string) {
@@ -207,7 +215,11 @@ export const publish = (
         Effect.gen(function* () {
           const batch = yield* batches.prepare({
             appRoot: root,
-            operations: outputs.map(({ path, content }) => ({ kind: "create" as const, path, content })),
+            operations: outputs.map(({ path, content }) => ({
+              kind: "create" as const,
+              path,
+              content,
+            })),
           });
           prepared = true;
           return yield* batches.commit(batch);
