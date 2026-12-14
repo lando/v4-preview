@@ -107,9 +107,6 @@ export const renderLandofileTemplate = (options: RenderLandofileTemplateOptions)
     registry: options.registry ?? makeBundledTemplateEngineRegistry(landofileRuntimeInputs()),
   });
 
-export const lintLandofile = (options: LintLandofileOptions = {}) =>
-  lintLandofileSnapshot(options).pipe(Effect.map(({ result }) => result));
-
 export const lintLandofileSnapshot = (options: LintLandofileOptions = {}) =>
   Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
     lintLandofileSnapshotPackage({ ...options, templates: options.templates ?? inputs.templates }, inputs),

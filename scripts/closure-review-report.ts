@@ -1,13 +1,13 @@
-export type ClosureLaneId = "goal" | "qa" | "code-quality" | "security" | "context-history";
-export type ClosureDisposition = "approved" | "blocked" | "inconclusive";
-export type ClosureInconclusiveClass = "timeout" | "empty-output" | "instructions-only" | "no-repo-access";
+type ClosureLaneId = "goal" | "qa" | "code-quality" | "security" | "context-history";
+type ClosureDisposition = "approved" | "blocked" | "inconclusive";
+type ClosureInconclusiveClass = "timeout" | "empty-output" | "instructions-only" | "no-repo-access";
 
-export interface ClosureFindingResolutionFixed {
+interface ClosureFindingResolutionFixed {
   readonly kind: "fixed-and-re-reviewed";
   readonly evidence: string;
 }
 
-export interface ClosureFindingResolutionLinkedStory {
+interface ClosureFindingResolutionLinkedStory {
   readonly kind: "linked-story";
   readonly storyId: string;
   readonly rationale: string;
@@ -23,7 +23,7 @@ export interface ClosureFindingReport {
   readonly resolution?: ClosureFindingResolution;
 }
 
-export interface ClosureLaneReport {
+interface ClosureLaneReport {
   readonly id: ClosureLaneId;
   readonly scope: string;
   readonly inputs: readonly string[];

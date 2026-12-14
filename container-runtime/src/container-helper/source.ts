@@ -38,12 +38,15 @@ export const containerHelperLinkerFlags = (): string =>
     `-X main.mustBeOneNames=${[...AGENT_ENV_VALUE_MUST_BE_ONE].join(",")}`,
   ].join(" ");
 
-const isBuildInput = (name: string): boolean =>
-  name === "go.mod" || name === ".lando.yml" || (name.endsWith(".go") && !name.endsWith("_test.go"));
+export const isContainerHelperBuildInput = (name: string): boolean =>
+  name === "go.mod" ||
+  name === ".lando.yml" ||
+  name === "drupal-majors.json" ||
+  (name.endsWith(".go") && !name.endsWith("_test.go"));
 
 /** Digest of everything that determines the built binaries: Go sources, toolchain image, and linker flags. */
 export const containerHelperSourceDigest = async (): Promise<string> => {
-  const names = (await readdir(CONTAINER_HELPER_SOURCE_ROOT)).filter(isBuildInput).sort();
+  const names = (await readdir(CONTAINER_HELPER_SOURCE_ROOT)).filter(isContainerHelperBuildInput).sort();
   const parts = ["notices-v1", `ldflags\0${containerHelperLinkerFlags()}`];
   for (const name of names) {
     parts.push(`${name}\0${await readFile(join(CONTAINER_HELPER_SOURCE_ROOT, name), "utf8")}`);

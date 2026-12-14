@@ -24,14 +24,12 @@ import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "./worker-records.ts";
 export {
   HOST_PROXY_CONTAINER_LANDO,
   HOST_PROXY_CONTAINER_SOCKET,
-  HOST_PROXY_RUN_LANDO_ENV_NAMES,
   HOST_PROXY_TRANSPORT_EXTENSION_KEY,
   hostProxyRunLandoFeature,
   isHostProxyRunLandoEnvName,
   stripHostProxyRunLando,
 } from "./transport-feature.ts";
 export { cleanupHostProxyRunLandoState } from "./transport-lifecycle.ts";
-export type { HostProxyRunLandoClientRequest, HostProxyTransportError } from "./transport-protocol.ts";
 export { connectHostProxyRunLando, sendHostProxyRunLando } from "./transport-protocol.ts";
 export type {
   HostProxyRunLandoSession,

@@ -40,7 +40,6 @@ export const ComposeTmpfsField = ComposeStringListField.annotate({
   description:
     "Temporary filesystem mounts as a single Compose mount string or string list; canonicalized to a string list.",
 });
-export type ComposeStringList = typeof ComposeStringListField.Type;
 
 const Group = Schema.Union([Schema.String, Schema.Number]);
 const GroupList = Schema.Array(Group);
@@ -60,7 +59,6 @@ export const ComposeGroupAddField = Schema.Union([Group, GroupList])
     description:
       "Supplementary groups as one string or number, or as a list of either; canonicalized to a group list while preserving each value.",
   });
-export type ComposeGroupAdd = typeof ComposeGroupAddField.Type;
 
 // ============================================================================
 // Integer text - interpolated integers a container engine reads as safe integers
@@ -110,7 +108,6 @@ const byteSizeField = <Bytes extends Schema.Codec<number, number, never, never>>
     .annotate({ description: BYTE_SIZE_DESCRIPTION });
 
 export const ComposeByteSizeField = byteSizeField(NonNegativeInt);
-export type ComposeByteSize = typeof ComposeByteSizeField.Type;
 
 // Container engines read a zero shared-memory size as "use the default", so Lando requires a real size.
 export const ComposeShmSizeField = byteSizeField(
@@ -145,7 +142,6 @@ export const ComposeDurationSecondsField = Schema.Union([Schema.String, Duration
     }),
   ),
 );
-export type ComposeDurationSeconds = typeof ComposeDurationSecondsField.Type;
 
 export const ComposeStopGracePeriodField = ComposeDurationSecondsField.annotate({
   description:

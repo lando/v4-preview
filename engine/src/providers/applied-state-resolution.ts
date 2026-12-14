@@ -588,6 +588,3 @@ export const resolveAppliedPlanEvidence = (
       }
     }),
   );
-
-/** Empty inventory for pure doubles that do not exercise protection. */
-export const emptyAppliedStateInventory = emptyInventory;

@@ -13,7 +13,6 @@ import {
 import type { Redactor } from "@lando/sdk/secrets";
 import { DateTime, Schema } from "effect";
 import { type RedactComponent, formatDiagnosticPath } from "./diagnostic-report";
-import { redactDetails } from "./redact";
 
 export type RendererMode = "lando" | "plain" | "json" | "verbose";
 
@@ -387,5 +386,3 @@ export const formatBugReport = (
     ? renderJsonBugReport(envelope)
     : renderPlainBugReport(envelope, { usage: input.usage === true });
 };
-
-export const redactedErrorDetails = redactDetails;

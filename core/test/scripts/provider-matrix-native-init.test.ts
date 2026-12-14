@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { runProviderAcceptanceCell } from "../../../scripts/provider-matrix-acceptance.ts";
 import { buildProviderAcceptancePlan } from "../../../scripts/provider-matrix-plan.ts";
+import { runProviderAcceptanceCell } from "../../../scripts/provider-matrix-report.ts";
 
 test.each([["lando-podman6-linux"], ["podman-podman6-linux"]] as const)(
   "runs the durable live native-init wrapper in %s",

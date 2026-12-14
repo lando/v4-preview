@@ -16,6 +16,13 @@ type contribSyncRecord struct {
 	RequireDev map[string]string `json:"requireDev"`
 }
 
+func (record contribSyncRecord) drush() string {
+	if constraint, managed := record.Require["drush/drush"]; managed {
+		return constraint
+	}
+	return record.RequireDev["drush/drush"]
+}
+
 func (record contribSyncRecord) bucket(dev bool) map[string]string {
 	if dev {
 		return record.RequireDev

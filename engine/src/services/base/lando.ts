@@ -6,8 +6,6 @@
  * Core names the ordered ids while the plugin owns their definitions, avoiding
  * a static plugin import. The planner resolves them through the plugin registry.
  */
-export const LANDO_BASE_ID = "lando" as const;
-
 export const LANDO_BASE_DEFAULT_FEATURE_IDS: ReadonlyArray<string> = [
   "lando.boot",
   "lando.user-id",

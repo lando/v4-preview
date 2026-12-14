@@ -42,6 +42,8 @@ import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
+import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
+import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
@@ -193,7 +195,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     // the mapping is independent of the clone's own process user and home
     // decision, so reuse the parent's resolution instead of re-deriving one
     // from the clone's overridden `user:`.
-    const clonedFrom = clonedServiceParent(draft);
+    const derivedFrom = derivedServiceSource(draft);
+    const clonedFrom = derivedFrom ?? clonedServiceParent(draft);
     const projectUserResolution =
       (clonedFrom === undefined ? undefined : projectUsers.get(clonedFrom)) ??
       resolveProjectUser({
@@ -426,8 +429,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       return yield* Effect.fail(
         servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: withArtifact }),
       );
+    const source = derivedFrom === undefined ? undefined : environments.consumers.get(derivedFrom);
+    if (derivedFrom !== undefined && source === undefined)
+      return yield* Effect.die(
+        new Error(`Parent ${derivedFrom} must finalize before derived service ${name}.`),
+      );
+    const withBuildInputs =
+      source === undefined ? withArtifact : inheritDerivedBuildInputs(withArtifact, source);
     const servicePlanWithHome = realizeServiceMounts(
-      finalizeDataVersion(withArtifact, entry.dataVersionProcess),
+      finalizeDataVersion(withBuildInputs, entry.dataVersionProcess),
       input.providerCapabilities,
       accelerate,
     );

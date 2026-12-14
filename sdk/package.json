@@ -48,6 +48,7 @@
     "./errors": "./src/errors/index.ts",
     "./services": "./src/services/index.ts",
     "./events": "./src/events/index.ts",
+    "./execution": "./src/execution/index.ts",
     "./expressions": "./src/expressions/index.ts",
     "./fuzzy": "./src/fuzzy/index.ts",
     "./landofile": "./src/landofile/index.ts",

@@ -199,5 +199,3 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
     }),
   };
 };
-
-export type NssTrust = ReturnType<typeof makeNssTrust>;

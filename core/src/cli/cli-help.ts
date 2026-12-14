@@ -318,8 +318,6 @@ export type CommandHelpOptions = {
 const resolutionLines = (options: CommandHelpOptions | undefined): ReadonlyArray<string> =>
   options?.resolution === undefined ? [] : [options.resolution, ""];
 
-export type ToolingHelpInput = ToolingInputDeclaration;
-
 export type ToolingHelpEntry = {
   readonly id: string;
   readonly summary: string;

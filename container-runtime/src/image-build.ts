@@ -17,7 +17,6 @@ import { inspectInheritedImageUser, validateDockerfileUser } from "./image-build
 
 export { buildContextContentDigest, packBuildContext } from "./build-context.ts";
 export type {
-  ContainerBuildHttpApi,
   ContainerBuildHttpRequest,
   ContainerBuildHttpResponse,
   ContainerBuildOptions,

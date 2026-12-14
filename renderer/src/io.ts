@@ -12,12 +12,11 @@ import { outputDrainWaiters, outputStreams } from "./output-streams.ts";
 
 export type { RendererNarrationIO } from "@lando/sdk/renderer";
 export {
-  BROKEN_PIPE_EXIT_CODE,
   detachStdioWrites,
+  /** @public Core's broken-pipe tests import this in Bun subprocess eval scripts to exercise real stdio. */
   installBrokenPipeExitPolicy,
   isBrokenPipeError,
   onStdioBrokenPipe,
-  writeStdioLine,
 } from "./native-stdio.ts";
 export interface RendererIO extends RendererContractIO {
   readonly stdin?: ReadableStream<Uint8Array>;

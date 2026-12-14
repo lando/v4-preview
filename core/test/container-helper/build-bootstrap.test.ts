@@ -39,7 +39,7 @@ const withRoot = async (run: (root: string) => Promise<void>) => {
   }
 };
 
-test("bootstrap source archive includes Go tests and testdata while excluding outputs, caches and symlinks", () =>
+test("bootstrap source archive includes embedded policy and test inputs but excludes outputs, caches and symlinks", () =>
   withRoot(async (root) => {
     await mkdir(join(root, "testdata"));
     await mkdir(join(root, "dist"));
@@ -48,18 +48,26 @@ test("bootstrap source archive includes Go tests and testdata while excluding ou
       "go.mod",
       "main.go",
       "main_test.go",
+      "drupal-majors.json",
       "testdata/request.json",
       "dist/output",
       ".cache/private",
       ".env",
       "credentials",
+      "private.json",
     ])
       await writeFile(join(root, name), name);
     await symlink(join(root, ".env"), join(root, "linked.go"));
     const chunks: Uint8Array[] = [];
     for await (const chunk of await containerHelperSourceArchive(root)) chunks.push(chunk);
     const files = await new Bun.Archive(Buffer.concat(chunks)).files();
-    expect([...files.keys()].sort()).toEqual(["go.mod", "main.go", "main_test.go", "testdata/request.json"]);
+    expect([...files.keys()].sort()).toEqual([
+      "drupal-majors.json",
+      "go.mod",
+      "main.go",
+      "main_test.go",
+      "testdata/request.json",
+    ]);
   }));
 
 test("bootstrap uses one ephemeral image process with tar-only stdout and no host resource mounts or forwarded environment", () => {

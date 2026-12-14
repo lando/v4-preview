@@ -1,10 +1,6 @@
-import {
-  type AppPlanBase,
-  type LandoCommandWarning,
-  clonedServiceParent,
-  compareDataSeries,
-} from "@lando/sdk/schema";
+import { type AppPlanBase, type LandoCommandWarning, compareDataSeries } from "@lando/sdk/schema";
 import { DateTime, Effect, Option, Predicate } from "effect";
+import { serviceConfigOwners } from "./service-config-owners.ts";
 
 const phpMinor = /^[1-9]\d*\.(?:0|[1-9]\d*)$/u;
 const isSupportDay = (value: unknown): value is string => {
@@ -16,8 +12,8 @@ const isSupportDay = (value: unknown): value is string => {
 export const phpEolWarnings = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const today = DateTime.formatIsoDateUtc(yield* DateTime.now);
   const warnings = [];
-  for (const service of Object.values(plan.services)) {
-    if (!service.type.startsWith("php:") || clonedServiceParent(service) !== undefined) continue;
+  for (const service of serviceConfigOwners(plan.services)) {
+    if (!service.type.startsWith("php:")) continue;
     const support = service.extensions["@lando/php-security-support"];
     if (!Predicate.isObject(support)) continue;
     const version = service.type.slice("php:".length);

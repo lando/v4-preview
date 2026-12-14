@@ -468,6 +468,21 @@ describe("restored doctor progress outcomes", () => {
       violations,
     });
     expect(checksOutcome("app-config", appConfigFindings(lint([])))).toEqual({});
+    const informational = appConfigFindings(
+      lint([
+        {
+          rule: "landofile.host-access",
+          severity: "info",
+          path: [],
+          message: "A project script is present.",
+          source: { layer: "script", file: "demo.bun.sh", path: [] },
+        },
+      ]),
+    );
+    expect(informational).toMatchObject([
+      { name: "landofile.host-access", status: "pass", severity: "info", subject: "demo.bun.sh#(root)" },
+    ]);
+    expect(checksOutcome("app-config", informational)).toEqual({});
     expect(
       checksOutcome(
         "app-config",

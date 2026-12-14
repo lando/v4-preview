@@ -153,11 +153,11 @@ func fakeDrupalComposer(command, workingDir string, arguments []string, mode str
 			}
 		}
 		return 0
-	case "require":
+	case "require", "config":
 		if workingDir == "" {
 			return 2
 		}
-		return 0
+		return fakeContribComposer(append([]string{"--working-dir=" + workingDir, command}, arguments...), nil)
 	case "update":
 		root := fakeDrupalSiteWebroot(workingDir)
 		if err := os.MkdirAll(filepath.Join(workingDir, root, "core"), 0o755); err != nil {

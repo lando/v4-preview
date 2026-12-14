@@ -9,11 +9,8 @@ import { type GlobalResolution, resolveGlobalServices } from "../services/global
 import { type GlobalPolicy, readGlobalPolicy } from "./enablement.ts";
 
 export {
-  type EffectiveGlobalServices,
-  type GlobalContributionState,
   GlobalContributionStateSchema,
   type GlobalResolution,
-  assertEffectiveGlobalServices,
   assertGlobalResolution,
   projectEffectiveGlobalResolution,
   resolveEffectiveGlobalServices,

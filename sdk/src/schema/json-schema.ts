@@ -1,6 +1,15 @@
 import { Result, Schema } from "effect";
 import * as AST from "effect/SchemaAST";
 import { DeprecationUsedEvent, LandoEvent } from "../events/index.ts";
+import {
+  ExecutionArtifactRef,
+  ExecutionObservation,
+  ExecutionOperationMetadata,
+  ExecutionPolicy,
+  ExecutionProcessRequest,
+  ExecutionProcessResult,
+  ExecutionSessionOptions,
+} from "../execution/contracts.ts";
 import { AppPlan } from "./app-plan.ts";
 import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
@@ -137,6 +146,13 @@ const rawPublicSchemaRegistry = schemaRegistry({
   CommandWarningCode,
   StreamFrame,
   LandoEvent,
+  ExecutionArtifactRef,
+  ExecutionObservation,
+  ExecutionOperationMetadata,
+  ExecutionPolicy,
+  ExecutionProcessRequest,
+  ExecutionProcessResult,
+  ExecutionSessionOptions,
   DeprecationUsedEvent,
   PluginManifest,
   RecipeManifest,

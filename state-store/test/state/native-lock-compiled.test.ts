@@ -4,7 +4,7 @@
  * semantics are proven under `bun build --compile`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import {
   acquireExclusive,
   compileHolder,
+  removeCompiledHolderDir,
   removeDir,
   runWithScope,
   sentinelPath,
@@ -35,7 +36,7 @@ describe.skipIf(skipCompile)("native advisory lock (compiled two-process)", () =
   }, 180_000);
 
   afterAll(async () => {
-    if (workDir !== "") await rm(workDir, { recursive: true, force: true });
+    if (workDir !== "") await removeCompiledHolderDir(workDir);
   });
 
   test("compiled exclusive holder blocks then releases for a source waiter", async () => {

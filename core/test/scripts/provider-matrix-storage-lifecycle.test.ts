@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { runProviderAcceptanceCell } from "../../../scripts/provider-matrix-acceptance.ts";
 import { buildProviderAcceptancePlan } from "../../../scripts/provider-matrix-plan.ts";
+import { runProviderAcceptanceCell } from "../../../scripts/provider-matrix-report.ts";
 
 test.each([
   ["docker-engine-linux", "docker"],

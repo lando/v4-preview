@@ -62,7 +62,6 @@ export const STATIC_LISTENERS = {
   },
 } as const satisfies Readonly<Record<SupportedStaticServer, ListenerContract>>;
 export const STATIC_LISTENER = STATIC_LISTENERS.nginx;
-export const DEFAULT_PORT = STATIC_LISTENER.port;
 export const APP_MOUNT_TARGET = "/app";
 
 export const nginxRootLiteral = (path: string): string => JSON.stringify(path);

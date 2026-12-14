@@ -37,8 +37,8 @@ test.each([
     id: "drupal",
     decomposer: drupalDecomposer,
     options: {
-      drupal: "10",
-      php: "8.1",
+      drupal: "12",
+      php: "8.5",
       webserver: "apache",
       database: "mariadb:11.4",
       composer: "2",
@@ -79,13 +79,13 @@ test.each([
     );
     // Then
     expect(compiled.pendingSites.map((pending) => pending.path.join("."))).toContain(site);
-    expect(loaded.document.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.1");
+    expect(loaded.document.services?.[ServiceName.make("appserver")]?.type).toBe(`php:${options.php}`);
     if (id === "drupal") {
       const appserverBuild = loaded.document.services?.[ServiceName.make("appserver")]?.build as {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 12 "$LANDO_WEBROOT" --testing=false' },
       ]);
       expect(loaded.document.tooling?.["drupal-scaffold"]).toBeUndefined();
     }

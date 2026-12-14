@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { batchError } from "./batch-error.ts";
@@ -106,6 +106,29 @@ export const applyTargetMode = async (path: string, mode: number): Promise<void>
   }
 };
 
+const stageRecoveryBackup = async (input: {
+  readonly root: string;
+  readonly stagingDir: string;
+  readonly index: number;
+  readonly beforeBytes: Uint8Array;
+  readonly privateFileAccess: PrivateFileAccess;
+}): Promise<string> => {
+  const target = await resolveContainedPath({
+    root: input.root,
+    relativePath: relative(input.root, join(input.stagingDir, `${input.index}.before`)),
+  });
+  const temp = await createCompleteTempFile({
+    directory: input.stagingDir,
+    prefix: ".before-",
+    bytes: input.beforeBytes,
+    mode: 0o600,
+    ownerPrivate: true,
+    privateFileAccess: input.privateFileAccess,
+  });
+  await rename(temp.path, target.absolutePath);
+  return target.normalizedRelative;
+};
+
 export const stagePlannedEntry = async (input: {
   readonly root: string;
   readonly stagingDir: string;
@@ -114,21 +137,25 @@ export const stagePlannedEntry = async (input: {
   readonly afterBytes: Uint8Array;
   readonly index: number;
   readonly privateFileAccess: PrivateFileAccess;
+  readonly backupRetention: "permanent" | "transaction";
   readonly onBackup?: () => Promise<void>;
   readonly onStage?: () => Promise<void>;
 }): Promise<{ readonly entry: BatchEntry; readonly backupPath?: string }> => {
   let entry = input.entry;
   let backupPath: string | undefined;
   if (entry.before.present) {
-    const backupRel = await ensureVerifiedBackup({
-      root: input.root,
-      relativePath: entry.path,
-      beforeBytes: input.beforeBytes,
-      beforeDigest: entry.before.digest,
-      privateFileAccess: input.privateFileAccess,
-      tempDir: input.stagingDir,
-      syncParent: false,
-    });
+    const backupRel =
+      input.backupRetention === "transaction"
+        ? await stageRecoveryBackup(input)
+        : await ensureVerifiedBackup({
+            root: input.root,
+            relativePath: entry.path,
+            beforeBytes: input.beforeBytes,
+            beforeDigest: entry.before.digest,
+            privateFileAccess: input.privateFileAccess,
+            tempDir: input.stagingDir,
+            syncParent: false,
+          });
     backupPath = resolve(input.root, backupRel);
     entry = { ...entry, before: { ...entry.before, backup: backupRel } };
     await input.onBackup?.();

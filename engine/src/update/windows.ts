@@ -9,7 +9,7 @@ import { CORE_VERSION } from "../version.ts";
 import type { CoreReplacementPrecondition } from "./compatibility.ts";
 import { type StoredUpdateResult, makeUpdateHandoff } from "./handoff.ts";
 
-export { runWindowsReplacement, runWindowsReplacementProcess } from "./windows-helper.ts";
+export { runWindowsReplacement } from "./windows-helper.ts";
 
 export interface UpdateWindowsReplacementInput {
   readonly executablePath: string;

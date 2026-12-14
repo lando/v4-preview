@@ -17,6 +17,10 @@ describe("standalone template author source", () => {
       tags: ["demo"],
       target: "either",
       questions: [{ name: "name", type: "text", message: "Name", default: "{{ destination.name }}" }],
+      checks: [
+        { assert: '{{ ne(answers.name, "") }}', message: "Give the site a name." },
+        { assert: "{{ true }}", message: "Second check." },
+      ],
       values: { greeting: "{{ answers.name }}" },
       rules: [{ match: "*.tmpl", render: false, replace: true }],
       merges: [
@@ -44,6 +48,12 @@ describe("standalone template author source", () => {
     expect(validate(source)).toBe(true);
   });
 
+  test("accepts one bundled parent ID in an authored local template", () => {
+    const source = { ...identity, extends: "drupal-module", steps: [{ files: {} }] };
+    expect(Result.getOrThrow(decode(source, strict))).toEqual(source);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(true);
+  });
+
   test("publishes authored step definitions, not composed step definitions", () => {
     const artifact = getJsonSchema("TemplateSource");
     expect(artifact).toHaveProperty("$defs.TemplateFileStepSource");
@@ -69,9 +79,18 @@ describe("standalone template author source", () => {
 
   test.each([
     { typo: true },
-    { extends: "other" },
+    { extends: "./other" },
+    { extends: "git:https://example.invalid/sample" },
+    { extends: ["first", "second"] },
     { environments: {} },
     { target: "add" },
+    { checks: {} },
+    { checks: [{ assert: "{{ true }}" }] },
+    { checks: [{ message: "Check failed." }] },
+    { checks: [{ assert: " ", message: "Check failed." }] },
+    { checks: [{ assert: "{{ true }}", message: " " }] },
+    { checks: [{ assert: true, message: "Check failed." }] },
+    { checks: [{ assert: "{{ true }}", message: "Check failed.", extra: true }] },
     { id: "Upper-case" },
     { title: " " },
     { version: "1.2" },

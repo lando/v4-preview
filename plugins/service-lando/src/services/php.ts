@@ -20,29 +20,17 @@ import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolve
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
 
 export { SUPPORTED_PHP_VERSIONS, type SupportedPhpVersion } from "./default-images.ts";
-export {
-  PHP_BASELINE_INI_PATH,
-  PHP_BASELINE_STEP_ID,
-  PHP_SECURITY_BASELINE,
-  renderPhpBaselineIni,
-} from "./php-baseline.ts";
+export { PHP_BASELINE_STEP_ID } from "./php-baseline.ts";
 export { PHP_COMPOSER_PACKAGES_STEP_ID } from "./php-composer-packages.ts";
-export { PHP_FEATURE_ID, PHP_FEATURE_PRIORITY, phpServiceFeature } from "./php-feature.ts";
+export { PHP_FEATURE_ID, phpServiceFeature } from "./php-feature.ts";
 export {
   PHP_APT_PACKAGE_PINS,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
-  PHP_COMPOSER_RELEASES,
   PHP_COMPOSER_STEP_ID,
   PHP_PREREQUISITES_COMMAND,
-  PHP_PREREQUISITES_STEP_ID,
-  phpPrerequisitesBuildKeyInputs,
 } from "./php-prerequisites.ts";
-export {
-  PHP_FPM_LOG_SOURCES,
-  PHP_LISTENER,
-  PHP_LISTENERS,
-} from "./php-via.ts";
+export { PHP_LISTENER } from "./php-via.ts";
 export const APP_MOUNT_TARGET = "/app";
 export const SUPPORTED_PHP_FRAMEWORKS = ["wordpress", "none"] as const;
 export type SupportedPhpFramework = (typeof SUPPORTED_PHP_FRAMEWORKS)[number];

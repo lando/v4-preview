@@ -430,6 +430,8 @@ Scripts always run from the app root, even when you call them from a subdirector
 
 Lando resolves the working directory before starting a command, so relative paths and `$PWD` refer to the same directory, including through symbolic links. An explicitly configured `PWD` overrides this default, even when it is empty. Host tooling commands use the same rule. If the working directory is missing, inaccessible, or not a directory, the command does not start; fix the reported directory and rerun it.
 
+Lint lists detected host scripts as `landofile.host-access` informational findings. These findings name the file without printing the script or changing lint's exit code.
+
 ## Smoke test the running site
 
 A script can fetch the app through its public URL. Declare the address in the front-matter `env` map, where `{{ services.web.url }}` is the address the router publishes for `web`. Save this as `.lando/scripts/smoke.bun.sh`:
@@ -598,6 +600,10 @@ lando stamp abc1234
     <Step name="lint-route-facts">
       <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule | startswith("script."))] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="list-host-scripts">
+      <Verify command="lando app:config:lint" expect={{ stdout: { regex: "smoke[.]bun[.]sh: info \\[landofile[.]host-access\\]" } }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule == "landofile.host-access" and .reason == "script" and .severity == "info" and (.source.file | endswith("smoke.bun.sh")))] | length'`} expect={{ stdout: "1\n" }} />
     </Step>
     <Step name="refuse-unstarted-route-facts">
       <Verify command="lando smoke version.txt --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"app-not-started\"[\\s\\S]*\"path\":\\s*\\[\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
@@ -900,6 +906,11 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
     first: { line: 4, column: 3 },
     repeated: { line: 5, column: 3 },
   },
+}, {
+  rule: "landofile.host-access",
+  reason: "script",
+  severity: "info",
+  source: { layer: "script", file: join(scripts, "hello.bun.sh"), path: [] },
 }]);
 }`} />
     </Step>

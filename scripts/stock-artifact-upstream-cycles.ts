@@ -441,13 +441,6 @@ export const resolveServiceCatalogPins = (
   return tagVersion === undefined ? undefined : [{ catalog: tagVersion, version: tagVersion }];
 };
 
-export const resolveServiceCatalogVersions = (
-  service: string,
-  types: ReadonlyMap<string, CatalogedServiceType>,
-  defaultImages: Readonly<Record<string, string>> = {},
-): readonly string[] | undefined =>
-  resolveServiceCatalogPins(service, types, defaultImages)?.map(({ version }) => version);
-
 const catalogedServices = (
   types: ReadonlyMap<string, CatalogedServiceType>,
   defaultImages: Readonly<Record<string, string>>,

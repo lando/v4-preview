@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "@lando/engine/operations/plugin-scaffold";
-import { Effect } from "effect";
+import { PluginManifest } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
 import {
   authoringManifestPins,
@@ -19,10 +20,12 @@ const isolated = (): Record<string, string> => ({
   PATH: "",
 });
 
+const decodeManifest = Schema.decodeUnknownSync(PluginManifest);
+
 const run = async (
   argv: readonly string[],
   cwd: string,
-): Promise<{ readonly code: number; readonly output: string }> => {
+): Promise<{ readonly code: number; readonly stdout: string; readonly output: string }> => {
   const proc = Bun.spawn([process.execPath, ...argv], {
     cwd,
     env: isolated(),
@@ -34,7 +37,7 @@ const run = async (
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
   ]);
-  return { code, output: `${stdout}${stderr}` };
+  return { code, stdout, output: `${stdout}${stderr}` };
 };
 
 describe("self-contained plugin authoring", () => {
@@ -59,6 +62,19 @@ describe("self-contained plugin authoring", () => {
         const prepared = await Effect.runPromise(preparePluginAuthoring(root, { source }));
         const typecheck = await run(["run", "typecheck"], root);
         const tests = await run(["test", "./test/plugin.test.ts"], root);
+
+        const sourceManifest = await run(
+          ["--eval", 'import { manifest } from "./src/index.ts"; console.log(JSON.stringify(manifest));'],
+          root,
+        );
+        const { landoPlugin } = await Bun.file(join(root, "package.json")).json();
+        const yaml = Bun.YAML.parse(await Bun.file(join(root, "plugin.yaml")).text());
+
+        // All three manifest surfaces describe the same plugin after applying SDK defaults.
+        expect(landoPlugin).toEqual(decodeManifest(yaml));
+        expect(landoPlugin.bootstrap).toBe("app");
+        expect(sourceManifest.code, sourceManifest.output).toBe(0);
+        expect(JSON.parse(sourceManifest.stdout)).toEqual(landoPlugin);
 
         // Then
         expect(prepared).toMatchObject({ kind: "managed", changed: true });

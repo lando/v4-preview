@@ -40,7 +40,7 @@ import {
   fixtureDataDestination,
 } from "./types.ts";
 
-export { FakeRestoreError, FakeStartError } from "./errors.ts";
+export { FakeRestoreError } from "./errors.ts";
 export type * from "./types.ts";
 
 const liveHarnesses: SqlTestHarness[] = [];

@@ -19,7 +19,6 @@ export const NODE_RELEASES_OUTPUT = resolve(
   root,
   "plugins/service-lando/src/services/generated/node-releases.ts",
 );
-export const NODE_RELEASES_MANIFEST = resolve(root, NODE_RELEASES_MANIFEST_PATH);
 
 export const buildNodeReleasesCatalog = (manifest: NodeReleasesManifest): string => {
   const records = [...manifest.releases]
@@ -31,7 +30,6 @@ export const buildNodeReleasesCatalog = (manifest: NodeReleasesManifest): string
  * Regenerate via \`bun run codegen:node-releases\`.
  * Source: \`${NODE_RELEASES_MANIFEST_PATH}\`.
  */
-export const NODE_RELEASE_SOURCE = ${JSON.stringify(manifest.source)} as const;
 export const NODE_RELEASES = ${JSON.stringify(records, null, 2)} as const;
 export const SUPPORTED_NODE_VERSIONS = ${JSON.stringify(versions)} as const;
 `;

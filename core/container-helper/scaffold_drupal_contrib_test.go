@@ -9,7 +9,7 @@ import (
 )
 
 const contribSyncCommand = "drupal-contrib-sync"
-const contribTestConstraint = "^10 || ^11"
+const contribTestVersion = "11"
 
 func newContribFixture(t *testing.T) *scaffoldFixture {
 	t.Helper()
@@ -49,9 +49,9 @@ func assertContribCalls(t *testing.T, f *scaffoldFixture, argv ...[]string) {
 func contribSetupCalls(f *scaffoldFixture) [][]string {
 	stage := filepath.Join(f.appRoot, ".lando-scaffold", "drupal-contrib-sync")
 	return [][]string{
-		{"create-project", "--no-install", "--no-scripts", "--no-interaction", "drupal/recommended-project:^10 || ^11", stage},
-		{"--working-dir=" + stage, "require", "--no-update", "--no-interaction", "drupal/core-composer-scaffold:^10 || ^11", "drupal/core-project-message:^10 || ^11", "drupal/core-recommended:^10 || ^11", "drush/drush:*"},
-		{"--working-dir=" + stage, "require", "--dev", "--no-update", "--no-interaction", "drupal/coder:*", "drupal/core-dev:^10 || ^11"},
+		{"create-project", "--no-install", "--no-scripts", "--no-interaction", "drupal/recommended-project:^11", stage},
+		{"--working-dir=" + stage, "require", "--no-update", "--no-interaction", "drupal/core-composer-scaffold:^11", "drupal/core-project-message:^11", "drupal/core-recommended:^11", "drush/drush:^12.5 || ^13.8"},
+		{"--working-dir=" + stage, "require", "--dev", "--no-update", "--no-interaction", "drupal/coder:*", "drupal/core-dev:^11"},
 	}
 }
 
@@ -75,12 +75,14 @@ func TestDrupalContribRejectsInvalidArgs(t *testing.T) {
 		{[]string{"module", "example"}, "Usage:"},
 		{[]string{"module", "example", "^10", "extra"}, "Usage:"},
 		{[]string{"--help"}, "does not accept the option"},
-		{[]string{"module", "example", "-v10"}, "does not accept the option"},
 		{[]string{"package", "example", "^10"}, "module, theme, or profile"},
 		{[]string{"module", "../example", "^10"}, "machine name"},
 		{[]string{"module", "Example", "^10"}, "machine name"},
-		{[]string{"module", "example", ""}, "constraint is invalid"},
-		{[]string{"module", "example", "^10;test"}, "constraint is invalid"},
+		{[]string{"module", "example", ""}, "recipe.options.drupal"},
+		{[]string{"module", "example", "^11"}, "recipe.options.drupal"},
+		{[]string{"module", "example", "11.4.0"}, "recipe.options.drupal"},
+		{[]string{"module", "example", "^10;test"}, "recipe.options.drupal"},
+		{[]string{"module", "example", "13.1"}, "Supported majors: 10, 11, 12."},
 	} {
 		if code := f.run(t, contribSyncCommand, tc.args...); code != 1 || !strings.Contains(f.stderr.String(), tc.message) {
 			t.Fatalf("%s %q exited %d: %s, want %q", contribSyncCommand, tc.args, code, f.stderr.String(), tc.message)
@@ -109,7 +111,7 @@ func TestDrupalContribSyncInstallsAroundMountAndMergesDeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run(t, contribSyncCommand, "module", "example", contribTestConstraint); code != 0 {
+	if code := f.run(t, contribSyncCommand, "module", "example", contribTestVersion); code != 0 {
 		t.Fatalf("scaffold exited %d: %s", code, f.stderr.String())
 	}
 	site, err := readContribComposer(f.appRoot)
@@ -124,8 +126,8 @@ func TestDrupalContribSyncInstallsAroundMountAndMergesDeps(t *testing.T) {
 	}
 	stage := "--working-dir=" + filepath.Join(f.appRoot, ".lando-scaffold", "drupal-contrib-sync")
 	want := append(contribSetupCalls(f)[:1:1],
-		[]string{stage, "require", "--no-update", "--no-interaction", "acme/use:^2 || ^3", "drupal/core-composer-scaffold:^10 || ^11", "drupal/core-project-message:^10 || ^11", "drupal/core-recommended:^10 || ^11", "drush/drush:^12"},
-		[]string{stage, "require", "--dev", "--no-update", "--no-interaction", "acme/test:^3", "drupal/coder:^8.3", "drupal/core-dev:^10 || ^11"},
+		[]string{stage, "require", "--no-update", "--no-interaction", "acme/use:^2 || ^3", "drupal/core-composer-scaffold:^11", "drupal/core-project-message:^11", "drupal/core-recommended:^11", "drush/drush:^12"},
+		[]string{stage, "require", "--dev", "--no-update", "--no-interaction", "acme/test:^3", "drupal/coder:^8.3", "drupal/core-dev:^11"},
 		contribLockCall(f),
 		[]string{"install", "--no-interaction"})
 	assertContribCalls(t, f, want...)
@@ -159,7 +161,7 @@ func TestDrupalContribSyncInstallsAroundMountAndMergesDeps(t *testing.T) {
 		record.Require["acme/root-dev"] != "" || record.RequireDev["acme/root"] != "" {
 		t.Fatalf("record should contain applied requirements only: %+v", record)
 	}
-	if code := f.run(t, contribSyncCommand, "module", "example", contribTestConstraint); code != 0 ||
+	if code := f.run(t, contribSyncCommand, "module", "example", contribTestVersion); code != 0 ||
 		f.stdout.String() != "Drupal site at "+f.appRoot+" is up to date.\n" || f.stderr.Len() != 0 {
 		t.Fatalf("rerun exited %d: %s", code, f.stderr.String())
 	}
@@ -176,7 +178,7 @@ func TestDrupalContribSyncResumesInstall(t *testing.T) {
 		t.Run(tc.point, func(t *testing.T) {
 			f := newContribFixture(t)
 			contribTestMount(t, f, "theme", "example", "type: theme\n")
-			args := []string{"theme", "example", contribTestConstraint}
+			args := []string{"theme", "example", contribTestVersion}
 			f.kill(t, contribSyncCommand, tc.point, args...)
 			if code := f.run(t, contribSyncCommand, args...); code != 0 {
 				t.Fatalf("resume exited %d: %s", code, f.stderr.String())
@@ -199,7 +201,7 @@ func TestDrupalContribSyncRepairsOrphanMarker(t *testing.T) {
 	contribTestMount(t, f, "profile", "example", "type: profile\n")
 	marker := filepath.Join(f.appRoot, ".lando-drupal-contrib-sync-complete")
 	writeContribTestFile(t, marker, "orphan")
-	if code := f.run(t, contribSyncCommand, "profile", "example", contribTestConstraint); code != 0 {
+	if code := f.run(t, contribSyncCommand, "profile", "example", contribTestVersion); code != 0 {
 		t.Fatalf("repair exited %d: %s", code, f.stderr.String())
 	}
 	assertContribCalls(t, f, append(contribStageCalls(f), []string{"install", "--no-interaction"})...)

@@ -26,7 +26,6 @@
 import { HOST_GATEWAY_TARGET } from "@lando/sdk/schema";
 
 export const HOST_INTERNAL_ALIAS = "host.lando.internal" as const;
-export const DEFAULT_BIND_ADDRESS = "127.0.0.1" as const;
 
 export { HOST_GATEWAY_TARGET };
 

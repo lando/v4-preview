@@ -8,6 +8,4 @@
  * only the user/Compose-authored `environment:` carried by the base seed
  * survives. The escape hatch.
  */
-export const L337_BASE_ID = "l337" as const;
-
 export const L337_BASE_DEFAULT_FEATURE_IDS: ReadonlyArray<string> = [];

@@ -24,7 +24,7 @@ import { withCwd } from "../_support/temp-cwd";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
 describe("doctor provider-bootstrap failure", () => {
-  test.each(["mcp", "network-trust"])(
+  test.each(["mcp", "network-trust", "template-runs"])(
     "does not construct a provider runtime for --section %s",
     async (section) => {
       let builds = 0;

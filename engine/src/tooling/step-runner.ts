@@ -186,6 +186,5 @@ export type {
   ResolvedToolingCommandStepLeaf,
   ResolvedToolingStepLeaf,
   ResolvedToolingTaskStepLeaf,
-  ToolingStepExpressionError,
   ToolingStepRunners,
 } from "./step-runner-types.ts";

@@ -4,10 +4,13 @@ set -eu
 real=${LANDO_CI_REAL_BINARY:?}
 probe=${LANDO_CI_COMPOSER_PROBE:-}
 report=${LANDO_CI_COMPOSER_REPORT:-}
-if [[ ${CI:-} != true || ${1:-} != start || "/$PWD/" != */lando-scenario-drupal-cms-reader-path-*/* \
-      || ! -r "$probe" || -z "$report" ]]; then
+if [[ ${CI:-} != true || ${1:-} != start || ! -r "$probe" || -z "$report" ]]; then
   exec "$real" "$@"
 fi
+case "/$PWD/" in
+  */lando-scenario-drupal-cms-reader-path-*/*|*/lando-scenario-drupal-reader-path-*/*) ;;
+  *) exec "$real" "$@" ;;
+esac
 tmp=$(mktemp -d) || exec "$real" "$@"
 trap 'rm -f -- "$tmp/stdout" "$tmp/stderr"; rmdir -- "$tmp"' EXIT
 rc=0

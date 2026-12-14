@@ -104,13 +104,9 @@ const warningSuffixWrites = (
   });
 };
 
-export {
-  type ResolveCliDeprecationWarningsOptions,
-  type ResolveCliDeprecationWarningsResult,
-  resolveCliDeprecationWarnings,
-} from "./renderer-deprecations";
+export { resolveCliDeprecationWarnings } from "./renderer-deprecations";
 export type { StreamOutputFrame } from "./renderer-machine-output";
-export { type ResolveCliRendererModeOptions, resolveCliRendererMode } from "./renderer-selection";
+export { resolveCliRendererMode } from "./renderer-selection";
 
 export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>;

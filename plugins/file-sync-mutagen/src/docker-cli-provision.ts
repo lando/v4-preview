@@ -22,7 +22,6 @@ const TOOL_ID = "mutagen-docker-cli" as const;
 const INSTALL_NAME = "mutagen-docker/docker.exe" as const;
 
 export const DOCKER_CLI_TOOL_MANIFEST = Schema.decodeUnknownSync(ToolManifest)(manifestData);
-export const DOCKER_CLI_TOOL_VERSION = DOCKER_CLI_TOOL_MANIFEST.toolVersion;
 export const DOCKER_CLI_EXECUTABLE_SHA256 =
   "ae4b16d8f152c03db73a9c9e33f89874ec640bfe2128dbd776a172059c94280d";
 export const DOCKER_CLI_EXECUTABLE_SIZE_BYTES = 42072064;

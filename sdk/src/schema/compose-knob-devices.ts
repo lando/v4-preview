@@ -79,7 +79,6 @@ export const ComposeDevicesField = layerMerge(Schema.Array(ComposeDeviceEntryFie
   description:
     "Device mappings as source:target[:permissions] strings or long source, target, and permissions objects; canonicalized to a list of long objects.",
 });
-export type ComposeDevices = typeof ComposeDevicesField.Type;
 
 const UlimitValue = Schema.Union([
   Schema.Int,
@@ -117,4 +116,3 @@ export const ComposeUlimitsField = Schema.Record(UlimitName, ComposeUlimitEntryF
   description:
     "Process limits as integers or integer strings, or explicit soft and hard objects; canonicalized to a map of soft and hard limit objects.",
 });
-export type ComposeUlimits = typeof ComposeUlimitsField.Type;

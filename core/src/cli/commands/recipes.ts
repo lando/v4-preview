@@ -129,7 +129,6 @@ const inspectRecipe = Effect.fn("Recipes.inspect")(function* (
     }),
   );
 });
-export type RecipesManifestError = Effect.Error<ReturnType<typeof inspectRecipe>>;
 const choiceValue = (choice: PromptChoice): string =>
   typeof choice === "object" && choice !== null ? String(choice.value) : String(choice);
 const promptsFromManifest = (manifest: RecipeManifest) =>

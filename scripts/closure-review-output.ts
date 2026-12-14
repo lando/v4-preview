@@ -7,7 +7,7 @@ import type {
   ClosureReviewReport,
 } from "./closure-review-report.ts";
 
-export interface WriteClosureReviewOutputsInput {
+interface WriteClosureReviewOutputsInput {
   readonly report: ClosureReviewReport;
   readonly reportPath: string;
   readonly notePath: string;

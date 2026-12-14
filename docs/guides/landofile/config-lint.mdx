@@ -372,6 +372,8 @@ Unlike a malformed declaration, a refused key or scope still fails the load. `la
 
 `lando doctor --app` runs the same lint in the `app-config` section. Each finding has its own check named after the lint rule, with the file and location in `subject`. When lint has no findings, the section reports one passing `app-config-lint` check.
 
+Host script notices are informational, not warnings or failures.
+
 A passing app-config check doesn't mean every check ran. Look for `app-config` entries in the doctor report's `skipped` list to see which checks weren't run.
 
 ## Validate as you type
@@ -379,6 +381,21 @@ A passing app-config check doesn't mean every check ran. Look for `app-config` e
 Your editor can catch the structural problems (unknown keys, wrong literal types, an expression where none belongs) before you run anything; lint still owns resolving expressions. See [Validate a Landofile in your editor](./editor-validation.mdx) for the one-line modeline.
 
 <Guide>
+  <Scenario id="doctor-host-script-info" render={false} reason="App doctor reports host script presence without warning or failing">
+    <Step name="report-host-script">
+      <Run runtime="library" displayCode="lando doctor --app --section app-config --format=json" code={`{
+const app = yield* context.fixtures.use("config-lint-demo");
+const script = join(app, ".lando", "scripts", "demo.bun.sh");
+yield* Effect.promise(() => Bun.write(script, "# ---\n# summary: Demo\n# ---\n# inert fixture\n"));
+const doctor = yield* context.runCli("lando doctor --app --section app-config --format=json");
+expect(doctor.exitCode).toBe(0);
+const checks = JSON.parse(doctor.stdout).result.checks.filter((check: { section: string }) => check.section === "app-config");
+expect(checks).toEqual([
+  expect.objectContaining({ name: "landofile.host-access", status: "pass", severity: "info", subject: script + "#(root)" }),
+]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="local-overrides-in-git" render={false} reason="Lint and app doctor identify each override in a nested app without changing the index or the files">
     <Step name="check-both-overrides">
       <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{

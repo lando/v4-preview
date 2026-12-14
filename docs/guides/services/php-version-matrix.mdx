@@ -39,10 +39,12 @@ services:
     <Step name="scaffold">
       <UseFixture name="php-81" />
       <Run command="lando app:config:set services.app.composer false --type boolean" />
+      <Run command="lando app:config:set services.worker '{from: app, command: php jobs.php}' --type yaml" />
     </Step>
     <Step name="warn-and-continue">
       <Verify command={`lando doctor --app --section app-config --jq '.result.checks[] | select(.name == "service.php-eol" and .status == "warn") | .context.message'`} expect={{ stdout: { regex: "PHP 8[.]1.*2025-12-31" } }} />
       <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_PHP_EOL") | .context.service] | join(",")'`} expect={{ stdout: "app\n" }} />
+      <Verify command={`lando restart -s worker --jq '[.warnings[] | select(.code == "LANDO_PHP_EOL") | .context.service] | join(",")'`} expect={{ stdout: "app\n" }} />
       <Verify command={`lando rebuild -y --jq '[.warnings[] | select(.code == "LANDO_PHP_EOL") | .context.eolDate] | join(",")'`} expect={{ stdout: "2025-12-31\n" }} />
     </Step>
     <Step name="cleanup">

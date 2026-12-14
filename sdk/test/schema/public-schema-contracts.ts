@@ -19,6 +19,13 @@ export type PublicSchemaContractFixture = {
 
 export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   AppPlan: "sdk/test/schema/app-plan.test.ts",
+  ExecutionArtifactRef: "sdk/test/execution/contracts.test.ts",
+  ExecutionObservation: "sdk/test/execution/contracts.test.ts",
+  ExecutionOperationMetadata: "sdk/test/execution/contracts.test.ts",
+  ExecutionPolicy: "sdk/test/execution/contracts.test.ts",
+  ExecutionProcessRequest: "sdk/test/execution/contracts.test.ts",
+  ExecutionProcessResult: "sdk/test/execution/contracts.test.ts",
+  ExecutionSessionOptions: "sdk/test/execution/contracts.test.ts",
   AppMountInput: "sdk/test/schema/named-contract-examples.test.ts",
   MountInput: "sdk/test/schema/named-contract-examples.test.ts",
   StorageInput: "sdk/test/schema/named-contract-examples.test.ts",
@@ -161,6 +168,13 @@ const materializeJsonSchemaFixture = (root: JsonSchemaNode, node: JsonSchemaNode
 };
 
 const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
+  ExecutionArtifactRef: {
+    artifactId: "artifact-1",
+    digest: `sha256:${"a".repeat(64)}`,
+    producer: { sessionId: "session-1", operationId: "operation-1" },
+    retained: false,
+    sizeBytes: 1,
+  },
   ServiceDotenvConfig: { seed: ".env.example", values: { DB_HOST: "database", DB_PORT: 3306 } },
   MountInput: "./src:/app",
   StorageInput: "/data",

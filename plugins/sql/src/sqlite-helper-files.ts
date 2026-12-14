@@ -11,25 +11,6 @@ export const sqliteScratchFile = (helper: SqliteHelperContext, suffix: string) =
   return { host: join(helper.scratchHost, name), target: `${helper.scratchTarget}/${name}`, name };
 };
 
-export const copyHostFile = (from: string, to: string, service: string, message: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      const writer = Bun.file(to).writer();
-      try {
-        for await (const chunk of Bun.file(from).stream()) writer.write(chunk);
-      } finally {
-        await writer.end();
-      }
-    },
-    catch: (cause) =>
-      new SqlRecoveryUnavailableError({
-        message,
-        service,
-        reason: String(cause),
-        remediation: "Check permissions on the Lando user data directory, then retry.",
-      }),
-  });
-
 export const hostFileSize = (path: string): number => Bun.file(path).size;
 
 export const requireSqliteDatabaseHeader = (path: string, service: string, message: string) =>

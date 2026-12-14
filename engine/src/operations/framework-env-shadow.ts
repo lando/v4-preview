@@ -1,14 +1,8 @@
 import { basename, join } from "node:path";
-import {
-  type AppPlanBase,
-  type ConfigLintViolation,
-  type LandoCommandWarning,
-  type ServiceName,
-  type ServicePlan,
-  clonedServiceParent,
-} from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation, LandoCommandWarning, ServiceName } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Result } from "effect";
+import { type ServiceConfigOwner, serviceConfigOwners } from "./service-config-owners.ts";
 
 /** Project config files larger than this are not inspected. */
 const MAX_PROJECT_CONFIG_BYTES = 1_048_576;
@@ -46,15 +40,13 @@ interface FrameworkEnvFinding {
   readonly remediation: string;
 }
 
-const isAuthoredService = (service: ServicePlan): boolean => clonedServiceParent(service) === undefined;
-
-const literalEnvString = (service: ServicePlan, name: string): string | undefined => {
+const literalEnvString = (service: ServiceConfigOwner, name: string): string | undefined => {
   if (!Object.hasOwn(service.environment, name)) return undefined;
   const value = service.environment[name];
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
 
-const hasAnyEnv = (service: ServicePlan, name: string): boolean =>
+const hasAnyEnv = (service: ServiceConfigOwner, name: string): boolean =>
   Object.hasOwn(service.environment, name) && service.environment[name] !== undefined;
 
 const serviceChecks = (plan: Pick<AppPlanBase, "services">) => {
@@ -64,8 +56,7 @@ const serviceChecks = (plan: Pick<AppPlanBase, "services">) => {
   let needsNode = false;
   let needsPhpTestEnv = false;
 
-  for (const service of Object.values(plan.services)) {
-    if (!isAuthoredService(service)) continue;
+  for (const service of serviceConfigOwners(plan.services)) {
     if (service.type.startsWith("python:")) {
       if (literalEnvString(service, "DJANGO_SETTINGS_MODULE") !== undefined) needsDjango = true;
       const flaskApp = literalEnvString(service, "FLASK_APP");
@@ -343,9 +334,7 @@ const selectFrameworkEnvFindings = (
 ): ReadonlyArray<FrameworkEnvFinding> => {
   const findings: FrameworkEnvFinding[] = [];
 
-  for (const service of Object.values(plan.services)) {
-    if (!isAuthoredService(service)) continue;
-
+  for (const service of serviceConfigOwners(plan.services)) {
     if (service.type.startsWith("python:")) {
       const djangoSettings = literalEnvString(service, "DJANGO_SETTINGS_MODULE");
       if (djangoSettings !== undefined) {
