@@ -202,7 +202,7 @@ lando npx prisma migrate reset --force
     </Step>
   </Scenario>
 
-  <Scenario id="migrate-and-serve" layer="e2e" timeout={900000} render={false} reason="Install Prisma live, create and apply migrations, serve rows through the client, and start again from empty volumes">
+  <Scenario id="migrate-and-serve" layer="e2e" timeout={600000} render={false} reason="Install Prisma live, create and apply migrations, serve rows through the client, and start again from empty volumes">
     <Step name="scaffold">
       <UseFixture name="prisma-demo" />
       <Run command="lando app:config:lint" />
