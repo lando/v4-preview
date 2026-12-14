@@ -4,13 +4,19 @@ import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { provenanceOf, withAppRootProvenance } from "@lando/landofile/provenance";
-import { ScratchAppError } from "@lando/sdk/errors";
+import { RedactionService } from "@lando/redaction/service";
+import { ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
 import { type AppPlan, type LoadScopedLandofile, ProviderId } from "@lando/sdk/schema";
 import {
+  AppPlanner,
+  BuildOrchestrator,
   type CommandSpec,
+  GlobalAppService,
   LandofileService,
+  PluginRegistry,
   ProcessRunner,
   type RuntimeProviderShape,
+  ShellRunner,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
@@ -57,6 +63,7 @@ const supplied = (
       tooling: {
         probe: { service: "web", cmd: "echo supplied-task" },
         finished: { service: "web", cmd: "echo after-probe" },
+        plain: { service: "web", cmd: "echo plain", whenStopped: "park" },
       },
       events: {
         "pre-probe": [{ service: "web", cmd: "echo before-probe" }],
@@ -86,7 +93,7 @@ const invocation = Layer.mergeAll(
   Tooling.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
 );
 
-const running: RuntimeProviderShape["inspect"] = (target) =>
+const running = (target: Parameters<RuntimeProviderShape["inspect"]>[0]) =>
   Effect.succeed({
     app: target.app,
     service: target.service,
@@ -264,5 +271,95 @@ test.each([
       expect(existsSync(f.sourceRoot)).toBe(true);
     },
     { planner, registration: at === "registration" ? Effect.fail(refusal) : Effect.void },
+  );
+});
+
+test("stopped retained scratch tooling preserves the exec refusal without activation", async () => {
+  let stopped = false;
+  const calls = { replans: 0, discoveries: 0, inspected: 0, refusedExecs: 0 };
+  const refusal = new ServiceExecError({
+    providerId: "test",
+    operation: "exec",
+    service: "web",
+    message: "Service web is not running.",
+    details: { containerState: "exited" },
+    remediation: "Reacquire the scratch environment.",
+  });
+  await withStartupFixture(
+    {
+      inspect: (target) =>
+        running(target).pipe(
+          Effect.map((info) => {
+            if (!stopped) return info;
+            calls.inspected++;
+            return { ...info, status: "exited" as const };
+          }),
+        ),
+      execStream: () =>
+        Stream.suspend(() => {
+          if (!stopped) return Stream.make({ exitCode: 0 });
+          calls.refusedExecs++;
+          return Stream.fail(refusal);
+        }),
+    },
+    async (f) => {
+      const handle = await Effect.runPromise(
+        Effect.gen(function* () {
+          const { handle, target } = yield* acquire(({ root }) =>
+            supplied(root).pipe(Effect.map((landofile) => ({ landofile, admitPlan: () => Effect.void }))),
+          );
+          expect(f.applied).toHaveLength(1);
+          stopped = true;
+          // All activation services are present, as in a full runtime, but must remain unused.
+          const exit = yield* runTooling({ name: "plain" }, target).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(BuildOrchestrator, {}),
+                Layer.mock(GlobalAppService, { id: "global" }),
+                Layer.mock(PluginRegistry, {}),
+                Layer.mock(ShellRunner, {}),
+                RedactionService.layer,
+              ),
+            ),
+            Effect.provideService(AppPlanner, {
+              plan: () =>
+                Effect.suspend(() => {
+                  calls.replans++;
+                  return Effect.die("Unexpected replan");
+                }),
+            }),
+            Effect.provideService(LandofileService, {
+              discover: Effect.suspend(() => {
+                calls.discoveries++;
+                return Effect.die("Unexpected discovery");
+              }),
+            }),
+            Effect.provideService(OperationDiscovery, {
+              cwd: f.sourceRoot,
+              resolver: {
+                resolve: () => {
+                  calls.discoveries++;
+                  return Promise.reject(new Error("Unexpected root discovery"));
+                },
+              },
+            }),
+            Effect.exit,
+          );
+          expect({ applies: f.applied.length, ...calls }).toEqual({
+            applies: 1,
+            replans: 0,
+            discoveries: 0,
+            inspected: 0,
+            refusedExecs: 1,
+          });
+          expect(failureOf(exit)).toBe(refusal);
+          return handle;
+        }).pipe(Effect.scoped, Effect.provide(invocation), Effect.provide(f.dependencies)),
+      );
+      expect(f.destroyed).toEqual([handle.id]);
+      expect(f.entries.size).toBe(0);
+      expect(existsSync(dirname(handle.app.root))).toBe(false);
+    },
+    { planner },
   );
 });
