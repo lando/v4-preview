@@ -308,12 +308,39 @@ describe("recipe option parity", () => {
       expect(landofile.events).toEqual({ "post-start": [{ task: "drupal-contrib-sync" }] });
       expect(landofile.tooling?.["drupal-contrib-sync"]).toMatchObject({
         arguments: false,
-        cmd: ["lando-drupal-contrib-sync", "module", "example", "^11"],
+        cmd: ["lando-drupal-contrib-sync", "module", "example", "11"],
       });
       expect(landofile.tooling?.phpunit).toMatchObject({
         wrapper: true,
         cmd: ["/app/vendor/bin/phpunit", "-c", "/app/web/core"],
       });
+    });
+  });
+
+  test.each([
+    { drupal: "12", php: "8.4", database: "postgres:18", notices: ["recipe.options.php", "issues/3596"] },
+    {
+      drupal: "12.1",
+      php: "8.5",
+      database: "postgres:16",
+      notices: ["recipe.options.database", "issues/3596"],
+    },
+    { drupal: "12", php: "8.6", database: "mariadb:11.4", notices: ["issues/3596"] },
+    { drupal: "11.4", php: "8.4", database: "postgres:16", notices: [] },
+    { drupal: "11", php: "8.2", database: "mariadb:11.4", notices: ["recipe.options.php"] },
+  ])("drupal-contrib init selects notices for $drupal on PHP $php and $database", async (entry) => {
+    await withTempCwd(async (dir) => {
+      const { notices, ...answers } = entry;
+      const result = await initApp({
+        cwd: dir,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-notices", ...answers },
+      });
+      expect(
+        result.messages.flatMap((message) => message.match(/recipe\.options\.\w+|issues\/3596/g) ?? []),
+      ).toEqual([...notices]);
     });
   });
 

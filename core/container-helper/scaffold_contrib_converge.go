@@ -9,9 +9,9 @@ import (
 	"sort"
 )
 
-// convergeDrupalContrib brings a built site in line with its inputs. It
+// converge brings a built site in line with its inputs. It
 // reports an unchanged site unless this run just built it.
-func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) error {
+func (o drupalContribOptions) converge(s *scaffold, built bool, beforeComposer func() error) error {
 	site, err := readContribComposer(o.appRoot)
 	if err != nil {
 		return err
@@ -21,16 +21,23 @@ func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) erro
 		return err
 	}
 	previous := loadContribSyncRecord(s.markerPath)
-	desired, err := desiredContribRequirements(o.constraint, site, extension, previous)
+	desired, err := o.desiredRequirements(site, extension, previous)
 	if err != nil {
 		return err
 	}
 	changes := planContribChanges(previous, desired, site)
-	if len(changes.names) == 0 && drupalContribComplete(o.appRoot) {
+	stability, err := drupalStabilityEdits(filepath.Join(o.appRoot, "composer.json"), desired.drush())
+	if err != nil {
+		return err
+	}
+	if len(changes.names) == 0 && len(stability) == 0 && drupalContribComplete(o.appRoot) {
 		if built {
 			return nil
 		}
 		_, err := fmt.Fprintln(s.streams.stdout, s.completeMessage)
+		return err
+	}
+	if err := beforeComposer(); err != nil {
 		return err
 	}
 
@@ -39,6 +46,13 @@ func convergeDrupalContrib(o drupalContribOptions, s *scaffold, built bool) erro
 	manifests, err := snapshotContribManifests(o.appRoot)
 	if err != nil {
 		return err
+	}
+	if err := s.contribComposerConfig(o.appRoot, stability); err != nil {
+		return errors.Join(err, manifests.restore())
+	}
+	if len(stability) > 0 && len(changes.names) == 0 {
+		// Only the stability changed, so Drush resolves again with it.
+		changes.names = []string{"drush/drush"}
 	}
 	if err := s.applyContribChanges(changes); err != nil {
 		return errors.Join(err, manifests.restore())

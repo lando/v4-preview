@@ -180,4 +180,10 @@ a clone.
       <Verify file="demo/.lando.yml" expect={{ regex: "id: empty" }} />
     </Step>
   </Scenario>
+  <Scenario id="rejected-answer-remediation" render={false} reason="A rejected non-interactive answer names the option's own validation message as its fix">
+    <Step name="reject-answer">
+      <Run command="lando init --recipe drupal-contrib --name=demo --answer=project=demo --answer=drupal=^11 --yes --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipePromptValidationError" expect={{ regex: "Enter a Drupal version as major or major\\.minor, such as 11 or 11\\.4\\." }} />
+    </Step>
+  </Scenario>
 </Guide>

@@ -119,7 +119,6 @@
     "lando xdebug status"
   ],
   "docs/guides/recipes/drupal-contrib-workflow.mdx": [
-    "lando composer show drupal/core-recommended",
     "lando composer show psr/clock",
     "lando drush site:install standard --db-url=mysql://lando:lando@database/example --site-name=Example --account-name=admin --account-mail=admin@example.com -y",
     "lando drush status",

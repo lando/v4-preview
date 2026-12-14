@@ -212,7 +212,7 @@ describe("the decomposed Drupal contrib Landofile on the native load path", () =
       ...drupalContribDefaults,
       type: "theme",
       project: "hello_theme",
-      drupal: ">=10 <11 || ^11",
+      drupal: "11.4",
     };
     const decomposer = drupalContribDecomposer({ redactor: createStandaloneRedactor("secrets") });
     const decomposed = Effect.runSync(
@@ -236,7 +236,7 @@ describe("the decomposed Drupal contrib Landofile on the native load path", () =
         "lando-drupal-contrib-sync",
         "theme",
         "hello_theme",
-        ">=10 <11 || ^11",
+        "11.4",
       ]);
       expect(landofile.document.events).toEqual({ "post-start": [{ task: "drupal-contrib-sync" }] });
       expect(tooling.composer?.dir).toBe("/app");

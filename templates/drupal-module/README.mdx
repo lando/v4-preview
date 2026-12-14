@@ -28,7 +28,7 @@ expect(created.exitCode, created.stderr).toBe(0);
 const destination = join(context.testDir, "site-news");
 expect(readdirSync(destination)).toEqual(["site_news.info.yml"]);
 const contents = yield* Effect.promise(() => Bun.file(join(destination, "site_news.info.yml")).text());
-expect(Bun.YAML.parse(contents)).toEqual({ name: "site_news", type: "module", core_version_requirement: "^10 || ^11" });`} />
+expect(Bun.YAML.parse(contents)).toEqual({ name: "site_news", type: "module", core_version_requirement: "^11 || ^12" });`} />
     </Step>
 
     To develop the module in a Drupal site, initialize the [Drupal contrib recipe](../../docs/guides/recipes/drupal-contrib-workflow.mdx) with the same machine name.
