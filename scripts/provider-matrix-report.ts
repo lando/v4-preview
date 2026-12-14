@@ -2,7 +2,7 @@ import { bounded, writeJsonReport } from "./_acceptance-harness.ts";
 import type { ProviderAcceptanceCellPlan, ProviderAcceptanceCheckPlan } from "./provider-matrix-plan.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 
-export type ProviderAcceptanceOutcome = "passed" | "failed" | "skipped";
+type ProviderAcceptanceOutcome = "passed" | "failed" | "skipped";
 
 export interface CommandResult {
   readonly exitCode: number;
@@ -10,7 +10,7 @@ export interface CommandResult {
   readonly stderr: string;
 }
 
-export interface ProviderAcceptanceEvidence {
+interface ProviderAcceptanceEvidence {
   readonly id: string;
   readonly command: readonly string[];
   readonly exitCode: number;
@@ -18,7 +18,7 @@ export interface ProviderAcceptanceEvidence {
   readonly stderr: string;
 }
 
-export interface ProviderAcceptanceCheckReport {
+interface ProviderAcceptanceCheckReport {
   readonly id: string;
   readonly label: string;
   readonly outcome: Exclude<ProviderAcceptanceOutcome, "skipped">;
@@ -26,13 +26,13 @@ export interface ProviderAcceptanceCheckReport {
   readonly evidence: ProviderAcceptanceEvidence;
 }
 
-export interface ProviderAcceptanceSkip {
+interface ProviderAcceptanceSkip {
   readonly kind: "advisory" | "missing-prerequisite";
   readonly reason: string;
   readonly blocksRelease: boolean;
 }
 
-export interface ProviderAcceptanceReport {
+interface ProviderAcceptanceReport {
   readonly schemaVersion: 1;
   readonly cellId: string;
   readonly provider: string;
@@ -44,12 +44,12 @@ export interface ProviderAcceptanceReport {
   readonly skip?: ProviderAcceptanceSkip;
 }
 
-export interface ProviderAcceptancePrerequisites {
+interface ProviderAcceptancePrerequisites {
   readonly available: boolean;
   readonly reason?: string;
 }
 
-export interface ProviderAcceptancePreflightInput {
+interface ProviderAcceptancePreflightInput {
   readonly cell: ProviderAcceptanceCellPlan;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly platform: NodeJS.Platform;
@@ -68,7 +68,7 @@ export interface WriteProviderAcceptanceReportInput {
   readonly path: string;
 }
 
-export interface ProviderAcceptanceEvaluation {
+interface ProviderAcceptanceEvaluation {
   readonly exitCode: 0 | 1;
   readonly reason: string;
 }

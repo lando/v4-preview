@@ -86,6 +86,10 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Unused exports
+        if: matrix.platform == 'linux-x64'
+        run: bun run check:unused-exports
+
       - name: Test ownership inventory
         run: bun run check:test-ownership
 

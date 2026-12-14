@@ -1,7 +1,5 @@
 import { sha256Hex } from "@lando/sdk/digest";
 
-export const SQLITE_HELPER_SCRATCH_TARGET = "/lando-sqlite-scratch";
-
 export const posixJoin = (base: string, relative: string): string => {
   const root = base.endsWith("/") ? base.slice(0, -1) : base;
   return `${root}/${relative}`;

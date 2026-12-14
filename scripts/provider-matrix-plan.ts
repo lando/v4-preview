@@ -18,7 +18,7 @@ export type ProviderAcceptanceCellId =
   | "lima-macos"
   | "orbstack-macos";
 
-export type ProviderId = "docker" | "podman" | "lando";
+type ProviderId = "docker" | "podman" | "lando";
 
 export interface ProviderAcceptanceCheckPlan {
   readonly id: string;
@@ -295,7 +295,7 @@ export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = 
   },
 ] as const;
 
-export class UnknownProviderAcceptanceCellError extends Error {
+class UnknownProviderAcceptanceCellError extends Error {
   constructor(readonly cellId: string) {
     super(`Unknown provider acceptance cell: ${cellId}`);
     this.name = "UnknownProviderAcceptanceCellError";

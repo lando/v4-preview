@@ -69,4 +69,3 @@ export const parseActionLanguage = Effect.fnUntraced(function* (name: string, co
   };
 });
 export type ParsedWorkflowLanguage = Effect.Success<ReturnType<typeof parseWorkflowLanguage>>;
-export type ParsedActionLanguage = Effect.Success<ReturnType<typeof parseActionLanguage>>;

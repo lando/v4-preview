@@ -17,7 +17,6 @@ import type { RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/servic
 import { Effect } from "effect";
 
 export { renderLogsAppResult as renderGlobalLogsResult } from "../logs";
-export type { FollowLogsAppOptions as FollowGlobalLogsOptions, LogsAppOptions as GlobalLogsOptions };
 
 export type GlobalLogsResult = LogsAppResult;
 export type GlobalLogsError =

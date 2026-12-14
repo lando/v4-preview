@@ -95,8 +95,6 @@ export const TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
   { id: "tree.fail", events: TREE_STAGES.fail },
 ];
 
-export const TREE_RESIZE_EVENTS = TREE_STAGES.detail;
-
 /** Narrow (40-column) tree fixtures exercising sub-60 framing for ASCII and CJK. */
 export const NARROW_TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
   {

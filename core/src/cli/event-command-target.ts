@@ -30,8 +30,6 @@ import { resolveEventScriptTarget } from "./event-script-target";
 import type { LandoCommandSpec } from "./spec/command-spec";
 import { commandTypoBudget } from "./unknown-command-error";
 
-export { destructiveCommandVerbs } from "@lando/mcp/allowlist";
-
 const loaderCache = new WeakMap<ExecutableCommandLoader, Promise<ExecutableCommandSpec>>();
 const commandDeclaration = Schema.Struct({
   type: Schema.Literals(["boolean", "option", "string", "number"]),

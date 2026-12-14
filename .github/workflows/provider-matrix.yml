@@ -261,7 +261,7 @@ jobs:
       - name: Install Podman 6 toolchain (Homebrew; Ubuntu/OBS lack Podman 6)
         if: ${{ matrix.cell == 'podman-podman6-linux' }}
         run: |
-          sudo apt-get update
+          sudo apt-get update || echo "::warning title=apt::apt-get update could not refresh every repository; installing from the lists it refreshed"
           sudo apt-get install -y uidmap fuse-overlayfs
           if ! command -v brew >/dev/null 2>&1; then
             test -x /home/linuxbrew/.linuxbrew/bin/brew
@@ -343,14 +343,17 @@ jobs:
       - name: Install unpinned Docker CE from Docker apt repo
         if: ${{ matrix.cell == 'docker-engine-linux-latest' }}
         run: |
-          sudo apt-get update
+          sudo apt-get update || echo "::warning title=apt::apt-get update could not refresh every repository; installing from the lists it refreshed"
           sudo apt-get install -y ca-certificates curl
           sudo install -m 0755 -d /etc/apt/keyrings
           sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
           sudo chmod a+r /etc/apt/keyrings/docker.asc
           . /etc/os-release
           echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-          sudo apt-get update
+          # Refresh only Docker's repository and fail on any fetch error (apt otherwise exits 0 and
+          # keeps old indexes): the image already has Docker installed, so a stale index would
+          # quietly keep that engine instead of the latest one.
+          sudo apt-get update -o APT::Update::Error-Mode=any -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/docker.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
           sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
           sudo systemctl enable --now docker
           sudo docker version
@@ -386,17 +389,7 @@ jobs:
 
       - name: Assert Docker latest feature checks passed
         if: ${{ matrix.cell == 'docker-engine-linux-latest' }}
-        run: |
-          bun -e '
-            import { DOCKER_LATEST_ASSERTED_CHECK_IDS } from "./scripts/provider-matrix-plan.ts";
-            const report = await Bun.file("provider-matrix-reports/docker-engine-linux-latest.json").json();
-            for (const id of DOCKER_LATEST_ASSERTED_CHECK_IDS) {
-              const check = report.checks.find((entry) => entry.id === id);
-              if (check?.outcome !== "passed" || !/^\s*[1-9]\d* pass\s*$/mu.test(Bun.stripANSI(check.evidence.stderr))) {
-                throw new Error(id + " did not report a passing test (" + (check?.outcome ?? "missing") + ")");
-              }
-            }
-          '
+        run: bun run scripts/provider-matrix-assert-docker-latest.ts
 
       - name: Upload provider matrix cell report
         if: always()
@@ -477,14 +470,17 @@ jobs:
 
       - name: Install unpinned Docker CE from Docker apt repo
         run: |
-          sudo apt-get update
+          sudo apt-get update || echo "::warning title=apt::apt-get update could not refresh every repository; installing from the lists it refreshed"
           sudo apt-get install -y ca-certificates curl
           sudo install -m 0755 -d /etc/apt/keyrings
           sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
           sudo chmod a+r /etc/apt/keyrings/docker.asc
           . /etc/os-release
           echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-          sudo apt-get update
+          # Refresh only Docker's repository and fail on any fetch error (apt otherwise exits 0 and
+          # keeps old indexes): the image already has Docker installed, so a stale index would
+          # quietly keep that engine instead of the latest one.
+          sudo apt-get update -o APT::Update::Error-Mode=any -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/docker.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
           sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
           sudo systemctl enable --now docker
           sudo docker version
@@ -507,17 +503,7 @@ jobs:
         run: bun run scripts/provider-matrix-acceptance.ts --cell '${{ matrix.cell }}' --report-dir provider-matrix-reports
 
       - name: Assert Docker latest feature checks passed
-        run: |
-          bun -e '
-            import { DOCKER_LATEST_ASSERTED_CHECK_IDS } from "./scripts/provider-matrix-plan.ts";
-            const report = await Bun.file("provider-matrix-reports/docker-engine-linux-latest.json").json();
-            for (const id of DOCKER_LATEST_ASSERTED_CHECK_IDS) {
-              const check = report.checks.find((entry) => entry.id === id);
-              if (check?.outcome !== "passed" || !/^\s*[1-9]\d* pass\s*$/mu.test(Bun.stripANSI(check.evidence.stderr))) {
-                throw new Error(id + " did not report a passing test (" + (check?.outcome ?? "missing") + ")");
-              }
-            }
-          '
+        run: bun run scripts/provider-matrix-assert-docker-latest.ts
 
       - name: Upload provider matrix cell report
         if: always()

@@ -24,9 +24,7 @@ import { NODE_ARTIFACTS, SUPPORTED_NODE_VERSIONS, type SupportedNodeVersion } fr
 import { YARN_RC, usesYarnPnp } from "./node-yarn-linker.ts";
 
 export {
-  DEFAULT_PORT,
   NODE_FEATURE_ID,
-  NODE_FEATURE_PRIORITY,
   NODE_GLOBALS_STEP_ID,
   NODE_LISTENER,
   VITE_ALLOWED_HOSTS_ENV,

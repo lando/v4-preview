@@ -24,10 +24,7 @@ import type {
 } from "./app-feature-types.ts";
 import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 
-export {
-  decodeAppFeatureConfig,
-  snapshotAppFeatureEnv,
-} from "./app-feature-selection.ts";
+export { snapshotAppFeatureEnv } from "./app-feature-selection.ts";
 export type * from "./app-feature-types.ts";
 
 const conflictFromCause = (

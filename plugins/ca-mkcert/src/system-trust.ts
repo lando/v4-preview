@@ -182,5 +182,3 @@ export const makeSystemTrust = ({ processRunner, platform, linuxBundles }: Syste
     },
   };
 };
-
-export type SystemTrust = ReturnType<typeof makeSystemTrust>;

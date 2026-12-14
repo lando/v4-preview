@@ -13,10 +13,3 @@ export const expectMcpTransportFailure = (
   expect(failure.value).toBeInstanceOf(McpTransportError);
   return failure.value instanceof McpTransportError ? failure.value : undefined;
 };
-
-export const expectPolledMcpTransportFailure = (
-  completion: Option.Option<Exit.Exit<unknown, unknown>>,
-): McpTransportError | undefined => {
-  expect(Option.isSome(completion)).toBe(true);
-  return Option.isSome(completion) ? expectMcpTransportFailure(completion.value) : undefined;
-};

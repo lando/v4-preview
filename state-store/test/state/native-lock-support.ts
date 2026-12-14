@@ -26,6 +26,21 @@ export const removeDir = async (dir: string): Promise<void> => {
   await rm(dir, { recursive: true, force: true });
 };
 
+// Bun's recursive rm does not retry a briefly busy executable on Windows.
+export const removeCompiledHolderDir = async (dir: string): Promise<void> => {
+  const attempts = process.platform === "win32" ? 20 : 1;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await removeDir(dir);
+      return;
+    } catch (cause) {
+      if (attempt >= attempts || !(cause instanceof Error) || !("code" in cause) || cause.code !== "EBUSY")
+        throw cause;
+      await Bun.sleep(100);
+    }
+  }
+};
+
 export type HolderChild = {
   readonly process: ReturnType<typeof Bun.spawn>;
   readonly pid: number;

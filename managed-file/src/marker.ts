@@ -4,9 +4,6 @@ import { Predicate } from "effect";
 import { formatMarkerLine, lineSpans, parseMarkerLine } from "./block-fence.ts";
 
 export {
-  type BlockLocation,
-  type BlockSpan,
-  type MarkerMeta,
   appendBlock,
   composeBlock,
   containsBlockFence,

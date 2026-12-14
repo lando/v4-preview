@@ -199,6 +199,8 @@ export const compileTemplateSource = (content: string, hasDefaultFiles: boolean)
 };
 
 export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFiles: boolean) => {
+  if (source.extends !== undefined)
+    return Result.fail(invalidManifest("Only a local template can extend a bundled parent."));
   const compiled = compileFileMessageDeclarations({ declarations: source.steps ?? [], hasDefaultFiles });
   if (Result.isFailure(compiled))
     return Result.fail(invalidManifest("Only files and message steps are supported."));
@@ -304,4 +306,52 @@ export const validateTemplateChecks = Effect.fn("Template.validateChecks")(funct
   }
 });
 
+/** @public Core's template declarations reference this type through inferred return values. */
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";
+
+export const compileLocalTemplateChild = (
+  { extends: parentId, ...child }: TemplateSource,
+  parent: CompiledTemplateSource,
+  hasDefaultFiles: boolean,
+) => {
+  if (parentId !== parent.id || parent.extends !== undefined || parent.target !== "new")
+    return Result.fail(invalidManifest("Expected a bundled parent for a new project."));
+  if (child.target !== undefined && child.target !== "new")
+    return Result.fail(
+      invalidManifest("Remove target or set target: new when extending a bundled template."),
+    );
+  for (const field of ["questions", "values", "rules", "merges", "checks"] as const) {
+    if (child[field] !== undefined)
+      return Result.fail(
+        invalidManifest(
+          `Remove child ${field}: extending templates can only append files and message steps.`,
+        ),
+      );
+  }
+  if (Object.hasOwn(parent, "requires") || Object.hasOwn(parent, "checks"))
+    return Result.fail(
+      invalidManifest("This bundled parent has requirements that inheritance does not support."),
+    );
+  if (parent.merges.length)
+    return Result.fail(invalidManifest("An extending template cannot use parent merges."));
+  if (parent.rules.some((rule) => rule.replace))
+    return Result.fail(invalidManifest("An extending template cannot use parent file replacement rules."));
+  const steps = child.steps ?? [];
+  if (
+    hasDefaultFiles &&
+    !steps.some((step) => "files" in step && (step.files.directory ?? "files") === "files")
+  )
+    return Result.fail(
+      invalidManifest("Add an explicit files step for the child template's files directory."),
+    );
+  return compileTemplateDeclarations(
+    {
+      ...child,
+      questions: parent.questions,
+      values: parent.values,
+      rules: parent.rules,
+      steps: [...parent.steps, ...steps],
+    },
+    false,
+  );
+};

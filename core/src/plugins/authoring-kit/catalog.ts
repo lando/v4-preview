@@ -127,9 +127,6 @@ export const MANAGED_SDK_SPECIFIER = /^file:\.\/vendor\/lando-sdk-([a-f0-9]{64})
 /** Marker inside the SDK package recording the normalized content it was packed from. */
 export const SDK_MARKER_FILE = ".lando-authoring-sdk.json";
 
-/** Install record inside the project's `node_modules`, naming what Lando wrote there. */
-export const KIT_RECORD_FILE = ".lando-plugin-authoring.json";
-
 /** Advisory lock name, resolved inside the project's `node_modules`. */
 export const KIT_LOCK_FILE = ".lando-plugin-authoring";
 

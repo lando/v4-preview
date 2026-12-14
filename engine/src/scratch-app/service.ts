@@ -108,7 +108,7 @@ import { resolveScratchReference, sanitizeScratchBase, scratchAppNotFoundError }
 import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from "./registry.ts";
 import { applyScratchStartup } from "./startup.ts";
 
-export { isUnsafeScratchId, scratchProjectRoot } from "./identity.ts";
+export { scratchProjectRoot } from "./identity.ts";
 
 export interface ScratchInitAppInput {
   /** The invocation's working directory; a relative local recipe ref resolves against it. */
@@ -151,8 +151,6 @@ const RECIPE_PROMPT_ERROR_TAGS = new Set([
 ]);
 
 export { ScratchAppService } from "@lando/sdk/services";
-
-export const SCRATCH_DIR = "scratch";
 
 const retainedScratchIds = new Set<string>();
 

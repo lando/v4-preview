@@ -66,6 +66,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   scopes: TemplateScopes,
 ) {
   const { source } = template;
+  const parent = template.kind === "local" ? template.parent : undefined;
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
   const steps = [];
@@ -89,16 +90,19 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       continue;
     }
     const directory = step.files.directory;
+    const inherited = parent && index < parent.source.steps.length;
+    const origin = inherited ? parent : template;
+    const stepRules = !parent || inherited ? rules : [];
     let paths: readonly string[];
-    if (template.kind === "local") {
-      paths = yield* inventory(template.root, directory, source.assignments.includes(index));
+    if (origin.kind === "local") {
+      paths = yield* inventory(origin.root, directory, source.assignments.includes(index));
     } else {
-      const entries = template.directories.get(directory);
+      const entries = origin.directories.get(directory);
       if (entries === undefined) return yield* Effect.fail(policy(directory));
       paths = [...entries.keys()];
     }
     for (const file of paths) {
-      const matches = rules.filter((rule) => rule.glob.match(file));
+      const matches = stepRules.filter((rule) => rule.glob.match(file));
       const when = matches.findLast((rule) => rule.when !== undefined)?.when;
       const replace = matches.findLast((rule) => rule.replace !== undefined)?.replace;
       const render = matches.findLast((rule) => rule.render !== undefined)?.render;
@@ -117,10 +121,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (previous && !replace) return yield* Effect.fail(conflict(path));
       yield* checkOutput(scopes.destination.path, path);
       let bytes: Uint8Array;
-      if (template.kind === "local") {
-        bytes = yield* readBytes(join(template.root, directory, file));
+      if (origin.kind === "local") {
+        bytes = yield* readBytes(join(origin.root, directory, file));
       } else {
-        const stored = template.directories.get(directory)?.get(file);
+        const stored = origin.directories.get(directory)?.get(file);
         if (stored === undefined) return yield* Effect.fail(policy(file));
         bytes = Buffer.from(stored, "base64");
       }
