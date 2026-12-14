@@ -103,7 +103,8 @@ describe("the decomposed drupal Landofile on the native load path", () => {
   });
 
   test("resolves recipe.drupal in the scaffold command", async () => {
-    await withEncodedApp({ ...drupalDefaults, drupal: "10", php: "8.4" }, async (appRoot) => {
+    await withEncodedApp(drupalDefaults, async (appRoot) => {
+      await writeFile(join(appRoot, ".lando.local.yml"), 'recipe:\n  options:\n    drupal: "10"\n');
       const landofile = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
       const services = landofile.document.services as Record<string, Record<string, unknown>>;
       const appserverBuild = services.appserver?.build as {
@@ -126,7 +127,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
   });
 
   test("keeps the testing scaffold flag from init when local recipe options change", async () => {
-    await withEncodedApp({ ...drupalDefaults, drupal: "10", php: "8.4" }, async (appRoot) => {
+    await withEncodedApp({ ...drupalDefaults, drupal: "12", php: "8.5" }, async (appRoot) => {
       await writeFile(
         join(appRoot, ".lando.local.yml"),
         "recipe:\n  options:\n    drupal: '11'\n    testing: true\n",
@@ -145,7 +146,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
       ]);
       expect(tooling["drupal-scaffold"]).toBeUndefined();
       expect(tooling.phpunit).toBeUndefined();
-      expect(services.appserver?.type).toBe("php:8.4");
+      expect(services.appserver?.type).toBe("php:8.5");
     });
   });
 });

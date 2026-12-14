@@ -123,7 +123,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("drupal non-default answers emit nginx FPM, postgres 16, composer pin, and Drupal 10 scaffold", async () => {
+  test("drupal non-default answers emit nginx FPM, postgres 18, composer pin, and Drupal 12 scaffold", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -134,9 +134,9 @@ describe("recipe option parity", () => {
           name: "drupal-edge",
           php: "8.5",
           webserver: "nginx",
-          database: "postgres:16",
+          database: "postgres:18",
           composer: "2",
-          drupal: "10",
+          drupal: "12",
           webroot: "web",
         },
       });
@@ -158,7 +158,7 @@ describe("recipe option parity", () => {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 12 "$LANDO_WEBROOT" --testing=false' },
       ]);
       expect(appserverBuild?.app).toHaveLength(1);
       expect(appserverBuild?.app?.[0]).not.toHaveProperty("user");
@@ -167,7 +167,7 @@ describe("recipe option parity", () => {
       expect(landofile.services?.[ServiceName.make("edge")]?.type).toBe("nginx");
       expect(landofile.services?.[ServiceName.make("edge")]?.uploadDirs).toEqual(["sites/*/files"]);
       expect(String(landofile.services?.[ServiceName.make("edge")]?.webroot ?? "")).toBe("web");
-      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:18");
     });
   });
 

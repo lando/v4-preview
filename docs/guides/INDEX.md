@@ -260,7 +260,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Landofile with zero services | `docs/guides/landofile/zero-services.mdx` | Shipped |
 | - | - | Drupal stack service and tooling overrides | `docs/guides/recipes/drupal-stack-overrides.mdx` | Shipped |
 | - | - | Drupal multisite configuration | `docs/guides/recipes/drupal-multisite.mdx` | Shipped |
-| - | - | Drupal PHPUnit suites with a headless Chrome service | `docs/guides/recipes/drupal-testing.mdx` | Shipped |
+| - | - | Run Drupal 11 PHPUnit suites with headless Chrome and check the Drupal 12 limitation | `docs/guides/recipes/drupal-testing.mdx` | Shipped |
 | - | - | `app:config:migrate` recipe migration edges | `docs/guides/recipes/migrating-recipes.mdx` | Shipped |
 | - | - | PHP version selection matrix | `docs/guides/services/php-version-matrix.mdx` | Shipped |
 | - | - | Composer workflows in PHP services | `docs/guides/tooling/php-composer-workflows.mdx` | Shipped |
@@ -300,7 +300,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | WordPress recipe day-to-day workflow | `docs/guides/recipes/wordpress-workflow.mdx` | Shipped |
 | - | - | WordPress Vite HMR with a Node service | `docs/guides/recipes/wordpress-vite.mdx` | Shipped |
 | - | - | WordPress multisite network on subdomains | `docs/guides/recipes/wordpress-multisite.mdx` | Shipped |
-| - | - | Drupal recipe day-to-day workflow | `docs/guides/recipes/drupal-workflow.mdx` | Shipped |
+| - | - | Scaffold Drupal 11 or 12 and install a site with Drush | `docs/guides/recipes/drupal-workflow.mdx` | Shipped |
 | - | - | Drupal CMS recipe day-to-day workflow | `docs/guides/recipes/drupal-cms-workflow.mdx` | Shipped |
 | - | - | Drupal contrib recipe for module, theme, and profile repos | `docs/guides/recipes/drupal-contrib-workflow.mdx` | Shipped |
 | - | - | Joomla recipe day-to-day workflow | `docs/guides/recipes/joomla-workflow.mdx` | Shipped |

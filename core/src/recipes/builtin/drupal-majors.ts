@@ -6,6 +6,10 @@ const supported = Object.entries(policy).flatMap(([major, row]) =>
   "endOfLife" in row ? [] : [{ major, ...row }],
 );
 
+const [firstMajor, ...remainingMajors] = supported.map(({ major }) => major);
+if (firstMajor === undefined) throw new Error("Drupal policy must include at least one selectable major.");
+export const selectableDrupalMajors = [firstMajor, ...remainingMajors] as const;
+
 const anyOf = (conditions: readonly string[]) =>
   conditions.length === 1 ? conditions[0] : `or(${conditions.join(", ")})`;
 const isMajor = (major: string) =>
@@ -36,7 +40,15 @@ export const drupalVersionMessages: readonly RecipeMessage[] = supported.flatMap
   },
 );
 
+const drupalPhpunitNotice =
+  "lando phpunit cannot run on Drupal 12 yet: Drupal 12 release packages leave out core/tests. Follow https://github.com/lando/v4-preview/issues/3596.";
+
 export const drupalContribPhpunitMessage = {
-  text: "lando phpunit cannot run on Drupal 12 yet: Drupal 12 release packages leave out core/tests. Follow https://github.com/lando/v4-preview/issues/3596.",
+  text: drupalPhpunitNotice,
   when: `{{ ${isMajor("12")} }}`,
+} satisfies RecipeMessage;
+
+export const drupalSitePhpunitMessage = {
+  text: drupalPhpunitNotice,
+  when: `{{ and(${isMajor("12")}, options.testing) }}`,
 } satisfies RecipeMessage;

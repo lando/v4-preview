@@ -25,7 +25,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
- * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
+ * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
@@ -196,6 +196,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
+    feature: "drupal-recipe",
+    guide: "docs/guides/recipes/drupal-workflow.mdx",
+    sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
     feature: "ephemeral-event-steps",

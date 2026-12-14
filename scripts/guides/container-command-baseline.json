@@ -150,7 +150,6 @@
     "lando db:restore before-update --yes",
     "lando db:snapshot --label before-update",
     "lando drush --version",
-    "lando drush cache:rebuild",
     "lando drush site:install standard --db-url=mysql://lando:lando@database/drupal-demo '--site-name=Drupal Demo' --account-name=admin --account-mail=admin@example.com -y",
     "lando drush site:install standard --db-url=pgsql://lando:drupal-local@database:5432/drupal-demo '--site-name=Drupal Demo' --account-name=admin --account-mail=admin@example.com -y",
     "lando drush status --format=json",

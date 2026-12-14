@@ -53,7 +53,6 @@ describe("published recipe option tables", () => {
     expect(PHP_VERSIONS).toEqual(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]);
     expect([...HOSTER_RECIPE_IDS]).toEqual(["pantheon", "platformsh", "upsun", "lagoon", "acquia"]);
     expect([...LEGACY_RECIPE_ALIASES]).toEqual([
-      ["drupal10", { recipeId: "drupal", pinned: { drupal: "10" } }],
       ["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }],
     ]);
   });
@@ -61,7 +60,7 @@ describe("published recipe option tables", () => {
     expect(LANDO3_RECIPE_OPTION_MAPS.get("drupal")).toEqual({
       recipeId: "drupal",
       options: {
-        drupal: { kind: "enum", values: ["11", "10", "12"] },
+        drupal: { kind: "enum", values: ["11", "12"] },
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
         webserver: { kind: "enum", values: ["apache", "nginx"] },
         database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
@@ -162,7 +161,7 @@ describe("recipe classification", () => {
       reason: "hoster",
     });
   });
-  test.each(["drupal7", "drupal8", "drupal9", "drupal010", "drupal12"])(
+  test.each(["drupal7", "drupal8", "drupal9", "drupal010", "drupal10", "drupal12"])(
     "rejects unavailable major %s",
     (id) => {
       expect(classifyRecipe(entries(`recipe: ${id}\n`).get("recipe"))).toEqual({
@@ -172,7 +171,8 @@ describe("recipe classification", () => {
       });
     },
   );
-  test.each(["10", "11"])("pins drupal%s", (major) => {
+  test("pins drupal11", () => {
+    const major = "11";
     const map = LANDO3_RECIPE_OPTION_MAPS.get("drupal");
     if (map === undefined) throw new Error("Expected drupal option table");
     expect(classifyRecipe(entries(`recipe: drupal${major}\n`).get("recipe"))).toEqual({
@@ -256,7 +256,7 @@ describe("config option mapping", () => {
     expect(mapped("recipe: lamp\nconfig: {composer: false}\n").options.composer).toBe("false");
   });
   test("sorts option keys and applies mapped values over pins over defaults", () => {
-    const result = mapped('recipe: drupal10\nconfig: {webroot: public, php: "8.4", drupal: 11}\n');
+    const result = mapped('recipe: drupal11\nconfig: {webroot: public, php: "8.4", drupal: 12}\n');
     expect(Object.keys(result.options)).toEqual([
       "composer",
       "database",
@@ -265,20 +265,20 @@ describe("config option mapping", () => {
       "webroot",
       "webserver",
     ]);
-    expect(result.options).toMatchObject({ drupal: "11", php: "8.4", webroot: "public" });
+    expect(result.options).toMatchObject({ drupal: "12", php: "8.4", webroot: "public" });
   });
   test.each(["", "config: null\n", "config: []\n"])(
     "uses defaults and pins for non-mapping config %s",
     (config) => {
-      const result = mapped(`recipe: drupal10\n${config}`);
-      expect(result.options.drupal).toBe("10");
+      const result = mapped(`recipe: drupal11\n${config}`);
+      expect(result.options.drupal).toBe("11");
       expect(result.dropped).toEqual([]);
       expect(result.invalid).toEqual([]);
       expect(result.blocked).toBeUndefined();
     },
   );
   test("blocks a tagged config file instead of applying it as defaults", () => {
-    const result = mapped("recipe: drupal10\nconfig: !load config.yml\n");
+    const result = mapped("recipe: drupal11\nconfig: !load config.yml\n");
     expect(result.blocked?.legacyKey).toBe("config");
     expect(result.blocked?.occurrences.length).toBeGreaterThan(0);
     expect(result.blocked?.occurrences.some(({ span }) => span !== undefined)).toBe(true);

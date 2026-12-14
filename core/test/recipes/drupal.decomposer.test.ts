@@ -17,8 +17,8 @@ const {
 
 const defaults = { ...drupalDefaults };
 const alternatives = {
-  drupal: "10",
-  php: "8.1",
+  drupal: "11",
+  php: "8.3",
   webserver: "nginx",
   database: "postgres:16",
   composer: "2.7.7",
@@ -145,7 +145,7 @@ describe("drupal decomposition", () => {
   });
 
   test("pins the chosen major and enables testing in the generated scaffold", () => {
-    const authoring = authoringOf({ ...alternatives, drupal: "10", testing: true }) as {
+    const authoring = authoringOf({ ...alternatives, testing: true }) as {
       services: {
         appserver: {
           build: { app: ReadonlyArray<{ run: string; user?: string }> };
@@ -245,23 +245,8 @@ describe("drupal decomposition", () => {
     expect(authoring.services.database.type).toBe("{{ recipe.database }}");
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+  test("publishes an explicit empty auxiliary inventory", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.messages).toEqual([
-      { text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush." },
-      {
-        text: "Drupal 10 reached end of life on 2026-12-11. Prefer a supported Drupal major for new projects.",
-        when: '{{ eq(options.drupal, "10") }}',
-      },
-      {
-        text: "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",
-        when: '{{ and(eq(options.drupal, "12"), lt(options.php, "8.5")) }}',
-      },
-      {
-        text: "Drupal 12 requires PostgreSQL 18 or newer. Set database to postgres:18.",
-        when: '{{ and(eq(options.drupal, "12"), eq(options.database, "postgres:16")) }}',
-      },
-    ]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

@@ -9,7 +9,7 @@ tags: [docs, recipes, drupal, php, database]
 
 `lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Edit `.lando.yml` after that, then `lando start`.
 
-Init prompts for Drupal 10, 11, or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL 16 or 18, Composer, webroot, and testing. Drupal 11 is the default. Drupal 10 reached end of life on 2026-12-11 and remains selectable. Drupal 12 needs PHP 8.5 or newer, and PostgreSQL 18 or newer if you choose PostgreSQL. The first `lando start` scaffolds Drupal 12 with `drush/drush:^14@dev` as an unsupported interim until Drush 15 gains a database-backed install. The generated composer.json keeps `minimum-stability` `dev` and `prefer-stable` true.
+Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL 16 or 18, Composer, webroot, and testing. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
 
 For a new project, pass `--answer=webroot=docroot` at init so the first start scaffolds into `docroot/`. For an existing checkout, run `lando init . --recipe drupal --yes --answer=webroot=docroot` from the project root; start adopts the tree and leaves your files alone. Replace `docroot` with `.` or a nested path if that's where the site lives.
 
@@ -33,7 +33,7 @@ The generated Landofile is an Apache-backed `appserver` on `php:8.4`, webroot `w
 
 ## Pin PHP 8.1 through 8.6
 
-Init already offers PHP 8.1 through 8.6. You can still edit `services.appserver.type` after the fact and start.
+Init offers PHP 8.1 through 8.6, but your Drupal major sets the minimum for a new scaffold: PHP 8.3 for Drupal 11 and PHP 8.5 for Drupal 12. You can edit `services.appserver.type` after init, for example to match an existing checkout, then start.
 
 ```yaml
 services:

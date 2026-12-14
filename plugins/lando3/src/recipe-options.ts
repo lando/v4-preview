@@ -27,7 +27,7 @@ const lampOptions = {
   defaults: { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." },
   renames: composerRename,
 } as const;
-const drupalVersions = ["11", "10", "12"] as const;
+const drupalVersions = ["11", "12"] as const;
 
 // One entry per Lando 3 recipe that converts to a bundled v4 recipe. A v4-only
 // recipe never belongs here: no Lando 3 Landofile names it. Deliberately local:
@@ -138,10 +138,7 @@ export const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set([
 export const LEGACY_RECIPE_ALIASES: ReadonlyMap<
   string,
   { readonly recipeId: string; readonly pinned: Readonly<Record<string, string>> }
-> = new Map([
-  ["drupal10", { recipeId: "drupal", pinned: { drupal: "10" } }],
-  ["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }],
-]);
+> = new Map([["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }]]);
 
 type RecipeClassification =
   | {
@@ -178,8 +175,7 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   const legacyId = recipe.value;
   if (HOSTER_RECIPE_IDS.has(legacyId)) return { _tag: "unsupported", legacyId, reason: "hoster" };
   const major = /^drupal([0-9]+)$/.exec(legacyId)?.[1];
-  // Lando 3 shipped drupal10 and drupal11 as recipe ids. A v4-only major such as
-  // drupal12 is not an alias, even when the v4 drupal option enum includes it.
+  // Only legacy recipe ids with a selectable v4 counterpart are aliases.
   if (major !== undefined && !LEGACY_RECIPE_ALIASES.has(legacyId)) {
     return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
   }

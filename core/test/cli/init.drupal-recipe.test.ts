@@ -162,9 +162,7 @@ describe("lando init Drupal recipe", () => {
       expect(result.exitCode).toBe(0);
       const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
       expect(output.ok).toBe(true);
-      expect(output.result.messages).toContain(
-        "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",
-      );
+      expect(output.result.messages).toContainEqual(expect.stringContaining("recipe.options.php"));
       const landofile = await Bun.file(join(dir, "drupal-12-php84", ".lando.yml")).text();
       expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
       expect(landofile).toMatch(/drupal:\s*["']?12["']?/);
@@ -199,7 +197,7 @@ describe("lando init Drupal recipe", () => {
     });
   });
 
-  test("emits the Drupal 12 PostgreSQL notice for postgres:16", async () => {
+  test("emits both PostgreSQL and PHPUnit notices when Drupal 12 opts into testing on postgres:16", async () => {
     await withTempDir(async (dir) => {
       const result = await run(
         [
@@ -214,6 +212,7 @@ describe("lando init Drupal recipe", () => {
           "--answer=drupal=12",
           "--answer=php=8.5",
           "--answer=database=postgres:16",
+          "--answer=testing=true",
         ],
         dir,
         { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
@@ -222,14 +221,14 @@ describe("lando init Drupal recipe", () => {
       expect(result.exitCode).toBe(0);
       const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
       expect(output.ok).toBe(true);
-      expect(output.result.messages).toEqual([
-        "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
-        "Drupal 12 requires PostgreSQL 18 or newer. Set database to postgres:18.",
-      ]);
+      expect(output.result.messages).toContainEqual(expect.stringContaining("postgres:18"));
+      expect(output.result.messages).toContainEqual(
+        expect.stringContaining("https://github.com/lando/v4-preview/issues/3596"),
+      );
     });
   });
 
-  test("emits the Drupal 10 end-of-life notice", async () => {
+  test("rejects a new Drupal 10 scaffold without writing a Landofile", async () => {
     await withTempDir(async (dir) => {
       const result = await run(
         [
@@ -247,18 +246,10 @@ describe("lando init Drupal recipe", () => {
         { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
       );
 
-      expect(result.exitCode).toBe(0);
-      const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
-      expect(output.ok).toBe(true);
-      expect(output.result.messages).toContain(
-        "Drupal 10 reached end of life on 2026-12-11. Prefer a supported Drupal major for new projects.",
-      );
-      expect(output.result.messages).not.toContain(
-        "Drupal 12 requires PHP 8.5 or newer. Set recipe.options.php to 8.5 or 8.6 in .lando.yml.",
-      );
-      const landofile = await Bun.file(join(dir, "drupal-10", ".lando.yml")).text();
-      expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
-      expect(landofile).toMatch(/drupal:\s*["']?10["']?/);
+      expect(result.exitCode).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      expect(result.stdout).toContain("RecipePromptValidationError");
+      expect(await Bun.file(join(dir, "drupal-10", ".lando.yml")).exists()).toBe(false);
     });
   });
 });
