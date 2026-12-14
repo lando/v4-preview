@@ -1,6 +1,5 @@
 import { posix } from "node:path";
-
-import { isSafePathSegment } from "../../path-segment.ts";
+import { isSafePathSegment } from "./path-segment.ts";
 import type { AuthoringKitFile } from "./plan.ts";
 
 // Only batch distinct siblings. Unusual spellings (including Unicode and Windows

@@ -17,7 +17,7 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result, Schema } from "effect";
 
-import { isSafePathSegment } from "../../path-segment";
+import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 
 export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
   message: Schema.String,
