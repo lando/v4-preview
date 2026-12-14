@@ -225,6 +225,14 @@ export const validateResolvedLandofile = (input: {
         );
     }
     const proxy = isLoadBlocked(["proxy", name]) ? undefined : landofile.proxy?.[ServiceName.make(name)];
+    if (service.from !== undefined && proxy !== undefined && proxy.length > 0)
+      issues.push({
+        rule: "landofile.route",
+        reason: "derived-service.route",
+        path: ["proxy", name],
+        message: "A derived service does not publish routes.",
+        suggestion: "Remove the proxy entry or target an ordinary service instead.",
+      });
     const serviceRoutes = checkRoutes(service.routes, ["services", name, "routes"]);
     const proxyRoutes = checkRoutes(proxy, ["proxy", name]);
     routes.set(

@@ -8,13 +8,16 @@ import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
-test("lint warns only for expired stock PHP and suggests a supported minor when available", async () => {
+test("lint warns once at each expired stock PHP setting, even when workers inherit it", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-php-eol-"));
   try {
     await writeFile(
       join(root, ".lando.yml"),
       `name: php-eol
 services:
+  worker:
+    from: legacy
+    command: [php, worker.php]
   legacy:
     type: php:8.1
     via: cli

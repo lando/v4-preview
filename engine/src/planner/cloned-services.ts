@@ -1,269 +1,19 @@
 import { AppFeatureCloneError } from "@lando/sdk/errors";
 import {
-  CLONED_SERVICE_PROVENANCE_KEY,
   HostAliasName,
+  type LandofileShape,
   type ProviderCapabilities,
   type ServiceConfig,
-  ServiceName,
-  type ServicePlan,
 } from "@lando/sdk/schema";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
-import type { AppFeatureServiceDraft, RecordedClonedService } from "../services/app-feature-types.ts";
+import type { RecordedClonedService } from "../services/app-feature-types.ts";
 import { appFeatureError } from "./app-feature-error.ts";
+import { clonePlannedDraft, networksWithoutAliases } from "./clone-draft.ts";
+import { imageLacksInstallShell, parentImage } from "./clone-image.ts";
+import { materializeDerivedServiceDrafts } from "./derived-service-drafts.ts";
 import { type DnsNameClaim, dnsNameClaims } from "./dns-name-validation.ts";
 import type { PlannedServiceDraft, ResolvedService } from "./service-types.ts";
-
-const COMPOSE_PARENT_PROCESS_KEYS = ["ports", "expose", "healthcheck", "stop_signal"] as const;
-
-/**
- * Normalized-config inputs finalization can turn into a listener, host
- * publication, route, hostname, alias, probe, or certificate. A clone is a
- * companion of its parent, not a second copy of its network presence, so these
- * never reach the clone. Engine-owned: features do not have to remember them.
- */
-const CLONE_OMITTED_CONFIG_KEYS = [
-  "certs",
-  "endpoints",
-  "expose",
-  "healthcheck",
-  "hostnames",
-  "networks",
-  "ports",
-  "readiness",
-  "routes",
-  "stop_signal",
-] as const;
-
-/**
- * True only when the reference itself proves the image has no install shell:
- * the reserved empty `scratch` image (bare name, optional tag or digest) and
- * Google's distroless repositories. A name that merely contains those words
- * does not establish the property.
- */
-const imageLacksInstallShell = (image: string | undefined): boolean => {
-  if (image === undefined || image.length === 0) return false;
-  const reference = image.toLowerCase().split("@")[0] ?? image.toLowerCase();
-  const lastSlash = reference.lastIndexOf("/");
-  const repositoryPath = lastSlash === -1 ? reference : reference.slice(lastSlash + 1);
-  const tagSeparator = repositoryPath.indexOf(":");
-  const repository = tagSeparator === -1 ? repositoryPath : repositoryPath.slice(0, tagSeparator);
-  if (lastSlash === -1) return repository === "scratch";
-  return reference.slice(0, lastSlash) === "gcr.io/distroless" && repository.length > 0;
-};
-
-const parentImage = (draft: PlannedServiceDraft["draft"]): string | undefined => {
-  // The effective artifact is what an image build runs from, so judge it
-  // before the authored image a feature may have replaced.
-  const artifact = draft.artifact;
-  if (artifact !== undefined && "kind" in artifact && artifact.kind === "ref") return artifact.ref;
-  const image = draft.normalizedConfig.image;
-  if (typeof image === "string" && image.length > 0) return image;
-  return undefined;
-};
-
-const cloneConfig = (
-  config: ServiceConfig,
-  requestKeys: ReadonlyArray<string> | undefined,
-): ServiceConfig => {
-  const omit = new Set<string>([...CLONE_OMITTED_CONFIG_KEYS, ...(requestKeys ?? [])]);
-  return Object.fromEntries(Object.entries(config).filter(([key]) => !omit.has(key)));
-};
-
-const companionExtensions = (
-  extensions: ServicePlan["extensions"],
-  resetStopSignal: boolean,
-): ServicePlan["extensions"] => {
-  const composeExtension = extensions.compose;
-  if (!Predicate.isObject(composeExtension) && !resetStopSignal) return { ...extensions };
-  const compose = { ...(Predicate.isObject(composeExtension) ? composeExtension : {}) };
-  for (const key of COMPOSE_PARENT_PROCESS_KEYS) delete compose[key];
-  // An image's stop signal belongs to its server (Apache uses SIGWINCH).
-  // The companion replaces that process, so it needs the ordinary TERM signal.
-  if (resetStopSignal) compose.stop_signal = "SIGTERM";
-  return { ...extensions, compose };
-};
-
-const inheritedBuildSteps = (
-  parentDraft: PlannedServiceDraft["draft"],
-  request: RecordedClonedService,
-): PlannedServiceDraft["draft"]["buildSteps"] =>
-  parentDraft.buildSteps
-    .filter((step) => step.phase !== "app")
-    .map((step) => {
-      if (request.user === undefined) return { ...step };
-      // The parent's unpinned steps run as the parent's user or the image
-      // default, which the planner cannot observe. Root is the default for
-      // images whose unpinned steps install anything, so pin them here rather
-      // than letting a clone user override silently change the parent's build.
-      // Known limit: with no parent user and a non-root image default user, an
-      // inherited unpinned step runs as root on a companion that overrides user.
-      return { ...step, user: step.user ?? parentDraft.user ?? "root" };
-    });
-
-/**
- * One decision per cloned field: `inherit` copies the parent's value, `drop`
- * leaves an optional key off the clone, and `replace` writes a clone-specific value.
- */
-type CloneFieldRule<T, K extends keyof T> =
-  | "inherit"
-  | { readonly replace: T[K] }
-  | (Record<never, never> extends Pick<T, K> ? "drop" : never);
-
-/** Exhaustive over `keyof T`, so a field added to either shape fails typecheck here. */
-type CloneFieldRules<T> = { readonly [K in keyof T]-?: CloneFieldRule<T, K> };
-
-const cloneClassifiedFields = <T extends object>(parent: T, rules: CloneFieldRules<T>): T => {
-  const clone: Record<PropertyKey, unknown> = {};
-  for (const key of Object.keys(rules) as Array<keyof T>) {
-    const rule = rules[key];
-    if (rule === "drop") continue;
-    if (rule === "inherit") {
-      // Copy only a key the parent carries, so an absent optional field stays
-      // absent instead of becoming an explicit undefined.
-      if (Object.hasOwn(parent, key)) clone[key] = parent[key];
-      continue;
-    }
-    clone[key] = rule.replace;
-  }
-  // The mapped rule type proves the table covers every field; this assertion
-  // only bridges the record the loop builds, which TypeScript cannot type.
-  return clone as T;
-};
-
-const clonePlannedDraft = (
-  parent: PlannedServiceDraft,
-  request: RecordedClonedService,
-  resetStopSignal: boolean,
-): PlannedServiceDraft => {
-  const name = ServiceName.make(request.name);
-  const extraEnv = request.extraEnv ?? {};
-  const extraBuildSteps = request.extraBuildSteps ?? [];
-  const parentDraft = parent.draft;
-  const draftRules = {
-    name: { replace: name },
-    type: "inherit",
-    serviceTypeId: "inherit",
-    provider: "inherit",
-    primary: { replace: false },
-    artifact: "inherit",
-    // The requested argv is the clone's whole process, so the parent's command
-    // does not carry over.
-    command: "drop",
-    launcherProjectUser: "drop",
-    // An entrypoint without a command replaces the image ENTRYPOINT and
-    // suppresses its CMD instead of appending to the parent's entrypoint.
-    entrypoint:
-      typeof request.command === "string"
-        ? { replace: ["sh", "-c", request.command] }
-        : { replace: [...request.command] },
-    init: "inherit",
-    environment: { replace: { ...parentDraft.environment, ...extraEnv } },
-    // Database identity and seeded ownership describe the parent's data.
-    connection: "drop",
-    nonSqlCreds: "drop",
-    sqlite: "drop",
-    user: request.user === undefined ? "inherit" : { replace: request.user },
-    workingDirectory: "inherit",
-    appMount: parentDraft.appMount === undefined ? "drop" : { replace: { ...parentDraft.appMount } },
-    mounts: { replace: parentDraft.mounts.map((mount) => ({ ...mount })) },
-    featureIds: "inherit",
-    buildSteps: {
-      replace: [
-        ...inheritedBuildSteps(parentDraft, request),
-        ...extraBuildSteps.map((step) => ({ ...step })),
-      ],
-    },
-    extensions: "inherit",
-    storage: { replace: parentDraft.storage.map((entry) => ({ ...entry })) },
-    // A clone seeds no data of its own, so it owns no mounted tree.
-    storageOwnership: "drop",
-    endpoints: { replace: [] },
-    dependsOn: {
-      replace: [
-        ...parentDraft.dependsOn.map((dependency) => ({ ...dependency })),
-        { service: ServiceName.make(parent.name), condition: "service_started", required: true },
-      ],
-    },
-    // A clone may inherit an image HEALTHCHECK aimed at the parent's server,
-    // so disable it explicitly instead of leaving it absent.
-    healthcheck: { replace: { kind: "none", intervalSeconds: 10, timeoutSeconds: 5, retries: 5 } },
-    // Listener, probe, route, and certificate intent describe the parent's
-    // network presence, which a companion does not repeat.
-    readiness: "drop",
-    readinessSource: "drop",
-    listenerAuthority: "drop",
-    dataVersion: "drop",
-    dataVersionProcess: "drop",
-    certs: "drop",
-    hostAliases: { replace: parentDraft.hostAliases.map((alias) => ({ ...alias })) },
-    provenance: {
-      replace: {
-        ...(parentDraft.provenance ?? {}),
-        [CLONED_SERVICE_PROVENANCE_KEY]: { feature: request.feature, from: request.from },
-      },
-    },
-    serviceName: { replace: request.name },
-    serviceType: "inherit",
-    base: "inherit",
-    framework: "inherit",
-    normalizedConfig: {
-      replace: {
-        ...cloneConfig(parentDraft.normalizedConfig, request.omitConfigKeys),
-        ...(request.user === undefined ? {} : { user: request.user }),
-      },
-    },
-    resolutionMetadata: "inherit",
-  } satisfies CloneFieldRules<AppFeatureServiceDraft>;
-  const plannedRules = {
-    name: { replace: name },
-    dependencyEnvironments: "inherit",
-    // The parent's prepare job already prepares the files a companion shares.
-    buildPrepare: "drop",
-    // A companion publishes no route of its own, so it defaults no route hostname.
-    routeHostnameEnv: "drop",
-    extraArgsProcess: "drop",
-    dataVersionProcess: "drop",
-    authoredStorage: "inherit",
-    // The clone's argv is the requested command, never the parent's authored one.
-    authoredCommand: "drop",
-    hostnames: { replace: [] },
-    authoredArtifact: "inherit",
-    pullPolicy: "inherit",
-    authored: "inherit",
-    // A different principal cannot share the parent's home store, and preparing
-    // a new one would insert a build step before the inherited layers.
-    homeIntent:
-      request.user === undefined
-        ? "inherit"
-        : { replace: { serviceType: parent.homeIntent.serviceType, home: false } },
-    draft: { replace: cloneClassifiedFields(parentDraft, draftRules) },
-    // Log files belong to the parent's process. Following them would also append
-    // the parent's redirect build steps after the request's own extra steps.
-    logSources: { replace: [] },
-    plannedPort: "drop",
-    dotenv: "drop",
-    routes: { replace: undefined },
-    extensions: { replace: companionExtensions(parent.extensions ?? {}, resetStopSignal) },
-    // The clone shares the parent's service-scoped stores: same files, same
-    // dependencies. A user override drops home persistence, so it mounts no
-    // home store here or in finalize.
-    storeOwner: { replace: parent.name },
-  } satisfies CloneFieldRules<PlannedServiceDraft>;
-  return cloneClassifiedFields(parent, plannedRules);
-};
-
-const networksWithoutAliases = (
-  networks: ServiceConfig["networks"] | undefined,
-): ServiceConfig["networks"] | undefined =>
-  networks === undefined
-    ? undefined
-    : Object.fromEntries(
-        Object.entries(networks).map(([key, attachment]) => {
-          const { aliases: _aliases, ...membership } = attachment;
-          return [key, membership];
-        }),
-      );
 
 const claimKind = (claim: DnsNameClaim): string => {
   // The claim kind is the service field that holds the name, never a segment
@@ -385,14 +135,7 @@ export const materializeClonedServices = (input: {
         concrete: true,
         authored: false,
       });
-    drafts.push(
-      clonePlannedDraft(
-        parent,
-        request,
-        input.capabilities?.composeSpec === "native" &&
-          input.capabilities.composeKnobs?.supported.includes("stop_signal") === true,
-      ),
-    );
+    drafts.push(clonePlannedDraft(parent, request, input.capabilities));
     parentNetworks.set(request.name, networksWithoutAliases(input.parentNetworksByName.get(request.from)));
   }
   return { drafts, parentNetworks };
@@ -406,32 +149,59 @@ export const materializeClonedServiceDrafts = Effect.fnUntraced(function* (
     appRoot,
     appSlug,
     capabilities,
+    authoredServices,
+    primary,
   }: {
     readonly clones: ReadonlyArray<RecordedClonedService>;
     readonly resolvedServices: ReadonlyArray<Pick<ResolvedService, "name" | "service">>;
     readonly appRoot: string;
     readonly appSlug: string;
     readonly capabilities: ProviderCapabilities;
+    readonly authoredServices: LandofileShape["services"];
+    readonly primary: string | undefined;
   },
 ) {
-  const cloned = yield* Effect.try({
+  const parentNetworksByName = new Map(resolvedServices.map((entry) => [entry.name, entry.service.networks]));
+  const generated = yield* Effect.try({
     try: () =>
       materializeClonedServices({
         plannedServiceDrafts,
         clones,
-        parentNetworksByName: new Map(resolvedServices.map((entry) => [entry.name, entry.service.networks])),
+        parentNetworksByName,
         appSlug,
         capabilities,
         reservedDnsNames: dnsNameClaims({
-          services: Object.fromEntries(resolvedServices.map((entry) => [entry.name, entry.service])),
+          services: {
+            ...authoredServices,
+            ...Object.fromEntries(resolvedServices.map((entry) => [entry.name, entry.service])),
+          },
           appSlug,
         }),
       }),
     catch: (error) => appFeatureError(appRoot, error),
   });
-  const plannedWithClones =
-    cloned.drafts.length === 0 ? plannedServiceDrafts : [...plannedServiceDrafts, ...cloned.drafts];
-  return { cloned, plannedWithClones };
+  const derived = Object.values(authoredServices ?? {}).some(({ from }) => from !== undefined)
+    ? yield* materializeDerivedServiceDrafts({
+        services: authoredServices,
+        byName: new Map(plannedServiceDrafts.map((entry) => [entry.name, entry])),
+        parentNetworksByName,
+        appRoot,
+        capabilities,
+        primary,
+      })
+    : undefined;
+  const cloned =
+    derived === undefined
+      ? generated
+      : {
+          drafts: [...generated.drafts, ...derived.drafts],
+          parentNetworks: new Map([...generated.parentNetworks, ...derived.parentNetworks]),
+        };
+  return {
+    cloned,
+    plannedWithClones:
+      cloned.drafts.length === 0 ? plannedServiceDrafts : [...plannedServiceDrafts, ...cloned.drafts],
+  };
 });
 
 export const networkServicesWithClones = (

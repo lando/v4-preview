@@ -1,0 +1,253 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEPENDENCY_ENVIRONMENT_EXTENSION_KEY, ServiceName, clonedServiceParent } from "@lando/sdk/schema";
+import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
+import { selectRebuildPlan } from "../../src/operations/service-selection.ts";
+import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
+import { serviceFeatureBuildSteps, serviceFeatureExtension } from "../../src/planner/extensions.ts";
+import * as Registry from "../../src/plugins/registry.ts";
+import * as FileSystem from "../../src/services/file-system.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
+import { fileSyncEngineLayer } from "../file-sync-engine.ts";
+import { planApp } from "../plan-app.ts";
+
+const web = ServiceName.make("web");
+const worker = ServiceName.make("worker");
+const plan = (
+  services: Record<string, unknown>,
+  capabilities = TestRuntimeProvider.capabilities,
+  primary?: string,
+) =>
+  compileTestLandofile(
+    { name: "derived", ...(primary === undefined ? {} : { primary }), services },
+    "/srv/derived",
+  ).pipe(
+    Effect.flatMap((landofile) =>
+      planApp(
+        { landofile, providerCapabilities: capabilities },
+        Layer.merge(Registry.layer, fileSyncEngineLayer({ ...TestFileSyncEngine, id: "mutagen" })),
+      ),
+    ),
+  );
+
+test("a derived service keeps the source build and storage but replaces the runtime process", async () => {
+  const app = await Effect.runPromise(
+    plan(
+      {
+        worker: { from: "web", command: "bin/jobs", restart: "unless-stopped" },
+        web: {
+          image: "alpine",
+          entrypoint: ["site-server"],
+          command: ["--serve"],
+          healthcheck: "probe-server",
+          storage: [{ store: "data", target: "/app/data" }],
+          build: { artifact: "echo image", app: "echo runtime" },
+          depends_on: ["db"],
+        },
+        db: { image: "alpine" },
+      },
+      {
+        ...TestRuntimeProvider.capabilities,
+        composeSpec: "native",
+        composeKnobs: { supported: ["restart"] },
+      },
+      "worker",
+    ),
+  );
+  const source = app.services[web];
+  const derived = app.services[worker];
+  if (source === undefined || derived === undefined) throw new Error("Missing plan service");
+  expect(app.primaryService).toBe(worker);
+  expect(derived).toMatchObject({
+    entrypoint: ["sh", "-c", "bin/jobs"],
+    environment: { LANDO_SERVICE_NAME: worker },
+    artifact: source.artifact,
+    dependsOn: source.dependsOn,
+    healthcheck: { kind: "none" },
+    endpoints: [],
+    routes: [],
+    provenance: { derivedFrom: web },
+    extensions: { compose: { restart: "unless-stopped" } },
+  });
+  expect(derived.command).toBeUndefined();
+  expect(clonedServiceParent(derived)).toBeUndefined();
+  expect(derived.mounts.filter(({ type }) => type === "volume")).toEqual(
+    source.mounts.filter(({ type }) => type === "volume"),
+  );
+  expect(serviceFeatureBuildSteps(derived.extensions)).toEqual(
+    serviceFeatureBuildSteps(source.extensions).filter(({ phase }) => phase !== "app"),
+  );
+});
+
+test("reuses finalized ownership, log-redirect and config build inputs without following source logs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-derived-build-"));
+  try {
+    await writeFile(join(root, "server.conf"), "demo config\n");
+    const document = {
+      name: "derived",
+      services: {
+        web: {
+          type: "nginx",
+          home: { path: "/home/nginx" },
+          appMount: { target: "/app", excludes: ["vendor"] },
+          config: { server: "server.conf" },
+        },
+        worker: { from: "web", command: ["/app/jobs"] },
+      },
+    };
+    const app = await Effect.runPromise(
+      compileTestLandofile(document, root).pipe(
+        Effect.flatMap((landofile) =>
+          planApp(
+            {
+              landofile,
+              providerCapabilities: {
+                ...TestRuntimeProvider.capabilities,
+                artifactBuild: true,
+                projectUserMapping: "userns-keep-id",
+              },
+            },
+            Layer.merge(Registry.layer, FileSystem.layer),
+          ),
+        ),
+      ),
+    );
+    const source = app.services[web];
+    const derived = app.services[worker];
+    if (source === undefined || derived === undefined) throw new Error("Missing plan service");
+    const steps = serviceFeatureBuildSteps(source.extensions);
+    expect(steps.map(({ id }) => id)).toContain(DATA_TREE_OWNERSHIP_STEP_ID);
+    expect(steps.map(({ id }) => id)).toContain("lando-log-redirect:access");
+    expect(derived.logSources).toBeUndefined();
+    expect(serviceFeatureBuildSteps(derived.extensions)).toEqual(
+      steps.filter(({ phase }) => phase !== "app"),
+    );
+    expect(serviceFeatureExtension(derived.extensions)?.configSources).toEqual([
+      expect.objectContaining({ key: "server", authored: "server.conf", digest: expect.any(String) }),
+    ]);
+    const volumes = derived.mounts.filter(({ type }) => type === "volume");
+    expect(volumes).toEqual(source.mounts.filter(({ type }) => type === "volume"));
+    expect(volumes.map(({ target }) => target)).toEqual(
+      expect.arrayContaining(["/home/nginx", "/app/vendor"]),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("both consumers use one dependency preparation while keeping separate accelerated sessions", async () => {
+  const app = await Effect.runPromise(
+    plan(
+      {
+        a_worker: { from: "web", command: ["python", "jobs.py"] },
+        web: { type: "python:3.12" },
+      },
+      {
+        ...TestRuntimeProvider.capabilities,
+        artifactBuild: true,
+        bindMountPerformance: "slow",
+        fileSyncTargets: "prepared-volume",
+      },
+    ),
+  );
+  const derived = ServiceName.make("a_worker");
+  const job = ServiceName.make("python-env");
+  expect(app.services[job]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]).toMatchObject({
+    consumers: expect.arrayContaining([web, derived]),
+  });
+  expect(clonedServiceParent(app.services[job] ?? {})).toBe(web);
+  expect(app.services[derived]?.dependsOn.map(({ service }) => service)).toEqual([job]);
+  expect(app.services[web]?.dependsOn.map(({ service }) => service)).toEqual([job]);
+  expect(
+    app.fileSync.map(({ session }) => [
+      session.service,
+      session.target._tag === "volume" ? session.target.name : undefined,
+    ]),
+  ).toEqual([
+    [web, expect.stringContaining("web")],
+    [derived, expect.stringContaining("a_worker")],
+  ]);
+  const selected = await Effect.runPromise(selectRebuildPlan(app, [derived]));
+  expect(Object.keys(selected.services)).toEqual([job, derived]);
+});
+
+test("preserves argv boundaries after evaluating the command at its authored site", async () => {
+  const app = await Effect.runPromise(
+    plan({
+      web: { image: "alpine", port: 8080 },
+      worker: { from: "web", command: ["bin/jobs", "{{ service.port }}", "$QUEUE", ""] },
+    }),
+  );
+  expect(app.services[worker]?.entrypoint).toEqual(["bin/jobs", "8080", "$QUEUE", ""]);
+  expect(app.services[worker]?.plannedPort).toBeUndefined();
+});
+
+test("refuses a shell string on a shell-less source but plans an argv process", async () => {
+  const web = { image: "gcr.io/distroless/static" };
+  const error = await Effect.runPromise(
+    Effect.flip(plan({ web, worker: { from: "web", command: "/jobs" } })),
+  );
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [{ path: ["services", "worker", "command"], reason: "derived-service.unsupported-image" }],
+  });
+  const app = await Effect.runPromise(plan({ web, worker: { from: "web", command: ["/jobs"] } }));
+  expect(app.services[worker]?.entrypoint).toEqual(["/jobs"]);
+});
+
+test("checks an authored restart override against the chosen provider", async () => {
+  const result = await Effect.runPromise(
+    Effect.flip(
+      plan(
+        { web: { image: "alpine" }, worker: { from: "web", command: "jobs", restart: "always" } },
+        { ...TestRuntimeProvider.capabilities, composeSpec: "native", composeKnobs: { supported: [] } },
+      ),
+    ),
+  );
+  expect(result).toMatchObject({ _tag: "CapabilityError", service: worker, key: "restart" });
+});
+
+test("selected rebuild closes over shared prerequisites but never adds the other service", async () => {
+  const app = await Effect.runPromise(
+    plan({
+      web: { image: "alpine", depends_on: ["db"] },
+      worker: { from: "web", command: ["bin/jobs"] },
+      db: { image: "alpine" },
+    }),
+  );
+  for (const selected of [worker, web]) {
+    const result = await Effect.runPromise(selectRebuildPlan(app, [selected]));
+    expect(Object.keys(result.services)).toEqual(["db", selected]);
+  }
+});
+
+test("an empty prepare list leaves the worker independent", async () => {
+  const app = await Effect.runPromise(
+    plan({
+      web: { image: "alpine", build: { prepare: [] } },
+      worker: { from: "web", command: ["bin/jobs"] },
+    }),
+  );
+  expect(app.services[worker]?.dependsOn).toEqual([]);
+});
+
+test("refuses a source with build.prepare without adding a source runtime dependency", async () => {
+  const error = await Effect.runPromise(
+    Effect.flip(
+      plan({
+        web: { image: "alpine", build: { prepare: "setup" } },
+        worker: {
+          from: "web",
+          command: ["bin/jobs"],
+        },
+      }),
+    ),
+  );
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [{ path: ["services", "worker", "from"], reason: "derived-service.build-prepare" }],
+  });
+});

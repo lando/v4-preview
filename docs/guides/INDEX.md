@@ -242,6 +242,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | offline / air-gapped development | `docs/guides/config/offline-dev.mdx` | Shipped |
 | - | - | service timezone configuration | `docs/guides/services/timezone.mdx` | Shipped |
 | - | - | per-service scheduled jobs | `docs/guides/services/schedule.mdx` | Shipped |
+| - | - | run a worker from another service's build and mounted dependencies | `docs/guides/services/derived-services.mdx` | Shipped |
 | - | - | service `dotenv` field: settings written into a block of the app's dotenv file | `docs/guides/services/dotenv-files.mdx` | Shipped |
 | - | - | switching database service types | `docs/guides/services/switching-databases.mdx` | Shipped |
 | - | - | Xdebug with PhpStorm | `docs/guides/tooling/xdebug-phpstorm.mdx` | Shipped |

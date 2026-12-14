@@ -199,6 +199,7 @@ Your development rows are still there.
   <Scenario id="phpunit-env-shadowed" render={false} reason="A PHP service that sets a name phpunit.xml also sets earns the lint violation and the start warning that name the service and variable, including stock Laravel's empty DB_URL">
     <Step name="lint">
       <UseFixture name="phpunit-shadow" />
+      <Run command="lando app:config:set services.worker '{from: appserver, command: php artisan queue:work}' --type yaml" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env" and .path == ["services","appserver","environment","DB_CONNECTION"])] | length'`} expect={{ stdout: "1\n" }} />
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env" and .path == ["services","appserver","environment","DB_CONNECTION"])][0] | {rule, severity, path, message, suggestion}'`} expect={{ stdout: { regex: "^\\{\"rule\":\"service[.]phpunit-env\",\"severity\":\"warning\",\"path\":\\[\"services\",\"appserver\",\"environment\",\"DB_CONNECTION\"\\],\"message\":\"phpunit[.]xml sets DB_CONNECTION for tests[^\"]*\",\"suggestion\":\"Move DB_CONNECTION into services[.]appserver[.]dotenv[.]values[^\"]*\"\\}" } }} />

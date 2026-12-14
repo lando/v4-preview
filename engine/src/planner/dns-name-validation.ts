@@ -56,7 +56,13 @@ export const dnsNameClaims = (input: {
         concrete: false,
         authored: true,
       });
-    for (const [network, attachment] of Object.entries(service.networks ?? {})) {
+    const networks =
+      service.from === undefined
+        ? service.networks
+        : Object.hasOwn(input.services ?? {}, service.from)
+          ? input.services?.[service.from]?.networks
+          : undefined;
+    for (const [network, attachment] of Object.entries(networks ?? {})) {
       const path: ValidationIssuePath = [...servicePath, "networks", network];
       if (network !== "default" && input.appSlug !== undefined)
         claims.push({
@@ -67,7 +73,7 @@ export const dnsNameClaims = (input: {
           concrete: true,
           authored: false,
         });
-      for (const [index, alias] of (attachment.aliases ?? []).entries())
+      for (const [index, alias] of (service.from === undefined ? (attachment.aliases ?? []) : []).entries())
         claims.push({
           network,
           name: alias,

@@ -41,28 +41,10 @@ services:
         scheme: both
     type: ruby:3.3
     webroot: public
-    storage:
-      - store: rails-jobs-bundle
-        target: /app/vendor/bundle
-        scope: app
   worker:
-    type: ruby:3.3
-    framework: rails
+    from: web
     command: bin/jobs
     restart: unless-stopped
-    endpoints: []
-    environment:
-      PGHOST: database
-      PGPORT: "{{ services.database.port }}"
-      PGUSER: "{{ services.database.creds.user }}"
-      PGPASSWORD: "{{ services.database.creds.password }}"
-    depends_on:
-      database:
-        condition: service_healthy
-    storage:
-      - store: rails-jobs-bundle
-        target: /app/vendor/bundle
-        scope: app
 tooling:
   bundle:
     cmds:

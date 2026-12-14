@@ -24,6 +24,7 @@ import {
 } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
 import { buildPrepareJobConsumer } from "./build-prepare.ts";
+import { derivedServiceSource } from "./derived-source.ts";
 import { dnsNameClaims } from "./dns-name-validation.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY, serviceFeatureBuildSteps } from "./extensions.ts";
 import { routeHostnameEnvKeys } from "./route-hostname-env.ts";
@@ -164,8 +165,13 @@ export const createDependencyEnvironments = (input: {
     for (const group of groups.values()) {
       const { intent, digest, owner, mount } = group;
       const names = [...group.members].sort();
-      const [first, ...rest] = names;
+      // Naming a worker first must not move the shared job away from its source.
+      const first = names.find((name) => {
+        const service = consumers.get(name);
+        return service !== undefined && derivedServiceSource(service) === undefined;
+      });
       if (first === undefined) continue;
+      const others = names.filter((name) => name !== first);
       const representative = consumers.get(first);
       if (representative === undefined) continue;
       const app = serviceAppMount(representative);
@@ -244,7 +250,7 @@ export const createDependencyEnvironments = (input: {
           },
           [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: {
             kind: intent.kind,
-            consumers: [first, ...rest],
+            consumers: [first, ...others],
             ...(intent.inputs === undefined ? {} : { inputs: intent.inputs }),
           } satisfies typeof DependencyEnvironmentJob.Type,
         },

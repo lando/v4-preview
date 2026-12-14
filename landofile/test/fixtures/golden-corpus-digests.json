@@ -659,6 +659,10 @@
       "digest": "5bc3828b4df185fbc450cb1f808d7daae3221be39d17df29f5fdddab993c55be"
     },
     {
+      "fixture": "docs/guides/derived-services/fixtures/alert-worker",
+      "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
+    },
+    {
       "fixture": "docs/guides/doctor-walkthrough/fixtures/unstarted-app",
       "digest": "56039f296791a3f63e48c3bedd601e0537e5607a01b7d90c8652867f5bbcf63c"
     },
@@ -1770,7 +1774,7 @@
     },
     {
       "fixture": "docs/guides/rails-solid-queue/fixtures/rails-jobs",
-      "digest": "90689b130f2689db8ffc821939046dbfe453755eea089db496c3b5d5c1d93e4c"
+      "digest": "931bc9b17804503d1d54c4196677d8ea94eddcd3b8218caa6fd565dd10342a76"
     },
     {
       "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
