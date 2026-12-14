@@ -221,6 +221,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/service-config-owners.ts",
       "engine/src/planner/clone-draft.ts",
       "engine/src/planner/clone-image.ts",
+      "engine/src/planner/derived-build-inputs.ts",
       "engine/src/planner/derived-service-config.ts",
       "engine/src/planner/derived-service-drafts.ts",
       "engine/src/planner/derived-source.ts",

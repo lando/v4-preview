@@ -42,15 +42,10 @@ import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
+import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
 import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
-import {
-  LOG_SOURCES_EXTENSION_KEY,
-  SERVICE_FEATURES_EXTENSION_KEY,
-  serviceFeatureBuildSteps,
-  serviceFeatureExtension,
-  servicePlanFromDraft,
-} from "./extensions.ts";
+import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
 import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
@@ -440,22 +435,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         new Error(`Parent ${derivedFrom} must finalize before derived service ${name}.`),
       );
     const withBuildInputs =
-      source === undefined
-        ? withArtifact
-        : {
-            ...withArtifact,
-            extensions: {
-              ...withArtifact.extensions,
-              [SERVICE_FEATURES_EXTENSION_KEY]: {
-                ...serviceFeatureExtension(withArtifact.extensions),
-                // Finalization adds ownership, renumber and redirect steps to the source.
-                // Use those exact build inputs without inheriting app-phase steps.
-                buildSteps: serviceFeatureBuildSteps(source.extensions).filter(
-                  (step) => step.phase !== "app",
-                ),
-              },
-            },
-          };
+      source === undefined ? withArtifact : inheritDerivedBuildInputs(withArtifact, source);
     const servicePlanWithHome = realizeServiceMounts(
       finalizeDataVersion(withBuildInputs, entry.dataVersionProcess),
       input.providerCapabilities,
