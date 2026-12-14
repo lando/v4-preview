@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { managedRuntimeDirForTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
 import {
   type ColdConfigSnapshot,
@@ -55,6 +55,7 @@ import {
   classifyManagedProviderMachine,
   teardownManagedProviderMachine,
 } from "../runtime/managed-provider-machine";
+import { inspectGitGlobalIgnore } from "../services/git-global-ignore.ts";
 import { TerminableAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-protocol.ts";
 import { terminateOwnedAgentRelayWorker } from "../subsystems/ssh-agent/worker-state.ts";
 import { CORE_VERSION } from "../version.ts";
@@ -766,16 +767,23 @@ const buildUninstallPlanWithContributions = async (
   const mutagenBinary = join(paths.binDir, paths.platform === "win32" ? "mutagen.exe" : "mutagen");
   const mutagenAgents = join(paths.binDir, "mutagen-agents");
   const globalAppState = paths.globalAppRoot;
-  const gitStep = await Effect.runPromise(
-    gitIgnoreUninstallStep({ env: options.env ?? process.env, userDataRoot }, mode),
+  const gitIgnore = await Effect.runPromise(
+    inspectGitGlobalIgnore({ env: options.env ?? process.env, userDataRoot }),
   );
+  const gitStep = gitIgnoreUninstallStep(gitIgnore, mode);
+  const gitIgnorePath = gitIgnore.discoveredPath;
   const nestedIgnore =
-    isAbsolute(gitStep.target) &&
+    typeof gitIgnorePath === "string" &&
     [userDataRoot, userCacheRoot, userConfRoot].some(
       (root) =>
-        isPathWithin(root, gitStep.target) ||
-        isPathWithin(canonicalRoot(root), canonicalRoot(gitStep.target)),
+        isPathWithin(root, gitIgnorePath) || isPathWithin(canonicalRoot(root), canonicalRoot(gitIgnorePath)),
     );
+  const gitProtection =
+    gitIgnorePath === undefined
+      ? { kind: "unknown" as const, path: userConfRoot }
+      : nestedIgnore && typeof gitIgnorePath === "string"
+        ? { kind: "file" as const, path: gitIgnorePath }
+        : undefined;
   const checkProtectedPaths =
     mode === "purge"
       ? makePurgePathGuard(
@@ -785,7 +793,7 @@ const buildUninstallPlanWithContributions = async (
             userDataRoot,
             receipts,
           },
-          nestedIgnore ? gitStep.target : undefined,
+          gitProtection,
         )
       : undefined;
   const recursiveTargets = new Map<string, readonly string[]>();
