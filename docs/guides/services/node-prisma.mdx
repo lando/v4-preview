@@ -7,7 +7,7 @@ tags: [docs, node, prisma, postgres, migrations, service]
 
 # Run Prisma migrations on Postgres
 
-Add Prisma 7 to a Node service, commit your migrations, and let `lando start` apply them to the Postgres service every time.
+Add Prisma 7 to a Node service, commit your migrations, and have the service apply them to Postgres every time it starts.
 
 You need Lando 4 with a [ready provider](../setup/provider-auto-setup.mdx) and network access to download packages. You don't need Node or Postgres on your host. Prisma 7 needs Node 20.19, 22.12, or 24 and later. The app below runs its TypeScript directly, which Node 22.18 and later does without a build step, so the Landofile uses `node:24`.
 
@@ -37,7 +37,7 @@ services:
       timeoutSeconds: 10
       retries: 60
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
     depends_on:
       database:
         condition: service_healthy
@@ -45,7 +45,7 @@ services:
     type: "postgres:18"
 ```
 
-Lando fills `DATABASE_URL` from the Postgres service's own credentials, and it points at `database:5432`, not `localhost`. When `web` starts, `:node-install-run` installs packages and then runs the `dev` script. `condition: service_healthy` holds `web` until Postgres answers, and `readiness` holds `lando start` until `/ready` does. See [Make start wait for your app](./wait-for-your-app.mdx).
+Lando fills `DATABASE_URL` from the Postgres service's own credentials and port, and it points at the `database` service, not `localhost`. `url.encodeComponent` keeps a password with `@` or `/` in it from breaking the URL. When `web` starts, `:node-install-run` installs packages and then runs the `dev` script. `condition: service_healthy` holds `web` until Postgres answers, and `readiness` holds `lando start` until `/ready` does. See [Make start wait for your app](./wait-for-your-app.mdx).
 
 ## Save the project files
 
@@ -169,10 +169,10 @@ lando npx prisma migrate status
 
 Prisma 7 doesn't regenerate the client after `migrate dev`, so run `generate` yourself. `node --watch` reloads the server when the generated files change, and the JSON now carries `"pinned":false`. `migrate status` should end with `Database schema is up to date!`.
 
-The `dev` script runs `migrate deploy` on every start. To apply committed migrations without restarting `web`, run it yourself:
+The `dev` script runs every time `web` starts, but `lando start` leaves a running `web` alone. After you pull a teammate's schema change and migrations, restart `web` to regenerate the client and apply them:
 
 ```sh
-lando npx prisma migrate deploy
+lando restart -s web
 ```
 
 ## Start over
@@ -192,7 +192,7 @@ lando npx prisma migrate reset --force
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:24\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{\\s*\"type\":\\s*\"postgres:18\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ services\\.database\\.creds\\.password \\}\\}@database:5432/" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ url\\.encodeComponent\\(services\\.database\\.creds\\.password\\) \\}\\}@database:\\{\\{ services\\.database\\.port \\}\\}/" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\"\\s*,\\s*\"dev\"\\s*\\]" } }} />
     </Step>
@@ -265,8 +265,18 @@ lando npx prisma migrate reset --force
       <Verify command="lando psql -c '\d notes'" expect={{ stdout: { regex: "pinned" } }} />
       <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "\"pinned\":false" } }} />
     </Step>
-    <Step name="deploy">
-      <Run command="lando npx prisma migrate deploy" />
+    <Hidden reason="Create a migration without applying it, the state a pull leaves">
+      <Step name="pull-migration">
+        <Run command="lando exec web -- cp /app/files/schema-indexed.prisma.txt /app/prisma/schema.prisma" />
+        <Run command="lando npx prisma migrate dev --create-only --name add-created-index" />
+        <Run command="lando start" />
+        <Verify command="lando npx prisma migrate status" expectExit={1} expect={{ stdout: { regex: "have not yet been applied:\\s+\\d+_add_created_index" } }} />
+      </Step>
+    </Hidden>
+    <Step name="restart">
+      <Run command="lando restart -s web" />
+      <Verify command="lando npx prisma migrate status" expect={{ stdout: { regex: "Database schema is up to date!" } }} />
+      <Verify command={`lando psql -tA -c "SELECT indexname FROM pg_indexes WHERE tablename = 'notes'"`} expect={{ stdout: { regex: "notes_created_at_idx" } }} />
     </Step>
     <Hidden reason="Mark the package volume to tell a kept volume from a new one">
       <Step name="mark-packages">
@@ -291,11 +301,11 @@ lando npx prisma migrate reset --force
       <Verify command="lando exec web -- test -e /app/node_modules/.guide-marker" expectExit={1} />
       <Verify command="lando exec web -- test -d /app/generated/prisma" />
       <Fetch url="{{route:web}}/ready" expect={{ status: 200, body: { regex: "ok" } }} />
-      <Verify command="lando psql -c 'SELECT count(*) FROM _prisma_migrations'" expect={{ stdout: { regex: "\\b2\\b" } }} />
+      <Verify command="lando psql -tA -c 'SELECT count(*) FROM _prisma_migrations'" expect={{ stdout: { regex: "^3\\s*$" } }} />
     </Step>
     <Step name="start-over">
       <Run command="lando npx prisma migrate reset --force" />
-      <Verify command="lando psql -c 'SELECT count(*) FROM notes'" expect={{ stdout: { regex: "\\b0\\b" } }} />
+      <Verify command="lando psql -tA -c 'SELECT count(*) FROM notes'" expect={{ stdout: { regex: "^0\\s*$" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
