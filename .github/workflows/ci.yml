@@ -1662,7 +1662,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.run_id }}
       RUN_ATTEMPT: ${{ github.run_attempt }}
+      RUN_NUMBER: ${{ github.run_number }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      HEAD_SHA: ${{ github.sha }}
       NEEDS_JSON: ${{ toJSON(needs) }}
     steps:
       - name: Report automation failure
@@ -1677,6 +1679,23 @@ jobs:
           ' <<< "$NEEDS_JSON")"
           if [ -z "$FAILED_JOBS" ]; then
             echo "No unsuccessful jobs."
+            # Best-effort, so a green run never fails here. A newer failed run means this is a rerun of an older commit.
+            if ! NEWER_FAILURE="$(timeout 20 gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=failure&per_page=1" --jq ".workflow_runs[] | select(.run_number > $RUN_NUMBER) | .html_url")"; then
+              echo "::warning title=report-failure::Could not check newer runs; leaving failure issues open."
+              exit 0
+            fi
+            if [ -n "$NEWER_FAILURE" ]; then
+              echo "A newer run failed ($NEWER_FAILURE); leaving failure issues open."
+              exit 0
+            fi
+            if ! OPEN_ISSUES="$(timeout 20 gh issue list --state open --search 'in:title "main CI failure"' --limit 100 --json number,title --jq '.[] | select(.title == "main CI failure") | .number')"; then
+              echo "::warning title=report-failure::Could not list open failure issues."
+              exit 0
+            fi
+            for ISSUE in $OPEN_ISSUES; do
+              timeout 20 gh issue close "$ISSUE" --comment "Passing again at $HEAD_SHA: $RUN_URL" \
+                || echo "::warning title=report-failure::Could not close issue #$ISSUE."
+            done
             exit 0
           fi
           SUMMARY_FILE="$RUNNER_TEMP/failure-summary.md"
