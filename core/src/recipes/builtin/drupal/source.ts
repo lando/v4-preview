@@ -35,7 +35,10 @@ export const source = {
     drupal: {
       type: { kind: "enum", values: selectableDrupalMajors },
       default: "11",
-      prompt: { message: "Drupal major version" },
+      prompt: {
+        message: "Drupal major version",
+        validationMessage: `Choose a supported Drupal major: ${selectableDrupalMajors.join(" or ")}.`,
+      },
     },
     ...drupalSiteOptions,
   },

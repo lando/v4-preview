@@ -365,6 +365,7 @@ lando exec appserver -- php -v
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+
   <Scenario id="lint-php" layer="e2e" timeout={1200000} render={false} reason="Lint a custom module with the tools and configs the scaffold installs">
     <Step name="init">
       <UseFixture name="drupal-lint" />

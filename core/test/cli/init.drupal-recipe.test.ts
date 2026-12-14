@@ -249,6 +249,7 @@ describe("lando init Drupal recipe", () => {
       expect(result.exitCode).not.toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
       expect(result.stdout).toContain("RecipePromptValidationError");
+      expect(result.stdout).toContain("Choose a supported Drupal major: 11 or 12.");
       expect(await Bun.file(join(dir, "drupal-10", ".lando.yml")).exists()).toBe(false);
     });
   });

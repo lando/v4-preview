@@ -49,8 +49,6 @@ export const drupalTestingConfig = (webroot: string) =>
     },
   }) as const;
 
-// Nginx SIMPLETEST_BASE_URL is per webserver, not per Drupal major, so Drupal 12
-// testing uses the same edge URL as Drupal 10 and 11.
 export const drupalTestingOverrides = (optIn: boolean) =>
   [
     {
