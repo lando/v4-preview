@@ -45,6 +45,7 @@ import {
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { materializeLandofileScopesForPlan } from "../planner/landofile-scopes.ts";
+import { InlineScratchInvocation } from "../services/event-command-executor.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { reservedToolingNameConflict } from "./reserved-aliases.ts";
@@ -115,7 +116,9 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     target === undefined
       ? yield* loadUserLandofile(landofileService)
       : (target.landofile ?? (yield* loadUserLandofileAt(landofileService, target.root)));
-  const appRoot = yield* findAppRoot(options.cwd ?? target?.root);
+  // An inline scratch has only its retained declarations, never scripts discovered in a copy or parent.
+  const inlineScratch = target?.app.kind === "scratch" && target.source?.kind === "inline";
+  const appRoot = inlineScratch ? undefined : yield* findAppRoot(options.cwd ?? target?.root);
   const toolingLookupKey = options.name.startsWith("app:") ? options.name.slice(4) : options.name;
 
   if (target === undefined) {
@@ -274,7 +277,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
       ...(options.confirmParkedStart === undefined ? {} : { confirmParkedStart: options.confirmParkedStart }),
     },
   );
-  const result = yield* withLiveToolingTree(
+  const run = withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
         plan,
@@ -291,6 +294,9 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     Option.getOrUndefined(events),
     options.name,
   );
+  const result = yield* inlineScratch
+    ? run.pipe(Effect.provideService(InlineScratchInvocation, { plan, agentEnvAllowlist }))
+    : run;
   const inputRedactor = createRedactor("secrets", { values: compiled.redactionTokens });
 
   return {

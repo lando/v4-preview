@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { InlineScratchInvocation } from "@lando/engine/services/event-command-executor";
 import { PluginDescriptorMismatchError, PluginLoadError, ToolingCommandLookupError } from "@lando/sdk/errors";
 import type { ExecutableCommandLoader, ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ToolingTaskShape } from "@lando/sdk/schema";
@@ -64,6 +65,29 @@ const makeRuntimeContext = (id: string, load: ExecutableCommandLoader): Context.
   });
 
 describe("resolveEventCommandTarget", () => {
+  test("retained scratch commands resolve only captured tooling, scoped to the owning plan", async () => {
+    const plan = makePlan();
+    const context = makeRuntimeContext("db:import", () =>
+      Promise.reject(new Error("Unexpected plugin load")),
+    );
+    const lookup = (command: string, target = plan) =>
+      Effect.runPromise(
+        resolveEventCommandTarget(command, context, [builtInEntry], target).pipe(
+          Effect.provideService(InlineScratchInvocation, { plan, agentEnvAllowlist: [] }),
+          Effect.result,
+        ),
+      );
+    expect(await lookup("app:lint")).toMatchObject({ _tag: "Success", success: { kind: "tooling" } });
+    for (const command of ["app:missing", "app:start", "db:import"])
+      expect(await lookup(command)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ToolingCompileError" },
+      });
+    expect(await lookup("app:start", { ...plan, root: AbsolutePath.make("/workspace/other") })).toMatchObject(
+      { _tag: "Success", success: { kind: "built-in" } },
+    );
+  });
+
   test.each([
     { args: { file: { type: "string", stdio: "stderr" } } },
     { args: { file: { type: "string", stdio: "stdin", multiple: true } } },
