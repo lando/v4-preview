@@ -333,7 +333,6 @@ describe("recipe option parity", () => {
       const { notices, ...answers } = entry;
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal-contrib",
         nonInteractive: true,
         yes: true,
