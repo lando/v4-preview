@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
-import { type BatchRequest, makeManagedFileBatches } from "../src/batch.ts";
+import { type BatchPhase, type BatchRequest, makeManagedFileBatches } from "../src/batch.ts";
 import { failure, fixture, ownerOnlyFileAccess, scoped } from "./batch-fixture.ts";
 
 const crash = (
@@ -61,9 +61,14 @@ test("a failed parallel create waits for its sibling and recovers a non-prefix r
   const rightStarted = Promise.withResolvers<void>();
   const leftFailing = Promise.withResolvers<void>();
   let rightFinished = false;
+  const observations: [BatchPhase, number?][] = [];
   const coordinator = makeManagedFileBatches({
     journalRoot: () => dataRoot,
     parallelCreateTail: "node_modules",
+    observePhase: (phase, elapsedMs) => {
+      observations.push(elapsedMs === undefined ? [phase] : [phase, elapsedMs]);
+      throw new Error("report pipe closed");
+    },
     privateFileAccess: {
       ...ownerOnlyFileAccess,
       verify: async (path) => {
@@ -94,6 +99,15 @@ test("a failed parallel create waits for its sibling and recovers a non-prefix r
   );
   expect(result).toMatchObject({ reason: "io", phase: "commit" });
   expect(rightFinished).toBe(true);
+  expect(observations).toEqual([
+    ["batch-plan"],
+    ["batch-plan", expect.any(Number)],
+    ["batch-staging"],
+    ["batch-staging", expect.any(Number)],
+    ["batch-verification"],
+    ["batch-verification", expect.any(Number)],
+    ["batch-publication"],
+  ]);
   await expect(lstat(join(appRoot, "node_modules/left"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(join(appRoot, "node_modules/right"), "utf8")).toBe("right");
   expect(await scoped(batches.pending(appRoot))).toMatchObject({ state: "committing" });
@@ -264,4 +278,32 @@ test("an interrupted empty-tree create has one exact request and staging identit
     action: "recovered",
   });
   expect(await readFile(join(appRoot, "nested/tool"), "utf8")).toBe("dependency");
+});
+
+test("phase observer records completed clean publication without changing the receipt", async () => {
+  const { appRoot, dataRoot } = await fixture();
+  const phases: [BatchPhase, number?][] = [];
+  const batches = makeManagedFileBatches({
+    journalRoot: () => dataRoot,
+    privateFileAccess: ownerOnlyFileAccess,
+    parallelCreateTail: "node_modules",
+    observePhase: (phase, elapsedMs) => phases.push(elapsedMs === undefined ? [phase] : [phase, elapsedMs]),
+  });
+  await scoped(
+    batches.run({ appRoot, operations: [{ kind: "create", path: "node_modules/example", content: "done" }] }),
+  );
+  expect(await readFile(join(appRoot, "node_modules/example"), "utf8")).toBe("done");
+  expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+  expect(phases).toEqual([
+    ["batch-plan"],
+    ["batch-plan", expect.any(Number)],
+    ["batch-staging"],
+    ["batch-staging", expect.any(Number)],
+    ["batch-verification"],
+    ["batch-verification", expect.any(Number)],
+    ["batch-publication"],
+    ["batch-publication", expect.any(Number)],
+    ["batch-cleanup"],
+    ["batch-cleanup", expect.any(Number)],
+  ]);
 });

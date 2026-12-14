@@ -16,8 +16,8 @@ import { isErrnoCode } from "@lando/sdk/errors";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result, Schema } from "effect";
-
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
+import { CliInvocation } from "../../runtime/invocation-context";
 
 export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
   message: Schema.String,
@@ -232,7 +232,16 @@ export const templateBatches = Effect.fnUntraced(function* (
 ) {
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
+  const { observeAuthoring } = yield* CliInvocation;
   return makeManagedFileBatches({
+    ...(observeAuthoring === undefined
+      ? {}
+      : {
+          observePhase: (phase, elapsedMs) =>
+            observeAuthoring(
+              elapsedMs === undefined ? { phase, kind: "start" } : { phase, kind: "elapsed", elapsedMs },
+            ),
+        }),
     journalRoot: () => paths.roots.userDataRoot,
     privateFileAccess,
     ...(checkpoint === undefined ? {} : { checkpoint }),

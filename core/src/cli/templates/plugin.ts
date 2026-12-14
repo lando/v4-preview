@@ -18,6 +18,7 @@ import {
 import { witnessOf, witnessUnchanged } from "../../plugins/authoring-kit/exclusive";
 import type { AuthoringKitPayload } from "../../plugins/authoring-kit/plan";
 import { readTarballSdkIdentity } from "../../plugins/authoring-kit/sdk-package";
+import { authoringEvidence, measureAuthoring } from "./authoring-evidence";
 import {
   type Output,
   TemplateConflictError,
@@ -88,7 +89,16 @@ export const planPluginFiles = Effect.fn("Template.planPluginFiles")(function* (
       authoring: authoringManifestPins(descriptor),
     }),
   );
-  const payload = yield* attempt(root, "read the plugin authoring kit", source.plan.payload);
+  const payload = yield* measureAuthoring(
+    "kit-payload",
+    attempt(root, "read the plugin authoring kit", source.plan.payload),
+  );
+  yield* authoringEvidence({
+    phase: "kit-payload",
+    kind: "payload",
+    payload: payload.kind,
+    count: descriptor.packages.length,
+  });
   const path = `vendor/${sdkVendorFileName(descriptor.sdkDigest)}`;
   const content = yield* attempt(root, "read the vendored SDK archive", async () => {
     const bytes = await vendorBytes(path, payload);
@@ -199,7 +209,10 @@ const prepareKitFiles = Effect.fn("Template.preparePluginKit")(function* (root: 
       }
     }),
   );
-  yield* preparePluginAuthoring(stage.path, { source: plan.source }).pipe(
+  yield* measureAuthoring(
+    "kit-materialization",
+    preparePluginAuthoring(stage.path, { source: plan.source }),
+  ).pipe(
     mapFailures(
       (failure) =>
         new PluginAuthoringError({
@@ -212,11 +225,15 @@ const prepareKitFiles = Effect.fn("Template.preparePluginKit")(function* (root: 
         }),
     ),
   );
-  const files = yield* attempt(root, "read the prepared authoring kit", async () => {
-    if (!witnessUnchanged(stage.witness, await witnessOf(stage.path, "dir")))
-      throw new Error("The plugin scaffold stage changed.");
-    return readKit(stage.path);
-  });
+  const files = yield* measureAuthoring(
+    "kit-readback",
+    attempt(root, "read the prepared authoring kit", async () => {
+      if (!witnessUnchanged(stage.witness, await witnessOf(stage.path, "dir")))
+        throw new Error("The plugin scaffold stage changed.");
+      return readKit(stage.path);
+    }),
+  );
+  yield* authoringEvidence({ phase: "kit-readback", kind: "count", count: files.length });
   for (const file of files) yield* checkOutputPath(root, file.path);
   return files;
 });

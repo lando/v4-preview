@@ -35,12 +35,21 @@ import { canonicalRoot } from "./fs-safety.ts";
 export type { BatchCheckpoint, BatchJournal, BatchReceipt, PreparedBatch };
 export { BatchRequest, ManagedFileTransactionError };
 
+export type BatchPhase =
+  | "batch-plan"
+  | "batch-staging"
+  | "batch-verification"
+  | "batch-publication"
+  | "batch-cleanup";
+
 export interface BatchOptions {
   readonly journalRoot: () => string;
   readonly privateFileAccess: PrivateFileAccess;
   /** Generated files may keep recovery backups only while the transaction is pending. */
   readonly backupRetention?: "permanent" | "transaction";
   readonly parallelCreateTail?: string;
+  /** Start (no duration) or successful completion; independent of checkpoints. */
+  readonly observePhase?: (phase: BatchPhase, elapsedMs?: number) => void;
   readonly checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>;
 }
 
@@ -61,6 +70,19 @@ const PREPARE_CHECKPOINTS = new Set<BatchCheckpoint>([
  * - Persists `readConditions` so crash recovery enforces the same prerequisites.
  */
 export const makeManagedFileBatches = (options: BatchOptions) => {
+  const observe = (phase: BatchPhase, elapsedMs?: number) => {
+    try {
+      options.observePhase?.(phase, elapsedMs);
+    } catch {
+      // A reporting failure must never become a transaction failure.
+    }
+  };
+  const beginPhase = (phase: BatchPhase) => {
+    if (options.observePhase === undefined) return () => {};
+    const started = performance.now();
+    observe(phase);
+    return () => observe(phase, Math.max(0, Math.round(performance.now() - started)));
+  };
   const fireCheckpoint = (point: BatchCheckpoint, index = -1, phase?: "prepare" | "commit" | "recover") =>
     Effect.suspend(() => options.checkpoint?.(point, index) ?? Effect.void).pipe(
       Effect.catchCause(() =>
@@ -88,6 +110,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
   >();
 
   const prepare = Effect.fn("ManagedFileBatch.prepare")(function* (input: BatchRequest) {
+    const finishPlan = beginPhase("batch-plan");
     const request = yield* Schema.decodeUnknownEffect(BatchRequest)(input).pipe(
       Effect.catchCause((cause) => Effect.failCause(commandFailureCause(cause))),
       mapFailures(() => batchError("path", "prepare")),
@@ -117,6 +140,8 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     }
 
     const planned = yield* batchIO("prepare", () => planBatch(root, request));
+    finishPlan();
+    const finishStaging = beginPhase("batch-staging");
     const id = randomUUID();
     const stagingDir = stagingDirectory(store.dir, id);
     const prepared: PreparedBatch = Object.freeze({ id, journalPath: store.path });
@@ -185,6 +210,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
       lock,
     });
     yield* fireCheckpoint("prepared");
+    finishStaging();
     return {
       prepared,
       markCommitted: () => {
@@ -202,10 +228,13 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     leases.delete(prepared);
     const { journal, entriesWithBackups, store, lock } = lease;
 
+    const finishVerification = beginPhase("batch-verification");
     yield* batchIO("commit", () =>
       verifyReadConditions({ root: journal.root, conditions: journal.readConditions, phase: "commit" }),
     );
     yield* batchIO("commit", () => verifyCommitEntries(journal.root, entriesWithBackups));
+    finishVerification();
+    const finishPublication = beginPhase("batch-publication");
     yield* store.beginCommit(lock, entriesWithBackups);
     onCommitted?.();
     yield* fireCheckpoint("committing");
@@ -255,12 +284,15 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     if (touchedPaths.length > 0) {
       yield* batchIO("commit", () => syncUniqueDirectories(touchedPaths)).pipe(Effect.uninterruptible);
     }
+    finishPublication();
+    const finishCleanup = beginPhase("batch-cleanup");
     yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
     yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(
       Effect.uninterruptible,
     );
     yield* store.finish(lock);
     yield* fireCheckpoint("committed");
+    finishCleanup();
     const receipt = buildBatchReceipt(journal.id, entriesWithBackups);
     return options.backupRetention === "transaction" ? { ...receipt, backups: [] } : receipt;
   });
