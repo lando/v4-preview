@@ -61,8 +61,8 @@ tooling:
 ```
 
 - `app` runs PHP 8.3 under Apache. The two `build.artifact` steps compile and enable XHProf when Lando builds the image, and `ini:` sets `auto_prepend_file` in Lando's managed PHP ini file.
-- `xhgui` runs the upstream XHGui `0.26` image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for a Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL. The read-only `xhgui-php.ini` mount removes Alpine PHP's `128M` memory cap so XHGui can decode large profiles without failing on import.
-- `profiles` is the Postgres store. XHGui creates its `results` and `watches` tables on first use. `depends_on` holds XHGui until the Postgres healthcheck passes.
+- `xhgui` runs the upstream XHGui `0.26` image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for this Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL. The read-only `xhgui-php.ini` mount removes Alpine PHP's `128M` memory cap so XHGui can decode large profiles without failing on import.
+- `profiles` is the Postgres store. XHGui creates its `results` and `watches` tables on first use. `depends_on` holds XHGui until Postgres is ready.
 - `composer` runs Composer inside `app`, with `wrapper: true` so flags like `--version` and `--help` reach Composer instead of Lando. The PHP service ships Composer, so there is nothing else to install.
 
 Save this as `xhgui-php.ini` next to the Landofile:
@@ -163,7 +163,7 @@ After the request, check that `lando logs -s xhgui` shows a `200` for `POST /run
 If a large profile doesn't appear, check `lando logs -s xhgui`:
 
 - `Allowed memory size` and `exhausted` in `ImportController.php` with a `500` for `POST /run/import`: `xhgui-php.ini` wasn't applied. Verify the mount in `.lando.yml` and run `lando restart` (a bare restart applies changed mounts without a rebuild).
-- `client intended to send too large body` with a `413` for `POST /run/import`: your image is older than `0.24`, whose nginx config caps uploads at `5M`. Switch to `ghcr.io/perftools/xhgui:0.26` and run `lando restart`.
+- `client intended to send too large body` with a `413` for `POST /run/import`: the profile is larger than the image's nginx upload cap. Images older than `0.24` cap uploads at `5M`; switch to `ghcr.io/perftools/xhgui:0.26` and run `lando restart`. From `0.24` on the cap is `100M`, so profile a request that calls fewer functions.
 - No import error in `xhgui`: check `lando logs -s profiles` for database errors, or raise `timeout` in `xhgui-header.php` if uploads take longer than 30 seconds.
 
 ## Check the Lando configuration
@@ -242,13 +242,13 @@ These checks exercise the declared services, `ini:` setting, mount, and tooling.
 
 ## Keep or remove the profiles
 
-`lando destroy -y` removes the app's containers and networks but keeps its named volumes, including the `profiles` data store. Saved runs and the installed profiler are still there after the next start:
+`lando destroy -y` removes the app's containers and networks but keeps its data volumes, including the `profiles` database. Saved runs and the installed profiler are still there after the next start:
 
 ```sh
 lando destroy -y
 ```
 
-Add `--volumes` only when you want to delete the app's named volumes, including every saved profile. Your source files stay on the host.
+Add `--volumes` only when you want to delete the app's data volumes, including every saved profile. Your source files stay on the host.
 
 ## Next
 
