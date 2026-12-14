@@ -238,3 +238,53 @@ test("invalid template identity uses template diagnostics without echoing the id
   expect(failure.message).toContain("id: Template id must be lowercase kebab-case");
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
 });
+
+const templateWithCheck = (assert: string) =>
+  compileTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test checks",
+      version: "1.2.3",
+      questions: [
+        { name: "choices", type: "multiselect", message: "Choices?" },
+        { name: "index", type: "number", message: "Index?" },
+      ],
+      checks: [
+        { assert: "{{ true }}", message: "First." },
+        { assert, message: "Second." },
+      ],
+    }),
+    true,
+  );
+
+test.each([
+  "true",
+  "text {{ true }}",
+  "{{ true }}{{ true }}",
+  "{{ not( }}",
+  "{{ answers }}",
+  "{{ answers.nonexistent }}",
+  "{{ answers[answers.index] }}",
+  "{{ answers.choices[answers.index] }}",
+  '{{ split("a,b", ",")[answers.index] }}',
+  "{{ project.name }}",
+  "{{ host.os }}",
+  "{{ destination.path }}",
+  "{{ values.enabled }}",
+  '{{ fs.exists("sample.txt") }}',
+  "${HOME}",
+  "${secret:sample}",
+])("rejects disallowed check expressions at their declared index: %s", (expression) => {
+  const result = templateWithCheck(expression);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [expect.stringContaining("checks[1].assert:")] },
+  });
+});
+
+test("accepts named answers, literal member access and pure helpers in checks", () => {
+  expect(
+    Result.isSuccess(templateWithCheck('{{ and(eq(answers["choices"][0], "one"), ge(answers.index, 0)) }}')),
+  ).toBe(true);
+});

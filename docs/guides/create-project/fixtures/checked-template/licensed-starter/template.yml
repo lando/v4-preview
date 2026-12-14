@@ -1,0 +1,18 @@
+id: licensed-project
+title: Licensed project
+description: Choose a visibility and license for your project.
+version: 1.0.0
+questions:
+  - name: visibility
+    type: select
+    message: Project visibility
+    choices: [private, public]
+    default: private
+  - name: license
+    type: select
+    message: Project license
+    choices: [none, MIT]
+    default: none
+checks:
+  - assert: '{{ answers.visibility != "public" || answers.license != "none" }}'
+    message: Choose a license for a public project.

@@ -1,4 +1,7 @@
 import {
+  type ExpressionContext,
+  type ExpressionNode,
+  evaluateExpressionEither,
   evaluateTemplateEither,
   expressionScopeMembers,
   expressionTouchesOnlyScopes,
@@ -30,12 +33,23 @@ export class TemplateManifestError extends Schema.TaggedError<TemplateManifestEr
     remediation: Schema.String,
   },
 ) {}
+
+class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
+  "TemplateRequirementError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export const invalidManifest = (issue: string, others: readonly string[] = []) =>
   new TemplateManifestError({
     message: `Invalid template.yml. ${issue}`,
     issues: [issue, ...others],
     remediation: "Check the local template and run lando templates:validate again.",
   });
+
+export const TemplateChecks = TemplateSource.fields.checks;
 
 export type TemplateScopes = {
   readonly host: { readonly os: string; readonly arch: string };
@@ -77,6 +91,48 @@ export const evaluate = (source: string, scopes: TemplateScopes) => {
           "Could not evaluate a template expression. Check the question order and referenced names.",
         ),
       );
+};
+
+const usesStaticAccess = (node: ExpressionNode): boolean => {
+  switch (node.kind) {
+    case "Literal":
+      return true;
+    case "Path":
+      return node.segments.every((segment) => segment.type !== "dynamic");
+    case "Access":
+      return usesStaticAccess(node.target) && node.segments.every((segment) => segment.type !== "dynamic");
+    case "ArrayLiteral":
+      return node.elements.every(usesStaticAccess);
+    case "ObjectLiteral":
+      return node.entries.every(({ value }) => usesStaticAccess(value));
+    case "Call":
+      return node.args.every(usesStaticAccess);
+    case "Conditional":
+      return [node.test, node.consequent, node.alternate].every(usesStaticAccess);
+  }
+};
+
+const checkIssue = (index: number, issue: string) => invalidManifest(`checks[${index}].assert: ${issue}`);
+const compileChecks = (checks: TemplateSource["checks"], questions: ReadonlyMap<string, number>) => {
+  const assertions: {
+    readonly expression: ExpressionNode;
+    readonly answerNames: readonly string[];
+    readonly message: string;
+  }[] = [];
+  for (const [index, { assert, message }] of (checks ?? []).entries()) {
+    const parsed = parseExpressionEither(assert, { filePath: "template.yml" });
+    const segment = Result.isSuccess(parsed) && parsed.success.whole ? parsed.success.segments[0] : undefined;
+    if (segment?.kind !== "InterpolationSegment")
+      return Result.fail(checkIssue(index, "Use one whole expression."));
+    const { expression } = segment;
+    if (!usesStaticAccess(expression) || !expressionTouchesOnlyScopes(expression, ["answers"]))
+      return Result.fail(checkIssue(index, "Use only named answers and pure expression helpers."));
+    const { analyzable, members } = expressionScopeMembers(expression, "answers");
+    if (!analyzable || [...members].some((name) => !questions.has(name)))
+      return Result.fail(checkIssue(index, "Reference only declared answers by name."));
+    assertions.push({ expression, answerNames: [...members], message });
+  }
+  return Result.succeed(assertions);
 };
 
 const normalizeDecimal = (text: string): string => {
@@ -163,6 +219,8 @@ export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFi
     if (positions.has(question.name)) return Result.fail(invalidManifest("Question names must be unique."));
     positions.set(question.name, index + 1);
   }
+  const assertions = compileChecks(source.checks, positions);
+  if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
   const rules = source.rules ?? [];
   const values = source.values ?? {};
   // Schedule each value as soon as the answers it reads have been collected.
@@ -213,6 +271,7 @@ export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFi
   }
   return Result.succeed({
     ...source,
+    ...(assertions.success.length ? { assertions: assertions.success } : {}),
     questions,
     values,
     steps,
@@ -224,6 +283,29 @@ export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFi
   });
 };
 export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateDeclarations>>;
+export const validateTemplateChecks = Effect.fn("Template.validateChecks")(function* (
+  source: CompiledTemplateSource,
+  answers: TemplateScopes["answers"],
+) {
+  const context: ExpressionContext & Pick<TemplateScopes, "answers"> = { answers };
+  for (const [index, assertion] of (source.assertions ?? []).entries()) {
+    if (assertion.answerNames.some((name) => !Object.hasOwn(answers, name)))
+      return yield* Effect.fail(checkIssue(index, "A referenced answer was not collected."));
+    const result = evaluateExpressionEither(assertion.expression, context);
+    if (Result.isFailure(result))
+      return yield* Effect.fail(checkIssue(index, "Could not evaluate the assertion."));
+    if (typeof result.success !== "boolean")
+      return yield* Effect.fail(checkIssue(index, "The assertion must return a boolean."));
+    if (!result.success)
+      return yield* Effect.fail(
+        new TemplateRequirementError({
+          message: assertion.message,
+          remediation: "Adjust the template answers or choose a different template.",
+        }),
+      );
+  }
+});
+
 /** @public Core's template declarations reference this type through inferred return values. */
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";
 
@@ -238,7 +320,7 @@ export const compileLocalTemplateChild = (
     return Result.fail(
       invalidManifest("Remove target or set target: new when extending a bundled template."),
     );
-  for (const field of ["questions", "values", "rules", "merges"] as const) {
+  for (const field of ["questions", "values", "rules", "merges", "checks"] as const) {
     if (child[field] !== undefined)
       return Result.fail(
         invalidManifest(

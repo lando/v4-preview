@@ -40,6 +40,11 @@ export const TemplateQuestion = Schema.Struct({
 );
 export type TemplateQuestion = typeof TemplateQuestion.Type;
 
+const TemplateCheck = Schema.Struct({
+  assert: text.annotate({ description: "Boolean expression over declared answers." }),
+  message: text.annotate({ description: "Literal explanation shown when the assertion is false." }),
+});
+
 const mergeFields = {
   path: text.annotate({ description: "Destination-relative merge target." }),
   step: Schema.optionalKey(text.annotate({ description: "ID of the files step that owns this merge." })),
@@ -108,6 +113,11 @@ export const TemplateSource = Schema.Struct({
   ),
   values: Schema.optionalKey(
     Schema.Record(identifier, Schema.String).annotate({ description: "Named computed expressions." }),
+  ),
+  checks: Schema.optionalKey(
+    Schema.Array(TemplateCheck).annotate({
+      description: "Ordered requirements checked before writing files.",
+    }),
   ),
   rules: Schema.optionalKey(
     Schema.Array(
