@@ -155,8 +155,6 @@ export const moreRows = (pluginTopics = bundledPluginTopics) =>
     { token: "lando <command> --help", summary: "" },
   ] as const;
 
-export const MORE_ROWS = moreRows();
-
 export type ThisAppHelpAvailability = { readonly _tag: "Ready" | "Disabled" | "Unavailable" };
 
 export type ThisAppHelpRow<A extends ThisAppHelpAvailability = ThisAppHelpAvailability> = {

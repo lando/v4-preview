@@ -36,7 +36,6 @@ export const SOLR_LISTENER = {
     { use: "loopback stop listener (STOP_PORT)", offset: -1000, variable: "STOP_PORT", loopback: true },
   ],
 } as const;
-export const DEFAULT_PORT = SOLR_LISTENER.port;
 const DATA_TARGET = PortablePath.make("/var/solr");
 const CORE_NAME = /^[A-Za-z0-9._-]+$/u;
 const RESERVED_CORE_NAMES = new Set([".", ".."]);

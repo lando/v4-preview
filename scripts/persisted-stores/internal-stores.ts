@@ -315,8 +315,6 @@ export const INTERNAL_PERSISTED_STORES = [
   },
 ] as const satisfies ReadonlyArray<InternalPersistedStore>;
 
-export type InternalPersistedStoreId = (typeof INTERNAL_PERSISTED_STORES)[number]["id"];
-
 /**
  * Durable bucket specs that deliberately stay out of the registry. Each reason
  * says why a narrowed schema cannot strand state a later run depends on, or

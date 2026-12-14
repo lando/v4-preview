@@ -1,19 +1,14 @@
 /**
  * `meta:setup` flag definitions and provider-scoped plugin flag selection.
  */
-import { SETUP_BUILTIN_FLAGS, SETUP_COMMAND_FLAGS } from "../../built-in-command-meta";
+import { SETUP_BUILTIN_FLAGS } from "../../built-in-command-meta";
 import { BUNDLED_SETUP_FLAG_CONTRIBUTIONS } from "../../generated/setup-plugin-flags";
 import { mergeSetupPluginFlags } from "../../setup-plugin-flags-merge";
 import { contributedSetupInputFlags } from "./setup-inputs";
 
-export { SETUP_BUILTIN_FLAGS, SETUP_COMMAND_FLAGS };
-
-// Universal output flags (`--format`/`--json`) come from the base command; reserve
-// their names so a plugin cannot silently shadow them.
-const SETUP_RESERVED_FLAG_NAMES = [...Object.keys(SETUP_BUILTIN_FLAGS), "format", "json"];
-
-export const SETUP_PLUGIN_FLAGS = mergeSetupPluginFlags(
-  SETUP_RESERVED_FLAG_NAMES,
+// Reject collisions on the setup path without loading the validator on the cold metadata path.
+mergeSetupPluginFlags(
+  [...Object.keys(SETUP_BUILTIN_FLAGS), "format", "json"],
   BUNDLED_SETUP_FLAG_CONTRIBUTIONS,
 );
 

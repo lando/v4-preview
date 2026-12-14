@@ -9,6 +9,7 @@ import {
   databaseTransferFixture,
   mssqlTransferLandofile,
 } from "./database-transfer-fixture.ts";
+import { expectMssqlTransferPhaseSuccess } from "./mssql-transfer-evidence.ts";
 import { liveEnabled } from "./scanner-live-fixture.ts";
 
 const sqlFailure = Schema.Struct({
@@ -31,8 +32,7 @@ for (const version of ["2019", "2022"] as const) {
       try {
         // Given a real backup and a full automatic-recovery retention budget.
         await Bun.write(join(root, ".lando.yml"), mssqlTransferLandofile(fixture, version));
-        const started = await lando(["start", "--format=json"]);
-        expect(started.exitCode, started.artifact).toBe(0);
+        await expectMssqlTransferPhaseSuccess("start", () => lando(["start", "--format=json"]));
         for (let index = 0; index < 3; index++) {
           const reset = await lando(["db:reset", "--service=database", "--yes", "--format=json"]);
           expect(reset.exitCode, reset.artifact).toBe(0);
@@ -79,8 +79,9 @@ for (const version of ["2019", "2022"] as const) {
         }
         expect(await Bun.file(join(root, "fresh.bak")).exists()).toBe(false);
         expect(await readFile(join(root, "existing.bak"))).toEqual(original);
-        const online = await lando([...admin, "ALTER DATABASE [transfer_journey] SET ONLINE"]);
-        expect(online.exitCode, online.artifact).toBe(0);
+        await expectMssqlTransferPhaseSuccess("set-online", () =>
+          lando([...admin, "ALTER DATABASE [transfer_journey] SET ONLINE"]),
+        );
         const before = await lando(["db:snapshots", "--service=database", "--format=json"]);
         expect(before.exitCode, before.artifact).toBe(0);
         const prior = Schema.decodeUnknownSync(snapshotListing)(

@@ -6,7 +6,7 @@ import type { GcOptions, SourceGcReport } from "./gc-schema.ts";
 import type { NpmPackageDist, NpmPackument } from "./npm.ts";
 
 export type { GitTransport } from "@lando/git/transport";
-export type { NpmPackageDist, NpmPackument, NpmPackumentVersion } from "./npm.ts";
+export type { NpmPackageDist, NpmPackument } from "./npm.ts";
 
 export type GitPin = { readonly kind: "git"; readonly url: string; readonly commit: string };
 export type NpmPin = {

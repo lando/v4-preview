@@ -1,6 +1,7 @@
 import { runEventToolingCommand } from "@lando/engine/operations/event-tooling-command";
 import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { inlineScratchInvocation } from "@lando/engine/services/event-command-executor";
 import { type NormalizedToolingTask, normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { destructiveCommandVerbs } from "@lando/mcp/allowlist";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
@@ -29,8 +30,6 @@ import { eventCommandOwner } from "./event-command-owner";
 import { resolveEventScriptTarget } from "./event-script-target";
 import type { LandoCommandSpec } from "./spec/command-spec";
 import { commandTypoBudget } from "./unknown-command-error";
-
-export { destructiveCommandVerbs } from "@lando/mcp/allowlist";
 
 const loaderCache = new WeakMap<ExecutableCommandLoader, Promise<ExecutableCommandSpec>>();
 const commandDeclaration = Schema.Struct({
@@ -282,11 +281,12 @@ const lookupFailure = (input: {
   });
 };
 
-export const resolveEventCommandTarget = (
+const lookupEventCommandTarget = (
   command: string,
   runtimeContext: Context.Context<never>,
   builtIns: ReadonlyArray<BuiltInCommandEntry>,
-  plan?: AppPlan,
+  plan: AppPlan | undefined,
+  retained: boolean,
 ): Effect.Effect<
   EventCommandTarget,
   | PluginDescriptorMismatchError
@@ -316,6 +316,15 @@ export const resolveEventCommandTarget = (
     taskNames: Object.keys(tooling ?? {}),
     plugins: pluginCommands,
   });
+  // Other command owners can discover a different app or a script in the copied workspace.
+  if (retained && owner !== "tooling")
+    return Effect.fail(
+      new ToolingCompileError({
+        tool: command,
+        message: "A retained scratch event command must name a task from its supplied configuration.",
+        remediation: "Declare the task in the supplied scratch configuration and use app:<task>.",
+      }),
+    );
   const builtIn = owner === "built-in" ? builtIns.find((candidate) => candidate.id === command) : undefined;
   if (builtIn !== undefined) {
     return Effect.promise(() => builtIn.load()).pipe(
@@ -358,3 +367,15 @@ export const resolveEventCommandTarget = (
     );
   return unclaimed;
 };
+
+export const resolveEventCommandTarget = (
+  command: string,
+  runtimeContext: Context.Context<never>,
+  builtIns: ReadonlyArray<BuiltInCommandEntry>,
+  plan?: AppPlan,
+) =>
+  plan === undefined
+    ? lookupEventCommandTarget(command, runtimeContext, builtIns, plan, false)
+    : Effect.flatMap(inlineScratchInvocation(plan), (scratch) =>
+        lookupEventCommandTarget(command, runtimeContext, builtIns, plan, scratch !== undefined),
+      );

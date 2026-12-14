@@ -26,7 +26,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
- * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
+ * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
@@ -215,6 +215,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "derived-services",
+    guide: "docs/guides/services/derived-services.mdx",
+    sources: [
+      "engine/src/operations/service-config-owners.ts",
+      "engine/src/planner/clone-draft.ts",
+      "engine/src/planner/clone-image.ts",
+      "engine/src/planner/derived-build-inputs.ts",
+      "engine/src/planner/derived-service-config.ts",
+      "engine/src/planner/derived-service-drafts.ts",
+      "engine/src/planner/derived-source.ts",
+      "landofile/src/derived-services.ts",
+    ],
+  },
+  {
     feature: "docker-endpoint-selection",
     guide: "docs/guides/setup/provider-selection.mdx",
     sources: [
@@ -228,9 +242,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
   },
   {
+    feature: "doctor-template-runs",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+  },
+  {
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
+    feature: "drupal-recipe",
+    guide: "docs/guides/recipes/drupal-workflow.mdx",
+    sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
     feature: "ephemeral-event-steps",

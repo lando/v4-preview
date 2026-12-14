@@ -1,14 +1,12 @@
 import { join } from "node:path";
-import {
-  type AppPlanBase,
-  type ConfigLintViolation,
-  type LandoCommandWarning,
-  type ServiceName,
-  type ServicePlan,
-  clonedServiceParent,
-} from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation, LandoCommandWarning, ServiceName } from "@lando/sdk/schema";
 import type { FileStat, FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Result } from "effect";
+import {
+  type ServiceConfigOwner,
+  serviceConfigOwnerName,
+  serviceConfigOwners,
+} from "./service-config-owners.ts";
 
 const RAILS_DATABASE_RELATIVE_PATH = ["config", "database.yml"] as const;
 const RUBY_EXTENSION_KEY = "lando-service-ruby";
@@ -49,25 +47,22 @@ interface RailsDatabaseFinding {
   readonly remediation: string;
 }
 
-const isRailsService = (service: ServicePlan): boolean => {
+const isRailsService = (service: ServiceConfigOwner): boolean => {
   if (!service.type.startsWith("ruby:")) return false;
   const extension = service.extensions[RUBY_EXTENSION_KEY];
   return Predicate.isObject(extension) && !Array.isArray(extension) && extension.framework === "rails";
 };
 
-const isAuthoredRailsService = (service: ServicePlan): boolean =>
-  isRailsService(service) && clonedServiceParent(service) === undefined;
-
-const isAuthoredPostgresService = (
-  service: ServicePlan,
-): service is ServicePlan & { readonly connection: NonNullable<ServicePlan["connection"]> } =>
-  service.connection?.family === "postgres" && clonedServiceParent(service) === undefined;
+const isPostgresService = (
+  service: ServiceConfigOwner,
+): service is ServiceConfigOwner & { readonly connection: NonNullable<ServiceConfigOwner["connection"]> } =>
+  service.connection?.family === "postgres";
 
 const isPostgresAdapter = (adapter: string | undefined): boolean =>
   adapter === "postgresql" || adapter === "postgis";
 
 export const planHasRailsService = (plan: Pick<AppPlanBase, "services">): boolean =>
-  Object.values(plan.services).some(isAuthoredRailsService);
+  serviceConfigOwners(plan.services).some(isRailsService);
 
 /**
  * Truncates an identifier at UTF-8 code-point boundaries to PostgreSQL's 63-byte
@@ -228,9 +223,10 @@ const selectRailsDatabaseFindings = (
   plan: Pick<AppPlanBase, "services" | "primaryService">,
   config: RailsDatabaseConfig,
 ): ReadonlyArray<RailsDatabaseFinding> => {
-  const railsServices = Object.values(plan.services).filter(isAuthoredRailsService);
+  const owners = serviceConfigOwners(plan.services);
+  const railsServices = owners.filter(isRailsService);
   if (railsServices.length === 0) return [];
-  const postgresServices = Object.values(plan.services).filter(isAuthoredPostgresService);
+  const postgresServices = owners.filter(isPostgresService);
   const effectiveTestAdapter = config.test?.adapter ?? config.development?.adapter;
   const usesPostgres = isPostgresAdapter(effectiveTestAdapter) || postgresServices.length > 0;
   const findings: RailsDatabaseFinding[] = [];
@@ -268,10 +264,10 @@ const selectRailsDatabaseFindings = (
     }
   }
 
+  const primary = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  const primaryOwner = primary === undefined ? undefined : serviceConfigOwnerName(primary);
   const anchorRailsService =
-    (plan.primaryService === undefined
-      ? undefined
-      : railsServices.find((service) => service.name === plan.primaryService)) ?? railsServices[0];
+    railsServices.find((service) => service.name === primaryOwner) ?? railsServices[0];
   const devDb = config.development?.database;
   const testDb = config.test?.database;
 

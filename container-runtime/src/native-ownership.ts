@@ -30,7 +30,6 @@ export {
   decideDataRootOwnership,
 } from "./data-root-ownership.ts";
 export {
-  type ServiceContainerIdentity,
   serviceContainerOwnershipLabels,
   serviceContainerOwnershipProblem,
 } from "./service-container-ownership.ts";

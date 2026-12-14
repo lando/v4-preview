@@ -25,22 +25,3 @@ export const listTree = (root: string): ReadonlyArray<string> => {
   walk(root);
   return out.sort();
 };
-
-export const treeCreatedSince = (
-  before: ReadonlyArray<string>,
-  after: ReadonlyArray<string>,
-): ReadonlyArray<string> => {
-  const seen = new Set(before);
-  return after.filter((path) => !seen.has(path));
-};
-
-export const pathsOutsidePrefixes = (
-  paths: ReadonlyArray<string>,
-  allowedPrefixes: ReadonlyArray<string>,
-): ReadonlyArray<string> =>
-  paths.filter(
-    (path) =>
-      !allowedPrefixes.some(
-        (prefix) => path === prefix || path === `${prefix}/` || path.startsWith(`${prefix}/`),
-      ),
-  );

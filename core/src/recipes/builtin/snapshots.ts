@@ -6,4 +6,3 @@ export const BUILTIN_RECIPE_SNAPSHOTS: ReadonlyMap<string, RecipeSnapshot> = new
 );
 export const lookupRecipeSnapshot = (recipeId: string): RecipeSnapshot | undefined =>
   BUILTIN_RECIPE_SNAPSHOTS.get(recipeId);
-export const builtinRecipeSnapshotIds = (): readonly string[] => [...BUILTIN_RECIPE_SNAPSHOTS.keys()];

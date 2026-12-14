@@ -122,7 +122,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("drupal non-default answers emit nginx FPM, postgres 16, composer pin, and Drupal 10 scaffold", async () => {
+  test("drupal non-default answers emit nginx FPM, postgres 18, composer pin, and Drupal 12 scaffold", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -132,9 +132,9 @@ describe("recipe option parity", () => {
           name: "drupal-edge",
           php: "8.5",
           webserver: "nginx",
-          database: "postgres:16",
+          database: "postgres:18",
           composer: "2",
-          drupal: "10",
+          drupal: "12",
           webroot: "web",
         },
       });
@@ -156,7 +156,7 @@ describe("recipe option parity", () => {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 12 "$LANDO_WEBROOT" --testing=false' },
       ]);
       expect(appserverBuild?.app).toHaveLength(1);
       expect(appserverBuild?.app?.[0]).not.toHaveProperty("user");
@@ -165,7 +165,7 @@ describe("recipe option parity", () => {
       expect(landofile.services?.[ServiceName.make("edge")]?.type).toBe("nginx");
       expect(landofile.services?.[ServiceName.make("edge")]?.uploadDirs).toEqual(["sites/*/files"]);
       expect(String(landofile.services?.[ServiceName.make("edge")]?.webroot ?? "")).toBe("web");
-      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:18");
     });
   });
 
@@ -308,12 +308,39 @@ describe("recipe option parity", () => {
       expect(landofile.events).toEqual({ "post-start": [{ task: "drupal-contrib-sync" }] });
       expect(landofile.tooling?.["drupal-contrib-sync"]).toMatchObject({
         arguments: false,
-        cmd: ["lando-drupal-contrib-sync", "module", "example", "^11"],
+        cmd: ["lando-drupal-contrib-sync", "module", "example", "11"],
       });
       expect(landofile.tooling?.phpunit).toMatchObject({
         wrapper: true,
         cmd: ["/app/vendor/bin/phpunit", "-c", "/app/web/core"],
       });
+    });
+  });
+
+  test.each([
+    { drupal: "12", php: "8.4", database: "postgres:18", notices: ["recipe.options.php", "issues/3596"] },
+    {
+      drupal: "12.1",
+      php: "8.5",
+      database: "postgres:16",
+      notices: ["recipe.options.database", "issues/3596"],
+    },
+    { drupal: "12", php: "8.6", database: "mariadb:11.4", notices: ["issues/3596"] },
+    { drupal: "11.4", php: "8.4", database: "postgres:16", notices: [] },
+    { drupal: "11", php: "8.2", database: "mariadb:11.4", notices: ["recipe.options.php"] },
+  ])("drupal-contrib init selects notices for $drupal on PHP $php and $database", async (entry) => {
+    await withTempCwd(async (dir) => {
+      const { notices, ...answers } = entry;
+      const result = await initApp({
+        cwd: dir,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-notices", ...answers },
+      });
+      expect(
+        result.messages.flatMap((message) => message.match(/recipe\.options\.\w+|issues\/3596/g) ?? []),
+      ).toEqual([...notices]);
     });
   });
 

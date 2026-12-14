@@ -47,7 +47,7 @@ import { resolveSqlTarget } from "./target.ts";
 import { sqlPlanIdentity } from "./views.ts";
 
 export { dbCommandRedactionTokens, dbInputFromCommand } from "./command-input.ts";
-export type { DbAction, DbCommandInput, SqlCommandDeps } from "./command-types.ts";
+export type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
 
 const withSqlRedaction = flow(Effect.provide(RedactionService.layer), Effect.scoped);
 

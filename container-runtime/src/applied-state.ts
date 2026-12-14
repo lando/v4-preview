@@ -42,11 +42,10 @@ import { makeUnchangedWriteCheck } from "./unchanged-state-write.ts";
 export { appliedPlanPath, appliedPlansDir } from "./applied-state-inventory.ts";
 export { APPLIED_STATE_VERSION, migrateAppliedPlan } from "./applied-state-migrate.ts";
 export {
+  /** @public Provider declaration emit names the result of `inspectAppliedPlan` through this subpath. */
   type AppliedPlanRead,
   appliedStateInspectError,
-  classifyAppliedStateStoreError,
   unreadableAppliedStateError,
-  unreadableEntryFromRead,
 } from "./applied-state-read.ts";
 
 export type AppliedPlanStoreError = ProviderUnavailableError | AppliedStateVersionError;

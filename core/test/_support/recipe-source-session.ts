@@ -1,8 +1,7 @@
 /**
  * Recipe-test helpers: build a SourceStore/SourceSession over fake or real transports.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeGitTransport } from "@lando/git/transport";
 import type { StateStoreShape } from "@lando/sdk/services";
@@ -15,7 +14,6 @@ import type {
   SourceStore,
 } from "@lando/source-acquisition";
 import {
-  type TestSourceStore,
   type TestSourceStoreOptions,
   disposeTestSourceStore,
   makeTestProcessRunner,
@@ -25,14 +23,7 @@ import {
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 
-export type {
-  ArchiveTransport,
-  GitTransport,
-  NpmRegistryTransport,
-  SourceSession,
-  SourceStore,
-  TestSourceStore,
-};
+export type { ArchiveTransport, GitTransport, NpmRegistryTransport, SourceSession, SourceStore };
 export { makeTestProcessRunner };
 
 export const makeRecipeTestStateStore = (): StateStoreShape => makeTestStateStore().service;
@@ -112,14 +103,3 @@ export const makeNpmRegistryTransport = (input: {
     return input.tarball;
   },
 });
-
-export const tempDataRoot = async (): Promise<{
-  readonly dir: string;
-  readonly dispose: () => Promise<void>;
-}> => {
-  const dir = await mkdtemp(join(tmpdir(), "lando-recipe-src-"));
-  return {
-    dir,
-    dispose: () => rm(dir, { recursive: true, force: true }),
-  };
-};

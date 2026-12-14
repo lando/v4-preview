@@ -132,10 +132,6 @@ export const rootRecordEvidence = (input: {
   return { kind: "observed", foreign };
 };
 
-/** The endpoints and record kinds a refusal or a report names for the engines that still hold a root. */
-export const recordedEngineSummary = (foreign: ReadonlyArray<RecordedEngineHolding>): string =>
-  [...new Set(foreign.map((entry) => `${entry.engine.endpoint} (${entry.kind})`))].join(", ");
-
 export const makeEngineRecords = (input: {
   readonly providers: Effect.Effect<
     ReadonlyArray<AppliedStateProvider>,

@@ -965,6 +965,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     providers: Schema.optionalKey(ProviderExtensionConfig).annotate({
       description: "Provider-specific service configuration keyed by provider id.",
     }),
+    from: Schema.optionalKey(ServiceName).annotate({
+      description:
+        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart; other service settings belong on the parent.",
+    }),
   }),
   [ExtensionRecord],
 );

@@ -13,7 +13,6 @@ import { hostFileSize, requireSqliteDatabaseHeader, sqliteScratchFile } from "./
 import { prepareSqliteImportPayload } from "./sqlite-import-payload.ts";
 import { requireSqliteIntegrity } from "./sqlite-integrity.ts";
 import { mutateSqlite } from "./sqlite-mutation.ts";
-import { sqliteSidecarPaths } from "./sqlite-path.ts";
 import { requireSqliteCompatibleSnapshot } from "./sqlite-snapshot.ts";
 import { createSqliteSnapshot } from "./sqlite-snapshot-capture.ts";
 import { copySqliteSnapshotArchive, extractSqliteSnapshotArchiveToFile } from "./sqlite-snapshot-transfer.ts";
@@ -218,5 +217,3 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
     ...(transfer?.sizeBytes === undefined ? {} : { sizeBytes: transfer.sizeBytes }),
   };
 }, Effect.scoped);
-
-export const sqliteSidecarNames = sqliteSidecarPaths;

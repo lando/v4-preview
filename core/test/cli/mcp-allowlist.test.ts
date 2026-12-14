@@ -38,6 +38,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "meta:recipes:describe",
   "meta:recipes:list",
   "meta:recipes:validate",
+  "meta:templates:list",
   "meta:version",
   "schedule:list",
 ];

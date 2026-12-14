@@ -36,14 +36,6 @@ import { withLiveToolingTree } from "./tooling-progress.ts";
 
 const HOST_SERVICE = ":host";
 
-export const findBunShellScriptForName = (
-  scripts: ReadonlyArray<DiscoveredBunShellScript>,
-  name: string,
-): DiscoveredBunShellScript | undefined => {
-  const target = name.startsWith("app:") ? name : `app:${name}`;
-  return scripts.find((script) => script.id === target);
-};
-
 interface BunShellScriptOptions {
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;

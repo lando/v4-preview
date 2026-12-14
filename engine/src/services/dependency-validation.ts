@@ -6,7 +6,9 @@ import {
   effectiveReadiness,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Effect, Graph, Option, Schema } from "effect";
+import { Effect, Graph, Option, Predicate, Schema } from "effect";
+
+import { derivedServiceSource } from "../planner/derived-source.ts";
 
 const DependencyServicePlan = Schema.Struct({
   dependsOn: Schema.Array(DependencyPlan),
@@ -24,6 +26,13 @@ export const validateServiceDependencies = Effect.fn("AppPlanner.validateDepende
   services: AppPlanBase["services"] | Readonly<Record<string, unknown>>,
 ): Effect.fn.Return<void, LandofileValidationError> {
   const servicePlans = Schema.decodeUnknownSync(DependencyServicePlans)(services);
+  const dependencyPath = (name: string) => {
+    // The dependency decoder omits provenance; use the original service for issue locations only.
+    const service = ownService(services, name);
+    const provenance = Predicate.isObject(service) ? service.provenance : undefined;
+    const source = Predicate.isObject(provenance) ? derivedServiceSource({ provenance }) : undefined;
+    return ["services", source ?? name, "depends_on"];
+  };
 
   for (const [dependentName, servicePlan] of Object.entries(servicePlans)) {
     for (const dependency of servicePlan.dependsOn) {
@@ -38,7 +47,7 @@ export const validateServiceDependencies = Effect.fn("AppPlanner.validateDepende
               file: appRoot,
               issues: [
                 validationIssue(
-                  ["services", dependentName, "depends_on"],
+                  dependencyPath(dependentName),
                   `Service ${dependentName} depends on missing service ${targetName} with condition ${dependency.condition}. Add service ${targetName} to services or set required: false on this dependency.`,
                 ),
               ],
@@ -59,7 +68,7 @@ export const validateServiceDependencies = Effect.fn("AppPlanner.validateDepende
             message,
             remediation,
             file: appRoot,
-            issues: [validationIssue(["services", dependentName, "depends_on"], message)],
+            issues: [validationIssue(dependencyPath(dependentName), message)],
           }),
         );
       }
@@ -99,7 +108,7 @@ export const validateServiceDependencies = Effect.fn("AppPlanner.validateDepende
         file: appRoot,
         issues: [
           validationIssue(
-            ["services", dependentName, "depends_on"],
+            dependencyPath(dependentName),
             `Dependency cycle detected: ${description}. Remove or redirect one dependency edge; required: false does not break a dependency cycle.`,
           ),
         ],

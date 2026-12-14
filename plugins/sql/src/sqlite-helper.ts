@@ -16,7 +16,6 @@ import type { SqlFileTarget } from "./target.ts";
 import type { SqlPlanService } from "./views.ts";
 
 export {
-  copyHostFile,
   hostFileSize,
   removeSqliteHelperScratch,
   requireSqliteDatabaseHeader,

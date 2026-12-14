@@ -40,6 +40,7 @@ import {
 } from "./data.ts";
 import { DeprecationUsedEvent } from "./deprecation.ts";
 import { DownloadProgressEvent, PostDownloadEvent, PreDownloadEvent } from "./download.ts";
+import { ExecutionEvent } from "./execution.ts";
 import {
   PostGlobalDestroyEvent,
   PostGlobalRebuildEvent,
@@ -148,6 +149,7 @@ export const LandoEvent = Schema.Union([
   PostRebuildEvent,
   PreDestroyEvent,
   PostDestroyEvent,
+  ...ExecutionEvent.members,
   PreScratchDestroyEvent,
   PostScratchDestroyEvent,
   PreGlobalStartEvent,

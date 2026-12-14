@@ -256,6 +256,7 @@ lando psql -c 'SELECT title FROM posts'
   <Scenario id="rails-database-warnings" render={false} reason="A Rails service with DATABASE_URL, RAILS_ENV=development, a 63-byte PostgreSQL truncation collision, and a creds.database mismatch earns service.rails-database lint warnings and LANDO_RAILS_DATABASE_CONFIG start warnings">
     <Step name="lint">
       <UseFixture name="rails-database-shadow" />
+      <Run command="lando app:config:set services.worker '{from: web, command: bin/jobs}' --type yaml" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.rails-database") | .path | join(".")] | sort | join(",")'`} expect={{ stdout: "services.database.creds.database,services.web,services.web.environment.DATABASE_URL,services.web.environment.RAILS_ENV\n" }} />
     </Step>

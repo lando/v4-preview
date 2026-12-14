@@ -271,12 +271,3 @@ export const prepareLandofileValue = Effect.fnUntraced(function* <
   else source.context.recorder.effectiveChecks.push(check);
   return yield* resolveLandofileSourceExpressions(source);
 });
-
-export const prepareLandofileLayer = Effect.fn("Landofile.prepareLayer")(function* (
-  filePath: string,
-  context?: LandofileLoadContext,
-  inputs?: Pick<LandofileRuntimeInputs, "templates">,
-) {
-  const source = yield* prepareLandofileSource(filePath, context, inputs);
-  return yield* prepareLandofileValue(source);
-});

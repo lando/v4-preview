@@ -34,12 +34,10 @@ import { notMounted, notResettable, nothingToReset, selectionRequired } from "./
 
 export type { ServiceStorageResetError } from "@lando/sdk/errors";
 export type {
-  KeptStore,
   PlannedStorageReset,
   SelectedStore,
   StorageResetScope,
   StorageResetSelection,
-  StorageRole,
 } from "./storage-reset-planned.ts";
 
 const PROTECTION_ORDER: ReadonlyArray<ProtectedReason> = ["cache", "global", "subpath", "home", "shared"];

@@ -28,8 +28,6 @@ import {
   fileSyncCandidateMetadata,
 } from "./file-sync-candidates.ts";
 
-export { collectFileSyncCandidates } from "./file-sync-candidates.ts";
-
 import {
   type FileSyncCandidateDefinition,
   type FileSyncSelectionPolicy,
@@ -37,7 +35,6 @@ import {
 } from "./file-sync-selection.ts";
 
 export {
-  type FileSyncBindMountPerformance,
   type FileSyncCandidateDefinition,
   type FileSyncSelectionPolicy,
   selectFileSyncCandidate,

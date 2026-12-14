@@ -7,7 +7,7 @@ import {
   privateFileAclExecutable,
 } from "./private-file-worker.ts";
 
-export type OwnerOnlyFileAccess = (path: string) => Promise<void>;
+export type OwnerOnlyFileAccess = (path: string, kind?: "directory") => Promise<void>;
 
 export interface PrivateFileAccess {
   readonly enforce: OwnerOnlyFileAccess;
@@ -94,16 +94,16 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
         powershellPath,
       });
       return {
-        enforce: async (path: string) => {
+        enforce: async (path, kind) => {
           try {
-            await worker.enforce(path);
+            await worker.enforce(path, kind);
           } catch (cause) {
             throw new PrivateFileAccessError(path, cause);
           }
         },
-        verify: async (path: string) => {
+        verify: async (path, kind) => {
           try {
-            await worker.verify(path);
+            await worker.verify(path, kind);
           } catch (cause) {
             throw new PrivateFileAccessError(path, cause);
           }

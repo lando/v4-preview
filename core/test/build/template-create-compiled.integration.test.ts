@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
+import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 
@@ -21,10 +22,22 @@ async function fixture() {
     LANDO_USER_CONF_ROOT: join(root, "conf"),
     LANDO_USER_DATA_ROOT: dataRoot,
   };
+  const run = async (exit: number, command: string, template: string, ...args: string[]) => {
+    const result = await runCaptured(
+      [resolve(suppliedBinary ?? ""), command, template, ...args, "--format=json"],
+      root,
+      env,
+    );
+    expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
+    return JSON.parse(result.stdout);
+  };
   return {
     destination,
     dataRoot,
+    root,
+    env,
     file: (name: string, text: string) => writeFile(join(files, name), text),
+    removeFile: (name: string) => rm(join(files, name)),
     manifest: (text: string) =>
       writeFile(
         join(starter, "template.yml"),
@@ -34,20 +47,119 @@ description: Create a site
 version: 1.0.0
 ${text}`,
       ),
-    run: async (exit: number, command: string, ...args: string[]) => {
-      const result = await runCaptured(
-        [resolve(suppliedBinary ?? ""), command, "./starter", ...args, "--format=json"],
-        root,
-        env,
-      );
-      expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
-      return JSON.parse(result.stdout);
-    },
+    run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
+    runFor: run,
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
   };
 }
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
+  test("rejects conflicting preview modes before resolving any template source", async () => {
+    await using site = await fixture();
+    for (const template of ["./missing-starter", "drupal-module", "https://example.invalid/starter.git"]) {
+      const result = await site.runFor(2, "create", template, "site-news", "--describe", "--dry-run");
+      expect(result.error).toMatchObject({
+        _tag: "CommandInputValidationError",
+        field: "dry-run",
+        reason: "conflict",
+        message: "Choose either --describe or --dry-run.",
+      });
+    }
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("appends local files and messages to a bundled parent", async () => {
+    await using site = await fixture();
+    await site.manifest(`extends: drupal-module
+steps:
+  - files: {}
+  - message: 'Created {{ answers.project }}'
+`);
+    await site.file("README.md.tmpl", "# {{ answers.project }}\n");
+    const described = await site.run(0, "templates:describe");
+    expect(described.result.extends).toBe("drupal-module");
+    expect(described.result.questions).toEqual([
+      expect.objectContaining({ name: "project", flag: "project" }),
+    ]);
+    const preview = await site.run(0, "create", "site-news", "--project=site_news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const defaults = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    expect(defaults.result.answers).toEqual({ project: "site_news" });
+    expect(defaults.result.files).toEqual(preview.result.files);
+    const applied = await site.run(0, "create", "site-news", "--project=site_news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files.map(({ path }: { path: string }) => path)).toEqual([
+      "site_news.info.yml",
+      "README.md",
+    ]);
+    expect(applied.result.messages).toEqual(["Created site_news"]);
+    const standalone = await site.runFor(0, "create", "drupal-module", "plain/site-news", "--yes");
+    expect(applied.result.files[0]).toEqual(standalone.result.files[0]);
+    expect(await readFile(join(site.destination, "site_news.info.yml"))).toEqual(
+      await readFile(join(standalone.result.destination, "site_news.info.yml")),
+    );
+    expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("# site_news\n");
+  }, 60_000);
+
+  test.each([
+    ["missing parent", "extends: no-such-bundled-template", "No bundled parent template is named"],
+    ["local parent", "extends: ./other", "Expected one bundled template ID"],
+    ["multiple parents", "extends: [drupal-module, another]", "extends:"],
+    ["omitted file step", "extends: drupal-module\nsteps:\n  - message: Ready", "explicit files step"],
+    ["placement", "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold", "before:"],
+    ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
+    ["checks", "extends: drupal-module\nchecks: []\nsteps:\n  - files: {}", "Remove child checks"],
+    [
+      "merge",
+      "extends: drupal-module\nmerges:\n  - path: package.json\n    format: json\n    set: {}\nsteps:\n  - files: {}",
+      "Remove child merges",
+    ],
+    [
+      "replacement",
+      "extends: drupal-module\nrules:\n  - match: '*.yml*'\n    replace: true\nsteps:\n  - files: {}",
+      "Remove child rules",
+    ],
+  ])(
+    "rejects %s in local inheritance without writing",
+    async (_name, manifest, error) => {
+      await using site = await fixture();
+      await site.manifest(manifest);
+      await site.file("README.md", "unchanged");
+      const result = await site.run(1, "create", "site-news", "--yes");
+      expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+      expect(result.error.message).toContain(error);
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    60_000,
+  );
+
+  test("rejects overlapping inherited outputs and invalid answers before publishing", async () => {
+    await using site = await fixture();
+    await site.manifest("extends: drupal-module\nsteps:\n  - files: {}");
+    const args = ["create", "site-news", "--yes"] as const;
+    // .tmpl keeps the two authored paths distinct on case-insensitive filesystems.
+    for (const name of ["site_news.info.yml", "SITE_NEWS.info.yml.tmpl"]) {
+      await site.file(name, "must not replace embedded parent bytes");
+      const duplicate = await site.run(1, ...args, "--project=site_news");
+      expect(duplicate.error._tag).toBe("TemplateConflictError");
+      expect(duplicate.error.path).toBe(name.replace(/\.tmpl$/u, ""));
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      await site.removeFile(name);
+    }
+
+    const answer = await site.run(1, ...args, "--project=not-a-machine-name");
+    expect(answer.error.message).toContain("lowercase");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await mkdir(site.destination);
+    const unrelated = join(site.destination, "unrelated");
+    await writeFile(unrelated, "keep me");
+    const occupied = await site.run(1, ...args, "--project=site_news");
+    expect(occupied.error).toMatchObject({ _tag: "TemplateConflictError" });
+    expect(await readdir(site.destination)).toEqual(["unrelated"]);
+    expect(await readFile(unrelated, "utf8")).toBe("keep me");
+  }, 60_000);
+
   test("names the invalid --name flag without suggesting --add", async () => {
     await using site = await fixture();
     await site.manifest("");
@@ -352,4 +464,192 @@ values:
     const valid = await site.run(0, "create", "site-news", "--yes", "--dry-run", "--project=site_news");
     expect(valid.result.answers.project).toBe("site_news");
   }, 60_000);
+
+  test("describes checks, validates answers without writing, and refuses before publication", async () => {
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: enabled
+    type: confirm
+    message: Enable the project?
+    default: false
+checks:
+  - assert: "{{ answers.enabled }}"
+    message: "Enable {{ answers.enabled }} to continue."
+  - assert: "{{ ne(answers.enabled, false) }}"
+    message: "This failure is reported only if reached."
+`);
+    await site.file("README.tmpl", "{{ answers.enabled }}");
+    const described = await site.run(0, "templates:describe");
+    expect(described.result.checks).toEqual([
+      { assert: "{{ answers.enabled }}", message: "Enable {{ answers.enabled }} to continue." },
+      { assert: "{{ ne(answers.enabled, false) }}", message: "This failure is reported only if reached." },
+    ]);
+    for (const command of ["templates:validate", "create"]) {
+      const body = await site.run(1, command, "site-news", "--yes");
+      expect(body.error).toMatchObject({
+        _tag: "TemplateRequirementError",
+        message: "Enable {{ answers.enabled }} to continue.",
+      });
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    expect(preview.result.answers).toEqual({ enabled: false });
+    expect(preview.result.files).toMatchObject([{ path: "README" }]);
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await mkdir(site.destination);
+    const valid = await site.run(0, "templates:validate", "site-news", "--yes", "--enabled");
+    const matchingPreview = await site.run(0, "create", "site-news", "--yes", "--enabled", "--dry-run");
+    expect(valid.result.files).toEqual(matchingPreview.result.files);
+    expect(await readdir(site.destination)).toEqual([]);
+    const applied = await site.run(0, "create", "site-news", "--yes", "--enabled");
+    expect(applied.result.files).toEqual(valid.result.files);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("true");
+  }, 60_000);
+
+  test("reports indexed manifest errors without echoing answers or assertion source", async () => {
+    await using site = await fixture();
+    for (const [assertion, issue] of [
+      ["{{ answers.label }}", "The assertion must return a boolean."],
+      ["{{ answers.skipped }}", "A referenced answer was not collected."],
+      ["{{ startsWith(answers.label, false) }}", "Could not evaluate the assertion."],
+    ] as const) {
+      await site.manifest(`questions:
+  - name: label
+    type: text
+    message: Label
+    default: hidden-answer
+  - name: skipped
+    type: confirm
+    message: Skipped
+    when: "{{ false }}"
+checks:
+  - assert: "{{ true }}"
+    message: First check
+  - assert: "${assertion}"
+    message: Not a failed requirement
+`);
+      const { error } = await site.run(1, "templates:validate", "site-news", "--yes");
+      expect(error).toMatchObject({
+        _tag: "TemplateManifestError",
+        message: `Invalid template.yml. checks[1].assert: ${issue}`,
+      });
+      expect(JSON.stringify(error)).not.toContain("hidden-answer");
+      expect(JSON.stringify(error)).not.toContain(assertion);
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  }, 60_000);
+
+  test("plans files before evaluating checks, but compiles checks even for previews", async () => {
+    await using site = await fixture();
+    const merge = `merges:
+  - path: package.json
+    format: json
+    set:
+      enabled: true
+`;
+    await site.file("package.json", "invalid JSON");
+    await site.manifest(`${merge}checks:\n  - assert: '{{ false }}'\n    message: Check failed.\n`);
+    for (const command of ["create", "templates:validate"]) {
+      const { error } = await site.run(1, command, "site-news", "--yes");
+      expect(error).toMatchObject({ _tag: "TemplateConflictError", path: "package.json" });
+    }
+    await site.manifest(
+      `${merge}checks:\n  - assert: '{{ destination.path }}'\n    message: Invalid check.\n`,
+    );
+    for (const [command, ...args] of [
+      ["templates:describe"],
+      ["templates:validate", "site-news", "--yes"],
+      ["create", "site-news", "--yes", "--dry-run"],
+    ] as const) {
+      const { error } = await site.run(1, command, ...args);
+      expect(error).toMatchObject({
+        _tag: "TemplateManifestError",
+        message: expect.stringContaining("checks[0].assert:"),
+      });
+    }
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+});
+
+describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("shows a picker in a terminal and does not write on cancellation", async () => {
+    await using site = await fixture();
+    const cmd = [resolve(suppliedBinary ?? "")];
+    const output = await runPrompt(cmd, site.root, ["create", "--describe"], {
+      ...site.env,
+      LANDO_NO_OPENTUI_PROMPTS: "1",
+    });
+    expect(output).toContain("Pick a template");
+    expect(output).toContain("Drupal module");
+    expect(output).toContain("drupal-module");
+    expect(output).not.toContain("Where should Lando create the project?");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  test.skipIf(process.platform === "win32")(
+    "keeps the selected template when a mistyped destination already contains files",
+    async () => {
+      await using site = await fixture();
+      const projects = join(site.root, "projects");
+      await mkdir(projects);
+      await writeFile(join(projects, "keep.txt"), "untouched");
+      let output = "";
+      const decoder = new TextDecoder();
+      const child = Bun.spawn({
+        cmd: [resolve(suppliedBinary ?? ""), "create", "--dry-run"],
+        cwd: projects,
+        env: { ...site.env, TERM: "xterm-256color", LANDO_NO_OPENTUI_PROMPTS: "1" },
+        signal: AbortSignal.timeout(45_000),
+        terminal: {
+          rows: 34,
+          cols: 100,
+          data: (_terminal, data) => {
+            output += decoder.decode(data, { stream: true });
+          },
+        },
+      });
+      const enter = async (prompt: string, line: string) => {
+        for (let n = 0; n < 500 && child.exitCode === null; n++) {
+          if (output.includes(prompt)) {
+            child.terminal?.write(`${line}\r`);
+            return;
+          }
+          await Bun.sleep(20);
+        }
+        throw new Error(`Missing prompt "${prompt}": ${Bun.stripANSI(output).slice(-2000)}`);
+      };
+      try {
+        await enter("(value or index):", "drupal-module");
+        await enter("Where should Lando create the project?", ".");
+        await enter("That folder is not empty.", "site-news");
+        await enter("Module machine name", "");
+        expect(await child.exited, Bun.stripANSI(output)).toBe(0);
+        expect(Bun.stripANSI(output)).toContain("site_news.info.yml");
+        expect(await readdir(projects)).toEqual(["keep.txt"]);
+        expect(await readFile(join(projects, "keep.txt"), "utf8")).toBe("untouched");
+      } finally {
+        child.terminal?.close();
+        if (child.exitCode === null) child.kill("SIGKILL");
+        await child.exited;
+      }
+    },
+    50_000,
+  );
+
+  test("returns the missing template diagnostic in JSON without prompting or writing", async () => {
+    await using site = await fixture();
+    const result = await runCaptured(
+      [resolve(suppliedBinary ?? ""), "create", "--format=json"],
+      site.root,
+      site.env,
+    );
+    expect(result.exitCode, result.stderr + result.stdout).toBe(1);
+    expect(result.stderr).not.toContain("Pick a template");
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      _tag: "InteractionRequiredError",
+      remediation: expect.stringContaining("lando templates"),
+    });
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
 });

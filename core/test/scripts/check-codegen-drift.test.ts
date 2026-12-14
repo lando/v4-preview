@@ -313,9 +313,9 @@ describe("check:codegen-drift package wiring", () => {
     const gatePr = scripts["gate:pr"];
     if (gatePr === undefined) throw new TypeError("package.json is missing gate:pr");
 
-    // When / Then: the chain runs typecheck, lint, codegen:check, test ownership, boundaries, then guide-drift.
+    // When / Then: the chain runs typecheck, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
     expect(gatePr).toBe(
-      "bun run typecheck && bun run lint && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
+      "bun run typecheck && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
     );
   });
 });

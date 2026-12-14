@@ -209,5 +209,3 @@ export const makeHomebrewTrust = ({ processRunner, env, platform }: HomebrewTrus
     }),
   };
 };
-
-export type HomebrewTrust = ReturnType<typeof makeHomebrewTrust>;

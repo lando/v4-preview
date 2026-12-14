@@ -1,0 +1,8 @@
+development:
+  primary:
+    <<: *default
+    database: app_development
+  queue:
+    <<: *default
+    database: app_development_queue
+    migrations_paths: db/queue_migrate

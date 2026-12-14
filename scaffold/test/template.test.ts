@@ -2,9 +2,59 @@ import { expect, test } from "bun:test";
 import { TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
-import { compileTemplateSource } from "../src/template.ts";
+import { compileLocalTemplateChild, compileTemplateSource, parseTemplateSource } from "../src/template.ts";
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
+test("standalone compilation refuses an unresolved bundled parent", () => {
+  const error = Result.getOrThrow(
+    Result.flip(compileTemplateSource(`${base}\nextends: drupal-module`, false)),
+  );
+  expect(error.message).toContain("Only a local template");
+});
+
+test.each(["", "    step: upstream\n"])(
+  "rejects a bundled parent merge rather than reassigning or reattributing it (%j)",
+  (selector) => {
+    const parent = Result.getOrThrow(
+      compileTemplateSource(
+        `${base}
+steps:
+  - id: upstream
+    files: {}
+merges:
+  - path: data.json
+    format: json
+${selector}    set: {}
+`,
+        true,
+      ),
+    );
+    const child = Result.getOrThrow(
+      parseTemplateSource(`${base.replace("id: demo", "id: child")}
+extends: demo
+steps:
+  - files: {}
+`),
+    );
+    const error = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, true)));
+    expect(error.message).toContain("cannot use parent merges");
+  },
+);
+
+test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
+  "refuses to inherit parent prerequisites that are not composed: %j",
+  (prerequisites) => {
+    const parent = Result.getOrThrow(compileTemplateSource(base, true));
+    const child = Result.getOrThrow(
+      parseTemplateSource(`${base.replace("id: demo", "id: child")}\nextends: demo`),
+    );
+    const error = Result.getOrThrow(
+      Result.flip(compileLocalTemplateChild(child, { ...parent, ...prerequisites }, false)),
+    );
+    expect(error.message).toContain("requirements that inheritance does not support");
+  },
+);
+
 test("inserts the implicit files step before assigning merges", () => {
   const result = compileTemplateSource(
     base +
@@ -187,4 +237,54 @@ test("invalid template identity uses template diagnostics without echoing the id
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.message).toContain("id: Template id must be lowercase kebab-case");
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
+});
+
+const templateWithCheck = (assert: string) =>
+  compileTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test checks",
+      version: "1.2.3",
+      questions: [
+        { name: "choices", type: "multiselect", message: "Choices?" },
+        { name: "index", type: "number", message: "Index?" },
+      ],
+      checks: [
+        { assert: "{{ true }}", message: "First." },
+        { assert, message: "Second." },
+      ],
+    }),
+    true,
+  );
+
+test.each([
+  "true",
+  "text {{ true }}",
+  "{{ true }}{{ true }}",
+  "{{ not( }}",
+  "{{ answers }}",
+  "{{ answers.nonexistent }}",
+  "{{ answers[answers.index] }}",
+  "{{ answers.choices[answers.index] }}",
+  '{{ split("a,b", ",")[answers.index] }}',
+  "{{ project.name }}",
+  "{{ host.os }}",
+  "{{ destination.path }}",
+  "{{ values.enabled }}",
+  '{{ fs.exists("sample.txt") }}',
+  "${HOME}",
+  "${secret:sample}",
+])("rejects disallowed check expressions at their declared index: %s", (expression) => {
+  const result = templateWithCheck(expression);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [expect.stringContaining("checks[1].assert:")] },
+  });
+});
+
+test("accepts named answers, literal member access and pure helpers in checks", () => {
+  expect(
+    Result.isSuccess(templateWithCheck('{{ and(eq(answers["choices"][0], "one"), ge(answers.index, 0)) }}')),
+  ).toBe(true);
 });

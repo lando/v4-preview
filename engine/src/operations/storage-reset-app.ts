@@ -13,7 +13,7 @@ import {
 } from "./storage-reset-ledger.ts";
 import { publishPlacementVolumeTransitionNotices } from "./volume-transition-notice.ts";
 
-export type { ResetStorageOptions, StorageResetAppResult } from "@lando/sdk/app";
+export type { ResetStorageOptions } from "@lando/sdk/app";
 export { previewSelectedStorageReset as previewAppStorageReset } from "./storage-reset-approval.ts";
 
 export const resetAppStorage = Effect.fn("AppOperation.storage.reset")(function* (
