@@ -71,7 +71,7 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     catch: () => blocked("translate"),
   });
   const translators = yield* Effect.flatMap(ConfigTranslatorRegistry, (registry) => registry.list).pipe(
-    Effect.provide(ConfigTranslatorRegistryLayer.layerWith([module])),
+    Effect.provide(ConfigTranslatorRegistryLayer.layerOf([module])),
     mapFailures(() => blocked("translate")),
   );
   const translator = translators.find(({ id }) => id === RECIPE_TRANSLATOR_ID);

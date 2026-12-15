@@ -133,13 +133,15 @@ const loadCandidate = (
     ),
   );
 
-const bundledContributions = (
-  modules: ReadonlyArray<LandoPluginModule>,
-): ReadonlyArray<LoadedPluginContribution> =>
-  systemPluginsFromModules(modules).map((plugin, index) => {
-    const entry = modules[index];
-    return entry === undefined ? plugin : { ...plugin, entry };
-  });
+const registryOf = (plugins: ReadonlyArray<LoadedPluginContribution>) =>
+  Effect.map(
+    Effect.cached(
+      configTranslatorCandidates(plugins).pipe(
+        Effect.flatMap((candidates) => Effect.forEach(candidates, loadCandidate)),
+      ),
+    ),
+    (list) => ConfigTranslatorRegistry.of({ list }),
+  );
 
 export const layerWith = (
   modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
@@ -148,12 +150,12 @@ export const layerWith = (
     ConfigTranslatorRegistry,
     Effect.gen(function* () {
       const graph = yield* Effect.serviceOption(PluginContributionGraph);
-      const plugins = Option.isSome(graph) ? graph.value.plugins : bundledContributions(modules);
-      const list = yield* Effect.cached(
-        configTranslatorCandidates(plugins).pipe(
-          Effect.flatMap((candidates) => Effect.forEach(candidates, loadCandidate)),
-        ),
+      return yield* registryOf(
+        Option.isSome(graph) ? graph.value.plugins : systemPluginsFromModules(modules),
       );
-      return ConfigTranslatorRegistry.of({ list });
     }),
   );
+
+/** A registry over exactly `modules`, whatever plugin graph the runtime composed. */
+export const layerOf = (modules: ReadonlyArray<LandoPluginModule>): Layer.Layer<ConfigTranslatorRegistry> =>
+  Layer.effect(ConfigTranslatorRegistry, registryOf(systemPluginsFromModules(modules)));
