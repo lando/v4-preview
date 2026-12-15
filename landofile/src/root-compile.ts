@@ -1,22 +1,26 @@
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileLoadFailure } from "@lando/sdk/errors";
+import { LandofileLoadFailure, LandofileParseError } from "@lando/sdk/errors";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { captureCompilationContext } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { withoutIncludeConditions } from "./include-condition-shape.ts";
+import type { ProjectIncludeReader } from "./include-context.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, presentLandofileLayers } from "./layers.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
+import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import { materializeLandofileLayer } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
-import { prepareLandofileSource, prepareLandofileValue } from "./source.ts";
+import { prepareLandofileContent, prepareLandofileSource, prepareLandofileValue } from "./source.ts";
+import { detectTemplateDirective } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
@@ -229,4 +233,36 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
     yield* Effect.forEach(evaluated.runtime.recorder.effectiveChecks, (check) => check);
   }
   return evaluated;
+}, Effect.scoped);
+
+export const composeProjectLandofile = Effect.fnUntraced(function* (
+  appRoot: string,
+  layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
+  projectFiles: ProjectIncludeReader,
+) {
+  const context = {
+    appRoot,
+    compilationContext: captureCompilationContext(appRoot, {}),
+    pendingSites: [],
+    policy: { ...DEFAULT_LANDOFILE_LOAD_POLICY, allowFileAccess: false },
+  };
+  const prepared = yield* Effect.forEach(layers, ({ layer, content }) => {
+    const directive = detectTemplateDirective(content);
+    if (directive !== undefined && directive.engineId !== "none")
+      return Effect.fail(
+        new LandofileParseError({
+          message: "Project context requires a declarative YAML Landofile.",
+          filePath: layer.filePath,
+          line: directive.lineIndex + 1,
+          column: undefined,
+          remediation: "Use a Landofile without a template directive.",
+        }),
+      );
+    return prepareLandofileContent(layer.filePath, content, { ...context, layer: layer.layer }).pipe(
+      Effect.map(({ value }) => ({ layer, landofile: value })),
+    );
+  });
+  const session = yield* createIncludeResolutionSession({ appRoot, readOnly: true });
+  const { document } = yield* composePreparedLayers(prepared, context, { session, projectFiles });
+  return document.value;
 }, Effect.scoped);

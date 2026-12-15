@@ -177,7 +177,12 @@ test("rejects aliases that compete for the same template flag", async () => {
   });
 });
 
-test.each([encode("{{ env.HOME }}"), encode("{{ unknown }}"), new Uint8Array([0xff])])(
+test.each([
+  encode("{{ env.HOME }}"),
+  encode('{{ fs.exists("input.txt") }}'),
+  encode("{{ unknown }}"),
+  new Uint8Array([0xff]),
+])(
   "does not interpolate host data, invent missing values, or silently repair invalid UTF-8 (%#)",
   async (input) => {
     const { root, files } = await fixture();

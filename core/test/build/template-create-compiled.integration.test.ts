@@ -276,6 +276,28 @@ test("explicit local create reports a pending file update and preserves the inte
 }, 60_000);
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
+  test("does not read caller files as project context for a missing destination", async () => {
+    await using site = await fixture();
+    await site.manifest("");
+    await writeFile(join(site.root, "input.txt"), "caller");
+    await writeFile(join(site.root, "starter", "input.txt"), "template");
+    await site.file(
+      "README.md.tmpl",
+      '{{ if fs.exists("input.txt") }}{{ text(load("input.txt")) }}{{ else }}' +
+        '{{ default(project.landofile.name, "new") }}:{{ length(glob("**/*.txt")) }}{{ end }}\n',
+    );
+    const preview = await site.run(0, "create", "site-news", "--dry-run", "--yes");
+    const validation = await site.run(0, "templates:validate", "site-news", "--yes");
+    expect(validation.result).toEqual(preview.result);
+    expect(preview.result.files).toEqual([
+      expect.objectContaining({ path: "README.md", action: "render", digest: sha256Hex("new:0\n") }),
+    ]);
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("new:0\n");
+  }, 60_000);
+
   test("rejects conflicting preview modes before resolving any template source", async () => {
     await using site = await fixture();
     for (const template of ["./missing-starter", "drupal-module", "https://example.invalid/starter.git"]) {

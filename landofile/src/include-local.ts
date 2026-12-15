@@ -2,6 +2,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import {
   type FragmentResult,
   type NormalizedInclude,
+  type ProjectIncludeReader,
   type ResolveContext,
   requiredPorts,
 } from "./include-context.ts";
@@ -44,6 +45,31 @@ const assertUserIncludeLexicalPath = (root: string, candidate: string, source: s
       remediation: "Use an include path that stays inside the user includes root.",
     });
 };
+const localFragment = (
+  root: string,
+  source: string,
+  filePath: string,
+  snapshot: SourceFileSnapshot,
+  userOwned: boolean,
+): FragmentResult => {
+  const userId = `user:${relative(root, filePath).replace(/\\/gu, "/")}`;
+  return {
+    sourceId: userOwned ? userId : filePath,
+    inventoryId: userOwned ? userId : `local:${relative(root, filePath).replace(/\\/gu, "/")}`,
+    authoredSource: source,
+    ...snapshot,
+    filePath,
+    root: dirname(filePath),
+    userOwned,
+    locked: false,
+  };
+};
+
+export const fetchProjectLocal = (source: string, ctx: ResolveContext, read: ProjectIncludeReader) => {
+  const snapshot = read(ctx.sourceRoot, source);
+  return localFragment(ctx.appRoot, source, snapshot.filePath, snapshot, false);
+};
+
 export const fetchLocal = async (entry: NormalizedInclude, ctx: ResolveContext): Promise<FragmentResult> => {
   const source = ctx.userOwned ? userIncludeSubpath(`user:${entry.source}`) : entry.source;
   const candidate = isAbsolute(source) ? source : resolve(ctx.sourceRoot, source);
@@ -55,17 +81,13 @@ export const fetchLocal = async (entry: NormalizedInclude, ctx: ResolveContext):
     entry.source,
     ctx.userOwned ? "user includes root" : "app root",
   );
-  const userId = `user:${relative(root, filePath).replace(/\\/gu, "/")}`;
-  return {
-    sourceId: ctx.userOwned ? userId : filePath,
-    inventoryId: ctx.userOwned ? userId : `local:${relative(root, filePath).replace(/\\/gu, "/")}`,
-    authoredSource: entry.source,
-    ...(await readFragment(filePath, entry.source)),
+  return localFragment(
+    root,
+    entry.source,
     filePath,
-    root: dirname(filePath),
-    userOwned: ctx.userOwned,
-    locked: false,
-  };
+    await readFragment(filePath, entry.source),
+    ctx.userOwned,
+  );
 };
 export const fetchUser = async (entry: NormalizedInclude, ctx: ResolveContext): Promise<FragmentResult> => {
   const root = requiredPorts(ctx).resolveUserIncludesDir();

@@ -2,33 +2,38 @@ import { type ExpressionAnalysis, analyzeExpression, isTemplate } from "./analys
 import type { ExpressionNode, ExpressionTemplate, PathSegment } from "./ast.ts";
 import { PURE_EXPRESSION_HELPER_NAMES } from "./evaluator.ts";
 
-const readsOnly = (analysis: ExpressionAnalysis, allowed: ReadonlyArray<string>): boolean => {
+const readsOnly = (
+  analysis: ExpressionAnalysis,
+  allowed: ReadonlyArray<string>,
+  helpers: ReadonlySet<string>,
+): boolean => {
   if (!analysis.dispatchKnown) return false;
   const allowedSet = new Set(allowed);
   for (const scope of analysis.scopes) if (!allowedSet.has(scope)) return false;
-  for (const callee of analysis.callees) if (!PURE_EXPRESSION_HELPER_NAMES.has(callee)) return false;
+  for (const callee of analysis.callees)
+    if (!PURE_EXPRESSION_HELPER_NAMES.has(callee) && !helpers.has(callee)) return false;
   return true;
 };
 
+const noAdditionalHelpers = new Set<string>();
+
 /**
  * True when a parsed template or expression only reads the given context scopes
- * and calls only pure helpers.
+ * and calls only the pure helpers and any explicitly admitted helpers.
  *
- * Literal text and template concatenation are always allowed. A helper that
- * reaches the host - `load`, `import`, `which`, `fs.*` and friends - is never
- * allowed, because those are capabilities rather than context reads. An unknown
- * callee is treated the same way: a caller that defers on this predicate would
- * otherwise keep executable syntax in an accepted document instead of failing.
+ * Literal text and template concatenation are always allowed. Effectful
+ * capabilities are refused unless the caller explicitly admits named helpers.
  */
 export const expressionTouchesOnlyScopes = (
   ast: ExpressionTemplate | ExpressionNode,
   allowed: ReadonlyArray<string>,
+  helpers: ReadonlySet<string> = noAdditionalHelpers,
 ): boolean => {
   const analysis = analyzeExpression(ast);
   return (
     analysis.shellParameters.length === 0 &&
     analysis.secretReferences.length === 0 &&
-    readsOnly(analysis, allowed)
+    readsOnly(analysis, allowed, helpers)
   );
 };
 
@@ -49,7 +54,7 @@ export const expressionTouchesOnlyScopes = (
 export const expressionInterpolationsTouchOnlyScopes = (
   ast: ExpressionTemplate | ExpressionNode,
   allowed: ReadonlyArray<string>,
-): boolean => readsOnly(analyzeExpression(ast), allowed);
+): boolean => readsOnly(analyzeExpression(ast), allowed, noAdditionalHelpers);
 
 /**
  * The members a parsed template or expression reads under one scope, e.g. the

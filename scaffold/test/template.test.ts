@@ -393,11 +393,11 @@ test.each([
   "{{ answers[answers.index] }}",
   "{{ answers.choices[answers.index] }}",
   '{{ split("a,b", ",")[answers.index] }}',
-  "{{ project.name }}",
+  "{{ secrets.project }}",
   "{{ host.os }}",
   "{{ destination.path }}",
   "{{ values.enabled }}",
-  '{{ fs.exists("sample.txt") }}',
+  '{{ fs.size("sample.txt") }}',
   "${HOME}",
   "${secret:sample}",
 ])("rejects disallowed check expressions at their declared index: %s", (expression) => {

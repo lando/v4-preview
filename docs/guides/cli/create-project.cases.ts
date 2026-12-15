@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
@@ -105,6 +105,61 @@ const prepareStarter = Effect.fnUntraced(function* (
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "template-project-context",
+    reason: "Preview and validate a missing destination without reading from the working directory.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: Inspect the destination
+version: 1.0.0
+`;
+        const { root, setManifest, invoke } = yield* prepareStarter(context, manifest, {});
+        const occupied = join(root, "occupied");
+        yield* Effect.promise(async () => {
+          await mkdir(occupied);
+          for (const [directory, marker] of [
+            [root, "caller"],
+            [join(root, "starter"), "template"],
+            [occupied, "destination"],
+          ] as const) {
+            await writeFile(join(directory, ".lando.yml"), `name: ${marker}\n`);
+            await writeFile(join(directory, "input.txt"), marker);
+          }
+          await writeFile(
+            join(root, "starter", "files", "README.md.tmpl"),
+            '{{ if fs.exists("input.txt") }}{{ text(load("input.txt")) }}{{ else }}' +
+              '{{ default(project.landofile.name, "new") }}:{{ length(glob("**/*.txt")) }}{{ end }}\n',
+          );
+        });
+        const { result: preview } = yield* invoke(0, "create", "missing", "--dry-run", "--yes");
+        const { result: validation } = yield* invoke(0, "templates:validate", "missing", "--yes");
+        expect(validation).toEqual(preview);
+        expect(preview).toMatchObject({
+          mode: "new",
+          dryRun: true,
+          started: false,
+          files: [{ path: "README.md", action: "render", digest: sha256Hex("new:0\n") }],
+        });
+        yield* expectMissing(join(root, "missing"));
+
+        expect((yield* invoke(1, "create", "occupied", "--yes")).error._tag).toBe("TemplateConflictError");
+        yield* Effect.promise(async () => {
+          expect((await readdir(occupied)).sort()).toEqual([".lando.yml", "input.txt"]);
+          expect(await readFile(join(occupied, "input.txt"), "utf8")).toBe("destination");
+          expect(await readFile(join(occupied, ".lando.yml"), "utf8")).toBe("name: destination\n");
+        });
+
+        yield* setManifest(`${manifest}target: existing\n`);
+        const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
+        expect(error._tag).toBe("TemplateTargetError");
+        yield* expectMissing(join(root, "missing"));
+      }),
+  },
   {
     id: "nested-template-answers",
     reason: "Answer parent and child questions independently.",

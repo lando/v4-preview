@@ -445,6 +445,12 @@ requires:
 
 Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. Git templates and templates that use `extends` don't accept a `requires` block.
 
+## Read the destination, not the template directory
+
+For a local or bundled template, project expressions refer to the destination you pass to `lando create`. When that directory doesn't exist, `project.landofile` has no value, `fs.exists("input.txt")` is false, and `glob("**/*.txt")` is empty. Guard file reads with an existence check. Lando doesn't fall back to files beside `template.yml` or in the directory you ran the command from.
+
+Both `--dry-run` and `lando templates:validate` leave the destination unchanged. Project expressions don't enable `--add` or change what a Git template can read.
+
 ## Preview a Git template
 
 Replace the URL below with your template's Git URL. This lists the questions and output paths before you answer anything:

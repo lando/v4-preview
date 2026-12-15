@@ -1,5 +1,8 @@
 import { Effect, Result } from "effect";
-import { makeWholeFileExpressionEvaluator } from "../expressions/evaluator.ts";
+import {
+  type EvaluateExpressionOptions,
+  makeWholeFileExpressionEvaluator,
+} from "../expressions/evaluator.ts";
 import type { ExpressionContext, ExpressionNode } from "../expressions/index.ts";
 import { isReservedValueIdentifier, parseExpressionNodeEither } from "../expressions/parser.ts";
 import { scanInterpolationEnd, startsWithBlockKeyword } from "../expressions/tag-scanner.ts";
@@ -174,7 +177,12 @@ function parse(source: string, id: string): Node[] {
   return root;
 }
 
-function render(nodes: Node[], context: TemplateRenderContext, id: string): string {
+function render(
+  nodes: Node[],
+  context: TemplateRenderContext,
+  id: string,
+  helpers: EvaluateExpressionOptions["helperOverrides"],
+): string {
   // Auxiliary templates receive precisely their caller-supplied scopes; the
   // implicit host environment is available only to Landofile rendering.
   const base: Record<string, unknown> = Object.create(null);
@@ -195,7 +203,7 @@ function render(nodes: Node[], context: TemplateRenderContext, id: string): stri
   const authoredShellOpeners = context.scope === "landofile" ? new Set<number>() : undefined;
   let steps = 0;
   let bytes = 0;
-  const evaluateExpression = makeWholeFileExpressionEvaluator(budget, id);
+  const evaluateExpression = makeWholeFileExpressionEvaluator(budget, id, helpers);
   const evaluate = (
     expr: Expr,
     bindings: Record<string, unknown>,
@@ -263,15 +271,19 @@ function render(nodes: Node[], context: TemplateRenderContext, id: string): stri
   );
 }
 
-export const landoTemplateEngine: TemplateEngine = {
+export const landoTemplateEngine = {
   id: "lando",
   extensions: [".tmpl"],
   capabilities: { wholeFile: true, stringInterpolation: true, partials: false, unsafe: false },
-  compile(input) {
+  compile(input, helpers?: EvaluateExpressionOptions["helperOverrides"]) {
     return Effect.try({
       try: () => {
         const nodes = parse(input.source, input.id);
-        return { engineId: "lando", sourceId: input.id, run: (context) => render(nodes, context, input.id) };
+        return {
+          engineId: "lando",
+          sourceId: input.id,
+          run: (context: TemplateRenderContext) => render(nodes, context, input.id, helpers),
+        };
       },
       catch: (cause) =>
         new TemplateCompileError({
@@ -298,4 +310,4 @@ export const landoTemplateEngine: TemplateEngine = {
         }),
     });
   },
-};
+} satisfies TemplateEngine;
