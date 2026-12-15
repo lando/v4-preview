@@ -734,6 +734,119 @@ describe("makeAppliedPlanServiceList", () => {
     expect(discoverCalls).toBe(2);
   });
 
+  const plannedWebLabels = {
+    "dev.lando.app": "planned-app",
+    "dev.lando.service": "web",
+    "dev.lando.app-root": "/tmp/planned-app",
+  };
+  const orphanLabels = {
+    "dev.lando.app": "orphan",
+    "dev.lando.service": "db",
+    "dev.lando.app-root": "/tmp/orphan",
+  };
+  // One planned container and one no plan accounts for; `inspect` answers each by its request path.
+  const inventoryApi = (inspect: (path: string) => { readonly status: number; readonly body: string }) => {
+    const paths: string[] = [];
+    const api: EngineHttpApi = {
+      request: (req) =>
+        Effect.sync(() => {
+          paths.push(req.path);
+          if (!req.path.startsWith("/containers/json")) return inspect(req.path);
+          return {
+            status: 200,
+            body: JSON.stringify([
+              {
+                Id: "cid-planned",
+                Names: ["/lando-planned-app--web"],
+                State: "running",
+                Labels: plannedWebLabels,
+              },
+              { Id: "cid-orphan", Names: ["/lando-orphan--db"], State: "exited", Labels: orphanLabels },
+            ]),
+          };
+        }),
+    };
+    return { api, paths };
+  };
+  const orphanInspect = JSON.stringify({
+    Id: "cid-orphan",
+    Config: { Labels: orphanLabels, StopSignal: "SIGINT", StopTimeout: 30 },
+    NetworkSettings: { Ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] } },
+    Mounts: [{ Type: "volume", Name: "orphan-data", Destination: "/var/lib/data", RW: true }],
+  });
+
+  test("fills an unplanned row from the inspection of its own container id", async () => {
+    // Given: the orphan's id and its name would resolve to different containers.
+    const { api, paths } = inventoryApi((path) =>
+      path === "/containers/cid-orphan/json"
+        ? { status: 200, body: orphanInspect }
+        : { status: 404, body: "" },
+    );
+    const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed([]) });
+
+    // When
+    const rows = await Effect.runPromise(list({ includeUnplanned: true }));
+
+    // Then
+    expect(rows.find((row) => row.app === AppId.make("orphan"))).toMatchObject({
+      containerId: "cid-orphan",
+      publications: {
+        status: "present",
+        bindings: [{ port: 5432, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 15432 }],
+      },
+      mounts: {
+        status: "present",
+        mounts: [{ type: "volume", target: "/var/lib/data", source: "orphan-data", readOnly: false }],
+      },
+      stop: { signal: "SIGINT", gracePeriodSeconds: 30 },
+    });
+    expect(paths).not.toContain("/containers/lando-orphan--db/json");
+  });
+
+  test("inspects a planned container once, by its planned name, when unplanned rows are merged", async () => {
+    // Given
+    const { api, paths } = inventoryApi((path) =>
+      path === "/containers/lando-planned-app--web/json"
+        ? { status: 200, body: JSON.stringify({ Id: "cid-planned", Config: { Labels: plannedWebLabels } }) }
+        : { status: 200, body: orphanInspect },
+    );
+    const list = makeAppliedPlanServiceList({
+      api,
+      ctx,
+      providerId,
+      loadPlans: Effect.succeed([makePlan("planned-app", "web")]),
+    });
+
+    // When
+    const rows = await Effect.runPromise(list({ includeUnplanned: true }));
+
+    // Then
+    expect(rows.map((row) => row.containerId)).toEqual(["cid-planned", "cid-orphan"]);
+    expect(
+      paths.filter((path) => path !== "/containers/cid-orphan/json" && !path.startsWith("/containers/json")),
+    ).toEqual(["/containers/lando-planned-app--web/json"]);
+  });
+
+  test.each([
+    { status: 404, publications: { status: "missing" } },
+    { status: 500, publications: { status: "unknown" } },
+  ] as const)(
+    "reports an unplanned row whose inspection answers HTTP $status with publications $publications.status",
+    async ({ status, publications }) => {
+      // Given: the container disappears, or the engine fails, between the list and its inspection.
+      const { api } = inventoryApi(() => ({ status, body: '{"message":"no such container"}' }));
+      const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed([]) });
+
+      // When
+      const rows = await Effect.runPromise(list({ includeUnplanned: true }));
+
+      // Then
+      const orphan = rows.find((row) => row.app === AppId.make("orphan"));
+      expect(orphan?.publications).toEqual(publications);
+      expect(orphan).not.toHaveProperty("mounts");
+    },
+  );
+
   test("overlaps planned-service inspects and keeps rows in plan order", async () => {
     // Given: the first inspect answers only once the last one has been requested.
     const plans = [
