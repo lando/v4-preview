@@ -14,7 +14,7 @@ const cli =
     ? [process.execPath, resolve(import.meta.dir, "../../bin/lando.ts")]
     : [resolve(suppliedBinary)];
 
-async function fixture() {
+async function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-create-")));
   const starter = join(root, "starter");
   const files = join(starter, "files");
@@ -27,6 +27,7 @@ async function fixture() {
     LANDO_USER_CACHE_ROOT: join(root, "cache"),
     LANDO_USER_CONF_ROOT: join(root, "conf"),
     LANDO_USER_DATA_ROOT: dataRoot,
+    ...extraEnv,
   };
   const run = async (exit: number, command: string, template: string, ...args: string[]) => {
     const result = await runCaptured([...cli, command, template, ...args, "--format=json"], root, env);
@@ -49,6 +50,11 @@ description: Create a site
 version: 1.0.0
 ${text}`,
       ),
+    version: async () => {
+      const result = await runCaptured([resolve(suppliedBinary ?? ""), "--version"], root, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      return result.stdout.trim();
+    },
     run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
     runFor: run,
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
@@ -252,6 +258,11 @@ steps:
     ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
     ["checks", "extends: drupal-module\nchecks: []\nsteps:\n  - files: {}", "Remove child checks"],
     [
+      "requires",
+      "extends: drupal-module\nrequires:\n  lando: '^4'\nsteps:\n  - files: {}",
+      "Remove child requires",
+    ],
+    [
       "merge",
       "extends: drupal-module\nmerges:\n  - path: package.json\n    format: json\n    set: {}\nsteps:\n  - files: {}",
       "Remove child merges",
@@ -305,6 +316,9 @@ steps:
   test("names the invalid --name flag without suggesting --add", async () => {
     await using site = await fixture();
     await site.manifest("");
+    const description = await site.run(0, "templates:describe");
+    expect(description.result).not.toHaveProperty("requires");
+    expect(description.result).not.toHaveProperty("landoCompatibility");
     const body = await site.run(1, "create", "site-news", "--name", "not valid", "--yes");
     expect(body.error).toMatchObject({
       _tag: "TemplateTargetError",
@@ -605,6 +619,73 @@ values:
     expect(invalid.error.remediation).toContain("--project=site_news");
     const valid = await site.run(0, "create", "site-news", "--yes", "--dry-run", "--project=site_news");
     expect(valid.result.answers.project).toBe("site_news");
+  }, 60_000);
+
+  test("describes an incompatible requirement and checks it before the destination or questions", async () => {
+    await using site = await fixture({ LANDO_SKIP_VERSION_CONSTRAINT: "1" });
+    const version = await site.version();
+    await site.manifest(`requires:
+  lando: ">9999.0.0"
+questions:
+  - name: title
+    type: text
+    message: What is the title?
+`);
+    await site.file("README.tmpl", "{{ answers.title }}");
+    await mkdir(site.destination);
+    await writeFile(join(site.destination, "keep.txt"), "keep");
+    for (const [command, args] of [
+      ["templates:describe", []],
+      ["create", ["site-news", "--describe"]],
+    ] as const) {
+      const description = await site.run(0, command, ...args);
+      expect(description.result).toMatchObject({
+        requires: { lando: ">9999.0.0" },
+        landoCompatibility: { runningVersion: version, satisfied: false },
+      });
+    }
+    for (const [command, args] of [
+      ["templates:validate", ["site-news", "--no-interactive"]],
+      ["create", ["site-news", "--yes", "--dry-run"]],
+      ["create", ["site-news", "--yes"]],
+    ] as const) {
+      const body = await site.run(1, command, ...args);
+      expect(body.error).toMatchObject({
+        _tag: "TemplateRequirementError",
+        message: expect.stringContaining("This template requires Lando >9999.0.0"),
+        remediation: expect.stringContaining("Lando version"),
+      });
+      expect(await readdir(site.destination)).toEqual(["keep.txt"]);
+      expect(await readFile(join(site.destination, "keep.txt"), "utf8")).toBe("keep");
+    }
+    const missing = await site.run(1, "create", "another-site", "--no-interactive");
+    expect(missing.error._tag).toBe("TemplateRequirementError");
+    await expect(readdir(join(site.destination, "..", "another-site"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }, 60_000);
+
+  test("a compatible Lando requirement leaves preview and publication unchanged", async () => {
+    await using site = await fixture();
+    const version = await site.version();
+    const stableVersion = version.split(/[-+]/u)[0];
+    expect(stableVersion).toMatch(/^\d+\.\d+\.\d+$/u);
+    await site.manifest(`requires:
+  lando: ">=${stableVersion}"
+`);
+    await site.file("README", "hello");
+    const description = await site.run(0, "templates:describe");
+    expect(description.result).toMatchObject({
+      requires: { lando: `>=${stableVersion}` },
+      landoCompatibility: { runningVersion: version, satisfied: true },
+    });
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    const validated = await site.run(0, "templates:validate", "site-news", "--yes");
+    expect(validated.result.files).toEqual(preview.result.files);
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("hello");
   }, 60_000);
 
   test("describes checks, validates answers without writing, and refuses before publication", async () => {
