@@ -104,7 +104,7 @@ Check the route names before starting the app:
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
   </Scenario>
-  <Scenario id="leaf-mounted-in-unbuilt-service" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="A certs: true service that runs its catalog image unbuilt still gets its leaf under /etc/lando/certs/leaf, and the image's non-root user can read the public certificate">
+  <Scenario id="leaf-mounted-in-unbuilt-service" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Leaf mounts on an unbuilt image, with non-root access to the certificate">
     <Step name="start-leaf">
       <UseFixture name="certificate-leaf" />
       <Run command="lando start" />

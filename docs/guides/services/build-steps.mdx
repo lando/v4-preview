@@ -631,7 +631,7 @@ expect(yield* Effect.promise(() => leaks(config.result.value))).toEqual([]);
     </Step>
   </Scenario>
 
-  <Scenario id="catalog-image-runs-unbuilt-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="On a real runtime a stock service with no image steps runs its catalog image unbuilt while a service with an artifact step still builds">
+  <Scenario id="catalog-image-runs-unbuilt-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Catalog image reuse and authored build output on a real runtime">
     <Step name="start-catalog-image-live">
       <UseFixture name="build-steps-catalog-image-live" />
       <Run command="lando start" />

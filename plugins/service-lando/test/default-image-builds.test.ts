@@ -9,10 +9,10 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
-import { LandofileShape, ServiceName } from "@lando/sdk/schema";
+import { ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
-import { Effect, Layer, Predicate, Schema } from "effect";
+import { Effect, Layer, Predicate } from "effect";
 
 import { serviceTypes } from "../src/index.ts";
 
@@ -36,13 +36,12 @@ const TOMCAT = [
   "service-lando.tomcat:root-context", // ROOT context pointing at the webroot
 ] as const;
 const STATIC_NGINX = ["service-lando.http-errors:pages", "service-lando.nginx:default-site"] as const;
-const OWN_DATA_TREES = ["lando.storage:own-data-trees"] as const; // data-volume ownership for the service user
-const NODE = ["service-lando.node-package-cache:preload"] as const; // package-cache root 0:0 1777 and preload script, #3654
+const OWN_DATA_TREES = ["lando.storage:own-data-trees"] as const; // Prepare persisted data for the service user.
+const NODE = ["service-lando.node-package-cache:preload"] as const; // Shared cache permissions and per-user cache selection (#3654).
 
 /**
- * Stock service types that build a derived image at default config, and the image
- * steps that force it. Every other type must run its published image unbuilt: a
- * derived build costs each user a layer build per service on first start.
+ * Only these types may build a derived image at default config. Budget the steps
+ * as well as the types so an already-building service cannot grow unnoticed.
  */
 const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>> = {
   adminer: ["service-lando.adminer"], // Adminer login plugin file
@@ -54,7 +53,7 @@ const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>
   mssql: OWN_DATA_TREES,
   "mssql:2019": OWN_DATA_TREES,
   "mssql:2022": OWN_DATA_TREES,
-  nginx: [...STATIC_NGINX, ...LOG_REDIRECTS], // error pages, default site, logs to stdout/stderr
+  nginx: [...STATIC_NGINX, ...LOG_REDIRECTS],
   node: NODE,
   "node:22": NODE,
   "node:24": NODE,
@@ -87,69 +86,39 @@ const capabilities = {
   projectUserMapping: "userns-keep-id" as const,
 };
 
-// The smallest app each type plans in: raw bases and MinIO ship no default image,
-// and admin UIs and Varnish refuse to plan without a sibling to serve.
-const companions = (family: string): Readonly<Record<string, unknown>> => {
-  switch (family) {
+// Supply only the inputs the catalog does not default.
+const servicesFor = (type: string): Readonly<Record<string, unknown>> => {
+  const svc = { type };
+  switch (type.split(":")[0]) {
     case "adminer":
     case "phpmyadmin":
-      return { db: { type: "mariadb" } };
+      return { db: { type: "mariadb" }, svc };
     case "varnish":
-      return { web: { type: "nginx" } };
-    default:
-      return {};
-  }
-};
-const defaultConfig = (family: string): Readonly<Record<string, unknown>> => {
-  switch (family) {
+      return { web: { type: "nginx" }, svc: { ...svc, backend: "web" } };
     case "compose":
     case "lando":
-      return { image: "docker.io/library/alpine:3.20" };
+      return { svc: { ...svc, image: "docker.io/library/alpine:3.20" } };
     case "minio":
-      return { image: "quay.io/minio/minio:latest" };
-    case "varnish":
-      return { backend: "web" };
+      return { svc: { ...svc, image: "quay.io/minio/minio:latest" } };
     default:
-      return {};
+      return { svc };
   }
 };
 
 let appRoot = "";
 beforeAll(async () => {
   appRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-default-image-builds-")));
-  // A bare `node` type infers its version from the project; every other type ignores this file.
+  // The unversioned `node` type needs a project version hint.
   await writeFile(join(appRoot, ".nvmrc"), "22\n");
 });
 afterAll(() => rm(appRoot, { recursive: true, force: true }));
 
-const familyOf = (typeId: string): string => typeId.split(":")[0] ?? typeId;
-
 const imageStepIds = async (typeId: string): Promise<ReadonlyArray<string> | undefined> => {
-  const document = Schema.decodeUnknownSync(LandofileShape)({
-    name: "default-image-builds",
-    services: {
-      ...companions(familyOf(typeId)),
-      svc: { type: typeId, ...defaultConfig(familyOf(typeId)) },
-    },
-  });
-  const landofile = Effect.runSync(
-    loadAuthoredDocuments(
-      [{ file: `${appRoot}/.lando.yml`, value: Schema.encodeSync(LandofileShape)(document) }],
-      { appRoot, file: `${appRoot}/.lando.yml` },
-    ),
-  );
+  const file = join(appRoot, ".lando.yml");
+  const document = { name: "default-image-builds", services: servicesFor(typeId) };
   const plan = await Effect.runPromise(
-    planWithCapabilities(landofile, capabilities).pipe(
-      Effect.tapError((e) =>
-        Effect.sync(() =>
-          console.log(
-            "PLANFAIL",
-            typeId,
-            e.message,
-            JSON.stringify((e as { issues?: unknown }).issues ?? ""),
-          ),
-        ),
-      ),
+    loadAuthoredDocuments([{ file, value: document }], { appRoot, file }).pipe(
+      Effect.flatMap((landofile) => planWithCapabilities(landofile, capabilities)),
       Effect.provide(
         AppPlannerLayer.layer.pipe(
           Layer.provide(Layer.merge(Layer.succeed(PathsService, makeLandoPaths()), BunFileSystem.layer)),
@@ -157,7 +126,9 @@ const imageStepIds = async (typeId: string): Promise<ReadonlyArray<string> | und
       ),
       Effect.provide(PluginRegistryLayer.layer),
     ),
-  );
+  ).catch((cause: unknown) => {
+    throw new Error(`Could not plan service type ${typeId}`, { cause });
+  });
   const service = plan.services[ServiceName.make("svc")];
   if (service === undefined) throw new Error(`Planning ${typeId} produced no svc service.`);
   if (!dispatchesArtifactBuild(service)) return undefined;
@@ -180,6 +151,6 @@ test("stock service types build a derived image at default config only within th
   // Then only budgeted types build, and only with their budgeted steps.
   expect(
     building,
-    "A stock service type's default image build changed. Make the new image step conditional or deliver its files through a mount, so default services keep running their published image; or, if the build is necessary, record the type and its step ids in DEFAULT_IMAGE_BUILD_BUDGET with a one-line reason for review.",
+    "Default image builds changed. Avoid new build steps where a mount or a conditional step suffices. If the change is intentional, update the budget with the reason.",
   ).toEqual(DEFAULT_IMAGE_BUILD_BUDGET);
 });

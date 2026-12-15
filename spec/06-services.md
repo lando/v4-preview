@@ -523,7 +523,7 @@ Remote consumers MUST reuse named per-service, per-key environment overrides at 
 - The calling scope MUST own override values, secret references, and consumers. Overrides MUST replace only named keys and MUST NOT enter the reusable plan, Landofile, caches, or future-start state. Standalone pull cannot retain secrets for another process's start.
 - Invocation-only overrides MUST end with that execution. Start-time secrets MAY be visible to the provider and in its container configuration; Lando MUST NOT promise that removing an in-memory map erases them. Session consumers MUST be stopped/removed at closure, and tether MUST independently revoke forwarding before teardown (§10.12.5).
 
-A `lando` service starts with the image's environment defaults, and the planned create environment overrides them. `app:info --create-config` lists the variables Lando adds at creation (§6.10). An invocation that forwards environment (`app:exec`, `app:ssh`, `app:shell --service`, `providerExec` tooling) layers its own values over the create environment in the precedence §6.9.1 defines. Neither the service process nor an exec receives an environment file or shell fragments that Lando sources, and explicit argv stays unwrapped. A login shell runs its own profiles, which include the helper profile stub and the service-environment snapshot of §6.4. A build step or script that needs the distribution or its package manager reads the image's own `/etc/os-release`.
+For a `lando` service, the planned create environment overrides the image defaults. `app:info --create-config` lists the variables Lando adds at creation (§6.10). Execution-time overrides apply on top in the order defined in §6.9.1. Lando neither sources environment files for service processes or execs nor wraps explicit argv. Eligible login shells can recover the create environment through the helper profile and snapshot (§6.4). Build steps and scripts can identify the distribution from the image's `/etc/os-release`, when present.
 
 Raw `l337` services receive only authored Compose-level environment, plus `LANDO_HOST_IP` when host reachability applies. Raw `compose` binds, including an explicitly enabled app bind, have no implicit excludes. The fixed transport rule for `.git` still applies to accelerated app binds (§6.4).
 
@@ -1035,7 +1035,7 @@ Within an artifact build, project-user image renumbering precedes service featur
 
 `redirect` log-source steps (§6.14.3) create each distinct parent directory once, before the first link into it.
 
-An image-phase build step's `command` is a shell string or an argv array of strings (`CommandSpec`). A provider that receives any other shape for a step it would build MUST fail the build with `ProviderInternalError` and MUST NOT skip the step.
+An image-phase build step's `command` is a shell string or an argv array of strings (`CommandSpec`). If a step scheduled for the image build has a missing or malformed `command`, the provider MUST fail the build with `ProviderInternalError`, not skip the step.
 
 The `authored-` build-step ID prefix is reserved for steps lowered from the Landofile. Service features that claim this prefix MUST fail composition with `ServiceFeatureError` and remediation to rename the step.
 
