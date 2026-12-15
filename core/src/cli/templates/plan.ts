@@ -64,6 +64,7 @@ const outputPath = Effect.fnUntraced(function* (path: string, scopes: TemplateSc
 export const planFiles = Effect.fn("Template.planFiles")(function* (
   template: Effect.Success<ReturnType<typeof loadTemplate>>,
   scopes: TemplateScopes,
+  verifyOutput: typeof checkOutput = checkOutput,
 ) {
   const { source } = template;
   const parent = template.kind === "local" ? template.parent : undefined;
@@ -119,7 +120,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (path === undefined) continue;
       const previous = outputs.get(path);
       if (previous && !replace) return yield* Effect.fail(conflict(path));
-      yield* checkOutput(scopes.destination.path, path);
+      yield* verifyOutput(scopes.destination.path, path);
       let bytes: Uint8Array;
       if (origin.kind === "local") {
         bytes = yield* readBytes(join(origin.root, directory, file));
@@ -142,7 +143,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (source.assignments[i] !== index) continue;
       const path = yield* outputPath(merge.path, scopes);
       if (path === undefined) continue;
-      yield* checkOutput(scopes.destination.path, path);
+      yield* verifyOutput(scopes.destination.path, path);
       const bytes = outputs.get(path)?.content;
       const text = bytes ? yield* utf8(bytes) : undefined;
       const result = yield* mergeContent({ ...merge, path }, text, `${source.id}:${scopes.instance}`);

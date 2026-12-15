@@ -110,10 +110,12 @@ describe.skipIf(suppliedBinary === undefined)("compiled plugin authoring journey
     await mkdir(app);
     const scaffold = Schema.decodeUnknownSync(scaffoldSchema)(
       await runJson([
-        "meta:plugin:new",
-        "@acme/lando-plugin-demo",
+        "create",
+        "plugin",
         ".",
-        "--template",
+        "--package",
+        "@acme/lando-plugin-demo",
+        "--variant",
         "bare",
         "--cspace",
         "acme",
@@ -123,7 +125,7 @@ describe.skipIf(suppliedBinary === undefined)("compiled plugin authoring journey
       ]),
     );
     expect(await realpath(scaffold.result.destination)).toBe(await realpath(app));
-    scaffoldedFiles = scaffold.result.files;
+    scaffoldedFiles = scaffold.result.files.map(({ path }) => path);
     scaffoldedTestSource = await readFile(join(app, "test/plugin.test.ts"), "utf8");
     sdkVersion = (await installedVersion(app, "@lando/sdk")) ?? "";
     for (const name of ["test", "build", "publish", "fresh-publish"]) {

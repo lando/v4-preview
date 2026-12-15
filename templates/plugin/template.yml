@@ -1,0 +1,49 @@
+id: plugin
+title: Lando plugin
+description: Create a standalone Lando v4 plugin with its local authoring kit.
+version: 0.1.0
+questions:
+  - name: package
+    type: text
+    message: Plugin package name
+    default: '{{ destination.name }}'
+    validate:
+      pattern: "^(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$"
+      message: Enter a lowercase package name such as @acme/lando-plugin-demo.
+  - name: variant
+    type: select
+    message: Plugin variant
+    default: bare
+    choices:
+      - value: bare
+        label: Bare
+      - value: service-type
+        label: Service type
+      - value: provider
+        label: Provider
+      - value: tooling-engine
+        label: Tooling engine
+      - value: template-engine
+        label: Template engine
+      - value: route-filter
+        label: Route filter
+      - value: config-translator
+        label: Config translator
+      - value: recipe
+        label: Recipe
+  - name: cspace
+    type: text
+    message: Contribution namespace
+    default: lando
+    validate:
+      pattern: "^[a-z][a-z0-9-]*$"
+      message: Start with a lowercase letter and use only lowercase letters, digits and hyphens.
+  - name: description
+    type: text
+    message: Plugin description
+    default: '{{ answers.package }} plugin'
+    validate:
+      pattern: "\\S"
+      message: Enter a description.
+steps:
+  - files: {}

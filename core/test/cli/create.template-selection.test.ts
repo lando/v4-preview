@@ -215,3 +215,30 @@ test("refuses --add before showing the picker", async () => {
   expect(run.selections).toEqual([]);
   expect(await site.contents()).toEqual(before);
 });
+
+test("picks the bundled plugin and collects its ordinary questions interactively", async () => {
+  await using site = await fixture();
+  const preview = await site.run(
+    ["--dry-run"],
+    ["plugin", "my-plugin", "@acme/lando-plugin-example", "provider", "interactive", "Interactive plugin"],
+  );
+  expect(preview.result).toMatchObject({
+    _tag: "Success",
+    success: {
+      id: "plugin",
+      source: "bundled",
+      dryRun: true,
+      destination: join(site.cwd, "my-plugin"),
+      answers: {
+        package: "@acme/lando-plugin-example",
+        variant: "provider",
+        cspace: "interactive",
+        description: "Interactive plugin",
+      },
+    },
+  });
+  expect(preview.selections[0]).toMatchObject({
+    choices: expect.arrayContaining([{ value: "plugin", label: "Lando plugin (plugin)" }]),
+  });
+  expect(await site.contents()).not.toContain("my-plugin");
+});

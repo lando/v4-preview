@@ -8,11 +8,12 @@ tags: [docs, cli, template, git]
 
 # Create project files from a template
 
-`lando create` writes files from a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview either without approval. Writing files from Git requires your approval each time.
+`lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires your approval each time.
 
 Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
-In a script, run `lando templates` to list bundled IDs and pass one to `lando create`. See
-[Create a Drupal module](../../../templates/drupal-module/README.mdx) for an example.
+In a script, run `lando templates` to list bundled IDs and pass one to `lando create`.
+For example, [create a Drupal module](../../../templates/drupal-module/README.mdx)
+or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
 
@@ -235,7 +236,7 @@ Open `my-site/README.md` and check for `Run the browser tests.` If the destinati
 
 ## Add files to a bundled template
 
-If you only need to add a few files, use a bundled template as the starting point. Create `team-module/template.yml`:
+To add files to the bundled `drupal-module` template, create `team-module/template.yml`. The `plugin` template needs the authoring kit bundled with Lando and cannot be used as a parent.
 
 ```yaml
 id: team-module
