@@ -323,7 +323,7 @@ The §5.3.1 registry evidence members (`appliedPlansFor`, `resolveAppliedPlan`, 
 | `composeKnobs` | Exact supported preserved container-runtime knobs. `deploy.resources` covers `limits.memory`, `limits.cpus`, `limits.pids`, and `reservations.memory`. `deploy.resources.reservations.devices` is a separate knob declaration. `pull_policy` is normalized acquisition intent and is not a knob. Optional `withheld` entries name undeclared knobs with the host remediation that would enable them. |
 | `composeServiceFields` | Exact supported preserved service field families. |
 | `authoredNetworks` | Optional boolean for normalized authored network attachments and aliases; omission means unsupported. |
-| `internalNetwork` | Optional boolean: creates internal-only bridge networks with no direct outbound IPv4 or IPv6 internet route AND whose embedded container DNS does not forward external names (preventing DNS-query exfiltration on `egress.policy: "allowlist" \| "none"` sandboxes, §24.4). Omission means unsupported, and planning MUST fail closed with `CapabilityError` rather than starting an unisolated sandbox. Verified by a live negative IPv4/IPv6 and external-DNS probe in the provider contract suite (§13.1). |
+| `internalNetwork` | Optional boolean: creates internal-only bridge networks with no direct outbound IPv4 or IPv6 internet route, no external-DNS forwarding from embedded container DNS, and no reachable host-gateway address on the internal bridge (§6.2.8, §10.1). Providers MUST declare it only when all three hold on the live engine (Docker Engine 28+ with `gateway_mode_ipv4`/`gateway_mode_ipv6=isolated`, or rootless Podman/netavark; engines whose internal bridge retains a reachable host gateway, including Docker without isolated gateway mode and rootful Podman/netavark, MUST NOT declare it). Omission means unsupported, and planning MUST fail closed with `CapabilityError` rather than starting an unisolated service. Verified by live negative IPv4, IPv6, external-DNS, and host-gateway probes in the provider contract suite (§13.1). |
 | `composeProjectFields` | Exact supported preserved project fields. |
 | `composePreservedPaths` | Exact supported preserved descendant paths. |
 | `volumeSnapshot` | Volume snapshots are `native` or `none`. DataMover owns copy-mode volume archives. |
@@ -389,6 +389,7 @@ The seam decides which shape it takes. A parameter that only lowers, addresses, 
 | `endpoints`, `routes` | Service listeners and references to app routes. |
 | `dependsOn` | Planned service dependencies. |
 | `healthcheck`, `readiness`, `readinessSource`, `certs`, `hostAliases` | Independent native health and lifecycle readiness, readiness provenance, certificate, and supported host-reachability intent. |
+| `egress` | Optional `ServiceEgressPlan` (`open`, `none`, or `allowlist` with allowlist hosts, private CIDRs, and secret-reference credential rules, never resolved secret bytes; §6.2.8, §10.15). Fresh plans always stamp it; absence on historical applied records means `open`. |
 | `metadata` | Provider-neutral planning metadata. |
 | `extensions` | Namespaced extension data, including preserved provider intent and engine-owned planning or applied metadata. |
 
@@ -405,7 +406,7 @@ The rows below describe `AppPlan`; `AppPlanBase` is the same fields without `eve
 | `primaryService` | Optional elected app primary (§6.2.5). A selected slice keeps the app-wide name even when that service is outside the slice; an applied record keeps it only while the record holds that service. |
 | `routes` | Planner-resolved routes with explicit backend service, protocol, and port. |
 | `stores` | Provider-neutral storage intent. |
-| `networking` | Explicit per-app bridge (or `null`), optional shared-network membership with service aliases, and the authored networks services join (§10.1). |
+| `networking` | Explicit per-app bridge (or `null`), optional internal-only isolation network (`isolationNetwork`), optional shared-network membership with authoritative member aliases, and the authored networks services join (§10.1). |
 | `events` | Required. `CompiledEventStep` actions with provenance, source indices, and plan-time dispositions (§8.5.7), in host-then-project order; a desired plan with no steps carries `{}`. Conditions, selectors, deferred actions, and expressions are still evaluated at invocation. Not a field of `AppPlanBase` or `AppliedAppPlan`. |
 | `committedLiteralDigests` | Sorted SHA-256 digests of committed sensitive Landofile literals. Sensitive values with those bytes are redacted as whole tokens (§3.7). Value-free and recomputed on every planning pass, including cache hits. |
 | `metadata` | App planning metadata. |
