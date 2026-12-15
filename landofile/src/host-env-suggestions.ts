@@ -14,13 +14,14 @@ export const hostEnvMember = (key: string): string | undefined => {
     : undefined;
 };
 
-const BARE_SHELL_PARAMETER = /^\$([A-Za-z_][A-Za-z0-9_]*)$/u;
+export const bareShellParameterName = (value: string): string | undefined =>
+  /^\$([A-Za-z_][A-Za-z0-9_]*)$/u.exec(value)?.[1];
 
 export const bareShellParameterSuggestion = (
   value: unknown,
   path: ValidationIssuePath,
 ): string | undefined => {
-  const name = typeof value === "string" ? BARE_SHELL_PARAMETER.exec(value)?.[1] : undefined;
+  const name = typeof value === "string" ? bareShellParameterName(value) : undefined;
   if (name === undefined) return undefined;
   const host = hostEnvMember(name);
   if (host === undefined) return undefined;

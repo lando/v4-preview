@@ -1,6 +1,7 @@
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeRejections } from "./compose/rejections.ts";
+import { envShellParameterWarnings } from "./lint-env-shell-parameter.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import type { SourceDocument } from "./provenance.ts";
@@ -78,7 +79,6 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
-  if (Result.isSuccess(decoded) && rejections.length === 0 && unsupported.length === 0) return [];
   const issues = [
     ...rejections.map(rejectionViolation),
     ...(Result.isSuccess(decoded)
@@ -88,11 +88,14 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
         )),
     ...unsupported.map(refusalViolation),
   ];
-  return issues.map((issue) =>
-    attributeLintIssue(
-      { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
-      "fragment",
-      [source],
+  return [
+    ...issues.map((issue) =>
+      attributeLintIssue(
+        { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
+        "fragment",
+        [source],
+      ),
     ),
-  );
+    ...envShellParameterWarnings(source),
+  ];
 };

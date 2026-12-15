@@ -70,6 +70,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/app-config-lint.ts",
       "core/src/cli/commands/doctor-app-config.ts",
+      "landofile/src/lint-env-shell-parameter.ts",
       "landofile/src/local-override-git.ts",
     ],
   },
