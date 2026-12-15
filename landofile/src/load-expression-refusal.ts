@@ -1,6 +1,9 @@
-import { LandofileValidationError } from "@lando/sdk/errors";
+import { LandofileValidationError, NotImplementedError } from "@lando/sdk/errors";
+import type { AuthoredValueRefusal } from "@lando/sdk/landofile/execution-sites";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 import type { LandofileLoadSource } from "./load-expression-file.ts";
+
+type RefusalSource = Pick<LandofileLoadSource, "sourcePath" | "layer">;
 
 type ConfigPath = ReadonlyArray<string | number>;
 type SiteRule = "unsupported-expression" | "unsupported-secret-reference";
@@ -14,7 +17,7 @@ interface Refusal {
   readonly headline: string;
 }
 
-const refusal = (source: LandofileLoadSource, { headline, ...issue }: Refusal) =>
+const refusal = (source: RefusalSource, { headline, ...issue }: Refusal) =>
   new LandofileValidationError({
     file: source.sourcePath,
     message: headline,
@@ -23,7 +26,7 @@ const refusal = (source: LandofileLoadSource, { headline, ...issue }: Refusal) =
   });
 
 export const expressionRefusal = (
-  source: LandofileLoadSource,
+  source: RefusalSource,
   path: ConfigPath,
   text: {
     readonly message: string;
@@ -39,8 +42,8 @@ export const expressionRefusal = (
     headline: `${formatValidationIssuePath(path)}: ${text.message}`,
   });
 
-export const siteRefusal = (
-  source: LandofileLoadSource,
+const siteRefusal = (
+  source: RefusalSource,
   path: ConfigPath,
   {
     message,
@@ -57,3 +60,54 @@ export const unsupportedFormRefusal = (source: LandofileLoadSource, path: Config
     suggestion:
       "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope.",
   });
+
+/** The refusal for authored text the value parser cannot read, with the parser's own wording. */
+export const parseRefusal = (
+  source: RefusalSource,
+  path: ConfigPath,
+  text: { readonly message: string; readonly suggestion: string },
+) =>
+  new LandofileValidationError({
+    file: source.sourcePath,
+    message: text.message,
+    remediation: text.suggestion,
+    issues: [{ path, message: text.message, source: { file: source.sourcePath, layer: source.layer, path } }],
+  });
+
+type ValueRefusal = Exclude<AuthoredValueRefusal, { readonly reason: "deferred-scope" }>;
+
+/** The validation failure loading records for an authored value the shared decision refuses. */
+export const refusedValueError = (
+  source: RefusalSource,
+  path: ConfigPath,
+  refusal: ValueRefusal,
+): LandofileValidationError => {
+  switch (refusal.reason) {
+    case "parse":
+      return parseRefusal(source, path, refusal);
+    case "key-expression":
+    case "extra-host-key":
+    case "route-read":
+    case "service-port":
+    case "secret-reference":
+      return siteRefusal(source, path, refusal);
+    case "expression":
+      return expressionRefusal(source, path, refusal);
+    default:
+      return refusal satisfies never;
+  }
+};
+
+/** The load failure for an authored value the shared decision refuses; a planned scope is deferred. */
+export const authoredValueRefusal = (
+  source: RefusalSource,
+  path: ConfigPath,
+  refusal: AuthoredValueRefusal,
+): LandofileValidationError | NotImplementedError =>
+  refusal.reason === "deferred-scope"
+    ? new NotImplementedError({
+        commandId: "landofile.parse",
+        message: `${path.join(".")} in ${source.sourcePath}: ${refusal.message}`,
+        remediation: refusal.suggestion,
+      })
+    : refusedValueError(source, path, refusal);

@@ -1,5 +1,4 @@
 import { dirname } from "node:path";
-import { canonicalJson } from "@lando/sdk/digest";
 import type { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
 import { LandofileLoadFailure, landofileLoadFailures } from "@lando/sdk/errors";
 import {
@@ -17,6 +16,8 @@ import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagno
 import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./lint-fragments.ts";
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
+import { deferredRefusalFinding, loadIssueFinding } from "./lint-load-findings.ts";
+import { mergeLoadFindings } from "./lint-merge.ts";
 import { routerBindWarnings } from "./lint-router.ts";
 import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literals.ts";
 import { blockedLoadSkip, unavailableEntrySkips } from "./lint-skips.ts";
@@ -39,28 +40,9 @@ import { prepareLandofileValue } from "./source.ts";
 import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
 
 export { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
+export { mergeLintFindings } from "./lint-merge.ts";
 export { attributeEffectiveLintIssue, attributeLintIssue } from "./lint-source.ts";
 export { checkLocalOverrideGit } from "./local-override-git.ts";
-
-export const mergeLintFindings = (
-  findings: ReadonlyArray<ConfigLintViolation>,
-): ReadonlyArray<ConfigLintViolation> => {
-  const merged = new Map<string, ConfigLintViolation>();
-  for (const { scopes, displayPath, ...finding } of findings) {
-    const key = canonicalJson(finding);
-    const previous = merged.get(key);
-    const combined = new Set([...(previous?.scopes ?? []), ...(scopes ?? [])]);
-    const authored = previous?.displayPath ?? displayPath;
-    merged.set(key, {
-      ...finding,
-      ...(authored === undefined ? {} : { displayPath: authored }),
-      ...(previous?.scopes === undefined && scopes === undefined
-        ? {}
-        : { scopes: (["fragment", "effective"] as const).filter((scope) => combined.has(scope)) }),
-    });
-  }
-  return [...merged.values()];
-};
 
 export interface LintLandofileOptions {
   readonly cwd?: string;
@@ -250,11 +232,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
         violations.push(
           ...error.issues.map((issue) =>
             attributeLintIssue(
-              recordedFailures.includes(error) &&
-                issue.rule !== undefined &&
-                issue.rule !== "landofile.validation"
-                ? { ...issue, rule: "landofile.load", reason: issue.rule }
-                : issue,
+              recordedFailures.includes(error) ? loadIssueFinding(issue) : issue,
               "effective",
               documents,
             ),
@@ -286,35 +264,11 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       source: { file, layer, path: [] },
     });
   violations.push(
-    ...deferredRefusals.map(({ error, source }) =>
-      attributeLintIssue(
-        {
-          rule: "landofile.load",
-          reason: error._tag,
-          path: source.path,
-          source,
-          message: error.message,
-          suggestion: error.remediation,
-        },
-        "fragment",
-        documents,
-      ),
+    ...deferredRefusals.map((refusal) =>
+      attributeLintIssue(deferredRefusalFinding(refusal), "fragment", documents),
     ),
   );
-  const rejectedExpressionSources = new Set<string>();
-  for (const { rule, reason, source } of violations) {
-    if (rule === "landofile.load" && reason === "unsupported-expression" && source !== undefined)
-      rejectedExpressionSources.add(canonicalJson(source));
-  }
-  for (const { source } of deferredRefusals) rejectedExpressionSources.add(canonicalJson(source));
-  const unique = mergeLintFindings(
-    violations.filter(
-      ({ rule, source }) =>
-        rule !== "landofile.validation" ||
-        source === undefined ||
-        !rejectedExpressionSources.has(canonicalJson(source)),
-    ),
-  );
+  const unique = mergeLoadFindings(violations);
   const app = Result.isSuccess(finalized)
     ? (finalized.success.document.name ?? "")
     : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");
