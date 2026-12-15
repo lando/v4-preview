@@ -476,11 +476,23 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
       expect(destroyCalls[2]).toMatchObject({ volumes: false, removeState: true });
       expect(await directoryExists(instanceRoot)).toBe(false);
       expect(events.filter((event) => !event._tag.startsWith("task.")).map((event) => event._tag)).toEqual([
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
         "pre-global-start",
         "post-global-start",
+        "post-app-start",
+        "post-start",
+        "post-scratch-start",
+        "post-scratch-acquire",
         "pre-scratch-destroy",
+        "pre-scratch-stop",
         "pre-stop",
         "post-stop",
+        "post-scratch-stop",
         "pre-destroy",
         "post-destroy",
         "post-scratch-destroy",
