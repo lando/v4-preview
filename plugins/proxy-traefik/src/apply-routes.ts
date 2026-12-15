@@ -1,5 +1,6 @@
+import { ProxyApplyError } from "@lando/sdk/errors";
 import type { AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
-import { ServiceName } from "@lando/sdk/schema";
+import { ServiceName, certificateNameForHostname } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { planBackendTransports } from "./backend-transport.ts";
 import { ensureDashboardFile, renderTraefikDashboardConfig } from "./dashboard.ts";
@@ -33,6 +34,27 @@ export const makeRouteApplication = (
     owner: AppRouteOwner,
   ) {
     const app = owner.id;
+    const uncoverableHostnames = [
+      ...new Set(
+        nextRoutes
+          .filter(
+            (route) => route.scheme !== "http" && certificateNameForHostname(route.hostname) === undefined,
+          )
+          .map((route) => route.hostname),
+      ),
+    ];
+    if (uncoverableHostnames.length > 0) {
+      return yield* Effect.fail(
+        new ProxyApplyError({
+          message: `Traefik cannot serve HTTPS routes for ${uncoverableHostnames.join(", ")} because no TLS certificate can cover them.`,
+          proxyId: "traefik",
+          app: String(app),
+          remediation:
+            "Use scheme: http or a certificate-coverable hostname (such as app.localhost or *.app.example.test) for these routes, then retry.",
+          cause: { classification: "uncoverable-https-route", hostnames: uncoverableHostnames },
+        }),
+      );
+    }
     yield* requireOwnedRouteFile(dependencies, owner);
     const authorities =
       nextRoutes.length === 0

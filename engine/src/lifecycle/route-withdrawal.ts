@@ -1,5 +1,10 @@
 import type { ProxyApplyError, ProxyError } from "@lando/sdk/errors";
-import type { AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
+import {
+  type AppRouteOwner,
+  type LandoCommandWarning,
+  type RoutePlan,
+  certificateNameForHostname,
+} from "@lando/sdk/schema";
 import { type EventService, RouterService } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { Effect, Option, Result } from "effect";
@@ -7,6 +12,54 @@ import { Effect, Option, Result } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { reconcileRouterAppNetworks } from "./router-networks.ts";
+
+export interface PartitionedRetainedRoutes {
+  readonly servable: ReadonlyArray<RoutePlan>;
+  readonly omitted: ReadonlyArray<RoutePlan>;
+}
+
+/**
+ * Split routes for publication into the set the router can serve and the legacy HTTPS legs it
+ * cannot. Freshly planned routes of selected services are never silently downgraded; retained
+ * routes from an older applied plan omit an uncoverable HTTPS leg, downgrading `both` to `http`.
+ */
+export const partitionServableRetainedRoutes = (
+  routes: ReadonlyArray<RoutePlan>,
+  selectedServices?: ReadonlySet<string>,
+): PartitionedRetainedRoutes => {
+  const servable: RoutePlan[] = [];
+  const omitted: RoutePlan[] = [];
+  for (const route of routes) {
+    if (selectedServices?.has(String(route.service))) {
+      servable.push(route);
+    } else if (route.scheme === "http" || certificateNameForHostname(route.hostname) !== undefined) {
+      servable.push(route);
+    } else if (route.scheme === "both") {
+      servable.push({ ...route, scheme: "http" });
+      omitted.push(route);
+    } else {
+      omitted.push(route);
+    }
+  }
+  return { servable, omitted };
+};
+
+export const omittedRetainedRoutesWarning = (input: {
+  readonly owner: AppRouteOwner;
+  readonly omitted: ReadonlyArray<RoutePlan>;
+  readonly after: string;
+  readonly services: ReadonlyArray<string>;
+}): Extract<LandoCommandWarning, { code: "LANDO_ROUTES_NOT_REPUBLISHED" }> => {
+  const hostnames = [...new Set(input.omitted.map((route) => route.hostname))];
+  const downgraded = input.omitted.some((route) => route.scheme === "both");
+  return {
+    code: "LANDO_ROUTES_NOT_REPUBLISHED",
+    message: `Routes for ${input.owner.id} were not fully updated after ${input.after}: ${hostnames.join(", ")} cannot get an HTTPS certificate, so their HTTPS endpoints were omitted${downgraded ? " (both-scheme routes kept only their HTTP endpoint)" : ""}.`,
+    remediation:
+      "Use scheme: http or a certificate-coverable hostname for these routes, then restart the app.",
+    context: { owner: String(input.owner.id), stopped: input.services.join(",") },
+  };
+};
 
 /** Whether teardown actually withdrew an owner's routes; only `withdrawn` proves cleanup. */
 export type RouteWithdrawal =
@@ -83,7 +136,21 @@ export const republishRetainedRoutes = Effect.fn("Lifecycle.republishRetainedRou
   const maybeRouter = yield* Effect.serviceOption(RouterService);
   const unavailable = Option.isNone(maybeRouter) ? undefined : unavailableRouterReason(maybeRouter.value);
   if (Option.isSome(maybeRouter) && unavailable === undefined) {
-    yield* maybeRouter.value.applyRoutes(routes, owner);
+    const { servable, omitted } = partitionServableRetainedRoutes(routes);
+    yield* maybeRouter.value.applyRoutes(servable, owner);
+    if (servable.length === 0) {
+      yield* reconcileRouterAppNetworks(maybeRouter.value, { owner: String(owner.id) });
+    }
+    if (omitted.length > 0) {
+      yield* publishCommandWarnings([
+        omittedRetainedRoutesWarning({
+          owner,
+          omitted,
+          after: `stopping ${stopped.join(", ")}`,
+          services: stopped,
+        }),
+      ]);
+    }
     return;
   }
   yield* publishCommandWarnings([

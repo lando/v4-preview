@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ProxyError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  type RoutePlan,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import {
   type AppNetworkReconcile,
   EventService,
@@ -175,12 +182,29 @@ describe("router app network reconcile", () => {
     expect(warnings[0]).toMatchObject({ context: { owner: "shop", networks: "lando-shop" } });
   });
 
-  test("republishing a selected stop's routes leaves app networks alone, since applied apps did not change", async () => {
+  test("republishing a selected stop's surviving routes leaves app networks alone, since applied apps did not change", async () => {
+    const { router, calls } = recordingRouter();
+    const retained: RoutePlan = {
+      hostname: "shop.lndo.site",
+      priority: 2,
+      scheme: "http",
+      service: web.name,
+      backend: { service: web.name, protocol: "http", port: 80 },
+    };
+    await run(
+      republishRetainedRoutes([retained], shopOwner, ["web"]).pipe(
+        Effect.provideService(RouterService, router),
+      ),
+    );
+    expect(calls).toEqual(["apply routes"]);
+  });
+
+  test("republishing a selected stop's empty route set reconciles app networks", async () => {
     const { router, calls } = recordingRouter();
     await run(
       republishRetainedRoutes([], shopOwner, ["web"]).pipe(Effect.provideService(RouterService, router)),
     );
-    expect(calls).toEqual(["apply routes"]);
+    expect(calls).toEqual(["apply routes", "reconcile"]);
   });
 
   test.each([

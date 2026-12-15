@@ -42,6 +42,12 @@ const isIpv6Literal = (value: string): boolean => {
 const isCertificateName = (value: string): boolean =>
   CERTIFICATE_DNS_PATTERN.test(value) || isIpv4Literal(value) || isIpv6Literal(value);
 
+// X.509 permits a wildcard only as the whole leftmost label of a name with at least two labels
+// after it, so `*.localhost` is not a valid certificate identity even though CertificateName
+// keeps historical records carrying it decodable.
+const isX509CertificateName = (value: string): boolean =>
+  isCertificateName(value) && (!value.startsWith("*.") || value.slice(2).includes("."));
+
 export const RouteHostname = Schema.String.check(
   Schema.isPattern(ROUTE_HOSTNAME_PATTERN, {
     message:
@@ -186,14 +192,16 @@ export type RoutePathPrefix = typeof RoutePathPrefix.Type;
 /**
  * Map a route hostname to the certificate identity that covers it.
  *
- * Valid certificate names pass through. When every `*` sits in the leftmost
- * label only, the broader leftmost wildcard SAN (`*.<rest>`) covers every host
- * Traefik's `*` matcher can select. A `*` in any lower label cannot be covered
- * and returns `undefined`.
+ * Valid certificate names pass through, except wildcard names with fewer than
+ * two labels after `*.` (`*.localhost`), which no X.509 certificate can carry.
+ * When every `*` sits in the leftmost label only, the broader leftmost wildcard
+ * SAN (`*.<rest>`) covers every host Traefik's `*` matcher can select when
+ * `<rest>` has at least two labels. A `*` in any lower label, or a wildcard over
+ * a single-label domain, cannot be covered and returns `undefined`.
  */
 export const certificateNameForHostname = (hostname: string): CertificateName | undefined => {
-  if (isCertificateName(hostname)) return hostname;
+  if (isX509CertificateName(hostname)) return hostname;
   if (!Schema.is(RouteHostname)(hostname)) return undefined;
   const candidate = `*.${hostname.split(".").slice(1).join(".")}`;
-  return isCertificateName(candidate) ? candidate : undefined;
+  return isX509CertificateName(candidate) ? candidate : undefined;
 };

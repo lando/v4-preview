@@ -2,9 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, AppId, PluginManifest, ProviderId, appIdentityKey } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Schema } from "effect";
+import {
+  AbsolutePath,
+  AppId,
+  PluginManifest,
+  ProviderId,
+  type RoutePlan,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
+import { EventService, type LandoEvent, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
+import { Cause, Effect, Exit, Schema, Stream } from "effect";
 import { readGlobalPolicy } from "../../src/global-app/enablement.ts";
 import { GlobalPolicyReconciliationError } from "../../src/global-app/errors.ts";
 import { readGlobalReconciliation } from "../../src/global-app/reconciliation.ts";
@@ -86,6 +94,68 @@ test("disable withdraws confirmed-missing planned service routes without claimin
     expect(f.removed).toEqual([]);
     expect(f.published).toEqual([["sibling"]]);
     expect(f.inventory().find((row) => row.service === "mail")?.mounts?.status).toBe("missing");
+  });
+});
+
+test("disable omits legacy uncoverable HTTPS routes from the applied global plan and warns after apply", async () => {
+  await withFixture(async (f) => {
+    const base = f.planFor(["mail", "sibling"]);
+    const route = (hostname: string, scheme: RoutePlan["scheme"], service: string): RoutePlan => {
+      const name = ServiceName.make(service);
+      return {
+        hostname,
+        service: name,
+        priority: 1,
+        scheme,
+        endpoint: 80,
+        backend: { service: name, protocol: "http", port: 80 },
+      };
+    };
+    const applied = {
+      ...base,
+      routes: [
+        route("mail.lndo.site", "http", "mail"),
+        route("sibling.lndo.site", "http", "sibling"),
+        route("*.localhost", "https", "sibling"),
+        route("api-*.localhost", "both", "sibling"),
+      ],
+    };
+    f.setApplied(applied);
+    f.startContainer(applied, "sibling");
+    const events: LandoEvent[] = [];
+
+    // When disabling mail republishes the retained global routes.
+    const result = await Effect.runPromise(
+      globalDisable({ selectors: ["mail"] }).pipe(
+        Effect.provideService(
+          EventService,
+          EventService.of({
+            publish: (event) => Effect.sync(() => void events.push(event)),
+            subscribe: () => Stream.die("unused subscription"),
+            subscribeQueue: Effect.die("unused queue"),
+            waitFor: () => Effect.never,
+            subscribeWithHistory: () => Effect.never,
+            waitForAny: () => Effect.never,
+            query: () => Effect.succeed([]),
+          }),
+        ),
+        Effect.provide(f.layer),
+      ),
+    );
+
+    // Then the servable retained routes publish, the legacy leg is omitted, and the warning follows.
+    expect(result.pending).toEqual([]);
+    expect(f.publishedRoutes.at(-1)).toEqual([
+      route("sibling.lndo.site", "http", "sibling"),
+      { ...route("api-*.localhost", "http", "sibling") },
+    ]);
+    expect(events.filter((event) => event._tag === "message.warn")).toEqual([
+      expect.objectContaining({
+        code: "LANDO_ROUTES_NOT_REPUBLISHED",
+        body: expect.stringContaining("*.localhost, api-*.localhost"),
+        context: { owner: "global", stopped: "mail" },
+      }),
+    ]);
   });
 });
 
