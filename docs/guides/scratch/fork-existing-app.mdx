@@ -301,6 +301,7 @@ expect(yield* Effect.promise(() => readFile(join(app, "payload.txt"), "utf8"))).
       <UseFixture name="fork-source-workspace" />
       <Run command="lando scratch --fork --source site --detach --format=json" capture={{ name: "scratchId", json: "handle.id" }} />
       <Verify command="lando scratch:info {{capture:scratchId}} --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"scratch-fork-source-guide-[a-f0-9]{6}\"" } }} />
+      <Verify command="lando scratch:info {{capture:scratchId}} --format=json" expect={{ stdout: { regex: "\"source\"\\s*:\\s*\\{\\s*\"kind\"\\s*:\\s*\"fork\"\\s*\\}" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

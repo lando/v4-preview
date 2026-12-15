@@ -2,14 +2,16 @@ import { LogsAppResult } from "@lando/engine/operations/logs";
 import { scratchForkSourceLayer } from "@lando/engine/scratch-app/fork-source";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { StreamFrame } from "@lando/sdk/schema";
-import type { ScratchGcReport, ScratchHandle, ScratchInfo, ScratchSummary } from "@lando/sdk/services";
+import type { ScratchGcReport, ScratchHandle } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import {
   ScratchGcReportResultSchema,
   ScratchHandleResultSchema,
+  type ScratchInfoResult,
   ScratchInfoResultSchema,
+  type ScratchListResult,
   ScratchListResultSchema,
   type ScratchStartResult,
   ScratchStartResultSchema,
@@ -76,14 +78,14 @@ export const appsScratchGcSpec: LandoCommandSpec<ScratchGcReport> = {
   render: (result) => renderScratchGcReport(result),
 };
 
-export const appsScratchInfoSpec: LandoCommandSpec<ScratchInfo> = {
+export const appsScratchInfoSpec: LandoCommandSpec<ScratchInfoResult> = {
   ...builtInMeta("apps:scratch:info"),
   resultSchema: ScratchInfoResultSchema,
   run: (input) => scratchInfo(scratchIdFromInput(input)),
   render: (result, input) => renderScratchInfoResult(result, scratchListFormatFromInput(input)),
 };
 
-export const appsScratchListSpec: LandoCommandSpec<ReadonlyArray<ScratchSummary>> = {
+export const appsScratchListSpec: LandoCommandSpec<ScratchListResult> = {
   ...builtInMeta("apps:scratch:list"),
   resultSchema: ScratchListResultSchema,
   run: () => scratchList(),

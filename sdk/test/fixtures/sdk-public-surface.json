@@ -2503,6 +2503,7 @@
       "SchemaValidator",
       "ScratchAppService",
       "ScratchPublishedRoute",
+      "ScratchSourceSummary",
       "SecretStore",
       "ServiceBuildAcquisition",
       "ServiceBuildDirectoryCommand",
