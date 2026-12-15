@@ -70,14 +70,12 @@ const parseStep = Effect.fnUntraced(function* (
   if (Result.isFailure(acquisitions)) {
     return yield* Effect.fail(internalError(providerId, "Invalid acquisition in service build step."));
   }
-  let command: PreparedBuildStep["command"];
-  if (typeof value.command === "string") {
-    command = value.command;
-  } else if (Array.isArray(value.command)) {
-    command = value.command.filter((part): part is string => typeof part === "string");
-    if (command.length !== value.command.length) return undefined;
-  } else {
-    return undefined;
+  const command = value.command;
+  if (
+    typeof command !== "string" &&
+    !(Array.isArray(command) && command.every((part): part is string => typeof part === "string"))
+  ) {
+    return yield* Effect.fail(internalError(providerId, "Invalid service build step command."));
   }
   return {
     command,
