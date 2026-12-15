@@ -8,16 +8,20 @@ import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const BuildSteps = Schema.Struct({
-  buildSteps: Schema.Array(
-    Schema.Struct({
-      phase: Schema.String,
-      user: Schema.optionalKey(Schema.String),
-      command: Schema.Union([Schema.String, Schema.Array(Schema.String), ServiceBuildDirectoryCommand]),
-    }),
+  buildSteps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        phase: Schema.String,
+        user: Schema.optionalKey(Schema.String),
+        command: Schema.Union([Schema.String, Schema.Array(Schema.String), ServiceBuildDirectoryCommand]),
+      }),
+    ),
   ),
 });
 
-const commandText = (command: (typeof BuildSteps.Type.buildSteps)[number]["command"]): string => {
+type BuildStep = NonNullable<typeof BuildSteps.Type.buildSteps>[number];
+
+const commandText = (command: BuildStep["command"]): string => {
   if (typeof command === "string") return command;
   return "directories" in command ? "" : command.join(" ");
 };
@@ -38,7 +42,8 @@ const planPhp = async (config: Readonly<Record<string, unknown>>) => {
   });
   return {
     plan,
-    steps: Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps,
+    steps:
+      Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [],
   };
 };
 

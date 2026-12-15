@@ -101,10 +101,8 @@ not replace either injection flag.
 
 When a `type: lando` service receives one or more injected CAs, each host PEM is mounted read-only
 under `/usr/local/share/ca-certificates`. The runtime trust paths stay fixed before and after the
-service image is rebuilt. The [`lando.boot` scaffold](../services/lando-boot-scaffold.mdx) emits a
-provider-neutral, artifact-phase intent for the shared `/etc/lando/certs` directory; `lando.security`
-also creates that directory itself before it writes its CA bundle there, so the bundle path below is
-independent of `lando.boot`'s realization state:
+service image is rebuilt. The image build creates `/etc/lando/certs` when it writes the CA bundle
+there, and the service gets these variables:
 
 ```text
 NODE_EXTRA_CA_CERTS=/etc/lando/certs/ca-bundle.pem

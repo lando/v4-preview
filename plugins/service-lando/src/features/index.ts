@@ -35,7 +35,6 @@ import { tomcatServiceFeature } from "../services/tomcat.ts";
 import { valkeyServiceFeature } from "../services/valkey.ts";
 import { varnishServiceFeature } from "../services/varnish.ts";
 import { landoAppMountFeature } from "./app-mount.ts";
-import { landoBootFeature } from "./boot.ts";
 import { landoCertsFeature } from "./certs.ts";
 import { landoEnvFeature } from "./env.ts";
 import { landoGpgAgentFeature } from "./gpg-agent.ts";
@@ -49,7 +48,6 @@ import { landoUserIdFeature } from "./user-id.ts";
 
 export {
   landoAppMountFeature,
-  landoBootFeature,
   landoCertsFeature,
   landoEnvFeature,
   landoGpgAgentFeature,
@@ -63,7 +61,6 @@ export {
 };
 
 const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
-  landoBootFeature,
   landoUserIdFeature,
   landoGpgAgentFeature,
   landoStorageFeature,

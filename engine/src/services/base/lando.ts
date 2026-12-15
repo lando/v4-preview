@@ -7,7 +7,6 @@
  * a static plugin import. The planner resolves them through the plugin registry.
  */
 export const LANDO_BASE_DEFAULT_FEATURE_IDS: ReadonlyArray<string> = [
-  "lando.boot",
   "lando.user-id",
   "lando.storage",
   "lando.env",

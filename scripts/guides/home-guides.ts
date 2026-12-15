@@ -35,6 +35,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/primary-service.ts"],
   },
   {
+    feature: "build-artifact-dispatch",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/services/build-artifact-service.ts"],
+  },
+  {
     feature: "build-image-key",
     guide: "docs/guides/services/build-steps.mdx",
     sources: ["engine/src/services/build-key.ts"],

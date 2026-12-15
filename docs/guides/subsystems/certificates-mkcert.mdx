@@ -104,6 +104,21 @@ Check the route names before starting the app:
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
   </Scenario>
+  <Scenario id="leaf-mounted-in-unbuilt-service" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="A certs: true service that runs its catalog image unbuilt still gets its leaf under /etc/lando/certs/leaf, and the image's non-root user can read the public certificate">
+    <Step name="start-leaf">
+      <UseFixture name="certificate-leaf" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="read-leaf">
+      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_CERT $LANDO_SERVICE_KEY"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]crt /etc/lando/certs/leaf/cache[.]key\\n$" } }} />
+      <Verify command="lando exec --user redis cache -- head -n 1 /etc/lando/certs/leaf/cache.crt" expect={{ stdout: { regex: "^-----BEGIN CERTIFICATE-----\\n$" } }} />
+      <Verify command="lando exec cache -- test -s /etc/lando/certs/leaf/cache.key" />
+    </Step>
+    <Step name="cleanup-leaf">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 </Guide>
 
 After starting the app, the service receives these certificate-path environment

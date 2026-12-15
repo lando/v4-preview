@@ -31,7 +31,6 @@ import {
   useArtifactBuildResult,
 } from "./build-artifact-results.ts";
 import { dispatchesArtifactBuild, runProviderBuild, serviceWithArtifact } from "./build-artifact-runner.ts";
-import { artifactBuildStepsFor } from "./build-key.ts";
 import { BuildOwner } from "./build-owner.ts";
 import type { BuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
@@ -222,7 +221,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
           }),
         ),
       );
-      if (resolvedService.artifact?.kind === "ref" && artifactBuildStepsFor(resolvedService).length === 0) {
+      if (!builds) {
         yield* output.note(
           `Using image ${artifact.ref}${artifact.digest === undefined || artifact.ref.includes("@") ? "" : `@${artifact.digest}`}`,
         );
@@ -245,7 +244,10 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         providerId: context.providerId,
         timestamp: yield* timestamp,
       });
-      yield* progress.completeTask(service, `Built ${String(service.name)}`);
+      yield* progress.completeTask(
+        service,
+        builds ? `Built ${String(service.name)}` : `${String(service.name)} image ready`,
+      );
       return { service: serviceWithArtifact(service, artifact), buildKey: step.buildKey, dispatched: true };
     }),
   ).pipe(

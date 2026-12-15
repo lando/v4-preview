@@ -83,6 +83,10 @@
       }
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-catalog-image",
+      "digest": "2015885e0c247576d863f25e1289a50c4e307a449727b3331a0e3349d1608b46"
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
       "invalid": {
         "status": "invalid",
@@ -195,6 +199,10 @@
     {
       "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-repaired-task",
       "digest": "bee60dc84612dc26d4a66db3274363ca7a9859e1f40f644c086e9103c1ec99d5"
+    },
+    {
+      "fixture": "docs/guides/certificates-mkcert/fixtures/certificate-leaf",
+      "digest": "55da5d0ed17a9c39354106209538e27e41f2a48c4a0a16d88fb9f11e4403df20"
     },
     {
       "fixture": "docs/guides/certificates-mkcert/fixtures/certificate-routes",

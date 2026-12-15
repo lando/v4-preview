@@ -15,8 +15,8 @@ A service is a planned runtime component composed from one base and an ordered s
 
 | Base | Contract |
 |---|---|
-| `l337` | Artifact and build plumbing only. It is the low-level escape hatch and provides no `/etc/lando/*` scaffolding, opinionated environment, packages, or app mount. |
-| `lando` | Opinionated development service with boot scaffolding, environment, packages, build steps, app mounts, healthchecks, certificates, SSH agent, and hooks. An authored `type:` wins. When `type:` is omitted, apply bundled image inference first, then use the service key if it matches a registered type. Otherwise an authored image or Compose build selects raw `lando`. Without either, resolve the service key as the type and report an unsupported type if it cannot be resolved. |
+| `l337` | Artifact and build plumbing only. It is the low-level escape hatch and provides no opinionated environment, packages, or app mount. |
+| `lando` | Opinionated development service with environment, packages, build steps, app mounts, healthchecks, certificates, SSH agent, and hooks. An authored `type:` wins. When `type:` is omitted, apply bundled image inference first, then use the service key if it matches a registered type. Otherwise an authored image or Compose build selects raw `lando`. Without either, resolve the service key as the type and report an unsupported type if it cannot be resolved. |
 
 Composition is normative. A `ServiceType` resolves to `ServiceTypeResolution`; the core planner composes its `base`, `normalizedConfig`, and priority-ordered `features` into a `ServicePlan`. A type that builds a plan directly is non-conforming and bypasses inheritance, `AppFeature` injection, and feature conformance (§6.11).
 
@@ -703,7 +703,6 @@ Activated `requires.globalServices` are ensured during `pre-start` before user-a
 
 | Built-in feature | Priority |
 |---|---:|
-| `lando.boot` | 100 |
 | `lando.system` | 200 |
 | `lando.user-id` | 300 |
 | `lando.tooling` | 400 |
@@ -1032,7 +1031,7 @@ Within an artifact build, project-user image renumbering precedes service featur
 - Authored steps stay separate, and no merge changes the step order above.
 - Combining changes no build-key input: the key still covers the ordered logical steps (§6.13.5), and a refresh still bypasses recorded results without disabling the provider's layer cache.
 
-A directory build command (`ServiceBuildStepIntent.command` with `directories`) copies an empty context directory once into each declared directory that no other declared directory of that step lies under. That copy creates missing parents root-owned with mode `0755` and leaves an existing parent, and the directory a symlinked parent points to, unchanged, exactly as a separate copy into the parent would; `lando.boot` therefore costs two layers, not three. `redirect` log-source steps (§6.14.3) create each distinct parent directory once, before the first link into it.
+A directory build command (`ServiceBuildStepIntent.command` with `directories`) copies an empty context directory once into each declared directory that no other declared directory of that step lies under. That copy creates missing parents root-owned with mode `0755` and leaves an existing parent, and the directory a symlinked parent points to, unchanged, exactly as a separate copy into the parent would. `redirect` log-source steps (§6.14.3) create each distinct parent directory once, before the first link into it.
 
 The `authored-` build-step ID prefix is reserved for steps lowered from the Landofile. Service features that claim this prefix MUST fail composition with `ServiceFeatureError` and remediation to rename the step.
 

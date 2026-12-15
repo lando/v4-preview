@@ -75,7 +75,6 @@ contributes:
     - "varnish:6"
     - "varnish:7"
   serviceFeatures:
-    - "lando.boot"
     - "lando.user-id"
     - "lando.gpg-agent"
     - "lando.storage"
