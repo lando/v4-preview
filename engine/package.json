@@ -77,6 +77,7 @@
     "./host-changes/plan": "./src/host-changes/plan.ts",
     "./host-changes/receipts": "./src/host-changes/receipts.ts",
     "./host/account-home": "./src/host/account-home.ts",
+    "./host/proc-fd": "./src/host/proc-fd.ts",
     "./host/root-ownership": "./src/host/root-ownership.ts",
     "./host/root-ownership-repair-cli": "./src/host/root-ownership-repair-cli.ts",
     "./host/shell-profile": "./src/host/shell-profile.ts",

@@ -1,5 +1,7 @@
+import { LandofileExpressionEvalError } from "@lando/sdk/errors";
 import {
   type ExpressionContext,
+  type ExpressionHelperOverride,
   type ExpressionNode,
   evaluateExpressionEither,
   evaluateTemplateEither,
@@ -33,6 +35,9 @@ export class TemplateManifestError extends Schema.TaggedError<TemplateManifestEr
     remediation: Schema.String,
   },
 ) {}
+
+/** Only the host's contained project reader constructs diagnostics of this type. */
+export class TemplateProjectReadError extends LandofileExpressionEvalError {}
 
 class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
   "TemplateRequirementError",
@@ -73,24 +78,22 @@ export type TemplateScopes = {
   readonly instance: string;
   readonly mode: "new" | "add";
   readonly project: Readonly<Record<string, unknown>>;
+  readonly projectHelpers?: Readonly<Record<string, ExpressionHelperOverride>>;
   readonly answers: Readonly<Record<string, unknown>>;
   readonly values: Readonly<Record<string, unknown>>;
 };
+
+const projectHelpers = new Set(["fs.exists", "fs.isFile", "fs.isDir", "glob", "load", "text"]);
 
 const parse = (source: string) => {
   const ast = parseExpressionEither(source, { filePath: "template.yml" });
   if (
     Result.isFailure(ast) ||
-    !expressionTouchesOnlyScopes(ast.success, [
-      "host",
-      "template",
-      "destination",
-      "instance",
-      "mode",
-      "project",
-      "answers",
-      "values",
-    ])
+    !expressionTouchesOnlyScopes(
+      ast.success,
+      ["host", "template", "destination", "instance", "mode", "project", "answers", "values"],
+      projectHelpers,
+    )
   )
     return Result.fail(invalidManifest("An expression is invalid or uses an unavailable scope."));
   return Result.succeed(ast.success);
@@ -101,12 +104,15 @@ export const evaluate = (
 ): Effect.Effect<unknown, TemplateManifestError> => {
   const parsed = parse(source);
   if (Result.isFailure(parsed)) return Effect.fail(parsed.failure);
-  const value = evaluateTemplateEither(parsed.success, scopes);
+  const { projectHelpers, ...context } = scopes;
+  const value = evaluateTemplateEither(parsed.success, context, { helperOverrides: projectHelpers });
   return Result.isSuccess(value)
     ? Effect.succeed(value.success)
     : Effect.fail(
         invalidManifest(
-          "Could not evaluate a template expression. Check the question order and referenced names.",
+          value.failure instanceof TemplateProjectReadError
+            ? value.failure.message
+            : "Could not evaluate a template expression. Check the question order and referenced names.",
         ),
       );
 };
@@ -143,8 +149,11 @@ const compileChecks = (checks: TemplateSource["checks"], questions: ReadonlyMap<
     if (segment?.kind !== "InterpolationSegment")
       return Result.fail(checkIssue(index, "Use one whole expression."));
     const { expression } = segment;
-    if (!usesStaticAccess(expression) || !expressionTouchesOnlyScopes(expression, ["answers"]))
-      return Result.fail(checkIssue(index, "Use only named answers and pure expression helpers."));
+    if (
+      !usesStaticAccess(expression) ||
+      !expressionTouchesOnlyScopes(expression, ["answers", "project"], projectHelpers)
+    )
+      return Result.fail(checkIssue(index, "Use named answers, project inputs, and template helpers."));
     const { analyzable, members } = expressionScopeMembers(expression, "answers");
     if (!analyzable || [...members].some((name) => !questions.has(name)))
       return Result.fail(checkIssue(index, "Reference only declared answers by name."));
@@ -327,15 +336,24 @@ export const compileTemplateDeclarations = (
 export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateDeclarations>>;
 export const validateTemplateChecks = Effect.fn("Template.validateChecks")(function* (
   source: CompiledTemplateSource,
-  answers: TemplateScopes["answers"],
+  { answers, project, projectHelpers }: Pick<TemplateScopes, "answers" | "project" | "projectHelpers">,
 ) {
-  const context: ExpressionContext & Pick<TemplateScopes, "answers"> = { answers };
+  const context: ExpressionContext & Pick<TemplateScopes, "answers" | "project"> = { answers, project };
   for (const [index, assertion] of (source.assertions ?? []).entries()) {
     if (assertion.answerNames.some((name) => !Object.hasOwn(answers, name)))
       return yield* Effect.fail(checkIssue(index, "A referenced answer was not collected."));
-    const result = evaluateExpressionEither(assertion.expression, context);
+    const result = evaluateExpressionEither(assertion.expression, context, {
+      helperOverrides: projectHelpers,
+    });
     if (Result.isFailure(result))
-      return yield* Effect.fail(checkIssue(index, "Could not evaluate the assertion."));
+      return yield* Effect.fail(
+        checkIssue(
+          index,
+          result.failure instanceof TemplateProjectReadError
+            ? result.failure.message
+            : "Could not evaluate the assertion.",
+        ),
+      );
     if (typeof result.success !== "boolean")
       return yield* Effect.fail(checkIssue(index, "The assertion must return a boolean."));
     if (!result.success)

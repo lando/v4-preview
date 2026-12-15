@@ -3,6 +3,7 @@ import { type ValueWithOrigins, isPlainRecord, withValueOrigins } from "@lando/s
 import { Logger } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
+import type { ProjectIncludeReader } from "../include-context.ts";
 import type { IncludeResolutionSession } from "../include-session.ts";
 import { resolveLandofileIncludeLayers } from "../includes.ts";
 import type { PresentLandofileLayer } from "../layers.ts";
@@ -24,6 +25,7 @@ export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
     readonly session: IncludeResolutionSession;
     readonly inputs?: LandofileEvaluationInputs;
     readonly scope?: LandofileLoadScope | undefined;
+    readonly projectFiles?: ProjectIncludeReader;
   },
 ) {
   const logger = yield* Effect.serviceOption(Logger);
@@ -54,6 +56,7 @@ export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
         pendingSites: context.pendingSites,
         recorder: context.recorder,
         loadScope,
+        ...(evaluation.projectFiles === undefined ? {} : { projectFiles: evaluation.projectFiles }),
         ...(evaluation.inputs?.ports === undefined ? {} : { ports: evaluation.inputs.ports }),
         ...(evaluation.inputs?.stateStore === undefined ? {} : { stateStore: evaluation.inputs.stateStore }),
         ...(logger._tag === "None"

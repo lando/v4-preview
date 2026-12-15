@@ -4,6 +4,7 @@ import type { StateStoreShape } from "@lando/sdk/services";
 import { type SourceSession, makeSourceStore } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import {
+  type ProjectIncludeReader,
   type ResolveContext,
   type ResolveIncludesError,
   type ResolveLandofileIncludesOptions,
@@ -36,6 +37,7 @@ export interface ResolveLandofileLayersOptions
   readonly landofile: AuthoredDocument;
   readonly stateStore?: StateStoreShape;
   readonly lockfilePath?: string;
+  readonly projectFiles?: ProjectIncludeReader;
 }
 
 const resolveIncludes: (
@@ -70,11 +72,14 @@ const resolveIncludes: (
         },
         overlays: [asOverlay(landofile)],
       };
-    const pins = yield* loadIncludePins({
-      pins: session.existingPins,
-      lockfile: session.lockfilePath,
-      recorder: options.recorder,
-    });
+    const pins =
+      options.projectFiles === undefined
+        ? yield* loadIncludePins({
+            pins: session.existingPins,
+            lockfile: session.lockfilePath,
+            recorder: options.recorder,
+          })
+        : { entries: new Map(), available: true };
     const ctx: ResolveContext = {
       recorder: options.recorder,
       pendingSites: options.pendingSites,
@@ -82,7 +87,10 @@ const resolveIncludes: (
       appRoot: options.appRoot,
       sourceRoot: options.appRoot,
       userOwned: false,
-      cacheRoot: yield* resolveCacheRoot(options.cacheRoot, options.ports),
+      cacheRoot:
+        options.projectFiles === undefined
+          ? yield* resolveCacheRoot(options.cacheRoot, options.ports)
+          : options.appRoot,
       lockfilePath: session.lockfilePath,
       deps: options.deps ?? {},
       maxDepth: options.maxDepth ?? 8,
@@ -93,6 +101,7 @@ const resolveIncludes: (
       walk: { selectors: session.selectors, issues: new Map(), complete: true },
       networkPolicy: session.readOnly ? "read-only" : "online",
       loadPolicy: options.loadPolicy ?? DEFAULT_LANDOFILE_LOAD_POLICY,
+      ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
       ...(options.ports === undefined ? {} : { ports: options.ports }),
       ...(sourceSession === undefined ? {} : { sourceSession }),
       ...(session.readOnly && options.stateStore !== undefined
@@ -129,7 +138,11 @@ export const resolveLandofileIncludeLayers = Effect.fnUntraced(function* (
   options: ResolveLandofileLayersOptions,
   session: IncludeResolutionSession,
 ) {
-  if (session.readOnly || !hasResolvableIncludes(includeAcquisitionView(options.landofile.value)))
+  if (
+    options.projectFiles !== undefined ||
+    session.readOnly ||
+    !hasResolvableIncludes(includeAcquisitionView(options.landofile.value))
+  )
     return yield* resolveIncludes(options, session, undefined);
   const cacheRoot = yield* resolveCacheRoot(options.cacheRoot, options.ports);
   return yield* withIncludeSourceSession(

@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { type Stats, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
@@ -49,6 +49,11 @@ export class LandofileFileSession {
   constructor(
     readonly source: LandofileLoadSource,
     readonly policy: LandofileLoadPolicy,
+    private readonly observe?: (authoredPath: string) => {
+      readonly path: string;
+      readonly stat: Pick<Stats, "size" | "mtimeMs">;
+      readonly read: () => Uint8Array;
+    },
   ) {}
 
   beginExpression(): void {
@@ -63,10 +68,10 @@ export class LandofileFileSession {
         remediation: "Move load/import expressions to the consuming app Landofile.",
       });
     }
-    const candidate = resolve(this.source.sourceRoot, authoredPath);
+    const observed = this.observe?.(authoredPath);
     let absolutePath: string;
     try {
-      absolutePath = realpathSync(candidate);
+      absolutePath = observed?.path ?? realpathSync(resolve(this.source.sourceRoot, authoredPath));
     } catch (cause) {
       throw new LandofileExpressionEvalError({
         message: `Landofile load could not read ${authoredPath}.`,
@@ -104,7 +109,7 @@ export class LandofileFileSession {
       if (outside) this.relaxedReads.push({ authoredPath, absolutePath });
       return cached.ref;
     }
-    const stat = statSync(absolutePath);
+    const stat = observed?.stat ?? statSync(absolutePath);
     if (stat.size > this.policy.maxFileBytes) {
       throw new LandofileLoadLimitError({
         message: `Landofile load file ${authoredPath} exceeds the byte limit.`,
@@ -116,7 +121,7 @@ export class LandofileFileSession {
         remediation: "Raise loadMaxFileBytes or use a smaller local file.",
       });
     }
-    const bytes = readFileSync(absolutePath);
+    const bytes = observed?.read() ?? readFileSync(absolutePath);
     const checksum = landofileSourceDigest(bytes);
     let encoding: FileRef["encoding"] = "ascii";
     if (!bytes.every((byte) => byte < 128)) {

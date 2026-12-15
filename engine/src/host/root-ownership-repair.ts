@@ -8,10 +8,8 @@
  */
 import * as fs from "node:fs";
 import { dirname } from "node:path";
+import { LINUX_O_PATH as O_PATH, procFdPath as fdPath, sameInode, supportsProcFd } from "./proc-fd.ts";
 
-const PROC_FD = "/proc/self/fd";
-const PROC_SUPER_MAGIC = 0x9fa0;
-const O_PATH = 0x200000;
 const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK, O_NOCTTY, O_DIRECTORY } = fs.constants;
 const OPEN_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
 const MAX_DEPTH = 64;
@@ -73,8 +71,6 @@ const canonicalPath = (path: string): boolean =>
       .split("/")
       .every((part) => part !== "" && part !== "." && part !== ".."));
 const inside = (parent: string, path: string): boolean => path.startsWith(`${parent}/`);
-const sameInode = (a: fs.BigIntStats, b: fs.BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
-const fdPath = (fd: number): string => `${PROC_FD}/${fd}`;
 const errno = (error: unknown): unknown =>
   error instanceof Error && "code" in error ? error.code : undefined;
 
@@ -82,28 +78,6 @@ interface Pinned {
   readonly fd: number;
   readonly stat: fs.BigIntStats;
 }
-
-const supportsDescriptors = (host: RepairHost): boolean => {
-  if (host.platform !== "linux") return false;
-  try {
-    if (host.statfsSync(PROC_FD).type !== PROC_SUPER_MAGIC) return false;
-    const fd = host.openSync(PROC_FD, OPEN_FLAGS | O_DIRECTORY);
-    try {
-      // Use a child lookup through the magic fd link, not just a stat of the link itself.
-      const throughProc = host.openSync(`${fdPath(fd)}/.`, OPEN_FLAGS | O_DIRECTORY);
-      try {
-        return sameInode(host.fstatSync(fd), host.fstatSync(throughProc));
-      } finally {
-        host.closeSync(throughProc);
-      }
-    } finally {
-      host.closeSync(fd);
-    }
-  } catch (error) {
-    if (error instanceof Error) return false;
-    throw error;
-  }
-};
 
 const pin = (host: RepairHost, path: string, before: fs.BigIntStats): Pinned | string => {
   const directory = before.isDirectory();
@@ -217,7 +191,7 @@ export const repairRootOwnership = (request: RepairRequest, host: RepairHost): R
     parseId(host.env.SUDO_GID) !== gid
   )
     return refused("sudo-identity-mismatch");
-  if (!supportsDescriptors(host)) return refused("unsupported-platform");
+  if (!supportsProcFd(host)) return refused("unsupported-platform");
   let home: string | undefined;
   try {
     home = host.homeOf(uid);

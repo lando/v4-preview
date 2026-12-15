@@ -31,7 +31,7 @@ import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { LandofileLoadScope } from "./pipeline/materialize.ts";
 import type { LandofileRuntimePorts } from "./ports.ts";
 import type { AuthoredDocument, AuthoredOrigin, LandofileProvenance } from "./provenance.ts";
-import type { LandofileSourceDigest } from "./source-file.ts";
+import type { LandofileSourceDigest, SourceFileSnapshot } from "./source-file.ts";
 import type { VersionConstraintEntry } from "./version-constraint.ts";
 
 /** Test-seam transport overrides merged over `ports.sources`. */
@@ -94,6 +94,7 @@ export interface RemoteIncludeOrigin {
 }
 
 export interface ResolveContext {
+  readonly projectFiles?: ProjectIncludeReader;
   readonly observeInclude?: (
     request: { readonly entry: IncludeEntry; readonly origin: AuthoredOrigin; readonly source: string },
     acquired: { readonly fragment: FragmentResult; readonly parsed: AuthoredDocument } | undefined,
@@ -131,6 +132,11 @@ export interface ResolveContext {
   readonly readOnlyCache?: Effect.Effect<SourceCacheReader, SourceAcquisitionError>;
   readonly onRelaxedRead?: ResolveLandofileIncludesOptions["onRelaxedRead"];
 }
+
+export type ProjectIncludeReader = (
+  sourceRoot: string,
+  source: string,
+) => SourceFileSnapshot & { readonly filePath: string };
 
 export interface FragmentResult {
   readonly remoteOrigin?: RemoteIncludeOrigin;
