@@ -28,7 +28,7 @@ Use `{{ else if condition }}` and `{{ else }}` for alternatives. `{{ for item, k
 
 The renderer receives the host environment as `env`. It has no planned service or runtime facts. Lando reports missing values at the template source; use `default()` to make an input optional. Use [Landofile expressions](./expressions.mdx) for values that need planning facts. To combine the two, put those values in an [included fragment](./includes-and-lockfile.mdx) without a template directive. Block tags are not allowed inside ordinary Landofile values.
 
-Lando renders the whole file before parsing it as YAML. It then resolves includes and evaluates ordinary Landofile expressions. In fields that support [Landofile value expressions](./expressions.mdx), write `{{{{` for a literal `{{`. Delimiters in interpolated values stay literal instead of starting a second expression. The [raw config view](./config-views.mdx) shows their escaped spelling before the value pass; the merged and resolved views show the literal text. Without a directive, or with `template: none`, Lando skips the whole-file render.
+Lando renders the whole file before parsing it as YAML. It then resolves includes and evaluates ordinary Landofile expressions. Write `{{{{` for a literal `{{` in a field that takes [Landofile value expressions](./expressions.mdx) or in a recorded answer under `recipe:`. Delimiters in interpolated values stay literal instead of starting a second expression. The [raw config view](./config-views.mdx) shows their escaped spelling before the value pass; the merged and resolved views show the literal text. Without a directive, or with `template: none`, Lando skips the whole-file render.
 
 ## Read the syntax in plain text
 
@@ -66,6 +66,40 @@ expect(JSON.parse(config.stdout).result.landofile.services).toMatchObject({
   "node-0": { type: "node:22" },
   "node-1": { type: "node:24" },
 });`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-answers-render-literal" render={false} reason="Recorded recipe answers are data, so the merged view decodes the renderer's escaped openers there as it does in every other value.">
+    <Step name="inspect-recipe-answers">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const { join } = yield* Effect.promise(() => import("node:path"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "template: lando",
+  "name: rendered-answers",
+  "recipe:",
+  "  id: demo",
+  "  version: 1.0.0",
+  "  producer:",
+  "    sourceKind: bundled",
+  '    packageName: "@lando/recipe-demo"',
+  "    recipeId: demo",
+  "    manifestVersion: 1.0.0",
+  '    contentDigest: "sha256:' + "a".repeat(64) + '"',
+  "  options:",
+  '    site: "{{{{ docs }}"',
+  "    produced: \"{{ '{{ x }}' }}\"",
+  '    root: "$' + '{HOME}/site"',
+  "services:",
+  "  web:",
+  "    type: nginx",
+  "    environment:",
+  '      SITE: "{{{{ docs }}"',
+  "",
+].join("\n")));
+const config = yield* context.runCli(["app:config", "--format=json"]);
+expect(config.exitCode, config.stdout).toBe(0);
+const landofile = JSON.parse(config.stdout).result.landofile;
+expect(landofile.recipe.options).toEqual({ site: "{{ docs }}", produced: "{{ x }}", root: "$" + "{HOME}/site" });
+expect(landofile.services.web.environment).toEqual({ SITE: "{{ docs }}" });`} />
     </Step>
   </Scenario>
 </Guide>

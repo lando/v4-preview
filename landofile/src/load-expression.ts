@@ -76,6 +76,10 @@ const loadHelpers: ReadonlySet<string> = new Set(LANDOFILE_LOAD_HELPER_NAMES);
 const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
   cause._tag === "HelperNotAdmitted" && cause.names.every((name) => loadHelpers.has(name));
 
+// The whole-file renderer escapes every opener it outputs for the value pass to decode. Keys and
+// inert values never reach the value parser, so they decode those escapes here.
+const decodeRenderedOpeners = (text: string): string => text.replaceAll("{{{{", "{{").replaceAll("$${", "${");
+
 export const resolveLandofileLoadExpressions = (
   options: ResolveLandofileLoadExpressionsOptions,
 ): Effect.Effect<ResolvedLandofileLoadExpressions, ResolveLandofileLoadExpressionError> =>
@@ -124,7 +128,9 @@ export const resolveLandofileLoadExpressions = (
           (value._tag === "SecretRef" || value._tag === "BoundText" || value._tag === "RouteText")
         )
           return unsupported(path, "Reserved binding objects");
-        if (typeof value === "string" && !inertLandofilePath(path) && containsExpressionOpener(value)) {
+        if (typeof value === "string" && inertLandofilePath(path))
+          return options.wholeFileLando ? decodeRenderedOpeners(value) : value;
+        if (typeof value === "string" && containsExpressionOpener(value)) {
           session.beginExpression();
           if (keyValueEntryHasExpression(value, path, options.source.sourcePath))
             return unsupported(path, "Key expressions");
@@ -295,7 +301,7 @@ export const resolveLandofileLoadExpressions = (
           if (keys.some((key) => key.includes("{{{{") || key.includes("$${"))) {
             const decodedKeys = new Map<string, string>();
             for (const key of keys) {
-              const decoded = key.replaceAll("{{{{", "{{").replaceAll("$${", "${");
+              const decoded = decodeRenderedOpeners(key);
               if (decodedKeys.has(decoded)) {
                 const source = options.source;
                 const keyPath = [...path, decoded];
