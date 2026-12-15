@@ -362,11 +362,11 @@
       "name": "@lando/service-lando",
       "version": "0.0.0",
       "dependencies": {
+        "@lando/container-runtime": "workspace:*",
         "effect": "catalog:",
         "semver": "^7.8.6",
       },
       "devDependencies": {
-        "@lando/container-runtime": "workspace:*",
         "@lando/engine": "workspace:*",
         "@lando/provider-docker": "workspace:*",
         "@lando/provider-lando": "workspace:*",

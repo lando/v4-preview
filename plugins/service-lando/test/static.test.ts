@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
@@ -17,7 +16,7 @@ import {
 } from "../src/services/static.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { firstEndpointPort } from "./support/endpoint.ts";
-import { expectSharedErrorPagesBuildStep } from "./support/error-pages.ts";
+import { buildStepsOf, expectSharedErrorPagesBuildStep, sharedImageFileFrom } from "./support/error-pages.ts";
 
 const metadata = {
   resolvedAt: "2026-05-18T08:00:00Z",
@@ -57,33 +56,10 @@ const composeStaticPlan = (
 const redirectTargets = (script: string): ReadonlyArray<string> =>
   [...script.matchAll(/>\s*(\S+)/gu)].map((match) => match[1] ?? "");
 
-interface PlannedBuildStep {
-  readonly id?: string;
-  readonly user?: string;
-  readonly command: string | ReadonlyArray<string>;
-}
-
-const buildStepsOf = (plan: ServicePlan): ReadonlyArray<PlannedBuildStep> => {
-  const features = plan.extensions["@lando/core/service-features"] as
-    | { readonly buildSteps?: ReadonlyArray<PlannedBuildStep> }
-    | undefined;
-  return features?.buildSteps ?? [];
-};
-
 const buildStepIds = (plan: ServicePlan): ReadonlyArray<string> =>
   buildStepsOf(plan).map((step) => step.id ?? "");
 
-/** The exact Caddyfile bytes the shared image build step writes. */
-const caddyConfigFrom = (plan: ServicePlan): string => {
-  const step = buildStepsOf(plan).find((candidate) => candidate.id === LANDO_ERROR_PAGES_BUILD_STEP_ID);
-  if (step === undefined) throw new Error("Caddy plan is missing the shared image build step");
-  const command = typeof step.command === "string" ? step.command : step.command.join("\n");
-  const match = new RegExp(`printf '%s' '([A-Za-z0-9+/=]+)' \\| base64 -d > ${CADDY_CONFIG_PATH}`, "u").exec(
-    command,
-  );
-  if (match?.[1] === undefined) throw new Error(`Caddyfile write not found in: ${command}`);
-  return Buffer.from(match[1], "base64").toString("utf8");
-};
+const caddyConfigFrom = (plan: ServicePlan): string => sharedImageFileFrom(plan, CADDY_CONFIG_PATH);
 
 const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
   let rejected = false;
@@ -184,6 +160,12 @@ describe("static ServiceType", () => {
     expect(command).toContain("absolute_redirect off;");
     expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
     expectSharedErrorPagesBuildStep(plan);
+    for (const status of [403, 404]) {
+      const html = sharedImageFileFrom(plan, `/usr/share/lando/errors/${status}.html`);
+      expect(html).toContain(`<title>${status} `);
+      expect(html).toMatch(/<svg\b[^>]*>.*<path\b.*<\/svg>/su);
+      expect(html).not.toMatch(/<script\b|\b(?:src|href)\s*=|@import\b|url\s*\(/iu);
+    }
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("error_page 403 /_lando/errors/403.html;");
     expect(command).toContain("error_page 404 /_lando/errors/404.html;");

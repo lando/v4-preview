@@ -46,7 +46,7 @@ import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { renderStartAppResult } from "../commands/start-result";
 import { renderStopAppResult } from "../commands/stop";
 import { requireConfirmation } from "../require-confirmation";
-import { type LandoCommandSpec, extractSpecAbortSignal } from "../spec/command-spec";
+import type { LandoCommandSpec } from "../spec/command-spec";
 import {
   booleanFlag,
   serviceNamesFlag,
@@ -54,21 +54,12 @@ import {
   stringArrayFlag,
   stringFlag,
 } from "../spec/input-coercion";
+import { activationOptionsFromInput, prepareWebInfo, prepareWebStart } from "./app-lifecycle-input";
 
-const upgradeSnapshotOptions = (flags: Readonly<Record<string, unknown>>) =>
-  booleanFlag(flags, "no-snapshot") ? { noSnapshot: true as const } : {};
-
-export const startOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof startApp>[0]> => {
-  const signal = extractSpecAbortSignal(input);
-  const flags = specFlagsOf(input);
-  const services = serviceNamesFlag(flags);
-  return {
-    ...upgradeSnapshotOptions(flags),
-    ...(services.length === 0 ? {} : { services }),
-    ...(booleanFlag(flags, "park") ? { park: true } : {}),
-    ...(signal === undefined ? {} : { signal }),
-  };
-};
+export const startOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof startApp>[0]> => ({
+  ...activationOptionsFromInput(input),
+  ...(booleanFlag(specFlagsOf(input), "park") ? { park: true } : {}),
+});
 
 const validateStartInput = (input: unknown): CommandInputValidationError | undefined => {
   const options = startOptionsFromInput(input);
@@ -84,6 +75,18 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
     : undefined;
 };
 
+const runStartCommand = (input: unknown) => {
+  const options = startOptionsFromInput(input);
+  return withIncompleteStartNotice(
+    Effect.andThen(refreshAppCache({ capabilities: "live" }), startApp(options)),
+    {
+      verb: "start",
+      ...(options.services === undefined ? {} : { services: options.services }),
+      ...(options.park === true ? { park: true } : {}),
+    },
+  );
+};
+
 export const startSpec = {
   ...builtInMeta("app:start"),
   resultSchema: StartAppResult,
@@ -93,17 +96,8 @@ export const startSpec = {
     const error = validateStartInput(input);
     return error === undefined ? Effect.succeed(input) : Effect.fail(error);
   },
-  run: (input) => {
-    const options = startOptionsFromInput(input);
-    return withIncompleteStartNotice(
-      Effect.andThen(refreshAppCache({ capabilities: "live" }), startApp(options)),
-      {
-        verb: "start",
-        ...(options.services === undefined ? {} : { services: options.services }),
-        ...(options.park === true ? { park: true } : {}),
-      },
-    );
-  },
+  run: runStartCommand,
+  prepareExecution: prepareWebStart(runStartCommand),
   render: (result, _input, ctx) => renderStartAppResult(result, ctx),
 } satisfies LandoCommandSpec<StartAppResult> & Pick<McpCommandSpec, "bindInput">;
 
@@ -119,16 +113,8 @@ export const stopSpec: LandoCommandSpec<StopAppResult> = {
   render: (result) => renderStopAppResult(result),
 };
 
-export const restartOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof restartApp>[0]> => {
-  const signal = extractSpecAbortSignal(input);
-  const flags = specFlagsOf(input);
-  const services = serviceNamesFlag(flags);
-  return {
-    ...upgradeSnapshotOptions(flags),
-    ...(services.length === 0 ? {} : { services }),
-    ...(signal === undefined ? {} : { signal }),
-  };
-};
+export const restartOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof restartApp>[0]> =>
+  activationOptionsFromInput(input);
 
 export const restartSpec = {
   ...builtInMeta("app:restart"),
@@ -146,16 +132,8 @@ export const restartSpec = {
   render: (result, _input, ctx) => renderRestartAppResult(result, ctx),
 } satisfies LandoCommandSpec<RestartAppResult>;
 
-export const rebuildOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof rebuildApp>[0]> => {
-  const signal = extractSpecAbortSignal(input);
-  const flags = specFlagsOf(input);
-  const services = serviceNamesFlag(flags);
-  return {
-    ...upgradeSnapshotOptions(flags),
-    ...(services.length === 0 ? {} : { services }),
-    ...(signal === undefined ? {} : { signal }),
-  };
-};
+export const rebuildOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof rebuildApp>[0]> =>
+  activationOptionsFromInput(input);
 
 const rebuildConfirmationMessage = (services: ReadonlyArray<string> | undefined): string => {
   const target =
@@ -248,6 +226,7 @@ export const infoSpec: LandoCommandSpec<InfoAppResult> = {
   ...builtInMeta("app:info"),
   resultSchema: InfoAppResult,
   run: (input) => infoApp(infoOptionsFromInput(input)),
+  prepareExecution: prepareWebInfo(infoOptionsFromInput),
   render: (result, _input, ctx) => renderInfoAppResult(result, ctx),
 };
 

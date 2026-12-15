@@ -75,6 +75,8 @@ export interface BuiltInPreparedExecution<A = unknown, E = unknown, R = unknown>
   readonly render?: {
     bivarianceHack(result: A, ctx: RenderContext): RenderedResult;
   }["bivarianceHack"];
+  /** Runs once after the command settles, with the exit status it set (none after a broken pipe). Never rejects. */
+  readonly finish?: (exitCode: number | undefined) => Promise<void>;
 }
 
 export interface BuiltInDispatchContext extends BuiltInExecutionContext {

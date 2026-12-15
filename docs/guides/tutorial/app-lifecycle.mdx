@@ -52,6 +52,18 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
+### Check app status in a browser
+
+Run `lando info --web` from the app directory on your host to open a snapshot alongside the usual terminal output. Check the status and reported health of `app` and `db`. The [readiness policy](../services/wait-for-your-app.mdx) tells you what Lando checks at startup, not whether the service is ready now.
+
+If your app publishes a web address, follow a link in the report to visit it. The report leaves out addresses with paths, queries, or credentials. For a route like `/shop`, check the full URL in the terminal instead.
+
+Next time you start the app, use `lando start --web` to see the result in a browser tab. The tab refreshes for up to 10 minutes while it waits for startup to finish or fail. Neither report keeps watching the app. Run `lando info --web` again for a fresh snapshot.
+
+Lando saves each report as a private HTML file in your local cache. It doesn't run a dashboard server. When you use `--web` again, Lando removes unchanged reports at least 24 hours old.
+
+Lando prints the file path on stderr so you can open it yourself if no browser opens. If Lando can't save the report safely, it warns you and continues in the terminal. Omit `--web` in scripts. Lando rejects it with machine-readable output such as `--format=json` before starting the app.
+
 ## Work inside the app
 
 Run one-off commands in a service, or open a shell:

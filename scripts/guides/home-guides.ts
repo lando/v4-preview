@@ -139,6 +139,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "cli-web-status",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "core/src/cli/command-specs/app-lifecycle-input.ts",
+      "core/src/cli/commands/web-status.ts",
+      "core/src/cli/web-report.ts",
+      "core/src/cli/web-reporting.ts",
+    ],
+  },
+  {
     feature: "color-selection",
     guide: "docs/guides/cli/verbosity-and-debug.mdx",
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
