@@ -137,6 +137,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       const when = matches.findLast((rule) => rule.when !== undefined)?.when;
       const replace = matches.findLast((rule) => rule.replace !== undefined)?.replace;
       const render = matches.findLast((rule) => rule.render !== undefined)?.render;
+      const mode = matches.findLast((rule) => rule.mode !== undefined)?.mode;
       if (!(yield* enabled(when, scopes, location))) continue;
       const suffix = render === false ? undefined : matchingSuffix(file, engines);
       const engine = typeof render === "string" ? engines.get(render) : suffix?.engine;
@@ -175,6 +176,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         content,
         action: engine ? "render" : "copy",
         replaced: previous !== undefined,
+        ...(mode === undefined ? {} : { mode }),
       });
     }
     for (const merge of merges) {
@@ -185,8 +187,8 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       );
       if (path === undefined) continue;
       yield* verifyOutput(scopes.destination.path, path);
-      const bytes = outputs.get(path)?.content;
-      const text = bytes ? yield* utf8(bytes) : undefined;
+      const previous = outputs.get(path);
+      const text = previous === undefined ? undefined : yield* utf8(previous.content);
       const result = yield* mergeContent(
         { ...merge, path },
         text,
@@ -196,6 +198,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         path,
         content: new TextEncoder().encode(result),
         action: "merge",
+        ...(previous?.mode === undefined ? {} : { mode: previous.mode }),
       });
     }
   });

@@ -248,7 +248,10 @@ export const compileTemplateDeclarations = (
   }
   const assertions = compileChecks(source.checks, positions);
   if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
-  const rules = source.rules ?? [];
+  const rules = (source.rules ?? []).map(({ mode, ...rule }) => ({
+    ...rule,
+    ...(mode === undefined ? {} : { mode: Number.parseInt(mode, 8) }),
+  }));
   const values = source.values ?? {};
   // Schedule each value as soon as the answers it reads have been collected.
   const scheduled = new Map<string, number>();
@@ -428,14 +431,15 @@ export const compileLocalTemplateChild = (
     return Result.fail(
       invalidManifest("Add an explicit files step for the child template's files directory."),
     );
-  return compileTemplateDeclarations(
+  const compiled = compileTemplateDeclarations(
     {
       ...child,
       questions: parent.questions,
       values: parent.values,
-      rules: parent.rules,
       steps: [...parent.steps, ...steps],
     },
     false,
   );
+  if (Result.isFailure(compiled)) return Result.fail(compiled.failure);
+  return Result.succeed({ ...compiled.success, rules: parent.rules });
 };
