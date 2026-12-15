@@ -5,7 +5,7 @@ import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither, evaluateTemplateEither } from "../expressions/evaluator.ts";
-import { parseExpressionEither } from "../expressions/parser.ts";
+import { parseLandofileValueEither } from "../expressions/parser.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
 import { inertLandofilePath } from "../landofile/inert-paths.ts";
 import {
@@ -66,9 +66,8 @@ export const renderCompiledRecipeSnapshot = (
           (!node.value.includes("{{") && !node.value.includes("${"))
         )
           return Result.succeed(undefined);
-        const parsed = parseExpressionEither(node.value, {
+        const parsed = parseLandofileValueEither(node.value, {
           filePath: `recipe:${recipeId}`,
-          bareShellParameters: "preserve",
         });
         if (Result.isFailure(parsed)) return Result.fail(fail(sourcePath, parsed.failure.message));
         const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));

@@ -3,7 +3,7 @@ import { admitExpression } from "../expressions/admission.ts";
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither } from "../expressions/evaluator.ts";
-import { parseExpressionEither } from "../expressions/parser.ts";
+import { parseLandofileValueEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
 import { inertLandofilePath } from "../landofile/inert-paths.ts";
@@ -28,9 +28,8 @@ export const validateSourceConfig = (
   const fail = (message: string, suggestion?: string) => [
     recipeIssue("config-invalid", authoredPath(path), message, suggestion),
   ];
-  const parsed = parseExpressionEither(value, {
+  const parsed = parseLandofileValueEither(value, {
     filePath: `recipe:${source.id}`,
-    bareShellParameters: "preserve",
   });
   if (Result.isFailure(parsed)) return fail(parsed.failure.message);
   const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));

@@ -12,7 +12,7 @@ import {
   containsExpressionOpener,
   containsReservedBinding,
   evaluateTemplateEither,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import {
   eligibleBindingPath,
@@ -110,9 +110,8 @@ export const resolveLandofileLoadExpressions = (
       ): unknown => {
         if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
         if (typeof key === "string" && containsExpressionOpener(key)) {
-          const parsed = parseExpressionEither(key, {
+          const parsed = parseLandofileValueEither(key, {
             filePath: options.source.sourcePath,
-            bareShellParameters: "preserve",
           });
           if (
             Result.isFailure(parsed) ||
@@ -136,9 +135,8 @@ export const resolveLandofileLoadExpressions = (
               : value;
           const extraHost = extraHostListPath(path);
           let hostSeparator: number | undefined;
-          const parsed = parseExpressionEither(text, {
+          const parsed = parseLandofileValueEither(text, {
             filePath: options.source.sourcePath,
-            bareShellParameters: "preserve",
             ...(extraHost
               ? {
                   literalSeparator: {

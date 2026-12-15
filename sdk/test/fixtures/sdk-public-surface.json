@@ -1237,7 +1237,8 @@
       "isEnvironmentBinding",
       "landofileFragmentPolicy",
       "parseExpression",
-      "parseExpressionEither"
+      "parseExpressionEither",
+      "parseLandofileValueEither"
     ],
     "./fuzzy": ["bestFuzzy", "rankFuzzy"],
     "./landofile": [
@@ -1308,6 +1309,7 @@
       "executionSiteAt",
       "isServiceDotenvValuePath",
       "isServiceEnvironmentValuePath",
+      "scalarKindsAt",
       "servicePortExpression"
     ],
     "./landofile/flow-mapping-remediation": ["GENERIC_FLOW_MAPPING_REMEDIATION", "flowMappingRemediation"],

@@ -84,7 +84,7 @@ test.each([
   ["${INIT}", true],
   ["${INIT:-false}", true],
   ["${INIT-false}", true],
-  ["$INIT", true],
+  ["$INIT", false],
   ["${secret:INIT}", true],
   ["${secret:init-flag}", true],
   ["$${LITERAL}{{ vars.init }}", true],

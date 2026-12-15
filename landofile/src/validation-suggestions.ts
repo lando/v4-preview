@@ -1,4 +1,3 @@
-import { evaluateTemplateEither, parseExpressionEither } from "@lando/sdk/expressions";
 import {
   composeServiceDispositions,
   composeTopLevelDispositions,
@@ -16,7 +15,8 @@ import {
   schemaIssueLeaves,
 } from "@lando/sdk/schema";
 import { yamlMappingKeyText } from "@lando/sdk/yaml";
-import { Result, type SchemaIssue } from "effect";
+import type { SchemaIssue } from "effect";
+import { bareShellParameterSuggestion, hostEnvMember } from "./host-env-suggestions.ts";
 import { deferredTemplateCause, planTimeTemplateSuggestion } from "./plan-time-template-issues.ts";
 import { exactSecretReferenceId } from "./secret-reference.ts";
 
@@ -138,17 +138,6 @@ const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
   }
 };
 
-const hostEnvMember = (key: string): string | undefined => {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*(?![\s\S])/u.test(key)) return undefined;
-  const template = `{{ env.${key} }}`;
-  const parsed = parseExpressionEither(template, { filePath: "<landofile>" });
-  // The evaluator also forbids some syntactically valid members (e.g. constructor).
-  return Result.isSuccess(parsed) &&
-    Result.isSuccess(evaluateTemplateEither(parsed.success, { env: { [key]: "" } }))
-    ? template
-    : undefined;
-};
-
 const reasonSuggestion = (
   issue: SchemaIssueLeaf,
   path: ValidationIssuePath,
@@ -218,6 +207,7 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
     case "Type":
       return (
         issue.suggestion ??
+        bareShellParameterSuggestion(valueAtPath(parsed, path), path) ??
         planTimeTemplateSuggestion(valueAtPath(parsed, path)) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."

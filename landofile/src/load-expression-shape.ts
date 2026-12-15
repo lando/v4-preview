@@ -1,4 +1,8 @@
-import { type ExpressionNode, type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import {
+  type ExpressionNode,
+  type ExpressionTemplate,
+  parseLandofileValueEither,
+} from "@lando/sdk/expressions";
 import { eligibleBindingPath } from "@lando/sdk/landofile";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Predicate, Result } from "effect";
@@ -19,7 +23,7 @@ export const keyValueEntryHasExpression = (
   if (typeof path.at(-1) !== "number" || !keyValueEntryPath(path)) return false;
   const equal = value.indexOf("=");
   const key = equal < 0 ? value : value.slice(0, equal);
-  const parsed = parseExpressionEither(key, { filePath, bareShellParameters: "preserve" });
+  const parsed = parseLandofileValueEither(key, { filePath });
   return (
     Result.isFailure(parsed) || parsed.success.segments.some((segment) => segment.kind !== "LiteralSegment")
   );

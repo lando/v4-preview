@@ -231,6 +231,22 @@ test("checks recipe provenance identity beside expression-shaped recorded text i
   ]);
 });
 
+test("reads bare $NAME as text and reports a typed field once with the host-value repair (#3201)", async () => {
+  // Given
+  const services = "services:\n  web:\n    type: nginx\n    init: $INIT\n    command: echo $HOME";
+  // When
+  const { result } = await lintLayers({ ".lando.yml": `name: lint-parity\n${services}\n` });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.validation",
+      path: ["services", "web", "init"],
+      suggestion: "Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.",
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
 test.each([
   [
     "services:\n  api:\n    environment: 5",
