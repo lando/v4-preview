@@ -83,7 +83,7 @@ describe("artifact build step user switching", () => {
     },
   );
 
-  test.each([undefined, ""])("keeps the pre-change root scaffold bytes for Config.User %s", async (user) => {
+  test.each([undefined, ""])("omits USER instructions when Config.User is %s", async (user) => {
     // Given
     const capture = recordingRequest(user);
     // When

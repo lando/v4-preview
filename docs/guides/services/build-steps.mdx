@@ -154,7 +154,7 @@ For the image phase, Lando resolves every step's user during planning and only e
 
 ## Services with no image build steps
 
-A service with no `build.artifact` steps, and none that its service type adds, runs its image as published. Lando pulls the image when it is missing and builds nothing. A stock `redis` service works this way:
+When a service uses a published image and has no image build steps, Lando uses that image directly. By default it pulls the image only if it is missing. In this example, Redis needs no build, but Node adds a step for its package cache:
 
 ```yaml fixture="build-steps-catalog-image/.lando.yml"
 name: build-steps-catalog-image
@@ -166,7 +166,7 @@ services:
     type: redis
 ```
 
-`lando start` reports `cache image ready` for that service where a built one reports `Built app`, and `lando logs --build --service cache` prints a `Using image <ref>` line naming the image it used. Some stock types add their own image steps, so they still build: `node` preloads its package cache and `php` installs its extensions. Add a `build.artifact` step to any service and it builds too.
+On a fresh runtime, `lando start` reports `cache image ready` for Redis and `Built app` for Node. To see which Redis image Lando used, run `lando logs --build --service cache` and look for `Using image`. If you add a `build.artifact` step to `cache`, Lando builds that image too.
 
 ## When a step runs again
 

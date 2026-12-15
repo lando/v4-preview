@@ -276,8 +276,8 @@ services:
     backend: app
 ```
 
-Lando doesn't keep a home directory for this custom image unless you set
-`home.path` to a directory in the image you want to keep.
+To persist a home directory for this custom image, set `home.path` to that
+directory. Lando does not choose a home path for a custom image.
 
 From the project directory on your host, start and check the extension:
 

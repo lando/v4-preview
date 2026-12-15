@@ -1764,13 +1764,14 @@ describe("AppPlannerLayer.layer", () => {
           | { readonly buildSteps?: ReadonlyArray<{ readonly id: string }> }
           | undefined
       )?.buildSteps;
-      expect(buildSteps?.slice(0, 3).map((step) => step.id)).toEqual([
+      expect(buildSteps?.map(({ id }) => id)).toEqual([
         "service-lando.http-errors:pages",
         "service-lando.nginx:default-site",
         "lando.security:local-ca-trust",
+        "lando-log-redirect-mkdir:access",
+        "lando-log-redirect:access",
+        "lando-log-redirect:error",
       ]);
-      expect(buildSteps?.slice(3).every((step) => step.id.startsWith("lando-log-redirect"))).toBe(true);
-      expect((buildSteps?.length ?? 0) > 3).toBe(true);
     });
   });
 
