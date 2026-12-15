@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { ok } from "node:assert/strict";
 import { mkdtemp, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Duration, Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const reports = (cache: string) =>
@@ -87,6 +87,104 @@ export const cases: readonly GuideCase[] = [
         const stopped = yield* report("lando info --web", 0);
         expect(stopped.html).not.toContain("status.lndo.site");
         expect(stopped.html).toContain("lando start --web");
+      }),
+  },
+  {
+    id: "info-restarts",
+    reason:
+      "Info reports policy restarts and the current container start time from the inspect it already makes.",
+    tags: ["cli", "lifecycle"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 180_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const WorkerInfo = Schema.Struct({
+          result: Schema.Struct({
+            services: Schema.Array(
+              Schema.Struct({
+                service: Schema.String,
+                restartCount: Schema.optionalKey(Schema.Number),
+                startedAt: Schema.optionalKey(Schema.String),
+              }),
+            ),
+          }),
+        });
+        const decodeInfo = Schema.decodeUnknownSync(Schema.fromJsonString(WorkerInfo));
+        const readWorker = (stdout: string) => {
+          const worker = decodeInfo(stdout.trimEnd()).result.services.find((row) => row.service === "worker");
+          ok(worker, "Expected the worker service in info output");
+          return worker;
+        };
+
+        yield* context.fixtures.use("app-lifecycle-restarts");
+        yield* Effect.addFinalizer(() =>
+          context.runCli("lando destroy --volumes --yes --format=json").pipe(
+            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+            Effect.orDie,
+          ),
+        );
+        const started = yield* context.runCli("lando start --format=json");
+        expect(started.exitCode, started.stderr).toBe(0);
+
+        const beforeRun = yield* context.runCli("lando info --format=json");
+        expect(beforeRun.exitCode, beforeRun.stderr).toBe(0);
+        const before = readWorker(beforeRun.stdout);
+        expect(before.restartCount).toBe(0);
+        const beforeStarted = Date.parse(before.startedAt ?? "");
+        expect(Number.isNaN(beforeStarted)).toBe(false);
+
+        const crashAndWait = Effect.fnUntraced(function* (startedAfter: number) {
+          const crash = yield* context.runCli(
+            `lando exec worker -- sh -c 'setsid sh -c "sleep 1; kill -KILL $(pidof sleep)" >/dev/null 2>&1 </dev/null &'`,
+          );
+          expect(crash.exitCode, crash.stderr).toBe(0);
+          const deadline = Date.now() + 30_000;
+          while (Date.now() < deadline) {
+            yield* Effect.sleep(Duration.millis(500));
+            const info = yield* context.runCli("lando info --format=json");
+            if (info.exitCode !== 0) continue;
+            const worker = readWorker(info.stdout);
+            if (worker.restartCount === 1 && Date.parse(worker.startedAt ?? "") > startedAfter) return worker;
+          }
+          return undefined;
+        });
+        const restarted = yield* crashAndWait(beforeStarted);
+        ok(restarted, "Expected the worker to restart once under its restart policy");
+        const restartedStartedAt = restarted.startedAt;
+        ok(restartedStartedAt, "Expected the restarted worker to report its start time");
+
+        const jqCount = yield* context.runCli(
+          `lando info --jq '.result.services[] | select(.service == "worker") | .restartCount'`,
+        );
+        expect(jqCount.exitCode, jqCount.stderr).toBe(0);
+        expect(jqCount.stdout.trim()).toBe("1");
+        const jqStartedAt = yield* context.runCli(
+          `lando info --jq '.result.services[] | select(.service == "worker") | .startedAt'`,
+        );
+        expect(jqStartedAt.exitCode, jqStartedAt.stderr).toBe(0);
+        expect(jqStartedAt.stdout.trim()).toBe(restartedStartedAt);
+
+        const workerAfter = Effect.fnUntraced(function* (command: string) {
+          const run = yield* context.runCli(command);
+          expect(run.exitCode, run.stderr).toBe(0);
+          const info = yield* context.runCli("lando info --format=json");
+          expect(info.exitCode, info.stderr).toBe(0);
+          return readWorker(info.stdout);
+        });
+        const afterRestart = yield* workerAfter("lando restart -s worker --format=json");
+        expect(afterRestart.restartCount).toBe(0);
+        const afterRestartStarted = Date.parse(afterRestart.startedAt ?? "");
+        expect(afterRestartStarted).toBeGreaterThan(Date.parse(restartedStartedAt));
+
+        const crashedAgain = yield* crashAndWait(afterRestartStarted);
+        ok(crashedAgain, "Expected the worker to restart under its policy after a manual restart");
+        expect((yield* workerAfter("lando stop -s worker --format=json")).restartCount).toBe(1);
+        const afterStart = yield* workerAfter("lando start -s worker --format=json");
+        expect(afterStart.restartCount).toBe(0);
+        expect(Date.parse(afterStart.startedAt ?? "")).toBeGreaterThan(
+          Date.parse(crashedAgain.startedAt ?? ""),
+        );
       }),
   },
   {

@@ -31,7 +31,8 @@ test("projects mounts, connections, and stop settings from one container inspect
               return {
                 status: 200,
                 body: JSON.stringify({
-                  State: { Running: true },
+                  State: { Running: true, StartedAt: "2026-11-23T21:00:10.5Z" },
+                  RestartCount: 2,
                   Config: { StopSignal: "2", StopTimeout: 7 },
                   Mounts: [{ Type: "volume", Name: "db", Destination: "/data", RW: true }],
                   NetworkSettings: { Ports: { "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "8080" }] } },
@@ -53,6 +54,8 @@ test("projects mounts, connections, and stop settings from one container inspect
     bindings: [{ port: 80, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 8080 }],
   });
   expect(result.stop).toEqual({ signal: "SIGINT", gracePeriodSeconds: 7 });
+  expect(result.restartCount).toBe(2);
+  expect(result.lastStartedAt?.toISOString()).toBe("2026-11-23T21:00:10.500Z");
 });
 
 test("marks mounts missing only when the container is absent", async () => {
@@ -69,7 +72,61 @@ test("marks mounts missing only when the container is absent", async () => {
   expect(result.status).toBe("absent");
   expect(result.mounts).toEqual({ status: "missing" });
   expect(result).not.toHaveProperty("stop");
+  expect(result).not.toHaveProperty("restartCount");
+  expect(result).not.toHaveProperty("lastStartedAt");
 });
+
+test("omits a malformed restart count while keeping the rest of the observation", async () => {
+  const result = await Effect.runPromise(
+    inspect(
+      plan,
+      { app: plan.id, service: service.name },
+      {
+        api: {
+          request: () =>
+            Effect.succeed({
+              status: 200,
+              body: JSON.stringify({
+                State: { Running: true, Status: "running" },
+                RestartCount: "2",
+              }),
+            }),
+        },
+        ctx: { providerId: "podman", remediation: "Retry inspect.", env: {} },
+      },
+    ),
+  );
+  expect(result.status).toBe("running");
+  expect(result).not.toHaveProperty("restartCount");
+});
+
+test.each([123, true, { at: "2026-11-23T21:00:10.5Z" }])(
+  "omits a malformed start time %j while keeping the restart count",
+  async (StartedAt) => {
+    const result = await Effect.runPromise(
+      inspect(
+        plan,
+        { app: plan.id, service: service.name },
+        {
+          api: {
+            request: () =>
+              Effect.succeed({
+                status: 200,
+                body: JSON.stringify({
+                  State: { Running: true, Status: "running", StartedAt },
+                  RestartCount: 2,
+                }),
+              }),
+          },
+          ctx: { providerId: "podman", remediation: "Retry inspect.", env: {} },
+        },
+      ),
+    );
+    expect(result.status).toBe("running");
+    expect(result.restartCount).toBe(2);
+    expect(result).not.toHaveProperty("lastStartedAt");
+  },
+);
 
 test.each([{}, { State: {} }, { State: { Status: "unrecognized" } }])(
   "preserves unknown state when successful inspect lacks state evidence: %j",

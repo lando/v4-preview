@@ -1,7 +1,11 @@
 import type { InfoAppError, InfoAppOptions, InfoAppResult } from "@lando/sdk/app";
 import { type AppPlanBase, ServiceInfoConsistent, serviceAppMount } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect } from "effect";
+import {
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import { DateTime, Effect, Option } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProxyPlanExtension } from "../subsystems/host-proxy/plan-extension.ts";
@@ -21,6 +25,11 @@ const unknownFileSyncPolicy = {
   reason: "unknown" as const,
   services: [] as const,
 };
+
+const observedStartedAt = (runtime: Pick<ServiceRuntimeInfo, "lastStartedAt">): string | undefined =>
+  runtime.lastStartedAt === undefined
+    ? undefined
+    : Option.getOrUndefined(Option.map(DateTime.make(runtime.lastStartedAt), DateTime.formatIso));
 
 export interface InfoForPlanOptions {
   readonly plannedPolicy?: AppPlanBase | null;
@@ -128,6 +137,9 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
     const appMount = serviceAppMount(service);
     const url = plannedOnly ? undefined : primaryRouteUrl(urlRoutes, row.name, row.routes);
     const stop = plannedOnly ? undefined : observed.runtime.stop;
+    const hasObservedContainer = !plannedOnly && observed.runtime.status !== "absent";
+    const restartCount = hasObservedContainer ? observed.runtime.restartCount : undefined;
+    const startedAt = hasObservedContainer ? observedStartedAt(observed.runtime) : undefined;
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
@@ -142,6 +154,8 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
       ...(mounts === undefined ? {} : { mounts }),
       ...(appMount === undefined ? {} : { appMount }),
       ...(stop === undefined ? {} : { stop }),
+      ...(restartCount === undefined ? {} : { restartCount }),
+      ...(startedAt === undefined ? {} : { startedAt }),
       ...(createConfig === undefined
         ? {}
         : { createConfig: projectCreateConfig(createConfig, describingProvider, row.name) }),

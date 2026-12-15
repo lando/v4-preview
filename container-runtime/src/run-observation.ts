@@ -1,5 +1,5 @@
 import type { ServiceHealthObservation, ServiceRunObservation } from "@lando/sdk/schema";
-import { DateTime, Option } from "effect";
+import { DateTime, Option, Schema } from "effect";
 import { PARKED_LABEL } from "./labels.ts";
 
 /**
@@ -53,16 +53,30 @@ const healthFromEngine = (state: EngineContainerState): ServiceHealthObservation
   return status === "healthy" || status === "starting" || status === "unhealthy" ? status : undefined;
 };
 
-const epochMillis = (timestamp: string | undefined): number | undefined => {
-  if (timestamp === undefined) return undefined;
+// Inspect bodies are not schema-decoded, so a timestamp can arrive as any JSON value.
+const epochMillis = (timestamp: unknown): number | undefined => {
+  if (typeof timestamp !== "string") return undefined;
   const parsed = DateTime.make(timestamp);
   return Option.isNone(parsed) ? undefined : DateTime.toEpochMillis(parsed.value);
 };
 
 export const containerStartedAt = (state: Pick<EngineContainerState, "StartedAt"> | undefined) => {
-  const timestamp = state?.StartedAt;
-  if (!timestamp || timestamp.startsWith("0001-")) return undefined;
+  const timestamp: unknown = state?.StartedAt;
+  if (typeof timestamp !== "string" || timestamp.length === 0 || timestamp.startsWith("0001-"))
+    return undefined;
   return Option.getOrUndefined(DateTime.make(timestamp));
+};
+
+const RestartInspect = Schema.Struct({
+  RestartCount: Schema.optionalKey(Schema.Unknown),
+});
+const RestartCount = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+
+/** The runtime's policy restart count from a container inspection; a malformed value is absent. */
+export const restartCountFromInspect = (inspect: unknown): number | undefined => {
+  const decoded = Schema.decodeUnknownOption(RestartInspect)(inspect);
+  if (Option.isNone(decoded)) return undefined;
+  return Option.getOrUndefined(Schema.decodeUnknownOption(RestartCount)(decoded.value.RestartCount));
 };
 
 /**
