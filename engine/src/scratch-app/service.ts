@@ -18,6 +18,18 @@ import {
   type ScratchAppNotFoundError,
   ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
+import {
+  PostAppStartEvent,
+  PostScratchAcquireEvent,
+  PostScratchMaterializeEvent,
+  PostScratchStartEvent,
+  PostStartEvent,
+  PreAppStartEvent,
+  PreScratchAcquireEvent,
+  PreScratchMaterializeEvent,
+  PreScratchStartEvent,
+  PreStartEvent,
+} from "@lando/sdk/events";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
 import {
   AbsolutePath,
@@ -739,21 +751,76 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     } satisfies ScratchHandle;
   });
 
+  const publishAcquisitionEvent = (event: Parameters<typeof events.publish>[0]) =>
+    events
+      .publish(event)
+      .pipe(
+        mapFailures((cause) =>
+          scratchAppError("acquire", "Unable to publish a scratch lifecycle event.", cause),
+        ),
+      );
+
   const acquireRegistered = <E, R>(
     request: Parameters<typeof withScratchAcquisition>[0],
     prepare: Effect.Effect<Parameters<typeof startScratchPlan>[0], E, R>,
   ) =>
     withScratchAcquisition(request, startupOwnership, (recordPlan) =>
       Effect.gen(function* () {
+        const { entry } = request;
+        const payload = {
+          scope: "scratch" as const,
+          app: { kind: "scratch" as const, id: entry.id, root: AbsolutePath.make(entry.rootPath) },
+          reason: "acquire" as const,
+          source: entry.source,
+          isolate: entry.isolate,
+          detached: entry.detached,
+          ...(entry.shareGlobalStorage === undefined ? {} : { shareGlobalStorage: entry.shareGlobalStorage }),
+          retainedArtifacts: { volumes: false, snapshots: "none" as const },
+        };
+        yield* publishAcquisitionEvent(
+          PreScratchAcquireEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }),
+        );
+        yield* publishAcquisitionEvent(
+          PreScratchMaterializeEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }),
+        );
         yield* materializeDir(request.instanceRoot);
         yield* materializeDir(AbsolutePath.make(request.entry.rootPath));
         const startup = yield* prepare;
+        const planned = { ...payload, app: { ...payload.app, root: startup.plan.root }, plan: startup.plan };
+        yield* publishAcquisitionEvent(
+          PostScratchMaterializeEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
+        );
+        yield* publishAcquisitionEvent(
+          PreScratchStartEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
+        );
+        const appStart = { appRef: planned.app, providerId: startup.plan.provider };
+        const start = { scope: "app" as const, app: planned.app, plan: startup.plan };
+        yield* publishAcquisitionEvent(
+          PreAppStartEvent.make({ ...appStart, eventName: "pre-app-start", timestamp: DateTime.nowUnsafe() }),
+        );
+        yield* publishAcquisitionEvent(
+          PreStartEvent.make({ ...start, triggeredBy: "scratch:acquire", timestamp: DateTime.nowUnsafe() }),
+        );
         const handle = yield* startScratchPlan(startup, recordPlan);
+        yield* publishAcquisitionEvent(
+          PostAppStartEvent.make({
+            ...appStart,
+            eventName: "post-app-start",
+            timestamp: DateTime.nowUnsafe(),
+          }),
+        );
+        yield* publishAcquisitionEvent(PostStartEvent.make({ ...start, timestamp: DateTime.nowUnsafe() }));
+        yield* publishAcquisitionEvent(
+          PostScratchStartEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
+        );
         yield* scratchRegistry.upsert("mark-running", {
           ...request.entry,
           rootPath: String(startup.plan.root),
           updatedAt: yield* nowIso,
         });
+        yield* publishAcquisitionEvent(
+          PostScratchAcquireEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
+        );
         return { handle, plan: startup.plan, landofile: startup.landofile };
       }),
     );

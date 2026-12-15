@@ -1175,7 +1175,7 @@ describe("scratch run rendering", () => {
     });
   });
 
-  test("live JSON emits tool frames and one terminal result without a human kept notice", async () => {
+  test("live JSON streams lifecycle events and tool output before one terminal result", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const io = createBufferedRendererIO();
@@ -1209,13 +1209,24 @@ describe("scratch run rendering", () => {
         .trim()
         .split("\n")
         .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
+      // Lifecycle events and live chunks each have their own order; only the terminal result follows both.
       expect(frames.filter((frame) => frame._tag === "event").map((frame) => frame.event)).toEqual([
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
         "task.tree.start",
         "task.start",
         "pre-build",
         "post-build",
         "task.complete",
         "task.tree.complete",
+        "post-app-start",
+        "post-start",
+        "post-scratch-start",
+        "post-scratch-acquire",
       ]);
       expect(frames.filter((frame) => frame._tag !== "event")).toMatchObject([
         { _tag: "stdout", chunk: "piped-in\n" },
