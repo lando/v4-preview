@@ -5,9 +5,13 @@ import { AppPlacementError, ScratchAppError } from "@lando/sdk/errors";
 import {
   PostDestroyEvent,
   PostScratchDestroyEvent,
+  PostScratchGcEvent,
+  PostScratchStopEvent,
   PostStopEvent,
   PreDestroyEvent,
   PreScratchDestroyEvent,
+  PreScratchGcEvent,
+  PreScratchStopEvent,
   PreStopEvent,
 } from "@lando/sdk/events";
 import { AbsolutePath, AppId, type AppPlanBase } from "@lando/sdk/schema";
@@ -128,8 +132,14 @@ export const makeScratchReaper = Effect.gen(function* () {
           : inventoryOnly
             ? ("inventory" as const)
             : ("orphans" as const);
+      if (reason === "gc")
+        yield* events.publish(PreScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
       yield* events.publish(PreScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
       yield* Effect.gen(function* () {
+        // Materialization-only rollback has no provider or orphan stop operation.
+        const stopsScratch = provider !== undefined || orphan !== undefined;
+        if (stopsScratch)
+          yield* events.publish(PreScratchStopEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
         yield* events.publish(PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() }));
         const stopped =
           provider !== undefined && plan !== undefined
@@ -139,6 +149,8 @@ export const makeScratchReaper = Effect.gen(function* () {
               )).kind === "removed"
             : yield* orphan?.stop ?? Effect.succeed(false);
         yield* events.publish(PostStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() }));
+        if (stopsScratch)
+          yield* events.publish(PostScratchStopEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
         yield* events.publish(PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() }));
         const destroy = Effect.gen(function* () {
           if (input.materializationOnly) return "unchanged" as const;
@@ -271,6 +283,8 @@ export const makeScratchReaper = Effect.gen(function* () {
       );
       // Outside the guard: once the entry is removed, a failed post-event must not bring it back.
       yield* events.publish(PostScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
+      if (reason === "gc")
+        yield* events.publish(PostScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
     },
     mapFailures((cause) =>
       cause instanceof ScratchAppError

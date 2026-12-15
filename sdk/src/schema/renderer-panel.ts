@@ -182,7 +182,13 @@ export type RendererPanelSize = typeof RendererPanelSize.Type;
  * Context handed to a panel `render` call. `event` is any published LandoEvent;
  * panels re-render when a watched tag arrives.
  */
-export const RendererPanelContext = Schema.Struct({
+type RendererPanelContextFields = {
+  readonly app: Schema.optionalKey<typeof AppRef>;
+  readonly size: typeof RendererPanelSize;
+  readonly event: typeof LandoEvent;
+};
+
+export const RendererPanelContext: Schema.Struct<RendererPanelContextFields> = Schema.Struct({
   app: Schema.optionalKey(AppRef).annotate({
     description: "Resolved app identity when a user app is in scope.",
   }),
