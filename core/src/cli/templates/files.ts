@@ -6,10 +6,14 @@ import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { type BatchCheckpoint, type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
+  type CompiledTemplateSource,
   compileLocalTemplateChild,
   compileTemplateDeclarations,
   invalidManifest,
   parseTemplateSource,
+  templateStepId,
+  validateStepIds,
+  validateTemplateApplication,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -127,6 +131,10 @@ const bundledTemplate = (id: string) =>
     return bundled && { kind: "bundled" as const, ...bundled };
   });
 
+type BundledTemplate = NonNullable<Effect.Success<ReturnType<typeof bundledTemplate>>>;
+type NestedStep = Extract<CompiledTemplateSource["steps"][number], { readonly template: string }>;
+type NestedTemplate = { readonly step: NestedStep; readonly template: BundledTemplate };
+
 export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
   const locator = parseLocalSourceLocator(ref);
   if (locator?.kind === "bare") {
@@ -171,8 +179,33 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
     ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
     : compileTemplateDeclarations(declaration, files !== undefined);
   if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
-  return { kind: "local" as const, root, source: compiled.success, parent };
+  const children = new Map<string, NestedTemplate>();
+  for (const step of compiled.success.steps) {
+    if (!("template" in step)) continue;
+    if (step.template === "plugin")
+      return yield* invalidManifest(
+        `Step ${step.id}: the bundled plugin template includes an authoring kit and must be created directly with lando create plugin.`,
+      );
+    const template = yield* bundledTemplate(step.template);
+    if (template === undefined)
+      return yield* invalidManifest(
+        `Step ${step.id}: no bundled template is named ${step.template}. Run lando templates to see the available IDs.`,
+      );
+    const admission = validateTemplateApplication(step, template.source);
+    if (Result.isFailure(admission)) return yield* admission.failure;
+    children.set(step.id, { step, template });
+  }
+  if (children.size > 0) {
+    const ids = compiled.success.steps.map((step, index) => templateStepId(step, index));
+    for (const [id, { template }] of children)
+      ids.push(...template.source.steps.map((step, index) => templateStepId(step, index, id)));
+    const unique = validateStepIds(ids);
+    if (Result.isFailure(unique)) return yield* unique.failure;
+  }
+  return { kind: "local" as const, root, source: compiled.success, parent, children };
 });
+
+export type LoadedTemplate = Effect.Success<ReturnType<typeof loadTemplate>>;
 
 export const inventory = Effect.fn("Template.inventory")(function* (
   root: string,

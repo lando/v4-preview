@@ -7,7 +7,7 @@ import { TemplateChecks, validateTemplateChecks } from "@lando/scaffold/template
 import { sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { PromptAnswer } from "@lando/sdk/schema";
+import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -28,9 +28,9 @@ import { planFiles } from "../templates/plan";
 import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
 import {
   DescribedQuestion,
-  describeQuestions,
+  describeTemplateQuestions,
   projectName,
-  resolvePrompts,
+  resolveTemplatePrompts,
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
@@ -49,7 +49,9 @@ const Description = Schema.Struct({
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
   checks: TemplateChecks,
-  steps: Schema.Array(Schema.Unknown),
+  steps: TemplateSource.fields.steps.schema.annotate({
+    description: "Ordered template steps including implicit files steps and default directories.",
+  }),
 });
 const CreateResult = Schema.Struct({
   ...identity,
@@ -70,7 +72,7 @@ const CreateResult = Schema.Struct({
   steps: Schema.Array(
     Schema.Struct({
       id: Schema.String,
-      kind: Schema.String,
+      kind: Schema.Literals(["files", "message", "template"]),
       status: Schema.Literals(["planned", "completed", "skipped"]),
     }),
   ),
@@ -200,7 +202,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const template = yield* loadTemplate(selected, cwd, homedir());
   const { source } = template;
   const { id, title, description, version, target, values } = source;
-  const { questions, known } = yield* describeQuestions(source.questions);
+  const { questions, known, mapped } = yield* describeTemplateQuestions(template);
   const identity = { id, version, source: template.kind };
   if (operation === "describe" || flags.describe === true)
     return {
@@ -216,9 +218,17 @@ const runTemplate = Effect.fn("Template.create")(function* (
     };
   if (target === "existing") return yield* Effect.fail(targetError());
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
-  for (const answer of Object.keys(options.explicit))
-    if (!questions.some((question) => question.name === answer))
+  for (const answer of Object.keys(options.explicit)) {
+    const step = mapped.get(answer);
+    if (step !== undefined)
+      return yield* templateUsageError(
+        operation,
+        `Question ${answer} is mapped by template step ${step} and cannot be overridden.`,
+        `Supply the parent questions used by the mapping, or change the answers mapping on step ${step}.`,
+      );
+    if (!questions.some((question) => question.address === answer))
       return yield* templateUsageError(operation, `Unknown question ${answer}.`);
+  }
   const name = yield* projectName(flags);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const bundledPlugin = template.kind === "bundled" && id === "plugin";
@@ -238,8 +248,8 @@ const runTemplate = Effect.fn("Template.create")(function* (
       }),
     );
   yield* assertNoTemplateRun(destination);
-  const scopes = yield* resolvePrompts(
-    source,
+  const { root, children, answers } = yield* resolveTemplatePrompts(
+    template,
     {
       template: { id, version },
       mode,
@@ -251,9 +261,9 @@ const runTemplate = Effect.fn("Template.create")(function* (
     options,
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
-  const ordinary = yield* planFiles(template, scopes, verifyOutput);
+  const ordinary = yield* planFiles(root, children, verifyOutput);
   const plugin = bundledPlugin
-    ? yield* planPluginFiles(scopes, ordinary.outputs, undefined, verifyOutput)
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
     : undefined;
   const { steps } = ordinary;
   const messages =
@@ -267,7 +277,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
         ];
   const outputs = plugin?.outputs ?? ordinary.outputs;
   if (operation === "validate" || flags["dry-run"] !== true)
-    yield* validateTemplateChecks(source, scopes.answers);
+    yield* validateTemplateChecks(root.template.source, root.scopes.answers);
   const backups = dryRun
     ? []
     : plugin === undefined
@@ -280,7 +290,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     destination,
     dryRun,
     valid: true as const,
-    answers: scopes.answers,
+    answers,
     files: outputs.map(({ path, content, action, replaced }) => ({
       path,
       action,
