@@ -306,6 +306,7 @@ Flags:
 | `--create-config` | Describe the container the next `lando start` would create for each service, without values. |
 | `--deep` | Include the host agent-context env names actually forwarded. |
 | `--service, -s` | Inspect a specific planned service (repeatable). |
+| `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
 
 ## `lando app:logs`
 
@@ -610,6 +611,7 @@ Flags:
 | `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
+| `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
 
 ## `lando app:stop`
 

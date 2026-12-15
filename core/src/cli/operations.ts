@@ -82,7 +82,14 @@ export * from "@lando/engine/operations/global-rebuild";
 export * from "@lando/engine/operations/global-restart";
 export * from "@lando/engine/operations/global-start";
 export * from "@lando/engine/operations/global-stop";
-export * from "@lando/engine/operations/info";
+export {
+  type InfoAppError,
+  type InfoAppOptions,
+  type InfoAppResult,
+  type InfoAppService,
+  infoApp,
+  infoForPlan,
+} from "@lando/engine/operations/info";
 export * from "@lando/engine/operations/logs";
 export * from "@lando/engine/operations/logs-build";
 export * from "@lando/engine/operations/rebuild";

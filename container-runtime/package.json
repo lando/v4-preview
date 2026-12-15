@@ -22,6 +22,7 @@
     ".": "./src/index.ts",
     "./command-output": "./src/command-output.ts",
     "./command-supervision": "./src/command-supervision.ts",
+    "./http-status-page": "./src/http-status-page.ts",
     "./transport": "./src/transport.ts",
     "./streams": "./src/streams.ts",
     "./tar": "./src/tar.ts",
