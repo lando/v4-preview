@@ -231,6 +231,24 @@ test("checks recipe provenance identity beside expression-shaped recorded text i
   ]);
 });
 
+test("offers no expression repair for a malformed value under the inert recipe block", async () => {
+  // Given
+  const mismatched = producer.replace("manifestVersion: 1.0.0", 'manifestVersion: "{{ app.name }}"');
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: $VERSION\n  producer:\n${mismatched}\n  options: {}\n`,
+  });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({ path: ["recipe", "version"], scopes: ["fragment", "effective"] }),
+    expect.objectContaining({
+      path: ["recipe", "producer", "manifestVersion"],
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+  expect(result.violations.map((violation) => violation.suggestion)).toEqual([undefined, undefined]);
+});
+
 test("reads bare $NAME as text and reports a typed field once with the host-value repair (#3201)", async () => {
   // Given
   const services = "services:\n  web:\n    type: nginx\n    init: $INIT\n    command: echo $HOME";

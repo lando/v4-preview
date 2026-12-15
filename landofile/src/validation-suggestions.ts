@@ -1,6 +1,7 @@
 import {
   composeServiceDispositions,
   composeTopLevelDispositions,
+  inertLandofilePath,
   isLandofileOverride,
   isPlainRecord,
 } from "@lando/sdk/landofile";
@@ -42,6 +43,10 @@ export const valueAtPath = (value: unknown, path: ValidationIssuePath): unknown 
   }
   return current;
 };
+
+// A value under an inert field is data, so no expression-based repair applies to it.
+const expressionSiteValue = (value: unknown, path: ValidationIssuePath): unknown =>
+  inertLandofilePath(path) ? undefined : valueAtPath(value, path);
 
 const DATABASE_SERVICE_TYPES = ["mysql", "mariadb", "postgres", "mongodb", "mssql"];
 
@@ -207,8 +212,8 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
     case "Type":
       return (
         issue.suggestion ??
-        bareShellParameterSuggestion(valueAtPath(parsed, path), path) ??
-        planTimeTemplateSuggestion(valueAtPath(parsed, path)) ??
+        bareShellParameterSuggestion(expressionSiteValue(parsed, path), path) ??
+        planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
           : undefined) ??
@@ -228,7 +233,7 @@ export const landofileIssuesFromSchema = (
     input: parsed,
   }).map((leaf) => {
     const path = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
-    const deferred = deferredTemplateCause(leaf, valueAtPath(parsed, path));
+    const deferred = deferredTemplateCause(leaf, expressionSiteValue(parsed, path));
     const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed);
     const key = path.at(-1);
     const message =
