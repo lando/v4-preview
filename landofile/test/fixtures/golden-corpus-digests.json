@@ -2635,9 +2635,9 @@
         "digest": "7a07cec9f964825aca7f28fddfa28707839dfd570afa2e80c3f4dc807c453c60"
       },
       "after": {
-        "digest": "0fd4e2ed2613e72d26145cb7f3df7d11de85840b68c084040f925637d16e3b3a"
+        "digest": "606d4a596b23ce13aa893a3fe1e6504a525bd9c726c2b762d723ca63ce595cba"
       },
-      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key. The authored primary now names the service at the top level. The playwright task sets wrapper: true so --version and --help reach Playwright."
+      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key. The authored primary now names the service at the top level. The playwright task sets wrapper: true so --version and --help reach Playwright. e2e declares only its UI mode endpoint, a static report service serves playwright-report, and both skip the start scan."
     },
     "docs/guides/ollama/fixtures/ollama-demo": {
       "before": {
