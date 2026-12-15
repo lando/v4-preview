@@ -252,25 +252,22 @@ Traefik also answers inside Lando. It joins the network of every app Lando has s
 
 ## Read an unmatched host
 
-Hit a hostname the proxy does not know, such as `web.no-such-app.lndo.site`, and you always get HTTP **404**. Which body you see depends on the request:
+If you see Lando's **404** proxy page, run `lando open` from the app directory on your host to open a published URL. If the app is stopped, run `lando start` first. Check `lando info` for the exact scheme, hostname, port, and path. For example, an HTTP request can miss a route that only serves HTTPS.
 
-- Browser GET or HEAD that prefers `text/html` (positive `q` on Accept) → HTML titled **Route not found | Lando**, status line **`404 · Lando proxy`**, and steps that point you at `lando start` → `lando info` → `lando doctor`
-- Default curl, `Accept: application/json`, `text/html;q=0`, or POST (even with `text/html`) → plain `text/plain; charset=utf-8` body exactly `404 page not found` plus a newline
-- HEAD with an HTML Accept → HTML `Content-Type`, empty body
+The page means the request reached the proxy but matched no route. It can't tell which app you meant or whether it's running. The proxy doesn't replace errors from your app. On a matched route, the default `static:nginx` web server returns **404** for a missing file and **403** for a directory without an index. See [Read missing paths and directories](../services/static.mdx#read-missing-paths-and-directories).
 
-Use the URL from `lando info`. Guessing the hostname is how you land on the proxy page instead of your app. Some services publish **HTTPS-only** routes; HTTP to that hostname can hit this proxy diagnostic even when HTTPS to the same host returns the app (200).
+To identify the proxy's own **404**, look for `X-Lando-Router: no-route` in the response headers. The body depends on the request:
 
-Illustrative checks:
+- A GET that accepts `text/html` with a positive weight gets the HTML page. HEAD with the same `Accept` header gets the HTML content type and no body.
+- With curl's default headers, `Accept: application/json`, or `Accept: text/html;q=0`, a GET returns `text/plain; charset=utf-8` with `404 page not found` and a newline. POST returns the same text even if it accepts HTML.
+
+For example, compare these requests to a hostname with no route:
 
 ```sh
 curl -i http://web.no-such-app.lndo.site/
 curl -i -H 'Accept: text/html' http://web.no-such-app.lndo.site/
 curl -i -X POST -H 'Accept: text/html' http://web.no-such-app.lndo.site/
 ```
-
-Wrong host, stopped app, or HTTPS-only route on HTTP: same proxy rules. Matched HTTPS still returns the app.
-
-When the host *does* match and the request reaches a Lando web server (for example default `static:nginx`), missing files and bare directories look different: **`404 · Lando web server`** / "Page not found", or **`403 · Lando web server`** / "Access denied". Same path on an unmatched host stays **`404 · Lando proxy`**. See [Serve a static site](../services/static.mdx).
 
 ## Verify
 
