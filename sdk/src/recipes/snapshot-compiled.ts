@@ -7,6 +7,7 @@ import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither, evaluateTemplateEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
+import { inertLandofilePath } from "../landofile/inert-paths.ts";
 import {
   type CompilationContext,
   ComposedCompiledLandofile,
@@ -59,7 +60,11 @@ export const renderCompiledRecipeSnapshot = (
     sourcePaths.set(node, sourcePath);
     switch (node.kind) {
       case "Literal": {
-        if (typeof node.value !== "string" || (!node.value.includes("{{") && !node.value.includes("${")))
+        if (
+          typeof node.value !== "string" ||
+          inertLandofilePath(path) ||
+          (!node.value.includes("{{") && !node.value.includes("${"))
+        )
           return Result.succeed(undefined);
         const parsed = parseExpressionEither(node.value, {
           filePath: `recipe:${recipeId}`,

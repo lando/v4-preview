@@ -40,6 +40,7 @@ export {
   GENERIC_FLOW_MAPPING_REMEDIATION,
   flowMappingRemediation,
 } from "./flow-mapping-remediation.ts";
+export { inertLandofilePath } from "./inert-paths.ts";
 export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-decode.ts";
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";

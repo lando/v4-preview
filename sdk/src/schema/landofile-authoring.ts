@@ -14,6 +14,7 @@ import type {
   LandofileReset,
   LandofileResetWire,
 } from "./landofile-directive.ts";
+import type { LandofileInertField } from "./landofile-inert-fields.ts";
 
 export { type DeriveAuthoringOptions, deriveAuthoringAst } from "./landofile-authoring-ast.ts";
 
@@ -81,9 +82,14 @@ export type AuthoringDeepPartial<T> = T extends
       : T;
 
 // ==== Public schemas retain expression source on their encoded side
-interface LandofileEncoded extends Schema.Codec.Encoded<typeof LandofileShape> {}
-type AuthoringRootValue<T extends object> = { readonly [K in keyof T]: AuthoringValue<T[K]> };
-type AuthoringRootEncoded<T extends object> = { readonly [K in keyof T]: AuthoringEncoded<T[K]> };
+export interface LandofileEncoded extends Schema.Codec.Encoded<typeof LandofileShape> {}
+// Inert root fields keep their runtime value types: nothing beneath them is an expression site.
+type AuthoringRootValue<T extends object> = {
+  readonly [K in keyof T]: K extends LandofileInertField ? T[K] : AuthoringValue<T[K]>;
+};
+export type AuthoringRootEncoded<T extends object> = {
+  readonly [K in keyof T]: K extends LandofileInertField ? T[K] : AuthoringEncoded<T[K]>;
+};
 const slotFor = (kind: AuthoringExpressionExpectedType): AST.AST => authoringExpressionSlot(kind).ast;
 const nativeSlotFor = (kind: AuthoringExpressionExpectedType): AST.AST => authoringExpressionSlot(kind).ast;
 const landofileAst = (options: DeriveAuthoringOptions) =>
@@ -112,8 +118,8 @@ export const LandofileAuthoringShape: Schema.Codec<
 });
 
 export const LandofileAuthoringFragment: Schema.Codec<
-  AuthoringDeepPartial<DirectiveAuthoringValue<AuthoringValue<LandofileEncoded>>>,
-  AuthoringDeepPartial<DirectiveAuthoringEncoded<AuthoringEncoded<LandofileEncoded>>>
+  AuthoringDeepPartial<DirectiveAuthoringValue<AuthoringRootValue<LandofileEncoded> | AuthoringExpression>>,
+  AuthoringDeepPartial<DirectiveAuthoringEncoded<AuthoringRootEncoded<LandofileEncoded> | string>>
 > = authoringSchema(() => landofileAst({ partial: true, slotFor, directives: true }), {
   identifier: "LandofileAuthoringFragment",
   title: "Landofile authoring fragment",
@@ -140,7 +146,7 @@ export const LandofileAuthoringShapeWire: Schema.Codec<AuthoringRootEncoded<Land
   });
 
 export const LandofileAuthoringFragmentWire: Schema.Codec<
-  AuthoringDeepPartial<DirectiveAuthoringEncoded<AuthoringEncoded<LandofileEncoded>>>
+  AuthoringDeepPartial<DirectiveAuthoringEncoded<AuthoringRootEncoded<LandofileEncoded> | string>>
 > = authoringSchema(() => authoringWireAst(LandofileAuthoringFragment.ast), {
   identifier: "LandofileAuthoringFragmentWire",
   title: "Landofile authoring fragment wire form",

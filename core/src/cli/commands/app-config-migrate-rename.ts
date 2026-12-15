@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath, setAtPath, unsetAtPath } from "@lando/engine/config-write/dot-path";
 import { parseExpressionEither } from "@lando/sdk/expressions";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { inertLandofilePath, isPlainRecord } from "@lando/sdk/landofile";
 import type { RecipeMigrationHunk } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { applyServiceMap, dotPath } from "./app-config-recipe-analysis.ts";
@@ -78,6 +78,7 @@ const visitRenameSites = (
   },
 ): void => {
   const visit = (value: unknown, segments: Segments): void => {
+    if (inertLandofilePath(segments)) return;
     const isDependencyField =
       segments.length === 3 && segments[0] === "services" && segments[2] === "depends_on";
     if (isDependencyField) {

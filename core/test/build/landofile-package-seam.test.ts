@@ -191,6 +191,7 @@ describe("Landofile package seam", () => {
         "encodeLandofileSourceValue",
         "expandRouteSchemes",
         "flowMappingRemediation",
+        "inertLandofilePath",
         "isLandofileOverride",
         "isLandofileReset",
         "isLegacyTagged",

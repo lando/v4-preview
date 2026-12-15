@@ -6,6 +6,7 @@ import { evaluateExpressionEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
+import { inertLandofilePath } from "../landofile/inert-paths.ts";
 import { recipeConfigExpressionPolicy } from "../recipes/config-expression-policy.ts";
 import type { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeSource } from "./recipe-source.ts";
@@ -18,6 +19,7 @@ export const validateSourceConfig = (
   authoredPath: (path: readonly (string | number)[]) => readonly (string | number)[],
   path: readonly (string | number)[] = [],
 ): readonly RecipeCompileIssue[] => {
+  if (inertLandofilePath(path)) return [];
   if (value !== null && typeof value === "object")
     return Object.entries(value).flatMap(([key, child]) =>
       validateSourceConfig(source, child, authoredPath, [...path, Array.isArray(value) ? Number(key) : key]),

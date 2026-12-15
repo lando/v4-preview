@@ -298,3 +298,32 @@ test("publishes condition descriptions that say when if and when are checked", (
   expect(text).toContain("Landofile load time");
   expect(text).toContain("recipe and env");
 });
+
+test.each(["{{ docs }}", "${HOME}/site", "$INIT", "{{{{ literal", ["{{ docs }}", 1, true]])(
+  "editor and authoring accept recorded recipe option %j as plain data",
+  (answer) => {
+    // Given
+    const input = {
+      name: "demo",
+      recipe: {
+        id: "demo",
+        version: "1.0.0",
+        producer: {
+          sourceKind: "bundled" as const,
+          packageName: "@lando/recipe-demo",
+          recipeId: "demo",
+          manifestVersion: "1.0.0",
+          contentDigest: `sha256:${"a".repeat(64)}`,
+        },
+        options: { answer },
+      },
+    };
+    const options = { onExcessProperty: "error", errors: "all" } as const;
+    // When
+    const editor = Schema.decodeUnknownResult(editorAuthoring)(input, options);
+    const authoring = Schema.decodeUnknownResult(LandofileAuthoringShape)(input, options);
+    // Then
+    expect(Result.isSuccess(editor)).toBe(true);
+    expect(Result.getOrUndefined(authoring)).toEqual(input);
+  },
+);

@@ -14,7 +14,13 @@ import {
   evaluateTemplateEither,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
-import { eligibleBindingPath, isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
+import {
+  eligibleBindingPath,
+  inertLandofilePath,
+  isLandofileOverride,
+  isLandofileReset,
+  override,
+} from "@lando/sdk/landofile";
 import { executionSiteAt, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
@@ -120,7 +126,7 @@ export const resolveLandofileLoadExpressions = (
           (value._tag === "SecretRef" || value._tag === "BoundText" || value._tag === "RouteText")
         )
           return unsupported(path, "Reserved binding objects");
-        if (typeof value === "string" && path[0] !== "recipe" && containsExpressionOpener(value)) {
+        if (typeof value === "string" && !inertLandofilePath(path) && containsExpressionOpener(value)) {
           session.beginExpression();
           if (keyValueEntryHasExpression(value, path, options.source.sourcePath))
             return unsupported(path, "Key expressions");

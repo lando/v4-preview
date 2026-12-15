@@ -1269,6 +1269,7 @@
       "encodeLandofileSourceValue",
       "expandRouteSchemes",
       "flowMappingRemediation",
+      "inertLandofilePath",
       "isLandofileOverride",
       "isLandofileReset",
       "isLegacyTagged",
