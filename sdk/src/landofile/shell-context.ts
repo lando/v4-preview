@@ -1,5 +1,5 @@
-import type { ExpressionSegment } from "@lando/sdk/expressions";
-import type { ShellInsertion } from "./tooling-shell-insertion.ts";
+import type { ExpressionSegment } from "../expressions/ast.ts";
+import type { ShellInsertion } from "./shell-insertion.ts";
 
 export const nextShellSegment = (
   segments: readonly ExpressionSegment[],

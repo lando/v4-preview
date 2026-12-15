@@ -19,9 +19,12 @@ import {
   inertLandofilePath,
   isLandofileOverride,
   isLandofileReset,
+  keyValueEntryHasExpression,
+  keyValueEntryText,
   override,
+  secretReferenceSite,
 } from "@lando/sdk/landofile";
-import { executionSiteAt, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
+import { loweredSecretRefusal, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Predicate, Result } from "effect";
@@ -43,17 +46,13 @@ import {
   containsContextPath,
   containsLoad,
   invalidImportRefPath,
-  keyValueEntryHasExpression,
-  keyValueEntryPath,
   templateExpression,
 } from "./load-expression-shape.ts";
 import { loadExpressionFailureKind } from "./load-failures.ts";
 import type { LandofileReferencedFile } from "./provenance.ts";
 import { routeUrlSiteError } from "./route-url-expression.ts";
-import { isLoweredSecretReferenceSite } from "./secret-reference.ts";
 import { servicePortSiteError } from "./service-port-sites.ts";
 import { deferredToolingScopeError } from "./tooling-deferred-scopes.ts";
-import { loweredSecretRefusal } from "./tooling-shell-binding.ts";
 import { unsupportedSecretReferenceError } from "./unsupported-secret-reference.ts";
 
 export type { ResolveLandofileLoadExpressionsOptions } from "./load-expression-shape.ts";
@@ -129,10 +128,7 @@ export const resolveLandofileLoadExpressions = (
           session.beginExpression();
           if (keyValueEntryHasExpression(value, path, options.source.sourcePath))
             return unsupported(path, "Key expressions");
-          const text =
-            typeof path.at(-1) === "number" && keyValueEntryPath(path) && value.includes("=")
-              ? value.slice(value.indexOf("=") + 1)
-              : value;
+          const text = keyValueEntryText(value, path);
           const extraHost = extraHostListPath(path);
           let hostSeparator: number | undefined;
           const parsed = parseLandofileValueEither(text, {
@@ -184,7 +180,7 @@ export const resolveLandofileLoadExpressions = (
           );
           const bindable = eligibleBindingPath(path);
           const lowered =
-            references.length > 0 && !bindable && isLoweredSecretReferenceSite(executionSiteAt(path), path);
+            references.length > 0 && !bindable && secretReferenceSite(path) === "lowered-command";
           if (references.length > 0 && !bindable && !lowered)
             throw unsupportedSecretReferenceError({
               source: { file: options.source.sourcePath, layer: options.source.layer, path },
@@ -195,24 +191,14 @@ export const resolveLandofileLoadExpressions = (
                 ? {}
                 : { defaultServiceType: options.defaultServiceType }),
             });
-          if (
-            lowered &&
-            parsed.success.segments.every(
-              (segment) =>
-                segment.kind === "LiteralSegment" ||
-                segment.kind === "CommentSegment" ||
-                segment.kind === "SecretRefSegment",
-            )
-          ) {
-            const refusal = loweredSecretRefusal(parsed.success);
-            if (refusal !== undefined)
-              throw unsupportedSecretReferenceError({
-                source: { file: options.source.sourcePath, layer: options.source.layer, path },
-                references,
-                value,
-                context: refusal.context,
-              });
-          }
+          const refusal = lowered ? loweredSecretRefusal(parsed.success) : undefined;
+          if (refusal !== undefined)
+            throw unsupportedSecretReferenceError({
+              source: { file: options.source.sourcePath, layer: options.source.layer, path },
+              references,
+              value,
+              context: refusal,
+            });
           const admission = admitExpression(
             parsed.success,
             loadSitePolicy(parsed.success, {

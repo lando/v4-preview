@@ -1,5 +1,5 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { SECRET_BINDING_SITES_SUGGESTION } from "@lando/sdk/landofile";
+import { SECRET_BINDING_SITES_SUGGESTION, secretCommandBinding } from "@lando/sdk/landofile";
 import type { ExecutionSiteMatch } from "@lando/sdk/landofile/execution-sites";
 import { executionSiteAt, isServiceDotenvValuePath } from "@lando/sdk/landofile/execution-sites";
 import { type LandofileLayer, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
@@ -71,6 +71,8 @@ export const unsupportedSecretReference = (
   const tooling = `tooling.${path[1]}`;
   const event = formatValidationIssuePath(["events", String(path[1]), Number(path[2])]);
   const bindings = (parent: string) => list(environmentNames.map((name) => `${parent}.${name}`));
+  const command = secretCommandBinding(path);
+  const commandEnv = command === undefined ? undefined : formatValidationIssuePath(command.env);
   const afterStart = `Set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add a step to ${service}.build.app and write ${shell} in it; the step runs in the started container and reads it from the container environment.`;
   const authoredType = valueAtPath(input.document, ["services", String(path[1]), "type"]);
   const candidateType = authoredType === undefined ? input.defaultServiceType : authoredType;
@@ -91,8 +93,9 @@ export const unsupportedSecretReference = (
       case undefined:
         return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
       case "tooling-var":
+        if (commandEnv === undefined) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         return {
-          suggestion: `Set ${bindings(`tooling.${String(path[1])}.vars.${String(path[3])}.env`)} to the ${binding} and write ${shell} in the var command. The var command does not receive the task's env. Set sensitive: true on the var when its output is secret.`,
+          suggestion: `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the var command. The var command does not receive the task's env. Set sensitive: true on the var when its output is secret.`,
         };
       case "build-arg":
         return { suggestion: afterStart, extra: " Build arguments can be recorded in image history." };
@@ -119,34 +122,30 @@ export const unsupportedSecretReference = (
         };
       }
       case "tooling-task":
+        if (commandEnv === undefined) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         return {
-          suggestion: `Use the object form: set ${tooling}.cmd to this command with ${shell} in place of the ${referenceLabel}, and ${bindings(`${tooling}.env`)} to the ${binding}. The shell reads it when the task runs.`,
+          suggestion: `Use the object form: set ${tooling}.cmd to this command with ${shell} in place of the ${referenceLabel}, and ${bindings(commandEnv)} to the ${binding}. The shell reads it when the task runs.`,
         };
       case "tooling-cmd":
       case "tooling-cmds": {
-        const step = site === "tooling-cmds" && relative.length === 2 && relative[1] === "cmd";
-        const command =
-          site === "tooling-cmd" || (relative.length === 1 && typeof relative[0] === "number") || step;
-        if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
-        const target = step
-          ? formatValidationIssuePath(["tooling", String(path[1]), "cmds", Number(relative[0]), "env"])
-          : `${tooling}.env`;
         if (site === "tooling-cmd" && relative.length > 0)
           return {
-            suggestion: `Set ${bindings(target)} to the ${binding} and read ${name} from the environment in your program, or use a string cmd that reads ${shell}. Array commands run without a shell.`,
+            suggestion: `Set ${bindings(`${tooling}.env`)} to the ${binding} and read ${name} from the environment in your program, or use a string cmd that reads ${shell}. Array commands run without a shell.`,
           };
+        if (commandEnv === undefined) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
+        const step = site === "tooling-cmds" && relative[1] === "cmd";
         return {
-          suggestion: `Set ${bindings(target)} to the ${binding} and write ${shell} in the command. The shell reads it when the ${step ? "step" : "task"} runs.`,
+          suggestion: `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the command. The shell reads it when the ${step ? "step" : "task"} runs.`,
         };
       }
-      case "event-step": {
-        const shorthand = path.length === 3;
+      case "event-step":
+        if (command === undefined || commandEnv === undefined)
+          return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         return {
-          suggestion: shorthand
-            ? `Use the object form: set ${event}.cmd to this command with ${shell} in place of the ${referenceLabel}, and ${bindings(`${event}.env`)} to the ${binding}. The shell reads it when the step runs.`
-            : `Set ${bindings(`${event}.env`)} to the ${binding} and write ${shell} in the step's ${path.at(-1) === "defer" ? "deferred command" : "cmd"}.`,
+          suggestion: command.objectForm
+            ? `Use the object form: set ${event}.cmd to this command with ${shell} in place of the ${referenceLabel}, and ${bindings(commandEnv)} to the ${binding}. The shell reads it when the step runs.`
+            : `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the step's ${path.at(-1) === "defer" ? "deferred command" : "cmd"}.`,
         };
-      }
       case "event-lando-command":
         return {
           suggestion:

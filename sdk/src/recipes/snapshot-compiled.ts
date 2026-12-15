@@ -9,6 +9,11 @@ import { parseLandofileValueEither } from "../expressions/parser.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
 import { inertLandofilePath } from "../landofile/inert-paths.ts";
 import {
+  keyExpressionRefusal,
+  keyValueEntryHasExpression,
+  keyValueEntryText,
+} from "../landofile/key-value-entries.ts";
+import {
   type CompilationContext,
   ComposedCompiledLandofile,
   type ParsedPendingSite,
@@ -17,7 +22,7 @@ import { LandofileSourceValue } from "../schema/landofile-source.ts";
 import type { RecipeOptionValue } from "../schema/recipe-identity.ts";
 import type { RecipeSnapshot } from "../schema/recipe-snapshot.ts";
 import type { ValidationIssuePath } from "../schema/validation-issue.ts";
-import { recipeConfigExpressionPolicy } from "./config-expression-policy.ts";
+import { recipeConfigExpressionPolicy, recipeSecretContextRefusal } from "./config-expression-policy.ts";
 import { SNAPSHOT_RENDER_BUDGET, renderRecipeSnapshot, validateSnapshotTemplate } from "./snapshot-render.ts";
 import { decodeSnapshotSourceLiterals } from "./snapshot-source.ts";
 
@@ -66,9 +71,16 @@ export const renderCompiledRecipeSnapshot = (
           (!node.value.includes("{{") && !node.value.includes("${"))
         )
           return Result.succeed(undefined);
-        const parsed = parseLandofileValueEither(node.value, {
-          filePath: `recipe:${recipeId}`,
-        });
+        const filePath = `recipe:${recipeId}`;
+        if (keyValueEntryHasExpression(node.value, path, filePath)) {
+          const refusal = keyExpressionRefusal(path);
+          return Result.fail(fail(sourcePath, refusal.message, refusal.suggestion));
+        }
+        // A list entry's KEY= part is checked as literal text above; only its value part is an
+        // expression site. The output keeps the whole entry as one template, which the serializer
+        // writes back with the same escapes the author used.
+        const text = keyValueEntryText(node.value, path);
+        const parsed = parseLandofileValueEither(text, { filePath });
         if (Result.isFailure(parsed)) return Result.fail(fail(sourcePath, parsed.failure.message));
         const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));
         if (admission._tag === "Rejected") {
@@ -77,18 +89,22 @@ export const renderCompiledRecipeSnapshot = (
           });
           return Result.fail(fail(sourcePath, message, suggestion));
         }
-        const active = parsed.success.segments.some(
+        const context = recipeSecretContextRefusal(parsed.success, path);
+        if (context !== undefined) return Result.fail(fail(sourcePath, context.message, context.suggestion));
+        const entry = text === node.value ? parsed : parseLandofileValueEither(node.value, { filePath });
+        if (Result.isFailure(entry)) return Result.fail(fail(sourcePath, entry.failure.message));
+        const active = entry.success.segments.some(
           (segment) => segment.kind === "InterpolationSegment" || segment.kind === "SecretRefSegment",
         );
         if (!active) {
-          const evaluated = evaluateTemplateEither(parsed.success, {});
+          const evaluated = evaluateTemplateEither(entry.success, {});
           if (Result.isFailure(evaluated)) return Result.fail(fail(sourcePath, evaluated.failure.message));
           literals.set(node, { value: evaluated.success, sites: [] });
         } else {
-          const source = { file: `recipe:${recipeId}`, layer: "canonical" as const, path: sourcePath };
+          const source = { file: filePath, layer: "canonical" as const, path: sourcePath };
           literals.set(node, {
             value: node.value,
-            sites: [{ id: JSON.stringify(source), source, path, template: parsed.success }],
+            sites: [{ id: JSON.stringify(source), source, path, template: entry.success }],
           });
         }
         return Result.succeed(undefined);

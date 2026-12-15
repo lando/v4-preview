@@ -8,6 +8,13 @@ import { LandofileShape } from "../schema/landofile.ts";
 import { ValidationIssuePath } from "../schema/validation-issue.ts";
 import { childAsts } from "./directive-paths.ts";
 
+export {
+  loweredSecretRefusal,
+  loweredSecretText,
+  secretInsertionAt,
+} from "./lowered-secret.ts";
+export { nextShellSegment, shellContext } from "./shell-context.ts";
+
 export const ExecutionSiteMatch = Schema.Struct({
   site: ExecutionSite.annotate({
     description: "Execution semantics of the matched string.",

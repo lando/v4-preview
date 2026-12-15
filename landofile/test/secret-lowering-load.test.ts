@@ -3,6 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileValidationError } from "@lando/sdk/errors";
+import type { ExpressionNode } from "@lando/sdk/expressions";
+import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
+import { AbsolutePath, type RecipeSnapshot } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { resolveLandofileLoadExpressions } from "../src/load-expression.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
@@ -169,3 +172,116 @@ test("include fragments, conditional bodies, and tooling fragments admit D1 site
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// The snapshot renderer reads authored strings the way the source compiler encodes them.
+const snapshotLiteral = (value: unknown): ExpressionNode =>
+  typeof value === "string"
+    ? { kind: "Literal", value: `lando:authoring:base64:${btoa(value)}` }
+    : Array.isArray(value)
+      ? { kind: "ArrayLiteral", elements: value.map(snapshotLiteral) }
+      : value !== null && typeof value === "object"
+        ? {
+            kind: "ObjectLiteral",
+            entries: Object.entries(value).map(([key, entry]) => ({ key, value: snapshotLiteral(entry) })),
+          }
+        : { kind: "Literal", value: value as boolean | number | null };
+
+const snapshotOf = (config: Readonly<Record<string, unknown>>): RecipeSnapshot => ({
+  identity: {
+    sourceKind: "local",
+    packageName: "example",
+    recipeId: "example",
+    manifestVersion: "1.0.0",
+    contentDigest: `sha256:${"a".repeat(64)}`,
+  },
+  defaults: {},
+  optionTypes: {},
+  assets: [],
+  template: { expression: snapshotLiteral(config) },
+});
+
+const verdicts = async (config: Readonly<Record<string, unknown>>) => {
+  const recipe = { id: "example", title: "Example", description: "Example", version: "1.0.0", config };
+  const compiled = compileRecipeSource(recipe, { sourceKind: "local", packageName: "example", assets: [] });
+  const rendered = renderCompiledRecipeSnapshot(
+    snapshotOf(config),
+    {},
+    {
+      appRoot: AbsolutePath.make("/app"),
+      env: {},
+    },
+  );
+  const loaded = await Effect.runPromise(
+    Effect.result(
+      resolveLandofileLoadExpressions({
+        value: { name: "probe", ...config },
+        source,
+        policy: DEFAULT_LANDOFILE_LOAD_POLICY,
+      }),
+    ),
+  );
+  return {
+    compiler: Result.isSuccess(compiled),
+    snapshot: Result.isSuccess(rendered),
+    loader: Result.isSuccess(loaded),
+  };
+};
+
+const secretRef = "$" + "{secret:A}";
+test.each([
+  ["a binding site", { services: { app: { environment: { TOKEN: secretRef } } } }, true],
+  ["a list binding entry value", { services: { app: { environment: [`TOKEN=${secretRef}`] } } }, true],
+  [
+    "a secret in a list binding entry key",
+    { services: { app: { environment: [`${secretRef}=plain`] } } },
+    false,
+  ],
+  ["an expression in a label entry key", { services: { app: { labels: ["{{ app.name }}=x"] } } }, false],
+  ["an expression in a label entry value", { services: { app: { labels: ["x={{ app.name }}"] } } }, true],
+  ["a tooling cmd", { tooling: { deploy: { cmd: `echo ${secretRef}` } } }, true],
+  ["a string task shorthand", { tooling: { deploy: `echo ${secretRef}` } }, true],
+  ["a cmds entry", { tooling: { deploy: { cmds: [`echo ${secretRef}`] } } }, true],
+  ["a cmds entry cmd", { tooling: { deploy: { cmds: [{ cmd: `echo ${secretRef}` }] } } }, true],
+  [
+    "a tooling var sh",
+    { tooling: { deploy: { cmd: "echo", vars: { T: { sh: `echo ${secretRef}` } } } } },
+    true,
+  ],
+  ["an event step shorthand", { events: { "post-start": [`echo ${secretRef}`] } }, true],
+  ["an event step cmd", { events: { "post-start": [{ cmd: `echo ${secretRef}` }] } }, true],
+  ["an event step defer", { events: { "post-start": [{ defer: `echo ${secretRef}` }] } }, true],
+  [
+    "a direct reference beside a secrets read",
+    { tooling: { deploy: { cmd: `echo ${secretRef} {{ secrets.B }}` } } },
+    true,
+  ],
+  [
+    "a binding-site secrets read",
+    { tooling: { deploy: { cmd: "echo", env: { T: "{{ secrets.A }}" } } } },
+    true,
+  ],
+  [
+    "an interpolation the binder checks later",
+    { tooling: { deploy: { cmd: `echo {{ app.name }} # ${secretRef}` } } },
+    true,
+  ],
+  ["a dotenv value", { services: { app: { type: "nginx", dotenv: { values: { K: secretRef } } } } }, false],
+  ["a service command", { services: { app: { type: "nginx", command: `echo ${secretRef}` } } }, false],
+  ["an argv tooling cmd", { tooling: { deploy: { cmd: ["echo", secretRef] } } }, false],
+  ["a tooling description", { tooling: { deploy: { cmd: "echo", description: secretRef } } }, false],
+  [
+    "a secrets read without a direct reference",
+    { tooling: { deploy: { cmd: "echo {{ secrets.A }}" } } },
+    false,
+  ],
+  ["a shell comment", { tooling: { deploy: { cmd: `echo value # ${secretRef}` } } }, false],
+  ["a here-document", { tooling: { deploy: { cmd: `cat <<EOF\n${secretRef}\nEOF` } } }, false],
+] as const)(
+  "recipe compiler, snapshot renderer, and loader agree on %s",
+  async (_label, config, admitted) => {
+    // When
+    const result = await verdicts(config);
+    // Then
+    expect(result).toEqual({ compiler: admitted, snapshot: admitted, loader: admitted });
+  },
+);

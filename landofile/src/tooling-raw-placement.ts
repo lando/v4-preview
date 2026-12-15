@@ -1,6 +1,6 @@
 import { expressionScopeMembers } from "@lando/sdk/expressions";
+import { nextShellSegment, shellContext } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
-import { nextShellSegment, shellContext } from "./tooling-shell-context.ts";
 
 export const rawPlacementRefused = (site: ParsedPendingSite): boolean => {
   const shell =

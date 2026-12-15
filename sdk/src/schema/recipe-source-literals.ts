@@ -7,7 +7,15 @@ import { parseLandofileValueEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
 import { inertLandofilePath } from "../landofile/inert-paths.ts";
-import { recipeConfigExpressionPolicy } from "../recipes/config-expression-policy.ts";
+import {
+  keyExpressionRefusal,
+  keyValueEntryHasExpression,
+  keyValueEntryText,
+} from "../landofile/key-value-entries.ts";
+import {
+  recipeConfigExpressionPolicy,
+  recipeSecretContextRefusal,
+} from "../recipes/config-expression-policy.ts";
 import type { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeSource } from "./recipe-source.ts";
 import { type RecipeCompileIssue, recipeIssue, recipeOptionSuggestion } from "./recipe-source-error.ts";
@@ -28,9 +36,12 @@ export const validateSourceConfig = (
   const fail = (message: string, suggestion?: string) => [
     recipeIssue("config-invalid", authoredPath(path), message, suggestion),
   ];
-  const parsed = parseLandofileValueEither(value, {
-    filePath: `recipe:${source.id}`,
-  });
+  const filePath = `recipe:${source.id}`;
+  if (keyValueEntryHasExpression(value, path, filePath)) {
+    const refusal = keyExpressionRefusal(path);
+    return fail(refusal.message, refusal.suggestion);
+  }
+  const parsed = parseLandofileValueEither(keyValueEntryText(value, path), { filePath });
   if (Result.isFailure(parsed)) return fail(parsed.failure.message);
   const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));
   if (admission._tag === "Rejected") {
@@ -39,6 +50,8 @@ export const validateSourceConfig = (
     });
     return fail(message, suggestion);
   }
+  const context = recipeSecretContextRefusal(parsed.success, path);
+  if (context !== undefined) return fail(context.message, context.suggestion);
   const references = expressionScopeMembers(parsed.success, "recipe");
   if (!references.analyzable) return fail("Recipe options must be selected by static name.");
   for (const name of references.members) {

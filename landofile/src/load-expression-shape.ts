@@ -1,33 +1,9 @@
-import {
-  type ExpressionNode,
-  type ExpressionTemplate,
-  parseLandofileValueEither,
-} from "@lando/sdk/expressions";
-import { eligibleBindingPath } from "@lando/sdk/landofile";
+import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
-import { Predicate, Result } from "effect";
+import { Predicate } from "effect";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
-
-export const keyValueEntryPath = (path: readonly (string | number)[]): boolean =>
-  eligibleBindingPath(path) ||
-  (path[0] === "services" && path[2] === "labels" && path.length === 4) ||
-  (path[0] === "services" && path[2] === "build" && path[3] === "args" && path.length === 5);
-
-export const keyValueEntryHasExpression = (
-  value: string,
-  path: readonly (string | number)[],
-  filePath: string,
-): boolean => {
-  if (typeof path.at(-1) !== "number" || !keyValueEntryPath(path)) return false;
-  const equal = value.indexOf("=");
-  const key = equal < 0 ? value : value.slice(0, equal);
-  const parsed = parseLandofileValueEither(key, { filePath });
-  return (
-    Result.isFailure(parsed) || parsed.success.segments.some((segment) => segment.kind !== "LiteralSegment")
-  );
-};
 
 export interface ResolveLandofileLoadExpressionsOptions {
   readonly defaultServiceType?: string;
