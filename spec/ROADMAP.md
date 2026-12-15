@@ -123,7 +123,8 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | --- | --- | --- | --- |
 | Service profiles (`services.<name>.profiles`, `--profile`, `LANDO_PROFILES`) | §6.2.4, §24.2 | Not started | On-demand profile-gated services and dependency-closure validation. |
 | `AgentProvider` plugin abstraction, `agent:` config, and `app:agent:*` sandbox lifecycle | §4.2, §9.5, §24.3 | Not started | Vendor-neutral contract; individual coding-agent providers (OpenCode, T3, Claude, Codex, etc.) ship as plugins. |
-| Sandboxed `EgressProxy`, `internalNetwork` capability, and host-side `SecretStore` header injection | §5.4, §7.9, §24.4 | Not started | Core-owned detached per-app egress worker with §7.9 host approval. |
+| Container egress isolation (`egress: none`, `internalNetwork` capability, router isolation aliasing, side-channel closures) | §5.4, §6.2.8, §8.6, §10.1, §10.2 | Not started | Phase 1: whole-app and per-service air-gapping with zero worker overhead, live IPv4/IPv6/DNS/host-gateway negative probes, and non-sandbox widening confirmation. |
+| Core `EgressProxy` (`egress: allowlist` and host-side `SecretStore` header injection) | §6.2.8, §7.9, §10.15, §24.4 | Not started | Phase 2: core-owned detached per-app service-keyed egress worker, port-443 `CONNECT`, post-resolution SSRF IP pinning, ephemeral in-memory egress CA, and §7.9 host approval. |
 | Multi-store app checkpoints (`app:checkpoint:*`) | §10.11.3, §24.7 | Not started | Composes existing `DataMover` snapshots (§10.11). |
 | Parallel git worktree environments (`app:worktree:*`) | §24.8 | Not started | Automates isolated `.lando.local.yml`, data seeding, listing, and teardown over git worktrees. |
 | Pre-trusted verification browser (`cdp`/`bidi` internal-only endpoint) | §24.9 | Not started | CA-trusted internal-only CDP/BiDi browser sidecar or global service contract sharing sandbox egress policy. |
