@@ -92,9 +92,7 @@ export const recordTunnelSession = Effect.fn("TunnelRegistry.recordTunnelSession
   const now = DateTime.formatIso(yield* DateTime.now);
   const { status: _status, ...registration } = session;
   yield* registry.update((current) => {
-    const next = partitionEntries(current ?? [], new Set()).live.filter(
-      (entry) => entry.session.id !== session.id,
-    );
+    const next = (current ?? []).filter((entry) => entry.session.id !== session.id);
     return [...next, { session: registration, pid: process.pid, updatedAt: now }];
   });
   yield* writeRunArtifacts(registration);
@@ -119,8 +117,6 @@ export const removeTunnelSession = Effect.fn("TunnelRegistry.removeTunnelSession
   sessionId: string,
 ): Effect.fn.Return<void, StateStoreError, StateStore | PathsService> {
   const registry = yield* bucket;
-  yield* registry.update((current) =>
-    partitionEntries(current ?? [], new Set()).live.filter((entry) => entry.session.id !== sessionId),
-  );
+  yield* registry.update((current) => (current ?? []).filter((entry) => entry.session.id !== sessionId));
   yield* removeRunArtifacts(sessionId);
 });
