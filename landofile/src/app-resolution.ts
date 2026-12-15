@@ -71,6 +71,12 @@ export type ResolvedAppTarget = DesiredAppTarget | AppliedAppTarget;
 export const isDesiredTarget = (target: ResolvedAppTarget): target is DesiredAppTarget =>
   target.phase !== "applied";
 
+/** An attached Landofile is a captured snapshot only when it supplied the desired plan. */
+export const hasCapturedLandofile = (
+  target: ResolvedAppTarget,
+): target is DesiredAppTarget & { readonly landofile: LoadScopedLandofile } =>
+  isDesiredTarget(target) && target.landofile !== undefined;
+
 export const userAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
   kind: "user",
   id: plan.id,

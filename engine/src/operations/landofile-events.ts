@@ -1,4 +1,4 @@
-import { isDesiredTarget } from "@lando/landofile/app-resolution";
+import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { presentLandofileLayers, representativeLandofileLayer } from "@lando/landofile/layers";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
@@ -118,7 +118,7 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
 > {
   // Only a plan that still holds the Landofile it was planned from may claim its steps ran. A
   // target marked applied keeps that field after teardown repoints its plan at the provider record.
-  if (isDesiredTarget(target) && target.landofile !== undefined)
+  if (hasCapturedLandofile(target))
     return { resolved: { plan: target.plan, outcome: { status: "ran" } }, announce: Effect.void };
   const source = yield* planLandofileEvents(target);
   if (source.kind === "plan")

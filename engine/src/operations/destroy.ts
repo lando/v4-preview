@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { isDesiredTarget } from "@lando/landofile/app-resolution";
+import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type {
@@ -125,7 +125,7 @@ export const destroyAppForTarget = Effect.fn("AppOperation.destroyForTarget")(fu
         ...target.app,
         id: placement.plan?.id ?? placement.superseded[0]?.id ?? target.app.id,
       };
-      const resolution: TeardownResolution = !isDesiredTarget(target)
+      const resolution: TeardownResolution = !hasCapturedLandofile(target)
         ? {
             kind: "applied",
             target,

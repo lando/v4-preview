@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { isDesiredTarget } from "@lando/landofile/app-resolution";
+import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type { StopAppError as SdkStopAppError, StopAppOptions, StopAppResult } from "@lando/sdk/app";
@@ -332,7 +332,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
       )
     : haltResolvedRuntime<E>(target, {
         revalidate: true,
-        requireAppliedEvidence: isDesiredTarget(target),
+        requireAppliedEvidence: hasCapturedLandofile(target),
         runInitEvents: false,
         evidence: "applied",
         ...(beforeStop === undefined ? {} : { beforeStop }),
@@ -346,7 +346,7 @@ export const stopAppForTarget = Effect.fn("AppOperation.stopForTarget")(function
 ): Effect.fn.Return<StopAppResult, SdkStopAppError, StopAppServices> {
   return yield* stopAppWithResolvedPlan(options, target, {
     revalidate: true,
-    requireAppliedEvidence: isDesiredTarget(target),
+    requireAppliedEvidence: hasCapturedLandofile(target),
   }).pipe(
     Effect.tap(() => afterSuccess ?? Effect.void),
     Effect.map(({ result }) => result),
