@@ -78,7 +78,7 @@ Sharing a dependency directory like `node_modules` doesn't install packages or r
 
 You can't derive a worker from a service with [`build.prepare` steps](./build-steps.mdx). The [preparation job is tied to the original service](https://github.com/lando/v4-preview/issues/3593). If the setup only changes the image, move it to `build.artifact`. If it needs your project mounted, define the worker as a separate service with its own setup instead of using `from`.
 
-For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx).
+For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx). For a Node queue worker, see [Run a BullMQ worker on Node](./node-bullmq-worker.mdx).
 
 <Guide>
   <Scenario id="worker-config" render={false} reason="Check the source reference and the worker's planned Node dependency volume before starting either service">
