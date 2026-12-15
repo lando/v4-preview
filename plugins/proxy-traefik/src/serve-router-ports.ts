@@ -1,6 +1,7 @@
 import { RouterPortsExhausted } from "@lando/sdk/errors";
 import type { HostChangeApplier } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { enrichRouterPortsExhausted } from "./exhausted-port-holders.ts";
 import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
 import { configureLoopbackForwarder, reuseLoopbackForwarder } from "./loopback-forwarder-setup.ts";
 import type { AcquisitionDecision, EngineVerdict } from "./port-acquisition.ts";
@@ -89,7 +90,17 @@ export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* 
       routerServing = reuseSafe && routerServing;
       forwarderFallback = fallback ?? decision;
     }
-    if (Result.isFailure(acquisition)) return yield* Effect.fail(acquisition.failure);
+    if (Result.isFailure(acquisition)) {
+      const failure =
+        acquisition.failure instanceof RouterPortsExhausted
+          ? yield* enrichRouterPortsExhausted(
+              dependencies,
+              acquisition.failure,
+              engine === undefined ? {} : { engine },
+            )
+          : acquisition.failure;
+      return yield* Effect.fail(failure);
+    }
     if (routerServing || (yield* tryRouterPublication(dependencies, acquisition.success, verdicts))) {
       return (
         forwarderFallback ?? {

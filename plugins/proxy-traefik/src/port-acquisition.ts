@@ -122,6 +122,8 @@ export const describePortSelection = (
   if (fallbackReasons === undefined) return { ...pair, fingerprint, mode: "direct", notices: [] };
   const httpRefusedByEngine = httpReason !== undefined && probes.http.engineRefusal !== undefined;
   const httpsRefusedByEngine = httpsReason !== undefined && probes.https.engineRefusal !== undefined;
+  const noticeHolder = (probe: SelectionProbes["http"], refusedByEngine: boolean) =>
+    refusedByEngine ? (probe.peer === undefined ? {} : { peer: probe.peer }) : probe;
   return {
     ...pair,
     fingerprint,
@@ -141,7 +143,7 @@ export const describePortSelection = (
       http: {
         preferred: preferredHttp,
         chosen: pair.httpPort,
-        holder: httpRefusedByEngine ? {} : probes.http,
+        holder: noticeHolder(probes.http, httpRefusedByEngine),
         engineRefusal: httpRefusedByEngine,
         reason: httpReason,
         skipPermissionDetail: probes.http.skipPermissionDetail === true,
@@ -149,7 +151,7 @@ export const describePortSelection = (
       https: {
         preferred: preferredHttps,
         chosen: pair.httpsPort,
-        holder: httpsRefusedByEngine ? {} : probes.https,
+        holder: noticeHolder(probes.https, httpsRefusedByEngine),
         engineRefusal: httpsRefusedByEngine,
         reason: httpsReason,
         skipPermissionDetail: probes.https.skipPermissionDetail === true,

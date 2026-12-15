@@ -1,4 +1,6 @@
+import { RouterPortsExhausted } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { enrichOccupiedFallbackSelection } from "./occupied-port-peers.ts";
 import {
   type AcquisitionDecision,
   DEFAULT_BACKEND_HTTPS_TRY_LIST,
@@ -35,6 +37,7 @@ import {
   readAcquisitionState,
   writeAcquisitionState,
 } from "./port-acquisition-record.ts";
+import { withPortFailureReasons } from "./port-acquisition-types.ts";
 import { applyEngineVerdicts, samePublishEngine } from "./port-engine-verdicts.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
 import { foreignHelperNotice } from "./socket-proxy-helper.ts";
@@ -424,15 +427,39 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     { http: preferredHttp, https: preferredHttps },
     verdicts,
   );
-  const classified = yield* classifyOrFail({
+  const probes = selectionProbes(available);
+  const classifiedOrDirect = yield* classifyOrFail({
     helperInstalled,
     socketsActive: false,
-    ...selectionProbes(available),
+    ...probes,
     httpBinds: available.httpBinds,
     httpsBinds: available.httpsBinds,
     httpTryList: lists.httpTryList,
     httpsTryList: lists.httpsTryList,
     bindAddress: lists.bindAddress,
+  }).pipe(
+    Effect.catch((error) =>
+      error instanceof RouterPortsExhausted
+        ? Effect.fail(
+            withPortFailureReasons(error, {
+              httpBinds: full.observed.httpBinds,
+              httpsBinds: full.observed.httpsBinds,
+              verdicts,
+              ...(full.observed.guestOccupied === undefined
+                ? {}
+                : { guestOccupied: full.observed.guestOccupied }),
+            }),
+          )
+        : Effect.fail(error),
+    ),
+  );
+  const classified = yield* enrichOccupiedFallbackSelection(dependencies, {
+    ...(options.engine === undefined ? {} : { engine: options.engine }),
+    bindAddress: lists.bindAddress,
+    fingerprint: lists.fingerprint,
+    preferred: { http: preferredHttp, https: preferredHttps },
+    probes,
+    decision: classifiedOrDirect,
   });
   const notices = [
     ...(helperForcesFallback(available, lists, classified) ? helperFallbackNotices : []),

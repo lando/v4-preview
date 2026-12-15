@@ -3,6 +3,7 @@ import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
+import { RouterPortFailure, RouterPortHolder } from "@lando/sdk/errors";
 import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
 import {
   type FailureRole,
@@ -40,6 +41,10 @@ export interface BugReportEnvelope {
   readonly issues?: ReadonlyArray<ValidationIssue>;
   /** Structured members of an aggregate error, redacted; the text renderer uses the `failures` extra instead. */
   readonly failures?: ReadonlyArray<unknown>;
+  /** Structured router port holders, redacted; the text renderer uses the `holders` extra instead. */
+  readonly holders?: ReadonlyArray<RouterPortHolder>;
+  /** Structured router port failure reasons, redacted; the text renderer uses the `portReasons` extra instead. */
+  readonly portReasons?: ReadonlyArray<RouterPortFailure>;
   readonly extra: ReadonlyArray<readonly [string, string]>;
   readonly additionalErrors?: ReadonlyArray<{
     readonly role: FailureRole;
@@ -48,6 +53,8 @@ export interface BugReportEnvelope {
     readonly remediation: string;
     readonly [plainRemediation]?: string;
     readonly issues?: ReadonlyArray<ValidationIssue>;
+    readonly holders?: ReadonlyArray<RouterPortHolder>;
+    readonly portReasons?: ReadonlyArray<RouterPortFailure>;
     readonly extra: ReadonlyArray<readonly [string, string]>;
   }>;
 }
@@ -80,6 +87,61 @@ const isScalar = (value: unknown): value is string | number | boolean =>
   typeof value === "string" ||
   typeof value === "boolean" ||
   (typeof value === "number" && Number.isFinite(value));
+
+const RouterPortHolderList = Schema.Array(RouterPortHolder);
+const RouterPortFailureList = Schema.Array(RouterPortFailure);
+
+const isRouterPortHolderList = (value: unknown): value is ReadonlyArray<RouterPortHolder> =>
+  Array.isArray(value) && value.length > 0 && Schema.is(RouterPortHolderList)(value);
+const isRouterPortFailureList = (value: unknown): value is ReadonlyArray<RouterPortFailure> =>
+  Array.isArray(value) && value.length > 0 && Schema.is(RouterPortFailureList)(value);
+
+const assertNever = (value: never): never => {
+  throw new Error(`Unexpected value: ${JSON.stringify(value)}`);
+};
+
+const formatRouterPortHolder = (holder: RouterPortHolder): string => {
+  const prefix = `${String(holder.port)} (${holder.scheme}): `;
+  switch (holder.kind) {
+    case "lando-container": {
+      const root =
+        holder.dataRoot === undefined ? "" : ` (data root ${holder.dataRoot}, ${holder.dataRootState})`;
+      return `${prefix}Lando container ${holder.containerName}${root}`;
+    }
+    case "lando-socket-proxy": {
+      const details =
+        holder.dataRoot === undefined
+          ? []
+          : [
+              `data root ${holder.dataRoot}${holder.dataRootState === undefined ? "" : `, ${holder.dataRootState}`}`,
+            ];
+      return `${prefix}Lando socket proxy (${holder.systemdUnit})${details.length === 0 ? "" : ` (${details.join(", ")})`}`;
+    }
+    case "lando-runtime": {
+      const pid = holder.pid === undefined ? "" : ` (pid ${String(holder.pid)})`;
+      const root =
+        holder.dataRoot === undefined ? "" : `; data root ${holder.dataRoot}, ${holder.dataRootState}`;
+      return `${prefix}Lando runtime process ${holder.process}${pid}${root}`;
+    }
+    case "process": {
+      const who =
+        holder.label ?? (holder.process === undefined ? "host process" : `process ${holder.process}`);
+      const pid = holder.pid === undefined ? "" : ` (pid ${String(holder.pid)})`;
+      const systemdUnit = holder.systemdUnit === undefined ? "" : ` (${holder.systemdUnit}.service)`;
+      return `${prefix}${who}${pid}${systemdUnit}`;
+    }
+    default:
+      return assertNever(holder);
+  }
+};
+
+const formatRouterPortFailure = (failure: RouterPortFailure): string => {
+  const details = [
+    ...(failure.hostBind === undefined ? [] : [`host ${failure.hostBind}`]),
+    ...(failure.engineVerdict === undefined ? [] : [`engine ${failure.engineVerdict}`]),
+  ];
+  return `${String(failure.port)} (${failure.scheme}): ${failure.reason}${details.length === 0 ? "" : ` (${details.join(", ")})`}`;
+};
 
 const TAB_STOP = 8;
 
@@ -145,6 +207,10 @@ const diagnosticFields = (
     } else if (key === "logTail") {
       const tail = logTailField(value);
       if (tail !== undefined) push(...tail);
+    } else if (key === "holders" && isRouterPortHolderList(value)) {
+      push(key, value.map(formatRouterPortHolder).join("\n"));
+    } else if (key === "portReasons" && isRouterPortFailureList(value)) {
+      push(key, value.map(formatRouterPortFailure).join("\n"));
     } else if (key === "outputTail" && typeof value === "string") {
       push(key, expandTabs(value));
     } else if (isScalar(value)) push(key, String(value));
@@ -188,7 +254,15 @@ export const renderPlainBugReport = (
 
 export const renderJsonBugReport = (envelope: BugReportEnvelope): string => {
   const { extra, issues, failures, additionalErrors, ...base } = envelope;
-  const fields = Object.fromEntries(extra.filter(([key]) => key !== "issues" && key !== "failures"));
+  const fields = Object.fromEntries(
+    extra.filter(
+      ([key]) =>
+        key !== "issues" &&
+        key !== "failures" &&
+        !(key === "holders" && envelope.holders !== undefined) &&
+        !(key === "portReasons" && envelope.portReasons !== undefined),
+    ),
+  );
   return JSON.stringify({
     _tag: "message.error",
     ...base,
@@ -199,7 +273,14 @@ export const renderJsonBugReport = (envelope: BugReportEnvelope): string => {
       ? {}
       : {
           additionalErrors: additionalErrors.map(({ extra: additionalExtra, ...error }) => ({
-            ...Object.fromEntries(additionalExtra.filter(([key]) => key !== "issues")),
+            ...Object.fromEntries(
+              additionalExtra.filter(
+                ([key]) =>
+                  key !== "issues" &&
+                  !(key === "holders" && error.holders !== undefined) &&
+                  !(key === "portReasons" && error.portReasons !== undefined),
+              ),
+            ),
             ...error,
           })),
         }),
@@ -223,6 +304,24 @@ const mergeExtraFields = (
       return true;
     }),
   ];
+};
+
+const redactedRouterPortHolders = (
+  value: unknown,
+  redactor: Redactor,
+): ReadonlyArray<RouterPortHolder> | undefined => {
+  if (!isRouterPortHolderList(value)) return undefined;
+  const redacted = redactor.redactValue(value);
+  return Schema.is(RouterPortHolderList)(redacted) ? redacted : undefined;
+};
+
+const redactedRouterPortFailures = (
+  value: unknown,
+  redactor: Redactor,
+): ReadonlyArray<RouterPortFailure> | undefined => {
+  if (!isRouterPortFailureList(value)) return undefined;
+  const redacted = redactor.redactValue(value);
+  return Schema.is(RouterPortFailureList)(redacted) ? redacted : undefined;
 };
 
 const humanAdvice = (diagnostics: readonly (typeof TaggedErrorJson.Type)[]): string => {
@@ -278,6 +377,12 @@ export const buildBugReport = (input: {
     }
   }
   const diagnostics = [error, ...causes];
+  const holders = diagnostics
+    .map((diagnostic) => redactedRouterPortHolders(diagnostic.holders, redactor))
+    .find((value) => value !== undefined);
+  const portReasons = diagnostics
+    .map((diagnostic) => redactedRouterPortFailures(diagnostic.portReasons, redactor))
+    .find((value) => value !== undefined);
   const app = error.app;
   const appId =
     ctx.appId ??
@@ -335,6 +440,8 @@ export const buildBugReport = (input: {
       ? {}
       : { issues: Schema.decodeUnknownSync(Schema.Array(ValidationIssue))(redactor.redactValue(issues)) }),
     ...(Array.isArray(failures) && failures.length > 0 ? { failures } : {}),
+    ...(holders === undefined ? {} : { holders }),
+    ...(portReasons === undefined ? {} : { portReasons }),
     extra,
     ...(input.additionalErrors === undefined || input.additionalErrors.length === 0
       ? {}
@@ -357,6 +464,8 @@ export const buildBugReport = (input: {
               remediation: additional.remediation,
               [plainRemediation]: additional[plainRemediation] ?? additional.remediation,
               ...(additional.issues === undefined ? {} : { issues: additional.issues }),
+              ...(additional.holders === undefined ? {} : { holders: additional.holders }),
+              ...(additional.portReasons === undefined ? {} : { portReasons: additional.portReasons }),
               extra: [
                 ...identity.flatMap(([key, value, primary]) =>
                   value === undefined || value === primary ? [] : [[key, value] as const],

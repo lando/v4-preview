@@ -7,6 +7,7 @@ import {
   identifyLoopbackHolder,
   normalizeProcExe,
   runtimeBinDirOfExe,
+  runtimeDataRootOf,
 } from "../src/leftover-proxy-ports-linux.ts";
 
 const TCP_HEADER =
@@ -86,6 +87,16 @@ describe("runtimeBinDirOfExe / classifyRootlessportOrigin", () => {
     const thisBin = "/data/this/runtime/bin";
     const other = "/data/other/runtime/bin/rootlessport";
     expect(classifyRootlessportOrigin(other, thisBin)).toBe("other-data-root");
+  });
+
+  test("derives the owner data root and recognizes this root's runtime bin", () => {
+    expect(runtimeDataRootOf("/data/other/runtime/bin", "/data/this/runtime/bin", "/data/this")).toBe(
+      "/data/other",
+    );
+    expect(runtimeDataRootOf("/data/this/runtime/bin", "/data/this/runtime/bin", "/data/this")).toBe(
+      "/data/this",
+    );
+    expect(runtimeDataRootOf("/usr/bin", undefined, undefined)).toBeUndefined();
   });
 
   test("classifies missing exe or non-runtime paths as unknown", () => {
