@@ -383,13 +383,13 @@ class LockedTemplateRun {
           return yield* Effect.fail(
             inspectionError("The run has no retained checkpoint for this recovery request."),
           );
-        const entries = yield* readLockedTemplateCheckpoint(
+        const inspection = yield* readLockedTemplateCheckpoint(
           this.destination,
           this.bucket.path,
           target.checkpoint,
         );
         return [
-          { kind: "verified-checkpoint-manifest", ref: target.checkpoint.ref, entries },
+          { kind: "verified-checkpoint-manifest", ref: target.checkpoint.ref, ...inspection },
           session,
         ] as const;
       }),
