@@ -198,9 +198,8 @@ import type { LogChunk, ProviderError, ProviderSelectionError } from "../service
 import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
 
 /**
- * The union of every Effect service tag a fully-bootstrapped app-tier Lando
- * runtime provides. `LandoRuntime.run` excludes these from a host program's
- * requirement channel because the retained runtime already satisfies them.
+ * App-tier services used by the default type of `LandoRuntime`. The public
+ * runtime factory infers the services of its selected bootstrap tier.
  */
 export type LandoRuntimeServices =
   | import("../services/host-assets.ts").ContainerHelperAssets
@@ -726,14 +725,13 @@ export type ScratchAcquireError =
 
 /**
  * The object returned by `openLandoRuntime`. Its methods are bound to a single
- * retained runtime acquisition held in the caller's `Scope`.
+ * retained runtime acquisition held in the caller's `Scope`. `Services` are
+ * the requirements the runtime satisfies when it runs a program.
  */
-export interface LandoRuntime {
+export interface LandoRuntime<Services = LandoRuntimeServices | ScratchAppService> {
   readonly app: (selector?: AppSelector) => Effect.Effect<App, AppResolveError>;
   readonly scratch: (
     input: ScratchAcquireInput,
   ) => Effect.Effect<ScratchHandle, ScratchAcquireError, Scope.Scope>;
-  readonly run: <A, E, R>(
-    program: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, Exclude<R, LandoRuntimeServices | ScratchAppService>>;
+  readonly run: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, Services>>;
 }
