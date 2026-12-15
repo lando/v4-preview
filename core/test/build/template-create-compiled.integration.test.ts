@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
+const cli =
+  suppliedBinary === undefined
+    ? [process.execPath, resolve(import.meta.dir, "../../bin/lando.ts")]
+    : [resolve(suppliedBinary)];
 
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-create-")));
@@ -23,11 +28,7 @@ async function fixture() {
     LANDO_USER_DATA_ROOT: dataRoot,
   };
   const run = async (exit: number, command: string, template: string, ...args: string[]) => {
-    const result = await runCaptured(
-      [resolve(suppliedBinary ?? ""), command, template, ...args, "--format=json"],
-      root,
-      env,
-    );
+    const result = await runCaptured([...cli, command, template, ...args, "--format=json"], root, env);
     expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
     return JSON.parse(result.stdout);
   };
@@ -52,6 +53,145 @@ ${text}`,
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
+  await using site = await fixture();
+  await site.manifest(`questions:
+  - name: title
+    message: Enter a title
+    type: text
+`);
+  await site.file("first.txt", "first.txt");
+  await site.file("second.txt", "second.txt");
+  await mkdir(join(site.root, "other", "files"), { recursive: true });
+  await writeFile(
+    join(site.root, "other", "template.yml"),
+    "id: other\ntitle: Other\ndescription: A different template\nversion: 1.0.0\n",
+  );
+  await writeFile(join(site.root, "other", "files", "other.txt"), "different template");
+
+  const interrupt = async (destination: string, stopAt: "prepared" | "after-mutation") => {
+    const child = await runCaptured(
+      [
+        process.execPath,
+        resolve(import.meta.dir, "../templates/fixtures/interrupted-files.ts"),
+        site.root,
+        destination,
+        stopAt,
+      ],
+      site.root,
+      site.env,
+    );
+    expect(child.exitCode, child.stderr).toBe(73);
+  };
+  await interrupt(site.destination, "after-mutation");
+  expect(await readdir(site.destination)).toEqual(["first.txt"]);
+  expect(await readFile(join(site.destination, "first.txt"), "utf8")).toBe("first.txt");
+
+  const state = managedStateDirForRoot(site.destination, site.dataRoot);
+  const snapshot = async (root: string) =>
+    Promise.all(
+      ["", ...(await readdir(root, { recursive: true })).sort()].map(async (path) => {
+        const absolute = join(root, path);
+        const info = await lstat(absolute, { bigint: true });
+        const { mode, dev, ino, size, mtimeNs } = info;
+        return {
+          path,
+          mode,
+          dev,
+          ino,
+          size,
+          mtimeNs,
+          bytes: info.isFile() ? await readFile(absolute) : undefined,
+        };
+      }),
+    );
+  const files = await snapshot(site.destination);
+  const privateState = await snapshot(state);
+  expect(await Bun.file(join(state, BATCH_JOURNAL_KEY)).json()).toMatchObject({
+    data: { root: site.destination, state: "committing" },
+  });
+
+  const pending = {
+    _tag: "TemplateConflictError",
+    path: site.destination,
+    message: "Lando recorded a pending file update for this path. The update may have written files.",
+    remediation:
+      "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
+  };
+  for (const [reference, ...flags] of [
+    ["./starter"],
+    ["./starter", "--dry-run"],
+    ["./other", "--dry-run"],
+  ] as const) {
+    const result = await site.runFor(1, "create", reference, "site-news", "--no-interactive", ...flags);
+    expect(result.error).toEqual(pending);
+    expect(await snapshot(site.destination)).toEqual(files);
+    expect(await snapshot(state)).toEqual(privateState);
+  }
+
+  const conflict = (path: string) => ({
+    _tag: "TemplateConflictError",
+    path,
+    message: `Template output conflicts with ${path}.`,
+    remediation: "Choose another destination or change the template.",
+  });
+  const described = await site.run(0, "create", "site-news", "--describe");
+  expect(described.result).toMatchObject({ id: "starter", title: "Starter" });
+  const validated = await site.run(1, "templates:validate", "site-news", "--no-interactive");
+  expect(validated.error).toMatchObject(conflict(site.destination));
+  const add = await site.run(1, "create", "site-news", "--add", "--no-interactive");
+  expect(add.error).toMatchObject({ _tag: "TemplateTargetError" });
+  expect(await snapshot(site.destination)).toEqual(files);
+  expect(await snapshot(state)).toEqual(privateState);
+
+  const moved = join(site.root, "previous-site");
+  await rename(site.destination, moved);
+  await mkdir(site.destination);
+  await writeFile(join(site.destination, "unrelated.txt"), "independent replacement");
+  const replacement = await snapshot(site.destination);
+  const atOldPath = await site.runFor(1, "create", "./other", "site-news", "--no-interactive");
+  expect(atOldPath.error).toEqual(pending);
+  expect(await snapshot(site.destination)).toEqual(replacement);
+  expect(await snapshot(moved)).toEqual(files);
+  expect(await snapshot(state)).toEqual(privateState);
+
+  const staged = join(site.root, "staging-only");
+  await interrupt(staged, "prepared");
+  expect(await readdir(staged)).toEqual([]);
+  const stagingState = managedStateDirForRoot(staged, site.dataRoot);
+  expect(await Bun.file(join(stagingState, BATCH_JOURNAL_KEY)).json()).toMatchObject({
+    data: { root: staged, state: "staging" },
+  });
+  // An unrelated occupant makes this a conflict even though the transaction only staged files.
+  await writeFile(join(staged, "unrelated.txt"), "keep staged destination occupied");
+  const stagedFiles = await snapshot(staged);
+  const stagedPrivateState = await snapshot(stagingState);
+  const stagedResult = await site.run(1, "create", "staging-only", "--dry-run", "--no-interactive");
+  expect(stagedResult.error).toMatchObject(conflict(staged));
+  expect(await snapshot(staged)).toEqual(stagedFiles);
+  expect(await snapshot(stagingState)).toEqual(stagedPrivateState);
+
+  const occupied = join(site.root, "ordinary-conflict");
+  await mkdir(occupied);
+  await writeFile(join(occupied, "keep.txt"), "keep me");
+  const before = await snapshot(occupied);
+  const result = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
+  expect(result.error).toMatchObject(conflict(occupied));
+  expect(await snapshot(occupied)).toEqual(before);
+  const occupiedState = managedStateDirForRoot(occupied, site.dataRoot);
+  await expect(lstat(occupiedState)).rejects.toMatchObject({ code: "ENOENT" });
+
+  await mkdir(occupiedState, { mode: 0o700, recursive: true });
+  await writeFile(join(occupiedState, BATCH_JOURNAL_KEY), "synthetic broken private journal", {
+    mode: 0o600,
+  });
+  const unreadable = await snapshot(occupiedState);
+  const repeated = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
+  expect(repeated.error).toEqual(result.error);
+  expect(await snapshot(occupied)).toEqual(before);
+  expect(await snapshot(occupiedState)).toEqual(unreadable);
+}, 60_000);
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
   test("rejects conflicting preview modes before resolving any template source", async () => {

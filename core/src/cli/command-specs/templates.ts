@@ -17,12 +17,14 @@ import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
+  TemplateConflictError,
   TemplateTargetError,
   checkOutputPath,
   conflict,
   inspectDestination,
   loadTemplate,
   publish,
+  templateBatches,
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
 import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
@@ -142,11 +144,12 @@ const pickTemplate = Effect.fnUntraced(function* () {
   });
 });
 
+type OccupiedDestinationPolicy = "conflict" | "report-pending-update" | "bundled-plugin-retry";
+
 const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,
   suppliedPath: string | undefined,
-  picking: boolean,
-  permitPluginRetry: boolean,
+  { picking, onOccupied }: { readonly picking: boolean; readonly onOccupied: OccupiedDestinationPolicy },
 ) {
   const inspect = Effect.fnUntraced(function* (requested: string) {
     const status = yield* inspectDestination(requested);
@@ -155,14 +158,27 @@ const resolveDestination = Effect.fnUntraced(function* (
     const occupied =
       status === "occupied" ? requested : canonicalStatus === "occupied" ? destination : undefined;
     const recovering =
-      occupied !== undefined && permitPluginRetry && (yield* hasPendingPluginPublication(destination));
+      occupied !== undefined &&
+      onOccupied === "bundled-plugin-retry" &&
+      (yield* hasPendingPluginPublication(destination));
     return { destination, conflictPath: recovering ? undefined : occupied, recovering };
   });
   if (suppliedPath !== undefined || !picking) {
-    const requested = resolve(cwd, suppliedPath ?? ".");
-    const result = yield* inspect(requested);
-    if (result.conflictPath !== undefined) return yield* conflict(result.conflictPath);
-    return result;
+    const result = yield* inspect(resolve(cwd, suppliedPath ?? "."));
+    if (result.conflictPath === undefined) return result;
+    if (onOccupied === "report-pending-update") {
+      const batches = yield* templateBatches();
+      // Unreadable private state leaves the ordinary occupancy diagnostic in place.
+      const journal = yield* batches.readJournal(result.destination).pipe(Effect.orElseSucceed(() => null));
+      if (journal?.state === "committing" && journal.root === result.destination)
+        return yield* new TemplateConflictError({
+          path: result.conflictPath,
+          message: "Lando recorded a pending file update for this path. The update may have written files.",
+          remediation:
+            "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
+        });
+    }
+    return yield* conflict(result.conflictPath);
   }
 
   const interaction = yield* InteractionService;
@@ -232,12 +248,14 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const name = yield* projectName(flags);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const bundledPlugin = template.kind === "bundled" && id === "plugin";
-  const { destination, recovering } = yield* resolveDestination(
-    cwd,
-    options.destination ?? name,
+  let onOccupied: OccupiedDestinationPolicy = "conflict";
+  if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
+  else if (operation === "create" && !picking && template.kind === "local")
+    onOccupied = "report-pending-update";
+  const { destination, recovering } = yield* resolveDestination(cwd, options.destination ?? name, {
     picking,
-    bundledPlugin && !dryRun,
-  );
+    onOccupied,
+  });
   const mode = "new" as const;
   const instance = name ?? basename(destination);
   if (!instance || /[\r\n]/u.test(instance))
