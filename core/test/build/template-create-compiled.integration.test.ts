@@ -73,6 +73,69 @@ ${text}`,
   };
 }
 
+test("local and pinned Git create materialize the same common file plan", async () => {
+  await using site = await fixture();
+  const starter = join(site.root, "starter");
+  await site.manifest("");
+  await site.file("README.md.tmpl", "# {{ template.id }}\n");
+  await writeFile(join(starter, "files", "icon.bin"), new Uint8Array([0, 255, 32]));
+  const git = async (...args: string[]) => {
+    const result = await runCaptured(["git", ...args], starter, {
+      PATH: process.env.PATH,
+      HOME: site.root,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(site.root, "empty.gitconfig"),
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  await git("init", "-q", "-b", "main");
+  await git("add", ".");
+  await git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Starter");
+  const locator = Bun.pathToFileURL(starter).href;
+  const pinned = `${locator}@${await git("rev-parse", "HEAD")}`;
+  const planned = await site.run(0, "create", "local-out", "--yes", "--dry-run");
+  const remotePlan = await site.runFor(0, "create", pinned, "git-out", "--yes", "--dry-run");
+  const evidence = (result: { files: readonly { path: string; digest: string }[] }) =>
+    result.files.map(({ path, digest }) => [path, digest]).sort();
+  const expected = [
+    ["README.md", sha256Hex("# starter\n")],
+    ["icon.bin", sha256Hex(new Uint8Array([0, 255, 32]))],
+  ];
+  expect(evidence(planned.result)).toEqual(expected);
+  expect(evidence(remotePlan.result)).toEqual(expected);
+  for (const name of ["local-out", "git-out"]) {
+    await expect(lstat(join(site.root, name))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  const denied = await site.runFor(1, "create", pinned, "git-out", "--no-interactive");
+  expect(denied.error._tag).toBe("TemplateConsentRequiredError");
+  await expect(lstat(join(site.root, "git-out"))).rejects.toMatchObject({ code: "ENOENT" });
+  await site.run(0, "create", "local-out", "--yes");
+  await site.runFor(0, "create", pinned, "git-out", "--yes");
+  for (const name of ["README.md", "icon.bin"]) {
+    expect(await readFile(join(site.root, "git-out", name))).toEqual(
+      await readFile(join(site.root, "local-out", name)),
+    );
+  }
+  await site.manifest("steps:\n  - run: unsupported\n");
+  await git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.test",
+    "commit",
+    "-qam",
+    "Unsupported",
+  );
+  const unsupported = `${locator}@${await git("rev-parse", "HEAD")}`;
+  const replay = await site.runFor(0, "create", pinned, "old-pin-out", "--yes", "--dry-run");
+  expect(evidence(replay.result)).toEqual(expected);
+  await expect(lstat(join(site.root, "old-pin-out"))).rejects.toMatchObject({ code: "ENOENT" });
+  const refused = await site.runFor(1, "create", unsupported, "unsafe-out", "--yes");
+  expect(refused.error._tag).toBe("TemplateManifestError");
+  await expect(lstat(join(site.root, "unsafe-out"))).rejects.toMatchObject({ code: "ENOENT" });
+}, 120_000);
+
 test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
   await using site = await fixture();
   await site.manifest(`questions:
