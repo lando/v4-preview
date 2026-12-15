@@ -12,7 +12,8 @@ tags: [docs, cli, template, git]
 
 Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
 In a script, run `lando templates` to list bundled IDs and pass one to `lando create`.
-For example, [create a Drupal module](../../../templates/drupal-module/README.mdx)
+For example, [create a Hugo site](../../../templates/hugo/README.mdx),
+[create a Drupal module](../../../templates/drupal-module/README.mdx)
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.

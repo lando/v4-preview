@@ -1,0 +1,50 @@
+---
+id: hugo-template
+provider: test
+timeout: 60000
+tags: [template, hugo, static]
+---
+
+# Create a Hugo site
+
+Create a theme-free Hugo site in a new or empty directory. Lando bundles the
+seven starter files, so you can create the site before running `lando setup`.
+
+<Guide>
+  <Scenario id="create-site" render>
+    <Step name="write-site">
+      <Run command="lando create hugo my-site --yes" />
+      <Verify file="my-site/hugo.toml" expect={{ regex: 'title = "my-site"' }} />
+      <Verify file="my-site/content/_index.md" expect={{ regex: "^\\+\\+\\+\\ntitle = 'Welcome'\\n\\+\\+\\+\\n" }} />
+      <Verify file="my-site/content/_index.md" expect={{ regex: "Add a Markdown file under `content/posts/` to publish your first article\\." }} />
+    </Step>
+    <Hidden reason="Verify that initialization adds the recipe to the generated site">
+      <Step name="adopt-site">
+        <Run command="lando init my-site --recipe hugo --yes" />
+        <Verify file="my-site/.lando.yml" expect={{ regex: "recipe:\\n  id: hugo" }} />
+        <Verify file="my-site/hugo.toml" expect={{ regex: 'title = "my-site"' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+</Guide>
+
+Edit `my-site/hugo.toml` to change the title or `my-site/content/_index.md` to
+change the home page.
+
+## Serve with Hugo or Lando
+
+Use Hugo Extended 0.167.0, the tested version, to serve the site on your
+host. Run `hugo server` from `my-site` and open the URL it prints.
+
+If you don't have that version, add the Hugo recipe to serve the site with
+Lando. Init adds `.lando.yml` and keeps your Hugo files. Only `lando start`
+needs a configured provider.
+
+```sh
+cd my-site && lando init . --recipe hugo --yes
+lando start
+```
+
+Run `lando info` and open the `builder` URL. See the
+[Hugo recipe workflow](../../docs/guides/recipes/hugo-workflow.mdx#check-the-toolchain)
+for URLs and tooling.

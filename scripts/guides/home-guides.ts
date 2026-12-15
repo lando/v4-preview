@@ -947,6 +947,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
   },
   {
+    feature: "template-hugo",
+    guide: "templates/hugo/README.mdx",
+    sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
+  },
+  {
     feature: "template-plugin",
     guide: "templates/plugin/README.mdx",
     sources: [
