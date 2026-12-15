@@ -1,6 +1,6 @@
 {
   "name": "@lando/service-lando",
-  "description": "The opinionated `lando` service base \u2014 boot scaffolding, env layer, packages, app mounts, healthchecks, certs, SSH agent, and run hooks.",
+  "description": "Bundled service types and shared features for the `lando` service base.",
   "version": "0.0.0",
   "author": "Lando Alliance",
   "license": "MIT",

@@ -10,12 +10,14 @@ import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const Steps = Schema.Struct({
-  buildSteps: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      user: Schema.optionalKey(Schema.String),
-      command: Schema.Unknown,
-    }),
+  buildSteps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        user: Schema.optionalKey(Schema.String),
+        command: Schema.Unknown,
+      }),
+    ),
   ),
 });
 const compose = (input: Readonly<Record<string, unknown>>) =>
@@ -86,9 +88,8 @@ describe("owned PHP Apache log streams", () => {
         expect(script).not.toMatch(/>\s*\/|a2enmod|a2dissite/u);
         if (user !== undefined) expect(script).not.toMatch(/usermod|groupmod|stat -c/u);
         // Debian's additive CustomLog must not reopen its root-owned log file.
-        const steps = Schema.decodeUnknownSync(Steps)(
-          plan.extensions["@lando/core/service-features"],
-        ).buildSteps;
+        const steps =
+          Schema.decodeUnknownSync(Steps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [];
         const preparation = steps.find(({ id }) => id === "service-lando.php:apache-default-site");
         expect(preparation?.user).toBe("root");
         expect(JSON.stringify(preparation?.command)).toContain("/etc/apache2/sites-enabled/000-default.conf");
@@ -110,7 +111,8 @@ describe("owned PHP Apache log streams", () => {
     // Then: no logging launcher or privileged Apache preparation is injected.
     expect(plan.command).toEqual(input.command);
     expect(plan.entrypoint).toEqual(input.entrypoint);
-    const steps = Schema.decodeUnknownSync(Steps)(plan.extensions["@lando/core/service-features"]).buildSteps;
+    const steps =
+      Schema.decodeUnknownSync(Steps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [];
     expect(steps.some(({ id }) => id === "service-lando.php:apache-default-site")).toBe(false);
   });
 });

@@ -35,6 +35,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/primary-service.ts"],
   },
   {
+    feature: "build-artifact-dispatch",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/services/build-artifact-service.ts"],
+  },
+  {
     feature: "build-image-key",
     guide: "docs/guides/services/build-steps.mdx",
     sources: ["engine/src/services/build-key.ts"],
@@ -693,6 +698,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-ca-trust",
     guide: "docs/guides/config/corporate-network-trust.mdx",
     sources: ["plugins/service-lando/src/features/security.ts"],
+  },
+  {
+    feature: "service-certs",
+    guide: "docs/guides/subsystems/certificates-mkcert.mdx",
+    sources: ["plugins/service-lando/src/features/certs.ts"],
   },
   {
     feature: "service-compose",

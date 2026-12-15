@@ -104,6 +104,22 @@ Check the route names before starting the app:
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
   </Scenario>
+  <Scenario id="leaf-mounted-in-unbuilt-service" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Leaf mounts on an unbuilt image, with non-root access to the certificate">
+    <Step name="start-leaf">
+      <UseFixture name="certificate-leaf" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="read-leaf">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
+      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_CERT"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]crt\\n$" } }} />
+      <Verify command={`lando exec cache -- sh -c 'test "$LANDO_SERVICE_KEY" = /etc/lando/certs/leaf/cache.key && test -s "$LANDO_SERVICE_KEY"'`} />
+      <Verify command="lando exec --user redis cache -- head -n 1 /etc/lando/certs/leaf/cache.crt" expect={{ stdout: { regex: "^-----BEGIN CERTIFICATE-----\\n$" } }} />
+    </Step>
+    <Step name="cleanup-leaf">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 </Guide>
 
 After starting the app, the service receives these certificate-path environment

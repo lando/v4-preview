@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { dispatchesArtifactBuild } from "@lando/engine/services/build-artifact-runner";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
@@ -275,9 +276,14 @@ export const startErrorPageStack = async ({
       if (service.artifact?.kind === "ref") await Effect.runPromise(pullImage(api, service.artifact.ref));
     }
     // The generated pages and Apache's retired default site are image content,
-    // so the stack has to run the derived images rather than the stock bases.
+    // so a service with image build steps runs its derived image; one without
+    // runs the pulled base image, as Lando does.
     const derived: Array<ServicePlan> = [];
     for (const service of services) {
+      if (!dispatchesArtifactBuild(service)) {
+        derived.push(service);
+        continue;
+      }
       const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
       const artifact = await buildArtifactWithSources(provider, {
         labels: liveBuildLabels(),

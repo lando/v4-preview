@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { ServiceBuildDirectoryCommand } from "@lando/sdk/services";
 import { Schema } from "effect";
 
 import { php83ServiceType } from "../src/services/php.ts";
@@ -8,18 +7,22 @@ import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const BuildSteps = Schema.Struct({
-  buildSteps: Schema.Array(
-    Schema.Struct({
-      phase: Schema.String,
-      user: Schema.optionalKey(Schema.String),
-      command: Schema.Union([Schema.String, Schema.Array(Schema.String), ServiceBuildDirectoryCommand]),
-    }),
+  buildSteps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        phase: Schema.String,
+        user: Schema.optionalKey(Schema.String),
+        command: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+      }),
+    ),
   ),
 });
 
-const commandText = (command: (typeof BuildSteps.Type.buildSteps)[number]["command"]): string => {
+type BuildStep = NonNullable<typeof BuildSteps.Type.buildSteps>[number];
+
+const commandText = (command: BuildStep["command"]): string => {
   if (typeof command === "string") return command;
-  return "directories" in command ? "" : command.join(" ");
+  return command.join(" ");
 };
 
 const planPhp = async (config: Readonly<Record<string, unknown>>) => {
@@ -38,7 +41,8 @@ const planPhp = async (config: Readonly<Record<string, unknown>>) => {
   });
   return {
     plan,
-    steps: Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps,
+    steps:
+      Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [],
   };
 };
 

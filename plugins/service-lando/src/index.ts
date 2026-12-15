@@ -155,7 +155,6 @@ export const serviceFeatures: ReadonlyMap<string, ServiceFeatureDefinition> = bu
 export {
   SERVICE_FEATURE_IDS,
   landoAppMountFeature,
-  landoBootFeature,
   landoCertsFeature,
   landoEnvFeature,
   landoHealthcheckFeature,

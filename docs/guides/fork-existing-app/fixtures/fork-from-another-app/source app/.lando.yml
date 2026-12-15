@@ -6,7 +6,6 @@ services:
     type: compose
     image: docker.io/library/busybox:1.37
     appMount: /app
-    home: false
     command:
       - sh
       - -ec

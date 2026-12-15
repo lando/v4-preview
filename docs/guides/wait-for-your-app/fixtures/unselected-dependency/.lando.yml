@@ -6,7 +6,6 @@ services:
     type: compose
     image: docker.io/library/busybox:1.37
     appMount: false
-    home: false
     command: [sh, -c, "touch /tmp/healthy; exec sleep 600"]
     readiness:
       command: [test, -e, /tmp/healthy]
@@ -17,7 +16,6 @@ services:
     type: compose
     image: docker.io/library/busybox:1.37
     appMount: false
-    home: false
     command: [sleep, "600"]
     depends_on:
       db:

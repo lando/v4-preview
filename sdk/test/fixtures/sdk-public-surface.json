@@ -2509,7 +2509,6 @@
       "ScratchSourceSummary",
       "SecretStore",
       "ServiceBuildAcquisition",
-      "ServiceBuildDirectoryCommand",
       "ServiceBuildStepAdvisory",
       "ServiceCaFileDescriptor",
       "ServiceLauncherMarker",
