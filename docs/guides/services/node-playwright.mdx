@@ -17,7 +17,7 @@ This setup is for testing your own trusted app. The Playwright image runs as roo
 
 Save this as `.lando.yml` in your app directory:
 
-```yaml
+```yaml fixture="playwright-demo/.lando.yml"
 name: playwright-demo
 primary: web
 services:
@@ -43,7 +43,7 @@ The image includes the browsers, not your project's `@playwright/test` package. 
 
 Save this as `server.mjs` next to the Landofile:
 
-```js
+```js fixture="playwright-demo/server.mjs"
 import { createServer } from "node:http";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -57,7 +57,7 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
 
 Save this as `package.json`:
 
-```json
+```json fixture="playwright-demo/files/package.json.txt"
 {
   "name": "playwright-demo",
   "private": true,
@@ -73,7 +73,7 @@ Save this as `package.json`:
 
 Save this as `playwright.config.ts`:
 
-```ts
+```ts fixture="playwright-demo/files/playwright.config.ts.txt"
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
@@ -89,7 +89,7 @@ export default defineConfig({
 
 Create an `e2e` directory and save this as `e2e/home.spec.ts`:
 
-```ts
+```ts fixture="playwright-demo/files/home.spec.ts.txt"
 import { expect, test } from "@playwright/test";
 
 test("home page greets lando", async ({ page }) => {
