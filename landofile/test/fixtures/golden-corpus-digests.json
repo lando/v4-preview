@@ -979,7 +979,7 @@
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/help-forwarding",
-      "digest": "ca641ff757fc660852beb359bbb62e173f8079758268b254781448df877b7951"
+      "digest": "45bb66219873160dc99b90f2b68cb37838d226deab63686c75e57a2c22e6582d"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/invalid-wrapper",
