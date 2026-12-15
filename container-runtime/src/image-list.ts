@@ -12,21 +12,22 @@ export const normalizeImageRef = (ref: string): string =>
 const Images = Schema.Array(
   Schema.Struct({
     Id: Schema.String,
+    ParentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     RepoTags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   }),
 );
 
-export const listContainerArtifacts = Effect.fn("RuntimeProvider.listArtifacts")(function* (
+export const listImageSummaries = Effect.fn("RuntimeProvider.listArtifacts")(function* (
   api: EngineHttpApi,
-  selector: ArtifactSelector,
+  selector: ArtifactSelector | undefined,
   ctx: ProviderErrorContext,
   options: { readonly all?: true } = {},
-): Effect.fn.Return<ReadonlyArray<ArtifactListing>, ProviderUnavailableError | ProviderInternalError> {
+) {
   const request = api.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "listArtifacts"));
   const redactor = redactorFor(ctx);
   const filters = JSON.stringify({
-    label: Object.entries(selector.labels).map(([key, value]) => `${key}=${value}`),
+    label: Object.entries(selector?.labels ?? {}).map(([key, value]) => `${key}=${value}`),
   });
   const response = yield* request({
     method: "GET",
@@ -67,8 +68,20 @@ export const listContainerArtifacts = Effect.fn("RuntimeProvider.listArtifacts")
         }),
     ),
   );
-  return images.map((image) => ({
-    id: image.Id,
-    refs: (image.RepoTags ?? []).filter((ref) => ref !== "<none>:<none>").map(normalizeImageRef),
-  }));
+  return images;
 });
+
+export const listContainerArtifacts = (
+  api: EngineHttpApi,
+  selector: ArtifactSelector,
+  ctx: ProviderErrorContext,
+  options: { readonly all?: true } = {},
+): Effect.Effect<readonly ArtifactListing[], ProviderUnavailableError | ProviderInternalError> =>
+  listImageSummaries(api, selector, ctx, options).pipe(
+    Effect.map((images) =>
+      images.map((image) => ({
+        id: image.Id,
+        refs: (image.RepoTags ?? []).filter((ref) => ref !== "<none>:<none>").map(normalizeImageRef),
+      })),
+    ),
+  );
