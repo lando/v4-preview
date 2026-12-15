@@ -196,6 +196,20 @@ expect(planned.result).toMatchObject({ status: "planned", files: [
 ] });
 expect(JSON.stringify(planned)).not.toContain("Welcome");
 yield* Effect.promise(() => Bun.write(join(context.testDir, "answers.json"), JSON.stringify(answers)));
+const previewSource = join(context.testDir, "preview-source");
+yield* Effect.promise(() => fs.cp(site, previewSource, { recursive: true }));
+yield* Effect.promise(() => Bun.write(join(previewSource, "template.yml"), manifest));
+const localPreview = yield* context.runCli([
+  "lando", "create", "./preview-source", "local-preview", "--dry-run", "--format=json",
+  ...Object.entries(answers).flatMap(([key, value]) => ["--answer", key + "=" + value]),
+]);
+expect(localPreview.exitCode, localPreview.stdout).toBe(0);
+const digests = (files: ReadonlyArray<{ path: string; digest: string }>) =>
+  Object.fromEntries(files.map(({ path, digest }) => [path, digest]));
+expect(digests(JSON.parse(localPreview.stdout).result.files)).toEqual(digests(planned.result.files));
+const beforeApply = yield* Effect.promise(() => fs.readdir(context.testDir));
+expect(beforeApply).not.toContain("local-preview");
+expect(beforeApply).not.toContain("demo");
 for (const form of ["--title Welcome --page-subtitle Details " + remaining, namedFlags, "--answers answers.json"]) {
   const alternate = yield* invoke(demo + " " + form + " --dry-run");
   expect(alternate.result.files).toEqual(planned.result.files);
@@ -447,7 +461,7 @@ Suppose `--describe` lists `--title`. Use that flag to answer the question. If a
 lando create 'https://github.com/your-team/starters.git@v1#site' demo --title=Welcome --dry-run --format=json
 ```
 
-`--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit.
+`--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit. If you have a local copy of that template, compare the paths and digests in its preview using the same answers. Matching digests tell you the resulting files have the same bytes.
 
 If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths.
 

@@ -3,6 +3,7 @@ import { landofileRuntimeInputs } from "@lando/engine/composition";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
 import {
   type CompiledTemplateSource,
+  type TemplateManifestError,
   type TemplateScopes,
   evaluate,
   invalidManifest,
@@ -24,7 +25,7 @@ const utf8 = (content: Uint8Array) =>
     catch: () => invalidManifest("Expected UTF-8 text for rendering or merging."),
   });
 
-export const renderTemplateFile = Effect.fnUntraced(function* (
+const renderTemplateFile = Effect.fnUntraced(function* (
   engine: TemplateEngine,
   file: { readonly path: string; readonly bytes: Uint8Array },
   vars: NonNullable<TemplateRenderContext["vars"]>,
@@ -37,6 +38,23 @@ export const renderTemplateFile = Effect.fnUntraced(function* (
     .render(compiled, { scope: "template", bootstrapLevel: "plugins", env: {}, vars })
     .pipe(mapFailures(() => invalidManifest(`Cannot render ${path}. Check referenced names.`)));
   return new TextEncoder().encode(rendered);
+});
+
+/** Plan one output from an already-validated asset; acquisition and publication stay with the caller. */
+export const planFileOutput = Effect.fnUntraced(function* (
+  path: string,
+  asset: { readonly path: string; readonly bytes: Uint8Array },
+  vars: NonNullable<TemplateRenderContext["vars"]>,
+  engine: TemplateEngine | undefined,
+  onRenderError: (error: TemplateManifestError) => TemplateManifestError,
+) {
+  return engine === undefined
+    ? { path, content: asset.bytes, action: "copy" as const }
+    : {
+        path,
+        content: yield* renderTemplateFile(engine, asset, vars).pipe(mapFailures(onRenderError)),
+        action: "render" as const,
+      };
 });
 
 export const checkDistinctOutputs = Effect.fnUntraced(function* (paths: Iterable<string>) {
@@ -166,15 +184,11 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         if (stored === undefined) return yield* Effect.fail(policy(file));
         bytes = Buffer.from(stored, "base64");
       }
-      const content = engine
-        ? yield* renderTemplateFile(engine, { path: file, bytes }, { ...scopes }).pipe(
-            mapFailures((error) => manifestAt(location, error)),
-          )
-        : bytes;
+      const output = yield* planFileOutput(path, { path: file, bytes }, { ...scopes }, engine, (error) =>
+        manifestAt(location, error),
+      );
       outputs.set(path, {
-        path,
-        content,
-        action: engine ? "render" : "copy",
+        ...output,
         replaced: previous !== undefined,
         ...(mode === undefined ? {} : { mode }),
       });
