@@ -590,9 +590,11 @@
       "CertificatePairPreparation",
       "LEAF_RENEWAL_MARGIN_MS",
       "PreparedCertificatePair",
+      "SERVICE_LEAF_CERTIFICATE_DIR",
       "certificateIsCurrent",
       "certificatePairIsCurrent",
-      "prepareCertificatePair"
+      "prepareCertificatePair",
+      "serviceLeafCertificatePaths"
     ],
     "./command-result": [
       "COMMAND_WARNING_OMITTED_CODE",

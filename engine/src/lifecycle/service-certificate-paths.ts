@@ -29,6 +29,10 @@ export interface ServiceCertificatePaths {
  * The file stem is a lowercased, sanitised service name for recognition plus a digest of the exact
  * name. Hosts with case-insensitive filesystems (Windows, macOS) would otherwise fold `web` and
  * `WEB` onto one file, and the suffix keeps every stem off Windows reserved device names (`aux`).
+ * The readable prefix is bounded at 32 characters and the digest is the first 32 hex digits
+ * (128 bits) of the name's SHA-256: distinct names share a leaf only at a 2^64 collision bound,
+ * while the 65-character stem keeps the path plus the state-store atomic temp suffix within
+ * Windows' legacy path limit.
  */
 export const serviceCertificatePaths = (
   certsDir: string,
@@ -39,8 +43,8 @@ export const serviceCertificatePaths = (
   const readable = serviceName
     .toLowerCase()
     .replaceAll(/[^a-z0-9_-]/g, "-")
-    .slice(0, 48);
-  const stem = `${readable}-${sha256Hex(serviceName).slice(0, 12)}`;
+    .slice(0, 32);
+  const stem = `${readable}-${sha256Hex(serviceName).slice(0, 32)}`;
   return { certPath: join(dir, `${stem}.crt`), keyPath: join(dir, `${stem}.key`) };
 };
 
