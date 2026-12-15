@@ -788,7 +788,7 @@ jobs:
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
           LANDO_TEST_AUTHORING_STEPS: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/3
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/3 --parallel=2
       - name: Report job timing
         if: always()
         run: |

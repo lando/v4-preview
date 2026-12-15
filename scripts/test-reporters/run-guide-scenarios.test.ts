@@ -43,6 +43,27 @@ test("guide scenarios preserve an explicit worker count", () => {
   expect(guideScenarioTestArgs(["--parallel=2"], {}, 4)).toEqual(["--parallel=2", "--max-concurrency=1"]);
 });
 
+test("the Windows ARM64 guide job caps worker parallelism on all three shards", async () => {
+  const workflow = await Bun.file(join(import.meta.dir, "../../.github/workflows/ci.yml")).text();
+  const { jobs } = Schema.decodeUnknownSync(
+    Schema.Struct({
+      jobs: Schema.Struct({
+        "guide-scenarios-windows-arm64": Schema.Struct({
+          strategy: Schema.Struct({ matrix: Schema.Struct({ shard: Schema.Array(Schema.Number) }) }),
+          steps: Schema.Array(
+            Schema.Struct({ name: Schema.optional(Schema.String), run: Schema.optional(Schema.String) }),
+          ),
+        }),
+      }),
+    }),
+  )(Bun.YAML.parse(workflow));
+  const job = jobs["guide-scenarios-windows-arm64"];
+  expect(job.strategy.matrix.shard).toEqual([1, 2, 3]);
+  expect(job.steps.find((step) => step.name === "Run generated guide scenarios")?.run).toBe(
+    "bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/3 --parallel=2",
+  );
+});
+
 test.each([
   { args: [], env: { LANDO_GUIDE_E2E: "1" } },
   { args: ["--test-name-pattern=@smoke.*\\[e2e\\]"], env: {} },
