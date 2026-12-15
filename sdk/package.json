@@ -36,6 +36,7 @@
     "./schema/services/minio": "./src/schema/services/minio.ts",
     "./schema/services/rabbitmq": "./src/schema/services/rabbitmq.ts",
     "./schema/services/adminer": "./src/schema/services/adminer.ts",
+    "./schema/services/desktop": "./src/schema/services/desktop.ts",
     "./schema/services/dotnet": "./src/schema/services/dotnet.ts",
     "./schema/services/mssql": "./src/schema/services/mssql.ts",
     "./schema/services/mysql": "./src/schema/services/mysql.ts",

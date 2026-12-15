@@ -663,6 +663,10 @@
       "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
     },
     {
+      "fixture": "docs/guides/desktop/fixtures/desktop-demo",
+      "digest": "32101488d7e2bd11f904528f11449d0ab4359f09d0995e16c25e5f7b4d940599"
+    },
+    {
       "fixture": "docs/guides/doctor-walkthrough/fixtures/unstarted-app",
       "digest": "56039f296791a3f63e48c3bedd601e0537e5607a01b7d90c8652867f5bbcf63c"
     },

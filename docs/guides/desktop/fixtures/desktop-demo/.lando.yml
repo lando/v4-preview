@@ -1,0 +1,4 @@
+name: desktop-demo
+services:
+  desktop:
+    type: desktop

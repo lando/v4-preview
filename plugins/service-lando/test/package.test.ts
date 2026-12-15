@@ -5,6 +5,7 @@ import { Layer } from "effect";
 const expectedServiceTypes = [
   "apache",
   "compose",
+  "desktop",
   "dotnet",
   "dotnet:8.0",
   "dotnet:9.0",

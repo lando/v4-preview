@@ -10,6 +10,7 @@ import { buildServiceTypeFacts } from "./service-type-facts.ts";
 import { adminer6ServiceType, adminerServiceType } from "./services/adminer.ts";
 import { apacheServiceType } from "./services/apache.ts";
 import { composeServiceType } from "./services/compose.ts";
+import { desktopServiceType } from "./services/desktop.ts";
 import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "./services/elasticsearch.ts";
 import { go122ServiceType, go123ServiceType } from "./services/go.ts";
@@ -74,6 +75,7 @@ export * from "./services/index.ts";
 export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, ServiceType>([
   ["apache", apacheServiceType],
   ["compose", composeServiceType],
+  ["desktop", desktopServiceType],
   ["dotnet", dotnetServiceType],
   ["dotnet:8.0", dotnet80ServiceType],
   ["dotnet:9.0", dotnet90ServiceType],

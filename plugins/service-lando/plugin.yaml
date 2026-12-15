@@ -10,6 +10,7 @@ contributes:
   serviceTypes:
     - "apache"
     - "compose"
+    - "desktop"
     - "dotnet"
     - "dotnet:8.0"
     - "dotnet:9.0"
@@ -88,6 +89,7 @@ contributes:
     - "lando.user"
     - "service-lando.apache"
     - "service-lando.compose"
+    - "service-lando.desktop"
     - "service-lando.dotnet"
     - "service-lando.elasticsearch"
     - "service-lando.go"

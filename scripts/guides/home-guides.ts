@@ -690,6 +690,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/compose.ts"],
   },
   {
+    feature: "service-desktop",
+    guide: "docs/guides/services/desktop.mdx",
+    sources: ["plugins/service-lando/src/services/desktop.ts", "sdk/src/schema/services/desktop.ts"],
+  },
+  {
     feature: "service-dotenv",
     guide: "docs/guides/services/dotenv-files.mdx",
     sources: [

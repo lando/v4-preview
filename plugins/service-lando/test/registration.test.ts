@@ -90,6 +90,7 @@ describe("@lando/service-lando registration", () => {
     expect(manifest.contributes.serviceTypes).toEqual([
       "apache",
       "compose",
+      "desktop",
       "dotnet",
       "dotnet:8.0",
       "dotnet:9.0",

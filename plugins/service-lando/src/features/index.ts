@@ -3,6 +3,7 @@ import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 import { adminerServiceFeature } from "../services/adminer.ts";
 import { apacheServiceFeature } from "../services/apache.ts";
 import { composeServiceFeature } from "../services/compose.ts";
+import { desktopServiceFeature } from "../services/desktop.ts";
 import { dotnetServiceFeature } from "../services/dotnet.ts";
 import { elasticsearchServiceFeature } from "../services/elasticsearch.ts";
 import { goServiceFeature } from "../services/go.ts";
@@ -76,6 +77,7 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   landoUserFeature,
   apacheServiceFeature,
   composeServiceFeature,
+  desktopServiceFeature,
   dotnetServiceFeature,
   elasticsearchServiceFeature,
   goServiceFeature,
