@@ -295,7 +295,7 @@ The Node service type mounts the app at `/app` and keeps `e2e` running with an i
     <Hidden reason="Start the test generator in the background and find its windows on the desktop">
       <Step name="codegen">
         <Run command={`lando exec e2e -- sh -c 'nohup npx playwright codegen http://web:3000 > /tmp/codegen.log 2>&1 &'`} />
-        <Verify command={`lando exec desktop -- sh -c 'for i in $(seq 1 60); do xwininfo -root -tree | grep -q "Playwright Inspector - http://web:3000/" && break; sleep 2; done; xwininfo -root -tree'`} expect={{ stdout: { regex: "Playwright Inspector - http://web:3000/" } }} />
+        <Verify command={`lando exec desktop -- sh -c 'for i in $(seq 1 60); do xwininfo -display desktop:0 -root -tree | grep -q "Playwright Inspector - http://web:3000/" && break; sleep 2; done; xwininfo -display desktop:0 -root -tree'`} expect={{ stdout: { regex: "Playwright Inspector - http://web:3000/" } }} />
         <Run command="lando exec e2e -- pkill -f '[c]odegen'" />
       </Step>
     </Hidden>
