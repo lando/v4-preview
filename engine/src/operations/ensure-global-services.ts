@@ -311,7 +311,8 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     yield* publishStartWarnings(ordinaryPlan);
     const { plan: realizedPlan, certificates } = yield* prepareServiceCertificates(ordinaryPlan);
     const preparedOverlays = yield* prepareDebuggerOverlay(realizedPlan);
-    const builtPlan = yield* withBuildProvider(builds.build(realizedPlan), provider);
+    const built = yield* withBuildProvider(builds.build(realizedPlan), provider);
+    const builtPlan = built.plan;
     const runtimePlan = projectDebuggerOverlay(builtPlan, preparedOverlays);
 
     yield* verifyAdmission;
@@ -359,6 +360,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     const servicesStarted = startedServices(
       yield* collectPlanConnections(finalPlan, ready),
       applied.services,
+      built.artifacts,
     );
     yield* verifyAdmission;
 

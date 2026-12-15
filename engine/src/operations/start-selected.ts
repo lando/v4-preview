@@ -68,7 +68,8 @@ const launchSelectedStart = Effect.fnUntraced(function* (
     reusePolicy: "adopt",
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
-      const builtPlan = yield* withBuildProvider(builds.build(applyPlan), provider);
+      const built = yield* withBuildProvider(builds.build(applyPlan), provider);
+      const builtPlan = built.plan;
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       const readinessPlan: AppPlanBase = {
         ...target.plan,
@@ -180,6 +181,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
               const servicesStarted = startedServices(
                 yield* collectPlanConnections(readinessPlan, ready),
                 launch.applied.services,
+                built.artifacts,
               );
               // Only a sibling the runtime reports as down counts; running or unanswered ones are omitted.
               const unselected = Object.values(target.plan.services)

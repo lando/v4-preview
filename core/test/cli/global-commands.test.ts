@@ -546,13 +546,16 @@ const makeHarness = async (
         calls.build.push(plan);
         calls.buildOptions.push(options);
         return {
-          ...plan,
-          services: Object.fromEntries(
-            Object.values(plan.services).map((service) => [
-              service.name,
-              { ...service, artifact: { kind: "ref" as const, ref: `built:${String(service.name)}` } },
-            ]),
-          ),
+          plan: {
+            ...plan,
+            services: Object.fromEntries(
+              Object.values(plan.services).map((service) => [
+                service.name,
+                { ...service, artifact: { kind: "ref" as const, ref: `built:${String(service.name)}` } },
+              ]),
+            ),
+          },
+          artifacts: new Map(),
         };
       }),
     buildApp: () => Effect.void,

@@ -16,6 +16,7 @@ import {
   reconcileGlobalSiblings,
 } from "@lando/engine/operations/global-retained-plan";
 import { applyGlobalServiceGroups } from "@lando/engine/operations/global-service-groups";
+import { withArtifactOutcomes } from "@lando/engine/services/build-artifact-outcomes";
 import { withBuildProvider } from "@lando/engine/services/build-orchestrator";
 import type {
   DebuggerHostUnavailableError,
@@ -224,6 +225,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           ...startedServices(
             yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
             applied.changes,
+            applied.artifacts,
           ),
         ].sort((left, right) => (planOrder.get(left.name) ?? 0) - (planOrder.get(right.name) ?? 0));
         return {
@@ -236,5 +238,5 @@ export const globalStart = Effect.fn("GlobalStart.start")(
       }),
     );
   },
-  (effect, _options: GlobalStartOptions = {}) => withGlobalMutation(effect),
+  (effect, _options: GlobalStartOptions = {}) => withGlobalMutation(withArtifactOutcomes(effect)),
 );

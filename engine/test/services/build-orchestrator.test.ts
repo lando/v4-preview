@@ -65,6 +65,7 @@ import {
 const stateStoreLayer = Layer.suspend(() => Layer.succeed(StateStore, makeTestStateStore().service));
 
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
+import { withArtifactOutcomes } from "../../src/services/build-artifact-outcomes.ts";
 import {
   openArtifactBuildResults,
   recordArtifactBuildResult,
@@ -700,8 +701,8 @@ describe("BuildOrchestratorLayer.layer", () => {
       );
 
       // Then
-      const builtService = built.services[web.name];
-      const cachedService = cached.services[web.name];
+      const builtService = built.plan.services[web.name];
+      const cachedService = cached.plan.services[web.name];
       expect(builds).toBe(1);
       expect(builtService?.mounts.map((mount) => String(mount.target))).toEqual([
         `/usr/local/share/ca-certificates/lando-${digest}.crt`,
@@ -761,17 +762,17 @@ describe("BuildOrchestratorLayer.layer", () => {
           yield* Effect.sleep("10 millis");
           yield* Effect.flatMap(BuildOrchestrator, (orchestrator) =>
             Effect.map(orchestrator.build(concurrentPlan), (builtPlan) => {
-              expect(builtPlan.services[web.name]?.artifact).toEqual({
+              expect(builtPlan.plan.services[web.name]?.artifact).toEqual({
                 kind: "ref",
                 ref: "web:test",
                 origin: "build",
               });
-              expect(builtPlan.services[db.name]?.artifact).toEqual({
+              expect(builtPlan.plan.services[db.name]?.artifact).toEqual({
                 kind: "ref",
                 ref: "db:test",
                 origin: "build",
               });
-              expect(builtPlan.services[cache.name]?.artifact).toEqual({
+              expect(builtPlan.plan.services[cache.name]?.artifact).toEqual({
                 kind: "ref",
                 ref: "cache:test",
                 origin: "build",
@@ -843,9 +844,13 @@ describe("BuildOrchestratorLayer.layer", () => {
 
     // Then
     expect(dispatched).toEqual(["web"]);
-    expect(builtPlan.services[job.name]?.artifact).toEqual(builtPlan.services[built.name]?.artifact);
-    expect(builtPlan.services[job.name]?.artifact).toMatchObject({ kind: "ref", origin: "build" });
-    expect(builtPlan.services[job.name]?.user).toBe("1000:1000");
+    expect(builtPlan.plan.services[job.name]?.artifact).toEqual(
+      builtPlan.plan.services[built.name]?.artifact,
+    );
+    expect(builtPlan.plan.services[job.name]?.artifact).toMatchObject({ kind: "ref", origin: "build" });
+    expect(builtPlan.plan.services[job.name]?.user).toBe("1000:1000");
+    expect(builtPlan.artifacts.get(String(job.name))).toEqual(builtPlan.artifacts.get(String(built.name)));
+    expect(builtPlan.artifacts.get(String(job.name))?.outcome).toBe("built");
   });
 
   test("publishes transcript-bearing task lifecycle events for real service builds", async () => {
@@ -1134,7 +1139,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then both build, the companion after the parent, and the plan keeps its service order.
       expect(started).toEqual([String(web.name), String(companion.name)]);
-      expect(Object.keys(builtPlan.services)).toEqual(Object.keys(companionPlan.services));
+      expect(Object.keys(builtPlan.plan.services)).toEqual(Object.keys(companionPlan.services));
     },
   );
 
@@ -1239,7 +1244,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then
       expect(pulls).toEqual([{ ref: "debian:12.11-slim", policy }]);
-      expect(builtPlan.services[web.name]?.artifact).toEqual({ kind: "ref", ref: "debian:12.11-slim" });
+      expect(builtPlan.plan.services[web.name]?.artifact).toEqual({ kind: "ref", ref: "debian:12.11-slim" });
     },
   );
 
@@ -1363,16 +1368,16 @@ describe("BuildOrchestratorLayer.layer", () => {
       );
 
       expect(builds).toHaveLength(2);
-      expect(result.started.services[web.name]?.artifact).toEqual(
-        result.rebuilt.services[web.name]?.artifact,
+      expect(result.started.plan.services[web.name]?.artifact).toEqual(
+        result.rebuilt.plan.services[web.name]?.artifact,
       );
-      expect(result.rebuilt.services[web.name]?.artifact).toEqual({
+      expect(result.rebuilt.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
         origin: "build",
       });
-      expect(result.first.services[web.name]?.artifact).toEqual({
+      expect(result.first.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:1",
         digest: "sha256:derived-1",
@@ -1431,7 +1436,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       );
 
       expect(builds.filter((service) => service === String(web.name))).toHaveLength(1);
-      expect(start.services[web.name]?.artifact).toEqual(early.services[web.name]?.artifact);
+      expect(start.plan.services[web.name]?.artifact).toEqual(early.plan.services[web.name]?.artifact);
     });
   });
 
@@ -1481,7 +1486,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       );
 
       expect(builds).toHaveLength(1);
-      expect(main.services[web.name]?.artifact).toEqual(early.services[web.name]?.artifact);
+      expect(main.plan.services[web.name]?.artifact).toEqual(early.plan.services[web.name]?.artifact);
     });
   });
 
@@ -1548,13 +1553,13 @@ describe("BuildOrchestratorLayer.layer", () => {
       // A rebuild always dispatches; the local fallback resolves the same base, so the key is unchanged.
       expect(builds).toHaveLength(2);
       expect(builds[1]).toBe(builds[0]);
-      expect(result.first.services[web.name]?.artifact).toEqual({
+      expect(result.first.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:1",
         digest: "sha256:derived-1",
         origin: "build",
       });
-      expect(result.rebuilt.services[web.name]?.artifact).toEqual({
+      expect(result.rebuilt.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-1",
@@ -1606,7 +1611,11 @@ describe("BuildOrchestratorLayer.layer", () => {
     );
 
     // Then
-    expect(result.built.services[web.name]?.artifact).toEqual({ kind: "ref", ref, digest: "sha256:local" });
+    expect(result.built.plan.services[web.name]?.artifact).toEqual({
+      kind: "ref",
+      ref,
+      digest: "sha256:local",
+    });
     expect(pulls).toEqual([
       { ref, policy: "always" },
       { ref, policy: "never" },
@@ -1781,7 +1790,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       ),
     );
 
-    expect(builtPlan.services[web.name]?.artifact).toEqual({
+    expect(builtPlan.plan.services[web.name]?.artifact).toEqual({
       kind: "ref",
       ref: "debian:12.11-slim",
       digest: "sha256:planned",
@@ -1812,7 +1821,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       ),
     );
 
-    expect(builtPlan.services[web.name]?.artifact).toEqual({
+    expect(builtPlan.plan.services[web.name]?.artifact).toEqual({
       kind: "ref",
       ref: "debian:12.11-slim",
       digest: "sha256:provider",
@@ -1845,7 +1854,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     );
 
     expect(pulls).toEqual([]);
-    expect(builtPlan.services[web.name]?.artifact).toEqual({ kind: "ref", ref: "debian:12.11-slim" });
+    expect(builtPlan.plan.services[web.name]?.artifact).toEqual({ kind: "ref", ref: "debian:12.11-slim" });
   });
 
   test("redacts build event free-text fields while preserving DateTime timestamps", async () => {
@@ -2045,7 +2054,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             const orchestrator = yield* BuildOrchestrator;
             yield* orchestrator.build(artifactPlan);
             const builtRepeat = yield* orchestrator.build(repeatPlan);
-            expect(builtRepeat.services[web.name]?.artifact).toEqual({
+            expect(builtRepeat.plan.services[web.name]?.artifact).toEqual({
               kind: "ref",
               ref: "debian:12.11-slim",
               digest: "sha256:current",
@@ -2116,7 +2125,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         ).pipe(Effect.provide(layer(provider))),
       );
 
-      expect(builtRepeat.services[web.name]?.artifact).toEqual({
+      expect(builtRepeat.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "debian:12.11-slim",
         digest: "sha256:planned",
@@ -2179,7 +2188,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then
       expect(builds).toBe(2);
-      expect(builtRepeat.services[web.name]?.artifact).toEqual({
+      expect(builtRepeat.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
@@ -2219,15 +2228,147 @@ describe("BuildOrchestratorLayer.layer", () => {
     );
 
     // Then
-    expect(built.services[web.name]?.artifact).toEqual({
+    expect(built.plan.services[web.name]?.artifact).toEqual({
       kind: "ref",
       ref: "lando-build-test-web-key",
       origin: "build",
     });
-    expect(built.services[db.name]?.artifact).toEqual({
+    expect(built.plan.services[db.name]?.artifact).toEqual({
       kind: "ref",
       ref: "postgres:17",
       digest: "sha256:11",
+    });
+  });
+
+  test("reports built, reused, and referenced artifact outcomes with progress from the same outcome", async () => {
+    await withTempUserRoots(async () => {
+      const builtService: ServicePlan = makeServicePlanFixture({
+        ...web,
+        artifact: { kind: "ref", ref: "node:22" },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "artifact:1", phase: "build", command: ["sh", "-c", "true"] }],
+          },
+        },
+      });
+      const referencedService: ServicePlan = makeServicePlanFixture({
+        ...db,
+        artifact: { kind: "ref", ref: "redis:7" },
+      });
+      const desired: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: {
+          [builtService.name]: builtService,
+          [referencedService.name]: referencedService,
+        },
+        primaryService: plan.primaryService,
+      });
+      const provider = {
+        ...TestRuntimeProvider,
+        capabilities: {
+          ...TestRuntimeProvider.capabilities,
+          artifactBuild: true,
+          artifactPull: true,
+        },
+        pullArtifact: (spec: ArtifactPullSpec) =>
+          Effect.succeed({ providerId, ref: spec.ref, digest: "sha256:referenced" }),
+        buildArtifact: () =>
+          Effect.succeed({ providerId, ref: "example.local/built-web:1", digest: "sha256:built" }),
+      };
+      const observed = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const eventService = yield* EventService;
+            const queue = yield* eventService.subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const first = yield* orchestrator.build(desired);
+            const firstEvents = [...(yield* Queue.clear(queue))];
+            const second = yield* orchestrator.build(desired);
+            const secondEvents = [...(yield* Queue.clear(queue))];
+            return { first, second, firstEvents, secondEvents };
+          }),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+      const summary = (
+        events: ReadonlyArray<{ readonly _tag: string; readonly [key: string]: unknown }>,
+        service: ServicePlan,
+      ) =>
+        events.find((event) => event._tag === "task.complete" && event.taskId === String(service.name))
+          ?.summary;
+
+      expect(observed.first.artifacts.get(String(builtService.name))).toEqual({
+        ref: "example.local/built-web:1",
+        digest: "sha256:built",
+        outcome: "built",
+      });
+      expect(observed.first.artifacts.get(String(referencedService.name))).toEqual({
+        ref: "redis:7",
+        digest: "sha256:referenced",
+        outcome: "referenced",
+      });
+      expect(observed.second.artifacts.get(String(builtService.name))).toEqual({
+        ref: "example.local/built-web:1",
+        digest: "sha256:built",
+        outcome: "reused",
+      });
+      expect(observed.second.artifacts.get(String(referencedService.name))).toEqual({
+        ref: "redis:7",
+        digest: "sha256:referenced",
+        outcome: "referenced",
+      });
+      expect(summary(observed.firstEvents, builtService)).toBe("Built web");
+      expect(summary(observed.firstEvents, referencedService)).toBe("db image ready");
+      expect(summary(observed.secondEvents, builtService)).toBe("web cached");
+      expect(summary(observed.secondEvents, referencedService)).toBe("db image ready");
+    });
+  });
+
+  test("keeps built when an earlier step of the same invocation built the image activation reuses", async () => {
+    await withTempUserRoots(async () => {
+      const builtService: ServicePlan = makeServicePlanFixture({
+        ...web,
+        artifact: { kind: "ref", ref: "node:22" },
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "artifact:1", phase: "build", command: ["sh", "-c", "true"] }],
+          },
+        },
+      });
+      const desired: AppPlan = makeAppPlanFixture({
+        ...plan,
+        services: { [builtService.name]: builtService },
+        primaryService: plan.primaryService,
+      });
+      const provider = {
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactBuild: true, artifactPull: true },
+        pullArtifact: (spec: ArtifactPullSpec) =>
+          Effect.succeed({ providerId, ref: spec.ref, digest: "sha256:referenced" }),
+        buildArtifact: () =>
+          Effect.succeed({ providerId, ref: "example.local/built-web:1", digest: "sha256:built" }),
+      };
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const eventService = yield* EventService;
+            const queue = yield* eventService.subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            return yield* withArtifactOutcomes(
+              Effect.gen(function* () {
+                const early = yield* orchestrator.build(desired);
+                const main = yield* orchestrator.build(desired);
+                return { early, main, events: [...(yield* Queue.clear(queue))] };
+              }),
+            );
+          }),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      expect(result.early.artifacts.get(String(builtService.name))?.outcome).toBe("built");
+      expect(result.main.artifacts.get(String(builtService.name))?.outcome).toBe("built");
+      expect(
+        result.events.filter((event) => event._tag === "task.complete").map((event) => event.summary),
+      ).toEqual(["Built web", "Built web"]);
     });
   });
 
@@ -2305,7 +2446,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Then the cache hit is honored only for an image that still exists, and stays marked produced.
       expect(builds).toBe(expectedBuilds);
       expect(localLookups).toEqual(["php-derived:1"]);
-      expect(builtRepeat.services[web.name]?.artifact).toEqual({
+      expect(builtRepeat.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: `php-derived:${expectedBuilds}`,
         origin: "build",
@@ -2355,7 +2496,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         }).pipe(Effect.provide(layer(provider))),
       );
 
-      expect(builtPlan.services[web.name]?.artifact).toEqual({
+      expect(builtPlan.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "debian:12.11-slim",
         digest: "sha256:planned",
@@ -2405,7 +2546,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         }).pipe(Effect.provide(layer(provider))),
       );
 
-      expect(builtPlan.services[web.name]?.artifact).toEqual({
+      expect(builtPlan.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "debian:12.11-slim",
         digest: "sha256:planned",
@@ -3030,8 +3171,9 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then the second build returns the recorded result and advertises its transcript.
       expect(calls.builds).toBe(1);
-      expect(run.second).toEqual(run.first);
-      expect(run.second.services[web.name]?.artifact).toEqual({
+      expect(run.second.plan).toEqual(run.first.plan);
+      expect(run.second.artifacts.get(String(web.name))?.outcome).toBe("reused");
+      expect(run.second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:1",
         digest: "sha256:derived-1",
@@ -3071,7 +3213,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then the provider builds again.
       expect(calls.builds).toBe(2);
-      expect(second.services[web.name]?.artifact).toEqual({
+      expect(second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
@@ -3096,7 +3238,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then pull_policy: build dispatches the build again.
       expect(calls.builds).toBe(2);
-      expect(second.services[web.name]?.artifact).toEqual({
+      expect(second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
@@ -3146,7 +3288,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then the missing image turns the recorded result into a miss.
       expect(calls.builds).toBe(2);
-      expect(second.services[web.name]?.artifact).toEqual({
+      expect(second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
@@ -3200,7 +3342,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Then the failed attempt is not reused.
       expect(run.first._tag).toBe("Failure");
       expect(builds).toBe(2);
-      expect(run.second.services[web.name]?.artifact).toEqual({
+      expect(run.second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
@@ -3234,7 +3376,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then the recorded digest is reused.
       expect(run.second).toEqual(run.first);
-      expect(run.second.services[web.name]?.artifact).toEqual({
+      expect(run.second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "debian:12.11-slim",
         digest: "sha256:acquired",
@@ -3282,7 +3424,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then the image is reused and the service keeps its new container settings.
       expect(calls.builds).toBe(1);
-      expect(second.services[web.name]).toMatchObject({
+      expect(second.plan.services[web.name]).toMatchObject({
         environment: { RUNTIME_SETTING: "two" },
         command: ["apache2-foreground", "-X"],
         workingDirectory: "/srv",
@@ -3327,7 +3469,7 @@ describe("BuildOrchestratorLayer.layer", () => {
 
       // Then the changed build key is a miss.
       expect(calls.builds).toBe(2);
-      expect(second.services[web.name]?.artifact).toEqual({
+      expect(second.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:2",
         digest: "sha256:derived-2",
@@ -3480,7 +3622,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         },
       });
       expect(builds).toBe(3);
-      expect(third.services[web.name]?.artifact).toEqual({
+      expect(third.plan.services[web.name]?.artifact).toEqual({
         kind: "ref",
         ref: "php-derived:3",
         digest: "sha256:derived-3",
@@ -3539,7 +3681,7 @@ describe("BuildOrchestratorLayer.layer", () => {
           });
           const built = yield* (yield* BuildOrchestrator).build(plan);
           const entries = (yield* bucket.get)?.results ?? [];
-          return { artifact: built.services[web.name]?.artifact, entries };
+          return { artifact: built.plan.services[web.name]?.artifact, entries };
         }).pipe(Effect.provide(layer(provider, injected))),
       );
 

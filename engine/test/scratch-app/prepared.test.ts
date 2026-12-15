@@ -664,18 +664,21 @@ test.each(["source only", "mount roots only", "independent mount grant", "built 
                     buildApp: () => Effect.die("Unexpected buildApp"),
                     build: (plan) =>
                       Effect.succeed({
-                        ...plan,
-                        services: Object.fromEntries(
-                          Object.entries(plan.services).map(([key, service]) => [
-                            key,
-                            {
-                              ...service,
-                              mounts: service.mounts.map((mount) =>
-                                mount.type === "bind" ? { ...mount, source: external } : mount,
-                              ),
-                            },
-                          ]),
-                        ),
+                        plan: {
+                          ...plan,
+                          services: Object.fromEntries(
+                            Object.entries(plan.services).map(([key, service]) => [
+                              key,
+                              {
+                                ...service,
+                                mounts: service.mounts.map((mount) =>
+                                  mount.type === "bind" ? { ...mount, source: external } : mount,
+                                ),
+                              },
+                            ]),
+                          ),
+                        },
+                        artifacts: new Map(),
                       }),
                   }),
                 )

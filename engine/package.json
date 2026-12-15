@@ -238,6 +238,7 @@
     "./services/base/l337": "./src/services/base/l337.ts",
     "./services/base/lando": "./src/services/base/lando.ts",
     "./services/build-app-plan": "./src/services/build-app-plan.ts",
+    "./services/build-artifact-outcomes": "./src/services/build-artifact-outcomes.ts",
     "./services/build-artifact-results": "./src/services/build-artifact-results.ts",
     "./services/build-artifact-runner": "./src/services/build-artifact-runner.ts",
     "./services/build-key": "./src/services/build-key.ts",

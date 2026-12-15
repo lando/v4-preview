@@ -40,7 +40,7 @@ const makeLayer = (selected: string[]) => {
 };
 
 const buildRef = Effect.flatMap(BuildOrchestrator, (build) => build.build(plan)).pipe(
-  Effect.map((built) => built.services[ServiceName.make("web")]?.artifact),
+  Effect.map((built) => built.plan.services[ServiceName.make("web")]?.artifact),
 );
 
 describe("build provider fiber-local selection", () => {

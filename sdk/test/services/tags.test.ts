@@ -247,7 +247,7 @@ describe("Effect service tags", () => {
     };
 
     const buildOrchestrator: Context.Service.Shape<typeof BuildOrchestrator> = {
-      build: (plan) => Effect.succeed(plan),
+      build: (plan) => Effect.succeed({ plan: plan, artifacts: new Map() }),
       buildApp: () => Effect.void,
     };
 

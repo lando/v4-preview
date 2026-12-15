@@ -154,7 +154,7 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
         }),
     };
     const builds = BuildOrchestrator.of({
-      build: (plan) => Effect.succeed(plan),
+      build: (plan) => Effect.succeed({ plan: plan, artifacts: new Map() }),
       buildApp: (plan, options) =>
         Effect.sync(() => {
           expect(Object.keys(plan.services)).toEqual(
@@ -392,7 +392,7 @@ const completePrepared = (
   calls: string[],
 ) => {
   const builds = BuildOrchestrator.of({
-    build: (built) => Effect.succeed(built),
+    build: (built) => Effect.succeed({ plan: built, artifacts: new Map() }),
     buildApp: () => Effect.sync(() => void calls.push("build")),
   });
   const router = { ...TestRouterService, applyRoutes: () => Effect.die("no routes") };

@@ -15,7 +15,13 @@ import type {
   RouteInputError,
   RouteProviderMismatchError,
 } from "../errors/index.ts";
-import type { AppPlanBase, AppRef, CurrentExecutableAppPlan, LoadScopedLandofile } from "../schema/index.ts";
+import type {
+  AppPlanBase,
+  AppRef,
+  CurrentExecutableAppPlan,
+  LoadScopedLandofile,
+  StartedServiceArtifact,
+} from "../schema/index.ts";
 import type {
   ProviderError,
   ProviderPlacement,
@@ -52,6 +58,12 @@ export interface BuildOptions {
 export interface BuildAppOptions {
   readonly force?: boolean;
   readonly signal?: AbortSignal;
+}
+
+/** A built plan with the invocation-local artifact outcome of each service it resolved. */
+export interface BuiltPlan<P extends AppPlanBase = AppPlanBase> {
+  readonly plan: P;
+  readonly artifacts: ReadonlyMap<string, StartedServiceArtifact>;
 }
 
 /**
@@ -115,7 +127,10 @@ export class AppPlanner extends Context.Service<
 export class BuildOrchestrator extends Context.Service<
   BuildOrchestrator,
   {
-    readonly build: <P extends AppPlanBase>(plan: P, options?: BuildOptions) => Effect.Effect<P, BuildError>;
+    readonly build: <P extends AppPlanBase>(
+      plan: P,
+      options?: BuildOptions,
+    ) => Effect.Effect<BuiltPlan<P>, BuildError>;
     readonly buildApp: <P extends AppPlanBase>(
       plan: P,
       options?: BuildAppOptions,

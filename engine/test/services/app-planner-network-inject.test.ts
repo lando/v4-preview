@@ -298,10 +298,10 @@ test("creates a CA-injected service from the image's combined bundle, with no ho
         ),
       ),
     ).toContain("lando.security:trust-store");
-    expect(built.services[ServiceName.make("web")]?.environment.SSL_CERT_FILE).toBe(
+    expect(built.plan.services[ServiceName.make("web")]?.environment.SSL_CERT_FILE).toBe(
       "/etc/lando/certs/ca-bundle.pem",
     );
-    expect(binds(built).filter(bundleBind)).toEqual([]);
+    expect(binds(built.plan).filter(bundleBind)).toEqual([]);
     expect(binds(desired).filter(bundleBind)).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });

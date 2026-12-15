@@ -241,7 +241,7 @@ for (const phase of phases) {
             }),
           ),
           Effect.provideService(BuildOrchestrator, {
-            build: (plan) => Effect.succeed(plan),
+            build: (plan) => Effect.succeed({ plan: plan, artifacts: new Map() }),
             buildApp: () => (phase === "app-build" ? gate(errors["app-build"]) : Effect.void),
           }),
           Effect.provideService(ProcessRunner, {

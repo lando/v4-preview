@@ -1,5 +1,10 @@
 import { annotateFailureRole, mapFailures } from "@lando/sdk/command-result";
-import { ServiceName, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
+import {
+  ServiceName,
+  type ServicePlan,
+  type StartedServiceArtifact,
+  clonedServiceParent,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
@@ -16,6 +21,7 @@ import { runAppBuild } from "./build-app-runner.ts";
 import { buildStepFor } from "./build-artifact-cache.ts";
 import { publishArtifactBuildStepSkip, redactedBuildContext } from "./build-artifact-events.ts";
 import { artifactBuildStoreKey } from "./build-artifact-name.ts";
+import { ArtifactOutcomesRef } from "./build-artifact-outcomes.ts";
 import { sweepBuiltArtifacts } from "./build-artifact-reclamation.ts";
 import { openArtifactBuildResults } from "./build-artifact-results.ts";
 import { serviceWithArtifact } from "./build-artifact-runner.ts";
@@ -133,6 +139,7 @@ export const layer = Layer.effect(
         const refresh = options?.refresh === true;
         const operation = yield* OperationBuildsRef;
         const operationKeys = operation?.refresh === refresh ? operation.built : undefined;
+        const artifacts = (yield* ArtifactOutcomesRef) ?? new Map<string, StartedServiceArtifact>();
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
         const redaction = yield* registerBuildRedaction(plan);
         const targets = artifactBuildTargets(plan.services);
@@ -168,6 +175,7 @@ export const layer = Layer.effect(
                   storeKey,
                   cachedArtifacts,
                   activity,
+                  artifacts,
                 }),
               { concurrency: 2 },
             );
@@ -175,9 +183,22 @@ export const layer = Layer.effect(
             concurrency: 1,
           }).pipe(Effect.map((waves) => waves.flat()));
           const realized = new Map<string, ServicePlan>();
-          for (const { service, buildKey } of built) {
+          const targetOutcomes = new Map<string, StartedServiceArtifact>();
+          for (const { service, buildKey, artifact } of built) {
             realized.set(service.name, service);
+            targetOutcomes.set(String(service.name), artifact);
+            artifacts.set(String(service.name), artifact);
             operationKeys?.set(service.name, buildKey);
+          }
+          for (const service of Object.values(plan.services)) {
+            const name = String(service.name);
+            if (targetOutcomes.has(name)) continue;
+            const source = buildPrepareJobConsumer(service) ?? derivedServiceSource(service);
+            const inherited =
+              source === undefined
+                ? undefined
+                : (targetOutcomes.get(source) ?? (realized.has(source) ? artifacts.get(source) : undefined));
+            if (inherited !== undefined) artifacts.set(name, inherited);
           }
           const services = withSharedArtifacts(plan.services, realized);
           if (built.some((entry) => entry.dispatched))
@@ -189,7 +210,7 @@ export const layer = Layer.effect(
               stateStore,
               redact: (text) => redaction.redactor.redactString(text),
             });
-          return { ...plan, services };
+          return { plan: { ...plan, services }, artifacts };
         }).pipe(
           Effect.onExit((exit) => {
             if (Exit.isSuccess(exit)) return progress.completeTree;

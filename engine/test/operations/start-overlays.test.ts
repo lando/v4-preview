@@ -116,7 +116,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
               build: (value) =>
                 Effect.sync(() => {
                   calls.push("build");
-                  return value;
+                  return { plan: value, artifacts: new Map() };
                 }),
             }),
             Effect.provideService(
