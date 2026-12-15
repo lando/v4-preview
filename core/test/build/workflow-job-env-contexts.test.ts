@@ -23,6 +23,16 @@ const EXPRESSION = /\$\{\{(?<body>.*?)\}\}/gu;
 type WorkflowJob = {
   readonly env?: Record<string, unknown>;
   readonly if?: unknown;
+  readonly permissions?: Readonly<Record<string, unknown>>;
+  readonly secrets?: Readonly<Record<string, unknown>>;
+  readonly steps?: ReadonlyArray<{
+    readonly env?: Readonly<Record<string, unknown>>;
+    readonly id?: string;
+    readonly run?: string;
+    readonly uses?: string;
+    readonly with?: Readonly<Record<string, unknown>>;
+  }>;
+  readonly uses?: string;
   readonly strategy?: {
     readonly matrix?: {
       readonly include?: ReadonlyArray<Record<string, unknown>>;
@@ -34,6 +44,7 @@ type Workflow = {
   readonly on?: {
     readonly pull_request?: unknown;
   };
+  readonly permissions?: Readonly<Record<string, unknown>>;
   readonly jobs?: Record<string, WorkflowJob>;
 };
 
@@ -210,5 +221,49 @@ describe("workflow job-level env contexts", () => {
     );
     expect(mergeReportSection(`${end}\n${start}\nold`, section)).toBe(section);
     expect(mergeReportSection("unmarked body", section)).toBe(section);
+  });
+
+  test("maintenance PRs publish with a repository-scoped App token that only the publish step sees", async () => {
+    const workflows = await readWorkflows();
+    const bump = workflows.find(([file]) => file === "_maintenance.yml")?.[1].jobs?.bump;
+    const steps = bump?.steps ?? [];
+    const mint = steps.find((step) => step.uses?.startsWith("actions/create-github-app-token@"));
+    expect(mint?.id).toBeTruthy();
+    expect(mint?.with).toEqual({
+      "app-id": "${{ vars.LANDO_AUTOMATION_APP_ID }}",
+      "private-key": "${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}",
+      "permission-contents": "write",
+      "permission-pull-requests": "write",
+    });
+
+    const token = `\${{ steps.${mint?.id}.outputs.token }}`;
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(checkout?.with?.token).toBeUndefined();
+    expect(checkout?.with?.["persist-credentials"]).toBe(false);
+    const publish = steps.find((step) => step.run === "bun run scripts/ci-maintenance-pr.ts publish");
+    expect(publish?.env?.GH_TOKEN).toBe(token);
+    expect(steps.filter((step) => JSON.stringify(step).includes(token)).map((step) => step.run)).toEqual([
+      publish?.run,
+    ]);
+    expect(bump?.permissions).toEqual({ actions: "read", contents: "read" });
+
+    // A called workflow can't raise the caller's permissions, so every caller grants what its jobs request.
+    const level = (value: unknown): number => ["none", "read", "write"].indexOf(String(value ?? "none"));
+    const requested = Object.values(
+      workflows.find(([file]) => file === "_maintenance.yml")?.[1].jobs ?? {},
+    ).flatMap((job) => Object.entries(job.permissions ?? {}));
+    const callers = workflows.flatMap(([file, workflow]) =>
+      Object.values(workflow.jobs ?? {})
+        .filter((job) => job.uses === "./.github/workflows/_maintenance.yml")
+        .map((job) => ({ file, job, granted: job.permissions ?? workflow.permissions ?? {} })),
+    );
+    expect(callers.length).toBeGreaterThan(0);
+    for (const { file, job, granted } of callers) {
+      expect(job.secrets?.LANDO_AUTOMATION_APP_PRIVATE_KEY).toBe(
+        "${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}",
+      );
+      const missing = requested.filter(([scope, value]) => level(granted[scope]) < level(value));
+      expect({ file, missing }).toEqual({ file, missing: [] });
+    }
   });
 });

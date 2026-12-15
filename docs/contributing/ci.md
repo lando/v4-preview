@@ -319,7 +319,7 @@ The command is read-only and offline. It selects the latest supplied unique run 
 
 The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
 
-An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. The workflow does not auto-merge or dispatch another broad CI run. If the PR needs the required `ci` check, dispatch `ci.yml` on `automation/test-timings-refresh` before merging.
+An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. When the workflow opens the PR or pushes a new commit to it, the PR's own CI runs. The workflow does not auto-merge.
 
 To measure the full unit set locally instead, run:
 
@@ -541,7 +541,7 @@ LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/tes
 
 Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test builds and starts each major at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
 
-Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, runs the same test selection, then dispatches `ci.yml` on the proposal branch. That CI run includes service-lando live integration tests. The workflow does not auto-merge.
+Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, and runs the same test selection before publishing. The PR then runs its selected CI profile. The workflow does not auto-merge.
 
 ## Update the Xdebug pins
 
@@ -565,7 +565,20 @@ The daily `xdebug-bump` workflow builds only changed pins before it opens or upd
 
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. Together they own the `main` guard, frozen install, bot authentication, merge-based rolling-branch reconciliation, owned-path no-op detection and staging, commit/push, PR create-or-edit, optional `ci.yml` dispatch, and failure issues scoped by `GH_REPO`. They never force-push or auto-merge.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main`, reconciles each rolling branch, and commits only changes to owned paths. It uses a repository-scoped GitHub App installation token to push the branch and create or edit the PR. Opening a PR or pushing a new commit to it starts its `pull_request` CI without manual run approval. The selected checks appear on the PR. The workflow never force-pushes or auto-merges.
+
+### Set up the maintenance GitHub App
+
+A `lando` organization maintainer must configure the App before enabling this workflow on `main`:
+
+1. In the `lando` organization's **Settings → Developer settings → GitHub Apps**, register a private App. Turn off the webhook and give the App **Read & write** access to **Contents** and **Pull requests** under **Repository permissions**.
+2. From the App's settings, select **Install App** and install it on the `lando` organization. Choose **Only select repositories** and select `lando/v4-preview`.
+3. On the App's **General** page, copy its numeric **App ID** and generate a private key.
+4. In `lando/v4-preview` under **Settings → Secrets and variables → Actions**, create the repository variable `LANDO_AUTOMATION_APP_ID` with the App ID. Create the repository secret `LANDO_AUTOMATION_APP_PRIVATE_KEY` with the full contents of the downloaded PEM file.
+
+After the workflow change lands, wait for a scheduled maintenance run that has a proposal to publish, or run its caller manually on `main`. Confirm that a `pull_request` run starts without approval and that `ci` appears on the PR's Checks tab for the new head. An unchanged head does not start another run. If token creation fails, check the repository variable, secret, and App installation permissions. The workflow does not fall back to `GITHUB_TOKEN` for publication.
+
+### Understand failure reporting and caller hooks
 
 The `report-failure` job runs on `main` after every run that was not cancelled as a whole, and it is the only job with `issues: write`; it also gets `actions: read` to read job logs. It reports every job whose result is not `success` or `skipped`, so a timeout (reported as `cancelled`), a lost runner (`abandoned`), and any result GitHub adds later all count. When nothing failed, it closes the open `<workflow name> automation failure` issue with a link to the green run, unless a newer run of the same workflow on `main` has already failed. A failed close only logs a warning. Otherwise it searches open issues in `GH_REPO` for the title `<workflow name> automation failure`, keeps only exact title matches, comments on the oldest match, and files a new issue only when none is open. The issue or comment links the run and lists the failed jobs, marking them `(timed out or cancelled)` or with their result name, such as `(abandoned)`. For up to five failed jobs it then names the step that failed and quotes the last 30 log lines up to where the first failed step exited (or the last error, for a job that was cut off), with timestamps, colors, group markers, and blank lines removed and long lines cut. GitHub has already masked secrets in those logs. Each request has a 20-second limit and at most eight logs are tried, so the report always has time to file. When the jobs or a log cannot be read, or GitHub rejects the quoted body, the report is filed with just the run link and failed jobs.
 
@@ -577,7 +590,7 @@ Owned-path detection includes staged and untracked outputs. Commits include only
 
 Tomcat keeps paired candidate validation in `update:tomcat`, captures the `main` baseline, runs codegen and focused candidate checks, and reports baseline changes. Compose keeps stable-tag selection through `selectNewerComposeGoTag`, skips schema fetching when current without a pending bump, reconciles pending bumps even without a newer tag, and reports schema-key differences with a versioned title. Compose also runs `check:compose-coverage`, only to report: the report leads with any key paths that still need a disposition, and a failing gate never blocks the proposal. Classification stays with a person.
 
-To add another internal consumer, create a small caller workflow under `.github/workflows/` that calls `./.github/workflows/_maintenance.yml` with only the paths it owns and its local hooks. Verify workflow syntax, pinning, and test bindings with:
+To add another internal consumer, create a small caller workflow under `.github/workflows/` that calls `./.github/workflows/_maintenance.yml`. Pass the `LANDO_AUTOMATION_APP_PRIVATE_KEY` secret explicitly, along with only the paths the caller owns and its local hooks. Verify workflow syntax, pinning, and test bindings with:
 
 ```bash
 bun test core/test/build/workflow-job-env-contexts.test.ts

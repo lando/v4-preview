@@ -164,7 +164,6 @@ const publish = async (): Promise<void> => {
   const branch = requireEnv("MAINT_BRANCH");
   const ownedPaths = requireEnv("MAINT_OWNED_PATHS").split(/\s+/u).filter(Boolean);
   const freshSnapshot = process.env.MAINT_FRESH_SNAPSHOT === "true";
-  const dispatchCi = process.env.MAINT_DISPATCH_CI !== "false";
   const baseRevision = process.env.MAINT_BASE_REVISION ?? "";
   const state = statePaths();
 
@@ -249,10 +248,6 @@ const publish = async (): Promise<void> => {
     await Bun.write(prBodyFile, `${mergedBody}\n`);
     if (freshSnapshot && mergedBody === currentBody) return;
     run(["gh", "pr", "edit", freshSnapshot ? prNumber : branch, "--title", title, "--body-file", prBodyFile]);
-  }
-
-  if (dispatchCi) {
-    run(["gh", "workflow", "run", "ci.yml", "--ref", branch]);
   }
 };
 
