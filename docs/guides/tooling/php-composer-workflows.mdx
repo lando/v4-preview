@@ -103,8 +103,8 @@ Names must be lowercase `vendor/name`, and constraints are ordinary Composer con
 A custom `image:` or `build.context` skips the Lando-managed Composer binary install but still installs your explicit `composer.packages`, so supply a working `composer` binary in that image. Additive `build.artifact` or `build.app` steps alone keep the stock Composer install.
 
 An authored `command:` or `entrypoint:` changes startup, not stock Composer
-installation. For custom image home persistence, use an explicit `home.path`
-you know is valid in that image, or `home: false` to disable it. See
+installation. To keep a home directory in a custom image, set `home.path`
+to that directory. See
 [Replace the PHP image](../services/php-customization.mdx#replace-the-image).
 
 If you would rather script it yourself, a `build.artifact` step also runs while the image is baked, before project code is mounted:

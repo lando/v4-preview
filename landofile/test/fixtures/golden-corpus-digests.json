@@ -214,7 +214,7 @@
     },
     {
       "fixture": "docs/guides/certificates-mkcert/fixtures/local-ca-trust",
-      "digest": "d5d50b83dc5a9b0cc2e232ffe5a811532fe88255dcc98aa01d43554199eb841f"
+      "digest": "fe62d6a2c901d9efeb7dc23a3e3457a91b0094f38f28f917d9f49b218a7054f8"
     },
     {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
@@ -644,7 +644,7 @@
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/postgres-gated-client",
-      "digest": "f6d9870805d317c012a271bd57a98088e886374da2fad8d5142216b8be1f36be"
+      "digest": "59d0e47289e29f847bf2a89c4db9418d6e90238d3185c5720bca4f546d6a6c51"
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/postgres",
@@ -747,7 +747,7 @@
     },
     {
       "fixture": "docs/guides/drupal-testing/fixtures/drupal-demo",
-      "digest": "217f11f3a3721059455483a67a4b42ee9622d6782012d9089a645159ab7ae30a"
+      "digest": "c32130cfdc8a6384cecefa3510694fe3570c5926b16e8c2541da778524c51d40"
     },
     {
       "fixture": "docs/guides/e2e-smoke-scenarios/fixtures/router-page",
@@ -1011,11 +1011,11 @@
     },
     {
       "fixture": "docs/guides/fork-existing-app/fixtures/fork-from-another-app",
-      "digest": "7b779dca3557b385fd2248947bab61bbb533285109a7448a5b1972768671fffd"
+      "digest": "469574d67d2028605ea226489a60fb27b11a231b85647b7de77a199cee064a7a"
     },
     {
       "fixture": "docs/guides/fork-existing-app/fixtures/fork-from-another-app/source app",
-      "digest": "c6c92dd1b0fd56562771781bee776087f1749d29ae36d72a6be888c76b5a11eb"
+      "digest": "5ecdd37d0cbaf68915c4bff3a0fd2ce775e1516e2fbb16c6bb67908c2be44c24"
     },
     {
       "fixture": "docs/guides/fork-existing-app/fixtures/fork-project-layers",
@@ -1238,7 +1238,7 @@
     },
     {
       "fixture": "docs/guides/mailpit/fixtures/replacement-sender",
-      "digest": "0fd125d156e9180b820f055748d2388790edc7e3e85af893a6fec36331d57a1d"
+      "digest": "6ce6cd05dd229e2d1433cab415c96c224011d7be6101fd60f61bf27d17b76ab8"
     },
     {
       "fixture": "docs/guides/mailpit/fixtures/selected-php",
@@ -1637,7 +1637,7 @@
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/replacement-context",
-      "digest": "c9a9b73623c732e967807f2b5c64939ab6f92ae8ddd3b208924808504ec68849"
+      "digest": "3cee9298a795f001b4e035d0e5236613cb7be8ee63cab004a8484dd8e4fecc60"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -1934,7 +1934,7 @@
     },
     {
       "fixture": "docs/guides/schedule/fixtures/schedule-status",
-      "digest": "bbebf4ac0bfb2867f3f8933e9341e647f55b5635ce849754a67ef27cb5d6e346"
+      "digest": "c7e459c63ad7fef2aebf7e4b8212666cd153cf6bff704985174e5dc50c11fb93"
     },
     {
       "fixture": "docs/guides/scripting-with-json/fixtures/project-script",
@@ -2003,11 +2003,11 @@
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/select-services",
-      "digest": "2ea6efe58716a4c510e10ed0442a75cecab06a87e044ae899663acacc1f0dbef"
+      "digest": "2ca87be487ada55f66a66f29c2272f46bfa9ed322f4016ffba4ff6fb27506357"
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
-      "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
+      "digest": "96e834fcd8fbe668eb9d872fc06e47da26f6a09529710fcf46a82c74a5d55f57"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-init-invalid",
@@ -2233,7 +2233,7 @@
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/failed-oneshot",
-      "digest": "5f62350e0c696c3fd4d1cfd7b122ea0ad5add4fe239903bcc70fa5263b0a2c9e"
+      "digest": "34b7fb71cf23fbdf313f6ab5b474198cfd182236197d929848b70a3e2ae7169a"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/host-command-missing",
@@ -2249,7 +2249,7 @@
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/http-tcp",
-      "digest": "9cff9a58574feb6ab441051a96c6ae928e782ed6c4b7be6cb10871fd35d9d6c2"
+      "digest": "8d425857844722c3a83c5ca07ada9b9a23c4b660f88844b94f8012224b57f0da"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/mixed-timing-corrected",
@@ -2257,7 +2257,7 @@
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/native-health",
-      "digest": "79a2578f095934e8a716aa89d565f70227ff98c8098f7d50b1a60b8dd2f0b511"
+      "digest": "95662907262c74906f1eb5834328a60e1ce772862ceb00e718ef0211c42aca86"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/native-host-invalid",
@@ -2265,7 +2265,7 @@
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/native-start-interval-cadence",
-      "digest": "6aea421df8c4dfafc04679538a1ac4c8ffb2fa2d19e2f3916b2205f6159cf421"
+      "digest": "c8e6d8201865a127a4acc96ee033754037c26f96ec6fa47a26c19241df921a53"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/native-start-interval",
@@ -2281,11 +2281,11 @@
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/terminal-dependency",
-      "digest": "9e1f925484dd8798926b6344e8f74ebfcfc5bdadc403c6f275253683df351880"
+      "digest": "cb77114f0421cbf73e8e41f2e53436eb48ba863e676431e12427fb43d6506cd5"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/unselected-dependency",
-      "digest": "ba454823271be37550738786069a856758380b53b0440dd484b475c2d44feb90"
+      "digest": "b46697b2865f9ee2eea165fa92375f7febf237204c61d62bedba0491935d082e"
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",

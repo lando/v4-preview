@@ -19,7 +19,6 @@ services:
     type: compose
     image: selenium/standalone-chromium:155.0-20261010
     appMount: false
-    home: false
     shm_size: 2gb
     healthcheck:
       test: [CMD, /opt/bin/check-grid.sh]
