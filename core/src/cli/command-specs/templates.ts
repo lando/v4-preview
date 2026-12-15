@@ -2,8 +2,15 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { CORE_VERSION } from "@lando/engine/version";
+import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
-import { TemplateChecks, validateTemplateChecks } from "@lando/scaffold/template";
+import {
+  TemplateChecks,
+  TemplateRequires,
+  incompatibleLandoVersion,
+  validateTemplateChecks,
+} from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -49,6 +56,13 @@ const Description = Schema.Struct({
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
   checks: TemplateChecks,
+  requires: TemplateRequires,
+  landoCompatibility: Schema.optionalKey(
+    Schema.Struct({
+      runningVersion: Schema.String.annotate({ description: "Installed Lando core version." }),
+      satisfied: Schema.Boolean.annotate({ description: "Whether this Lando satisfies the required range." }),
+    }).annotate({ description: "Compatibility with the declared Lando version requirement." }),
+  ),
   steps: TemplateSource.fields.steps.schema.annotate({
     description: "Ordered template steps including implicit files steps and default directories.",
   }),
@@ -201,10 +215,26 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const selected = ref ?? (yield* pickTemplate());
   const template = yield* loadTemplate(selected, cwd, homedir());
   const { source } = template;
-  const { id, title, description, version, target, values } = source;
+  const { id, title, description, version, target, values, requires } = source;
+  const describing = operation === "describe" || flags.describe === true;
+  const requirement =
+    requires === undefined
+      ? undefined
+      : {
+          requires,
+          landoCompatibility: {
+            runningVersion: CORE_VERSION,
+            satisfied: satisfiesRange(CORE_VERSION, requires.lando),
+          },
+        };
+  if (!describing && requirement?.landoCompatibility.satisfied === false)
+    return yield* incompatibleLandoVersion(
+      requirement.requires.lando,
+      requirement.landoCompatibility.runningVersion,
+    );
   const { questions, known, mapped } = yield* describeTemplateQuestions(template);
   const identity = { id, version, source: template.kind };
-  if (operation === "describe" || flags.describe === true)
+  if (describing)
     return {
       ...identity,
       title,
@@ -215,6 +245,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
       values,
       steps: source.steps,
       ...(source.checks === undefined ? {} : { checks: source.checks }),
+      ...requirement,
     };
   if (target === "existing") return yield* Effect.fail(targetError());
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
@@ -315,6 +346,12 @@ function render(result: typeof ResultSchema.Type) {
           `${result.title} (${result.id} ${result.version})`,
           result.description,
           ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
+          ...(result.requires === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
+          ...(result.landoCompatibility === undefined
+            ? []
+            : [
+                `Running Lando: ${result.landoCompatibility.runningVersion} (${result.landoCompatibility.satisfied ? "compatible" : "incompatible"})`,
+              ]),
           ...result.questions.map(
             (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
           ),

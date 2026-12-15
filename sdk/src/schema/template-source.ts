@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { PromptAnswer, PromptSpec, PromptValidate } from "./prompt.ts";
 import { RecipeSource } from "./recipe-source.ts";
 import { KEBAB_CASE_ID_PATTERN, SEMVER_PATTERN, patternString } from "./string-forms.ts";
@@ -127,6 +128,15 @@ export const TemplateSource = Schema.Struct({
     Schema.Literals(["new", "existing", "either"]).annotate({
       description: "Supported project modes; defaults to new during compilation.",
     }),
+  ),
+  requires: Schema.optionalKey(
+    Schema.Struct({
+      lando: Schema.String.check(
+        Schema.makeFilter(isNpmSemverRange, {
+          message: 'requires.lando must be a valid npm semver range such as ">=4.1 <5" or "^4".',
+        }),
+      ).annotate({ description: "Semver range the running Lando core must satisfy to use this template." }),
+    }).annotate({ description: "Prerequisites for planning or creating a project." }),
   ),
   questions: Schema.optionalKey(
     Schema.Array(TemplateQuestion).annotate({ description: "Ordered questions." }),

@@ -50,6 +50,13 @@ export const invalidManifest = (issue: string, others: readonly string[] = []) =
   });
 
 export const TemplateChecks = TemplateSource.fields.checks;
+export const TemplateRequires = TemplateSource.fields.requires;
+
+export const incompatibleLandoVersion = (range: string, running: string) =>
+  new TemplateRequirementError({
+    message: `This template requires Lando ${range}; you are running ${running}.`,
+    remediation: "Use a Lando version that satisfies this requirement or choose a different template.",
+  });
 
 export const manifestAt = (location: string, error: TemplateManifestError) => {
   const [first = "Invalid declaration.", ...others] = error.issues;
@@ -395,7 +402,7 @@ export const compileLocalTemplateChild = (
     return Result.fail(
       invalidManifest("Remove target or set target: new when extending a bundled template."),
     );
-  for (const field of ["questions", "values", "rules", "merges", "checks"] as const) {
+  for (const field of ["questions", "values", "rules", "merges", "checks", "requires"] as const) {
     if (child[field] !== undefined)
       return Result.fail(
         invalidManifest(
