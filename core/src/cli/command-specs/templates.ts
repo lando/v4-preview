@@ -307,7 +307,10 @@ const runTemplate = Effect.fn("Template.create")(function* (
       host: { os: process.platform, arch: process.arch },
       project: {},
     },
-    options,
+    {
+      ...options,
+      ...(dryRun || flags["no-interactive"] === true || !nativePrompt ? {} : { editorCwd: cwd }),
+    },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
   const ordinary = yield* planFiles(root, children, verifyOutput);
