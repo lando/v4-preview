@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
+import { sha256Hex } from "@lando/sdk/digest";
+import { HUGO_SCAFFOLD } from "../../src/recipes/builtin/hugo/scaffold.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -713,6 +715,106 @@ checks:
   }, 60_000);
 });
 
+describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI", () => {
+  test("previews, creates and adopts all seven files without a provider or host Hugo", async () => {
+    await using site = await fixture();
+    const binary = resolve(suppliedBinary ?? "");
+    const destination = join(site.root, "my-site");
+    const env = { ...site.env, PATH: site.root };
+    const run = async (cwd: string, ...args: string[]) => {
+      const output = await runCaptured([binary, ...args, "--format=json"], cwd, env);
+      expect(output.exitCode, output.stdout + output.stderr).toBe(0);
+      return JSON.parse(output.stdout).result;
+    };
+    const files = [
+      "archetypes/default.md",
+      "content/_index.md",
+      "hugo.toml",
+      "layouts/baseof.html",
+      "layouts/home.html",
+      "layouts/list.html",
+      "layouts/single.html",
+    ] as const;
+    expect((await run(site.root, "templates")).templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+    const args = ["create", "hugo", "my-site", "--yes"];
+    const preview = await run(site.root, ...args, "--dry-run");
+    expect(preview).toMatchObject({ id: "hugo", source: "bundled", dryRun: true, started: false });
+    expect(preview.files).toEqual(
+      files.map((path) => ({
+        path,
+        action: path === "hugo.toml" ? "render" : "copy",
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        replaced: false,
+      })),
+    );
+    await expect(readdir(destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const created = await run(site.root, ...args);
+    expect(created).toMatchObject({ dryRun: false, started: false, files: preview.files });
+    expect(created.messages).toEqual([
+      expect.stringMatching(/Hugo Extended 0\.167\.0.*hugo server/u),
+      expect.stringMatching(/^Otherwise, run lando init \. --recipe hugo --yes.*lando start.*provider/u),
+    ]);
+    const before = await readdir(destination, { recursive: true });
+    expect(before.map((path) => path.replaceAll("\\", "/")).sort()).toEqual(
+      [...files, "archetypes", "content", "layouts"].sort(),
+    );
+    const digests = () =>
+      Promise.all(files.map(async (path) => sha256Hex(await readFile(join(destination, path)))));
+    const hashes = await digests();
+    expect(preview.files.map(({ digest }: { digest: string }) => digest)).toEqual(hashes);
+    expect(Bun.TOML.parse(await readFile(join(destination, "hugo.toml"), "utf8"))).toEqual({
+      baseURL: "/",
+      locale: "en-us",
+      title: "my-site",
+    });
+    for (const path of [
+      "archetypes/default.md",
+      "layouts/baseof.html",
+      "layouts/list.html",
+      "layouts/single.html",
+    ] as const) {
+      expect(await readFile(join(destination, path)), path).toEqual(Buffer.from(HUGO_SCAFFOLD[path]));
+    }
+
+    await run(destination, "init", ".", "--recipe", "hugo", "--yes");
+    expect((await readdir(destination, { recursive: true })).sort()).toEqual(
+      [".lando.yml", ...before].sort(),
+    );
+    expect(await digests()).toEqual(hashes);
+    expect(Bun.YAML.parse(await readFile(join(destination, ".lando.yml"), "utf8"))).toMatchObject({
+      name: "my-site",
+      recipe: { id: "hugo" },
+      services: { builder: { type: "node:lts" }, web: { type: "static:nginx", webroot: "public" } },
+      tooling: { hugo: { service: "builder" } },
+    });
+  }, 60_000);
+
+  test("refuses to create a Hugo site in an occupied directory", async () => {
+    await using site = await fixture();
+    await mkdir(site.destination);
+    const existing = join(site.destination, "hugo.toml");
+    await writeFile(existing, 'title = "Keep this site"\n');
+    const refused = await site.runFor(1, "create", "hugo", "site-news", "--yes");
+    expect(refused.error._tag).toBe("TemplateConflictError");
+    expect(await readdir(site.destination)).toEqual(["hugo.toml"]);
+    expect(await readFile(existing, "utf8")).toBe('title = "Keep this site"\n');
+  }, 60_000);
+
+  test.skipIf(process.platform === "win32")(
+    "escapes destination names as TOML basic strings",
+    async () => {
+      await using site = await fixture();
+      const name = 'My "Hugo" site\u007f';
+      const created = await site.runFor(0, "create", "hugo", name, "--yes");
+      const config = await readFile(join(created.result.destination, "hugo.toml"), "utf8");
+      expect(config).toContain('title = "My \\"Hugo\\" site\\u007f"');
+      expect(Bun.TOML.parse(config)).toMatchObject({ title: name });
+    },
+    60_000,
+  );
+});
+
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
   test("shows a picker in a terminal and does not write on cancellation", async () => {
     await using site = await fixture();
@@ -724,6 +826,7 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
     expect(output).toContain("Pick a template");
     expect(output).toContain("Drupal module");
     expect(output).toContain("drupal-module");
+    expect(output).toContain("Hugo site (hugo)");
     expect(output).not.toContain("Where should Lando create the project?");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }, 30_000);
