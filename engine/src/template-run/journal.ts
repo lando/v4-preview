@@ -285,12 +285,9 @@ class LockedTemplateRun {
               runError(this.destination, "This checkpoint was captured outside the current journal session."),
             );
           const current = yield* this.read;
-          const { evidence, ...unverified } = request;
-          const reviewed =
-            evidence !== undefined &&
-            this.observation?.action === evidence.action &&
-            this.observation.version === evidence.observed;
-          const decision = planNext(current, reviewed ? request : unverified);
+          // Locked checkpoint inspection always reports unverified recovery until
+          // Lando can establish path ownership. Leave the planner's evidence absent.
+          const decision = planNext(current, request);
           if (decision instanceof TemplateRunStateError) return yield* Effect.fail(decision);
           const { action, change } = decision;
           if (!needsReceipt(action)) {
