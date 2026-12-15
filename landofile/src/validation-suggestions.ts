@@ -48,6 +48,17 @@ export const valueAtPath = (value: unknown, path: ValidationIssuePath): unknown 
 const expressionSiteValue = (value: unknown, path: ValidationIssuePath): unknown =>
   inertLandofilePath(path) ? undefined : valueAtPath(value, path);
 
+// Text an expression produced is data too: only a value its author wrote as it stands gets the
+// literal-text repair.
+const literalSiteValue = (
+  value: unknown,
+  path: ValidationIssuePath,
+  authoredValueAt: AuthoredValueAt | undefined,
+): unknown => {
+  const effective = expressionSiteValue(value, path);
+  return authoredValueAt === undefined || authoredValueAt(path) === effective ? effective : undefined;
+};
+
 const DATABASE_SERVICE_TYPES = ["mysql", "mariadb", "postgres", "mongodb", "mssql"];
 
 /**
@@ -191,7 +202,14 @@ const reasonSuggestion = (
   }
 };
 
-const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | undefined => {
+/** The authored value behind an effective path, when the caller can trace it to its source. */
+type AuthoredValueAt = (path: ValidationIssuePath) => unknown;
+
+const suggestionForLeaf = (
+  issue: SchemaIssueLeaf,
+  parsed: unknown,
+  authoredValueAt: AuthoredValueAt | undefined,
+): string | undefined => {
   const path = issue.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
   const repair = reasonSuggestion(issue, path, parsed);
   if (repair !== undefined) return repair;
@@ -212,7 +230,7 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
     case "Type":
       return (
         issue.suggestion ??
-        bareShellParameterSuggestion(expressionSiteValue(parsed, path), path) ??
+        bareShellParameterSuggestion(literalSiteValue(parsed, path, authoredValueAt), path) ??
         planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
@@ -227,6 +245,7 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
 export const landofileIssuesFromSchema = (
   issue: SchemaIssue.Issue,
   parsed: unknown,
+  options: { readonly authoredValueAt?: AuthoredValueAt } = {},
 ): readonly ValidationIssue[] =>
   schemaIssueLeaves(issue, [], {
     extraAllowedKeys: (path) => (path[0] === "services" && path.length >= 3 ? SERVICE_KEYS : []),
@@ -234,7 +253,7 @@ export const landofileIssuesFromSchema = (
   }).map((leaf) => {
     const path = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
     const deferred = deferredTemplateCause(leaf, expressionSiteValue(parsed, path));
-    const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed);
+    const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed, options.authoredValueAt);
     const key = path.at(-1);
     const message =
       typeof key === "string" && leaf.reason === "environment.null-value"

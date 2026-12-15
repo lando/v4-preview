@@ -259,7 +259,8 @@ test("reads bare $NAME as text and reports a typed field once with the host-valu
     expect.objectContaining({
       rule: "landofile.validation",
       path: ["services", "web", "init"],
-      suggestion: "Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.",
+      suggestion:
+        'Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.',
       scopes: ["fragment", "effective"],
     }),
   ]);

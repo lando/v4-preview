@@ -14,6 +14,10 @@ export const unwrapAuthoredValue = (value: unknown): unknown => {
   return isLandofileOverride(value) ? unwrapAuthoredValue(value.value) : value;
 };
 
+/** The keyed or indexed children of an unwrapped map or list. */
+export const authoredEntries = (value: unknown): readonly [string | number, unknown][] =>
+  Array.isArray(value) ? [...value.entries()] : isPlainRecord(value) ? Object.entries(value) : [];
+
 type NamedLiteral = { readonly path: ValidationIssuePath; readonly name: string; readonly value: string };
 
 export function* authoredNamedLiterals(
@@ -21,13 +25,7 @@ export function* authoredNamedLiterals(
   matches: (path: ValidationIssuePath) => boolean,
   path: ValidationIssuePath = [],
 ): Generator<NamedLiteral> {
-  const value = unwrapAuthoredValue(node);
-  const entries: [string | number, unknown][] = Array.isArray(value)
-    ? [...value.entries()]
-    : isPlainRecord(value)
-      ? Object.entries(value)
-      : [];
-  for (const [key, child] of entries) {
+  for (const [key, child] of authoredEntries(unwrapAuthoredValue(node))) {
     const childPath = [...path, key];
     if (!matches(childPath)) {
       yield* authoredNamedLiterals(child, matches, childPath);

@@ -178,7 +178,11 @@ export const loadFragment = Effect.fnUntraced(function* (
   if (!context.recorder?.blocked.some((source) => "file" in source && source.file === filePath))
     yield* Schema.decodeUnknownEffect(ToolingWire)(mergeLandofiles([materialized.value]), {
       errors: "all",
-    }).pipe(mapFailures((cause) => validationErrorFromCause(filePath, materialized.value, cause)));
+    }).pipe(
+      mapFailures((cause) =>
+        validationErrorFromCause(filePath, materialized.value, cause, materialized.provenance),
+      ),
+    );
   const acquired =
     context.recorder === undefined
       ? materialized

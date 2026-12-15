@@ -415,6 +415,18 @@ export const CONFIG_LINT_RULES = {
     summary: "`lando doctor --app` found no Landofile, or conflicting Landofile forms, for the app.",
     examplePaths: ["(root)"],
   },
+  "landofile.literal-shell-parameter": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A bare `$NAME` copied from Compose, which Lando reads as literal text: an environment, label, tooling, event, or build-argument value that is exactly `$NAME`, or a `$NAME` in a service field that holds a name or path, such as `image`, `volumes`, or `user`.",
+    examplePaths: [
+      "services.web.environment.DB_HOST",
+      "services.web.environment[0]",
+      "services.web.image",
+      "services.web.volumes[0]",
+    ],
+  },
   "landofile.local-override-git": {
     stages: ["fragment"],
     severities: ["warning"],
@@ -477,13 +489,6 @@ export const CONFIG_LINT_RULES = {
     severities: ["error"],
     summary: "Host readiness sets a container user or listener target, or lacks its own command.",
     examplePaths: ["services.web.readiness"],
-  },
-  "env.literal-shell-parameter": {
-    stages: ["fragment"],
-    severities: ["warning"],
-    summary:
-      "A service environment value is exactly a bare `$NAME`. Lando reads it as literal text, not as a reference to a host variable.",
-    examplePaths: ["services.web.environment.DB_HOST", "services.web.environment[0]"],
   },
   "env-file.read": {
     stages: ["resolve"],
