@@ -77,6 +77,8 @@ If you're building an editor or validator for templates, use `TemplateSource` fr
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
 
+If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
+
 <Guide>
   <Scenario id="local-files" render>
     <Step name="questions">
