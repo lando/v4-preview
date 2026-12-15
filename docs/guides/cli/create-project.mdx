@@ -66,11 +66,15 @@ Save the following two lines in `starter/files/README.md.tmpl`. Lando renders th
 {{ if answers.testing }}Run the {{ answers.suite }} tests.{{ end }}
 ```
 
-Save this line in `starter/files/example.txt.tmpl`. For each of `render`, `replace` and `when`, Lando uses the last matching rule that specifies that setting. Here, `render: false` keeps the name and contents intact even though a later rule sets `replace`. Both additions to `package.json` apply in order.
+Save this line in `starter/files/example.txt.tmpl`. For each of `render`, `mode`, `replace` and `when`, Lando uses the last matching rule that specifies that setting. Here, `render: false` keeps the name and contents intact even though a later rule sets `replace`. Both additions to `package.json` apply in order.
 
 ```text fixture="local-template/starter/files/example.txt.tmpl"
 literal {{ template.id }}
 ```
+
+Set `mode: "0755"` on a rule in `starter/template.yml` to make its output executable on POSIX. Match the source path inside the file set, including any template suffix. Use a quoted four-digit octal mode from `"0400"` to `"0777"`. Lando needs owner-read permission to verify the file after an interrupted creation.
+
+An additive merge into the same output keeps its mode. Files without a matching mode use `0644` on POSIX. Windows accepts the same template syntax and cannot preserve the full POSIX permissions.
 
 If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
 

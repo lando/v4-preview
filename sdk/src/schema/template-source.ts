@@ -11,6 +11,12 @@ const identifier = Schema.String.check(
   Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_-]*$/u),
 );
 const text = Schema.String.check(Schema.isPattern(/\S/u));
+const fileModeMessage =
+  'Expected a quoted octal mode from "0400" to "0777", such as "0755". Owner-read permission lets Lando verify the file after an interruption.';
+const fileMode = Schema.String.annotate({
+  message: fileModeMessage,
+  description: 'POSIX file permissions as a quoted octal string from "0400" to "0777".',
+}).check(Schema.isPattern(/^0[4-7][0-7]{2}$/u, { message: fileModeMessage }));
 const bundledTemplateId = patternString(KEBAB_CASE_ID_PATTERN, {
   toJsonSchema: () => ({ pattern: KEBAB_CASE_ID_PATTERN.source }),
   message: "Expected one bundled template ID.",
@@ -154,10 +160,11 @@ export const TemplateSource = Schema.Struct({
       Schema.Struct({
         match: text.annotate({ description: "Glob matching source file paths." }),
         render: Schema.optionalKey(Schema.Union([Schema.Literal(false), text])),
+        mode: Schema.optionalKey(fileMode),
         replace: Schema.optionalKey(Schema.Boolean),
         when: Schema.optionalKey(text),
       }),
-    ).annotate({ description: "File rendering and replacement rules." }),
+    ).annotate({ description: "File rendering, permissions, and replacement rules." }),
   ),
   merges: Schema.optionalKey(
     Schema.Array(TemplateMergeSchema).annotate({ description: "Declared additive file merges." }),

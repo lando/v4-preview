@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
@@ -214,6 +226,103 @@ describe.skipIf(suppliedBinary === undefined)("local template creation in the co
     }
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  test("applies the last explicit source-path mode when a later rule renders the file", async () => {
+    await using site = await fixture();
+    await site.manifest(`rules:
+  - match: bin/check.tmpl
+    mode: "0640"
+  - match: bin/check.tmpl
+    mode: "0755"
+  - match: bin/check.tmpl
+    render: lando
+`);
+    const source = join(site.root, "starter", "files", "bin", "check.tmpl");
+    await mkdir(join(site.root, "starter", "files", "bin"));
+    await writeFile(source, "fixture for {{ template.id }}\n");
+    if (process.platform !== "win32") await chmod(source, 0o644);
+    await site.file("README.md", "fixture readme\n");
+
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    const check = join(site.destination, "bin", "check");
+    const readme = join(site.destination, "README.md");
+    expect(await readFile(check)).toEqual(Buffer.from("fixture for starter\n"));
+    expect(await readFile(readme)).toEqual(Buffer.from("fixture readme\n"));
+    if (process.platform !== "win32") {
+      expect((await stat(source)).mode & 0o7777).toBe(0o644);
+      expect((await stat(check)).mode & 0o7777).toBe(0o755);
+      expect((await stat(readme)).mode & 0o7777).toBe(0o644);
+    }
+  }, 60_000);
+
+  test("preserves the source rule mode through additive merges into a planned file", async () => {
+    await using site = await fixture();
+    await site.manifest(`rules:
+  - match: settings.json.tmpl
+    mode: "0400"
+merges:
+  - path: settings.json
+    format: json
+    set:
+      enabled: true
+  - path: settings.json
+    format: json
+    set:
+      count: 2
+`);
+    await site.file("settings.json.tmpl", '{"name":"{{ template.id }}"}\n');
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    const target = join(site.destination, "settings.json");
+    expect(await readFile(target, "utf8")).toBe(
+      '{\n  "name": "starter",\n  "enabled": true,\n  "count": 2\n}\n',
+    );
+    if (process.platform !== "win32") expect((await stat(target)).mode & 0o7777).toBe(0o400);
+  }, 60_000);
+
+  test("rejects a secret declaration alongside a file mode and merge", async () => {
+    await using site = await fixture();
+    await site.file("settings.json", "{}\n");
+    await site.manifest(`rules:
+  - match: settings.json
+    mode: "0755"
+    secret: true
+merges:
+  - path: settings.json
+    format: json
+    set:
+      enabled: true
+`);
+    const result = await site.run(1, "create", "site-news", "--yes");
+    expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+    expect(result.error.message).toContain("rules[0].secret");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+
+  test.each(['"0788"', '"755"', "0755", '"1755"', '"2755"', '"4755"', '"0000"', '"0044"', '"0200"'])(
+    "rejects file rule mode %s before creating the destination",
+    async (mode) => {
+      await using site = await fixture();
+      await site.file("README.md", "fixture readme\n");
+      await site.manifest(`rules:
+  - match: README.md
+  - match: README.md
+    mode: ${mode}
+`);
+      const result = await site.run(1, "create", "site-news", "--yes");
+      expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+      expect(result.error.message).toContain("rules[1].mode");
+      expect(result.error.message).toContain('"0755"');
+      expect(result.error.message).toContain("verify the file after an interruption");
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    60_000,
+  );
 
   test("appends local files and messages to a bundled parent", async () => {
     await using site = await fixture();

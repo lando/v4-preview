@@ -58,6 +58,21 @@ describe("standalone template author source", () => {
     expect(validate(source)).toBe(true);
   });
 
+  test.each([
+    ["0400", true],
+    ["0755", true],
+    ["0777", true],
+    ["0000", false],
+    ["0044", false],
+    ["0200", false],
+    ["4755", false],
+    [755, false],
+  ] as const)("decodes template rule mode %j with owner-read permission", (mode, accepted) => {
+    const source = { ...identity, rules: [{ match: "file", mode }] };
+    expect(Result.isSuccess(decode(source, strict))).toBe(accepted);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(accepted);
+  });
+
   test("accepts one bundled parent ID in an authored local template", () => {
     const source = { ...identity, extends: "drupal-module", steps: [{ files: {} }] };
     expect(Result.getOrThrow(decode(source, strict))).toEqual(source);
