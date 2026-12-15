@@ -10,6 +10,7 @@ const worker = new Worker(
 );
 
 process.on("SIGTERM", async () => {
+  console.log("stopping after the current job");
   await worker.close();
   process.exit(0);
 });

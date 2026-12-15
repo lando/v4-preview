@@ -7,7 +7,10 @@ http
   .createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     res.setHeader("content-type", "application/json");
-    if (url.pathname === "/health") return res.end(JSON.stringify({ ok: true }));
+    if (url.pathname === "/") return res.end(JSON.stringify({ ok: true }));
+    if (req.method === "GET" && url.pathname === "/reports") {
+      return res.end(JSON.stringify(await queue.getJobCounts("waiting", "active", "completed", "failed")));
+    }
     if (req.method === "POST" && url.pathname === "/reports") {
       const job = await queue.add("weekly", { to: url.searchParams.get("to") || "team@example.test" });
       res.statusCode = 202;

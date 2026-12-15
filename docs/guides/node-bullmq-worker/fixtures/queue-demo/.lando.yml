@@ -7,7 +7,7 @@ services:
     command: [node, server.js]
     readiness:
       kind: http
-      url: http://localhost:3000/health
+      url: http://localhost:3000/
       intervalSeconds: 2
       timeoutSeconds: 5
       retries: 15

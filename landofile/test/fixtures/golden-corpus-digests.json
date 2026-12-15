@@ -1421,7 +1421,7 @@
     },
     {
       "fixture": "docs/guides/node-bullmq-worker/fixtures/queue-demo",
-      "digest": "1b8836fdf858853afd45bd7c770534f160e9fef65d7b40abc808eb297697adf1"
+      "digest": "b2453461315ca83ebbfd4e4eb1c6b74967ca88f4c6354d022b51d264029936c2"
     },
     {
       "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
