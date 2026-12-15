@@ -5,6 +5,7 @@ import { type LandofileIncludeError, LandofileParseError, causeMessage } from "@
 import { AbsolutePath } from "@lando/sdk/schema";
 import type { DurableStateRoot, StateBucket, StateStoreShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { mountedEntry } from "./candidate-root.ts";
 import {
   type FragmentResult,
   type LockEntry,
@@ -146,40 +147,62 @@ const openLockfileBucket = (
       ),
     );
 };
+// A candidate's pins are the lockfile it ships, never one already at its destination.
+const mountedLockEntries = (path: string): Effect.Effect<readonly LockEntry[], LandofileParseError> =>
+  Effect.try({
+    try: () => {
+      const entry = mountedEntry(path);
+      return entry?.kind === "file" ? parseLockEntriesFromText(lockTextDecoder.decode(entry.bytes)) : [];
+    },
+    catch: (cause) =>
+      new LandofileParseError({
+        message: `Include lockfile ${path} is corrupt: ${causeMessage(cause)}`,
+        filePath: path,
+        line: undefined,
+        column: undefined,
+        remediation: CORRUPT_LOCK_REMEDIATION,
+        cause,
+      }),
+  });
+
+const lockEntryMap = (entries: readonly LockEntry[] | null | undefined): ReadonlyMap<string, LockEntry> => {
+  const map = new Map<string, LockEntry>();
+  for (const entry of entries ?? []) map.set(entry.source, entry);
+  return map;
+};
+
 export const parseLockEntries = (
   stateStore: StateStoreShape | undefined,
   appRoot: string,
   path: string,
 ): Effect.Effect<ReadonlyMap<string, LockEntry>, LandofileParseError | LandofileIncludeError> =>
-  openLockfileBucket(stateStore, appRoot, path).pipe(
-    Effect.flatMap((bucket) =>
-      Effect.flatMap(bucket.exists, (exists) => (exists ? bucket.get : Effect.succeed(undefined))).pipe(
-        mapFailures(
-          (cause) =>
-            new LandofileParseError({
-              // StateStoreError carries no message of its own; the codec's reason is its cause.
-              message:
-                cause.reason === "decode"
-                  ? `Include lockfile ${path} is corrupt: ${causeMessage(cause.cause)}`
-                  : `Failed to read include lockfile ${path}: ${causeMessage(cause.cause ?? cause)}`,
-              filePath: path,
-              line: undefined,
-              column: undefined,
-              remediation:
-                cause.reason === "decode"
-                  ? CORRUPT_LOCK_REMEDIATION
-                  : `Ensure the include lockfile at ${path} is readable, then retry.`,
-              cause: cause.reason === "decode" ? cause.cause : cause,
-            }),
+  mountedEntry(path) !== undefined
+    ? Effect.map(mountedLockEntries(path), lockEntryMap)
+    : openLockfileBucket(stateStore, appRoot, path).pipe(
+        Effect.flatMap((bucket) =>
+          Effect.flatMap(bucket.exists, (exists) => (exists ? bucket.get : Effect.succeed(undefined))).pipe(
+            mapFailures(
+              (cause) =>
+                new LandofileParseError({
+                  // StateStoreError carries no message of its own; the codec's reason is its cause.
+                  message:
+                    cause.reason === "decode"
+                      ? `Include lockfile ${path} is corrupt: ${causeMessage(cause.cause)}`
+                      : `Failed to read include lockfile ${path}: ${causeMessage(cause.cause ?? cause)}`,
+                  filePath: path,
+                  line: undefined,
+                  column: undefined,
+                  remediation:
+                    cause.reason === "decode"
+                      ? CORRUPT_LOCK_REMEDIATION
+                      : `Ensure the include lockfile at ${path} is readable, then retry.`,
+                  cause: cause.reason === "decode" ? cause.cause : cause,
+                }),
+            ),
+          ),
         ),
-      ),
-    ),
-    Effect.map((entries) => {
-      const map = new Map<string, LockEntry>();
-      for (const entry of entries ?? []) map.set(entry.source, entry);
-      return map;
-    }),
-  );
+        Effect.map(lockEntryMap),
+      );
 export const writeLockEntries = (
   stateStore: StateStoreShape | undefined,
   input: {

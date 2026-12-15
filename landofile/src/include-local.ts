@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import {
   type FragmentResult,
   type NormalizedInclude,
@@ -16,6 +16,14 @@ export const readFragment = async (path: string, source: string): Promise<Source
   } catch (cause) {
     throw includeReadError(path, source, cause);
   }
+};
+/** Validate and normalize the profile path without consulting the user's filesystem. */
+export const userIncludeTarget = (source: string): string => {
+  const subpath = userIncludeSubpath(source);
+  const root = "/user-includes";
+  const candidate = posix.resolve(root, subpath);
+  assertUserIncludeLexicalPath(root, candidate, source);
+  return `user:${posix.relative(root, candidate)}`;
 };
 const userIncludeSubpath = (source: string): string => {
   const subpath = source.slice("user:".length);

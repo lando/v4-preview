@@ -55,6 +55,7 @@ import type { OrphanTeardownError } from "../../src/operations/orphan-teardown.t
 import type { RemoteSyncCommandError } from "../../src/operations/remote.ts";
 import type { ShareListCommandError } from "../../src/operations/share.ts";
 import type { planApp, planResolvedApp } from "../../src/planner/assemble.ts";
+import type { PlanningInputUnavailableError } from "../../src/planner/input-availability.ts";
 import type { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -227,7 +228,10 @@ describe("Engine plan-carrying error channels", () => {
 
   test("planApp adds only provider selection to the planner members", () => {
     assertType<Equal<ErrOf<ReturnType<typeof planApp>>, LegacyPlanAppChannel | ProviderSelectionError>>(true);
-    assertType<Equal<ErrOf<ReturnType<typeof planResolvedApp>>, AppPlannerError>>(true);
+    // Only a lint narrows its planning inputs, so only the lint-only entry can find one unoffered.
+    assertType<
+      Equal<ErrOf<ReturnType<typeof planResolvedApp>>, AppPlannerError | PlanningInputUnavailableError>
+    >(true);
     expect(true).toBe(true);
   });
 

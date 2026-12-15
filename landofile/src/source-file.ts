@@ -1,5 +1,6 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { Brand } from "effect";
+import { mountedFileBytes } from "./candidate-root.ts";
 
 export type LandofileSourceDigest = Brand.Branded<string, "LandofileSourceDigest">;
 const brandDigest = Brand.nominal<LandofileSourceDigest>();
@@ -19,6 +20,6 @@ export interface SourceFileSnapshot {
 // TextDecoder drops a leading UTF-8 BOM exactly as Bun.file().text() does. The digest keeps it, so
 // verification against the file on disk sees the same bytes and a BOM-only edit still counts as a change.
 export const readSourceFile = async (path: string): Promise<SourceFileSnapshot> => {
-  const bytes = await Bun.file(path).bytes();
+  const bytes = mountedFileBytes(path) ?? (await Bun.file(path).bytes());
   return { content: new TextDecoder().decode(bytes), digest: landofileSourceDigest(bytes) };
 };
