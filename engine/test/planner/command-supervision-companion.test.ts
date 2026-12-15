@@ -38,7 +38,7 @@ test("a dependency-environment job is never supervised", () => {
     logSources: [],
     routes: undefined,
     extensions: {},
-    authoredCommand: "node server.mjs",
+    authoredCommand: { runsAs: "command", argv: "node server.mjs" },
     dependencyEnvironments: [
       { kind: "deps", target: "/app/.deps", identity: { manager: "npm" }, prepare: ["prepare-deps"] },
     ],

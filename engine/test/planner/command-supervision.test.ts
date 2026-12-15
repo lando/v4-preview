@@ -2,13 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { COMMAND_SUPERVISION_EXTENSION_KEY } from "@lando/container-runtime/command-supervision";
+import {
+  COMMAND_SUPERVISION_EXTENSION_KEY,
+  serviceProcessIntent,
+} from "@lando/container-runtime/command-supervision";
 import { definePlugin } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, PluginManifest, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeExecutableAppPlanFixture } from "@lando/sdk/test";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -55,12 +58,11 @@ type PlanOptions = {
   readonly providerCapabilities?: typeof TestRuntimeProvider.capabilities;
 };
 
-const planProgram = (service: Readonly<Record<string, unknown>>, options: PlanOptions, appRoot: string) =>
+type Services = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+const planProgram = (services: Services, options: PlanOptions, appRoot: string) =>
   Effect.gen(function* () {
-    const landofile = yield* compileTestLandofile(
-      { name: "command-supervision", services: { [web]: service } },
-      appRoot,
-    );
+    const landofile = yield* compileTestLandofile({ name: "command-supervision", services }, appRoot);
     const result = yield* planApp(
       {
         landofile,
@@ -92,21 +94,18 @@ const withAppRoot = async <A>(run: (appRoot: string) => Promise<A>): Promise<A> 
   }
 };
 
-const planFailure = (
-  service: Readonly<Record<string, unknown>>,
-  options: PlanOptions = {},
-): Promise<unknown> =>
-  withAppRoot((appRoot) => Effect.runPromise(Effect.flip(planProgram(service, options, appRoot))));
+const planFailure = (services: Services, options: PlanOptions = {}): Promise<unknown> =>
+  withAppRoot((appRoot) => Effect.runPromise(Effect.flip(planProgram(services, options, appRoot))));
 
-const plan = async (
-  service: Readonly<Record<string, unknown>>,
-  options: PlanOptions = {},
-): Promise<ServicePlan> => {
-  const services = await withAppRoot((appRoot) => Effect.runPromise(planProgram(service, options, appRoot)));
-  const planned = services[web];
-  if (planned === undefined) throw new TypeError("Expected a planned web service");
-  return planned;
+const planService = async (services: Services, name: string, options: PlanOptions = {}) => {
+  const planned = await withAppRoot((appRoot) => Effect.runPromise(planProgram(services, options, appRoot)));
+  const service = planned[ServiceName.make(name)];
+  if (service === undefined) throw new TypeError(`Expected a planned ${name} service`);
+  return service;
 };
+
+const plan = (service: Readonly<Record<string, unknown>>, options: PlanOptions = {}): Promise<ServicePlan> =>
+  planService({ [web]: service }, web, options);
 
 const marker = (service: ServicePlan): unknown => service.extensions[COMMAND_SUPERVISION_EXTENSION_KEY];
 
@@ -164,7 +163,7 @@ test.each([
   ["a libc-reserved realtime signal", { stop_signal: "33" }, "stop_signal"],
   ["a grace period past the helper's limit", { stop_grace_period: 9_223_372_037 }, "stop_grace_period"],
 ] as const)("a supervised service rejects %s at its authored field", async (_label, knobs, field) => {
-  const error = await planFailure({ type: "node", command: "node server.mjs", ...knobs });
+  const error = await planFailure({ [web]: { type: "node", command: "node server.mjs", ...knobs } });
   expect(error).toMatchObject({
     _tag: "LandofileValidationError",
     issues: [expect.objectContaining({ path: ["services", "web", field] })],
@@ -218,4 +217,64 @@ test("the marker survives persistence sanitizing", async () => {
     }).pipe(Effect.provide(PlanSanitizer.layer)),
   );
   expect(stored.services[web]?.extensions[COMMAND_SUPERVISION_EXTENSION_KEY]).toBe("service-run");
+});
+
+const stopKnobs: PlanOptions = {
+  providerCapabilities: {
+    ...TestRuntimeProvider.capabilities,
+    composeSpec: "native",
+    composeKnobs: { supported: ["stop_signal", "stop_grace_period"] },
+  },
+};
+
+test.each([
+  ["an argv command", ["node", "worker.js"], ["node", "worker.js"]],
+  ["a shell command", "node worker.js; echo done", ["sh", "-c", "node worker.js; echo done"]],
+] as const)(
+  "a derived service supervises %s with its source's stop settings",
+  async (_label, command, argv) => {
+    const worker = await planService(
+      {
+        [web]: { type: "node", command: "node server.mjs", stop_signal: "SIGINT", stop_grace_period: "30s" },
+        worker: { from: web, command },
+      },
+      "worker",
+      stopKnobs,
+    );
+    expect(marker(worker)).toBe("service-run");
+    expect(Result.getOrThrow(serviceProcessIntent(worker, "planned"))).toEqual({
+      command: undefined,
+      entrypoint: {
+        source: "supervised",
+        stop: { signal: { name: "SIGINT", number: 2 }, timeoutSeconds: 30 },
+        wraps: { source: "plan", argv },
+      },
+    });
+  },
+);
+
+test.each([
+  ["a source with init false", { type: "node", init: false, command: "node server.mjs" }],
+  ["a compose source", { type: "compose", image: "node:22", command: ["node", "server.mjs"] }],
+])("a derived service from %s stays unsupervised", async (_label, source) => {
+  const worker = await planService(
+    { [web]: source, worker: { from: web, command: ["node", "worker.js"] } },
+    "worker",
+  );
+  expect(marker(worker)).toBeUndefined();
+});
+
+test.each([
+  ["stop_signal", { stop_signal: "BANANA" }],
+  ["stop_grace_period", { stop_grace_period: 9_223_372_037 }],
+] as const)("a derived service locates an invalid inherited %s at its source", async (field, knobs) => {
+  // The source runs a catalog default, so only the derived service is supervised.
+  const error = await planFailure({
+    [web]: { type: "node", ...knobs },
+    worker: { from: web, command: ["node", "worker.js"] },
+  });
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [expect.objectContaining({ path: ["services", "web", field] })],
+  });
 });
