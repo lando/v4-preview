@@ -1,0 +1,12 @@
+id: user-include
+title: User include
+description: Includes a profile from the user includes directory.
+version: 0.1.0
+config:
+  includes:
+    - user:profile.yml
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity

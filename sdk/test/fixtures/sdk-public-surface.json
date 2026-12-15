@@ -1400,6 +1400,7 @@
       "sameRecipeFamily",
       "sameRecipeVersion",
       "selectMigrationPath",
+      "selectedRecipeConfig",
       "validateLandofileRecipeProvenance",
       "validateMigrationChain",
       "validateOptionValues",

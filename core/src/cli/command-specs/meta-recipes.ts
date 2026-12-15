@@ -62,5 +62,6 @@ export const metaRecipesValidateSpec: LandoCommandSpec<RecipesValidateResult> = 
     }
     return Effect.flatMap(recipeInspectionOptions(input), (options) => recipesValidate(path, options));
   },
+  completion: (result) => ({ ok: true, exitCode: result.valid ? 0 : 1 }),
   render: (result) => renderRecipesValidateResult(result),
 };
