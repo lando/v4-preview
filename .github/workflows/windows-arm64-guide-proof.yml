@@ -1,0 +1,158 @@
+name: Windows ARM64 guide worker proof
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+    paths: [.github/workflows/windows-arm64-guide-proof.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  forward-four:
+    if: &proof_pr >-
+      ${{ !cancelled() && github.run_attempt == 1 &&
+          github.repository == 'lando/v4-preview' &&
+          github.event.pull_request.draft == false &&
+          github.event.pull_request.head.repo.full_name == 'lando/v4-preview' &&
+          github.head_ref == 'benchmark/windows-arm64-guide-workers' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      PROOF_SHARD: '3'
+      PROOF_WORKERS: '4'
+    outputs: &manifest_output
+      manifest_sha: ${{ steps.manifest.outputs.sha256 }}
+    steps: &proof_steps
+      - name: Verify exact benchmark ref
+        run: test "$GITHUB_HEAD_REF" = benchmark/windows-arm64-guide-workers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: lando/v4-preview
+          ref: a27fd4cd9002d4d9eafeba5f39eded5710231e19
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          timing: 'true'
+          codegen: 'true'
+      - name: Verify native runtime
+        run: |
+          git rev-parse HEAD
+          printf 'Runner image %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          bun -e 'console.log(`${process.platform}/${process.arch} Bun ${Bun.version}`); if (process.platform !== "win32" || process.arch !== "arm64") process.exit(1)'
+      - name: Lint and check guides
+        run: |
+          bun run lint:guides
+          bun run check:guide-coverage
+          bun run check:public-transcripts
+      - name: Run generated guide scenarios
+        id: scenarios
+        env:
+          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          LANDO_TEST_AUTHORING_STEPS: "1"
+        run: |
+          bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard="$PROOF_SHARD/3" --parallel="$PROOF_WORKERS" 2>&1 | tee "$RUNNER_TEMP/guide-worker-proof.log"
+      - name: Record and compare the scenario manifest
+        id: manifest
+        if: ${{ !cancelled() && (steps.scenarios.outcome == 'success' || steps.scenarios.outcome == 'failure') }}
+        run: |
+          manifest="$RUNNER_TEMP/guide-worker-manifest.txt"
+          awk '
+            /guide scenarios: source-mapped document \(authoritative;/ { mapped = 1; next }
+            mapped && match($0, /test[\\/]scenarios[\\/]generated[\\/]guides[\\/][^:\r\n]+\.test\.ts:\r?$/) {
+              path = substr($0, RSTART, RLENGTH)
+              sub(/:\r?$/, "", path)
+              gsub(/\\/, "/", path)
+              print path
+            }
+            END { if (!mapped) exit 1 }
+          ' "$RUNNER_TEMP/guide-worker-proof.log" | LC_ALL=C sort > "$manifest"
+
+          digest=$(sha256sum "$manifest")
+          digest=${digest%% *}
+          printf '::group::Shard %s/3 manifest %s\n' "$PROOF_SHARD" "$digest"
+          cat "$manifest"
+          echo '::endgroup::'
+
+          # The pinned source generated 1,122 scenarios, with 374 files per shard.
+          test "$(wc -l < "$manifest")" -eq 374
+          test -z "$(uniq -d "$manifest")"
+          if [[ "$PROOF_SHARD" == 3 ]]; then
+            grep -Fxq 'test/scenarios/generated/guides/authoring-new-plugin/scaffold-bare.test.ts' "$manifest"
+            grep -Fxq 'test/scenarios/generated/guides/template-plugin/create-plugin.test.ts' "$manifest"
+          fi
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          if [[ "${PROOF_COMPARE:-0}" == 1 && "$digest" != "${PROOF_PEER_SHA:-}" ]]; then
+            printf '::error::Expected peer manifest %s, got %s\n' "${PROOF_PEER_SHA:-missing}" "$digest"
+            exit 1
+          fi
+      - name: Report job timing
+        if: always()
+        run: |
+          if [[ -n "${CI_JOB_STARTED_AT:-}" ]]; then
+            echo "::notice title=ci-timing::guide worker proof shard $PROOF_SHARD/3 with $PROOF_WORKERS workers completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+          fi
+
+  forward-two:
+    needs: forward-four
+    if: *proof_pr
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      PROOF_SHARD: '3'
+      PROOF_WORKERS: '2'
+      PROOF_COMPARE: '1'
+      PROOF_PEER_SHA: ${{ needs.forward-four.outputs.manifest_sha }}
+    outputs: *manifest_output
+    steps: *proof_steps
+
+  reverse-two:
+    if: *proof_pr
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      PROOF_SHARD: '3'
+      PROOF_WORKERS: '2'
+    outputs: *manifest_output
+    steps: *proof_steps
+
+  reverse-four:
+    needs: reverse-two
+    if: *proof_pr
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      PROOF_SHARD: '3'
+      PROOF_WORKERS: '4'
+      PROOF_COMPARE: '1'
+      PROOF_PEER_SHA: ${{ needs.reverse-two.outputs.manifest_sha }}
+    outputs: *manifest_output
+    steps: *proof_steps
+
+  throughput:
+    needs: [forward-two, reverse-two, reverse-four]
+    if: >-
+      ${{ !cancelled() && github.run_attempt == 1 &&
+          needs.forward-two.result == 'success' &&
+          needs.reverse-two.result == 'success' &&
+          needs.forward-two.outputs.manifest_sha != '' &&
+          needs.forward-two.outputs.manifest_sha == needs.reverse-two.outputs.manifest_sha &&
+          needs.reverse-four.outputs.manifest_sha == needs.reverse-two.outputs.manifest_sha }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [1, 2]
+    env:
+      PROOF_SHARD: ${{ matrix.shard }}
+      PROOF_WORKERS: '2'
+    steps: *proof_steps
