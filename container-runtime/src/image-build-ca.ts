@@ -5,7 +5,6 @@ import type { ServicePlan } from "@lando/sdk/schema";
 import {
   type ArtifactBuildRequest,
   ServiceBuildAcquisition,
-  ServiceBuildDirectoryCommand,
   ServiceCaFileDescriptor,
 } from "@lando/sdk/services";
 import { Effect, Predicate, Result, Schema } from "effect";
@@ -21,7 +20,7 @@ import {
 import { validateDockerfileUser } from "./image-build-user.ts";
 
 export interface PreparedBuildStep {
-  readonly command: string | ReadonlyArray<string> | ServiceBuildDirectoryCommand;
+  readonly command: string | ReadonlyArray<string>;
   readonly phase: string;
   readonly user?: string;
   readonly caFiles: ReadonlyArray<ServiceCaFileDescriptor>;
@@ -77,14 +76,6 @@ const parseStep = Effect.fnUntraced(function* (
   } else if (Array.isArray(value.command)) {
     command = value.command.filter((part): part is string => typeof part === "string");
     if (command.length !== value.command.length) return undefined;
-  } else if (Predicate.isObject(value.command) && "directories" in value.command) {
-    const decoded = Schema.decodeUnknownResult(ServiceBuildDirectoryCommand)(value.command);
-    if (Result.isFailure(decoded)) {
-      return yield* Effect.fail(
-        internalError(providerId, "Invalid image directory build command.", decoded.failure),
-      );
-    }
-    command = decoded.success;
   } else {
     return undefined;
   }
@@ -187,32 +178,12 @@ export const prepareDerivedBuild = Effect.fn("RuntimeProvider.prepareDerivedBuil
   const caEntries = yield* Effect.forEach(descriptors, (descriptor) => readCaEntry(descriptor, providerId), {
     concurrency: "unbounded",
   });
-  const directoryEntries: ReadonlyArray<BuildContextEntry> = steps.some(
-    (step) => typeof step.command === "object" && "directories" in step.command,
-  )
-    ? [{ kind: "directory", name: ".lando-empty/", mode: 0o755 }]
-    : [];
-  return { steps, entries: [...caEntries, ...directoryEntries, ...inputEntries] };
+  return { steps, entries: [...caEntries, ...inputEntries] };
 });
 
 const caDestination = (name: string) => `/usr/local/share/ca-certificates/${name}`;
 const descriptorsForCopy = (steps: readonly PreparedBuildStep[]) =>
-  steps.flatMap((step) => [
-    ...step.caFiles.map(({ archiveName }) => caDestination(archiveName)),
-    ...(typeof step.command === "object" && "directories" in step.command ? step.command.directories : []),
-  ]);
-
-/**
- * One `COPY` of the empty context directory per declared directory that no other
- * declared directory lies under. Every instruction commits a layer, and copying
- * into a nested directory creates its missing parents exactly as copying into the
- * parent would (root-owned `0755`), leaving an existing parent, or the directory a
- * symlinked parent points to, untouched.
- */
-export const directoryCopyInstructions = (command: ServiceBuildDirectoryCommand): ReadonlyArray<string> =>
-  [...new Set(command.directories)]
-    .filter((directory, _, all) => !all.some((other) => other.startsWith(`${directory}/`)))
-    .map((directory) => `COPY ${JSON.stringify([".lando-empty/", `${directory}/`])}`);
+  steps.flatMap((step) => step.caFiles.map(({ archiveName }) => caDestination(archiveName)));
 
 export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string> =>
   [...new Set(step.caFiles.map(({ archiveName }) => archiveName))]

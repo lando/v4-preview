@@ -1031,7 +1031,7 @@ Within an artifact build, project-user image renumbering precedes service featur
 - Authored steps stay separate, and no merge changes the step order above.
 - Combining changes no build-key input: the key still covers the ordered logical steps (§6.13.5), and a refresh still bypasses recorded results without disabling the provider's layer cache.
 
-A directory build command (`ServiceBuildStepIntent.command` with `directories`) copies an empty context directory once into each declared directory that no other declared directory of that step lies under. That copy creates missing parents root-owned with mode `0755` and leaves an existing parent, and the directory a symlinked parent points to, unchanged, exactly as a separate copy into the parent would. `redirect` log-source steps (§6.14.3) create each distinct parent directory once, before the first link into it.
+`redirect` log-source steps (§6.14.3) create each distinct parent directory once, before the first link into it.
 
 The `authored-` build-step ID prefix is reserved for steps lowered from the Landofile. Service features that claim this prefix MUST fail composition with `ServiceFeatureError` and remediation to rename the step.
 

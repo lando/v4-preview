@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { ServiceBuildDirectoryCommand } from "@lando/sdk/services";
 import { Schema } from "effect";
 
 import { php83ServiceType } from "../src/services/php.ts";
@@ -13,7 +12,7 @@ const BuildSteps = Schema.Struct({
       Schema.Struct({
         phase: Schema.String,
         user: Schema.optionalKey(Schema.String),
-        command: Schema.Union([Schema.String, Schema.Array(Schema.String), ServiceBuildDirectoryCommand]),
+        command: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
       }),
     ),
   ),
@@ -23,7 +22,7 @@ type BuildStep = NonNullable<typeof BuildSteps.Type.buildSteps>[number];
 
 const commandText = (command: BuildStep["command"]): string => {
   if (typeof command === "string") return command;
-  return "directories" in command ? "" : command.join(" ");
+  return command.join(" ");
 };
 
 const planPhp = async (config: Readonly<Record<string, unknown>>) => {
