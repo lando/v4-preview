@@ -1409,7 +1409,7 @@
     },
     {
       "fixture": "docs/guides/node-playwright/fixtures/playwright-demo",
-      "digest": "3d0e396b3afd394c60673c7627c39b93787f5695336a259c28103f2d7844844e"
+      "digest": "606d4a596b23ce13aa893a3fe1e6504a525bd9c726c2b762d723ca63ce595cba"
     },
     {
       "fixture": "docs/guides/node-postgres-scaffold/fixtures/invalid-service-type",
