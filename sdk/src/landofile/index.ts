@@ -40,6 +40,8 @@ export {
   GENERIC_FLOW_MAPPING_REMEDIATION,
   flowMappingRemediation,
 } from "./flow-mapping-remediation.ts";
+export { inertLandofilePath } from "./inert-paths.ts";
+export { keyValueEntryHasExpression, keyValueEntryPath, keyValueEntryText } from "./key-value-entries.ts";
 export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-decode.ts";
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";
@@ -104,5 +106,10 @@ export {
 export {
   SECRET_BINDING_SITES,
   SECRET_BINDING_SITES_SUGGESTION,
+  SECRET_LOWERED_COMMAND_SITES,
+  type SecretCommandBinding,
   eligibleBindingPath,
+  secretCommandBinding,
+  secretReferenceSite,
 } from "./secret-binding-sites.ts";
+export { secretCommandAdvice, secretVariableNames } from "./secret-command-advice.ts";

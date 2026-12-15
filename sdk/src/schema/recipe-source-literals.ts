@@ -3,10 +3,19 @@ import { admitExpression } from "../expressions/admission.ts";
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither } from "../expressions/evaluator.ts";
-import { parseExpressionEither } from "../expressions/parser.ts";
+import { parseLandofileValueEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { commandShellAt } from "../landofile/execution-sites.ts";
-import { recipeConfigExpressionPolicy } from "../recipes/config-expression-policy.ts";
+import { inertLandofilePath } from "../landofile/inert-paths.ts";
+import {
+  keyExpressionRefusal,
+  keyValueEntryHasExpression,
+  keyValueEntryText,
+} from "../landofile/key-value-entries.ts";
+import {
+  recipeConfigExpressionPolicy,
+  recipeSecretContextRefusal,
+} from "../recipes/config-expression-policy.ts";
 import type { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeSource } from "./recipe-source.ts";
 import { type RecipeCompileIssue, recipeIssue, recipeOptionSuggestion } from "./recipe-source-error.ts";
@@ -18,6 +27,7 @@ export const validateSourceConfig = (
   authoredPath: (path: readonly (string | number)[]) => readonly (string | number)[],
   path: readonly (string | number)[] = [],
 ): readonly RecipeCompileIssue[] => {
+  if (inertLandofilePath(path)) return [];
   if (value !== null && typeof value === "object")
     return Object.entries(value).flatMap(([key, child]) =>
       validateSourceConfig(source, child, authoredPath, [...path, Array.isArray(value) ? Number(key) : key]),
@@ -26,10 +36,12 @@ export const validateSourceConfig = (
   const fail = (message: string, suggestion?: string) => [
     recipeIssue("config-invalid", authoredPath(path), message, suggestion),
   ];
-  const parsed = parseExpressionEither(value, {
-    filePath: `recipe:${source.id}`,
-    bareShellParameters: "preserve",
-  });
+  const filePath = `recipe:${source.id}`;
+  if (keyValueEntryHasExpression(value, path, filePath)) {
+    const refusal = keyExpressionRefusal(path);
+    return fail(refusal.message, refusal.suggestion);
+  }
+  const parsed = parseLandofileValueEither(keyValueEntryText(value, path), { filePath });
   if (Result.isFailure(parsed)) return fail(parsed.failure.message);
   const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));
   if (admission._tag === "Rejected") {
@@ -38,6 +50,8 @@ export const validateSourceConfig = (
     });
     return fail(message, suggestion);
   }
+  const context = recipeSecretContextRefusal(parsed.success, path);
+  if (context !== undefined) return fail(context.message, context.suggestion);
   const references = expressionScopeMembers(parsed.success, "recipe");
   if (!references.analyzable) return fail("Recipe options must be selected by static name.");
   for (const name of references.members) {

@@ -12,10 +12,19 @@ import {
   containsExpressionOpener,
   containsReservedBinding,
   evaluateTemplateEither,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
-import { eligibleBindingPath, isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
-import { executionSiteAt, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
+import {
+  eligibleBindingPath,
+  inertLandofilePath,
+  isLandofileOverride,
+  isLandofileReset,
+  keyValueEntryHasExpression,
+  keyValueEntryText,
+  override,
+  secretReferenceSite,
+} from "@lando/sdk/landofile";
+import { loweredSecretRefusal, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Predicate, Result } from "effect";
@@ -37,17 +46,13 @@ import {
   containsContextPath,
   containsLoad,
   invalidImportRefPath,
-  keyValueEntryHasExpression,
-  keyValueEntryPath,
   templateExpression,
 } from "./load-expression-shape.ts";
 import { loadExpressionFailureKind } from "./load-failures.ts";
 import type { LandofileReferencedFile } from "./provenance.ts";
 import { routeUrlSiteError } from "./route-url-expression.ts";
-import { isLoweredSecretReferenceSite } from "./secret-reference.ts";
 import { servicePortSiteError } from "./service-port-sites.ts";
 import { deferredToolingScopeError } from "./tooling-deferred-scopes.ts";
-import { loweredSecretRefusal } from "./tooling-shell-binding.ts";
 import { unsupportedSecretReferenceError } from "./unsupported-secret-reference.ts";
 
 export type { ResolveLandofileLoadExpressionsOptions } from "./load-expression-shape.ts";
@@ -70,6 +75,10 @@ export type ResolveLandofileLoadExpressionError =
 const loadHelpers: ReadonlySet<string> = new Set(LANDOFILE_LOAD_HELPER_NAMES);
 const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
   cause._tag === "HelperNotAdmitted" && cause.names.every((name) => loadHelpers.has(name));
+
+// The whole-file renderer escapes every opener it outputs for the value pass to decode. Keys and
+// inert values never reach the value parser, so they decode those escapes here.
+const decodeRenderedOpeners = (text: string): string => text.replaceAll("{{{{", "{{").replaceAll("$${", "${");
 
 export const resolveLandofileLoadExpressions = (
   options: ResolveLandofileLoadExpressionsOptions,
@@ -104,9 +113,8 @@ export const resolveLandofileLoadExpressions = (
       ): unknown => {
         if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
         if (typeof key === "string" && containsExpressionOpener(key)) {
-          const parsed = parseExpressionEither(key, {
+          const parsed = parseLandofileValueEither(key, {
             filePath: options.source.sourcePath,
-            bareShellParameters: "preserve",
           });
           if (
             Result.isFailure(parsed) ||
@@ -120,19 +128,17 @@ export const resolveLandofileLoadExpressions = (
           (value._tag === "SecretRef" || value._tag === "BoundText" || value._tag === "RouteText")
         )
           return unsupported(path, "Reserved binding objects");
-        if (typeof value === "string" && path[0] !== "recipe" && containsExpressionOpener(value)) {
+        if (typeof value === "string" && inertLandofilePath(path))
+          return options.wholeFileLando ? decodeRenderedOpeners(value) : value;
+        if (typeof value === "string" && containsExpressionOpener(value)) {
           session.beginExpression();
           if (keyValueEntryHasExpression(value, path, options.source.sourcePath))
             return unsupported(path, "Key expressions");
-          const text =
-            typeof path.at(-1) === "number" && keyValueEntryPath(path) && value.includes("=")
-              ? value.slice(value.indexOf("=") + 1)
-              : value;
+          const text = keyValueEntryText(value, path);
           const extraHost = extraHostListPath(path);
           let hostSeparator: number | undefined;
-          const parsed = parseExpressionEither(text, {
+          const parsed = parseLandofileValueEither(text, {
             filePath: options.source.sourcePath,
-            bareShellParameters: "preserve",
             ...(extraHost
               ? {
                   literalSeparator: {
@@ -180,7 +186,7 @@ export const resolveLandofileLoadExpressions = (
           );
           const bindable = eligibleBindingPath(path);
           const lowered =
-            references.length > 0 && !bindable && isLoweredSecretReferenceSite(executionSiteAt(path), path);
+            references.length > 0 && !bindable && secretReferenceSite(path) === "lowered-command";
           if (references.length > 0 && !bindable && !lowered)
             throw unsupportedSecretReferenceError({
               source: { file: options.source.sourcePath, layer: options.source.layer, path },
@@ -191,24 +197,14 @@ export const resolveLandofileLoadExpressions = (
                 ? {}
                 : { defaultServiceType: options.defaultServiceType }),
             });
-          if (
-            lowered &&
-            parsed.success.segments.every(
-              (segment) =>
-                segment.kind === "LiteralSegment" ||
-                segment.kind === "CommentSegment" ||
-                segment.kind === "SecretRefSegment",
-            )
-          ) {
-            const refusal = loweredSecretRefusal(parsed.success);
-            if (refusal !== undefined)
-              throw unsupportedSecretReferenceError({
-                source: { file: options.source.sourcePath, layer: options.source.layer, path },
-                references,
-                value,
-                context: refusal.context,
-              });
-          }
+          const refusal = lowered ? loweredSecretRefusal(parsed.success) : undefined;
+          if (refusal !== undefined)
+            throw unsupportedSecretReferenceError({
+              source: { file: options.source.sourcePath, layer: options.source.layer, path },
+              references,
+              value,
+              context: refusal,
+            });
           const admission = admitExpression(
             parsed.success,
             loadSitePolicy(parsed.success, {
@@ -305,7 +301,7 @@ export const resolveLandofileLoadExpressions = (
           if (keys.some((key) => key.includes("{{{{") || key.includes("$${"))) {
             const decodedKeys = new Map<string, string>();
             for (const key of keys) {
-              const decoded = key.replaceAll("{{{{", "{{").replaceAll("$${", "${");
+              const decoded = decodeRenderedOpeners(key);
               if (decodedKeys.has(decoded)) {
                 const source = options.source;
                 const keyPath = [...path, decoded];

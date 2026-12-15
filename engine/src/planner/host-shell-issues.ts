@@ -2,7 +2,7 @@ import { routeUrlSiteError } from "@lando/landofile/compiled-sites";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { getLandofileValueSource, landofileValidationError, pathsOverlap } from "@lando/landofile/validation";
-import { type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import { type ExpressionTemplate, parseLandofileValueEither } from "@lando/sdk/expressions";
 import type {
   ConfigLintRuleId,
   EventStep,
@@ -187,7 +187,7 @@ export const hostReadinessShellIssues = (
  * already literal text. A command with a `{{ ... }}` interpolation is checked when it runs instead.
  */
 const hostEventRunText = (command: string): string | undefined => {
-  const parsed = parseExpressionEither(command, { filePath: "config.yml", bareShellParameters: "preserve" });
+  const parsed = parseLandofileValueEither(command, { filePath: "config.yml" });
   if (Result.isFailure(parsed)) return undefined;
   const { segments } = parsed.success;
   if (segments.some((segment) => segment.kind === "InterpolationSegment")) return undefined;
@@ -207,9 +207,8 @@ const hostEventExpressionIssues = (
       if (command === undefined || (!command.includes("${") && !command.includes("{{"))) return [];
       const path =
         typeof step === "string" ? ["hostEvents", event, index] : ["hostEvents", event, index, "cmd"];
-      const parsed = parseExpressionEither(command, {
+      const parsed = parseLandofileValueEither(command, {
         filePath: "config.yml",
-        bareShellParameters: "preserve",
       });
       if (Result.isFailure(parsed))
         return [
@@ -252,9 +251,8 @@ const hostEventUrlIssues = (
             );
       return fields.flatMap(([path, text]) => {
         if (!text.includes("{{")) return [];
-        const parsed = parseExpressionEither(text, {
+        const parsed = parseLandofileValueEither(text, {
           filePath: "config.yml",
-          bareShellParameters: "preserve",
         });
         if (Result.isFailure(parsed)) return [];
         const refusal = routeUrlSiteError(parsed.success, { file: "config.yml", layer: "config-file", path });

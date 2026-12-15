@@ -1,7 +1,12 @@
 export * from "@lando/sdk/landofile";
 
 import { encodeExpressionLiteral, isEnvironmentBinding } from "@lando/sdk/expressions";
-import { LandofileEmitError, emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
+import {
+  LandofileEmitError,
+  emitLandofileYaml,
+  inertLandofilePath,
+  isPlainRecord,
+} from "@lando/sdk/landofile";
 import { type CompiledLandofile, type ValidationIssuePath, routeUrlPartFact } from "@lando/sdk/schema";
 import { templateSource } from "./expression-source.ts";
 
@@ -36,7 +41,7 @@ export const compiledLandofileSource = (compiled: CompiledLandofile): Record<str
           return value satisfies never;
       }
     }
-    if (typeof value === "string") return path[0] === "recipe" ? value : encodeExpressionLiteral(value);
+    if (typeof value === "string") return inertLandofilePath(path) ? value : encodeExpressionLiteral(value);
     if (Array.isArray(value)) return value.map((entry, index) => visit(entry, [...path, index]));
     if (isPlainRecord(value))
       return Object.fromEntries(

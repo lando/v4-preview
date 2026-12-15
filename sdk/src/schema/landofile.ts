@@ -28,6 +28,7 @@ import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+import { LandofileInertFields } from "./landofile-inert-fields.ts";
 import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
@@ -52,7 +53,6 @@ import {
 } from "./primitives.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 import { RouterConfig } from "./proxy.ts";
-import { LandofileRecipeField } from "./recipe-provenance.ts";
 import { DatasetBinding, RemoteConfig } from "./remote-sync.ts";
 import { RouteFilter } from "./route-filter.ts";
 import { ScheduleConfig } from "./schedule.ts";
@@ -1323,12 +1323,7 @@ const LandofileShapeBase = Schema.Struct({
     description:
       'Semver range the running Lando core version must satisfy before the app is planned or started (e.g. ">=4.1 <5"). Prereleases are included; unsatisfied constraints fail closed with remediation.',
   }),
-  recipe: Schema.optionalKey(
-    LandofileRecipeField.annotate({
-      description:
-        "Recipe id, or inert object-form provenance recording the producing recipe and its merged options.",
-    }),
-  ),
+  ...LandofileInertFields,
   provider: Schema.optionalKey(ProviderId).annotateKey({
     description: "Installed runtime provider id to use for this app rather than the host default.",
   }),

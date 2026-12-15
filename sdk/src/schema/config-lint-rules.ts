@@ -135,7 +135,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["load"],
     severities: ["error"],
     summary:
-      "Layer parse errors, failed load or recipe and env expressions, `${secret:...}` references outside a binding site, invalid include conditions, include and tooling include failures, lock mismatches, and invalid `lando:` ranges. `reason` names the cause: a nested rule such as `unsupported-expression`, or the load failure's tag.",
+      "Layer parse errors, failed load or recipe and env expressions, `${secret:...}` references where Lando takes none, invalid include conditions, include and tooling include failures, lock mismatches, and invalid `lando:` ranges. `reason` names the cause: a nested rule such as `unsupported-expression`, or the load failure's tag.",
     examplePaths: ["includes[1].when", "toolingIncludes.docs", "lando"],
   },
   "landofile.expression": {
@@ -535,7 +535,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["load"],
     severities: ["error"],
     summary:
-      "A `${secret:...}` reference outside a site that binds secrets. Landofile loads report it as the `reason` of `landofile.load`.",
+      "A `${secret:...}` reference outside every secret binding site and the command text of a tooling task, tooling var, or event step. Landofile loads report it as the `reason` of `landofile.load`.",
     examplePaths: ["services.web.command"],
   },
 } as const satisfies Readonly<Record<string, ConfigLintRuleDescriptor>>;

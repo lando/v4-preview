@@ -32,9 +32,8 @@ const INSERTION_REFUSALS: Readonly<
   escaped: "an escaped reference",
 };
 
-/** Plain-word refusal for an unsafe insertion point, or undefined when it is safe. */
-export const shellInsertionRefusal = (insertion: ShellInsertion): string | undefined =>
-  isSafeShellInsertion(insertion) ? undefined : INSERTION_REFUSALS[insertion];
+export const shellInsertionRefusal = (insertion: Exclude<ShellInsertion, SafeShellInsertion>): string =>
+  INSERTION_REFUSALS[insertion];
 
 export const isSafeShellInsertion = (insertion: ShellInsertion): insertion is SafeShellInsertion =>
   insertion === "unquoted" || insertion === "single" || insertion === "double";

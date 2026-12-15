@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { shellContext } from "../src/tooling-shell-context.ts";
-import { isSafeShellInsertion, shellInsertionRefusal } from "../src/tooling-shell-insertion.ts";
+import { secretInsertionAt, shellContext } from "@lando/sdk/landofile/execution-sites";
 
 test.each([
   ["", "unquoted"],
@@ -13,8 +12,7 @@ test.each([
   const context = shellContext(text);
   // Then
   expect(context.insertion).toBe(insertion);
-  expect(shellInsertionRefusal(context.insertion)).toBeUndefined();
-  expect(isSafeShellInsertion(context.insertion)).toBe(true);
+  expect(secretInsertionAt(text)).toEqual({ _tag: "Safe", insertion });
 });
 
 test.each([
@@ -31,8 +29,7 @@ test.each([
   const context = shellContext(text);
   // Then
   expect(context.insertion).toBe(insertion);
-  expect(shellInsertionRefusal(context.insertion)).toBeString();
-  expect(isSafeShellInsertion(context.insertion)).toBe(false);
+  expect(secretInsertionAt(text)).toMatchObject({ _tag: "Refused", context: expect.any(String) });
 });
 
 test("keeps the scanner results existing callers depend on", () => {

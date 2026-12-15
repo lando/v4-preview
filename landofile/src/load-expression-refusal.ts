@@ -41,7 +41,7 @@ export const loadSitePolicy = (
   ],
   helpers: "pure",
   shellParameters: "reject",
-  // Secret references outside a binding site were refused before admission.
+  // Secret references outside a binding site or lowered command site were refused before admission.
   secretReferences: "admit",
 });
 

@@ -1,6 +1,11 @@
 import { dirname } from "node:path";
 import { findDiscoveredLandofilePath } from "@lando/engine/services/landofile-live";
-import { type ExpressionNode, type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import {
+  type ExpressionNode,
+  type ExpressionTemplate,
+  parseLandofileValueEither,
+} from "@lando/sdk/expressions";
+import { inertLandofilePath } from "@lando/sdk/landofile";
 import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -82,9 +87,10 @@ export const recipeOptionsInTemplate = (template: ExpressionTemplate): ReadonlyS
 export const collectRecipeSites = (value: unknown, filePath: string): ReadonlyArray<RecipeSite> => {
   const sites: RecipeSite[] = [];
   const visit = (current: unknown, path: ReadonlyArray<string | number>): void => {
+    if (inertLandofilePath(path)) return;
     if (typeof current === "string") {
       if (!current.includes("{{")) return;
-      const parsed = parseExpressionEither(current, { filePath });
+      const parsed = parseLandofileValueEither(current, { filePath });
       if (Result.isFailure(parsed)) return;
       const options = recipeOptionsInTemplate(parsed.success);
       if (options.size === 0) return;

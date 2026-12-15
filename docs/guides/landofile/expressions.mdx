@@ -25,7 +25,7 @@ Recipe Landofiles keep values like `php:{{ recipe.php }}`. Lando first composes 
 
 A missing recipe option, or an unset env var with no default, is a Landofile validation error that names the YAML path and the layer file that wrote it, so a bad site in `.lando.base.yml` points at `.lando.base.yml`.
 
-The `recipe:` block itself is provenance. Lando does not rewrite expressions inside it.
+The `recipe:` block itself is provenance, and everything under it is plain data. A recorded answer such as `site: "{{ docs }}"` or `root: "${HOME}/site"` under `recipe.options` stays exactly that text: Lando never evaluates it, and `lando app:config:lint` and editor validation accept it as written.
 
 ### Whole-value expressions keep their type
 
@@ -420,6 +420,10 @@ An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outsi
 
 A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, which doesn't expand `${HOME}`, so an escaped `$${HOME}` would reach it as literal text. Write `$HOME` there instead. `lando app:config:lint` reports `$${HOME}` in a host command as `landofile.host-shell`; see [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax).
 
+### A bare `$NAME` is text
+
+Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.` Read a host variable into a typed field with `{{ boolean(env.INIT) }}` or `{{ number(env.PORT) }}`.
+
 ## Write text inside an expression
 
 Put text inside `{{ }}` in single or double quotes: `{{ default(env.GREETING, 'hello') }}`. A backslash in that text starts an escape, and Lando accepts the JSON set: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX`. Inside single quotes, `\'` is an apostrophe. Any other escape, such as `\q` or `\x41`, fails the load with `LandofileValidationError`, the message `Invalid escape in expression string.`, and the path of the value. Write `\\` for a literal backslash.
@@ -806,6 +810,60 @@ expect(JSON.parse(config.stdout).result.landofile["x-ci"]).toBe(literal);
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);
 expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-option-answers-stay-data" render={false} reason="Regression for #3200: recorded recipe answers that look like expressions lint clean and load verbatim.">
+    <Step name="lint-recorded-answers">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const answers = { site: "{{ docs }}", root: "$" + "{HOME}/site", flag: "$" + "INIT", list: ["{{ docs }}", 1] };
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: recorded-answers",
+  "recipe:",
+  "  id: demo",
+  "  version: 1.0.0",
+  "  producer:",
+  "    sourceKind: bundled",
+  "    packageName: \"@lando/recipe-demo\"",
+  "    recipeId: demo",
+  "    manifestVersion: 1.0.0",
+  "    contentDigest: \"sha256:" + "a".repeat(64) + "\"",
+  "  options:",
+  ...Object.entries(answers).map(([key, value]) => "    " + key + ": " + JSON.stringify(value)),
+  "",
+].join("\n")));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+expect(JSON.parse(lint.stdout).result).toMatchObject({ valid: true, violations: [] });
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile.recipe.options).toEqual(answers);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bare-shell-parameter-is-text" render={false} reason="Regression for #3201: bare $NAME is text in every decode, so a typed field reports one finding with the host-value repair.">
+    <Step name="lint-bare-shell-parameter">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const write = (lines: readonly string[]) => Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [...lines, ""].join("\n")));
+yield* write(["name: bare-shell", "services:", "  web:", "    type: nginx", "    command: echo $HOME"]);
+const clean = yield* context.runCli("lando app:config:lint --format=json");
+expect(clean.exitCode, clean.stdout).toBe(0);
+expect(JSON.parse(clean.stdout).result).toMatchObject({ valid: true, violations: [] });
+yield* write(["name: bare-shell", "services:", "  web:", "    type: nginx", "    init: $INIT"]);
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toEqual([
+  expect.objectContaining({
+    path: ["services", "web", "init"],
+    suggestion: "Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.",
+    scopes: ["fragment", "effective"],
+  }),
+]);
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode).toBe(1);
+expect(config.stdout).toContain("{{ boolean(env.INIT) }}");
 }`} />
     </Step>
   </Scenario>
