@@ -83,6 +83,10 @@
       }
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-catalog-image-live",
+      "digest": "4191066fc5ea0a9feeee406589f72c60fc94d8d96d78138e10557d263c48d8e4"
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-catalog-image",
       "digest": "2015885e0c247576d863f25e1289a50c4e307a449727b3331a0e3349d1608b46"
     },

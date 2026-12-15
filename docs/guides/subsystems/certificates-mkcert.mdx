@@ -110,9 +110,10 @@ Check the route names before starting the app:
       <Run command="lando start" />
     </Step>
     <Step name="read-leaf">
-      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_CERT $LANDO_SERVICE_KEY"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]crt /etc/lando/certs/leaf/cache[.]key\\n$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
+      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_CERT"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]crt\\n$" } }} />
+      <Verify command={`lando exec cache -- sh -c 'test "$LANDO_SERVICE_KEY" = /etc/lando/certs/leaf/cache.key && test -s "$LANDO_SERVICE_KEY"'`} />
       <Verify command="lando exec --user redis cache -- head -n 1 /etc/lando/certs/leaf/cache.crt" expect={{ stdout: { regex: "^-----BEGIN CERTIFICATE-----\\n$" } }} />
-      <Verify command="lando exec cache -- test -s /etc/lando/certs/leaf/cache.key" />
     </Step>
     <Step name="cleanup-leaf">
       <Cleanup />

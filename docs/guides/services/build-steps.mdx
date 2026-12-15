@@ -630,6 +630,23 @@ expect(yield* Effect.promise(() => leaks(config.result.value))).toEqual([]);
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+
+  <Scenario id="catalog-image-runs-unbuilt-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="On a real runtime a stock service with no image steps runs its catalog image unbuilt while a service with an artifact step still builds">
+    <Step name="start-catalog-image-live">
+      <UseFixture name="build-steps-catalog-image-live" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="inspect-catalog-image-live">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando logs --build --service cache" expect={{ stdout: { regex: "cache stdout \\[build\\]: Using image \\S*redis" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .artifact.ref'`} expect={{ stdout: { regex: "lando-build-" } }} />
+      <Verify command="lando exec worker -- cat /opt/built-marker" expect={{ stdout: { regex: "^built\\n$" } }} />
+    </Step>
+    <Step name="cleanup-catalog-image-live">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Next
