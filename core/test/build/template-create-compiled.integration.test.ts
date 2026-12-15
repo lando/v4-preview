@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
-import { HUGO_SCAFFOLD } from "../../src/recipes/builtin/hugo/scaffold.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -763,19 +762,16 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
       Promise.all(files.map(async (path) => sha256Hex(await readFile(join(destination, path)))));
     const hashes = await digests();
     expect(preview.files.map(({ digest }: { digest: string }) => digest)).toEqual(hashes);
+    for (const [index, path] of files.entries()) {
+      if (path === "hugo.toml") continue;
+      const source = new URL(`../../../templates/hugo/files/${path}`, import.meta.url);
+      expect(hashes[index], path).toBe(sha256Hex(await readFile(source)));
+    }
     expect(Bun.TOML.parse(await readFile(join(destination, "hugo.toml"), "utf8"))).toEqual({
       baseURL: "/",
       locale: "en-us",
       title: "my-site",
     });
-    for (const path of [
-      "archetypes/default.md",
-      "layouts/baseof.html",
-      "layouts/list.html",
-      "layouts/single.html",
-    ] as const) {
-      expect(await readFile(join(destination, path)), path).toEqual(Buffer.from(HUGO_SCAFFOLD[path]));
-    }
 
     await run(destination, "init", ".", "--recipe", "hugo", "--yes");
     expect((await readdir(destination, { recursive: true })).sort()).toEqual(
