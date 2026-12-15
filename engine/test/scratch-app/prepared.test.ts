@@ -7,7 +7,7 @@ import { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { provenanceOf, withAppRootProvenance } from "@lando/landofile/provenance";
 import { RedactionService } from "@lando/redaction/service";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
+import { DataTransferError, ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -23,14 +23,16 @@ import {
   GlobalAppService,
   LandofileService,
   PluginRegistry,
+  PrivilegeService,
   ProcessRunner,
   RuntimeCwd,
   type RuntimeProviderShape,
   type ScratchSource,
   ShellRunner,
 } from "@lando/sdk/services";
+import { makeTestPrivilegeService } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, DateTime, Effect, Layer, Stream } from "effect";
+import { Context, DateTime, Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { execApp } from "../../src/operations/exec.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -448,6 +450,71 @@ const configMover = (f: Parameters<Parameters<typeof withStartupFixture>[1]>[0])
     Layer.provide(f.dependencies),
   );
 
+test("interrupting a retained config exec releases the workload before reaping scratch", async () => {
+  const started = Deferred.makeUnsafe<string>();
+  const finalizing = Deferred.makeUnsafe<string>();
+  const allowRelease = Deferred.makeUnsafe<void>();
+  await withStartupFixture(
+    {
+      inspect: running,
+      execStream: ({ app, plan }) =>
+        Stream.fromEffect(
+          Effect.acquireUseRelease(
+            Deferred.succeed(started, app),
+            () => Effect.never,
+            () =>
+              Effect.gen(function* () {
+                if (plan === undefined) return yield* Effect.die("Expected the retained config plan");
+                const marker = join(plan.root, "provider-finalized.txt");
+                yield* Effect.promise(() => writeFile(marker, "provider cleanup"));
+                yield* Deferred.succeed(finalizing, marker);
+                yield* Deferred.await(allowRelease);
+              }),
+          ),
+        ),
+    },
+    async (f) => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const run = Effect.gen(function* () {
+            const { acquireConfig } = yield* scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+            const { target } = yield* acquireConfig(
+              { name: "interrupt", config: configWire, sourceRoot: f.sourceRoot },
+              { ...noMountAuthority, sourceRoots: [f.sourceRoot] },
+            );
+            yield* execApp({ command: ["echo", "parked"] }, target);
+          }).pipe(Effect.scoped);
+          const child = yield* Effect.forkChild(run);
+          const { id, rootPath } = yield* Effect.gen(function* () {
+            const id = yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+            const entry = f.entries.get(id);
+            if (entry === undefined) throw new Error("Expected a registered scratch");
+            expect(entry.status).toBe("running");
+            yield* Effect.forkChild(Fiber.interrupt(child));
+            const marker = yield* Deferred.await(finalizing).pipe(Effect.timeout("5 seconds"));
+            expect(marker).toBe(join(entry.rootPath, "provider-finalized.txt"));
+            expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("provider cleanup");
+            expect(f.destroyed).toEqual([]);
+            return { id, rootPath: entry.rootPath };
+          }).pipe(Effect.ensuring(Deferred.succeed(allowRelease, undefined)));
+          yield* Fiber.await(child);
+          expect(f.destroyed).toEqual([id]);
+          expect(f.entries.size).toBe(0);
+          expect(existsSync(rootPath)).toBe(false);
+          expect(existsSync(join(f.sourceRoot, "provider-finalized.txt"))).toBe(false);
+        }).pipe(
+          Effect.provide(invocation),
+          Effect.provideService(RuntimeCwd, AbsolutePath.make(f.sourceRoot)),
+          Effect.provide(f.dependencies),
+          Effect.scoped,
+        ),
+      );
+    },
+    { planner },
+  );
+});
+
 test.each([false, true])(
   "admitted config is copied, planned, started, used and cleaned up (copied file=%s)",
   async (copied) => {
@@ -669,6 +736,63 @@ test.each(["source only", "mount roots only", "independent mount grant", "built 
     );
   },
 );
+
+test("a modeled partial config copy is reaped without provider apply, teardown, or elevation", async () => {
+  await withStartupFixture(
+    {},
+    async (f) => {
+      let copiedRoot: string | undefined;
+      let privilegeRequests = 0;
+      const denyPrivilege = () =>
+        Effect.sync(() => privilegeRequests++).pipe(Effect.andThen(Effect.die("Unexpected privilege use")));
+      const privilege = makeTestPrivilegeService({ open: denyPrivilege, elevate: denyPrivilege });
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const { acquireConfig } = yield* scratchRuntime.pipe(
+            Effect.provideService(DataMover, {
+              ...mover,
+              transfer: ({ to }) =>
+                Effect.gen(function* () {
+                  if (to._tag !== "hostPath") return yield* Effect.die("Expected a managed host path");
+                  expect(dirname(dirname(to.path))).toBe(join(f.root, "scratch"));
+                  yield* Effect.promise(() => writeFile(join(to.path, "partial.txt"), "copied"));
+                  copiedRoot = to.path;
+                  return yield* new DataTransferError({
+                    message: "fixture copy interrupted after writing",
+                    remediation: "Retry the fixture copy.",
+                  });
+                }),
+            }),
+          );
+          yield* acquireConfig(
+            { name: "partial", config: configWire, sourceRoot: f.sourceRoot },
+            { ...noMountAuthority, sourceRoots: [f.sourceRoot] },
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provideService(PrivilegeService, privilege),
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+      expect(failureOf(exit)).toMatchObject({
+        _tag: "ScratchAppError",
+        operation: "materialize",
+        cause: { _tag: "DataTransferError", message: "fixture copy interrupted after writing" },
+      });
+      if (copiedRoot === undefined) throw new Error("The copy did not write its marker");
+      expect(existsSync(dirname(copiedRoot))).toBe(false);
+      expect(privilegeRequests).toBe(0);
+      expect(f.entries.size).toBe(0);
+      expect(f.applied).toEqual([]);
+      expect(f.destroyed).toEqual([]);
+      expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
+      expect(existsSync(join(f.sourceRoot, "partial.txt"))).toBe(false);
+    },
+    { planner },
+  );
+});
 
 test("config copy revalidates a pinned source after pre-transfer subscribers", async () => {
   let replaceSource: (() => void) | undefined;
