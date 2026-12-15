@@ -8,6 +8,7 @@ import { layerPlainService } from "@lando/renderer/runtime";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { StartAppResult } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Clock, DateTime, Effect, Exit } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { statusFromInfo, statusFromStart } from "./commands/web-status";
@@ -70,6 +71,7 @@ const makeSettlement = () => {
     if (current === undefined) return Promise.resolve();
     return Effect.runPromise(
       Effect.suspend(() => current.report.replace(renderAppStatusPage(current.settle(exitCode === 0)))).pipe(
+        Effect.provide(PrivateFileAccessService.layer),
         Effect.catchCause(() => warn("Could not update the web report.")),
         Effect.provide(layerPlainService(current.io)),
       ),

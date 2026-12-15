@@ -7,11 +7,13 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { layerPlainService } from "@lando/renderer/runtime";
 import type { StartAppResult } from "@lando/sdk/schema";
+import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit } from "effect";
-import { reportStart } from "../../src/cli/web-reporting";
+import { reportInfo, reportStart } from "../../src/cli/web-reporting";
 import { CliInvocation } from "../../src/runtime/invocation-context";
 import { withProcess } from "../_support/process-runner";
 import { webReportFixture } from "../_support/web-report";
+import { result as infoResult } from "../cli/info-storage-fixtures";
 
 const reportPath = async (cache: string) => {
   const directory = join(cache, "web-reports");
@@ -28,21 +30,42 @@ const tabTitle = (html: string) => {
   return title;
 };
 
-const runStart = <E>(operation: Effect.Effect<StartAppResult, E>, cwd: string) => {
+const runReport = <A, E, R>(operation: Effect.Effect<A, E, R>, cwd: string) => {
   const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
-  const { operation: reported, finish } = reportStart(operation, false);
-  return {
-    operation: reported.pipe(
+  return Effect.gen(function* () {
+    const access = yield* PrivateFileAccessService;
+    let closed = false;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        closed = true;
+      }),
+    );
+    const scopedAccess = PrivateFileAccessService.of({
+      enforce: async (path, kind) => {
+        if (closed) throw new PrivateFileAccessError(path);
+        await access.enforce(path, kind);
+      },
+      verify: async (path, kind) => {
+        if (closed) throw new PrivateFileAccessError(path);
+        await access.verify(path, kind);
+      },
+    });
+    return yield* operation.pipe(
+      Effect.provideService(PrivateFileAccessService, scopedAccess),
       Effect.provideService(CliInvocation, { cwd, env: {}, io, setExitCode: () => undefined }),
       Effect.provideService(RedactionService, makeRedactionService()),
       Effect.provide(layerPlainService(io)),
       withProcess(async () => ({ exitCode: 1 })),
-    ),
-    finish,
-  };
+    );
+  }).pipe(Effect.scoped);
 };
 
-test("a successful start leaves the report pending until settlement and withholds the snapshot on late failure", async () => {
+const runStart = <E>(operation: Effect.Effect<StartAppResult, E>, cwd: string) => {
+  const { operation: reported, finish } = reportStart(operation, false);
+  return { operation: runReport(reported, cwd), finish };
+};
+
+test("a successful start settles after command teardown and withholds the snapshot on late failure", async () => {
   const result = { app: "settlement-sentinel", servicesStarted: [] } satisfies StartAppResult;
   for (const exitCode of [0, 1]) {
     await using site = await webReportFixture();
@@ -64,6 +87,21 @@ test("a successful start leaves the report pending until settlement and withhold
       expect(tabTitle(settled)).toBe(tabTitle(renderAppStatusPage({ kind: "unavailable" })));
     }
   }
+});
+
+test("info withdraws its snapshot after command teardown when the command fails late", async () => {
+  await using site = await webReportFixture();
+  const result = { ...infoResult(), app: "info-settlement-sentinel" };
+  const info = reportInfo(Effect.succeed({ result, exited: new Set<string>() }), false);
+
+  expect(await site.run(runReport(info.operation, site.root))).toBe(result);
+  const path = await reportPath(site.cache);
+  expect(await readFile(path, "utf8")).toContain(result.app);
+
+  await info.finish(1);
+  const settled = await readFile(path, "utf8");
+  expect(tabTitle(settled)).toBe(tabTitle(renderAppStatusPage({ kind: "unavailable" })));
+  expect(settled).not.toContain(result.app);
 });
 
 const settleFailedStart = async <E>(operation: Effect.Effect<never, E>, exitCode: number) => {

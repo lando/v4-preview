@@ -23,8 +23,8 @@ export class WebReportError extends Schema.TaggedError<WebReportError>()("WebRep
 
 type WebReport = {
   readonly path: string;
-  readonly open: Effect.Effect<void, WebReportError, ProcessRunner>;
-  readonly replace: (html: string) => Effect.Effect<void, WebReportError>;
+  readonly open: Effect.Effect<void, WebReportError, ProcessRunner | PrivateFileAccessService>;
+  readonly replace: (html: string) => Effect.Effect<void, WebReportError, PrivateFileAccessService>;
 };
 
 const storageError = () =>
@@ -92,7 +92,7 @@ const prepareDirectory = async (cache: string, access: PrivateFileAccess) => {
   if (!identity.isDirectory() || identity.ino === 0n || (await realpath(path)) !== path) throw storageError();
   if (created) await access.enforce(path, "directory");
 
-  const check = async () => {
+  const check = async (access: PrivateFileAccess) => {
     const current = await lstat(path, { bigint: true });
     if (
       !current.isDirectory() ||
@@ -106,8 +106,8 @@ const prepareDirectory = async (cache: string, access: PrivateFileAccess) => {
       throw storageError();
     await access.verify(path, "directory");
   };
-  await check();
-  return { path, check, access };
+  await check(access);
+  return { path, check };
 };
 
 // Bind the HTML to its random name so expiry leaves edited files and unrelated copies alone.
@@ -140,9 +140,9 @@ type Expiry = { readonly cutoff: number; readonly report: string };
 const ownedReport = async (
   directory: Awaited<ReturnType<typeof prepareDirectory>>,
   name: string,
-  expiry?: Expiry,
+  { access, expiry }: { readonly access: PrivateFileAccess; readonly expiry?: Expiry },
 ) => {
-  await directory.check();
+  await directory.check(access);
   const path = join(directory.path, name);
   const file = await lstat(path);
   // An interrupted create-only publish leaves the stage hard-linked to its report and nothing else.
@@ -152,7 +152,7 @@ const ownedReport = async (
     if (report.dev !== file.dev || report.ino !== file.ino) return undefined;
   }
   if (!privateFile(file, links) || (expiry !== undefined && file.mtimeMs > expiry.cutoff)) return undefined;
-  await directory.access.verify(path);
+  await access.verify(path);
   const bytes = await readInode(path, file);
   if (bytes === undefined) return undefined;
   if (expiry !== undefined) {
@@ -161,7 +161,7 @@ const ownedReport = async (
     if (end < 0 || decoder.decode(bytes.subarray(end + 1)) !== footer(expiry.report, bytes.subarray(0, end)))
       return undefined;
   }
-  await directory.check();
+  await directory.check(access);
   const current = await lstat(path);
   return privateFile(current, links) &&
     current.dev === file.dev &&
@@ -175,47 +175,51 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
   html: string,
 ): Effect.fn.Return<WebReport, WebReportError, PathsService | PrivateFileAccessService> {
   const { roots } = yield* PathsService;
-  const access = yield* PrivateFileAccessService;
   const cutoff = (yield* Clock.currentTimeMillis) - retentionMs;
-  const directory = yield* Effect.tryPromise({
-    try: async () => {
-      const dir = await prepareDirectory(roots.userCacheRoot, access);
-      const names = await readdir(dir.path);
-      // Stages first: expiring one linked to its report leaves that report alone for this pass.
-      const expiring = [
-        ...names.flatMap((name) => {
-          const report = stageName.exec(name)?.[1];
-          return report === undefined ? [] : [{ name, report }];
-        }),
-        ...names.filter((name) => reportName.test(name)).map((name) => ({ name, report: name })),
-      ];
-      for (const { name, report } of expiring) {
-        try {
-          if (await ownedReport(dir, name, { cutoff, report })) await unlink(join(dir.path, name));
-        } catch (cause) {
-          // Another invocation may have expired this file, or its ACL may belong to someone else.
-          if (!isErrnoCode(cause, "ENOENT") && !(cause instanceof PrivateFileAccessError)) throw cause;
+  const directory = yield* PrivateFileAccessService.use((access) =>
+    Effect.tryPromise({
+      try: async () => {
+        const dir = await prepareDirectory(roots.userCacheRoot, access);
+        const names = await readdir(dir.path);
+        // Stages first: expiring one linked to its report leaves that report alone for this pass.
+        const expiring = [
+          ...names.flatMap((name) => {
+            const report = stageName.exec(name)?.[1];
+            return report === undefined ? [] : [{ name, report }];
+          }),
+          ...names.filter((name) => reportName.test(name)).map((name) => ({ name, report: name })),
+        ];
+        for (const { name, report } of expiring) {
+          try {
+            if (await ownedReport(dir, name, { access, expiry: { cutoff, report } }))
+              await unlink(join(dir.path, name));
+          } catch (cause) {
+            // Another invocation may have expired this file, or its ACL may belong to someone else.
+            if (!isErrnoCode(cause, "ENOENT") && !(cause instanceof PrivateFileAccessError)) throw cause;
+          }
         }
-      }
-      return dir;
-    },
-    catch: storageError,
-  });
+        return dir;
+      },
+      catch: storageError,
+    }),
+  );
   const name = `lando-${randomUUID()}.html`;
   const path = join(directory.path, name);
   let expected: string | undefined;
-  const checkReport = async () => {
-    if (expected === undefined || (await ownedReport(directory, name)) !== expected) throw storageError();
+  const checkReport = async (access: PrivateFileAccess) => {
+    if (expected === undefined || (await ownedReport(directory, name, { access })) !== expected)
+      throw storageError();
   };
   const publish = Effect.fnUntraced(function* (body: string, createOnly: boolean) {
+    const access = yield* PrivateFileAccessService;
     const content = `${body}\n${footer(name, body)}`;
-    const check = createOnly ? directory.check : checkReport;
+    const check = () => (createOnly ? directory.check(access) : checkReport(access));
     yield* Effect.tryPromise({ try: check, catch: storageError });
     yield* writeFileAtomicScoped(path, content, {
       mode: 0o600,
       createOnly,
       privateFileAccess: async (stage) => {
-        await directory.check();
+        await directory.check(access);
         if (!privateFile(await lstat(stage))) throw storageError();
         await access.enforce(stage);
       },
@@ -227,7 +231,9 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
   return {
     path,
     replace: (body) => publish(body, false),
-    open: Effect.tryPromise({ try: checkReport, catch: storageError }).pipe(
+    open: PrivateFileAccessService.use((access) =>
+      Effect.tryPromise({ try: () => checkReport(access), catch: storageError }),
+    ).pipe(
       Effect.andThen(
         openHostTarget(pathToFileURL(path).href).pipe(
           mapFailures(
