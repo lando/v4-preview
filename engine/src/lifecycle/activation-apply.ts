@@ -24,7 +24,7 @@ export const openDatabaseCredentialSession = Effect.fnUntraced(function* (plan: 
   return yield* (yield* EnvironmentValueResolver).openSession();
 });
 
-export interface ActivationApply<E, R, JournalE = never> {
+export interface ActivationApply<E, R, JournalE = never, MountE = never> {
   readonly provider: PreparedRuntimeProvider;
   readonly plan: AppPlan;
   readonly certificates: PreparedCertificates;
@@ -36,6 +36,8 @@ export interface ActivationApply<E, R, JournalE = never> {
   readonly completionPlan?: AppPlanBase;
   readonly signal?: AbortSignal;
   readonly beforeApply?: Effect.Effect<void, E, R>;
+  /** Recheck workspace identity around host preparation; provider binding itself is not atomic. */
+  readonly verifyWorkspaceMounts?: (plan: AppPlan) => Effect.Effect<void, MountE>;
   /** Journal only the provider apply, not its surrounding preparation or completion effects. */
   readonly applyJournal?: {
     readonly recordIntent: Effect.Effect<void, JournalE>;
@@ -54,7 +56,9 @@ export interface ActivationApply<E, R, JournalE = never> {
 }
 
 export const applyActivation = Effect.fn("Activation.apply")(
-  <E = never, R = never, JournalE = never>(request: ActivationApply<E, R, JournalE>) =>
+  <E = never, R = never, JournalE = never, MountE = never>(
+    request: ActivationApply<E, R, JournalE, MountE>,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
@@ -86,8 +90,10 @@ export const applyActivation = Effect.fn("Activation.apply")(
             // Provider creation would make a missing directory as the container user, which under a
             // user-namespace mapping is not the host user. Create them as the host user first; a host
             // that injects the service (tests, embedding hosts) supplies its own implementation.
+            if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
             if (Option.isSome(hostMountPoints)) yield* hostMountPoints.value.prepare(plan);
             else yield* prepareHostMountPoints(plan);
+            if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
             const apply = request.provider.apply(plan, {
               reconcile: request.reconcile,
               ...(request.complete === undefined ? {} : { complete: request.complete }),

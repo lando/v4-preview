@@ -36,6 +36,8 @@ lando scratch:start --fork --detach --mount-cwd=/srv/site
 
 Attach the path to the flag with `=`. A bare `--mount-cwd`, a path after a space, and an empty `--mount-cwd=` all fail with `MalformedCliFlagValueError` and exit code 2 before Lando creates anything. The path must be an absolute container path other than `/`; anything else fails with `ScratchAppError`, also before Lando creates anything.
 
+Mounting a directory doesn't make it part of the scratch. Destroying the scratch doesn't remove the host directory or roll back edits the scratch made through the bind.
+
 ## Share the app mount with `--isolate=cwd`
 
 To point the app mount itself at `$PWD`, choose `cwd` isolation:

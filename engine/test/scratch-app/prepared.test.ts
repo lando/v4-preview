@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { containerHostConfigFragment } from "@lando/container-runtime/plan";
 import * as DataMoverLive from "@lando/data-mover/service";
 import { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { provenanceOf, withAppRootProvenance } from "@lando/landofile/provenance";
@@ -12,6 +13,7 @@ import {
   AbsolutePath,
   type AppPlan,
   type LoadScopedLandofile,
+  PortablePath,
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
@@ -32,13 +34,14 @@ import {
 } from "@lando/sdk/services";
 import { makeTestPrivilegeService } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, DateTime, Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import { Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Result, Stream } from "effect";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { execApp } from "../../src/operations/exec.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
-import { admitScratchConfigSource } from "../../src/scratch-app/config-source.ts";
+import { admitScratchConfigSource, pinScratchConfigWorkspace } from "../../src/scratch-app/config-source.ts";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { scratchRuntime } from "../../src/scratch-app/service.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
@@ -736,6 +739,226 @@ test.each(["source only", "mount roots only", "independent mount grant", "built 
     );
   },
 );
+
+test.each([
+  "admitted",
+  "missing read-only overlay",
+  "replace managed app bind",
+  "mount roots without destination",
+  "different destination",
+  "no absolute mount permission",
+  "no mount root",
+  "occupied workdir",
+  "no workdir",
+  "another writable bind",
+  "built plan swap",
+  "build mutates workdir in place",
+  "build mutates bind in place",
+  "build assigns app role to read-only overlay",
+  "build enables host creation for read-only overlay",
+  "prepare replaces destination",
+] as const)("config workspace binding: %s", async (mode) => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      const cwd = join(f.root, "invocation");
+      const workspace = AbsolutePath.make(join(f.root, "destination"));
+      const other = AbsolutePath.make(join(f.root, "other-destination"));
+      const original = join(f.root, "original-destination");
+      const sourceFile = join(f.sourceRoot, "keep.txt");
+      const overlay = mode === "missing read-only overlay" ? join(f.sourceRoot, "missing") : sourceFile;
+      await Promise.all([mkdir(cwd), mkdir(workspace), mkdir(other)]);
+      await writeFile(join(workspace, "keep.txt"), "destination survives");
+      const managedReplacement = mode === "replace managed app bind";
+      const admitted = mode === "admitted" || managedReplacement || mode === "missing read-only overlay";
+      const workdir = managedReplacement ? "/app" : "/workdir";
+      let prepares = 0;
+      let builds = 0;
+      const swap =
+        mode === "built plan swap" ||
+        mode === "build mutates workdir in place" ||
+        mode === "build mutates bind in place" ||
+        mode === "build assigns app role to read-only overlay" ||
+        mode === "build enables host creation for read-only overlay";
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const grant = yield* pinScratchConfigWorkspace(workspace);
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const runtime = scratchRuntime.pipe(
+            Effect.provideService(DataMover, { ...mover, transfer: () => Effect.die("Unexpected transfer") }),
+          );
+          const { acquireConfig } = yield* swap
+            ? runtime.pipe(
+                Effect.provideService(BuildOrchestrator, {
+                  buildApp: () => Effect.die("Unexpected buildApp"),
+                  build: (plan) =>
+                    Effect.sync(() => {
+                      builds++;
+                      const name = ServiceName.make("web");
+                      const web = plan.services[name];
+                      const bind = web?.mounts.find(
+                        (mount) => mount.type === "bind" && mount.source === grant.root,
+                      );
+                      if (web === undefined || bind === undefined)
+                        throw new Error("Expected the admitted workspace");
+                      if (mode === "build mutates workdir in place") {
+                        Object.assign(web, { workingDirectory: PortablePath.make("/not-the-workdir") });
+                        return plan;
+                      }
+                      if (mode === "build mutates bind in place") {
+                        Object.assign(bind, { source: other });
+                        return plan;
+                      }
+                      if (
+                        mode === "build assigns app role to read-only overlay" ||
+                        mode === "build enables host creation for read-only overlay"
+                      ) {
+                        const readOnlyOverlay = web.mounts.find((mount) => mount.target === "/overlay");
+                        if (readOnlyOverlay === undefined) throw new Error("Expected a read-only overlay");
+                        Object.assign(
+                          readOnlyOverlay,
+                          mode === "build assigns app role to read-only overlay"
+                            ? { role: "app" }
+                            : { createHostPath: true },
+                        );
+                        return plan;
+                      }
+                      return {
+                        ...plan,
+                        services: {
+                          ...plan.services,
+                          [name]: {
+                            ...web,
+                            mounts: web.mounts.map((mount) =>
+                              mount === bind ? { ...mount, source: other } : mount,
+                            ),
+                          },
+                        },
+                      };
+                    }),
+                }),
+              )
+            : runtime;
+          const { handle, target } = yield* acquireConfig(
+            {
+              name: "workspace",
+              sourceRoot: f.sourceRoot,
+              workspace: mode === "different destination" ? other : workspace,
+              config: {
+                ...configWire,
+                services: {
+                  web: {
+                    ...configWire.services.web,
+                    ...(mode === "no workdir" ? {} : { working_dir: workdir }),
+                    mounts: [
+                      mode === "occupied workdir"
+                        ? `${overlay}:/workdir:ro`
+                        : mode === "another writable bind"
+                          ? `${overlay}:/overlay`
+                          : `${overlay}:/overlay:ro`,
+                    ],
+                  },
+                },
+              },
+            },
+            {
+              ...noMountAuthority,
+              sourceRoots: [f.sourceRoot, workspace, other],
+              mountRoots: mode === "no mount root" ? [f.sourceRoot] : [f.sourceRoot, workspace, other],
+              allowAbsoluteMounts: mode !== "no absolute mount permission",
+              ...(mode === "mount roots without destination" ? {} : { workspace: grant }),
+            },
+          );
+          expect(target.root).not.toBe(grant.root);
+          expect(provenanceOf(target.landofile)?.appRoot).toBe(target.root);
+          expect(existsSync(join(target.root, "keep.txt"))).toBe(false);
+          expect(existsSync(join(target.root, ".lando.yml"))).toBe(false);
+          const mounts = f.applied[0]?.services[ServiceName.make("web")]?.mounts ?? [];
+          expect(mounts.filter((mount) => mount.target === workdir)).toHaveLength(1);
+          expect(mounts).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                type: "bind",
+                source: grant.root,
+                target: workdir,
+                readOnly: false,
+              }),
+              expect.objectContaining({ type: "bind", source: overlay, target: "/overlay", readOnly: true }),
+            ]),
+          );
+          const applied = f.applied[0];
+          const service = applied?.services[ServiceName.make("web")];
+          if (applied === undefined || service === undefined) throw new Error("Expected the applied plan");
+          const lowered = Result.getOrThrow(containerHostConfigFragment(applied, service));
+          expect(lowered.Mounts).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                Target: workdir,
+                ReadOnly: false,
+                BindOptions: { CreateMountpoint: false },
+              }),
+              expect.objectContaining({
+                Source: overlay,
+                Target: "/overlay",
+                ReadOnly: true,
+                BindOptions: { CreateMountpoint: false },
+              }),
+            ]),
+          );
+          return handle;
+        }).pipe(
+          Effect.provideService(HostMountPoints, {
+            prepare: () =>
+              Effect.sync(() => {
+                prepares++;
+                if (mode !== "prepare replaces destination") return;
+                renameSync(workspace, original);
+                mkdirSync(workspace);
+              }),
+          }),
+          Effect.provideService(HostExecutionDefaults, { cwd, env: {}, platform: "linux" }),
+          Effect.provideService(RuntimeCwd, AbsolutePath.make(cwd)),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+      if (admitted) {
+        if (exit._tag === "Failure") throw new Error(Cause.pretty(exit.cause));
+        expect(f.applied).toHaveLength(1);
+        expect(f.destroyed).toEqual([exit.value.id]);
+        expect(existsSync(exit.value.app.root)).toBe(false);
+      } else {
+        const error = failureOf(exit);
+        expect(error).toMatchObject({
+          _tag: "ScratchAppError",
+          operation: mode === "prepare replaces destination" ? "start" : "acquire",
+        });
+        if (mode === "prepare replaces destination")
+          expect(error).toMatchObject({
+            cause: { _tag: "ScratchAppError", message: expect.stringContaining("changed") },
+          });
+        expect(f.applied).toEqual([]);
+      }
+      expect(prepares).toBe(admitted || mode === "prepare replaces destination" ? 1 : 0);
+      expect(builds).toBe(swap ? 1 : 0);
+      expect(f.entries.size).toBe(0);
+      const scratchDir = join(f.root, "scratch");
+      const entries = existsSync(scratchDir) ? await readdir(scratchDir) : [];
+      expect(entries.some((name) => name.startsWith("scratch-workspace-"))).toBe(false);
+      expect(
+        await readFile(
+          join(mode === "prepare replaces destination" ? original : workspace, "keep.txt"),
+          "utf8",
+        ),
+      ).toBe("destination survives");
+      expect(await readdir(cwd)).toEqual([]);
+      expect(await readFile(sourceFile, "utf8")).toBe("source survives");
+      if (mode === "missing read-only overlay") expect(existsSync(overlay)).toBe(false);
+    },
+    { planner },
+  );
+});
 
 test("a modeled partial config copy is reaped without provider apply, teardown, or elevation", async () => {
   await withStartupFixture(

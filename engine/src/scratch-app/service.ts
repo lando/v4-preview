@@ -94,10 +94,16 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
-import { admitScratchConfigSource, summarizeScratchConfigSource } from "./config-source.ts";
+import {
+  type ScratchConfigWorkspace,
+  admitScratchConfigSource,
+  admitScratchConfigWorkspace,
+  summarizeScratchConfigSource,
+} from "./config-source.ts";
 import { makeScratchReaper } from "./destroy.ts";
 import { materializeScratchConfig, materializeScratchFork } from "./fork-copy.ts";
 import { admitScratchForkPolicy } from "./fork-policy.ts";
+import { pinScratchForkRoot } from "./fork-source.ts";
 import { makeScratchGc } from "./gc.ts";
 import { ownerPidIsDead } from "./gc-candidates.ts";
 import { applyScratchHostnames } from "./hostnames.ts";
@@ -113,6 +119,7 @@ import {
 import { type ScratchIsolation, resolveScratchIsolation } from "./isolation-options.ts";
 import {
   assertScratchForkLandofile,
+  compileScratchConfig,
   compileScratchForkRoot,
   decodeScratchConfig,
   decodeScratchLandofile,
@@ -121,8 +128,10 @@ import {
 import { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import {
   addScratchCwdMount,
+  assertScratchConfigBindSource,
   assertScratchConfigMounts,
   isolateScratchMounts,
+  placeScratchConfigWorkspace,
   rebindScratchAppMounts,
 } from "./mount-isolation.ts";
 import { openScratchPlan } from "./plan.ts";
@@ -497,23 +506,27 @@ interface PreparedScratchInput {
       readonly landofile: LoadScopedLandofile;
       /** Check the desired and runtime plans. This must not prompt or grant new permissions. */
       readonly admitPlan: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
+      readonly workspace?: AdmittedWorkspace;
     },
     ScratchAppError | LandofileVersionConstraintError
   >;
 }
 
-/** Internal full-copy acquisition. No caller plan, destination, cwd mount or detached lifetime. */
+type AdmittedWorkspace = Effect.Success<ReturnType<typeof admitScratchConfigWorkspace>>;
+
+/** Internal acquisition. No caller plan, implicit cwd mount or detached lifetime. */
 interface ConfigScratchInput {
   readonly name: string;
   readonly config: unknown;
   readonly sourceRoot: string;
+  readonly workspace?: string;
   readonly shareGlobalStorage?: boolean;
 }
 
 type ConfigScratchAuthority = Pick<
   ExecutionPolicy,
   "sourceRoots" | "mountRoots" | "allowAbsoluteMounts" | "allowSharedGlobalStorage"
->;
+> & { readonly workspace?: ScratchConfigWorkspace };
 
 interface RetainedScratch {
   readonly handle: ScratchHandle;
@@ -659,6 +672,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       readonly planCache: AbsolutePath;
       readonly landofile: LoadScopedLandofile;
       readonly admitPlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
+      readonly admitWorkspacePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
     },
     recordPlan: (plan: AppPlanBase) => void,
   ) {
@@ -707,6 +721,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     yield* writeCachedPlan(planCache, markedPlan);
     // From the first build onward, compensation may need to clean up provider-owned resources.
     recordPlan(markedPlan);
+    if (request.admitWorkspacePlan !== undefined) yield* request.admitWorkspacePlan(markedPlan);
     const builtPlan = yield* Option.match(buildOrchestrator, {
       onNone: () => Effect.succeed(markedPlan),
       onSome: (orchestrator) =>
@@ -734,6 +749,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         certificates,
         preparedOverlays,
         ...(admitPlan === undefined ? {} : { admitRuntimePlan: admitPlan }),
+        ...(request.admitWorkspacePlan === undefined
+          ? {}
+          : { admitWorkspacePlan: request.admitWorkspacePlan }),
         ...(landofileRouter === undefined ? {} : { landofileRouter }),
         ...(placement.plan === undefined ? {} : { volumeBaseline: placement.plan }),
       },
@@ -861,9 +879,34 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             "The prepared plan belongs to another scratch instance.",
             undefined,
           );
-        const final = yield* finalizeScratchPlan(plan, appRoot, {}).pipe(Effect.provide(context));
-        yield* prepared.admitPlan(final);
-        return { id, plan: final, planCache, landofile: prepared.landofile, admitPlan: prepared.admitPlan };
+        const workspace = prepared.workspace;
+        const pinnedManaged = workspace === undefined ? undefined : yield* pinScratchForkRoot(appRoot);
+        const placement =
+          workspace === undefined ? undefined : yield* placeScratchConfigWorkspace(plan, workspace.root);
+        const final = yield* finalizeScratchPlan(placement?.plan ?? plan, appRoot, {}).pipe(
+          Effect.provide(context),
+        );
+        const admitWorkspacePlan =
+          workspace === undefined || placement === undefined || pinnedManaged === undefined
+            ? undefined
+            : (candidate: AppPlan) =>
+                placement
+                  .admit(candidate)
+                  .pipe(
+                    Effect.andThen(pinnedManaged.verify),
+                    Effect.andThen(prepared.admitPlan(candidate)),
+                    Effect.andThen(workspace.verify),
+                  );
+        const admitPlan = admitWorkspacePlan ?? prepared.admitPlan;
+        yield* admitPlan(final);
+        return {
+          id,
+          plan: final,
+          planCache,
+          landofile: prepared.landofile,
+          admitPlan,
+          ...(admitWorkspacePlan === undefined ? {} : { admitWorkspacePlan }),
+        };
       }),
     );
     return {
@@ -883,7 +926,8 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       mountRoots: [...authority.mountRoots],
     };
     const allowSharedGlobalStorage = authority.allowSharedGlobalStorage;
-    const { name, sourceRoot, config: authored, shareGlobalStorage } = request;
+    const workspaceGrant = authority.workspace;
+    const { name, sourceRoot, config: authored, shareGlobalStorage, workspace: requestedWorkspace } = request;
     if (shareGlobalStorage === true)
       return yield* scratchAppError(
         "acquire",
@@ -893,7 +937,12 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     const config = yield* decodeScratchConfig(authored);
     const admittedSource = yield* admitScratchConfigSource(sourceRoot, sourceRoots);
     const summary = summarizeScratchConfigSource(admittedSource, config.wire);
-    const policy = yield* admitScratchForkPolicy(admittedSource.root);
+    const workspace =
+      requestedWorkspace === undefined
+        ? undefined
+        : yield* admitScratchConfigWorkspace(requestedWorkspace, workspaceGrant, mounts.allowAbsoluteMounts);
+    if (workspace !== undefined) yield* assertScratchConfigBindSource(workspace.root, mounts.mountRoots);
+    const policy = workspace === undefined ? yield* admitScratchForkPolicy(admittedSource.root) : undefined;
     const provided = yield* resolution.inputs;
     const inputs = { ...provided, stateStore };
     yield* admittedSource.verify;
@@ -901,13 +950,17 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       name,
       summary,
       prepare: ({ root, id }) =>
-        materializeScratchConfig(
-          { admittedSource, config: config.native, destination: root, policy, excludes: [], inputs },
-          { mover: dataMover, runner: processRunner, events },
+        (policy === undefined
+          ? compileScratchConfig(config.native, root, inputs)
+          : materializeScratchConfig(
+              { admittedSource, config: config.native, destination: root, policy, excludes: [], inputs },
+              { mover: dataMover, runner: processRunner, events },
+            )
         ).pipe(
           Effect.tap(assertScratchForkLandofile),
           Effect.map((landofile) => ({
             landofile,
+            ...(workspace === undefined ? {} : { workspace }),
             admitPlan: Effect.fnUntraced(function* (plan: AppPlan) {
               if (plan.root !== root || plan.id !== id)
                 return yield* scratchAppError(
