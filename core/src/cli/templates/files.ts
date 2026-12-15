@@ -160,7 +160,7 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
   const content = yield* io(() => readFile(manifest, "utf8"));
   const files = yield* stat(join(root, "files"));
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
-  const parsed = parseTemplateSource(content);
+  const parsed = parseTemplateSource(content, "local");
   if (Result.isFailure(parsed)) return yield* Effect.fail(parsed.failure);
   const declaration = parsed.success;
   const parentId = declaration.extends;
@@ -177,10 +177,14 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
     );
   const compiled = parent
     ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
-    : compileTemplateDeclarations(declaration, files !== undefined);
+    : Result.map(compileTemplateDeclarations(declaration, files !== undefined), (source) => ({
+        source,
+        inheritedStepIndices: new Set<number>(),
+      }));
   if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
+  const { source, inheritedStepIndices } = compiled.success;
   const children = new Map<string, NestedTemplate>();
-  for (const step of compiled.success.steps) {
+  for (const step of source.steps) {
     if (!("template" in step)) continue;
     if (step.template === "plugin")
       return yield* invalidManifest(
@@ -196,13 +200,13 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
     children.set(step.id, { step, template });
   }
   if (children.size > 0) {
-    const ids = compiled.success.steps.map((step, index) => templateStepId(step, index));
+    const ids = source.steps.map((step, index) => templateStepId(step, index));
     for (const [id, { template }] of children)
       ids.push(...template.source.steps.map((step, index) => templateStepId(step, index, id)));
     const unique = validateStepIds(ids);
     if (Result.isFailure(unique)) return yield* unique.failure;
   }
-  return { kind: "local" as const, root, source: compiled.success, parent, children };
+  return { kind: "local" as const, root, source, parent, children, inheritedStepIndices };
 });
 
 export type LoadedTemplate = Effect.Success<ReturnType<typeof loadTemplate>>;

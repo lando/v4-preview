@@ -61,6 +61,24 @@ test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", me
   },
 );
 
+test("placement diagnostics bound the number and length of available anchors", () => {
+  const names = [`long-${"a".repeat(120)}`, ...Array.from({ length: 10 }, (_, i) => `anchor-${i}`)];
+  const parent = Result.getOrThrow(
+    compileTemplateSource(
+      `${base}\nsteps:\n${names.map((id) => `  - id: ${id}\n    message: Ready`).join("\n")}`,
+      false,
+    ),
+  );
+  const author = `${base.replace("id: demo", "id: child")}\nextends: demo\nsteps:\n  - before: missing\n    message: Ready`;
+  expect(Result.isFailure(parseTemplateSource(author))).toBe(true);
+  const child = Result.getOrThrow(parseTemplateSource(author, "local"));
+  const error = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, false)));
+  expect(error.message).toContain('Available parent anchors: "long-');
+  expect(error.message).toContain("(and 3 more)");
+  expect(error.message).not.toContain(names[0] ?? "missing fixture");
+  expect(error.message).not.toContain('"anchor-9"');
+});
+
 test("keeps nested templates in order without assigning file merges to them", () => {
   const result = compileTemplateSource(
     `${base}

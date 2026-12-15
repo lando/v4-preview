@@ -97,6 +97,7 @@ values:
     root: join(tmpdir(), "starter"),
     source,
     parent: undefined,
+    inheritedStepIndices: new Set(),
     children: new Map([
       [step.id, { step, template: { kind: "bundled", source: child, directories: new Map() } }],
     ]),

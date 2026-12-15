@@ -420,13 +420,122 @@ steps:
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("# site_news\n");
   }, 60_000);
 
+  test("places local files around a named bundled step without changing asset owners", async () => {
+    await using site = await fixture();
+    await site.manifest(`extends: hugo
+steps:
+  - id: local-files
+    files: {}
+    before: site-files
+  - id: first-message
+    message: Preparing local additions.
+    before: site-files
+  - id: local-message
+    message: Local additions are ready.
+    after: site-files
+  - id: last-message
+    message: Continuing with Hugo.
+    after: site-files
+`);
+    await site.file("local.txt.tmpl", "Local {{ destination.name }}\n");
+    const described = await site.run(0, "templates:describe");
+    expect(described.result.steps.slice(0, 5)).toEqual([
+      { id: "local-files", files: { directory: "files" } },
+      { id: "first-message", message: "Preparing local additions." },
+      { id: "site-files", files: { directory: "files" } },
+      { id: "local-message", message: "Local additions are ready." },
+      { id: "last-message", message: "Continuing with Hugo." },
+    ]);
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    const order = (result: { steps: readonly { id: string; kind: string }[] }) =>
+      result.steps.map(({ id, kind }) => [id, kind]);
+    expect(order(applied.result)).toEqual([
+      ["local-files", "files"],
+      ["first-message", "message"],
+      ["site-files", "files"],
+      ["local-message", "message"],
+      ["last-message", "message"],
+      ["6", "message"],
+      ["7", "message"],
+    ]);
+    expect(order(preview.result)).toEqual(order(applied.result));
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files[0]).toMatchObject({ path: "local.txt", action: "render" });
+    expect(applied.result.messages.slice(0, 3)).toEqual([
+      "Preparing local additions.",
+      "Local additions are ready.",
+      "Continuing with Hugo.",
+    ]);
+    expect(await readFile(join(site.destination, "local.txt"), "utf8")).toBe("Local site-news\n");
+    const standalone = await site.runFor(0, "create", "hugo", "plain/site-news", "--yes");
+    for (const { path } of standalone.result.files as { path: string }[]) {
+      expect(await readFile(join(site.destination, path))).toEqual(
+        await readFile(join(standalone.result.destination, path)),
+      );
+    }
+  }, 60_000);
+
+  test.each([
+    ["before: site-files\n    after: site-files", "not both"],
+    ["before: missing", 'Available parent anchors: "site-files".'],
+    ["after: '2'", "explicitly named parent step"],
+    ["before: site-files\n    id: site-files", "must be unique"],
+    ["before: site-files\n    id: '3'", "must be unique"],
+  ])(
+    "rejects local placement %j without creating the destination",
+    async (placement, message) => {
+      await using site = await fixture();
+      await site.manifest(`extends: hugo\nsteps:\n  - files: {}\n    ${placement}`);
+      await site.file("README.md", "local only");
+      const result = await site.run(1, "create", "site-news", "--yes");
+      expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+      expect(result.error.message).toContain(message);
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    60_000,
+  );
+
+  test("refuses a standalone local placement without writing", async () => {
+    await using site = await fixture();
+    await site.manifest("steps:\n  - files: {}\n    before: site-files");
+    await site.file("README.md", "local only");
+    const result = await site.run(1, "create", "site-news", "--yes");
+    expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+    expect(result.error.message).toContain("before:");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+
+  test.each(["before", "after"])(
+    "refuses placed child output conflicts (%s) without writing",
+    async (position) => {
+      await using site = await fixture();
+      await site.manifest(`extends: hugo\nsteps:\n  - files: {}\n    ${position}: site-files`);
+      await site.file("hugo.toml", "not the parent");
+      const args = ["create", "site-news", "--yes"] as const;
+      const missing = await site.run(1, ...args);
+      expect(missing.error).toMatchObject({ _tag: "TemplateConflictError" });
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      await mkdir(site.destination);
+      const empty = await site.run(1, ...args);
+      expect(empty.error).toMatchObject({ _tag: "TemplateConflictError" });
+      expect(await readdir(site.destination)).toEqual([]);
+    },
+    60_000,
+  );
+
   test.each([
     ["plugin child", "steps:\n  - id: add-plugin\n    template: plugin", "must be created directly"],
     ["missing parent", "extends: no-such-bundled-template", "No bundled parent template is named"],
     ["local parent", "extends: ./other", "Expected one bundled template ID"],
     ["multiple parents", "extends: [drupal-module, another]", "extends:"],
     ["omitted file step", "extends: drupal-module\nsteps:\n  - message: Ready", "explicit files step"],
-    ["placement", "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold", "before:"],
+    [
+      "placement",
+      "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold",
+      "The bundled parent has no explicitly named steps.",
+    ],
     ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
     ["checks", "extends: drupal-module\nchecks: []\nsteps:\n  - files: {}", "Remove child checks"],
     [

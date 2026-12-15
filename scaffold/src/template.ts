@@ -178,7 +178,28 @@ export function lossyNumberOffset(
   return undefined;
 }
 
-export const parseTemplateSource = (content: string) => {
+const [fileStep, messageStep, applicationStep] = TemplateSource.fields.steps.schema.value.members;
+const placement = { before: fileStep.fields.id, after: fileStep.fields.id };
+const LocalTemplateSource = Schema.Struct({
+  ...TemplateSource.fields,
+  steps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Union([
+        Schema.Struct({ ...fileStep.fields, ...placement }),
+        Schema.Struct({ ...messageStep.fields, ...placement }),
+        applicationStep,
+      ]),
+    ),
+  ),
+});
+type LocalTemplateSource = typeof LocalTemplateSource.Type;
+
+export function parseTemplateSource(content: string): Result.Result<TemplateSource, TemplateManifestError>;
+export function parseTemplateSource(
+  content: string,
+  scope: "local",
+): Result.Result<LocalTemplateSource, TemplateManifestError>;
+export function parseTemplateSource(content: string, scope?: "local") {
   const malformed = () => invalidManifest("Expected a single YAML mapping with unique keys.");
   const parsed = Result.try({ try: () => readYamlDocument(content, PLAIN_YAML_POLICY), catch: malformed });
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
@@ -194,7 +215,12 @@ export const parseTemplateSource = (content: string) => {
     catch: malformed,
   });
   if (Result.isFailure(document)) return Result.fail(document.failure);
-  const decoded = Schema.decodeUnknownResult(TemplateSource)(document.success, {
+  const input = document.success;
+  const schema =
+    scope === "local" && typeof input === "object" && input !== null && Object.hasOwn(input, "extends")
+      ? LocalTemplateSource
+      : TemplateSource;
+  const decoded = Schema.decodeUnknownResult(schema)(input, {
     onExcessProperty: "error",
     errors: "all",
     reportInput: false,
@@ -207,7 +233,7 @@ export const parseTemplateSource = (content: string) => {
     return Result.fail(invalidManifest(first ?? "Expected valid standalone template declarations.", others));
   }
   return Result.succeed(decoded.success);
-};
+}
 
 export const compileTemplateSource = (
   content: string,
@@ -394,8 +420,65 @@ export const validateTemplateApplication = (
   return Result.succeed(undefined);
 };
 
+type ComposedStep = NonNullable<TemplateSource["steps"]>[number];
+
+const placementName = (id: string) => JSON.stringify(id.length > 64 ? `${id.slice(0, 64)}…` : id);
+
+const parentAnchorHint = (anchors: ReadonlySet<string>) => {
+  if (anchors.size === 0) return "The bundled parent has no explicitly named steps.";
+  const names: string[] = [];
+  for (const anchor of anchors) {
+    if (names.length === 8) break;
+    names.push(placementName(anchor));
+  }
+  const remaining = anchors.size - names.length;
+  return `Available parent anchors: ${names.join(", ")}${remaining === 0 ? "" : ` (and ${remaining} more)`}.`;
+};
+
+const placeLocalChildSteps = (
+  parent: readonly ComposedStep[],
+  child: NonNullable<LocalTemplateSource["steps"]>,
+) => {
+  const anchors = new Set(parent.flatMap(({ id }) => (id === undefined ? [] : [id])));
+  const before = new Map<string, ComposedStep[]>();
+  const after = new Map<string, ComposedStep[]>();
+  const trailing: ComposedStep[] = [];
+  for (const step of child) {
+    if ("template" in step)
+      return Result.fail(invalidManifest("Extending templates can only use files and message steps."));
+    const { before: insertBefore, after: insertAfter, ...declaration } = step;
+    if (insertBefore !== undefined && insertAfter !== undefined)
+      return Result.fail(invalidManifest("Set before or after on a child step, not both."));
+    const target = insertBefore ?? insertAfter;
+    if (target === undefined) {
+      trailing.push(declaration);
+      continue;
+    }
+    if (!anchors.has(target))
+      return Result.fail(
+        invalidManifest(
+          `Step ${insertBefore === undefined ? "after" : "before"}: no explicitly named parent step ${placementName(target)}. ${parentAnchorHint(anchors)}`,
+        ),
+      );
+    const group = insertBefore === undefined ? after : before;
+    const bucket = group.get(target) ?? [];
+    bucket.push(declaration);
+    group.set(target, bucket);
+  }
+  const steps: ComposedStep[] = [];
+  const inheritedStepIndices = new Set<number>();
+  for (const step of parent) {
+    if (step.id !== undefined) steps.push(...(before.get(step.id) ?? []));
+    inheritedStepIndices.add(steps.length);
+    steps.push(step);
+    if (step.id !== undefined) steps.push(...(after.get(step.id) ?? []));
+  }
+  steps.push(...trailing);
+  return Result.succeed({ steps, inheritedStepIndices });
+};
+
 export const compileLocalTemplateChild = (
-  { extends: parentId, ...child }: TemplateSource,
+  { extends: parentId, ...child }: LocalTemplateSource,
   parent: CompiledTemplateSource,
   hasDefaultFiles: boolean,
 ) => {
@@ -408,9 +491,7 @@ export const compileLocalTemplateChild = (
   for (const field of ["questions", "values", "rules", "merges", "checks", "requires"] as const) {
     if (child[field] !== undefined)
       return Result.fail(
-        invalidManifest(
-          `Remove child ${field}: extending templates can only append files and message steps.`,
-        ),
+        invalidManifest(`Remove child ${field}: extending templates can only add files and message steps.`),
       );
   }
   if (Object.hasOwn(parent, "requires") || Object.hasOwn(parent, "checks"))
@@ -422,7 +503,7 @@ export const compileLocalTemplateChild = (
   if (parent.rules.some((rule) => rule.replace))
     return Result.fail(invalidManifest("An extending template cannot use parent file replacement rules."));
   const steps = child.steps ?? [];
-  if (steps.some((step) => "template" in step) || parent.steps.some((step) => "template" in step))
+  if (parent.steps.some((step) => "template" in step))
     return Result.fail(invalidManifest("Extending templates can only use files and message steps."));
   if (
     hasDefaultFiles &&
@@ -431,15 +512,20 @@ export const compileLocalTemplateChild = (
     return Result.fail(
       invalidManifest("Add an explicit files step for the child template's files directory."),
     );
+  const placed = placeLocalChildSteps(parent.steps, steps);
+  if (Result.isFailure(placed)) return Result.fail(placed.failure);
   const compiled = compileTemplateDeclarations(
     {
       ...child,
       questions: parent.questions,
       values: parent.values,
-      steps: [...parent.steps, ...steps],
+      steps: placed.success.steps,
     },
     false,
   );
   if (Result.isFailure(compiled)) return Result.fail(compiled.failure);
-  return Result.succeed({ ...compiled.success, rules: parent.rules });
+  return Result.succeed({
+    source: { ...compiled.success, rules: parent.rules },
+    inheritedStepIndices: placed.success.inheritedStepIndices,
+  });
 };
