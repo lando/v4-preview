@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Schema from "effect/Schema";
 import { buildGuideScenarioTests } from "../build-guide-scenarios.ts";
 import { selectAffectedGuides } from "../guides/affected-guides.ts";
 import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "../test-timing-data.ts";
+import { INCLUDE_CHANGED_FLAG } from "./changed-e2e-selection.ts";
 import {
-  INCLUDE_CHANGED_FLAG,
   LIVE_OUTPUT_ENV,
   drainStream,
   expandGuideSelection,
@@ -587,19 +587,23 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
       `./${statamic}`,
       "--test-name-pattern=\\[e2e\\]",
     ]);
-    expect(notices).toEqual([
-      `::notice title=guide-e2e-changed::Deferring 2 changed non-@smoke [e2e] scenario(s) to nightly: ${bunShellCurl} (requires nightly's CURL_CA_BUNDLE trust for host curl against local HTTPS), ${extraHeavy} (timeout 900000ms > 600000ms)`,
-      `::notice title=guide-e2e-changed::Including 1 changed non-@smoke [e2e] scenario(s): ${extraLive}`,
-    ]);
+    const warnings = notices.filter((line) => line.startsWith("::warning title=guide-e2e-changed::"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(extraHeavy);
+    expect(warnings[0]).toContain(bunShellCurl);
+    expect(warnings[0]).not.toContain(extraLive);
 
     // Sharding places the extra file in exactly one shard, widening only that shard's pattern,
-    // and emits global deferral notices only on shard 1.
+    // and reports global deferrals only on shard 1.
     const shard1Notices: string[] = [];
     const shard2Notices: string[] = [];
+    const summary = join(root, "step-summary.md");
+    await writeFile(summary, "Existing results\n");
+    const shardedEnv = { ...env, GITHUB_STEP_SUMMARY: summary };
     const shard1 = await expandGuideSelection(
       ["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"],
       root,
-      env,
+      shardedEnv,
       {
         entries,
         onNotice: (line) => shard1Notices.push(line),
@@ -608,7 +612,7 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     const shard2 = await expandGuideSelection(
       ["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=2/2"],
       root,
-      env,
+      shardedEnv,
       {
         entries,
         onNotice: (line) => shard2Notices.push(line),
@@ -626,19 +630,27 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     const smokeOnly = withExtra === shard1 ? shard2 : shard1;
     expect(withExtra).toContain("--test-name-pattern=\\[e2e\\]");
     expect(smokeOnly).toContain("--test-name-pattern=@smoke.*\\[e2e\\]");
-    expect(shard1Notices.filter((line) => line.includes("Deferring 2"))).toHaveLength(1);
-    expect(shard2Notices.filter((line) => line.includes("Deferring 2"))).toHaveLength(0);
+    expect(shard1Notices.filter((line) => line.startsWith("::warning"))).toHaveLength(1);
+    expect(shard2Notices.filter((line) => line.startsWith("::warning"))).toHaveLength(0);
+    const summaryLines = (await readFile(summary, "utf8")).split("\n");
+    expect(summaryLines[0]).toBe("Existing results");
+    expect(summaryLines.filter((line) => line.startsWith("##"))).toHaveLength(1);
+    expect(summaryLines.filter((line) => line.startsWith("- "))).toEqual([
+      expect.stringMatching(/smoke-published-url\.test\.ts.*CURL_CA_BUNDLE/),
+      expect.stringMatching(/heavy-check\.test\.ts.*900000ms\s*>\s*600000ms/),
+    ]);
     expect([...shard1Notices, ...shard2Notices].filter((line) => line.includes("Including 1"))).toHaveLength(
       1,
     );
 
-    // Exceeding the cap falls back to @smoke only with a notice (emitted only on shard 1).
+    // Exceeding the cap falls back to @smoke only and reports every deferral.
     const capNoticesShard1: string[] = [];
     const capNoticesShard2: string[] = [];
+    const capSummary = join(root, "cap-summary.md");
     const capped = await expandGuideSelection(
       ["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"],
       root,
-      env,
+      { ...env, GITHUB_STEP_SUMMARY: capSummary },
       {
         entries,
         maxChangedE2e: 0,
@@ -652,8 +664,11 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     });
     expect(capped).not.toContain(`./${extraLive}`);
     expect(capped).toContain("--test-name-pattern=@smoke.*\\[e2e\\]");
-    expect(capNoticesShard1).toContain(
-      "::notice title=guide-e2e-changed::Skipping 1 changed non-@smoke [e2e] scenarios (cap: 0); nightly covers the full [e2e] sweep.",
+    expect(capNoticesShard1.filter((line) => line.startsWith("::warning"))).toEqual([
+      expect.stringContaining(extraLive),
+    ]);
+    expect((await readFile(capSummary, "utf8")).split("\n").find((line) => line.includes(extraLive))).toMatch(
+      /1\b.*0\b.*@smoke/,
     );
     expect(capNoticesShard2).toEqual([]);
 

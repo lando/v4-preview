@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { formatCanarySummary } from "../../../scripts/stock-artifact-age-canary.ts";
+import type { GuideImageCheckRow, GuideImageReport } from "../../../scripts/guide-image-report.ts";
 import {
   STOCK_ARTIFACT_ISSUE_IDENTITY,
   StockArtifactIssueError,
@@ -11,10 +11,12 @@ import {
   reconcileStockArtifactIssue,
 } from "../../../scripts/stock-artifact-issue.ts";
 import type { TagLookup } from "../../../scripts/stock-artifact-registry.ts";
+import { formatCanarySummary } from "../../../scripts/stock-artifact-report.ts";
 import type { UpstreamCycleReport } from "../../../scripts/stock-artifact-upstream-cycles.ts";
 
 const now = Date.parse("2026-12-09T00:00:00Z");
 const noSleep = async () => undefined;
+const emptyGuide: GuideImageReport = { rows: [] };
 const roots: string[] = [];
 
 afterEach(async () => {
@@ -52,6 +54,17 @@ const sampleUpstream: UpstreamCycleReport = {
   findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
 };
 
+const guideRow = (image: string, overrides: Partial<GuideImageCheckRow> = {}): GuideImageCheckRow => ({
+  image,
+  stock: false,
+  fixtures: ["docs/guides/xhprof-xhgui/fixtures/xhprof-demo/.lando.yml"],
+  status: "present",
+  listed: true,
+  targetStatus: "found",
+  age: { tag: image, rebuiltAtMs: now, verdict: "fresh", source: "hub-last-updated" },
+  ...overrides,
+});
+
 const makeGh = (issues: readonly unknown[]) => {
   const calls: { readonly args: readonly string[]; readonly input?: string }[] = [];
   const gh = async (args: readonly string[], input?: string): Promise<string> => {
@@ -63,40 +76,123 @@ const makeGh = (issues: readonly unknown[]) => {
 };
 
 test("fingerprint ignores volatile day counters and ordering while tracking actionable changes", () => {
-  const first = canaryActionableFingerprint(sampleLookups, sampleUpstream);
-  const weekLater = canaryActionableFingerprint([...sampleLookups].reverse(), {
-    ...sampleUpstream,
-    eolFindings: [
-      {
-        service: "php",
-        version: "8.2",
-        status: "approaching",
-        eolDate: "2026-12-31",
-        daysUntilEol: 15,
-        allVersionsEol: false,
-      },
-      { service: "go", version: "1.23", status: "eol", eolDate: "2025-08-12", allVersionsEol: true },
-    ],
-  });
+  const first = canaryActionableFingerprint(sampleLookups, sampleUpstream, emptyGuide);
+  const weekLater = canaryActionableFingerprint(
+    [...sampleLookups].reverse(),
+    {
+      ...sampleUpstream,
+      eolFindings: [
+        {
+          service: "php",
+          version: "8.2",
+          status: "approaching",
+          eolDate: "2026-12-31",
+          daysUntilEol: 15,
+          allVersionsEol: false,
+        },
+        { service: "go", version: "1.23", status: "eol", eolDate: "2025-08-12", allVersionsEol: true },
+      ],
+    },
+    emptyGuide,
+  );
   expect(weekLater.fingerprint).toBe(first.fingerprint);
   expect(first.hasActionableFindings).toBe(true);
   expect(first.canClose).toBe(false);
 
-  const changed = canaryActionableFingerprint(sampleLookups, {
-    ...sampleUpstream,
-    findings: [{ service: "redis", catalogMax: "7", cycle: "8.14", releaseDate: "2026-12-15" }],
-  });
+  const changed = canaryActionableFingerprint(
+    sampleLookups,
+    {
+      ...sampleUpstream,
+      findings: [{ service: "redis", catalogMax: "7", cycle: "8.14", releaseDate: "2026-12-15" }],
+    },
+    emptyGuide,
+  );
   expect(changed.fingerprint).not.toBe(first.fingerprint);
 });
 
+test("fingerprints guide-image findings and fixture changes", () => {
+  const baseGuide: GuideImageReport = {
+    rows: [guideRow("ghcr.io/perftools/xhgui:0.25", { newer: "0.27" })],
+  };
+  const base = canaryActionableFingerprint(sampleLookups, sampleUpstream, baseGuide);
+  expect(base.hasActionableFindings).toBe(true);
+
+  const newerChanged = canaryActionableFingerprint(sampleLookups, sampleUpstream, {
+    rows: [guideRow("ghcr.io/perftools/xhgui:0.25", { newer: "0.28" })],
+  });
+  expect(newerChanged.fingerprint).not.toBe(base.fingerprint);
+
+  const fixturesChanged = canaryActionableFingerprint(sampleLookups, sampleUpstream, {
+    rows: [
+      guideRow("ghcr.io/perftools/xhgui:0.25", {
+        newer: "0.27",
+        fixtures: [
+          "docs/guides/xhprof-xhgui/fixtures/xhprof-demo/.lando.yml",
+          "docs/guides/xhprof-xhgui/fixtures/extra/.lando.yml",
+        ],
+      }),
+    ],
+  });
+  expect(fixturesChanged.fingerprint).not.toBe(base.fingerprint);
+
+  const staleChanged = canaryActionableFingerprint(sampleLookups, sampleUpstream, {
+    rows: [
+      guideRow("ghcr.io/perftools/xhgui:0.25", {
+        newer: "0.27",
+        age: {
+          tag: "ghcr.io/perftools/xhgui:0.25",
+          rebuiltAtMs: now - 100 * 86_400_000,
+          verdict: "stale",
+          source: "hub-last-updated",
+        },
+      }),
+    ],
+  });
+  expect(staleChanged.fingerprint).not.toBe(base.fingerprint);
+});
+
+test("skipped guide rows do not hold the issue open, but failed guide lookups do", () => {
+  // Given
+  const cleanUpstream: UpstreamCycleReport = { checkedProducts: 2, eolFindings: [], findings: [] };
+  const skipped = guideRow("docker.io/library/alpine@sha256:abc", {
+    status: "skipped",
+    skipped: "digest pin has no mutable tag to compare",
+  });
+  const unavailable = guideRow("ghcr.io/perftools/xhgui:0.26", {
+    status: "unavailable",
+    tagError: "HTTP 503",
+  });
+
+  // When
+  const withSkipped = canaryActionableFingerprint([], cleanUpstream, {
+    rows: [skipped, guideRow("ghcr.io/a/b:1")],
+  });
+  const withFailure = canaryActionableFingerprint([], cleanUpstream, { rows: [skipped, unavailable] });
+  const withSkippedAgeFailure = canaryActionableFingerprint([], cleanUpstream, {
+    rows: [
+      {
+        ...skipped,
+        age: { tag: skipped.image, verdict: "unknown", detail: "HTTP 503" },
+      },
+    ],
+  });
+
+  // Then
+  expect(withSkipped.canClose).toBe(true);
+  expect(withFailure.canClose).toBe(false);
+  expect(withFailure.hasIncompleteLookup).toBe(true);
+  expect(withSkippedAgeFailure.canClose).toBe(false);
+});
+
 test("creates, skips unchanged, updates, reopens, and closes the managed issue", async () => {
-  const markdown = formatCanarySummary(sampleLookups, now, sampleUpstream);
+  const markdown = formatCanarySummary(sampleLookups, now, sampleUpstream, emptyGuide);
   const createdMock = makeGh([]);
   expect(
     await reconcileStockArtifactIssue({
       repo: "lando/v4-preview",
       lookups: sampleLookups,
       upstream: sampleUpstream,
+      guide: emptyGuide,
       markdown,
       gh: createdMock.gh,
       sleep: noSleep,
@@ -126,12 +222,17 @@ test("creates, skips unchanged, updates, reopens, and closes the managed issue",
 
   // Day-count drift in markdown does not rewrite the issue when actionable fingerprint matches.
   const unchangedMock = makeGh([openIssue]);
-  const nextWeekMarkdown = formatCanarySummary(sampleLookups, now + 7 * 86_400_000, {
-    ...sampleUpstream,
-    eolFindings: sampleUpstream.eolFindings.map((row) =>
-      row.status === "approaching" ? { ...row, daysUntilEol: 15 } : row,
-    ),
-  });
+  const nextWeekMarkdown = formatCanarySummary(
+    sampleLookups,
+    now + 7 * 86_400_000,
+    {
+      ...sampleUpstream,
+      eolFindings: sampleUpstream.eolFindings.map((row) =>
+        row.status === "approaching" ? { ...row, daysUntilEol: 15 } : row,
+      ),
+    },
+    emptyGuide,
+  );
   expect(
     await reconcileStockArtifactIssue({
       repo: "lando/v4-preview",
@@ -142,6 +243,7 @@ test("creates, skips unchanged, updates, reopens, and closes the managed issue",
           row.status === "approaching" ? { ...row, daysUntilEol: 15 } : row,
         ),
       },
+      guide: emptyGuide,
       markdown: nextWeekMarkdown,
       gh: unchangedMock.gh,
       sleep: noSleep,
@@ -160,7 +262,8 @@ test("creates, skips unchanged, updates, reopens, and closes the managed issue",
       repo: "lando/v4-preview",
       lookups: sampleLookups,
       upstream: updatedUpstream,
-      markdown: formatCanarySummary(sampleLookups, now, updatedUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(sampleLookups, now, updatedUpstream, emptyGuide),
       gh: updatedMock.gh,
       sleep: noSleep,
     }),
@@ -176,7 +279,8 @@ test("creates, skips unchanged, updates, reopens, and closes the managed issue",
       repo: "lando/v4-preview",
       lookups: sampleLookups,
       upstream: updatedUpstream,
-      markdown: formatCanarySummary(sampleLookups, now, updatedUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(sampleLookups, now, updatedUpstream, emptyGuide),
       gh: reopenMock.gh,
       sleep: noSleep,
     }),
@@ -197,7 +301,8 @@ test("creates, skips unchanged, updates, reopens, and closes the managed issue",
       repo: "lando/v4-preview",
       lookups: cleanLookups,
       upstream: cleanUpstream,
-      markdown: formatCanarySummary(cleanLookups, now, cleanUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(cleanLookups, now, cleanUpstream, emptyGuide),
       gh: closeMock.gh,
       sleep: noSleep,
     }),
@@ -213,12 +318,159 @@ test("creates, skips unchanged, updates, reopens, and closes the managed issue",
       repo: "lando/v4-preview",
       lookups: cleanLookups,
       upstream: cleanUpstream,
-      markdown: formatCanarySummary(cleanLookups, now, cleanUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(cleanLookups, now, cleanUpstream, emptyGuide),
       gh: cleanNoopMock.gh,
       sleep: noSleep,
     }),
   ).toBe("clean-noop");
   expect(cleanNoopMock.calls.filter((call) => call.args[0] === "issue")).toEqual([]);
+});
+
+test("updates the managed issue when guide findings change and preserves it on guide-registry outages", async () => {
+  const cleanLookups: readonly TagLookup[] = [
+    { tag: "redis:7", verdict: "fresh", rebuiltAtMs: now, source: "hub-last-updated" },
+  ];
+  const cleanUpstream: UpstreamCycleReport = { findings: [], eolFindings: [], checkedProducts: 1 };
+  const guide: GuideImageReport = {
+    rows: [guideRow("ghcr.io/perftools/xhgui:0.25", { newer: "0.27" })],
+  };
+  const markdown = formatCanarySummary(cleanLookups, now, cleanUpstream, guide);
+  const created = makeGh([]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: cleanLookups,
+      upstream: cleanUpstream,
+      guide,
+      markdown,
+      gh: created.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("created");
+  const createCall = created.calls.find((call) => call.args[0] === "issue");
+  const initialBody = createCall?.input ?? "";
+  expect(initialBody).toContain("## Guide images");
+  expect(initialBody).toContain("| `ghcr.io/perftools/xhgui:0.25` | `newer: 0.27` | `xhprof-xhgui` |");
+  const openIssue = {
+    number: 99,
+    title: STOCK_ARTIFACT_ISSUE_IDENTITY.title,
+    body: initialBody,
+    state: "open",
+    user: { login: "github-actions[bot]" },
+  };
+
+  const unchangedMock = makeGh([openIssue]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: cleanLookups,
+      upstream: cleanUpstream,
+      guide,
+      markdown,
+      gh: unchangedMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("unchanged");
+  expect(unchangedMock.calls.filter((call) => call.args[0] === "issue")).toEqual([]);
+
+  const changedGuide: GuideImageReport = {
+    rows: [guideRow("ghcr.io/perftools/xhgui:0.25", { newer: "0.28" })],
+  };
+  const changedMarkdown = formatCanarySummary(cleanLookups, now, cleanUpstream, changedGuide);
+  const updatedMock = makeGh([openIssue]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: cleanLookups,
+      upstream: cleanUpstream,
+      guide: changedGuide,
+      markdown: changedMarkdown,
+      gh: updatedMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("updated");
+  expect(
+    updatedMock.calls.filter((call) => call.args[0] === "issue").map((call) => call.args.slice(0, 3)),
+  ).toEqual([["issue", "edit", "99"]]);
+
+  const reopenMock = makeGh([{ ...openIssue, state: "closed" }]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: cleanLookups,
+      upstream: cleanUpstream,
+      guide: changedGuide,
+      markdown: changedMarkdown,
+      gh: reopenMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("reopened");
+  expect(
+    reopenMock.calls.filter((call) => call.args[0] === "issue").map((call) => call.args.slice(0, 3)),
+  ).toEqual([
+    ["issue", "edit", "99"],
+    ["issue", "reopen", "99"],
+  ]);
+
+  const outageGuide: GuideImageReport = {
+    rows: [
+      {
+        image: "ghcr.io/perftools/xhgui:0.25",
+        stock: false,
+        fixtures: ["docs/guides/xhprof-xhgui/fixtures/xhprof-demo/.lando.yml"],
+        status: "unavailable",
+        tagError: "HTTP 503",
+        age: {
+          tag: "ghcr.io/perftools/xhgui:0.25",
+          verdict: "unknown",
+          detail: "registry manifest HTTP 503",
+        },
+      },
+    ],
+  };
+  const outageOpenMock = makeGh([openIssue]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: sampleLookups,
+      upstream: sampleUpstream,
+      guide: outageGuide,
+      markdown: formatCanarySummary(sampleLookups, now, sampleUpstream, outageGuide),
+      gh: outageOpenMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("skipped-incomplete");
+  expect(outageOpenMock.calls.filter((call) => call.args[0] === "issue")).toEqual([]);
+
+  const outageCleanMock = makeGh([openIssue]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: cleanLookups,
+      upstream: cleanUpstream,
+      guide: outageGuide,
+      markdown: formatCanarySummary(cleanLookups, now, cleanUpstream, outageGuide),
+      gh: outageCleanMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("skipped-incomplete");
+  expect(outageCleanMock.calls.filter((call) => call.args[0] === "issue")).toEqual([]);
+
+  const errorGuide: GuideImageReport = { rows: [], error: "guide inventory failed" };
+  const errorOpenMock = makeGh([openIssue]);
+  expect(
+    await reconcileStockArtifactIssue({
+      repo: "lando/v4-preview",
+      lookups: sampleLookups,
+      upstream: sampleUpstream,
+      guide: errorGuide,
+      markdown: formatCanarySummary(sampleLookups, now, sampleUpstream, errorGuide),
+      gh: errorOpenMock.gh,
+      sleep: noSleep,
+    }),
+  ).toBe("skipped-incomplete");
+  expect(errorOpenMock.calls.filter((call) => call.args[0] === "issue")).toEqual([]);
 });
 
 test("preserves open issues on outages, skips outage-only creation, rejects duplicates, and retries 502s", async () => {
@@ -243,7 +495,8 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
       repo: "lando/v4-preview",
       lookups: sampleLookups,
       upstream: failedUpstream,
-      markdown: formatCanarySummary(sampleLookups, now, failedUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(sampleLookups, now, failedUpstream, emptyGuide),
       gh: openOutageMock.gh,
       sleep: noSleep,
     }),
@@ -264,7 +517,8 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
       repo: "lando/v4-preview",
       lookups: sampleLookups,
       upstream: minorPartialUpstream,
-      markdown: formatCanarySummary(sampleLookups, now, minorPartialUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(sampleLookups, now, minorPartialUpstream, emptyGuide),
       gh: partialMock.gh,
       sleep: noSleep,
     }),
@@ -283,7 +537,8 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
       repo: "lando/v4-preview",
       lookups: totalUnknown,
       upstream: sampleUpstream,
-      markdown: formatCanarySummary(totalUnknown, now, sampleUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(totalUnknown, now, sampleUpstream, emptyGuide),
       gh: registryOutageMock.gh,
       sleep: noSleep,
     }),
@@ -297,7 +552,8 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
       repo: "lando/v4-preview",
       lookups: totalUnknown,
       upstream: failedUpstream,
-      markdown: formatCanarySummary(totalUnknown, now, failedUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(totalUnknown, now, failedUpstream, emptyGuide),
       gh: noIssueOutageMock.gh,
       sleep: noSleep,
     }),
@@ -310,6 +566,7 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
       repo: "lando/v4-preview",
       lookups: [],
       upstream: failedUpstream,
+      guide: emptyGuide,
       markdown: "",
       gh: dupes.gh,
       sleep: noSleep,
@@ -335,7 +592,8 @@ test("preserves open issues on outages, skips outage-only creation, rejects dupl
       repo: "lando/v4-preview",
       lookups: sampleLookups,
       upstream: sampleUpstream,
-      markdown: formatCanarySummary(sampleLookups, now, sampleUpstream),
+      guide: emptyGuide,
+      markdown: formatCanarySummary(sampleLookups, now, sampleUpstream, emptyGuide),
       gh: retryingGh,
       sleep: noSleep,
     }),

@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.tsbuildinfo
+.lando-plugin-build/
+.lando-plugin-build.lck

@@ -634,6 +634,10 @@ jobs:
           codegen: 'true'
           download-binary: linux-x64
           download-binary-name: lando
+      - name: Observe host Composer TLS before managed provider setup
+        env:
+          LANDO_CI_COMPOSER_REPORT: ${{ runner.temp }}/lando-composer-tls.log
+        run: bash scripts/test-reporters/composer-tls-observe.sh before-provider-setup >/dev/null 2>&1 || true
       - uses: ./.github/actions/setup-linux-provider
         with:
           bundle-mode: artifact
@@ -655,6 +659,7 @@ jobs:
           export LANDO_CI_REAL_BINARY="$GITHUB_WORKSPACE/dist/lando"
           export LANDO_CI_COMPOSER_PROBE="$GITHUB_WORKSPACE/scripts/test-reporters/composer-tls-probe.sh"
           export LANDO_CI_COMPOSER_REPORT="$RUNNER_TEMP/lando-composer-tls.log"
+          bash scripts/test-reporters/composer-tls-observe.sh after-provider-setup-before-guides >/dev/null 2>&1 || true
           LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/scripts/test-reporters/composer-tls-launcher.sh" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3
 
       - name: Teardown guide e2e provider
@@ -676,7 +681,7 @@ jobs:
         run: |
           mkdir -p guide-e2e-provider-diagnostics
           if test -s "$RUNNER_TEMP/lando-composer-tls.log"; then
-            cp "$RUNNER_TEMP/lando-composer-tls.log" guide-e2e-provider-diagnostics/composer-tls.log
+            cp "$RUNNER_TEMP/lando-composer-tls.log" guide-e2e-provider-diagnostics/composer-tls.log || true
           fi
           dist/lando doctor --format json > guide-e2e-provider-diagnostics/doctor.json 2>&1 || true
           journalctl --no-pager --since "-30 minutes" > guide-e2e-provider-diagnostics/journalctl.log 2>&1 || true
@@ -782,6 +787,7 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          LANDO_TEST_AUTHORING_STEPS: "1"
         run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --shard=${{ matrix.shard }}/3
       - name: Report job timing
         if: always()

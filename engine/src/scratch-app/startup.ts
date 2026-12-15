@@ -31,6 +31,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     readonly certificates: PreparedCertificates;
     readonly landofileRouter?: RouterConfig;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
+    readonly admitRuntimePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
     /** The recorded scratch plan on a restart; a new scratch has none. */
     readonly volumeBaseline?: AppPlanBase;
   },
@@ -44,6 +45,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
   const { id, plan } = request;
   const preparedOverlays = request.preparedOverlays ?? (yield* prepareDebuggerOverlay(plan));
   const runtimePlan = projectDebuggerOverlay(plan, preparedOverlays);
+  if (request.admitRuntimePlan !== undefined) yield* request.admitRuntimePlan(runtimePlan);
   const activate = Effect.gen(function* () {
     const routeUrls = yield* prepareRouteUrlBindings({
       plan: runtimePlan,

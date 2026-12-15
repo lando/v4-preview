@@ -935,7 +935,7 @@
     },
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
-      "digest": "537ab88131383995790ce40ad25fd7972820cd4321076cafdb6ed1ef30cf843d"
+      "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/default-app-mount",
@@ -1412,8 +1412,12 @@
       "digest": "5d44c18a040b444d7daef194e8a3ca0c400bdc8e2e0748e1ab2fa456c3829bfd"
     },
     {
+      "fixture": "docs/guides/node-prisma/fixtures/prisma-demo",
+      "digest": "697803aa9ab3af9e50223f2a80e2b6b1fc79e2967b229f711b3641282d90d621"
+    },
+    {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "56bdce3cfc94de38ec7add482f5333ac3ef539b203bac33fde599f591700324e"
+      "digest": "a3229f6ab0526aee4a8e8a2be6830e69e6ab902f2bb893b0cbfc9936a2696e1d"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -1704,7 +1708,7 @@
     },
     {
       "fixture": "docs/guides/postgres-pgvector/fixtures/pgvector-demo",
-      "digest": "0055ea234f2f82a005d4fba3fffc5ca025f447ed86884b7b5a7162b251139a16"
+      "digest": "1cdc61af8f1ad55337ca6756ec64cc1954a3f8d8ff76f28fe8bfe0f762ec8a76"
     },
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-19",
@@ -2313,7 +2317,7 @@
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
-      "digest": "91ba4d4f236ce979e67ea05bdc8f0fc95e8c303d721436486f7f193eb8a6b3a0"
+      "digest": "138472dd08d142703f7bbeaafa124e431f4ed8432443f30b876d1e685919f22e"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",

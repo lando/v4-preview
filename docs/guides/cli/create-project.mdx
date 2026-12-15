@@ -8,11 +8,12 @@ tags: [docs, cli, template, git]
 
 # Create project files from a template
 
-`lando create` writes files from a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview either without approval. Writing files from Git requires your approval each time.
+`lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires your approval each time.
 
 Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
-In a script, run `lando templates` to list bundled IDs and pass one to `lando create`. See
-[Create a Drupal module](../../../templates/drupal-module/README.mdx) for an example.
+In a script, run `lando templates` to list bundled IDs and pass one to `lando create`.
+For example, [create a Drupal module](../../../templates/drupal-module/README.mdx)
+or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
 
@@ -235,7 +236,7 @@ Open `my-site/README.md` and check for `Run the browser tests.` If the destinati
 
 ## Add files to a bundled template
 
-If you only need to add a few files, use a bundled template as the starting point. Create `team-module/template.yml`:
+To add files to the bundled `drupal-module` template, create `team-module/template.yml`. The `plugin` template needs the authoring kit bundled with Lando and cannot be used as a parent.
 
 ```yaml
 id: team-module
@@ -323,7 +324,66 @@ expect(yield* Effect.promise(() => Bun.file(readme).text())).toContain("License:
 
 Each check must return true or false. Use declared answers and pure expression helpers, not answers skipped by a question’s `when` condition. Lando reports the first false check’s message as written.
 
-`lando templates:describe` lists the checks without running them. A normal `lando create` runs the checks before writing, even with `--yes`. Git templates and templates that use `extends` don’t support checks.
+`lando templates:describe` lists the checks without running them. A normal `lando create` runs the checks before writing, even with `--yes`. Git templates and templates that use `extends` don’t support checks. A bundled template that declares checks cannot be applied as a nested `template` step until nested requirements are supported.
+
+## Answer a bundled template’s questions separately
+
+A named `template` step applies a bundled template alongside your local files. Both the site and Drupal module below ask a question named `project`, but they need different answers.
+
+Save this as `starter/template.yml` in a fresh directory.
+
+```yaml
+id: starter
+title: Site starter
+description: Prepare a site and a Drupal module.
+version: 1.0.0
+questions:
+  - name: project
+    type: text
+    message: Site title
+steps:
+  - id: module
+    template: drupal-module
+  - message: 'Site {{ answers.project }}'
+```
+
+Save `# {{ answers.project }}` in `starter/files/README.md.tmpl`. From the directory containing `starter`, inspect the questions and preview the files.
+
+```sh
+lando templates:describe ./starter
+lando create ./starter news-site --project=News --answer module.project=site_news --dry-run
+```
+
+The `--project` flag sets the site title. Use `--answer module.project=site_news` for the module: its question address is the step ID, a dot, and the question name. The preview lists `README.md` and `site_news.info.yml` and prints `Site News` without creating the directory. Find available addresses with `templates:describe`.
+
+To reuse those answers, save `{"project":"News","module.project":"site_news"}` in `answers.json` beside `starter`. Then run `lando create ./starter news-site --answers answers.json` and check that `news-site/site_news.info.yml` contains `name: 'site_news'`.
+
+Only local templates without `extends` can apply bundled templates. Give each step a unique ID. To run a second application, set a distinct `instance`, such as `instance: sidebar`; its answer address still uses the step ID. All files share the destination, so use names that produce different output paths.
+
+## Derive a bundled template's answers from the parent
+
+If the module name should always come from the site title, replace the `steps` list in `starter/template.yml` with this one:
+
+```yaml
+steps:
+  - id: module
+    template: drupal-module
+    answers:
+      project: '{{ replace(lower(answers.project), " ", "_") }}'
+  - message: 'Site {{ answers.project }}'
+```
+
+The mapping turns the site title into a machine name, which the module validates. Run:
+
+```sh
+lando templates:describe ./starter
+lando create ./starter mapped-site --project='News Site' --dry-run
+lando create ./starter mapped-site --project='News Site'
+```
+
+`templates:describe` now lists only the site title as a question. Check `mapped-site/README.md` for `# News Site` and `mapped-site/news_site.info.yml` for `name: 'news_site'`.
+
+Unmapped questions keep their step-qualified addresses. A mapping can be a literal or an expression using the parent's answers and values. Match the child's question type (for example, `true` for a confirmation or a list for a multiselect). If validation fails, fix the parent answer or mapping; a mapped question cannot be overridden.
 
 ## Preview a Git template
 

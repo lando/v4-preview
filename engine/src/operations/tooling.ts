@@ -45,6 +45,7 @@ import {
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { materializeLandofileScopesForPlan } from "../planner/landofile-scopes.ts";
+import { scratchNamedLandofile } from "../scratch-app/identity.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
@@ -174,7 +175,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   const landofileRoot = loadedLandofile.context.appRoot;
   const serviceScoped = yield* materializeLandofileScopesForPlan(
     {
-      landofile: loadedLandofile,
+      landofile: inlineScratch ? scratchNamedLandofile(loadedLandofile, plan.id) : loadedLandofile,
       appRoot: landofileRoot,
       landofilePath: join(landofileRoot, LANDOFILE_NAME),
       globalConfig,

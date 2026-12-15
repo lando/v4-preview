@@ -5,9 +5,59 @@ import { join } from "node:path";
 import { Effect } from "effect";
 
 import { preparePluginAuthoring, sdkVendorFileName } from "../../src/plugins/authoring-kit";
+import { stageWorkspaceFiles } from "../../src/plugins/authoring-kit/stage-workspace-files";
 import { createSourceKit, managedPackageJson } from "./fixtures/authoring-kit-fixture";
 
 describe("plugin authoring install", () => {
+  test("drains at most eight workspace writes and reports the first input error", async () => {
+    const files = Array.from({ length: 9 }, (_, i) => ({ path: `nm/pkg/file-${i}` }));
+    const first = Promise.withResolvers<void>();
+    const later = Promise.withResolvers<void>();
+    const last = Promise.withResolvers<void>();
+    const started: string[] = [];
+    const firstError = new Error("first in payload");
+    const staging = stageWorkspaceFiles(files, (file) => {
+      started.push(file.path);
+      if (started.length === 2) return first.promise;
+      if (started.length === 5) return later.promise;
+      return last.promise;
+    });
+    let finished = false;
+    const outcome = staging.catch((error: unknown) => {
+      finished = true;
+      return error;
+    });
+    expect(started).toEqual(files.slice(0, 8).map(({ path }) => path));
+    later.reject(new Error("first to fail"));
+    first.reject(firstError);
+    await Bun.sleep(0);
+    expect(finished).toBe(false);
+    last.resolve();
+    expect(await outcome).toBe(firstError);
+    expect(started).toHaveLength(8);
+  });
+
+  test.each([
+    ["nm/pkg/a", "nm/pkg/a"],
+    ["nm/pkg/A", "nm/pkg/a"],
+    ["nm/pkg/a", "nm/pkg/a/b"],
+    ["nm/Pkg/a", "nm/pkg/b"],
+    ["nm/pkg/a", "nm/pkg/nested/../a"],
+    ["nm/pkg/file-long-name", "nm/pkg/FILE-L~1"],
+    ["nm/pkg/name", "nm/pkg/CON.txt"],
+  ])("stages overlapping paths %s and %s in input order", async (first, second) => {
+    const release = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const staging = stageWorkspaceFiles([{ path: first }, { path: second }], async ({ path }) => {
+      writes.push(path);
+      await release.promise;
+    });
+    expect(writes).toEqual([first]);
+    release.resolve();
+    await staging;
+    expect(writes).toEqual([first, second]);
+  });
+
   test("leaves a project without Lando's SDK pin alone", async () => {
     // Given: a project that declares the SDK from the registry, not from Lando's vendor directory.
     const root = await mkdtemp(join(tmpdir(), "authoring-unmanaged-"));

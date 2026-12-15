@@ -17,7 +17,7 @@ services:
       - cache
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --reload]
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
       REDIS_URL: redis://cache:6379/0
 tooling:
   pip:

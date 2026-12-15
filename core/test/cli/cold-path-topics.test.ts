@@ -118,7 +118,8 @@ describe("cold-path topic and all help", () => {
     // Then
     expect(help).toContain("plugin:add");
     expect(help).toContain("AUTHORING");
-    expect(help).toContain("plugin:new");
+    expect(help).not.toContain("plugin:new");
+    expect(help).toContain("plugin:build");
     expect(help).not.toContain("meta:events:follow");
   });
 

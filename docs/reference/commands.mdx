@@ -667,7 +667,7 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `destination` | New or empty output directory. |
-| `template` | Local directory or Git locator with optional ref and subdirectory. |
+| `template` | Bundled template ID, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
@@ -1467,29 +1467,6 @@ Arguments:
 | --- | --- |
 | `path` | Plugin authoring directory to link (defaults to cwd). |
 
-## `lando meta:plugin:new`
-
-Scaffold a new plugin from a built-in template (authoring command).
-
-
-Arguments:
-
-| Argument | Description |
-| --- | --- |
-| `destination` | Destination directory. |
-| `name` | New plugin package name. |
-
-Flags:
-
-| Flag | Description |
-| --- | --- |
-| `--answer` | Scaffold answer in key=value form (repeatable). |
-| `--answers` | Path to a JSON answers file. |
-| `--cspace` | Contribution namespace used by the scaffold. |
-| `--description` | Plugin description. |
-| `--no-interactive` | Never prompt; name, template, cspace, and description must be supplied. |
-| `--template` | Bundled plugin template id. (one of `service-type`, `provider`, `tooling-engine`, `template-engine`, `route-filter`, `config-translator`, `recipe`, `bare`) |
-
 ## `lando meta:plugin:publish`
 
 Publish the current plugin (authoring command).
@@ -1679,7 +1656,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `template` | Local template directory. |
+| `template` | Bundled template ID or local template directory. |
 
 ## `lando meta:templates:list`
 
@@ -1698,7 +1675,7 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `destination` | Output directory. |
-| `template` | Local template directory. |
+| `template` | Bundled template ID or local template directory. |
 
 Flags:
 

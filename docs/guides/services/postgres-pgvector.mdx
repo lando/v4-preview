@@ -23,7 +23,7 @@ services:
   app:
     type: "python:3.12"
     environment:
-      DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ services.db.creds.password }}@db:5432/{{ services.db.creds.database }}"
+      DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ url.encodeComponent(services.db.creds.password) }}@db:{{ services.db.port }}/{{ services.db.creds.database }}"
 tooling:
   uv:
     service: app
@@ -53,7 +53,7 @@ lando start
 lando psql -c 'SELECT version();'
 ```
 
-The `pg18` tag tracks Postgres 18; patch and extension versions can change. `db` has an internal TCP listener and no published host port, so `lando info` lists no Host connection for it. Its App Network connection is a Postgres URI with the user and database but no password, `postgresql://lando@db:5432/pgvector-demo`. `app` reaches it at `db:5432`, which is what `DATABASE_URL` points at. `lando info` never prints the password, so build the full URL from the resolved credential expressions above instead of copying it.
+The `pg18` tag tracks Postgres 18; patch and extension versions can change. `db` has an internal TCP listener and no published host port, so `lando info` lists no Host connection for it. With the defaults, its App Network connection is `postgresql://lando@db:5432/pgvector-demo`, a URI without a password. `DATABASE_URL` uses `db`'s credentials and follows its `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why the URL encodes the password.
 
 ## Enable the extension
 

@@ -102,6 +102,7 @@ steps:
   }, 60_000);
 
   test.each([
+    ["plugin child", "steps:\n  - id: add-plugin\n    template: plugin", "must be created directly"],
     ["missing parent", "extends: no-such-bundled-template", "No bundled parent template is named"],
     ["local parent", "extends: ./other", "Expected one bundled template ID"],
     ["multiple parents", "extends: [drupal-module, another]", "extends:"],

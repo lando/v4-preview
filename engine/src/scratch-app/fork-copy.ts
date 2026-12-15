@@ -11,16 +11,23 @@ import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
 import type { DataMover, EventService, ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import type { AdmittedScratchConfigSource } from "./config-source.ts";
 import type { prepareForkAuthorDependencies } from "./fork-author-dependencies.ts";
 import { DEFAULT_SCRATCH_EXCLUDES } from "./fork-author-layout.ts";
 import { scratchForkCopyWarnings } from "./fork-copy-warning.ts";
 import { explainExcludedForkInputs } from "./fork-input-exclusions.ts";
 import { type ForkExcludeRule, type ForkPolicy, verifyScratchForkPolicy } from "./fork-policy.ts";
 import type { AdmittedFork } from "./fork-source.ts";
-import { compileScratchForkRoot, selectCopiedScratchRoot } from "./landofile.ts";
+import { compileScratchConfig, compileScratchForkRoot, selectCopiedScratchRoot } from "./landofile.ts";
+
+type WorkspaceCopySource = {
+  readonly appRoot: string;
+  readonly lockfile?: string;
+  readonly layers?: readonly { readonly filePath: string }[];
+};
 
 const copyScratchFork = Effect.fnUntraced(function* (
-  source: Effect.Success<ReturnType<typeof selectLandofileRoot>>,
+  source: WorkspaceCopySource,
   target: {
     readonly root: AbsolutePath;
     readonly policy: ForkPolicy;
@@ -34,7 +41,7 @@ const copyScratchFork = Effect.fnUntraced(function* (
     readonly runner: typeof ProcessRunner.Service | undefined;
   },
 ) {
-  const { appRoot, lockfile, layers } = source;
+  const { appRoot, lockfile, layers = [] } = source;
   const { root, admitted } = target;
   const omitted = new Set(
     target.omitLocalOverrides
@@ -43,7 +50,8 @@ const copyScratchFork = Effect.fnUntraced(function* (
           .flatMap(({ yamlPath, typescriptPath }) => [basename(yamlPath), basename(typescriptPath)])
       : [],
   );
-  const selectedFiles = [basename(lockfile), ...layers.map(({ filePath }) => basename(filePath))];
+  const selectedFiles = layers.map(({ filePath }) => basename(filePath));
+  if (lockfile !== undefined) selectedFiles.unshift(basename(lockfile));
   const protectedFiles = new Set(selectedFiles);
   const explicitRules: readonly ForkExcludeRule[] = [
     ...target.policy.rules,
@@ -167,9 +175,50 @@ const copyScratchFork = Effect.fnUntraced(function* (
   return { edges: prepared?.edges, findRule, result };
 });
 
+export const materializeScratchConfig = Effect.fnUntraced(function* (
+  request: {
+    readonly admittedSource: AdmittedScratchConfigSource;
+    readonly config: Parameters<typeof compileScratchConfig>[0];
+    readonly destination: AbsolutePath;
+    readonly policy: ForkPolicy;
+    readonly excludes: readonly string[];
+    readonly inputs: LandofileRuntimeInputs;
+  },
+  services: Parameters<typeof copyScratchFork>[2] & {
+    readonly events: Pick<typeof EventService.Service, "publish">;
+  },
+) {
+  const { admittedSource, config, destination, policy, excludes, inputs } = request;
+  const { result } = yield* copyScratchFork(
+    { appRoot: admittedSource.root },
+    {
+      root: destination,
+      policy,
+      excludes,
+      omitLocalOverrides: true,
+      admitted: undefined,
+      verify: admittedSource.verify,
+    },
+    services,
+  ).pipe(
+    Effect.provideService(OperationDiscovery, {
+      cwd: admittedSource.root,
+      // The guarded transfer checks source ownership without looking for Landofiles.
+      resolver: {
+        resolve: async (cwd) =>
+          cwd === admittedSource.root
+            ? { kind: "found", cwd, directory: admittedSource.root }
+            : { kind: "stopped", cwd, directory: cwd, reason: "excluded" },
+      },
+    }),
+  );
+  yield* publishCommandWarnings(scratchForkCopyWarnings(result), { events: services.events });
+  return yield* compileScratchConfig(config, destination, inputs);
+});
+
 export const materializeScratchFork = Effect.fnUntraced(function* (
   request: {
-    readonly source: Parameters<typeof copyScratchFork>[0];
+    readonly source: Effect.Success<ReturnType<typeof selectLandofileRoot>>;
     readonly copy: Parameters<typeof copyScratchFork>[1];
     readonly inputs: LandofileRuntimeInputs;
   },
