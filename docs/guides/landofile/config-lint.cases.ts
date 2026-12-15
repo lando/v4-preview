@@ -6,7 +6,7 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 export const cases: readonly GuideCase[] = [
   {
     id: "literal-shell-parameter",
-    reason: "Verify warnings keep lint valid and apply only to whole bare service environment values.",
+    reason: "Verify environment-value warnings keep lint valid and apply only to whole bare values.",
     tags: ["lint"],
     layer: "scenario",
     run: (context) =>
@@ -57,7 +57,7 @@ services:
           expect(result.file).toBe(fragment);
           expect(result.violations).toEqual([
             expect.objectContaining({
-              rule: "env.literal-shell-parameter",
+              rule: "landofile.literal-shell-parameter",
               severity: "warning",
               scopes: ["fragment"],
               source: { file: fragment, layer: "canonical", path },
@@ -73,6 +73,66 @@ services:
           expect(config.exitCode, config.stdout).toBe(0);
           expect(JSON.parse(config.stdout).result.landofile.services.web.environment).toEqual(resolved);
         }
+      }),
+  },
+  {
+    id: "compose-field-literal-shell-parameter",
+    reason:
+      "Bare Compose variables in service name and path fields warn with a whole-value rewrite that loads as intended.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const landofile = join(context.testDir, ".lando.yml");
+        const env = { NODE_VERSION: "22", PORT: "8099" };
+        const write = (service: string) =>
+          Effect.promise(() =>
+            Bun.write(
+              landofile,
+              `name: compose-fields\nservices:\n  web:\n    type: lando\n    command: sleep infinity\n${service}\n`,
+            ),
+          );
+        const lint = () => context.runCli("lando app:config:lint --format=json", { env });
+        yield* write(
+          '    image: node:$NODE_VERSION\n    volumes:\n      - $PWD/data:/data\n    ports:\n      - "$PORT:80"',
+        );
+        const warned = yield* lint();
+        expect(warned.exitCode).toBe(1);
+        expect(JSON.parse(warned.stdout).result.violations).toEqual([
+          expect.objectContaining({
+            rule: "landofile.validation",
+            severity: "error",
+            path: ["services", "web", "ports", 0],
+            suggestion:
+              'Lando reads $PORT as literal text. Write "{{ env.PORT }}:80" to read the host value.',
+          }),
+          expect.objectContaining({
+            rule: "landofile.literal-shell-parameter",
+            severity: "warning",
+            path: ["services", "web", "image"],
+            message: "`$NODE_VERSION` is literal text here. Lando does not expand it.",
+            suggestion: `If you meant your host's value, write "node:{{ env.NODE_VERSION }}".`,
+          }),
+          expect.objectContaining({
+            rule: "landofile.literal-shell-parameter",
+            severity: "warning",
+            path: ["services", "web", "volumes", 0],
+            suggestion: `If you meant a path in your app directory, write "./data:/data".`,
+          }),
+        ]);
+        yield* write(
+          '    image: "node:{{ env.NODE_VERSION }}"\n    volumes:\n      - "./data:/data"\n    ports:\n      - "{{ env.PORT }}:80"',
+        );
+        const repaired = yield* lint();
+        expect(repaired.exitCode, repaired.stdout).toBe(0);
+        expect(JSON.parse(repaired.stdout).result).toMatchObject({ valid: true, violations: [] });
+        const config = yield* context.runCli("lando app:config --format=json", { env });
+        expect(config.exitCode, config.stdout).toBe(0);
+        expect(JSON.parse(config.stdout).result.landofile.services.web).toMatchObject({
+          image: "node:22",
+          volumes: [{ type: "bind", source: "./data", target: "/data" }],
+          ports: [{ target: 80, published: 8099 }],
+        });
       }),
   },
   {
@@ -99,7 +159,7 @@ services:
           valid: false,
           violations: expect.arrayContaining([
             expect.objectContaining({
-              rule: "env.literal-shell-parameter",
+              rule: "landofile.literal-shell-parameter",
               severity: "warning",
               source: expect.objectContaining({ file: landofile }),
             }),

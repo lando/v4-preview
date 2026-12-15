@@ -1,7 +1,7 @@
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeRejections } from "./compose/rejections.ts";
-import { envShellParameterWarnings } from "./lint-env-shell-parameter.ts";
+import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import type { SourceDocument } from "./provenance.ts";
@@ -96,6 +96,6 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
         [source],
       ),
     ),
-    ...envShellParameterWarnings(source),
+    ...literalShellParameterWarnings(source, issues),
   ];
 };
