@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { isDesiredTarget } from "@lando/landofile/app-resolution";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type {
@@ -124,18 +125,15 @@ export const destroyAppForTarget = Effect.fn("AppOperation.destroyForTarget")(fu
         ...target.app,
         id: placement.plan?.id ?? placement.superseded[0]?.id ?? target.app.id,
       };
-      const resolution: TeardownResolution =
-        target.landofile === undefined
-          ? {
-              kind: "applied",
-              target,
-              ownership: yield* registry
-                .resolveTeardownEvidence(target.root, app)
-                .pipe(
-                  Effect.map((evidence) => (evidence.kind === "absent" ? [] : (evidence.ownership ?? []))),
-                ),
-            }
-          : yield* teardownResolutionAt(target.root, true, () => Effect.succeed(target), app);
+      const resolution: TeardownResolution = !isDesiredTarget(target)
+        ? {
+            kind: "applied",
+            target,
+            ownership: yield* registry
+              .resolveTeardownEvidence(target.root, app)
+              .pipe(Effect.map((evidence) => (evidence.kind === "absent" ? [] : (evidence.ownership ?? [])))),
+          }
+        : yield* teardownResolutionAt(target.root, true, () => Effect.succeed(target), app);
       const result = yield* runTeardown(resolution, options ?? {}, { desired: Effect.succeed(target) });
       yield* afterSuccess ?? Effect.void;
       return result;

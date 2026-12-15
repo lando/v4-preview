@@ -67,6 +67,10 @@ export interface AppliedAppTarget extends ResolvedAppTargetBase {
 
 export type ResolvedAppTarget = DesiredAppTarget | AppliedAppTarget;
 
+/** Plan provenance is independent of whether the target carries a Landofile. */
+export const isDesiredTarget = (target: ResolvedAppTarget): target is DesiredAppTarget =>
+  target.phase !== "applied";
+
 export const userAppRef = (plan: Pick<AppPlan, "id" | "root">): AppRef => ({
   kind: "user",
   id: plan.id,

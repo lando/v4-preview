@@ -675,6 +675,10 @@ declare const AppBrand: unique symbol;
  * and is opaque/branded so hosts consume handles but do not implement this
  * interface structurally.
  *
+ * A Landofile-backed handle uses its captured hooks. Resolve the app again to
+ * pick up edits. A handle resolved from applied state has no captured hooks;
+ * teardown only uses hooks replanned from a Landofile matching that app.
+ *
  * One-shot methods have `R = never` after binding because the handle already
  * carries the runtime. Methods that expose live resources (`exec`, `tooling`,
  * foreground `share`, `logs`, `events.subscribe`) keep `Scope.Scope` in `R` so

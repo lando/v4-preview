@@ -526,27 +526,30 @@ const orphanGroup = (input: {
 });
 
 describe("applied-state teardown", () => {
-  test("Landofile-backed handle destroy preserves orphan evidence", async () => {
-    await withTempRoot(async (root) => {
-      const desired = planAt(root);
-      const harness = makeLayer({
-        desiredPlan: desired,
-        orphans: [orphanGroup({ root, services: ["web"], volumes: ["data"] })],
+  test.each([false, true])(
+    "desired handle destroy preserves orphan evidence (Landofile attached: %s)",
+    async (attached) => {
+      await withTempRoot(async (root) => {
+        const desired = planAt(root);
+        const harness = makeLayer({
+          desiredPlan: desired,
+          orphans: [orphanGroup({ root, services: ["web"], volumes: ["data"] })],
+        });
+        const result = await Effect.runPromise(
+          destroyAppForTarget(
+            { volumes: true, yes: true },
+            {
+              ...targetFor(desired),
+              ...(attached ? { landofile: literalTestLandofile({ name: desired.name, services: {} }) } : {}),
+            },
+          ).pipe(Effect.provide(harness.layer)),
+        );
+        expect(result.servicesDestroyed).toEqual(["web"]);
+        expect(harness.removedVolumes.map((volume) => volume.store)).toEqual(["data"]);
+        expect(harness.destroyCalls).toEqual([]);
       });
-      const result = await Effect.runPromise(
-        destroyAppForTarget(
-          { volumes: true, yes: true },
-          {
-            ...targetFor(desired),
-            landofile: literalTestLandofile({ name: desired.name, services: {} }),
-          },
-        ).pipe(Effect.provide(harness.layer)),
-      );
-      expect(result.servicesDestroyed).toEqual(["web"]);
-      expect(harness.removedVolumes.map((volume) => volume.store)).toEqual(["data"]);
-      expect(harness.destroyCalls).toEqual([]);
-    });
-  });
+    },
+  );
 
   test("destroy with an explicit provider resolves ambiguous applied state and retains volumes", async () => {
     await withTempRoot(async (root) => {
@@ -584,6 +587,23 @@ describe("applied-state teardown", () => {
       // Then
       expect(result).toMatchObject({ _tag: "Failure", failure: corruptInventory });
       expect(harness.mutationOrder).toEqual([]);
+    });
+  });
+
+  test("desired handle stop uses orphan evidence without an attached Landofile", async () => {
+    await withTempRoot(async (root) => {
+      const desired = planAt(root);
+      const harness = makeLayer({
+        desiredPlan: desired,
+        orphans: [orphanGroup({ root, services: ["web"] })],
+      });
+      const result = await Effect.runPromise(
+        stopAppForTarget(undefined, targetFor(desired)).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+      expect(harness.removalAttempts).toEqual([{ service: "web", containerId: "container-web" }]);
+      expect(harness.destroyTargets).toEqual([]);
+      expect(harness.desiredLoads).toEqual([]);
     });
   });
 
