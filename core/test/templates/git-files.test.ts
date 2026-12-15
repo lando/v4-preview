@@ -138,6 +138,7 @@ test.each([
   "steps:\n  - when: 'false'\n    files: {}\n",
   "steps:\n  - files: {}\n  - files: {}\n",
   "steps:\n  - message: ignored\n",
+  "steps:\n  - id: module\n    template: drupal-module\n",
   "extends: drupal-module\n",
   "lando:\n  recipe: lamp\n",
   "checks: []\n",

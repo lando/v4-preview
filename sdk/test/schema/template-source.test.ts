@@ -29,6 +29,15 @@ describe("standalone template author source", () => {
       ],
       steps: [
         { id: "base", group: "setup", when: "{{ true }}", files: {} },
+        {
+          id: "module",
+          template: "drupal-module",
+          instance: "news",
+          when: "{{ true }}",
+          group: "setup",
+          answers: { project: "{{ lower(answers.name) }}", enabled: true, count: 2, options: ["first", 2] },
+        },
+        { id: "sidebar", template: "drupal-module", instance: "sidebar" },
         { id: "welcome", group: "setup", message: "Welcome {{ answers.name }}" },
       ],
     } satisfies typeof TemplateSource.Encoded;
@@ -58,6 +67,7 @@ describe("standalone template author source", () => {
     const artifact = getJsonSchema("TemplateSource");
     expect(artifact).toHaveProperty("$defs.TemplateFileStepSource");
     expect(artifact).toHaveProperty("$defs.TemplateMessageStepSource");
+    expect(artifact).toHaveProperty("$defs.TemplateApplicationStepSource");
     expect(artifact).not.toHaveProperty("$defs.ComposedTemplateFileStep");
     expect(artifact).not.toHaveProperty("$defs.ComposedTemplateMessageStep");
   });
@@ -97,6 +107,15 @@ describe("standalone template author source", () => {
     { version: "01.2.3" },
     { version: "1.2.3-rc.01" },
     { version: "1.2.3-01+build" },
+    { steps: [{ template: "drupal-module" }] },
+    { steps: [{ id: "a.b", template: "drupal-module" }] },
+    { steps: [{ id: "module", template: "./other" }] },
+    { steps: [{ id: "module", template: "drupal-module", instance: "" }] },
+    { steps: [{ id: "module", template: "drupal-module", answers: { project: null } }] },
+    { steps: [{ id: "module", template: "drupal-module", answers: { "other.project": "name" } }] },
+    { steps: [{ id: "module", template: "drupal-module", answers: { project: { value: "name" } } }] },
+    { steps: [{ id: "module", template: "drupal-module", path: "subdir" }] },
+    { steps: [{ id: "module", template: "drupal-module", files: {} }] },
     { steps: [{ files: {}, message: "Two kinds" }] },
     { steps: [{ files: { directory: "" } }] },
     { steps: [{ message: "Hello", before: "base" }] },

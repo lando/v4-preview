@@ -315,11 +315,11 @@ If you are looking for a public surface or policy:
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands | 21 | §23.2 |
 | `SourceLocator` grammar and the reviewed source index | 21 | §23.3 |
-| Template manifest, questions, per-question flags, and secret answers | 21 | §23.4 + §23.5 |
+| Template manifest, questions, per-question flags, nested answer addresses, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
 | Step kinds, the `command` step allowlist, and step environments | 21 | §23.7 + §23.8 |
 | Template Lando part: wrapped recipe, fragments, and include edits | 21 | §23.9 |
-| Template inheritance, nested templates, requirements, and instances | 21 | §23.10 |
+| Template inheritance, nested templates, answer mappings, effective step IDs, requirements, and instances | 21 | §23.10 |
 | Template consent, runnable digest, and trust reasons | 21 | §23.11 |
 | Run lifecycle, snapshots, resume, and rollback | 21 | §23.12 |
 | Template plugin contributions and persistence | 21 | §23.14 + §23.15 |
