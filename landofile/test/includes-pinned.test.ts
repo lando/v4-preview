@@ -236,7 +236,7 @@ test("selector changes reject offline update without acquisition or lock writes"
   const updateError = await Effect.runPromise(
     Effect.flip(updateAuthoredIncludes({ ...input, noNetwork: true })),
   );
-  expect(updateError).toMatchObject({ _tag: "LandofileIncludeError", kind: "source-unresolved" });
+  expect(updateError).toMatchObject({ _tag: "LandofileIncludeError", kind: "offline-miss" });
   expect(calls).toEqual([]);
   expect(writes).toBeLessThanOrEqual(1);
   expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);

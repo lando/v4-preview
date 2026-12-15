@@ -161,7 +161,7 @@ export const readPinnedFragment = async (
       throw includeError({
         message: `${offlineLabel}: no matching pinned cache for ${entry.source} at requested selector ${selectorLabel(version)}.`,
         source: entry.source,
-        kind: "source-unresolved",
+        kind: "offline-miss",
         remediation: offlineRemediation,
       });
     if (ctx.mode === "verify") {
@@ -194,7 +194,7 @@ export const readPinnedFragment = async (
         throw includeError({
           message: `${offlineLabel}: cached fragment for ${entry.source} at requested selector ${selectorLabel(version)} is missing.`,
           source: entry.source,
-          kind: "fetch-failed",
+          kind: "offline-miss",
           remediation: offlineRemediation,
         });
       snapshot = await layout.acquire(locked.resolved, { repair: false });
