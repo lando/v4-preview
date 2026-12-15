@@ -120,7 +120,7 @@ describe("mean decomposition", () => {
       "sha256:494be86d9ac5c547086e9ad5a231f926852ada98db9dcd88412765bf0ca92cdb",
     );
     expect(recipeAssetDigest(MEAN_SERVER_JS)).toBe(
-      "sha256:540dfe82273a2308d18fe047c50788e950147abe7b970fab40d1738df4a9c9a9",
+      "sha256:c74f85eb2a02be9025f4b79b12c28e0b98f94f0e6540e8107302a7c2f9950ae3",
     );
   });
 
