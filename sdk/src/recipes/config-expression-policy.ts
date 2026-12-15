@@ -11,12 +11,8 @@ import {
   loweredSecretRefusal,
   servicePortExpression,
 } from "../landofile/execution-sites.ts";
-import {
-  eligibleBindingPath,
-  secretCommandBinding,
-  secretReferenceSite,
-} from "../landofile/secret-binding-sites.ts";
-import { formatValidationIssuePath } from "../schema/validation-issue-path.ts";
+import { eligibleBindingPath, secretReferenceSite } from "../landofile/secret-binding-sites.ts";
+import { secretCommandAdvice } from "../landofile/secret-command-advice.ts";
 
 const secretSite = (template: ExpressionTemplate, path: readonly (string | number)[]) => {
   if (template.segments.some((segment) => segment.kind === "SecretRefSegment"))
@@ -51,17 +47,16 @@ export const recipeConfigExpressionPolicy = (
   };
 };
 
+/** Refuses a direct reference in a shell position a lowered command site cannot substitute, with the advice loading gives. */
 export const recipeSecretContextRefusal = (
   template: ExpressionTemplate,
   path: readonly (string | number)[],
 ): { readonly message: string; readonly suggestion: string } | undefined => {
-  if (!template.segments.some((segment) => segment.kind === "SecretRefSegment")) return undefined;
-  const command = secretCommandBinding(path);
-  const context = command === undefined ? undefined : loweredSecretRefusal(template);
-  if (command === undefined || context === undefined) return undefined;
-  const env = formatValidationIssuePath(command.env);
-  return {
-    message: `Secret references are not supported in ${context}.`,
-    suggestion: `Move the reference into an ordinary command word or quoted string, or ${command.objectForm ? "use the object form, " : ""}set ${env}.<NAME> to the reference and read "$NAME" in the command.`,
-  };
+  const references = template.segments.flatMap((segment) =>
+    segment.kind === "SecretRefSegment" ? [segment.name] : [],
+  );
+  const suggestion = references.length === 0 ? undefined : secretCommandAdvice(path, references);
+  const context = suggestion === undefined ? undefined : loweredSecretRefusal(template);
+  if (suggestion === undefined || context === undefined) return undefined;
+  return { message: `Secret references are not supported in ${context}.`, suggestion };
 };

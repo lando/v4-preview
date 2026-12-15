@@ -112,3 +112,4 @@ export {
   secretCommandBinding,
   secretReferenceSite,
 } from "./secret-binding-sites.ts";
+export { secretCommandAdvice, secretVariableNames } from "./secret-command-advice.ts";

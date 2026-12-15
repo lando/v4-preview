@@ -285,3 +285,37 @@ test.each([
     expect(result).toEqual({ compiler: admitted, snapshot: admitted, loader: admitted });
   },
 );
+
+test.each([
+  ["a tooling cmd", { tooling: { deploy: { cmd: `echo ok # ${secretRef}` } } }],
+  ["a string task shorthand", { tooling: { deploy: `cat <<EOF\n${secretRef}\nEOF` } }],
+  ["a cmds entry cmd", { tooling: { deploy: { cmds: [{ cmd: `echo ok # ${secretRef}` }] } } }],
+  [
+    "a tooling var sh",
+    { tooling: { deploy: { cmd: "echo", vars: { T: { sh: `echo ok # ${secretRef}` } } } } },
+  ],
+  ["an event step shorthand", { events: { "post-start": [`echo ok # ${secretRef}`] } }],
+  ["an event step defer", { events: { "post-start": [{ defer: `echo ok # ${secretRef}` }] } }],
+] as const)(
+  "recipe compiler and loader give the same advice for a refused reference in %s",
+  async (_label, config) => {
+    // When
+    const recipe = { id: "example", title: "Example", description: "Example", version: "1.0.0", config };
+    const compiled = compileRecipeSource(recipe, { sourceKind: "local", packageName: "example", assets: [] });
+    const loaded = await Effect.runPromise(
+      Effect.flip(
+        resolveLandofileLoadExpressions({
+          value: { name: "probe", ...config },
+          source,
+          policy: DEFAULT_LANDOFILE_LOAD_POLICY,
+        }),
+      ),
+    );
+    // Then
+    if (Result.isSuccess(compiled)) throw new Error("Expected the recipe compiler to refuse");
+    expect(loaded).toBeInstanceOf(LandofileValidationError);
+    expect(compiled.failure.issues.map((issue) => issue.suggestion)).toEqual(
+      loaded instanceof LandofileValidationError ? loaded.issues.map((issue) => issue.suggestion) : [],
+    );
+  },
+);

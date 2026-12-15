@@ -1,6 +1,9 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { SECRET_BINDING_SITES_SUGGESTION, secretCommandBinding } from "@lando/sdk/landofile";
-import type { ExecutionSiteMatch } from "@lando/sdk/landofile/execution-sites";
+import {
+  SECRET_BINDING_SITES_SUGGESTION,
+  secretCommandAdvice,
+  secretVariableNames,
+} from "@lando/sdk/landofile";
 import { executionSiteAt, isServiceDotenvValuePath } from "@lando/sdk/landofile/execution-sites";
 import { type LandofileLayer, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { valueAtPath } from "./validation-suggestions.ts";
@@ -20,36 +23,10 @@ interface UnsupportedSecretReferenceInput {
 }
 
 const list = (values: readonly string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(values);
-const usableName = (candidate: unknown): candidate is string =>
-  typeof candidate === "string" &&
-  /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate) &&
-  candidate !== "LANDO" &&
-  candidate !== "__proto__" &&
-  !candidate.startsWith("LANDO_");
 
-const secretVariableNames = (
-  input: { readonly value: string; readonly references: readonly string[] },
-  path: ValidationIssuePath,
-  site: ExecutionSiteMatch["site"] | undefined,
-): ReadonlyMap<string, string> => {
-  const names = new Map<string, string>();
-  const used = new Set<string>();
-  const key = typeof path.at(-1) === "number" ? input.value.slice(0, input.value.indexOf("=")) : path.at(-1);
-  for (const reference of new Set(input.references)) {
-    const candidates = site === "build-arg" ? [key, reference] : [reference];
-    let name = candidates.find(
-      (candidate): candidate is string => usableName(candidate) && !used.has(candidate),
-    );
-    if (name === undefined) {
-      let index = 1;
-      while (used.has(index === 1 ? "SECRET" : `SECRET_${index}`)) index++;
-      name = index === 1 ? "SECRET" : `SECRET_${index}`;
-    }
-    names.set(reference, name);
-    used.add(name);
-  }
-  return names;
-};
+/** A build argument's own key is the preferred variable name for its first reference. */
+const buildArgKey = (input: { readonly value: string }, path: ValidationIssuePath): unknown =>
+  typeof path.at(-1) === "number" ? input.value.slice(0, input.value.indexOf("=")) : path.at(-1);
 
 export const unsupportedSecretReference = (
   input: UnsupportedSecretReferenceInput,
@@ -61,18 +38,20 @@ export const unsupportedSecretReference = (
   const match = executionSiteAt(path);
   const site = match?.site;
   const relative = match?.relativePath ?? [];
-  const names = secretVariableNames(input, path, site);
+  const names = secretVariableNames(
+    input.references,
+    site === "build-arg" ? buildArgKey(input, path) : undefined,
+  );
   const environmentNames = [...names.values()];
   const name = list(environmentNames);
   const shell = list(environmentNames.map((name) => `$${name}`));
-  const referenceLabel = names.size > 1 ? "references" : "reference";
-  const binding = `\${secret:...} ${referenceLabel}`;
+  const binding = `\${secret:...} ${names.size > 1 ? "references" : "reference"}`;
   const service = `services.${path[1]}`;
   const tooling = `tooling.${path[1]}`;
-  const event = formatValidationIssuePath(["events", String(path[1]), Number(path[2])]);
   const bindings = (parent: string) => list(environmentNames.map((name) => `${parent}.${name}`));
-  const command = secretCommandBinding(path);
-  const commandEnv = command === undefined ? undefined : formatValidationIssuePath(command.env);
+  const commandAdvice = {
+    suggestion: secretCommandAdvice(path, input.references) ?? SECRET_BINDING_SITES_SUGGESTION,
+  };
   const afterStart = `Set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add a step to ${service}.build.app and write ${shell} in it; the step runs in the started container and reads it from the container environment.`;
   const authoredType = valueAtPath(input.document, ["services", String(path[1]), "type"]);
   const candidateType = authoredType === undefined ? input.defaultServiceType : authoredType;
@@ -93,10 +72,9 @@ export const unsupportedSecretReference = (
       case undefined:
         return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
       case "tooling-var":
-        if (commandEnv === undefined) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
-        return {
-          suggestion: `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the var command. The var command does not receive the task's env. Set sensitive: true on the var when its output is secret.`,
-        };
+      case "tooling-task":
+      case "event-step":
+        return commandAdvice;
       case "build-arg":
         return { suggestion: afterStart, extra: " Build arguments can be recorded in image history." };
       case "build-dockerfile":
@@ -121,31 +99,13 @@ export const unsupportedSecretReference = (
           suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in the step. The step's shell reads it from the container environment.`,
         };
       }
-      case "tooling-task":
-        if (commandEnv === undefined) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
-        return {
-          suggestion: `Use the object form: set ${tooling}.cmd to this command with ${shell} in place of the ${referenceLabel}, and ${bindings(commandEnv)} to the ${binding}. The shell reads it when the task runs.`,
-        };
       case "tooling-cmd":
-      case "tooling-cmds": {
+      case "tooling-cmds":
         if (site === "tooling-cmd" && relative.length > 0)
           return {
             suggestion: `Set ${bindings(`${tooling}.env`)} to the ${binding} and read ${name} from the environment in your program, or use a string cmd that reads ${shell}. Array commands run without a shell.`,
           };
-        if (commandEnv === undefined) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
-        const step = site === "tooling-cmds" && relative[1] === "cmd";
-        return {
-          suggestion: `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the command. The shell reads it when the ${step ? "step" : "task"} runs.`,
-        };
-      }
-      case "event-step":
-        if (command === undefined || commandEnv === undefined)
-          return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
-        return {
-          suggestion: command.objectForm
-            ? `Use the object form: set ${event}.cmd to this command with ${shell} in place of the ${referenceLabel}, and ${bindings(commandEnv)} to the ${binding}. The shell reads it when the step runs.`
-            : `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the step's ${path.at(-1) === "defer" ? "deferred command" : "cmd"}.`,
-        };
+        return commandAdvice;
       case "event-lando-command":
         return {
           suggestion:

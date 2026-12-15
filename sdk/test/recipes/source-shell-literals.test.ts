@@ -217,17 +217,17 @@ test.each([
   [
     { deploy: { cmd: "echo ok # ${secret:A}" } },
     ["tooling", "deploy", "cmd"],
-    "set tooling.deploy.env.<NAME>",
+    "Set tooling.deploy.env.A to the ${secret:...} reference and write $A in the command.",
   ],
   [
     { deploy: { cmd: "echo", vars: { T: { sh: "echo ok # ${secret:A}" } } } },
     ["tooling", "deploy", "vars", "T", "sh"],
-    "set tooling.deploy.vars.T.env.<NAME>",
+    "Set tooling.deploy.vars.T.env.A to the ${secret:...} reference and write $A in the var command.",
   ],
   [
     { deploy: { cmds: [{ cmd: "echo ok # ${secret:A}" }] } },
     ["tooling", "deploy", "cmds", 0, "cmd"],
-    "set tooling.deploy.cmds[0].env.<NAME>",
+    "Set tooling.deploy.cmds[0].env.A to the ${secret:...} reference and write $A in the command. The shell reads it when the step runs.",
   ],
 ] as const)("names the binding that reaches a refused lowered command at %j", (tooling, path, binding) => {
   // When
@@ -250,7 +250,10 @@ test("names the event step env for a refused event command", () => {
     _tag: "Failure",
     failure: {
       issues: [
-        { suggestion: expect.stringContaining("use the object form, set events.post-start[0].env.<NAME>") },
+        {
+          suggestion:
+            "Use the object form: set events.post-start[0].cmd to this command with $A in place of the reference, and events.post-start[0].env.A to the ${secret:...} reference. The shell reads it when the step runs.",
+        },
       ],
     },
   });
