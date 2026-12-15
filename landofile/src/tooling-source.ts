@@ -180,7 +180,9 @@ export const loadFragment = Effect.fnUntraced(function* (
       errors: "all",
     }).pipe(
       mapFailures((cause) =>
-        validationErrorFromCause(filePath, materialized.value, cause, materialized.provenance),
+        validationErrorFromCause(filePath, materialized.value, cause, {
+          provenance: materialized.provenance,
+        }),
       ),
     );
   const acquired =
