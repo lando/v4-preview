@@ -156,22 +156,22 @@ Open [Playwright Trace Viewer](https://trace.playwright.dev/) in your host brows
 Headed runs, UI mode, and the test generator open browser windows, so they need a display. Add a `desktop` service that runs a virtual display with a web viewer, then point `e2e` at it. From the app directory on your host, run:
 
 ```sh
-lando app:config:set services.desktop '{"type":"compose","image":"theasp/novnc:latest","appMount":false,"environment":{"RUN_XTERM":"no"},"endpoints":["ui=http:8080"]}' --type json
-lando app:config:set services.e2e.environment.DISPLAY desktop:0
+lando app:config:set services.desktop '{"type":"compose","image":"selenium/standalone-chromium:155.0-20261010","appMount":false,"endpoints":["ui=http:7900"]}' --type json
+lando app:config:set services.e2e.environment.DISPLAY desktop:99
 lando start
 ```
 
-`desktop` runs an X server for display `:0`, a VNC server that mirrors it, and the noVNC web client on port 8080. With `DISPLAY` set to `desktop:0`, browsers in `e2e` draw their windows on that display over the app network. The X server accepts any client that can reach it, and the `ui` endpoint is the only one Lando plans for `desktop`, so the X port stays on the app network. The viewer has no password. With the default `router.bindAddress` of `127.0.0.1`, the viewer is reachable only from your own machine. Don't bind the router to a LAN or public address while `desktop` is up, or anyone who can reach it can see and control that desktop.
+`desktop` uses [Selenium's standalone Chromium image](https://github.com/SeleniumHQ/docker-selenium) for its display: an X server for display `:99` with a window manager, a VNC server that mirrors it, and the noVNC web client on port 7900. The image runs on amd64 and arm64 hosts, and its dated tag names one Selenium release. It also starts a Selenium server, which this setup doesn't use. With `DISPLAY` set to `desktop:99`, browsers in `e2e` draw their windows on that display over the app network.
 
-`theasp/novnc` publishes only the `latest` tag. That tag moves, so use this image for local work, not as a fixed version for a team or CI. The image is published for amd64 only. On Apple silicon or another arm64 host, `desktop` runs only if your provider emulates amd64, which Docker Desktop does on macOS and Windows. The default `lando` provider and Podman don't emulate it. Without emulation, the container engine still creates the container, and Docker warns that the image's platform doesn't match the host platform. The service then can't run the image, so `desktop` doesn't stay up and its viewer isn't available.
+The X server accepts any client that can reach it. The `ui` endpoint is the only one Lando plans for `desktop`, so the X and Selenium ports stay on the app network. The viewer asks for the image's VNC password, which is `secret`. With the default `router.bindAddress` of `127.0.0.1`, the viewer is reachable only from your own machine. Don't bind the router to a LAN or public address while `desktop` is up, or anyone who can reach it can see and control that desktop.
 
 Check that the viewer answers inside the app:
 
 ```sh
-lando exec e2e -- curl -fsS http://desktop:8080/vnc.html
+lando exec e2e -- curl -fsS http://desktop:7900/vnc.html
 ```
 
-The output is the noVNC page, with the title `noVNC`. Run `lando info`, open the `desktop` URL it prints with `/vnc.html?autoconnect=true&resize=scale` added, and you see an empty desktop. Use the URL exactly as printed; it can carry a fallback port such as `:8443`.
+The output is the noVNC page, with the title `noVNC`. Run `lando info`, open the `desktop` URL it prints with `/?autoconnect=1&resize=scale&password=secret` added, and you see an empty desktop. Use the URL exactly as printed; it can carry a fallback port such as `:8443`.
 
 Run the suite headed and watch it in that tab:
 
@@ -255,13 +255,18 @@ The Node service type mounts the app at `/app` and keeps `e2e` running with an i
       <Verify command="lando playwright test" expect={{ stdout: { regex: "1 passed" } }} />
     </Step>
     <Step name="desktop">
-      <Run command={`lando app:config:set services.desktop '{"type":"compose","image":"theasp/novnc:latest","appMount":false,"environment":{"RUN_XTERM":"no"},"endpoints":["ui=http:8080"]}' --type json`} />
-      <Run command="lando app:config:set services.e2e.environment.DISPLAY desktop:0" />
+      <Run command={`lando app:config:set services.desktop '{"type":"compose","image":"selenium/standalone-chromium:155.0-20261010","appMount":false,"endpoints":["ui=http:7900"]}' --type json`} />
+      <Run command="lando app:config:set services.e2e.environment.DISPLAY desktop:99" />
       <Run command="lando start" />
-      <Verify command="lando exec e2e -- curl -fsS http://desktop:8080/vnc.html" expect={{ stdout: { regex: "<title>noVNC</title>" } }} />
+      <Verify command="lando exec e2e -- curl -fsS http://desktop:7900/vnc.html" expect={{ stdout: { regex: "<title>noVNC</title>" } }} />
       <Run command="lando info" />
       <Fetch url="{{route:desktop}}/vnc.html" expect={{ status: 200, body: { regex: "noVNC" } }} />
     </Step>
+    <Hidden reason="Open the viewer URL the page gives, with its password, and check that noVNC connects to the desktop">
+      <Step name="viewer">
+        <Verify command="lando exec e2e -- node /app/files/viewer-check.mjs" expect={{ stdout: { regex: "viewer connected" } }} />
+      </Step>
+    </Hidden>
     <Step name="headed">
       <Verify command="lando playwright test --headed" expect={{ stdout: { regex: "1 passed" } }} />
     </Step>
