@@ -1,19 +1,13 @@
 import { canonicalImageReference } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import {
-  type MaintenanceFetch,
-  fetchWithRetry,
-  isRedirectStatus,
-  parseJsonSafe,
-  sha256Hex,
-  validateSafeHttpsUrl,
-} from "./_maintenance-http.ts";
+import { type MaintenanceFetch, isRedirectStatus, parseJsonSafe, sha256Hex } from "./_maintenance-http.ts";
+import { makeRegistryHttp, nextPageHref } from "./registry-http.ts";
 
 export const DAY_MS = 24 * 60 * 60 * 1_000;
 export const STALE_AFTER_DAYS = 90;
 const LOOKUP_DEADLINE_MS = 12 * 60 * 1_000;
-const REQUEST_TIMEOUT_MS = 8_000;
-const MAX_BLOB_REDIRECTS = 2;
+const TAG_LIST_PAGE_SIZE = 1000;
+const MAX_TAG_LIST_PAGES = 20;
 const ZERO_TIME_MS = Date.parse("0001-01-01T00:00:00Z");
 const MANIFEST_ACCEPT =
   "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
@@ -43,13 +37,6 @@ const asIndex = Schema.decodeUnknownOption(
     ),
   }),
 );
-const asToken = Schema.decodeUnknownOption(
-  Schema.Struct({
-    token: Schema.optionalKey(Schema.NonEmptyString),
-    access_token: Schema.optionalKey(Schema.NonEmptyString),
-  }),
-);
-
 export type TagLookup = {
   readonly tag: string;
 } & (
@@ -68,96 +55,50 @@ export type LookupOptions = {
   readonly deadlineMs?: number;
 };
 
-const fetchRegistry: MaintenanceFetch = (url, init) => fetch(url, init);
-
-const bearerTokenUrl = (header: string | null): URL | undefined => {
-  if (!header?.toLowerCase().startsWith("bearer ")) return undefined;
-  const fields = new Map(
-    Array.from(header.matchAll(/(\w+)=(?:"([^"]*)"|([^,\s]+))/gu), ([, key, quoted, bare]) => [
-      key,
-      quoted ?? bare,
-    ]),
-  );
-  const url = validateSafeHttpsUrl(fields.get("realm") ?? null);
-  if (url === undefined) return undefined;
-  for (const key of ["service", "scope"]) {
-    const value = fields.get(key);
-    if (value !== undefined) url.searchParams.set(key, value);
-  }
-  return url;
-};
-
 export const makeArtifactRegistry = (options: LookupOptions = {}) => {
-  const fetchImage = options.fetch ?? fetchRegistry;
   const sleep = options.sleep ?? Bun.sleep;
   const now = options.now ?? Date.now;
   const startedAt = now();
   const deadlineMs = options.deadlineMs ?? startedAt + LOOKUP_DEADLINE_MS;
-  const tokens = new Map<string, string>();
-
-  const requestText = (url: string, headers?: Headers) =>
-    fetchWithRetry(url, {
-      fetch: fetchImage,
-      sleep,
-      now,
-      deadlineMs,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      ...(headers === undefined ? {} : { headers }),
-      redirect: "manual",
-      readBody: "text",
-    });
-
-  const requestBytes = (url: string, headers?: Headers) =>
-    fetchWithRetry(url, {
-      fetch: fetchImage,
-      sleep,
-      now,
-      deadlineMs,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      ...(headers === undefined ? {} : { headers }),
-      redirect: "manual",
-      readBody: "bytes",
-    });
-
-  const authorize = async (base: string, challenge: string | null): Promise<string | undefined> => {
-    const tokenUrl = bearerTokenUrl(challenge);
-    if (tokenUrl === undefined) return undefined;
-    const result = await requestText(tokenUrl.href);
-    if (!result.ok) return undefined;
-    const decoded = asToken(parseJsonSafe(result.text ?? ""));
-    const authorized =
-      decoded._tag === "Some" ? (decoded.value.token ?? decoded.value.access_token) : undefined;
-    if (authorized !== undefined) tokens.set(base, authorized);
-    return authorized;
-  };
-
-  const getRegistryText = async (base: string, path: string, accept: string) => {
-    const url = `${base}/${path}`;
-    const headers = new Headers({ Accept: accept });
-    const token = tokens.get(base);
-    if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
-    let result = await requestText(url, headers);
-    if (!result.ok && result.status === 401) {
-      const authorized = await authorize(base, result.headers?.get("www-authenticate") ?? null);
-      if (authorized === undefined) return result;
-      headers.set("Authorization", `Bearer ${authorized}`);
-      result = await requestText(url, headers);
-    }
-    return result;
-  };
-
+  const { requestText, getRegistryUrl, getRegistryText, getRegistryBytes } = makeRegistryHttp({
+    sleep,
+    now,
+    deadlineMs,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  });
   const registryBase = (registry: string, repository: string) =>
     `https://${registry === "docker.io" ? "registry-1.docker.io" : registry}/v2/${repository}`;
 
   const listTags = async (registry: string, repository: string) => {
-    const result = await getRegistryText(registryBase(registry, repository), "tags/list", "application/json");
-    if (!result.ok) return { error: result.error };
-    const list = asTagList(parseJsonSafe(result.text ?? ""));
-    if (list._tag === "None" || list.value.name !== repository) return { error: "invalid tag list" };
-    if (!list.value.tags.length) return { error: "empty tag list" };
-    // Never treat a partial listing as evidence that the pinned tag disappeared.
-    if (result.status !== 200 || result.headers.has("link")) return { error: "incomplete tag list" };
-    return { tags: list.value.tags };
+    const base = registryBase(registry, repository);
+    const origin = new URL(base).origin;
+    const tags: string[] = [];
+    let url = `${base}/tags/list?n=${TAG_LIST_PAGE_SIZE}`;
+    for (let page = 0; page < MAX_TAG_LIST_PAGES; page++) {
+      const result = await getRegistryUrl(base, url, "application/json");
+      if (!result.ok) return { error: page === 0 ? result.error : "incomplete tag list" };
+      const list = asTagList(parseJsonSafe(result.text ?? ""));
+      if (list._tag === "None" || list.value.name !== repository) {
+        return { error: page === 0 ? "invalid tag list" : "incomplete tag list" };
+      }
+      if (result.status !== 200) return { error: "incomplete tag list" };
+      tags.push(...list.value.tags);
+      const next = nextPageHref(result.headers.get("link"));
+      if (next.kind === "invalid") return { error: "incomplete tag list" };
+      if (next.kind === "none") return tags.length === 0 ? { error: "empty tag list" } : { tags };
+      const nextUrl = URL.parse(next.href, url);
+      if (
+        nextUrl === null ||
+        nextUrl.origin !== origin ||
+        nextUrl.protocol !== "https:" ||
+        nextUrl.port !== "" ||
+        nextUrl.username !== "" ||
+        nextUrl.password !== ""
+      )
+        return { error: "incomplete tag list" };
+      url = nextUrl.href;
+    }
+    return { error: "incomplete tag list" };
   };
 
   const observe = async (ref: string) => {
@@ -223,36 +164,12 @@ export const makeArtifactRegistry = (options: LookupOptions = {}) => {
     const getVerifiedBlobJson = async (
       expectedDigest: string,
     ): Promise<{ readonly json?: unknown; readonly error?: string }> => {
-      const url = `${base}/blobs/${expectedDigest}`;
-      const headers = new Headers();
-      const token = tokens.get(base);
-      if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
-      let result = await requestBytes(url, headers);
-      if (!result.ok && result.status === 401) {
-        const authorized = await authorize(base, result.headers?.get("www-authenticate") ?? null);
-        if (authorized === undefined) return { error: "registry config authentication failed" };
-        headers.set("Authorization", `Bearer ${authorized}`);
-        result = await requestBytes(url, headers);
-      }
-      // Registries commonly redirect blobs to signed CDN URLs; follow only plain HTTPS
-      // without credentials and verify the downloaded bytes against expectedDigest below.
-      for (
-        let hops = 0;
-        !result.ok && result.status !== undefined && isRedirectStatus(result.status);
-        hops++
-      ) {
-        if (hops >= MAX_BLOB_REDIRECTS) return { error: "too many registry blob redirects" };
-        const redirectTarget = validateSafeHttpsUrl(result.headers?.get("location") ?? null);
-        if (redirectTarget === undefined) return { error: "unsafe registry blob redirect" };
-        result = await requestBytes(redirectTarget.href);
-      }
-      if (!result.ok || result.bytes === undefined) {
-        return { error: result.ok ? "image config body missing" : `registry config ${result.error}` };
-      }
-      if (`sha256:${sha256Hex(result.bytes)}` !== expectedDigest) {
+      const blob = await getRegistryBytes(base, `blobs/${expectedDigest}`);
+      if (!blob.ok) return { error: blob.error };
+      if (`sha256:${sha256Hex(blob.bytes)}` !== expectedDigest) {
         return { error: "registry config digest mismatch" };
       }
-      return { json: parseJsonSafe(new TextDecoder().decode(result.bytes)) };
+      return { json: parseJsonSafe(new TextDecoder().decode(blob.bytes)) };
     };
 
     const manifestUrl = (reference: string) =>
