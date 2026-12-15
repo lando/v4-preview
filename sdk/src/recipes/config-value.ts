@@ -1,62 +1,59 @@
-import {
-  type ExpressionAdmissionPolicy,
-  LANDOFILE_EXPRESSION_SCOPES,
-  LANDOFILE_VALUE_SCOPES,
-} from "../expressions/admission.ts";
 import type { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
-import {
-  INVOCATION_SCOPES,
-  executableExpressionPath,
-  loweredSecretRefusal,
-  servicePortExpression,
-} from "../landofile/execution-sites.ts";
-import { eligibleBindingPath, secretReferenceSite } from "../landofile/secret-binding-sites.ts";
-import { secretCommandAdvice } from "../landofile/secret-command-advice.ts";
-
-const secretSite = (template: ExpressionTemplate, path: readonly (string | number)[]) => {
-  if (template.segments.some((segment) => segment.kind === "SecretRefSegment"))
-    return secretReferenceSite(path);
-  return eligibleBindingPath(path) ? "binding" : undefined;
-};
+import { type AuthoredValueDecision, decideAuthoredValue } from "../landofile/authored-value.ts";
+import { includeEntryPath } from "../landofile/execution-site-paths.ts";
+import { isPlainRecord } from "../landofile/record.ts";
+import { suggestionForUnknownKey } from "../schema/validation-issue.ts";
 
 /**
- * What an authored recipe config string at Landofile `path` may read, for both source compilation
- * and snapshot rendering: load and plan scopes everywhere, invocation scopes at executable tooling
- * and event positions, the self `service` fact where a service process may read it, and secrets
- * where the generated Landofile admits them. A lowered command site reads `secrets` only beside a
- * direct reference, as loading requires.
+ * Recipe config cannot run `load()` or `import()`. `document` is the authored config the generated
+ * Landofile carries, as far as it is known, so advice can name a service's type or parent.
  */
-export const recipeConfigExpressionPolicy = (
-  template: ExpressionTemplate,
+export const recipeConfigValue = (
+  value: string,
   path: readonly (string | number)[],
-): ExpressionAdmissionPolicy => {
-  const self = servicePortExpression(template, path);
-  const site = secretSite(template, path);
-  return {
-    knownScopes: LANDOFILE_EXPRESSION_SCOPES,
-    admittedScopes: [
-      ...LANDOFILE_VALUE_SCOPES,
-      ...(executableExpressionPath(path) ? INVOCATION_SCOPES : []),
-      ...(self === "supported" || self === "route-fact" ? ["service"] : []),
-      ...(site !== undefined && expressionScopeMembers(template, "secrets").analyzable ? ["secrets"] : []),
-    ],
-    helpers: "pure",
-    shellParameters: "reject",
-    secretReferences: site === undefined ? "reject" : "admit",
-  };
-};
+  recipe: { readonly id: string; readonly document?: unknown; readonly unreadPayload?: boolean },
+): AuthoredValueDecision =>
+  decideAuthoredValue(value, path, {
+    filePath: `recipe:${recipe.id}`,
+    ...(recipe.document === undefined ? {} : { document: recipe.document }),
+    ...(recipe.unreadPayload === true ? { deferReadChecks: true } : {}),
+  });
 
-/** Refuses a direct reference in a shell position a lowered command site cannot substitute, with the advice loading gives. */
-export const recipeSecretContextRefusal = (
+/**
+ * Whether `entry` is an include whose payload loading never reads: its composed `when` is literally
+ * `false`. Any other `when`, an expression included, counts as read, because a payload loading
+ * refuses whenever it reads it is broken for every enabled case. An unread payload defers only the
+ * checks that hold once loading reads it (route reads, the self `service` read, deferred scopes,
+ * `extra_hosts`); it is parsed and held to every recipe restriction like any other value, so its
+ * text survives exactly as written.
+ */
+export const unreadIncludePayload = (path: readonly (string | number)[], entry: unknown): boolean =>
+  includeEntryPath(path) && isPlainRecord(entry) && entry.when === false;
+
+/** Why a recipe value may not read the recipe options it reads: a computed name, an undeclared option, or a secret one. */
+export const recipeOptionReadRefusal = (
   template: ExpressionTemplate,
-  path: readonly (string | number)[],
-): { readonly message: string; readonly suggestion: string } | undefined => {
-  const references = template.segments.flatMap((segment) =>
-    segment.kind === "SecretRefSegment" ? [segment.name] : [],
-  );
-  const suggestion = references.length === 0 ? undefined : secretCommandAdvice(path, references);
-  const context = suggestion === undefined ? undefined : loweredSecretRefusal(template);
-  if (suggestion === undefined || context === undefined) return undefined;
-  return { message: `Secret references are not supported in ${context}.`, suggestion };
+  options: Readonly<Record<string, { readonly kind: string } | undefined>>,
+): { readonly message: string; readonly suggestion?: string } | undefined => {
+  const references = expressionScopeMembers(template, "recipe");
+  if (!references.analyzable) return { message: "Recipe options must be selected by static name." };
+  for (const name of references.members) {
+    if (name === "name") continue;
+    const type = Object.hasOwn(options, name) ? options[name] : undefined;
+    if (type === undefined) {
+      const suggestion = suggestionForUnknownKey(
+        name,
+        Object.entries(options).flatMap(([key, option]) =>
+          option !== undefined && option.kind !== "secret" ? [key] : [],
+        ),
+      );
+      return {
+        message: `Expression reads undeclared recipe option '${name}'.`,
+        suggestion: suggestion ?? `Declare '${name}' under options, or read a declared option.`,
+      };
+    }
+    if (type.kind === "secret") return { message: `Expression reads secret recipe option '${name}'.` };
+  }
+  return undefined;
 };

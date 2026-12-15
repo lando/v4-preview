@@ -22,7 +22,11 @@ import {
   recipeOptionSuggestion,
   recipeSchemaIssues,
 } from "./recipe-source-error.ts";
-import { lowerSourceConfig, validateSourceConfig } from "./recipe-source-literals.ts";
+import {
+  lowerSourceConfig,
+  validateReadIncludePayloads,
+  validateSourceConfig,
+} from "./recipe-source-literals.ts";
 
 export const RECIPE_SOURCE_VARIANT_BUDGET = 256;
 
@@ -222,17 +226,21 @@ export const compileSourceLayers = (
     const layer = prepared[index];
     if (layer === undefined) {
       const json = Schema.decodeUnknownResult(LandofileSourceValue)(merged.value, { errors: "all" });
-      return Result.isFailure(json)
-        ? Result.fail(
-            recipeSchemaIssues(
-              "config-invalid",
-              json.failure.issue,
-              merged.value,
-              (path) => valueOriginAt(merged.origins, path).source,
-              "Composed configuration is not a valid source value.",
-            ),
-          )
-        : Result.mapError(lowerSourceConfig(json.success), (issue): RecipeCompileIssues => [issue]);
+      const origin = (path: Path) => valueOriginAt(merged.origins, path).source;
+      if (Result.isFailure(json))
+        return Result.fail(
+          recipeSchemaIssues(
+            "config-invalid",
+            json.failure.issue,
+            merged.value,
+            origin,
+            "Composed configuration is not a valid source value.",
+          ),
+        );
+      // Whether an include payload is read depends on the `when` this branch composes.
+      const reads = collectedIssues([...validateReadIncludePayloads(source, json.success, origin)]);
+      if (reads !== undefined) return Result.fail(reads);
+      return Result.mapError(lowerSourceConfig(json.success), (issue): RecipeCompileIssues => [issue]);
     }
     const higher = mergeValuesWithOrigins(LandofileShape, merged, layer.value);
     if (layer.condition === undefined) return visit(index + 1, higher);

@@ -6,10 +6,9 @@ import {
   SECRET_BINDING_SITES_SUGGESTION,
   SECRET_LOWERED_COMMAND_SITES,
   eligibleBindingPath,
-  secretCommandBinding,
-  secretReferenceSite,
 } from "@lando/sdk/landofile";
-import { executionSiteAt } from "@lando/sdk/landofile/execution-sites";
+import { decideAuthoredValue, executionSiteAt } from "@lando/sdk/landofile/execution-sites";
+import { formatValidationIssuePath } from "@lando/sdk/schema";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
@@ -117,21 +116,26 @@ test("the secret guide table matches the shipped binding sites in order", async 
   expect(guide, `Paste this binding-site table into the guide:\n${table}`).toContain(table);
 });
 
+const decide = (value: string, path: ReadonlyArray<string | number>) =>
+  decideAuthoredValue(value, path, { filePath: ".lando.yml" });
+
 test.each(SECRET_LOWERED_COMMAND_SITES.flatMap((site) => site.paths))(
   "a reference in the command text at %s is lowered",
   (pattern) => {
-    expect(secretReferenceSite(examplePath(pattern))).toBe("lowered-command");
+    expect(decide("deploy ${secret:TOKEN}", examplePath(pattern))).toMatchObject({ _tag: "Admitted" });
   },
 );
 
 test.each([
   [["tooling", "deploy", "cmd", 1]],
-  [["tooling", "deploy", "cmds", 0, "env", "TOKEN"]],
   [["tooling", "deploy", "description"]],
   [["services", "app", "command"]],
   [["events", "post-start", 0, "task"]],
-] as const)("a reference outside the lowered command text at %j is not lowered", (path) => {
-  expect(secretReferenceSite(path)).not.toBe("lowered-command");
+] as const)("a reference outside binding sites and lowered command text at %j is refused", (path) => {
+  expect(decide("deploy ${secret:TOKEN}", path)).toMatchObject({
+    _tag: "Refused",
+    refusal: { reason: "secret-reference", rule: "unsupported-secret-reference", references: ["TOKEN"] },
+  });
 });
 
 test.each(
@@ -152,6 +156,14 @@ test.each([
   [["tooling", "deploy", "vars", "token", "sh"], ["tooling", "deploy", "vars", "token", "env"], false],
   [["events", "post-start", 0], ["events", "post-start", 0, "env"], true],
   [["events", "post-start", 0, "defer"], ["events", "post-start", 0, "env"], false],
-] as const)("a secret in the command at %j binds through %j", (path, env, objectForm) => {
-  expect(secretCommandBinding(path)).toEqual({ env, objectForm });
-});
+] as const)(
+  "a secret the command at %j cannot lower is advised to bind through %j",
+  (path, env, objectForm) => {
+    // Given a reference in a shell context Lando refuses to lower
+    const decision = decide("deploy `${secret:TOKEN}`", path);
+    // Then the advice binds it through the env map that reaches the command
+    if (decision._tag !== "Refused") throw new Error("Expected a refused reference");
+    expect(decision.refusal.suggestion).toContain(`${formatValidationIssuePath([...env, "TOKEN"])} to the`);
+    expect(decision.refusal.suggestion.startsWith("Use the object form")).toBe(objectForm);
+  },
+);

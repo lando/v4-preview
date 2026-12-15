@@ -1,5 +1,5 @@
 import { Predicate, Schema } from "effect";
-import { servicePortExpression } from "../landofile/execution-sites.ts";
+import { servicePortExpression } from "../landofile/execution-site-paths.ts";
 import { isLandofileOverride } from "../landofile/merge-directives.ts";
 import { AuthoringExpression } from "./landofile-authoring-expression.ts";
 import type { ValidationIssuePath } from "./validation-issue.ts";

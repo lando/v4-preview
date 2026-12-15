@@ -13,7 +13,7 @@ const snapshot = (expression: ExpressionNode): RecipeSnapshot => ({
     contentDigest: `sha256:${"a".repeat(64)}`,
   },
   defaults: {},
-  optionTypes: {},
+  optionTypes: { php: { kind: "string" } },
   assets: [],
   template: { expression },
 });
@@ -159,5 +159,5 @@ test.each([
   // When
   const compiled = renderCompiledRecipeSnapshot(fixture, {}, context);
   // Then
-  expect(compiled).toMatchObject({ _tag: "Failure", failure: { reason: "render-output-invalid", message } });
+  expect(compiled).toMatchObject({ _tag: "Failure", failure: { reason: "authored-value-refused", message } });
 });

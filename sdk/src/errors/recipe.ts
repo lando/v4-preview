@@ -187,7 +187,9 @@ export class RecipeProvenanceError extends Schema.TaggedError<RecipeProvenanceEr
 
 /**
  * Reports a recipe snapshot failure when a snapshot is missing, its assets or
- * rendered output are invalid, or rendering exceeds the allowed scope or limits.
+ * rendered output are invalid, rendering exceeds the allowed scope or limits, or an authored
+ * literal is refused where the generated Landofile would refuse it (`authored-value-refused`, whose
+ * message and remediation hold no option or secret values).
  */
 export class RecipeSnapshotError extends Schema.TaggedError<RecipeSnapshotError>()("RecipeSnapshotError", {
   message: Schema.String,
@@ -202,6 +204,7 @@ export class RecipeSnapshotError extends Schema.TaggedError<RecipeSnapshotError>
     "missing-snapshot",
     "asset-invalid",
     "render-output-invalid",
+    "authored-value-refused",
   ]),
   path: Schema.optional(Schema.String),
 }) {}
