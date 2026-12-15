@@ -151,7 +151,7 @@ When you pick `database=postgres`, the app network hostname is `database`:
 | Setting | Value |
 | --- | --- |
 | Host | `database` |
-| Port | `5432` |
+| Default port | `5432` |
 | Database | app name (here `sveltekit-pg`) |
 | User | `lando` |
 | Password | generated when omitted; read it with `{{ services.database.creds.password }}` |
@@ -162,10 +162,10 @@ The recipe doesn't set a connection URL on `web`. Add one under `web.environment
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
 ```
 
-Then `lando start`. Read `process.env.DATABASE_URL` in your app code, so the password never lands in a committed file. `lando info` redacts it. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why the URL encodes the password.
 
 Query it with the `psql` tooling. It logs in with the service credentials, so you never type the password:
 

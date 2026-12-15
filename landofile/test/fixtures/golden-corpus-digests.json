@@ -938,7 +938,7 @@
     },
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
-      "digest": "537ab88131383995790ce40ad25fd7972820cd4321076cafdb6ed1ef30cf843d"
+      "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/default-app-mount",
@@ -1416,7 +1416,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "56bdce3cfc94de38ec7add482f5333ac3ef539b203bac33fde599f591700324e"
+      "digest": "a3229f6ab0526aee4a8e8a2be6830e69e6ab902f2bb893b0cbfc9936a2696e1d"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -2671,9 +2671,9 @@
         "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
       },
       "after": {
-        "digest": "0055ea234f2f82a005d4fba3fffc5ca025f447ed86884b7b5a7162b251139a16"
+        "digest": "1cdc61af8f1ad55337ca6756ec64cc1954a3f8d8ff76f28fe8bfe0f762ec8a76"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key. The authored primary now names the service at the top level. DATABASE_URL encodes the password and uses the planned port."
     },
     "docs/guides/route-shorthand/fixtures/route-shorthand-demo": {
       "before": {
