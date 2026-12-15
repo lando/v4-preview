@@ -52,16 +52,26 @@ export const knownCoordinates = ({
   ...(column === undefined ? {} : { column }),
 });
 
-export const sourceCoordinates = (source: SourceText, path: readonly (string | number)[]) => {
+export const sourceCoordinates = (
+  source: SourceText,
+  path: ValidationIssuePath,
+  target: "entry" | "value" = "entry",
+) => {
   const doc = locatedSource(source);
   if (!doc) return {};
-  let node: YamlNode = doc.root;
+  let node: YamlNode | undefined = doc.root;
   let offset: number | undefined;
   for (const segment of path) {
+    if (node === undefined) return {};
     const child = yamlChild(node, segment);
     if (!child) return {};
-    offset = "keySpan" in child ? child.keySpan.start : child.marker?.start;
     node = child.value;
+    if (target === "value") {
+      while (node?.kind === "tagged" && node.mode === "wrap") node = node.payload;
+      offset = node?.anchor?.valueStart ?? node?.start;
+    } else {
+      offset = "keySpan" in child ? child.keySpan.start : child.marker?.start;
+    }
   }
   if (offset === undefined) return {};
   const line = yamlLine(doc, offset);
@@ -71,6 +81,7 @@ export const sourceCoordinates = (source: SourceText, path: readonly (string | n
 export const issueCoordinates = (
   source: ValidationIssueSource | undefined,
   documents: readonly SourceDocument[],
+  target?: "entry" | "value",
 ) => {
   if (!source || !("file" in source)) return {};
   const retained = documents.find(
@@ -79,7 +90,7 @@ export const issueCoordinates = (
   if (retained === undefined) return {};
   const displayPath = authoredSelector(retained, retained.document, source.path);
   return {
-    ...sourceCoordinates(retained, source.path),
+    ...sourceCoordinates(retained, source.path, target),
     ...(displayPath === undefined ? {} : { displayPath }),
   };
 };

@@ -48,6 +48,12 @@ An invalid value within an include declaration points at that value. For example
 
 Env-file findings point to the configuration entry that declared the file. Their messages name the resolved env-file path and, for syntax and literal warnings, its line number. Warnings stay in `violations` with `severity: "warning"`; they leave `valid` true when no errors exist. Env-file values are never interpolated. See [Quote env file values](./env-overrides.mdx#quote-env-file-values) for quoting rules and fixes.
 
+### Bare variables in service environment values
+
+If you copied `DB_HOST: $DB_HOST` or `- DB_HOST=$DB_HOST` from Compose, [`env.literal-shell-parameter`](../../reference/config-lint-rules.mdx#env-literal-shell-parameter) warns that `$DB_HOST` is literal text there. Lando does not expand it. To read the host variable instead, write `DB_HOST: "{{ env.DB_HOST }}"` or `- "DB_HOST={{ env.DB_HOST }}"`. Include the quotes so YAML reads the expression as a string.
+
+Lint checks locally authored Landofile YAML, including local Landofile fragments, but not Compose files, env files, TypeScript, YAML with a template directive, or user-profile and remote includes. It points to the value as written, even if another layer replaces it. The warning applies only when the whole service environment value is a bare `$NAME`. It doesn't flag `GREETING: "hi $HOME"` or a service command such as `command: echo $HOME`. This warning alone leaves `valid` true and exits `0`.
+
 ## Keep local overrides out of Git
 
 `lando app:config:lint` checks each `.lando.local.yml`, `.lando.local.ts`, `.lando.user.yml`, and `.lando.user.ts` in the app directory, even when the app is in a subdirectory of a repository. A `landofile.local-override-git` warning names the file in `source.file`. Use its `reason` to choose the fix:

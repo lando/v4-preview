@@ -424,6 +424,8 @@ A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, whi
 
 Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.` Read a host variable into a typed field with `{{ boolean(env.INIT) }}` or `{{ number(env.PORT) }}`.
 
+In a service's `environment`, a whole value like `$DB_HOST` stays text too. See [Bare variables in service environment values](./config-lint.mdx#bare-variables-in-service-environment-values) for the lint warning and how to read the host value instead.
+
 ## Write text inside an expression
 
 Put text inside `{{ }}` in single or double quotes: `{{ default(env.GREETING, 'hello') }}`. A backslash in that text starts an escape, and Lando accepts the JSON set: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX`. Inside single quotes, `\'` is an apostrophe. Any other escape, such as `\q` or `\x41`, fails the load with `LandofileValidationError`, the message `Invalid escape in expression string.`, and the path of the value. Write `\\` for a literal backslash.

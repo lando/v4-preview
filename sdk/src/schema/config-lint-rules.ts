@@ -478,6 +478,13 @@ export const CONFIG_LINT_RULES = {
     summary: "Host readiness sets a container user or listener target, or lacks its own command.",
     examplePaths: ["services.web.readiness"],
   },
+  "env.literal-shell-parameter": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A service environment value is exactly a bare `$NAME`. Lando reads it as literal text, not as a reference to a host variable.",
+    examplePaths: ["services.web.environment.DB_HOST", "services.web.environment[0]"],
+  },
   "env-file.read": {
     stages: ["resolve"],
     severities: ["error"],
