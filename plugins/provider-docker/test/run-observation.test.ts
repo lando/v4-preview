@@ -113,6 +113,34 @@ test("Docker inspect reports a missing container as absent", async () => {
   const provider = await Effect.runPromise(providerFor(undefined, undefined, 404));
   const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
   expect(result).toMatchObject({ status: "absent", mounts: { status: "missing" } });
+  expect(result).not.toHaveProperty("restartCount");
+  expect(result).not.toHaveProperty("lastStartedAt");
+});
+
+test("Docker inspect reports the runtime's restart count and last start time", async () => {
+  // Given a container whose inspection reports both observed facts.
+  const provider = await Effect.runPromise(
+    providerFor({ Status: "running", StartedAt: "2026-11-23T21:00:10.5Z" }, undefined, 200, {
+      RestartCount: 4,
+    }),
+  );
+  // When
+  const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
+  // Then
+  expect(result.restartCount).toBe(4);
+  expect(result.lastStartedAt?.toISOString()).toBe("2026-11-23T21:00:10.500Z");
+});
+
+test("Docker inspect omits a malformed restart count", async () => {
+  // Given a container whose restart count is negative.
+  const provider = await Effect.runPromise(
+    providerFor({ Status: "running" }, undefined, 200, { RestartCount: -1 }),
+  );
+  // When
+  const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
+  // Then
+  expect(result.status).toBe("running");
+  expect(result).not.toHaveProperty("restartCount");
 });
 
 test("Docker list carries the mount table its inspection already read", async () => {

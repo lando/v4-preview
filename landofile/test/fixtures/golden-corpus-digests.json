@@ -49,6 +49,10 @@
       "digest": "4fddfac916a2660021a86010caab961a9ee0e7f6061f5882d3f1243d442af4ff"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-restarts",
+      "digest": "de98c61c51c3a3171386dfa96ba94fffd382aff25d26e4180290afa97c6a69da"
+    },
+    {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-stop-order",
       "digest": "65528e5ec2aca0481de3c1d31e90d39859eec6a7bc766b35615b81ade783fe8c"
     },
