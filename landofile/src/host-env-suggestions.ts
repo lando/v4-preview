@@ -97,5 +97,5 @@ export const bareShellParameterSuggestion = (
         : undefined;
   return expression === undefined
     ? undefined
-    : `Lando reads ${value} as literal text. Write ${expression} to read the host value.`;
+    : `Lando reads ${value} as literal text. Write ${quoteYamlScalar(expression)} to read the host value.`;
 };

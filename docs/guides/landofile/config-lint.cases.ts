@@ -133,6 +133,28 @@ services:
           volumes: [{ type: "bind", source: "./data", target: "/data" }],
           ports: [{ target: 80, published: 8099 }],
         });
+        const userLint = (user: string, extra: Record<string, string> = {}) =>
+          Effect.gen(function* () {
+            yield* write(`    image: alpine\n    user: ${user}`);
+            const result = yield* context.runCli("lando app:config:lint --format=json", {
+              env: { ...env, ...extra },
+            });
+            expect(result.exitCode).toBe(1);
+            return JSON.parse(result.stdout).result.violations;
+          });
+        expect(yield* userLint('"$UID:$GID"')).toEqual([
+          expect.objectContaining({
+            path: ["services", "web", "user"],
+            scopes: ["fragment", "effective"],
+            suggestion:
+              'Lando reads $UID and $GID as literal text. Write "{{ env.UID }}:{{ env.GID }}" to read the host value.',
+          }),
+        ]);
+        const produced = yield* userLint('"{{ env.APP_USER }}"', { APP_USER: "$UID:$GID" });
+        expect(produced).toEqual([
+          expect.objectContaining({ path: ["services", "web", "user"], scopes: ["effective"] }),
+        ]);
+        expect(produced[0].suggestion ?? "").not.toContain("Lando reads");
       }),
   },
   {

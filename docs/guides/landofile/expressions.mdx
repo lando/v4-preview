@@ -422,7 +422,7 @@ A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, whi
 
 ### A bare `$NAME` is text
 
-Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.` Read a host variable into a typed field with `{{ boolean(env.INIT) }}` or `{{ number(env.PORT) }}`.
+Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.` Read a host variable into a typed field with `"{{ boolean(env.INIT) }}"` or `"{{ number(env.PORT) }}"`, quoted so YAML reads the expression as text.
 
 At a text field the text stays as written. When the field rejects it, the fix rewrites the whole value: `ports: ["$PORT:80"]` fails with `Write "{{ env.PORT }}:80" to read the host value.` When it doesn't, as in `environment: {DB_HOST: $DB_HOST}` or `image: node:$NODE_VERSION`, lint warns instead. See [Bare variables copied from Compose](./config-lint.mdx#bare-variables-copied-from-compose) for the fields it checks.
 
@@ -859,7 +859,7 @@ expect(lint.exitCode).toBe(1);
 expect(JSON.parse(lint.stdout).result.violations).toEqual([
   expect.objectContaining({
     path: ["services", "web", "init"],
-    suggestion: "Lando reads $INIT as literal text. Write {{ boolean(env.INIT) }} to read the host value.",
+    suggestion: 'Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.',
     scopes: ["fragment", "effective"],
   }),
 ]);
