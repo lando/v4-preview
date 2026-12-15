@@ -47,9 +47,13 @@ if (import.meta.main) {
   let upstream: UpstreamCycleReport | undefined;
   let guide: GuideImageReport | undefined;
   try {
-    lookups = await runStockArtifactAgeCanary();
-    upstream = await loadNewerUpstreamCycles();
-    guide = await loadGuideImages();
+    // The lookups are independent. Running them together bounds the run by the longest budget
+    // (stock images, 12 minutes) instead of their sum, inside the workflow's 20-minute timeout.
+    [lookups, upstream, guide] = await Promise.all([
+      runStockArtifactAgeCanary(),
+      loadNewerUpstreamCycles(),
+      loadGuideImages(),
+    ]);
     markdown = formatCanarySummary(lookups, Date.now(), upstream, guide);
     for (const item of formatCanaryWarnings(lookups, upstream, guide)) {
       warning(item.title, item.message);
