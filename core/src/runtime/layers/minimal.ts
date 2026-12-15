@@ -23,11 +23,11 @@ import * as LandoHttpClient from "@lando/http-client";
 import * as VerifiedDownloader from "@lando/http-client/downloader";
 import * as ManagedFileLayer from "@lando/managed-file/service";
 import { RedactionService } from "@lando/redaction/service";
-import { EventService, Renderer } from "@lando/sdk/services";
+import { EventService, ProcessRunner, Renderer, ShellRunner } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import * as TelemetryLayer from "@lando/telemetry/service";
-import { Context, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { suspendCommandProgress } from "../../cli/command-progress.ts";
 import { makeProcessShellReplIO } from "../../cli/host-shell-terminal.ts";
 import * as InteractionServiceLayer from "../../interaction/service.ts";
@@ -121,6 +121,20 @@ export const makeMinimalBootstrapLayer = (inputs: BootstrapLayerInputs) =>
   makeMinimalBootstrapCoreLayer(inputs).pipe(
     Layer.flatMap((context) => Layer.succeedContext(Context.add(context, MinimalRuntimeContext, context))),
   );
+
+// The public host runtime assembles its overrides before binding the built-in shell
+// to the effective process runner. An explicit shell takes precedence.
+export const hostShellProcessOverride = Layer.effect(
+  ShellRunner,
+  Effect.gen(function* () {
+    const defaults = yield* MinimalRuntimeContext;
+    const shell = yield* ShellRunner;
+    const runner = yield* ProcessRunner;
+    return shell === Context.get(defaults, ShellRunner) && runner !== Context.get(defaults, ProcessRunner)
+      ? BunShellRunner.makeShellRunnerService(makeProcessShellReplIO, yield* PrivateFileAccessService, runner)
+      : shell;
+  }),
+);
 
 /**
  * Inputs for the tiers above minimal. `minimalContext` supplies an already-built minimal tier, so

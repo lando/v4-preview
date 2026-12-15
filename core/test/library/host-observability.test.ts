@@ -93,33 +93,44 @@ const flatMessages = (logs: ReadonlyArray<HostLog>): ReadonlyArray<string> =>
   logs.flatMap(({ message }) => (Array.isArray(message) ? message.map(String) : [String(message)]));
 
 describe("embedding-host observability", () => {
-  test("Lando spans from runtime.run and app handles parent to the host span", async () => {
-    const { spans, tracer } = makeHostTracer();
-    await withTempApp((cwd) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const runtime = yield* openLandoRuntime({ cwd, plugins });
-          yield* Effect.gen(function* () {
-            yield* runtime.run(Effect.void);
-            const app = yield* runtime.app();
-            yield* app.info();
-          }).pipe(Effect.withSpan("host.request"));
-        }).pipe(
-          Effect.scoped,
-          Effect.provideService(Tracer.Tracer, tracer),
-          Effect.provideService(References.TracerEnabled, true),
+  test.each(["minimal", "scratch"] as const)(
+    "%s runtime spans use the call-time tracer",
+    async (bootstrap) => {
+      const opening = makeHostTracer();
+      const { spans, tracer } = makeHostTracer();
+      const failure = new HostVisibleFailure();
+      await withTempApp((cwd) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const runtime = yield* openLandoRuntime({
+              cwd,
+              bootstrap,
+              ...(bootstrap === "scratch" ? { plugins } : {}),
+            }).pipe(Effect.provideService(Tracer.Tracer, opening.tracer));
+            yield* Effect.gen(function* () {
+              expect(yield* Effect.flip(runtime.run(Effect.fail(failure)))).toBe(failure);
+              if (bootstrap === "scratch") {
+                const app = yield* runtime.app();
+                yield* app.info();
+              }
+            }).pipe(Effect.withSpan("host.request"), Effect.provideService(Tracer.Tracer, tracer));
+          }).pipe(Effect.scoped, Effect.provideService(References.TracerEnabled, true)),
         ),
-      ),
-    );
+      );
 
-    const host = spans.find((span) => span.name === "host.request");
-    expect(host).toBeDefined();
-    for (const name of ["LandoRuntime.run", "LandoRuntime.app", "App.info"]) {
-      const span = spans.find((candidate) => candidate.name === name);
-      expect(span?.traceId).toBe(host?.traceId ?? "missing-host-span");
-      expect(span === undefined ? [] : ancestorNames(span)).toContain("host.request");
-    }
-  });
+      expect(opening.spans.map((span) => span.name)).toContain("LandoRuntime.open");
+      expect(opening.spans.map((span) => span.name)).not.toContain("LandoRuntime.run");
+      const host = spans.find((span) => span.name === "host.request");
+      expect(host).toBeDefined();
+      const names =
+        bootstrap === "scratch" ? ["LandoRuntime.run", "LandoRuntime.app", "App.info"] : ["LandoRuntime.run"];
+      for (const name of names) {
+        const span = spans.find((candidate) => candidate.name === name);
+        expect(span?.traceId).toBe(host?.traceId ?? "missing-host-span");
+        expect(span === undefined ? [] : ancestorNames(span)).toContain("host.request");
+      }
+    },
+  );
 
   test("openLandoRuntime keeps host loggers and minimum level over an explicit Lando logLevel", async () => {
     const { logs, logger } = makeHostLogger();
