@@ -196,3 +196,254 @@ export const captureCheckpointTree = async ({
   signal?.throwIfAborted();
   return { checkpoint: { ref, modes, emptyDirectories }, excluded };
 };
+
+type CheckpointMetadata = {
+  readonly ref: string;
+  readonly modes: Readonly<Record<string, number>>;
+  readonly emptyDirectories: readonly string[];
+};
+
+type ManifestEntry =
+  | { readonly kind: "directory"; readonly path: string; readonly mode: number }
+  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly oid: string };
+
+const objectId = /^[0-9a-f]{40}$/u;
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+const invalidSnapshot = () => new Error("The checkpoint snapshot could not be read safely.");
+
+type CheckpointManifestOptions = {
+  readonly gitdir: string;
+  readonly root: string;
+  readonly checkpoint: CheckpointMetadata;
+  readonly signal?: AbortSignal;
+};
+
+/**
+ * Captured paths only: omissions (including children of empty trees) are not
+ * worktree absence evidence. Capture stores loose objects, never refs or packs.
+ */
+const readVerifiedCheckpoint = async (
+  { root, gitdir, checkpoint, signal }: CheckpointManifestOptions,
+  blobSizes?: Map<string, number>,
+): Promise<readonly ManifestEntry[]> => {
+  try {
+    signal?.throwIfAborted();
+    const store = normalize(gitdir);
+    if (!isAbsolute(root) || !isAbsolute(store) || inside(root, store) || inside(store, root))
+      throw invalidSnapshot();
+    const storeInfo = await fs.lstat(store);
+    if (!storeInfo.isDirectory()) throw invalidSnapshot();
+    await assertUnredirected(store);
+    const readObject = async (oid: string) => {
+      signal?.throwIfAborted();
+      if (!objectId.test(oid)) throw invalidSnapshot();
+      const path = join(store, "objects", oid.slice(0, 2), oid.slice(2));
+      await assertUnredirected(dirname(path));
+      const info = await fs.lstat(path);
+      if (!info.isFile() || info.nlink !== 1) throw invalidSnapshot();
+      const bytes = await readRegular(path, info);
+      // isomorphic-git synthesizes the empty tree without reading disk.
+      if (
+        oid === emptyTree &&
+        !Buffer.from(Bun.inflateSync(bytes, { windowBits: 15 })).equals(Buffer.from("tree 0\0"))
+      )
+        throw invalidSnapshot();
+      const deny = async () => {
+        throw invalidSnapshot();
+      };
+      // Confine Git to these bytes; no repository discovery or object fallback.
+      const object = await git.readObject({
+        fs: {
+          promises: {
+            readFile: async (requested: string) => {
+              if (normalize(requested) !== path) throw invalidSnapshot();
+              return bytes;
+            },
+            stat: async (requested: string) => {
+              if (normalize(requested) !== store) throw invalidSnapshot();
+              return storeInfo;
+            },
+            mkdir: deny,
+            readdir: deny,
+            rmdir: deny,
+            lstat: deny,
+            unlink: deny,
+            writeFile: deny,
+            readlink: deny,
+            symlink: deny,
+          },
+        },
+        gitdir: store,
+        oid,
+        format: "parsed",
+      });
+      signal?.throwIfAborted();
+      return object;
+    };
+
+    const modes = new Map(Object.entries(checkpoint.modes));
+    const empty = new Set(checkpoint.emptyDirectories);
+    if (empty.size !== checkpoint.emptyDirectories.length) throw invalidSnapshot();
+    const entries: ManifestEntry[] = [];
+    const walk = async (oid: string, parent: string): Promise<void> => {
+      const tree = await readObject(oid);
+      if (tree.type !== "tree" || tree.format !== "parsed") throw invalidSnapshot();
+      if (parent !== "" && (tree.object.length === 0) !== empty.delete(parent)) throw invalidSnapshot();
+      for (const entry of [...tree.object].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+        if (
+          entry.path.includes("/") ||
+          !validProjectPath(entry.path) ||
+          !(
+            (entry.type === "tree" && entry.mode === "040000") ||
+            (entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755"))
+          )
+        )
+          throw invalidSnapshot();
+        const path = parent === "" ? entry.path : `${parent}/${entry.path}`;
+        const mode = modes.get(path);
+        if (mode === undefined || !Number.isInteger(mode) || mode < 0 || mode > 0o7777)
+          throw invalidSnapshot();
+        // Consuming each metadata entry also rejects duplicate tree paths.
+        modes.delete(path);
+        if (entry.type === "tree") {
+          entries.push({ kind: "directory", path, mode });
+          await walk(entry.oid, path);
+        } else {
+          if ((mode & 0o111 ? "100755" : "100644") !== entry.mode) throw invalidSnapshot();
+          const blob = await readObject(entry.oid);
+          // isomorphic-git verifies the loose object's SHA against the requested OID.
+          if (blob.type !== "blob" || blob.format !== "content") throw invalidSnapshot();
+          blobSizes?.set(path, blob.object.byteLength);
+          entries.push({ kind: "file", path, mode, oid: entry.oid });
+        }
+      }
+    };
+    await walk(checkpoint.ref, "");
+    if (modes.size !== 0 || empty.size !== 0) throw invalidSnapshot();
+    signal?.throwIfAborted();
+    return entries;
+  } catch {
+    // The Git library and IO errors can carry filenames or arbitrary object bytes.
+    throw invalidSnapshot();
+  }
+};
+
+export const readCheckpointManifest = (options: CheckpointManifestOptions) => readVerifiedCheckpoint(options);
+
+type PathAssessment = {
+  readonly path: string;
+} & (
+  | { readonly status: "already-correct" }
+  | { readonly status: "conflicting"; readonly reason: "checkpoint-difference" }
+  | { readonly status: "unverified"; readonly reason: "not-captured" | "unsafe-or-unreadable" }
+);
+
+/**
+ * Verify retained bytes before comparing checkpoint entries. Directory results describe the
+ * directory itself, not its descendants. Omitted paths are never deletion
+ * candidates, even if a completed step reported creating them.
+ */
+export const inspectCheckpointRecovery = async (options: CheckpointManifestOptions) => {
+  const blobSizes = new Map<string, number>();
+  const entries = await readVerifiedCheckpoint(options, blobSizes);
+  const { root, signal } = options;
+  const children = new Map<string, ManifestEntry[]>();
+  for (const entry of entries) {
+    const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+    const siblings = children.get(parent) ?? [];
+    siblings.push(entry);
+    children.set(parent, siblings);
+  }
+
+  const paths: PathAssessment[] = [];
+  const conflict = (path: string) =>
+    paths.push({ path, status: "conflicting", reason: "checkpoint-difference" });
+  const unsafe = (path: string) => paths.push({ path, status: "unverified", reason: "unsafe-or-unreadable" });
+  const unavailable = (parent: string, report: (path: string) => void) => {
+    for (const entry of children.get(parent) ?? []) {
+      report(entry.path);
+      if (entry.kind === "directory") unavailable(entry.path, report);
+    }
+  };
+
+  const walk = async (parent: string, expected?: Stats): Promise<void> => {
+    signal?.throwIfAborted();
+    const absolute = parent === "" ? root : join(root, ...parent.split("/"));
+    await assertUnredirected(absolute);
+    const before = await fs.lstat(absolute);
+    if (!before.isDirectory() || (expected !== undefined && !sameContent(before, expected)))
+      throw new Error("Worktree directory changed during inspection.");
+    const remaining = new Set((await fs.readdir(absolute)).sort());
+    for (const entry of children.get(parent) ?? []) {
+      signal?.throwIfAborted();
+      const name = entry.path.slice(parent === "" ? 0 : parent.length + 1);
+      if (!remaining.delete(name)) {
+        conflict(entry.path);
+        if (entry.kind === "directory") unavailable(entry.path, conflict);
+        continue;
+      }
+      const path = join(absolute, name);
+      const start = paths.length;
+      try {
+        await assertUnredirected(path);
+        const info = await fs.lstat(path);
+        if (
+          info.isSymbolicLink() ||
+          (!info.isFile() && !info.isDirectory()) ||
+          (info.isFile() && info.nlink !== 1)
+        )
+          throw new Error("Unsafe worktree entry.");
+        // A newly introduced nested repository is outside checkpoint coverage.
+        if (info.isDirectory() && (await exists(join(path, ".git")))) throw new Error("Nested repository.");
+        if ((entry.kind === "directory") !== info.isDirectory()) {
+          conflict(entry.path);
+          if (entry.kind === "directory") unavailable(entry.path, unsafe);
+          continue;
+        }
+        // A replaced file must not force reads beyond the verified checkpoint size.
+        const matches =
+          (info.mode & 0o7777) === entry.mode &&
+          (entry.kind === "directory" ||
+            (info.size === blobSizes.get(entry.path) &&
+              (await git.hashBlob({ object: await readRegular(path, info) })).oid === entry.oid));
+        if (matches) paths.push({ path: entry.path, status: "already-correct" });
+        else conflict(entry.path);
+        if (entry.kind === "directory") await walk(entry.path, info);
+      } catch {
+        signal?.throwIfAborted();
+        paths.length = start;
+        unsafe(entry.path);
+        if (entry.kind === "directory") unavailable(entry.path, unsafe);
+      }
+    }
+    // Do not open omitted paths or enumerate their descendants.
+    for (const name of remaining) {
+      if (name.toLowerCase() === ".git") continue;
+      paths.push({
+        path: parent === "" ? name : `${parent}/${name}`,
+        status: "unverified",
+        reason: "not-captured",
+      });
+    }
+    if (!sameContent(before, await fs.lstat(absolute)))
+      throw new Error("Worktree changed during inspection.");
+    await assertUnredirected(absolute);
+  };
+
+  try {
+    await walk("");
+  } catch {
+    signal?.throwIfAborted();
+    paths.length = 0;
+    unavailable("", unsafe);
+  }
+
+  // No production template step persists a path-level receipt tied to the run
+  // and checkpoint revision. Neither matching bytes nor drift establishes who
+  // changed a path, so this observation cannot authorize any recovery effect.
+  return {
+    entries,
+    assessment: { recovery: "unverified", reason: "no-run-bound-path-receipts", paths },
+  } as const;
+};

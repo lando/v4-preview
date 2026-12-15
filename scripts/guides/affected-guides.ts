@@ -23,11 +23,13 @@ export interface AffectedScenarioVariant {
   /** `axis=value` pairs, empty for a guide without axes. */
   readonly label: string;
   readonly layer: string;
+  readonly smoke: boolean;
   /** Effective authored timeout in milliseconds (`scenario.timeout ?? frontmatter.timeout`). */
   readonly timeoutMs: number;
   /** Repo-relative path emitted by `build-guide-scenarios.ts` for this variant. */
   readonly generatedFile: string;
   readonly skip?: { readonly kind: string; readonly reason: string };
+  readonly prCiSkip?: { readonly kind: string; readonly reason: string };
 }
 
 export interface AffectedGuide {
@@ -187,13 +189,19 @@ export const selectAffectedGuides = async (
     const variants = ast.scenarios.flatMap((scenario) =>
       variantsOf(ast).map((variant) => {
         const disposition = scenarioDisposition(ast, scenario, variant, hostPlatform);
+        const prCiSkip =
+          disposition.layer === "e2e" && hostPlatform !== "linux"
+            ? scenarioDisposition(ast, scenario, variant, "linux").skip
+            : disposition.skip;
         return {
           scenarioId: scenario.id,
           label: variantLabel(variant),
           layer: disposition.layer,
+          smoke: disposition.tags.includes("@smoke"),
           timeoutMs: scenario.timeout ?? ast.frontmatter.timeout,
           generatedFile: generatedScenarioPath(ast.frontmatter.id, scenario.id, variant),
           ...(disposition.skip === undefined ? {} : { skip: disposition.skip }),
+          ...(prCiSkip === undefined ? {} : { prCiSkip }),
         };
       }),
     );

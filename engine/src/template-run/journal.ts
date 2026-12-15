@@ -11,7 +11,7 @@ import {
   canonicalMissingAppRoot,
   withAppMutationLock,
 } from "../operations/app-mutation-lock.ts";
-import { captureLockedTemplateCheckpoint } from "./checkpoint.ts";
+import { captureLockedTemplateCheckpoint, readLockedTemplateCheckpoint } from "./checkpoint.ts";
 import {
   type Change,
   type EffectAction,
@@ -285,12 +285,9 @@ class LockedTemplateRun {
               runError(this.destination, "This checkpoint was captured outside the current journal session."),
             );
           const current = yield* this.read;
-          const { evidence, ...unverified } = request;
-          const reviewed =
-            evidence !== undefined &&
-            this.observation?.action === evidence.action &&
-            this.observation.version === evidence.observed;
-          const decision = planNext(current, reviewed ? request : unverified);
+          // Locked checkpoint inspection always reports unverified recovery until
+          // Lando can establish path ownership. Leave the planner's evidence absent.
+          const decision = planNext(current, request);
           if (decision instanceof TemplateRunStateError) return yield* Effect.fail(decision);
           const { action, change } = decision;
           if (!needsReceipt(action)) {
@@ -299,7 +296,7 @@ class LockedTemplateRun {
                 action: action.kind === "checkpoint" ? "checkpoint" : action.recovery.kind,
                 version: Object.freeze(action.observed),
               };
-            }
+            } else this.observation = undefined;
             return [action, session] as const;
           }
           const record = change?.next ?? current;
@@ -333,8 +330,65 @@ class LockedTemplateRun {
         const current = yield* this.read;
         if (current === null || !sameVersion(current, observed))
           return yield* Effect.fail(runError(this.destination, "This checkpoint request is stale."));
-        const captured = yield* captureLockedTemplateCheckpoint(this.destination, managedPaths);
+        const captured = yield* captureLockedTemplateCheckpoint(
+          this.destination,
+          this.bucket.path,
+          managedPaths,
+        );
         return [captured, session] as const;
+      }),
+    );
+  }
+
+  /** A verified checkpoint manifest is not worktree evidence or restore authority. */
+  inspectRecoveryCheckpoint(observed: RunVersion) {
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        const inspectionError = (message: string) =>
+          new TemplateRunStateError({
+            destination: this.destination,
+            message,
+            remediation:
+              "Preserve the destination, journal and snapshot. Request a current recovery inspection.",
+          });
+        const scope = this.observation?.action;
+        if (
+          session.kind !== "open" ||
+          (scope !== "restore-step" && scope !== "restore-run") ||
+          this.observation?.version !== observed
+        )
+          return yield* Effect.fail(inspectionError("A current recovery request is required."));
+        const current = yield* this.read.pipe(
+          mapFailures((error) =>
+            error instanceof TemplateRunStateError
+              ? inspectionError("This recovery request is stale.")
+              : error,
+          ),
+        );
+        if (current === null || !sameVersion(current, observed))
+          return yield* Effect.fail(inspectionError("This recovery request is stale."));
+        // Reselect from durable state, not the caller-visible preview.
+        const decision = planNext(
+          current,
+          scope === "restore-step" ? { kind: "resume", inputs: current.inputs } : { kind: "abort" },
+        );
+        const target =
+          !(decision instanceof TemplateRunStateError) && decision.action.kind === "recovery-blocked"
+            ? decision.action.recovery
+            : undefined;
+        if (target?.kind !== scope || target.checkpoint === undefined)
+          return yield* Effect.fail(
+            inspectionError("The run has no retained checkpoint for this recovery request."),
+          );
+        const inspection = yield* readLockedTemplateCheckpoint(
+          this.destination,
+          this.bucket.path,
+          target.checkpoint,
+        );
+        return [
+          { kind: "verified-checkpoint-manifest", ref: target.checkpoint.ref, ...inspection },
+          session,
+        ] as const;
       }),
     );
   }

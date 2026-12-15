@@ -86,7 +86,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-08 | US-139 | `includes:` + .lando.lock.yml | `docs/guides/landofile/includes-and-lockfile.mdx` | Shipped |
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
 | PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
-| Templates | #2507 | Create project files from a local template or a files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2507 | Create project files from a bundled, local or files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -145,6 +145,7 @@ the PRD-owned guides above.
 | - | - | stop a service cleanly (signal, grace period, exit code) | `docs/guides/services/stop-cleanly.mdx` | Shipped |
 | - | - | TypeScript toolchain on a Node service | `docs/guides/services/node-typescript.mdx` | Shipped |
 | - | - | TanStack Start with Drizzle on Postgres | `docs/guides/services/node-tanstack-start.mdx` | Shipped |
+| - | - | Prisma 7 migrations on Postgres with a Node service | `docs/guides/services/node-prisma.mdx` | Shipped |
 | - | - | Nuxt on Node with Nitro routes and Vitest | `docs/guides/services/node-nuxt.mdx` | Shipped |
 | - | - | compile PHP CMS theme assets with a Node sidecar | `docs/guides/services/node-theme-assets.mdx` | Shipped |
 | - | - | run Playwright end-to-end tests from an e2e service, and watch headed runs, UI mode, and the test generator on a desktop service | `docs/guides/services/node-playwright.mdx` | Shipped |
@@ -183,7 +184,7 @@ outside `docs/guides/` so they are not gate-validated here.
 | `lemp` | Nginx + PHP + MariaDB | `recipes/lemp/README.mdx` | Shipped |
 | `wordpress` | WordPress (PHP + MariaDB, WP-CLI) | `recipes/wordpress/README.mdx` | Shipped |
 | `wordpress-plugin` | WordPress plugin or theme (nested mount, volume WordPress site, PHPUnit) | `recipes/wordpress-plugin/README.mdx` | Shipped |
-| `drupal` | Drupal 11 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal/README.mdx` | Shipped |
+| `drupal` | Drupal (PHP + MariaDB/Postgres, Drush; default 11) | `recipes/drupal/README.mdx` | Shipped |
 | `drupal-cms` | Drupal CMS 2 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal-cms/README.mdx` | Shipped |
 | `drupal-contrib` | Drupal contrib extension (nested mount, volume Drupal site, PHPUnit) | `recipes/drupal-contrib/README.mdx` | Shipped |
 | `backdrop` | Backdrop CMS (Apache PHP + MariaDB, Bee) | `recipes/backdrop/README.mdx` | Shipped |
@@ -262,7 +263,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Landofile with zero services | `docs/guides/landofile/zero-services.mdx` | Shipped |
 | - | - | Drupal stack service and tooling overrides | `docs/guides/recipes/drupal-stack-overrides.mdx` | Shipped |
 | - | - | Drupal multisite configuration | `docs/guides/recipes/drupal-multisite.mdx` | Shipped |
-| - | - | Drupal PHPUnit suites with a headless Chrome service | `docs/guides/recipes/drupal-testing.mdx` | Shipped |
+| - | - | Run Drupal 11 PHPUnit suites with headless Chrome and check the Drupal 12 limitation | `docs/guides/recipes/drupal-testing.mdx` | Shipped |
 | - | - | `app:config:migrate` recipe migration edges | `docs/guides/recipes/migrating-recipes.mdx` | Shipped |
 | - | - | PHP version selection matrix | `docs/guides/services/php-version-matrix.mdx` | Shipped |
 | - | - | Composer workflows in PHP services | `docs/guides/tooling/php-composer-workflows.mdx` | Shipped |
@@ -304,7 +305,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | WordPress Vite HMR with a Node service | `docs/guides/recipes/wordpress-vite.mdx` | Shipped |
 | - | - | WordPress multisite network on subdomains | `docs/guides/recipes/wordpress-multisite.mdx` | Shipped |
 | - | - | WordPress plugin or theme checkout: site in a volume, plugin PHPUnit | `docs/guides/recipes/wordpress-plugin-workflow.mdx` | Shipped |
-| - | - | Drupal recipe day-to-day workflow | `docs/guides/recipes/drupal-workflow.mdx` | Shipped |
+| - | - | Scaffold Drupal 11 or 12 and install a site with Drush | `docs/guides/recipes/drupal-workflow.mdx` | Shipped |
 | - | - | Drupal CMS recipe day-to-day workflow | `docs/guides/recipes/drupal-cms-workflow.mdx` | Shipped |
 | - | - | Drupal contrib recipe for module, theme, and profile repos | `docs/guides/recipes/drupal-contrib-workflow.mdx` | Shipped |
 | - | - | Joomla recipe day-to-day workflow | `docs/guides/recipes/joomla-workflow.mdx` | Shipped |

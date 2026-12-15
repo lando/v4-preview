@@ -266,9 +266,8 @@ export type RunRequest =
       readonly inputs: RunInputs;
       readonly keepFailed?: boolean;
       readonly checkpoint?: CheckpointReceipt;
-      readonly evidence?: DriftEvidence;
     }
-  | { readonly kind: "abort"; readonly evidence?: DriftEvidence };
+  | { readonly kind: "abort" };
 
 export type EffectAction =
   | RecoveryAction
@@ -337,6 +336,7 @@ const recovery = (
 export const planNext = (
   run: TemplateRunJournal | null,
   request: RunRequest,
+  evidence?: DriftEvidence,
 ): Decision | TemplateRunStateError => {
   if (run === null) return { action: { kind: request.kind === "resume" ? "start" : "no-run" } };
   const current = run.state;
@@ -351,7 +351,7 @@ export const planNext = (
         ...(run.initial === undefined ? {} : { checkpoint: run.initial }),
         ownedResources: run.ownedResources,
       },
-      request.evidence,
+      evidence,
       current.phase === "aborting" ? undefined : transition(run, "begin-abort", { phase: "aborting" }),
     );
   }
@@ -370,7 +370,7 @@ export const planNext = (
       return recovery(
         run,
         { kind: "restore-step", checkpoint: target.checkpoint, rewindTo: target.index },
-        request.evidence,
+        evidence,
         current.phase === "restoring-step"
           ? undefined
           : transition(run, "begin-step-restoration", {

@@ -11,7 +11,7 @@ services:
       auto_prepend_file: /app/xhgui-header.php
   xhgui:
     type: compose
-    image: ghcr.io/perftools/xhgui:0.25
+    image: ghcr.io/perftools/xhgui:0.26
     appMount: false
     mounts:
       - source: "./xhgui-php.ini"

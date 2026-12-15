@@ -1,16 +1,15 @@
 import type { UninstallPlanStep, UninstallStepResult } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { inspectGitGlobalIgnore, planGitGlobalIgnore } from "../services/git-global-ignore.ts";
+import { type inspectGitGlobalIgnore, planGitGlobalIgnore } from "../services/git-global-ignore.ts";
 import type { GitIgnoreHost } from "../services/git-global-ignore-file.ts";
 import type { UninstallMode } from "./uninstall.ts";
 
 export const GIT_IGNORE_STEP = "git-global-ignore";
 
-export const gitIgnoreUninstallStep = Effect.fnUntraced(function* (
-  host: GitIgnoreHost,
+export const gitIgnoreUninstallStep = (
+  { discoveredPath, plan }: Effect.Success<ReturnType<typeof inspectGitGlobalIgnore>>,
   mode: UninstallMode | undefined,
-): Effect.fn.Return<UninstallPlanStep> {
-  const { discoveredPath, plan } = yield* inspectGitGlobalIgnore(host);
+): UninstallPlanStep => {
   const base = {
     id: GIT_IGNORE_STEP,
     label: "global Git ignore rules",
@@ -43,7 +42,7 @@ export const gitIgnoreUninstallStep = Effect.fnUntraced(function* (
         ? { ...base, status: "owned", detail: "Remove only this installation's unchanged Git ignore block." }
         : { ...base, status: "skipped", detail: "Preserve the Git ignore block unless purging." };
   }
-});
+};
 
 export const removeGitIgnoreBlock = Effect.fnUntraced(function* (
   host: GitIgnoreHost,

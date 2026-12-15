@@ -26,7 +26,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
- * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
+ * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
@@ -250,6 +250,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
+    feature: "drupal-recipe",
+    guide: "docs/guides/recipes/drupal-workflow.mdx",
+    sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
     feature: "ephemeral-event-steps",
@@ -494,9 +499,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/plugin-build-package.ts",
       "core/src/cli/commands/plugin-build.ts",
-      "core/src/cli/commands/plugin-new-publish.ts",
-      "core/src/cli/commands/plugin-new-scaffold.ts",
-      "core/src/cli/commands/plugin-new.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
@@ -928,6 +930,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-plugin",
+    guide: "templates/plugin/README.mdx",
+    sources: [
+      "templates/plugin/template.yml",
+      "templates/plugin/files/**",
+      "core/src/cli/templates/plugin.ts",
+    ],
   },
   {
     feature: "unindexed-alias-routing",

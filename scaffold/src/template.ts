@@ -1,4 +1,7 @@
 import {
+  type ExpressionContext,
+  type ExpressionNode,
+  evaluateExpressionEither,
   evaluateTemplateEither,
   expressionScopeMembers,
   expressionTouchesOnlyScopes,
@@ -19,7 +22,7 @@ import {
   yamlLine,
 } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
-import { compileFileMessageDeclarations } from "./file-message-declarations.ts";
+import { normalizeFileMessageDeclarations } from "./file-message-declarations.ts";
 import { assignMergeSteps } from "./merge-step-assignment.ts";
 
 export class TemplateManifestError extends Schema.TaggedError<TemplateManifestError>()(
@@ -30,12 +33,31 @@ export class TemplateManifestError extends Schema.TaggedError<TemplateManifestEr
     remediation: Schema.String,
   },
 ) {}
+
+class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
+  "TemplateRequirementError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export const invalidManifest = (issue: string, others: readonly string[] = []) =>
   new TemplateManifestError({
     message: `Invalid template.yml. ${issue}`,
     issues: [issue, ...others],
     remediation: "Check the local template and run lando templates:validate again.",
   });
+
+export const TemplateChecks = TemplateSource.fields.checks;
+
+export const manifestAt = (location: string, error: TemplateManifestError) => {
+  const [first = "Invalid declaration.", ...others] = error.issues;
+  return invalidManifest(
+    `${location}: ${first}`,
+    others.map((issue) => `${location}: ${issue}`),
+  );
+};
 
 export type TemplateScopes = {
   readonly host: { readonly os: string; readonly arch: string };
@@ -66,7 +88,10 @@ const parse = (source: string) => {
     return Result.fail(invalidManifest("An expression is invalid or uses an unavailable scope."));
   return Result.succeed(ast.success);
 };
-export const evaluate = (source: string, scopes: TemplateScopes) => {
+export const evaluate = (
+  source: string,
+  scopes: TemplateScopes,
+): Effect.Effect<unknown, TemplateManifestError> => {
   const parsed = parse(source);
   if (Result.isFailure(parsed)) return Effect.fail(parsed.failure);
   const value = evaluateTemplateEither(parsed.success, scopes);
@@ -77,6 +102,48 @@ export const evaluate = (source: string, scopes: TemplateScopes) => {
           "Could not evaluate a template expression. Check the question order and referenced names.",
         ),
       );
+};
+
+const usesStaticAccess = (node: ExpressionNode): boolean => {
+  switch (node.kind) {
+    case "Literal":
+      return true;
+    case "Path":
+      return node.segments.every((segment) => segment.type !== "dynamic");
+    case "Access":
+      return usesStaticAccess(node.target) && node.segments.every((segment) => segment.type !== "dynamic");
+    case "ArrayLiteral":
+      return node.elements.every(usesStaticAccess);
+    case "ObjectLiteral":
+      return node.entries.every(({ value }) => usesStaticAccess(value));
+    case "Call":
+      return node.args.every(usesStaticAccess);
+    case "Conditional":
+      return [node.test, node.consequent, node.alternate].every(usesStaticAccess);
+  }
+};
+
+const checkIssue = (index: number, issue: string) => invalidManifest(`checks[${index}].assert: ${issue}`);
+const compileChecks = (checks: TemplateSource["checks"], questions: ReadonlyMap<string, number>) => {
+  const assertions: {
+    readonly expression: ExpressionNode;
+    readonly answerNames: readonly string[];
+    readonly message: string;
+  }[] = [];
+  for (const [index, { assert, message }] of (checks ?? []).entries()) {
+    const parsed = parseExpressionEither(assert, { filePath: "template.yml" });
+    const segment = Result.isSuccess(parsed) && parsed.success.whole ? parsed.success.segments[0] : undefined;
+    if (segment?.kind !== "InterpolationSegment")
+      return Result.fail(checkIssue(index, "Use one whole expression."));
+    const { expression } = segment;
+    if (!usesStaticAccess(expression) || !expressionTouchesOnlyScopes(expression, ["answers"]))
+      return Result.fail(checkIssue(index, "Use only named answers and pure expression helpers."));
+    const { analyzable, members } = expressionScopeMembers(expression, "answers");
+    if (!analyzable || [...members].some((name) => !questions.has(name)))
+      return Result.fail(checkIssue(index, "Reference only declared answers by name."));
+    assertions.push({ expression, answerNames: [...members], message });
+  }
+  return Result.succeed(assertions);
 };
 
 const normalizeDecimal = (text: string): string => {
@@ -135,34 +202,45 @@ export const parseTemplateSource = (content: string) => {
   return Result.succeed(decoded.success);
 };
 
-export const compileTemplateSource = (content: string, hasDefaultFiles: boolean) => {
+export const compileTemplateSource = (
+  content: string,
+  hasDefaultFiles: boolean,
+  kind: "local" | "bundled" = "local",
+) => {
   const parsed = parseTemplateSource(content);
   return Result.isFailure(parsed)
     ? Result.fail(parsed.failure)
-    : compileTemplateDeclarations(parsed.success, hasDefaultFiles);
+    : compileTemplateDeclarations(parsed.success, hasDefaultFiles, kind);
 };
 
-export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFiles: boolean) => {
+export const compileTemplateDeclarations = (
+  source: TemplateSource,
+  hasDefaultFiles: boolean,
+  kind: "local" | "bundled" = "local",
+) => {
   if (source.extends !== undefined)
     return Result.fail(invalidManifest("Only a local template can extend a bundled parent."));
-  const compiled = compileFileMessageDeclarations({ declarations: source.steps ?? [], hasDefaultFiles });
-  if (Result.isFailure(compiled))
-    return Result.fail(invalidManifest("Only files and message steps are supported."));
-  const steps = compiled.success;
+  if (kind === "bundled" && source.steps?.some((step) => "template" in step))
+    return Result.fail(
+      invalidManifest("Only standalone local templates support applying bundled templates."),
+    );
+  const steps = normalizeFileMessageDeclarations(source.steps ?? [], hasDefaultFiles);
   const merges = source.merges ?? [];
   const associations = assignMergeSteps({ steps, selectors: merges.map((merge) => merge.step) });
   if (Result.isFailure(associations))
     return Result.fail(
       invalidManifest(`Merge ${associations.failure.mergeIndex + 1} must select exactly one files step.`),
     );
-  const ids = steps.flatMap((step) => (step.id === undefined ? [] : [step.id]));
-  if (new Set(ids).size !== ids.length) return Result.fail(invalidManifest("Step IDs must be unique."));
+  const ids = validateStepIds(steps.map((step, index) => templateStepId(step, index)));
+  if (Result.isFailure(ids)) return Result.fail(ids.failure);
   const questions = source.questions ?? [];
   const positions = new Map<string, number>();
   for (const [index, question] of questions.entries()) {
     if (positions.has(question.name)) return Result.fail(invalidManifest("Question names must be unique."));
     positions.set(question.name, index + 1);
   }
+  const assertions = compileChecks(source.checks, positions);
+  if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
   const rules = source.rules ?? [];
   const values = source.values ?? {};
   // Schedule each value as soon as the answers it reads have been collected.
@@ -203,16 +281,29 @@ export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFi
         return Result.fail(invalidManifest(`Question ${question.name} can only use earlier answers.`));
     }
   }
-  for (const expression of [
-    ...steps.flatMap((s) => [s.when, "message" in s ? s.message : undefined]),
-    ...rules.map((r) => r.when),
-  ]) {
-    if (expression === undefined) continue;
-    const result = dependencies(expression);
+  for (const [index, step] of steps.entries()) {
+    for (const expression of [step.when, "message" in step ? step.message : undefined]) {
+      if (expression === undefined) continue;
+      const result = dependencies(expression);
+      if (Result.isFailure(result))
+        return Result.fail(manifestAt(`Step ${templateStepId(step, index)}`, result.failure));
+    }
+    if (!("template" in step)) continue;
+    for (const [name, mapping] of Object.entries(step.answers ?? {})) {
+      if (typeof mapping !== "string") continue;
+      const result = dependencies(mapping);
+      if (Result.isFailure(result))
+        return Result.fail(manifestAt(`Answer ${qualifyTemplateName(name, step.id)}`, result.failure));
+    }
+  }
+  for (const rule of rules) {
+    if (rule.when === undefined) continue;
+    const result = dependencies(rule.when);
     if (Result.isFailure(result)) return Result.fail(result.failure);
   }
   return Result.succeed({
     ...source,
+    ...(assertions.success.length ? { assertions: assertions.success } : {}),
     questions,
     values,
     steps,
@@ -224,8 +315,74 @@ export const compileTemplateDeclarations = (source: TemplateSource, hasDefaultFi
   });
 };
 export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateDeclarations>>;
+export const validateTemplateChecks = Effect.fn("Template.validateChecks")(function* (
+  source: CompiledTemplateSource,
+  answers: TemplateScopes["answers"],
+) {
+  const context: ExpressionContext & Pick<TemplateScopes, "answers"> = { answers };
+  for (const [index, assertion] of (source.assertions ?? []).entries()) {
+    if (assertion.answerNames.some((name) => !Object.hasOwn(answers, name)))
+      return yield* Effect.fail(checkIssue(index, "A referenced answer was not collected."));
+    const result = evaluateExpressionEither(assertion.expression, context);
+    if (Result.isFailure(result))
+      return yield* Effect.fail(checkIssue(index, "Could not evaluate the assertion."));
+    if (typeof result.success !== "boolean")
+      return yield* Effect.fail(checkIssue(index, "The assertion must return a boolean."));
+    if (!result.success)
+      return yield* Effect.fail(
+        new TemplateRequirementError({
+          message: assertion.message,
+          remediation: "Adjust the template answers or choose a different template.",
+        }),
+      );
+  }
+});
+
 /** @public Core's template declarations reference this type through inferred return values. */
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";
+
+export const qualifyTemplateName = (name: string, prefix?: string) =>
+  prefix === undefined ? name : `${prefix}.${name}`;
+
+export const templateStepId = (step: { readonly id?: string }, index: number, prefix?: string) =>
+  qualifyTemplateName(step.id ?? String(index + 1), prefix);
+
+export const validateStepIds = (ids: readonly string[]) => {
+  const used = new Set<string>();
+  for (const id of ids) {
+    if (used.has(id))
+      return Result.fail(
+        invalidManifest(
+          `Step IDs must be unique, including generated and qualified IDs: ${JSON.stringify(id)}.`,
+        ),
+      );
+    used.add(id);
+  }
+  return Result.succeed(undefined);
+};
+
+export const validateTemplateApplication = (
+  step: Extract<CompiledTemplateSource["steps"][number], { readonly template: string }>,
+  child: CompiledTemplateSource,
+) => {
+  if (Object.hasOwn(child, "requires") || Object.hasOwn(child, "checks"))
+    return Result.fail(
+      invalidManifest(
+        `Step ${step.id}: bundled template requirements are not supported in nested applications.`,
+      ),
+    );
+  if (child.steps.some((declaration) => "template" in declaration))
+    return Result.fail(invalidManifest(`Step ${step.id}: nested templates cannot apply another template.`));
+  for (const name of Object.keys(step.answers ?? {})) {
+    if (!child.questions.some((question) => question.name === name))
+      return Result.fail(
+        invalidManifest(
+          `Step ${step.id}: answer mapping targets unknown question ${qualifyTemplateName(name, step.id)}.`,
+        ),
+      );
+  }
+  return Result.succeed(undefined);
+};
 
 export const compileLocalTemplateChild = (
   { extends: parentId, ...child }: TemplateSource,
@@ -238,7 +395,7 @@ export const compileLocalTemplateChild = (
     return Result.fail(
       invalidManifest("Remove target or set target: new when extending a bundled template."),
     );
-  for (const field of ["questions", "values", "rules", "merges"] as const) {
+  for (const field of ["questions", "values", "rules", "merges", "checks"] as const) {
     if (child[field] !== undefined)
       return Result.fail(
         invalidManifest(
@@ -255,6 +412,8 @@ export const compileLocalTemplateChild = (
   if (parent.rules.some((rule) => rule.replace))
     return Result.fail(invalidManifest("An extending template cannot use parent file replacement rules."));
   const steps = child.steps ?? [];
+  if (steps.some((step) => "template" in step) || parent.steps.some((step) => "template" in step))
+    return Result.fail(invalidManifest("Extending templates can only use files and message steps."));
   if (
     hasDefaultFiles &&
     !steps.some((step) => "files" in step && (step.files.directory ?? "files") === "files")

@@ -28,7 +28,7 @@ func TestDrupalContribSyncPreflightRemediation(t *testing.T) {
 			if tc.name == "multiple info files" {
 				writeContribTestFile(t, filepath.Join(mount, "second.info.yml"), "type: module\n")
 			}
-			code := f.run(t, contribSyncCommand, "module", "example", "^11")
+			code := f.run(t, contribSyncCommand, "module", "example", "11")
 			stderr := f.stderr.String()
 			if code != 1 || strings.Contains(strings.ToLower(stderr), "re-init") {
 				t.Fatalf("preflight exited %d: %s", code, stderr)
@@ -65,7 +65,7 @@ func TestDrupalContribSyncDoesNotMarkIncompleteInstall(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			code := f.run(t, contribSyncCommand, "module", "example", contribTestConstraint)
+			code := f.run(t, contribSyncCommand, "module", "example", contribTestVersion)
 			if code != 1 || !strings.Contains(f.stderr.String(), tc.want) {
 				t.Fatalf("scaffold exited %d: %s, want %q", code, f.stderr.String(), tc.want)
 			}
@@ -80,7 +80,7 @@ func TestDrupalContribSyncPublishesNothingWhenResolutionFails(t *testing.T) {
 	f := newContribFixture(t)
 	f.env["LANDO_TEST_COMPOSER_MODE"] = "fail-update"
 	contribTestMount(t, f, "module", "example", "type: module\n")
-	code := f.run(t, contribSyncCommand, "module", "example", contribTestConstraint)
+	code := f.run(t, contribSyncCommand, "module", "example", contribTestVersion)
 	if code != 1 || !strings.Contains(f.stderr.String(), "Composer update (resolve the site dependencies) failed; fix the Composer error, then rerun lando drupal-contrib-sync") {
 		t.Fatalf("scaffold exited %d: %s", code, f.stderr.String())
 	}

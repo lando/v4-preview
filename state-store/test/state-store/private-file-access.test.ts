@@ -50,8 +50,12 @@ describe("owner-only private file access", () => {
     expect(worker.commands[0]?.join(" ")).not.toContain(path);
     expect(worker.requests).toEqual([{ id: "1", operation: "enforce", path }]);
     expect(OWNER_ONLY_FILE_ACL_BODY).toContain("SetAccessRuleProtection($true, $false)");
-    expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Set-Acl -LiteralPath $path -AclObject $acl");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toMatch(/\[IO\.File\]::(?:Get|Set)AccessControl/u);
+    expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Write-FileAcl $path $acl $attributes");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.File]::GetAccessControl($path, $accessSection)");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.FileSystemAclExtensions]::GetAccessControl");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
+    );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("WindowsIdentity]::GetCurrent()");
   });
 
@@ -236,7 +240,8 @@ describe("owner-only private file access", () => {
     expect(worker.requests[0]?.operation).toBe("verify");
     expect(VERIFY_OWNER_ONLY_FILE_ACL_BODY).not.toContain("SetAccessControl");
     expect(VERIFY_OWNER_ONLY_FILE_ACL_BODY).not.toContain("Set-Acl");
-    expect(VERIFY_OWNER_ONLY_FILE_ACL_BODY).toContain("Get-Acl -LiteralPath $path");
+    expect(VERIFY_OWNER_ONLY_FILE_ACL_BODY).toContain("Read-FileAcl $path");
+    expect(VERIFY_OWNER_ONLY_FILE_ACL_BODY).not.toContain("Write-FileAcl");
   });
 
   test("does not spawn PowerShell on non-Windows hosts", async () => {

@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
-import { compileLocalTemplateChild, compileTemplateSource, parseTemplateSource } from "../src/template.ts";
+import {
+  compileLocalTemplateChild,
+  compileTemplateSource,
+  parseTemplateSource,
+  validateStepIds,
+  validateTemplateApplication,
+} from "../src/template.ts";
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
 test("standalone compilation refuses an unresolved bundled parent", () => {
@@ -55,6 +61,123 @@ test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", me
   },
 );
 
+test("keeps nested templates in order without assigning file merges to them", () => {
+  const result = compileTemplateSource(
+    `${base}
+steps:
+  - id: module
+    template: drupal-module
+  - id: docs
+    files: {}
+merges:
+  - path: data.json
+    format: json
+    set: {}`,
+    true,
+  );
+  expect(Result.getOrThrow(result)).toMatchObject({
+    assignments: [1],
+    steps: [
+      { id: "module", template: "drupal-module" },
+      { id: "docs", files: { directory: "files" } },
+    ],
+  });
+});
+
+test("only a local root can apply a bundled template", () => {
+  const manifest = `${base}\nsteps:\n  - id: module\n    template: drupal-module`;
+  expect(Result.getOrThrow(compileTemplateSource(manifest, true)).steps).toEqual([
+    { files: { directory: "files" } },
+    { id: "module", template: "drupal-module" },
+  ]);
+  expect(Result.isFailure(compileTemplateSource(manifest, true, "bundled"))).toBe(true);
+});
+
+test.each([true, false])(
+  "checks effective step IDs after implicit insertion (files=%j)",
+  (hasDefaultFiles) => {
+    const steps = hasDefaultFiles
+      ? '\nsteps:\n  - id: "1"\n    message: Done'
+      : '\nsteps:\n  - message: First\n  - id: "1"\n    message: Done';
+    const failure = Result.getOrThrow(Result.flip(compileTemplateSource(base + steps, hasDefaultFiles)));
+    expect(failure.message).toContain("Step IDs must be unique");
+    expect(failure.message).toContain('"1"');
+  },
+);
+
+test("checks qualified step IDs with the same uniqueness rule", () => {
+  const result = validateStepIds(["module", "module.1", "module.1"]);
+  expect(Result.getOrThrow(Result.flip(result)).message).toContain('"module.1"');
+});
+
+const mappedApplication = {
+  id: "module",
+  template: "demo",
+  answers: { project: "{{ values.machine }}" },
+};
+const mappedChild = () =>
+  Result.getOrThrow(
+    compileTemplateSource(
+      `${base}
+questions:
+  - name: project
+    type: text
+    message: Name
+`,
+      true,
+      "bundled",
+    ),
+  );
+
+test("admits mappings only to declared child questions", () => {
+  const child = mappedChild();
+  expect(Result.isSuccess(validateTemplateApplication(mappedApplication, child))).toBe(true);
+  const failure = Result.getOrThrow(
+    Result.flip(validateTemplateApplication({ ...mappedApplication, answers: { typo: "name" } }, child)),
+  );
+  expect(failure.message).toContain("module.typo");
+});
+
+test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
+  "refuses nested child prerequisites that are not evaluated: %j",
+  (prerequisites) => {
+    const failure = Result.getOrThrow(
+      Result.flip(validateTemplateApplication(mappedApplication, { ...mappedChild(), ...prerequisites })),
+    );
+    expect(failure.message).toContain("Step module: bundled template requirements are not supported");
+  },
+);
+
+test.each([
+  ["{{ values.machine }}", true],
+  ["{{ answers.project }}", true],
+  ["literal-name", true],
+  ["{{ answers.module.project }}", false],
+  ["{{ values.unknown }}", false],
+  ["{{ env.HOME }}", false],
+])("checks mapping expressions in the parent scope: %s", (mapping, accepted) => {
+  const source = emitYamlDocument({
+    id: "starter",
+    title: "Starter",
+    description: "Mapped questions",
+    version: "1.0.0",
+    questions: [{ name: "project", type: "text", message: "Site title" }],
+    values: { machine: "{{ lower(answers.project) }}" },
+    steps: [{ ...mappedApplication, answers: { project: mapping } }],
+  });
+  const compiled = compileTemplateSource(source, false);
+  expect(Result.isSuccess(compiled)).toBe(accepted);
+  if (Result.isFailure(compiled)) expect(compiled.failure.message).toContain("Answer module.project");
+});
+
+test("does not compose nested templates through extends", () => {
+  const parent = Result.getOrThrow(compileTemplateSource(base, true));
+  const child = Result.getOrThrow(
+    parseTemplateSource(`${base}\nextends: demo\nsteps:\n  - id: module\n    template: drupal-module`),
+  );
+  expect(Result.isFailure(compileLocalTemplateChild(child, parent, false))).toBe(true);
+});
+
 test("inserts the implicit files step before assigning merges", () => {
   const result = compileTemplateSource(
     base +
@@ -74,6 +197,8 @@ test.each([
   "\nrules:\n  - match: '*'\n    rennder: lando",
   "\nsteps:\n  - files: { typo: value }",
   "\nsteps:\n  - run: echo",
+  "\nsteps:\n  - id: module\n    template: drupal-module\n  - id: module\n    message: Done",
+  "\nsteps:\n  - id: module\n    template: drupal-module\n    when: '{{ answers.unknown }}'",
   "\nsteps:\n  - files: {}\n    message: Two kinds",
   "\nquestions:\n  - name: owner\n    type: text\n    message: Owner\n    default: '{{ env.HOME }}'",
   "\nquestions:\n  - name: key\n    type: secret\n    message: Key",
@@ -237,4 +362,54 @@ test("invalid template identity uses template diagnostics without echoing the id
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.message).toContain("id: Template id must be lowercase kebab-case");
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
+});
+
+const templateWithCheck = (assert: string) =>
+  compileTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test checks",
+      version: "1.2.3",
+      questions: [
+        { name: "choices", type: "multiselect", message: "Choices?" },
+        { name: "index", type: "number", message: "Index?" },
+      ],
+      checks: [
+        { assert: "{{ true }}", message: "First." },
+        { assert, message: "Second." },
+      ],
+    }),
+    true,
+  );
+
+test.each([
+  "true",
+  "text {{ true }}",
+  "{{ true }}{{ true }}",
+  "{{ not( }}",
+  "{{ answers }}",
+  "{{ answers.nonexistent }}",
+  "{{ answers[answers.index] }}",
+  "{{ answers.choices[answers.index] }}",
+  '{{ split("a,b", ",")[answers.index] }}',
+  "{{ project.name }}",
+  "{{ host.os }}",
+  "{{ destination.path }}",
+  "{{ values.enabled }}",
+  '{{ fs.exists("sample.txt") }}',
+  "${HOME}",
+  "${secret:sample}",
+])("rejects disallowed check expressions at their declared index: %s", (expression) => {
+  const result = templateWithCheck(expression);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [expect.stringContaining("checks[1].assert:")] },
+  });
+});
+
+test("accepts named answers, literal member access and pure helpers in checks", () => {
+  expect(
+    Result.isSuccess(templateWithCheck('{{ and(eq(answers["choices"][0], "one"), ge(answers.index, 0)) }}')),
+  ).toBe(true);
 });

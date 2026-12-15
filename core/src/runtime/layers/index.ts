@@ -28,6 +28,16 @@ export interface BootstrapServicesByLevel {
   readonly app: Layer.Success<ReturnType<typeof makeAppBootstrapLayer>> | BaseHostServices;
 }
 
+type MissingServices<Level extends BootstrapLevel, Services> = Level extends BootstrapLevel
+  ? Exclude<Services, BootstrapServicesByLevel[Level]>
+  : never;
+
+// Drop any service missing from at least one of the possible tiers.
+export type GuaranteedBootstrapServices<Level extends BootstrapLevel> = Exclude<
+  BootstrapServicesByLevel[Level],
+  MissingServices<Level, BootstrapServicesByLevel[Level]>
+>;
+
 export const makeBootstrapLayer = (bootstrap: BootstrapLevel, inputs: BootstrapLayerInputs) => {
   switch (bootstrap) {
     case "none":
@@ -52,8 +62,8 @@ export const makeBootstrapLayer = (bootstrap: BootstrapLevel, inputs: BootstrapL
 };
 
 export const mergeRuntimeWithHostLayers = (
-  baseLayer: Layer.Layer<unknown, unknown, unknown>,
-  hostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>>,
+  baseLayer: Layer.Layer<never, unknown, unknown>,
+  hostLayers: ReadonlyArray<Layer.Layer<never, unknown, unknown>>,
   bootstrap: BootstrapLevel,
   lifecycle: BootstrapLayerInputs["lifecycle"],
 ) => {

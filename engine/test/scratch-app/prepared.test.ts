@@ -1,0 +1,723 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import * as DataMoverLive from "@lando/data-mover/service";
+import { OperationDiscovery } from "@lando/landofile/operation-discovery";
+import { provenanceOf, withAppRootProvenance } from "@lando/landofile/provenance";
+import { RedactionService } from "@lando/redaction/service";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import { ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type LoadScopedLandofile,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
+import {
+  AppPlanner,
+  BuildOrchestrator,
+  type CommandSpec,
+  DataMover,
+  GlobalAppService,
+  LandofileService,
+  PluginRegistry,
+  ProcessRunner,
+  RuntimeCwd,
+  type RuntimeProviderShape,
+  type ScratchSource,
+  ShellRunner,
+} from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Context, DateTime, Effect, Layer, Stream } from "effect";
+import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
+import { execApp } from "../../src/operations/exec.ts";
+import { runTooling } from "../../src/operations/tooling.ts";
+import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
+import * as Plugins from "../../src/plugins/registry.ts";
+import { admitScratchConfigSource } from "../../src/scratch-app/config-source.ts";
+import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
+import { scratchRuntime } from "../../src/scratch-app/service.ts";
+import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
+import * as FileSystem from "../../src/services/file-system.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
+import * as Planner from "../../src/services/planner.ts";
+import * as Tooling from "../../src/services/tooling-engine.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
+import { testEnvironmentResolverLayer } from "../environment-values.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { failureOf } from "../subsystems/healthcheck/support.ts";
+import { withStartupFixture } from "./startup-fixture.ts";
+
+const planner = Planner.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(Plugins.layerWith({ user: false, app: false }), FileSystem.layer, pathsServiceLayer()),
+  ),
+  Layer.orDie,
+);
+
+const supplied = (
+  root: string,
+  options: { readonly unsupported?: boolean; readonly commandHook?: boolean } = {},
+) =>
+  compileTestLandofile(
+    {
+      name: "supplied",
+      provider: "test",
+      agentEnv: false,
+      services: {
+        web: {
+          type: "compose",
+          image: "alpine:3.22",
+          home: false,
+          ...(options.unsupported ? { deploy: { resources: { limits: { memory: 1_000_000 } } } } : {}),
+        },
+      },
+      tooling: {
+        probe: { service: "web", cmd: "echo supplied-task {{ app.name }} {{ app.slug }}" },
+        finished: { service: "web", cmd: "echo after-probe {{ app.name }} {{ app.slug }}" },
+        plain: { service: "web", cmd: "echo plain", whenStopped: "park" },
+      },
+      events: {
+        "pre-probe": [{ service: "web", cmd: "echo before-probe {{ app.name }} {{ app.slug }}" }],
+        "post-probe": [options.commandHook ? { command: "app:finished" } : { task: "finished" }],
+        "pre-finished": [{ service: "web", cmd: "echo nested-hook {{ app.name }} {{ app.slug }}" }],
+      },
+    },
+    root,
+  ).pipe(Effect.orDie);
+
+// The fixture exercises the private config preparation seam, not public acquisition.
+const acquire = (
+  prepare: Parameters<Effect.Success<typeof scratchRuntime>["acquirePrepared"]>[0]["prepare"],
+  summary: Extract<ScratchSource, { kind: "config" }> = {
+    kind: "config",
+    sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+    configDigest: `sha256:${"b".repeat(64)}`,
+  },
+) =>
+  Effect.gen(function* () {
+    const { service, acquirePrepared } = yield* scratchRuntime;
+    const started = yield* acquirePrepared({ name: "prepared", summary, prepare });
+    return { service, ...started };
+  });
+
+const invocation = Layer.mergeAll(
+  Layer.succeed(LandofileService, { discover: Effect.die("Unexpected Landofile discovery") }),
+  Layer.succeed(ProcessRunner, {
+    run: () => Effect.die("Unexpected host command"),
+    stream: () => Stream.die("Unexpected host command"),
+    streamWithExit: () => Stream.die("Unexpected host command"),
+  }),
+  Tooling.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
+);
+
+const running = (target: Parameters<RuntimeProviderShape["inspect"]>[0]) =>
+  Effect.succeed({
+    app: target.app,
+    service: target.service,
+    providerId: ProviderId.make("test"),
+    status: "running" as const,
+    publications: { status: "unknown" as const },
+    lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
+  });
+
+test.each(["added", "changed", "removed"] as const)(
+  "retained scratch runs from the supplied load and reaps it (copied file %s)",
+  async (mutation) => {
+    const copied = mutation !== "added";
+    const calls: CommandSpec[] = [];
+    await withStartupFixture(
+      {
+        inspect: running,
+        execStream: (_target, spec) => {
+          calls.push(spec);
+          return Stream.make({ exitCode: 0 });
+        },
+      },
+      async (f) => {
+        let loaded: LoadScopedLandofile | undefined;
+        const checked: AppPlan[] = [];
+        const result = await Effect.runPromise(
+          Effect.gen(function* () {
+            const { handle, target, service } = yield* acquire(({ root }) =>
+              Effect.gen(function* () {
+                if (copied)
+                  yield* Effect.promise(() =>
+                    writeFile(join(root, ".lando.yml"), "name: other\nagentEnv: true\n"),
+                  );
+                loaded = yield* supplied(root, { commandHook: copied });
+                return {
+                  landofile: loaded,
+                  admitPlan: (plan) =>
+                    Effect.sync(() => {
+                      checked.push(plan);
+                    }),
+                };
+              }),
+            );
+            expect(loaded).toBe(target.landofile);
+            expect(target.landofile.document.name).toBe("supplied");
+            expect(provenanceOf(target.landofile)?.appRoot).toBe(target.root);
+            expect(target.app).toBe(handle.app);
+            expect(target.plan.root).toBe(handle.app.root);
+            expect(handle.id).toBe(target.plan.id);
+            expect(checked[0]).toBe(target.plan);
+            expect(checked).toHaveLength(3);
+            expect(f.entries.get(handle.id)?.status).toBe("running");
+            const listed = yield* service.list();
+            expect(listed[0]?.source.kind).toBe("config");
+            expect(JSON.stringify(listed)).not.toContain("supplied-task");
+            expect((yield* execApp({ command: ["echo", "first"] }, target)).exitCode).toBe(0);
+            const runtime =
+              yield* Effect.context<Effect.Services<ReturnType<typeof runEventToolingCommand>>>();
+            const runProbe = runTooling({ name: "probe" }, target).pipe(
+              Effect.provideService(EventCommandExecutor, {
+                run: (request) => {
+                  const finished = effectiveToolingForPlan(target.plan)?.finished;
+                  if (
+                    request.command !== "app:finished" ||
+                    finished === undefined ||
+                    request.plan !== target.plan
+                  )
+                    return Effect.die("Unexpected hook target");
+                  return runEventToolingCommand({
+                    plan: target.plan,
+                    name: "finished",
+                    task: finished,
+                    input: {
+                      _tag: "NamedMaps",
+                      flags: request.flags,
+                      args: request.args,
+                      passthroughArgv: request.argv,
+                    },
+                  }).pipe(Effect.provide(runtime));
+                },
+              }),
+            );
+            const copiedFile = join(target.root, ".lando.yml");
+            expect(existsSync(copiedFile)).toBe(copied);
+            expect((yield* runProbe).exitCode).toBe(0);
+            // A second invocation must not discover a new, changed, or vanished Landofile.
+            if (mutation === "removed") {
+              yield* Effect.promise(() => rm(copiedFile));
+            } else {
+              yield* Effect.promise(() =>
+                writeFile(
+                  copiedFile,
+                  "name: replacement\nagentEnv: true\ntooling:\n  probe: {service: web, cmd: echo replacement-task}\n",
+                ),
+              );
+            }
+            expect(existsSync(copiedFile)).toBe(mutation !== "removed");
+            expect((yield* runProbe).exitCode).toBe(0);
+            expect(loaded).toBe(target.landofile);
+            expect(target.landofile.document.name).toBe("supplied");
+            expect(calls[0]?.command).toEqual(["echo", "first"]);
+            const identity = `${handle.id} ${handle.id}`;
+            const expected = [
+              expect.stringContaining(`before-probe ${identity}`),
+              expect.stringContaining(`supplied-task ${identity}`),
+              ...(copied ? [expect.stringContaining(`nested-hook ${identity}`)] : []),
+              expect.stringContaining(`after-probe ${identity}`),
+            ];
+            expect(calls.slice(1).map((call) => call.command.join(" "))).toEqual([...expected, ...expected]);
+            for (const call of calls) expect(call.env?.AI_AGENT).toBeUndefined();
+            return handle;
+          }).pipe(
+            Effect.provideService(OperationDiscovery, {
+              cwd: f.sourceRoot,
+              resolver: { resolve: () => Promise.reject(new Error("Unexpected root discovery")) },
+            }),
+            Effect.provideService(HostExecutionDefaults, {
+              cwd: f.sourceRoot,
+              env: { AI_AGENT: "codex" },
+              platform: "linux",
+            }),
+            Effect.scoped,
+            Effect.provide(invocation),
+            Effect.provide(f.dependencies),
+          ),
+        );
+        expect(f.applied.map((plan) => String(plan.id))).toEqual([result.id]);
+        expect(f.destroyed).toEqual([result.id]);
+        expect(f.entries.size).toBe(0);
+        expect(existsSync(dirname(result.app.root))).toBe(false);
+        expect(existsSync(f.sourceRoot)).toBe(true);
+      },
+      { planner },
+    );
+  },
+);
+
+test("stopped retained scratch tooling preserves the exec refusal without activation", async () => {
+  let stopped = false;
+  const calls = { replans: 0, discoveries: 0, inspected: 0, refusedExecs: 0 };
+  const refusal = new ServiceExecError({
+    providerId: "test",
+    operation: "exec",
+    service: "web",
+    message: "Service web is not running.",
+    details: { containerState: "exited" },
+    remediation: "Reacquire the scratch environment.",
+  });
+  await withStartupFixture(
+    {
+      inspect: (target) =>
+        running(target).pipe(
+          Effect.map((info) => {
+            if (!stopped) return info;
+            calls.inspected++;
+            return { ...info, status: "exited" as const };
+          }),
+        ),
+      execStream: () =>
+        Stream.suspend(() => {
+          if (!stopped) return Stream.make({ exitCode: 0 });
+          calls.refusedExecs++;
+          return Stream.fail(refusal);
+        }),
+    },
+    async (f) => {
+      const handle = await Effect.runPromise(
+        Effect.gen(function* () {
+          const { handle, target } = yield* acquire(({ root }) =>
+            supplied(root).pipe(Effect.map((landofile) => ({ landofile, admitPlan: () => Effect.void }))),
+          );
+          expect(f.applied).toHaveLength(1);
+          stopped = true;
+          // All activation services are present, as in a full runtime, but must remain unused.
+          const exit = yield* runTooling({ name: "plain" }, target).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(BuildOrchestrator, {}),
+                Layer.mock(GlobalAppService, { id: "global" }),
+                Layer.mock(PluginRegistry, {}),
+                Layer.mock(ShellRunner, {}),
+                RedactionService.layer,
+              ),
+            ),
+            Effect.provideService(AppPlanner, {
+              plan: () =>
+                Effect.suspend(() => {
+                  calls.replans++;
+                  return Effect.die("Unexpected replan");
+                }),
+            }),
+            Effect.provideService(LandofileService, {
+              discover: Effect.suspend(() => {
+                calls.discoveries++;
+                return Effect.die("Unexpected discovery");
+              }),
+            }),
+            Effect.provideService(OperationDiscovery, {
+              cwd: f.sourceRoot,
+              resolver: {
+                resolve: () => {
+                  calls.discoveries++;
+                  return Promise.reject(new Error("Unexpected root discovery"));
+                },
+              },
+            }),
+            Effect.exit,
+          );
+          expect({ applies: f.applied.length, ...calls }).toEqual({
+            applies: 1,
+            replans: 0,
+            discoveries: 0,
+            inspected: 0,
+            refusedExecs: 1,
+          });
+          expect(failureOf(exit)).toBe(refusal);
+          return handle;
+        }).pipe(Effect.scoped, Effect.provide(invocation), Effect.provide(f.dependencies)),
+      );
+      expect(f.destroyed).toEqual([handle.id]);
+      expect(f.entries.size).toBe(0);
+      expect(existsSync(dirname(handle.app.root))).toBe(false);
+    },
+    { planner },
+  );
+});
+
+test.each([
+  "wrong root",
+  "wrong provenance",
+  "capability",
+  "desired plan",
+  "built plan",
+  "runtime plan",
+  "registration",
+] as const)("prepared acquisition rolls back a refusal at %s", async (at) => {
+  const refusal = new ScratchAppError({
+    operation: "acquire",
+    message: "Refused fixture",
+    remediation: "Check the fixture.",
+  });
+  let ready = false;
+  await withStartupFixture(
+    {
+      inspect: running,
+      ensureReady: Effect.sync(() => {
+        ready = true;
+      }),
+    },
+    async (f) => {
+      let managed = "";
+      let checks = 0;
+      const exit = await Effect.runPromiseExit(
+        acquire(({ root }) =>
+          Effect.gen(function* () {
+            managed = root;
+            const landofile = yield* supplied(at === "wrong root" ? f.sourceRoot : root, {
+              unsupported: at === "capability",
+            });
+            return {
+              landofile:
+                at === "wrong provenance" ? withAppRootProvenance(landofile, f.sourceRoot) : landofile,
+              admitPlan: () =>
+                Effect.suspend(() => {
+                  checks++;
+                  return at === (checks === 1 ? "desired plan" : checks === 2 ? "built plan" : "runtime plan")
+                    ? Effect.fail(refusal)
+                    : Effect.void;
+                }),
+            };
+          }),
+        ).pipe(Effect.scoped, Effect.provide(f.dependencies)),
+      );
+      if (at === "wrong root" || at === "wrong provenance")
+        expect(failureOf(exit)).toMatchObject({ _tag: "ScratchAppError", operation: "materialize" });
+      else if (at === "capability")
+        expect(failureOf(exit)).toMatchObject({
+          _tag: "ScratchAppError",
+          cause: { _tag: "CapabilityError", key: "deploy.resources" },
+        });
+      else expect(failureOf(exit)).toBe(refusal);
+      expect(ready).toBe(at === "built plan" || at === "runtime plan" || at === "registration");
+      expect(f.applied).toHaveLength(at === "registration" ? 1 : 0);
+      expect(f.destroyed).toHaveLength(ready ? 1 : 0);
+      expect(f.entries.size).toBe(0);
+      expect(managed).not.toBe("");
+      expect(existsSync(dirname(managed))).toBe(false);
+      expect(existsSync(f.sourceRoot)).toBe(true);
+    },
+    { planner, registration: at === "registration" ? Effect.fail(refusal) : Effect.void },
+  );
+});
+
+test("config admission uses a matching policy root without treating the path as authority", async () => {
+  await withStartupFixture({ inspect: running }, async (f) => {
+    const otherRoot = join(f.root, "another-workspace");
+    const denied = await Effect.runPromiseExit(admitScratchConfigSource(f.sourceRoot, [otherRoot]));
+    expect(failureOf(denied)).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+
+    const relative = await Effect.runPromiseExit(admitScratchConfigSource("relative", [f.root]));
+    expect(failureOf(relative)).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+
+    await mkdir(otherRoot);
+    const link = join(f.sourceRoot, "escape");
+    await symlink(otherRoot, link, "dir");
+    const escaped = await Effect.runPromiseExit(admitScratchConfigSource(link, [f.sourceRoot]));
+    expect(failureOf(escaped)).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+
+    const admitted = await Effect.runPromise(admitScratchConfigSource(f.sourceRoot, [otherRoot, f.root]));
+    expect(admitted.root).toBe(f.sourceRoot);
+    await Effect.runPromise(admitted.verify);
+    expect(f.entries.size).toBe(0);
+    expect(f.applied).toHaveLength(0);
+  });
+});
+
+const configWire = {
+  name: "supplied",
+  runtime: 4,
+  provider: "test",
+  router: { enabled: false },
+  services: { web: { type: "compose", image: "alpine:3.22", home: false, certs: false } },
+};
+const noMountAuthority = { allowAbsoluteMounts: false, mountRoots: [], allowSharedGlobalStorage: false };
+
+// Use the live guarded copy, with all other services supplied by the confined fixture.
+const configMover = (f: Parameters<Parameters<typeof withStartupFixture>[1]>[0]) =>
+  DataMoverLive.layerWithPrivateFileAccess.pipe(
+    Layer.provide(Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess)),
+    Layer.provide(RedactionService.layer),
+    Layer.provide(f.dependencies),
+  );
+
+test.each([false, true])(
+  "admitted config is copied, planned, started, used and cleaned up (copied file=%s)",
+  async (copied) => {
+    const calls: CommandSpec[] = [];
+    await withStartupFixture(
+      {
+        inspect: running,
+        execStream: (_target, spec) => {
+          calls.push(spec);
+          return Stream.make({ exitCode: 0 });
+        },
+      },
+      async (f) => {
+        if (!copied) await unlink(join(f.sourceRoot, ".lando.yml"));
+        const invocationRoot = join(f.root, "invocation");
+        await mkdir(invocationRoot);
+        await writeFile(join(invocationRoot, "keep.txt"), "wrong workspace");
+        const runtime = configMover(f);
+        const result = await Effect.runPromise(
+          Effect.gen(function* () {
+            const mover = Context.get(yield* Layer.build(runtime), DataMover);
+            const { acquireConfig, service } = yield* scratchRuntime.pipe(
+              Effect.provideService(DataMover, mover),
+            );
+            const wire = {
+              ...configWire,
+              tooling: { probe: { service: "web", cmd: "echo supplied-task" } },
+              events: { "pre-probe": [{ service: "web", cmd: "echo supplied-hook" }] },
+            };
+            const { handle, target } = yield* acquireConfig(
+              { name: "prepared", config: wire, sourceRoot: f.sourceRoot },
+              {
+                ...noMountAuthority,
+                sourceRoots: [f.sourceRoot],
+              },
+            );
+            const summary = f.entries.get(handle.id)?.source;
+            expect(summary).toEqual({
+              kind: "config",
+              sourceRootIdentity: `sha256:${sha256Hex(f.sourceRoot)}`,
+              configDigest: `sha256:${sha256Hex(canonicalJson(wire))}`,
+            });
+            expect((yield* service.list())[0]?.source).toEqual(summary);
+            expect(JSON.stringify(summary)).not.toContain(f.sourceRoot);
+            expect(JSON.stringify(summary)).not.toContain("supplied");
+            expect(target.landofile.document.name).toBe("supplied");
+            expect(target.root).not.toBe(f.sourceRoot);
+            expect(provenanceOf(target.landofile)?.appRoot).toBe(target.root);
+            const bytes = yield* Effect.promise(() => readFile(join(target.root, "keep.txt"), "utf8"));
+            expect(bytes).toBe("source survives");
+            expect(existsSync(join(target.root, ".lando.yml"))).toBe(copied);
+            expect((yield* execApp({ command: ["echo", "first"] }, target)).exitCode).toBe(0);
+            expect((yield* runTooling({ name: "probe" }, target)).exitCode).toBe(0);
+            expect(calls.map((call) => call.command.join(" "))).toEqual([
+              "echo first",
+              expect.stringContaining("supplied-hook"),
+              expect.stringContaining("supplied-task"),
+            ]);
+            return handle;
+          }).pipe(
+            Effect.provideService(OperationDiscovery, {
+              cwd: invocationRoot,
+              resolver: {
+                resolve: () => Promise.reject(new Error("Unexpected Landofile discovery")),
+              },
+            }),
+            Effect.provideService(HostExecutionDefaults, { cwd: invocationRoot, env: {}, platform: "linux" }),
+            Effect.scoped,
+            Effect.provide(invocation),
+            Effect.provideService(RuntimeCwd, AbsolutePath.make(invocationRoot)),
+            Effect.provide(f.dependencies),
+          ),
+        );
+        expect(f.applied.map((plan) => String(plan.id))).toEqual([result.id]);
+        expect(f.destroyed).toEqual([result.id]);
+        expect(f.entries.size).toBe(0);
+        expect(existsSync(result.app.root)).toBe(false);
+        expect(existsSync(join(f.sourceRoot, "keep.txt"))).toBe(true);
+      },
+      { planner },
+    );
+  },
+);
+
+test.each(["invalid wire", "denied source", "shared storage"] as const)(
+  "config admission refuses %s before registry or copy",
+  async (at) => {
+    await withStartupFixture({ inspect: running }, async (f) => {
+      let writes = 0;
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const registry = yield* ScratchRegistry;
+          const { acquireConfig } = yield* scratchRuntime.pipe(
+            Effect.provideService(ScratchRegistry, {
+              ...registry,
+              upsert: (...args) =>
+                Effect.sync(() => {
+                  writes++;
+                }).pipe(Effect.andThen(registry.upsert(...args))),
+            }),
+          );
+          yield* acquireConfig(
+            {
+              name: "prepared",
+              config: at === "invalid wire" ? { ...configWire, unexpected: "private" } : configWire,
+              sourceRoot: f.sourceRoot,
+              shareGlobalStorage: at === "shared storage",
+            },
+            {
+              ...noMountAuthority,
+              sourceRoots: at === "denied source" ? [] : [AbsolutePath.make(f.root)],
+              allowSharedGlobalStorage: at === "shared storage",
+            },
+          );
+        }).pipe(Effect.scoped, Effect.provide(f.dependencies)),
+      );
+      // The fixture's DataMover dies on copy; an ordinary admission failure proves it was not reached.
+      expect(failureOf(exit)).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+      expect(writes).toBe(0);
+      expect(f.events).toEqual([]);
+      expect(f.entries.size).toBe(0);
+      expect(f.applied).toEqual([]);
+      expect(f.destroyed).toEqual([]);
+      expect(existsSync(join(f.root, "scratch"))).toBe(false);
+    });
+  },
+);
+
+test.each(["source only", "mount roots only", "independent mount grant", "built plan swap"] as const)(
+  "config mounts require independent admission (%s)",
+  async (at) => {
+    await withStartupFixture(
+      { inspect: running },
+      async (f) => {
+        const runtime = configMover(f);
+        const external = join(f.sourceRoot, "keep.txt");
+        const exit = await Effect.runPromiseExit(
+          Effect.gen(function* () {
+            const mover = Context.get(yield* Layer.build(runtime), DataMover);
+            const scratch = scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+            const { acquireConfig } = yield* at === "built plan swap"
+              ? scratch.pipe(
+                  Effect.provideService(BuildOrchestrator, {
+                    buildApp: () => Effect.die("Unexpected buildApp"),
+                    build: (plan) =>
+                      Effect.succeed({
+                        ...plan,
+                        services: Object.fromEntries(
+                          Object.entries(plan.services).map(([key, service]) => [
+                            key,
+                            {
+                              ...service,
+                              mounts: service.mounts.map((mount) =>
+                                mount.type === "bind" ? { ...mount, source: external } : mount,
+                              ),
+                            },
+                          ]),
+                        ),
+                      }),
+                  }),
+                )
+              : scratch;
+            const { handle } = yield* acquireConfig(
+              {
+                name: "prepared",
+                config:
+                  at === "built plan swap"
+                    ? configWire
+                    : {
+                        ...configWire,
+                        services: { web: { ...configWire.services.web, mounts: [`${external}:/external`] } },
+                      },
+                sourceRoot: f.sourceRoot,
+              },
+              {
+                ...noMountAuthority,
+                sourceRoots: [AbsolutePath.make(f.root)],
+                allowAbsoluteMounts: at === "independent mount grant",
+                mountRoots: at === "source only" || at === "built plan swap" ? [] : [f.sourceRoot],
+              },
+            );
+            return handle;
+          }).pipe(
+            Effect.provideService(HostExecutionDefaults, { cwd: f.sourceRoot, env: {}, platform: "linux" }),
+            Effect.scoped,
+            Effect.provide(invocation),
+            Effect.provide(f.dependencies),
+          ),
+        );
+        if (at === "independent mount grant") {
+          expect(exit._tag).toBe("Success");
+          expect(f.applied).toHaveLength(1);
+          expect(f.applied[0]?.services[ServiceName.make("web")]?.mounts).toContainEqual(
+            expect.objectContaining({
+              type: "bind",
+              source: external,
+              target: "/external",
+            }),
+          );
+          expect(f.destroyed).toHaveLength(1);
+        } else {
+          expect(failureOf(exit)).toMatchObject({
+            _tag: "ScratchAppError",
+            operation: "acquire",
+            message: expect.stringContaining("mount"),
+          });
+          expect(f.applied).toHaveLength(0);
+          expect(f.destroyed).toHaveLength(at === "built plan swap" ? 1 : 0);
+        }
+        expect(f.entries.size).toBe(0);
+        const scratchDir = join(f.root, "scratch");
+        // The lifecycle lock may keep its own directory, but no instance directory survives.
+        expect((await readdir(scratchDir)).filter((name) => name.startsWith("scratch-prepared-"))).toEqual(
+          [],
+        );
+        expect(await readFile(external, "utf8")).toBe("source survives");
+      },
+      { planner },
+    );
+  },
+);
+
+test("config copy revalidates a pinned source after pre-transfer subscribers", async () => {
+  let replaceSource: (() => void) | undefined;
+  let replacements = 0;
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      const original = join(f.root, "original");
+      replaceSource = () => {
+        renameSync(f.sourceRoot, original);
+        mkdirSync(f.sourceRoot);
+        writeFileSync(join(f.sourceRoot, "keep.txt"), "replacement");
+        replacements++;
+      };
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const { acquireConfig } = yield* scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+          yield* acquireConfig(
+            { name: "prepared", config: configWire, sourceRoot: f.sourceRoot },
+            { ...noMountAuthority, sourceRoots: [f.sourceRoot] },
+          );
+        }).pipe(
+          Effect.provideService(HostExecutionDefaults, { cwd: f.root, env: {}, platform: "linux" }),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+      expect(replacements).toBe(1);
+      expect(failureOf(exit)).toMatchObject({
+        _tag: "ScratchAppError",
+        operation: "acquire",
+        message: expect.stringContaining("changed"),
+      });
+      expect(f.applied).toEqual([]);
+      expect(f.destroyed).toEqual([]);
+      expect(f.entries.size).toBe(0);
+      expect(
+        (await readdir(join(f.root, "scratch"))).filter((name) => name.startsWith("scratch-prepared-")),
+      ).toEqual([]);
+      expect(await readFile(join(original, "keep.txt"), "utf8")).toBe("source survives");
+      expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("replacement");
+    },
+    {
+      planner,
+      onEvent: (event) => {
+        if (event._tag === "pre-data-transfer" && replacements === 0) replaceSource?.();
+      },
+    },
+  );
+});

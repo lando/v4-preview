@@ -159,7 +159,6 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "meta:plugin:add": () => loadMetaPlugin().then((m) => m.pluginAddSpec),
   "meta:plugin:build": () => loadMetaPlugin().then((m) => m.pluginBuildSpec),
   "meta:plugin:link": () => loadMetaPlugin().then((m) => m.pluginLinkSpec),
-  "meta:plugin:new": () => loadMetaPlugin().then((m) => m.pluginNewSpec),
   "meta:plugin:publish": () => loadMetaPlugin().then((m) => m.pluginPublishSpec),
   "meta:plugin:remove": () => loadMetaPlugin().then((m) => m.pluginRemoveSpec),
   "meta:plugin:test": () => loadMetaPlugin().then((m) => m.pluginTestSpec),

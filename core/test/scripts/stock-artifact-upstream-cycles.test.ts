@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
 import { serviceTypes } from "@lando/service-lando";
-import {
-  formatCanarySummary,
-  formatCanaryWarnings,
-  loadNewerUpstreamCycles,
-} from "../../../scripts/stock-artifact-age-canary.ts";
+import type { GuideImageCheckRow, GuideImageReport } from "../../../scripts/guide-image-report.ts";
+import { loadNewerUpstreamCycles } from "../../../scripts/stock-artifact-age-canary.ts";
 import { STOCK_DEFAULT_SERVICE_IMAGES } from "../../../scripts/stock-artifact-inventory.ts";
+import { formatCanarySummary, formatCanaryWarnings } from "../../../scripts/stock-artifact-report.ts";
 import {
   STOCK_ARTIFACT_UPSTREAM_EXCLUSIONS,
   STOCK_ARTIFACT_UPSTREAM_PRODUCTS,
@@ -20,6 +18,7 @@ import {
 
 const now = Date.parse("2026-12-03T00:00:00Z");
 const noSleep = async () => undefined;
+const emptyGuide: GuideImageReport = { rows: [] };
 
 const cycle = (
   value: string,
@@ -598,6 +597,7 @@ test("renders EOL, newer cycles, collapsible fresh images, and inert untrusted t
       ],
       findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22|@everyone" }],
     },
+    emptyGuide,
   );
   expect(markdown).toContain("## End-of-life and approaching EOL (2)");
   expect(markdown).toContain("| `go` | `1.23` | EOL (entire catalog) | 2025-08-12 |");
@@ -606,7 +606,7 @@ test("renders EOL, newer cycles, collapsible fresh images, and inert untrusted t
   expect(markdown).toContain("| `redis` | `7` | `8.12` | `2026-11-22\\|@everyone` |");
   expect(markdown).toContain("`` bad @everyone \\| `$(boom)` ``");
   expect(markdown).toContain("<summary>Show 1 fresh image references</summary>");
-  expect(formatCanarySummary([], now)).toContain("## Newer upstream cycles (0)\n\nNone.");
+  expect(formatCanarySummary([], now, {}, emptyGuide)).toContain("## Newer upstream cycles (0)\n\nNone.");
 });
 
 test("aggregates warnings to one per category and summarizes long lists", () => {
@@ -636,6 +636,7 @@ test("aggregates warnings to one per category and summarizes long lists", () => 
       findings: manyNewer,
       fetchError: "Failed to fetch redis: HTTP 503",
     },
+    emptyGuide,
   );
   expect(warnings.map(({ title }) => title)).toEqual([
     "EOL stock services",
@@ -648,23 +649,145 @@ test("aggregates warnings to one per category and summarizes long lists", () => 
   expect(warnings[2]?.message).toContain("and 3 more (see run summary)");
 });
 
+const guideRow = (
+  image: string,
+  fixtures: readonly string[],
+  overrides: Partial<GuideImageCheckRow> = {},
+): GuideImageCheckRow => ({
+  image,
+  stock: false,
+  fixtures,
+  status: "present",
+  listed: true,
+  targetStatus: "found",
+  age: { tag: image, rebuiltAtMs: now, verdict: "fresh", source: "hub-last-updated" },
+  ...overrides,
+});
+
+test("renders guide-image findings, unreadable rows, and current rows", () => {
+  const guide: GuideImageReport = {
+    rows: [
+      guideRow(
+        "ghcr.io/perftools/xhgui:0.25",
+        [
+          "docs/guides/xhprof-xhgui/fixtures/xhprof-demo/.lando.yml",
+          "docs/guides/evil|guide/fixtures/xhprof-demo/.lando.yml",
+        ],
+        {
+          newer: "0.27",
+          age: {
+            tag: "ghcr.io/perftools/xhgui:0.25",
+            rebuiltAtMs: now,
+            verdict: "fresh",
+            source: "registry-config-created",
+          },
+        },
+      ),
+      guideRow(
+        "docker.io/library/gone:1",
+        [
+          "docs/guides/alpha/fixtures/a/.lando.yml",
+          "docs/guides/beta/fixtures/b/.lando.yml",
+          "docs/guides/gamma/fixtures/c/.lando.yml",
+          "docs/guides/delta/fixtures/d/.lando.yml",
+          "docs/guides/epsilon/fixtures/e/.lando.yml",
+          "docs/guides/zeta/fixtures/f/.lando.yml",
+        ],
+        {
+          status: "missing",
+          listed: false,
+          targetStatus: "not-found",
+          newer: null,
+          age: { tag: "docker.io/library/gone:1", verdict: "unknown", detail: "Docker Hub HTTP 404" },
+        },
+      ),
+      guideRow("ghcr.io/example/down:2", ["docs/guides/evil|guide/fixtures/demo/.lando.yml"], {
+        status: "unavailable",
+        tagError: "HTTP 503",
+        age: { tag: "ghcr.io/example/down:2", verdict: "unknown", detail: "registry manifest HTTP 503" },
+      }),
+      guideRow("docker.io/library/current:1", ["docs/guides/current/fixtures/app/.lando.yml"], {
+        newer: null,
+      }),
+    ],
+  };
+  const markdown = formatCanarySummary([], now, {}, guide);
+
+  expect(markdown).toContain("## Guide images\n");
+  expect(markdown).toContain("### Actionable (2)\n\n| Image | Finding | Guides |");
+  expect(markdown).toContain(
+    "| `ghcr.io/perftools/xhgui:0.25` | `newer: 0.27` | `evil\\|guide`, `xhprof-xhgui` |",
+  );
+  expect(markdown).toContain(
+    "| `docker.io/library/gone:1` | `missing` | `alpha`, `beta`, `delta`, `epsilon` (+2 more) |",
+  );
+  expect(markdown).toContain("### Not checked (1)");
+  expect(markdown).toContain("| `ghcr.io/example/down:2` | `unavailable: HTTP 503` |");
+  expect(markdown).toContain("<summary>Show 1 current guide images</summary>");
+  expect(markdown).toContain("| `docker.io/library/current:1` | `fresh` | `current` |");
+  expect(formatCanarySummary([], now, {}, emptyGuide)).toContain("### Actionable (0)\n\nNone.");
+});
+
+test("aggregates guide-image findings into one warning and reports lookup failures", () => {
+  const guide: GuideImageReport = {
+    rows: [
+      guideRow("ghcr.io/perftools/xhgui:0.25", ["docs/guides/xhprof-xhgui/fixtures/app/.lando.yml"], {
+        newer: "0.27",
+      }),
+      guideRow("docker.io/library/gone:1", ["docs/guides/demo/fixtures/app/.lando.yml"], {
+        status: "missing",
+        listed: false,
+        newer: null,
+      }),
+      guideRow("ghcr.io/example/down:2", ["docs/guides/demo/fixtures/app/.lando.yml"], {
+        status: "unavailable",
+        tagError: "HTTP 503",
+        age: { tag: "ghcr.io/example/down:2", verdict: "unknown", detail: "registry manifest HTTP 503" },
+      }),
+    ],
+  };
+  const warnings = formatCanaryWarnings([], {}, guide);
+  expect(warnings.map(({ title }) => title)).toEqual(["Guide images"]);
+  expect(warnings[0]?.message).toContain("2 actionable, 1 not checked");
+  expect(warnings[0]?.message).toContain("ghcr.io/perftools/xhgui:0.25 (newer: 0.27)");
+  expect(warnings[0]?.message).toContain("docker.io/library/gone:1 (missing)");
+  expect(warnings[0]?.message).toContain("ghcr.io/example/down:2 (unavailable: HTTP 503)");
+
+  const failed = formatCanaryWarnings([], {}, { rows: [], error: "inventory boom" });
+  expect(failed).toEqual([{ title: "Guide image lookup", message: "inventory boom" }]);
+
+  const summary = formatCanarySummary([], now, {}, { rows: [], error: "inventory boom" });
+  expect(summary).toContain("## Guide images\n\nNot checked: `inventory boom`");
+  expect(summary).toContain("## Stale (0)");
+});
+
 test("a total or partial upstream fetch failure prints Not checked instead of None", () => {
-  const total = formatCanarySummary([], now, {
-    fetchError: "Failed to fetch redis: HTTP 503",
-    failedProducts: ["redis"],
-  });
+  const total = formatCanarySummary(
+    [],
+    now,
+    {
+      fetchError: "Failed to fetch redis: HTTP 503",
+      failedProducts: ["redis"],
+    },
+    emptyGuide,
+  );
   expect(total).toContain("## Newer upstream cycles\n\nNot checked: `Failed to fetch redis: HTTP 503`");
   expect(total).toContain(
     "## End-of-life and approaching EOL\n\nNot checked: `Failed to fetch redis: HTTP 503`",
   );
   expect(total).not.toContain("## Newer upstream cycles\n\nNone.");
 
-  const partial = formatCanarySummary([], now, {
-    findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
-    eolFindings: [],
-    fetchError: "Failed to fetch postgresql: HTTP 503",
-    failedProducts: ["postgresql"],
-  });
+  const partial = formatCanarySummary(
+    [],
+    now,
+    {
+      findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
+      eolFindings: [],
+      fetchError: "Failed to fetch postgresql: HTTP 503",
+      failedProducts: ["postgresql"],
+    },
+    emptyGuide,
+  );
   expect(partial).toContain("| `redis` | `7` | `8.12` | 2026-11-22 |");
   expect(partial).toContain("Not checked: `Failed to fetch postgresql: HTTP 503`");
   expect(partial).not.toContain("## Newer upstream cycles\n\nNone.");

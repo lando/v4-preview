@@ -1,3 +1,4 @@
+import { type GuideImageReport, guideImageFinding, partitionGuideImages } from "./guide-image-report.ts";
 import { managedIssueListArgs, ownedReportIssues } from "./managed-report-issue.ts";
 import type { TagLookup } from "./stock-artifact-registry.ts";
 import type { UpstreamCycleReport } from "./stock-artifact-upstream-cycles.ts";
@@ -77,6 +78,7 @@ const compareCodeUnits = (left: string, right: string): number => (left < right 
 export const canaryActionableFingerprint = (
   lookups: readonly TagLookup[],
   upstream: UpstreamCycleReport,
+  guide: GuideImageReport,
 ): {
   readonly fingerprint: string;
   readonly hasActionableFindings: boolean;
@@ -111,6 +113,24 @@ export const canaryActionableFingerprint = (
     .sort();
   const failedProducts = [...(upstream.failedProducts ?? [])].sort();
   const hasTopLevelUpstreamError = upstream.fetchError !== undefined && failedProducts.length === 0;
+  const guideSections = partitionGuideImages(guide);
+  const guideActionable = guideSections.actionable
+    .map((row) => ({
+      image: row.image,
+      status: row.status,
+      newer: row.newer ?? null,
+      finding: guideImageFinding(row),
+      fixtures: [...row.fixtures].sort(),
+    }))
+    .sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b)));
+  const guideUnchecked = guideSections.unchecked
+    .map((row) => ({ image: row.image, status: row.status }))
+    .sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b)));
+  // A skipped row (digest pin or unsupported registry) has no tag to compare, so only a failed age lookup on it counts.
+  const guideLookupFailed = guideSections.unchecked.some(
+    (row) => row.status !== "skipped" || row.age?.verdict === "unknown",
+  );
+  const hasTopLevelGuideError = guide.error !== undefined;
   const payload = {
     eol,
     newer,
@@ -118,17 +138,25 @@ export const canaryActionableFingerprint = (
     unknown,
     failedProducts,
     hasTopLevelUpstreamError,
+    guideActionable,
+    guideUnchecked,
+    hasTopLevelGuideError,
   };
   const fingerprint = Bun.CryptoHasher.hash("sha256", JSON.stringify(payload), "hex");
-  const hasActionableFindings = eol.length > 0 || newer.length > 0 || stale.length > 0;
+  const hasActionableFindings =
+    eol.length > 0 || newer.length > 0 || stale.length > 0 || guideActionable.length > 0;
   const hasUpstreamFailure = upstream.fetchError !== undefined || failedProducts.length > 0;
-  const hasIncompleteLookup = hasUpstreamFailure || unknown.length > 0;
+  const hasIncompleteLookup =
+    hasUpstreamFailure || unknown.length > 0 || guideLookupFailed || hasTopLevelGuideError;
   const checkedProducts = upstream.checkedProducts ?? 0;
   const upstreamMajorOutage =
     hasUpstreamFailure &&
     (checkedProducts === 0 || failedProducts.length === 0 || failedProducts.length * 2 >= checkedProducts);
   const allImagesUnknown = lookups.length > 0 && unknown.length === lookups.length;
-  const hasMajorOutage = upstreamMajorOutage || allImagesUnknown;
+  const guideMajorOutage =
+    hasTopLevelGuideError ||
+    (guide.rows.length > 0 && guideUnchecked.length === guide.rows.length && guideLookupFailed);
+  const hasMajorOutage = upstreamMajorOutage || allImagesUnknown || guideMajorOutage;
   const canClose = !hasActionableFindings && !hasIncompleteLookup;
   return { fingerprint, hasActionableFindings, hasIncompleteLookup, hasMajorOutage, canClose };
 };
@@ -161,11 +189,12 @@ export const reconcileStockArtifactIssue = async (options: {
   readonly repo: string;
   readonly lookups: readonly TagLookup[];
   readonly upstream: UpstreamCycleReport;
+  readonly guide: GuideImageReport;
   readonly markdown: string;
   readonly gh?: GhRunner;
   readonly sleep?: (ms: number) => Promise<void>;
 }): Promise<ReconcileOutcome> => {
-  const { repo, lookups, upstream, markdown } = options;
+  const { repo, lookups, upstream, guide, markdown } = options;
   if (!/^[\w.-]+\/[\w.-]+$/u.test(repo)) {
     throw new StockArtifactIssueError("GH_REPO or GITHUB_REPOSITORY must identify owner/repository.");
   }
@@ -174,6 +203,7 @@ export const reconcileStockArtifactIssue = async (options: {
   const { fingerprint, hasActionableFindings, hasMajorOutage, canClose } = canaryActionableFingerprint(
     lookups,
     upstream,
+    guide,
   );
 
   const issues = ownedReportIssues(
@@ -198,7 +228,7 @@ export const reconcileStockArtifactIssue = async (options: {
           "--repo",
           repo,
           "--comment",
-          "All stock images and mapped upstream service cycles are current.",
+          "All stock images, mapped upstream service cycles, and guide images are current.",
         ],
         sleep,
       );

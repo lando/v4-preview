@@ -25,6 +25,7 @@ import {
   CONTAINER_HELPER_SOURCE_ROOT,
   containerHelperLinkerFlags,
   containerHelperSourceDigest,
+  isContainerHelperBuildInput,
 } from "@lando/container-runtime/container-helper/source";
 import { makeLandoRuntime } from "@lando/core";
 import {
@@ -46,7 +47,10 @@ export const containerHelperSourceArchive = async (root: string): Promise<AsyncI
       if (entry.name.startsWith(".")) continue;
       const name = directory === "" ? entry.name : `${directory}/${entry.name}`;
       if (entry.isDirectory() && (directory !== "" || entry.name === "testdata")) await visit(name);
-      else if (entry.isFile() && (directory !== "" || entry.name === "go.mod" || entry.name.endsWith(".go")))
+      else if (
+        entry.isFile() &&
+        (directory !== "" || isContainerHelperBuildInput(entry.name) || entry.name.endsWith("_test.go"))
+      )
         names.push(name);
     }
   };
