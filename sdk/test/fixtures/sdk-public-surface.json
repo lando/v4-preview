@@ -948,6 +948,8 @@
       "RecipeSnapshotError",
       "RecipeSourceError",
       "RecipeTrustRequiredError",
+      "RedirectError",
+      "RedirectErrorReason",
       "RemoteAuthError",
       "RemoteDatasetUnsupportedError",
       "RemoteEnvNotFoundError",
@@ -1351,7 +1353,9 @@
     ],
     "./network-trust": [
       "NetworkTrustResolutionError",
+      "classifyIpLiteral",
       "fetchInitForNetwork",
+      "isLexicalLoopbackHost",
       "resolveNetworkTrustPlan",
       "shouldBypassProxy"
     ],

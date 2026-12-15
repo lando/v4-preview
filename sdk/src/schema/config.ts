@@ -176,6 +176,19 @@ export const NetworkConfig = Schema.Struct({
     description:
       "Certificate authorities used to verify Lando's outbound TLS connections, with optional installation into Lando-managed services.",
   }),
+  redirects: Schema.optionalKey(
+    Schema.Struct({
+      allowPrivateHosts: Schema.Array(Schema.Union([DomainName, BindAddress])).pipe(
+        withDefaultKey([], {
+          description:
+            "Exact hostnames or private IP literals that remote redirects may target inside private networks; loopback and link-local targets stay forbidden.",
+        }),
+      ),
+    }),
+  ).annotateKey({
+    description:
+      "Redirect-following policy for outbound HTTP, including exact private-network mirror hostnames permitted as redirect targets.",
+  }),
 });
 export type NetworkConfig = typeof NetworkConfig.Type;
 

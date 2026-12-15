@@ -3,7 +3,8 @@
  * TLS certificate verification codes become `HttpTrustError`; everything else
  * (including handshake drops such as EPROTO and ECONNRESET) stays a network failure.
  */
-import { HttpTrustError } from "@lando/sdk/errors";
+import { HttpTrustError, RedirectError } from "@lando/sdk/errors";
+import { Schema } from "effect";
 
 import { withoutFetchVerboseHint } from "./fetch-message.ts";
 import { trustRemediation } from "./transport-failure.ts";
@@ -78,6 +79,14 @@ export const trustFailure = (url: URL, cause: unknown, redact: (value: string) =
       cause,
     });
   }
+  if (Schema.is(RedirectError)(cause))
+    return new RedirectError({
+      message: redact(cause.message),
+      urlOrigin: redact(cause.urlOrigin),
+      reason: cause.reason,
+      ...(cause.targetHost === undefined ? {} : { targetHost: redact(cause.targetHost) }),
+      remediation: redact(cause.remediation),
+    });
   if (!(cause instanceof Error) || !("code" in cause) || typeof cause.code !== "string") return cause;
   return certificateTrustError(url, cause, cause.code, redact) ?? cause;
 };
