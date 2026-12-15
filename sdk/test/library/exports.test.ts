@@ -201,6 +201,7 @@ describe("@lando/sdk package exports", () => {
 
   test("catalog service schema subpaths resolve their contracts", async () => {
     const localstack = await import("@lando/sdk/schema/services/localstack");
+    const desktop = await import("@lando/sdk/schema/services/desktop");
     const mailhog = await import("@lando/sdk/schema/services/mailhog");
     const mailpit = await import("@lando/sdk/schema/services/mailpit");
     const minio = await import("@lando/sdk/schema/services/minio");
@@ -213,6 +214,7 @@ describe("@lando/sdk package exports", () => {
     const phpmyadmin = await import("@lando/sdk/schema/services/phpmyadmin");
 
     expect(localstack.LocalStackServiceConfig).toBeDefined();
+    expect(desktop.DesktopServiceConfig).toBeDefined();
     expect(mailhog.MailhogServiceConfig).toBeDefined();
     expect(mailhog.MAILHOG_DEPRECATION_NOTICE.replacement).toBe("mailpit");
     expect(mailpit.MailpitServiceConfig).toBeDefined();

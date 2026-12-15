@@ -141,6 +141,7 @@ test.each([
   "steps:\n  - id: module\n    template: drupal-module\n",
   "extends: drupal-module\n",
   "lando:\n  recipe: lamp\n",
+  'requires:\n  lando: "^4"\n',
   "checks: []\n",
   "checks:\n  - assert: '{{ true }}'\n    message: Unsupported on Git sources.\n",
   "questions:\n  - name: title\n    type: text\n    message: Title\n    flag: '{{ answers.other }}'\n",

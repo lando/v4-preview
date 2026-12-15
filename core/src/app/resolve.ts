@@ -29,7 +29,7 @@ import {
   type RuntimeProviderRegistry,
   type StateStore,
 } from "@lando/sdk/services";
-import { Effect, Predicate, Schema, Scope } from "effect";
+import { Context, Effect, Predicate, Schema, Scope } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 
 type ResolvePlanServices = LandofileService | AppPlanner | RuntimeProviderRegistry | RuntimeCwd | StateStore;
@@ -285,13 +285,15 @@ const resolveTarget = (
   );
 
 /**
- * Builds the branded `App` handle for an already-resolved target, capturing the
- * ambient runtime so handle methods need no further services.
+ * Captures reusable services for the app handle. The runtime scope owns its
+ * managed lifecycle, and scoped methods receive their scope from the caller.
  */
 export const buildAppHandle = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
 ): Effect.fn.Return<App, never, AppHandleRuntimeServices | Scope.Scope> {
-  const runtime = runtimeServiceContext(yield* Effect.context<AppHandleRuntimeServices>());
+  const runtime = runtimeServiceContext(
+    Context.omit(Scope.Scope)(yield* Effect.context<AppHandleRuntimeServices>()),
+  );
   const runtimeScope = yield* Effect.scope;
   const handleScope = yield* Scope.fork(runtimeScope, "sequential");
   const lifecycle = yield* makeAppLifecycle(handleScope);

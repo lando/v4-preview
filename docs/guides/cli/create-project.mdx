@@ -12,7 +12,8 @@ tags: [docs, cli, template, git]
 
 Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
 In a script, run `lando templates` to list bundled IDs and pass one to `lando create`.
-For example, [create a Drupal module](../../../templates/drupal-module/README.mdx)
+For example, [create a Hugo site](../../../templates/hugo/README.mdx),
+[create a Drupal module](../../../templates/drupal-module/README.mdx)
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
@@ -76,6 +77,8 @@ If you're building an editor or validator for templates, use `TemplateSource` fr
 ## Check the answers and create the files
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
+
+If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
 
 <Guide>
   <Scenario id="local-files" render>
@@ -320,6 +323,34 @@ expect(yield* Effect.promise(() => Bun.file(readme).text())).toContain("License:
 }`}/>
     </Step>
   </Scenario>
+  <Scenario id="local-lando-requirement" render={false} reason="Prove an incompatible Lando version stops before prompting or writing">
+    <Step name="describe-and-refuse">
+      <Run runtime="library" displayCode="lando create ./future-starter future-site --dry-run" code={`{
+const { lstat } = yield* Effect.promise(() => import("node:fs/promises"));
+const starter = join(context.testDir, "future-starter");
+const destination = join(context.testDir, "future-site");
+const fields = ["id: future-starter", "title: Future starter", "description: A versioned starter", "version: 1.0.0", "requires:", '  lando: ">9999.0.0"', "questions:", "  - name: title", "    type: text", "    message: Title"];
+yield* Effect.promise(() => Bun.write(join(starter, "template.yml"), fields.join("\n")));
+yield* Effect.promise(() => Bun.write(join(starter, "files", "README.tmpl"), "{{ answers.title }}"));
+const described = yield* context.runCli("lando templates:describe ./future-starter");
+expect(described.exitCode, described.stderr).toBe(0);
+expect(described.stdout).toContain("Requires Lando: >9999.0.0");
+expect(described.stdout).toContain("(incompatible)");
+for (const command of [
+  "lando create ./future-starter future-site --no-interactive",
+  "lando create ./future-starter future-site --no-interactive --dry-run",
+  "lando templates:validate ./future-starter future-site --no-interactive",
+]) {
+  const result = yield* context.runCli(command);
+  expect(result.exitCode, result.stdout).toBe(1);
+  expect(result.stderr).toContain("This template requires Lando >9999.0.0");
+}
+yield* Effect.promise(async () => {
+  await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+});
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 Each check must return true or false. Use declared answers and pure expression helpers, not answers skipped by a question’s `when` condition. Lando reports the first false check’s message as written.
@@ -384,6 +415,17 @@ lando create ./starter mapped-site --project='News Site'
 `templates:describe` now lists only the site title as a question. Check `mapped-site/README.md` for `# News Site` and `mapped-site/news_site.info.yml` for `name: 'news_site'`.
 
 Unmapped questions keep their step-qualified addresses. A mapping can be a literal or an expression using the parent's answers and values. Match the child's question type (for example, `true` for a confirmation or a list for a multiselect). If validation fails, fix the parent answer or mapping; a mapped question cannot be overridden.
+
+## Require a Lando version
+
+In a standalone local template, set `requires.lando` to an npm semver range if your template needs a particular Lando release:
+
+```yaml
+requires:
+  lando: ">=4.1 <5"
+```
+
+Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. Git templates and templates that use `extends` don't accept a `requires` block.
 
 ## Preview a Git template
 

@@ -1661,6 +1661,7 @@
       "DeprecationSeverity",
       "DeprecationSurfaceKind",
       "DeprecationUse",
+      "DesktopServiceConfig",
       "DestroyAppOutcome",
       "DestroyAppResult",
       "DoctorAppIdentity",
@@ -2395,6 +2396,7 @@
     ],
     "./schema/services": [
       "AdminerServiceConfig",
+      "DesktopServiceConfig",
       "DotnetServiceConfig",
       "LocalStackServiceConfig",
       "MAILHOG_DEPRECATION_NOTICE",
@@ -2410,6 +2412,7 @@
       "VarnishServiceConfig"
     ],
     "./schema/services/adminer": ["AdminerServiceConfig"],
+    "./schema/services/desktop": ["DesktopServiceConfig"],
     "./schema/services/dotnet": ["DotnetServiceConfig"],
     "./schema/services/localstack": ["LocalStackServiceConfig"],
     "./schema/services/mailhog": ["MAILHOG_DEPRECATION_NOTICE", "MailhogServiceConfig"],

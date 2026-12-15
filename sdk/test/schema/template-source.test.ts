@@ -16,6 +16,7 @@ describe("standalone template author source", () => {
       authors: ["Lando"],
       tags: ["demo"],
       target: "either",
+      requires: { lando: ">=4.0.0-rc.1 <5" },
       questions: [{ name: "name", type: "text", message: "Name", default: "{{ destination.name }}" }],
       checks: [
         { assert: '{{ ne(answers.name, "") }}', message: "Give the site a name." },
@@ -63,6 +64,13 @@ describe("standalone template author source", () => {
     expect(validate(source), JSON.stringify(validate.errors)).toBe(true);
   });
 
+  test.each([" ", "not a range", "{{ answers.version }}"])(
+    "rejects a malformed or dynamic Lando version requirement %j",
+    (lando) => {
+      expect(Result.isFailure(decode({ ...identity, requires: { lando } }, strict))).toBe(true);
+    },
+  );
+
   test("publishes authored step definitions, not composed step definitions", () => {
     const artifact = getJsonSchema("TemplateSource");
     expect(artifact).toHaveProperty("$defs.TemplateFileStepSource");
@@ -93,6 +101,9 @@ describe("standalone template author source", () => {
     { extends: "git:https://example.invalid/sample" },
     { extends: ["first", "second"] },
     { environments: {} },
+    { requires: {} },
+    { requires: { lando: 4 } },
+    { requires: { lando: "^4", plugins: [] } },
     { target: "add" },
     { checks: {} },
     { checks: [{ assert: "{{ true }}" }] },

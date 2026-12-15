@@ -18,6 +18,10 @@ lando info
 
 The named init creates `my-mean-app/`. Change into it before app commands. `--yes` uses Node lts, MongoDB, and no Redis. Pass `--answer` to change those.
 
+Open the `api` URL from `lando info` in your browser to see the welcome page.
+By default, `curl` gets `Hello from Lando` in plain text at the same URL.
+To change the response, edit the `GET /` handler in `server.js` and run `lando restart`.
+
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
 
@@ -27,7 +31,7 @@ lando init --recipe mean --name=my-mean-app --yes \
   --answer=redis=true
 ```
 
-When `api` starts, it installs the dependencies in `package.json` with the project's package manager (npm for the scaffold), then runs the `start` script, `node server.js`, which serves on port `3000`. The install runs each time the `api` process starts. If it fails, the server never starts; `lando logs --service api` shows why. The scaffold reads `PORT`, which Lando derives from `port:` (default `3000`). An unequal or malformed authored `environment.PORT` fails planning; change `port:` instead. This recipe supplies a server command; the Node preset alone stays idle. Open the URL `lando info` prints. `GET /` answers `Hello from Lando`.
+When `api` starts, it installs the dependencies in `package.json` with the project's package manager (npm for the scaffold), then runs the `start` script, `node server.js`, which serves on port `3000`. The install runs each time the `api` process starts. If it fails, the server never starts; `lando logs --service api` shows why. The scaffold reads `PORT`, which Lando derives from `port:` (default `3000`). An unequal or malformed authored `environment.PORT` fails planning; change `port:` instead. This recipe supplies a server command; the Node preset alone stays idle.
 
 Use `lando npm` and `lando node` to run tooling inside `api`:
 

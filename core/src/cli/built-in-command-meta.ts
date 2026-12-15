@@ -177,6 +177,10 @@ const TEMPLATE_FLAGS = {
   "no-interactive": Flags.boolean({ description: "Never prompt for missing answers." }),
 };
 
+const WEB_REPORT_FLAG = Flags.boolean({
+  description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
+});
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -503,6 +507,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Inspect a specific planned service (repeatable).",
         multiple: true,
       }),
+      web: WEB_REPORT_FLAG,
     },
   },
   {
@@ -809,7 +814,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park]",
+    usage: "[--service SERVICE] [--park] [--web]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
@@ -822,6 +827,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.",
       }),
+      web: WEB_REPORT_FLAG,
     },
   },
   {

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import * as git from "isomorphic-git";
 
 export interface CaptureCheckpointOptions {
+  /** The canonical destination pinned by the caller. */
   readonly root: string;
   /** An existing, owner-only, run-owned directory outside the project. */
   readonly gitdir: string;
@@ -82,8 +83,9 @@ export const captureCheckpointTree = async ({
   signal,
 }: CaptureCheckpointOptions) => {
   signal?.throwIfAborted();
-  const hasProject = await exists(root);
-  const project = hasProject ? await fs.realpath(root) : root;
+  const project = normalize(root);
+  const hasProject = await exists(project);
+  if (hasProject) await assertUnredirected(project);
   const store = await fs.realpath(gitdir);
   if (!isAbsolute(project) || inside(project, store) || inside(store, project))
     throw new Error("Checkpoint storage must be outside the project.");
@@ -191,7 +193,7 @@ export const captureCheckpointTree = async ({
   };
 
   const ref = hasProject ? await walk("") : await git.writeTree({ ...gitFs, tree: [] });
-  if (!hasProject && (await exists(root)))
+  if (!hasProject && (await exists(project)))
     throw new Error("Checkpoint destination appeared while capturing.");
   signal?.throwIfAborted();
   return { checkpoint: { ref, modes, emptyDirectories }, excluded };

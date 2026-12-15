@@ -6,6 +6,7 @@ const CATALOG_FAMILIES = [
   "adminer",
   "apache",
   "compose",
+  "desktop",
   "dotnet",
   "elasticsearch",
   "go",

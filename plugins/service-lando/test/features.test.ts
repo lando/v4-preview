@@ -21,6 +21,7 @@ const EXPECTED_PRIORITIES: ReadonlyArray<readonly [string, number]> = [
 const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.apache": 600,
   "service-lando.compose": 600,
+  "service-lando.desktop": 600,
   "service-lando.dotnet": 600,
   "service-lando.elasticsearch": 600,
   "service-lando.go": 600,

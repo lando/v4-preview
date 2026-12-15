@@ -286,7 +286,7 @@ Run `lando build -- --help` or `lando build -- --format=csv`. Lando consumes onl
 `--format` after `build` is read by Lando. To pass it to the command, run `lando build -- --format=csv`, declare a `format` flag on the task, or set `wrapper: true` if the task wraps one CLI tool. Lando's own `--format` also works before the name: `lando --format=<value> build`.
 ```
 
-A lone `lando build --version` fails with `ToolingInputError` before execution because a project task has no version of its own. Run `lando version` for Lando's version, or `lando build -- --version` to pass the option to the command. A declared flag named `version` owns that input instead. `--version` with other tokens is ordinary input. `.bun.sh` scripts follow the same help and lone-version rules; `wrapper` is not a front-matter key.
+A lone `lando build --version` fails with `ToolingInputError` before execution because a project task has no version of its own. Run `lando version` for Lando's version, or `lando build -- --version` to pass the option to the command. If the task has one command, no declared flags or args, and accepts arguments, the error also suggests `wrapper: true`. Set it in your Landofile if the task wraps one CLI tool and you want `--version`, `--help`, and other flags to reach that tool. A declared flag named `version` owns that input instead. `--version` with other tokens is ordinary input. `.bun.sh` scripts follow the same help and lone-version rules; `wrapper` is not a front-matter key.
 
 ## Run a command through the project's toolchain
 
@@ -576,6 +576,12 @@ For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. Fr
     <Step name="show-task-help">
       <Verify command="lando plain --help --format=json" expect={{ stdout: { regex: "app:plain" } }} />
       <Verify command="lando check-marker --format=json" expect={{ stdout: { regex: "absent\\\\n" } }} />
+    </Step>
+    <Step name="refuse-lone-task-version-with-wrapper-hint">
+      <Verify command="lando plain --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"remediation\":\\s*\"[^\"]*wrapper: true[\\s\\S]*\"field\":\\s*\"version\"" } }} />
+    </Step>
+    <Step name="refuse-lone-version-without-suggesting-an-invalid-wrapper">
+      <Verify command="lando plain-with-flag --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"field\":\\s*\"version\"", not: { regex: "\"remediation\":\\s*\"[^\"]*wrapper" } } }} />
     </Step>
     <Step name="forward-wrapper-help">
       <Verify command="lando wrapped --help" expect={{ stdout: "forwarded --help\n" }} />

@@ -81,7 +81,7 @@ import { runBuiltInCommand } from "./run-built-in-command";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
-import type { BuiltInReach } from "./tooling-route";
+import { type BuiltInReach, toolingCanBeWrapper } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
@@ -556,6 +556,9 @@ const runCompiledCli = async (
               return;
             }
             const name = toolingTaskName ?? route.commandId;
+            const wrapperHint = toolingCanBeWrapper(route)
+              ? " If the task wraps one CLI tool, set `wrapper: true` to forward `--version`, `--help`, and other flags to it."
+              : "";
             await renderPreCommandFailure({
               context,
               commandId: route.commandId,
@@ -563,7 +566,7 @@ const runCompiledCli = async (
                 tool: route.commandId,
                 field: "version",
                 message: `\`lando ${name}\` is a project task and has no version of its own.`,
-                remediation: `Run \`lando version\` for Lando's version, or \`lando ${name} -- --version\` to pass --version to the task.`,
+                remediation: `Run \`lando version\` for Lando's version, or \`lando ${name} -- --version\` to pass --version to the task.${wrapperHint}`,
               }),
               rendererMode: selections.rendererMode,
               resultFormat: selections.resultFormat,

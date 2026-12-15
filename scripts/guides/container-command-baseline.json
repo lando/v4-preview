@@ -470,14 +470,9 @@
     "lando sqlcmd -d master -Q 'SELECT name, state_desc FROM sys.databases'"
   ],
   "docs/guides/services/node-playwright.mdx": [
-    "lando exec e2e -- curl -fsS http://web:3000",
-    "lando exec e2e -- npm install",
     "lando exec e2e -- npm run test:e2e",
-    "lando exec e2e -- npx playwright test --trace on",
     "lando exec e2e -- sh -c 'rm -rf /app/playwright-report /app/test-results'",
-    "lando playwright --version",
     "lando playwright install --with-deps chromium",
-    "lando playwright test",
     "lando playwright test --project=chromium",
     "lando playwright test e2e/home.spec.ts"
   ],

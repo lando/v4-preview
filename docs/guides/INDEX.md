@@ -87,6 +87,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
 | PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | Templates | #2507 | Create project files from a bundled, local or files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2512 | [Create a Hugo site and add the Hugo recipe](../../templates/hugo/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -148,7 +149,7 @@ the PRD-owned guides above.
 | - | - | Prisma 7 migrations on Postgres with a Node service | `docs/guides/services/node-prisma.mdx` | Shipped |
 | - | - | Nuxt on Node with Nitro routes and Vitest | `docs/guides/services/node-nuxt.mdx` | Shipped |
 | - | - | compile PHP CMS theme assets with a Node sidecar | `docs/guides/services/node-theme-assets.mdx` | Shipped |
-| - | - | run Playwright end-to-end tests from an e2e service | `docs/guides/services/node-playwright.mdx` | Shipped |
+| - | - | run Playwright end-to-end tests from an e2e service, browse the report and UI mode through routes, and watch headed runs and the test generator on a desktop service | `docs/guides/services/node-playwright.mdx` | Shipped |
 | - | - | python service type | `docs/guides/services/python.mdx` | Shipped |
 | - | - | ruby service type | `docs/guides/services/ruby.mdx` | Shipped |
 | - | - | mysql service type | `docs/guides/services/mysql.mdx` | Shipped |
@@ -354,6 +355,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | profile PHP requests with XHProf and XHGui | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
 | - | - | SSH server service for IDEs, rsync, and sftp | `docs/guides/tooling/ssh-server.mdx` | Shipped |
 | - | - | Adminer service for Postgres, MySQL, MariaDB, and SQLite | `docs/guides/services/adminer.mdx` | Shipped |
+| - | - | Virtual X display in a browser tab | `docs/guides/services/desktop.mdx` | Shipped |
 | - | - | Keycloak OpenID Connect login server via Compose passthrough | `docs/guides/services/keycloak.mdx` | Shipped |
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
 | - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |

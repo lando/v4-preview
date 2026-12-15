@@ -1,14 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
+import { sha256Hex } from "@lando/sdk/digest";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
+const cli =
+  suppliedBinary === undefined
+    ? [process.execPath, resolve(import.meta.dir, "../../bin/lando.ts")]
+    : [resolve(suppliedBinary)];
 
-async function fixture() {
+async function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-create-")));
   const starter = join(root, "starter");
   const files = join(starter, "files");
@@ -21,13 +27,10 @@ async function fixture() {
     LANDO_USER_CACHE_ROOT: join(root, "cache"),
     LANDO_USER_CONF_ROOT: join(root, "conf"),
     LANDO_USER_DATA_ROOT: dataRoot,
+    ...extraEnv,
   };
   const run = async (exit: number, command: string, template: string, ...args: string[]) => {
-    const result = await runCaptured(
-      [resolve(suppliedBinary ?? ""), command, template, ...args, "--format=json"],
-      root,
-      env,
-    );
+    const result = await runCaptured([...cli, command, template, ...args, "--format=json"], root, env);
     expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
     return JSON.parse(result.stdout);
   };
@@ -47,11 +50,155 @@ description: Create a site
 version: 1.0.0
 ${text}`,
       ),
+    version: async () => {
+      const result = await runCaptured([resolve(suppliedBinary ?? ""), "--version"], root, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      return result.stdout.trim();
+    },
     run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
     runFor: run,
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
+  await using site = await fixture();
+  await site.manifest(`questions:
+  - name: title
+    message: Enter a title
+    type: text
+`);
+  await site.file("first.txt", "first.txt");
+  await site.file("second.txt", "second.txt");
+  await mkdir(join(site.root, "other", "files"), { recursive: true });
+  await writeFile(
+    join(site.root, "other", "template.yml"),
+    "id: other\ntitle: Other\ndescription: A different template\nversion: 1.0.0\n",
+  );
+  await writeFile(join(site.root, "other", "files", "other.txt"), "different template");
+
+  const interrupt = async (destination: string, stopAt: "prepared" | "after-mutation") => {
+    const child = await runCaptured(
+      [
+        process.execPath,
+        resolve(import.meta.dir, "../templates/fixtures/interrupted-files.ts"),
+        site.root,
+        destination,
+        stopAt,
+      ],
+      site.root,
+      site.env,
+    );
+    expect(child.exitCode, child.stderr).toBe(73);
+  };
+  await interrupt(site.destination, "after-mutation");
+  expect(await readdir(site.destination)).toEqual(["first.txt"]);
+  expect(await readFile(join(site.destination, "first.txt"), "utf8")).toBe("first.txt");
+
+  const state = managedStateDirForRoot(site.destination, site.dataRoot);
+  const snapshot = async (root: string) =>
+    Promise.all(
+      ["", ...(await readdir(root, { recursive: true })).sort()].map(async (path) => {
+        const absolute = join(root, path);
+        const info = await lstat(absolute, { bigint: true });
+        const { mode, dev, ino, size, mtimeNs } = info;
+        return {
+          path,
+          mode,
+          dev,
+          ino,
+          size,
+          mtimeNs,
+          bytes: info.isFile() ? await readFile(absolute) : undefined,
+        };
+      }),
+    );
+  const files = await snapshot(site.destination);
+  const privateState = await snapshot(state);
+  expect(await Bun.file(join(state, BATCH_JOURNAL_KEY)).json()).toMatchObject({
+    data: { root: site.destination, state: "committing" },
+  });
+
+  const pending = {
+    _tag: "TemplateConflictError",
+    path: site.destination,
+    message: "Lando recorded a pending file update for this path. The update may have written files.",
+    remediation:
+      "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
+  };
+  for (const [reference, ...flags] of [
+    ["./starter"],
+    ["./starter", "--dry-run"],
+    ["./other", "--dry-run"],
+  ] as const) {
+    const result = await site.runFor(1, "create", reference, "site-news", "--no-interactive", ...flags);
+    expect(result.error).toEqual(pending);
+    expect(await snapshot(site.destination)).toEqual(files);
+    expect(await snapshot(state)).toEqual(privateState);
+  }
+
+  const conflict = (path: string) => ({
+    _tag: "TemplateConflictError",
+    path,
+    message: `Template output conflicts with ${path}.`,
+    remediation: "Choose another destination or change the template.",
+  });
+  const described = await site.run(0, "create", "site-news", "--describe");
+  expect(described.result).toMatchObject({ id: "starter", title: "Starter" });
+  const validated = await site.run(1, "templates:validate", "site-news", "--no-interactive");
+  expect(validated.error).toMatchObject(conflict(site.destination));
+  const add = await site.run(1, "create", "site-news", "--add", "--no-interactive");
+  expect(add.error).toMatchObject({ _tag: "TemplateTargetError" });
+  expect(await snapshot(site.destination)).toEqual(files);
+  expect(await snapshot(state)).toEqual(privateState);
+
+  const moved = join(site.root, "previous-site");
+  await rename(site.destination, moved);
+  await mkdir(site.destination);
+  await writeFile(join(site.destination, "unrelated.txt"), "independent replacement");
+  const replacement = await snapshot(site.destination);
+  const atOldPath = await site.runFor(1, "create", "./other", "site-news", "--no-interactive");
+  expect(atOldPath.error).toEqual(pending);
+  expect(await snapshot(site.destination)).toEqual(replacement);
+  expect(await snapshot(moved)).toEqual(files);
+  expect(await snapshot(state)).toEqual(privateState);
+
+  const staged = join(site.root, "staging-only");
+  await interrupt(staged, "prepared");
+  expect(await readdir(staged)).toEqual([]);
+  const stagingState = managedStateDirForRoot(staged, site.dataRoot);
+  expect(await Bun.file(join(stagingState, BATCH_JOURNAL_KEY)).json()).toMatchObject({
+    data: { root: staged, state: "staging" },
+  });
+  // An unrelated occupant makes this a conflict even though the transaction only staged files.
+  await writeFile(join(staged, "unrelated.txt"), "keep staged destination occupied");
+  const stagedFiles = await snapshot(staged);
+  const stagedPrivateState = await snapshot(stagingState);
+  const stagedResult = await site.run(1, "create", "staging-only", "--dry-run", "--no-interactive");
+  expect(stagedResult.error).toMatchObject(conflict(staged));
+  expect(await snapshot(staged)).toEqual(stagedFiles);
+  expect(await snapshot(stagingState)).toEqual(stagedPrivateState);
+
+  const occupied = join(site.root, "ordinary-conflict");
+  await mkdir(occupied);
+  await writeFile(join(occupied, "keep.txt"), "keep me");
+  const before = await snapshot(occupied);
+  const result = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
+  expect(result.error).toMatchObject(conflict(occupied));
+  expect(await snapshot(occupied)).toEqual(before);
+  const occupiedState = managedStateDirForRoot(occupied, site.dataRoot);
+  await expect(lstat(occupiedState)).rejects.toMatchObject({ code: "ENOENT" });
+
+  await mkdir(occupiedState, { mode: 0o700, recursive: true });
+  await writeFile(join(occupiedState, BATCH_JOURNAL_KEY), "synthetic broken private journal", {
+    mode: 0o600,
+  });
+  const unreadable = await snapshot(occupiedState);
+  const repeated = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
+  expect(repeated.error).toEqual(result.error);
+  expect(await snapshot(occupied)).toEqual(before);
+  expect(await snapshot(occupiedState)).toEqual(unreadable);
+}, 60_000);
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
   test("rejects conflicting preview modes before resolving any template source", async () => {
@@ -111,6 +258,11 @@ steps:
     ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
     ["checks", "extends: drupal-module\nchecks: []\nsteps:\n  - files: {}", "Remove child checks"],
     [
+      "requires",
+      "extends: drupal-module\nrequires:\n  lando: '^4'\nsteps:\n  - files: {}",
+      "Remove child requires",
+    ],
+    [
       "merge",
       "extends: drupal-module\nmerges:\n  - path: package.json\n    format: json\n    set: {}\nsteps:\n  - files: {}",
       "Remove child merges",
@@ -164,6 +316,9 @@ steps:
   test("names the invalid --name flag without suggesting --add", async () => {
     await using site = await fixture();
     await site.manifest("");
+    const description = await site.run(0, "templates:describe");
+    expect(description.result).not.toHaveProperty("requires");
+    expect(description.result).not.toHaveProperty("landoCompatibility");
     const body = await site.run(1, "create", "site-news", "--name", "not valid", "--yes");
     expect(body.error).toMatchObject({
       _tag: "TemplateTargetError",
@@ -466,6 +621,73 @@ values:
     expect(valid.result.answers.project).toBe("site_news");
   }, 60_000);
 
+  test("describes an incompatible requirement and checks it before the destination or questions", async () => {
+    await using site = await fixture({ LANDO_SKIP_VERSION_CONSTRAINT: "1" });
+    const version = await site.version();
+    await site.manifest(`requires:
+  lando: ">9999.0.0"
+questions:
+  - name: title
+    type: text
+    message: What is the title?
+`);
+    await site.file("README.tmpl", "{{ answers.title }}");
+    await mkdir(site.destination);
+    await writeFile(join(site.destination, "keep.txt"), "keep");
+    for (const [command, args] of [
+      ["templates:describe", []],
+      ["create", ["site-news", "--describe"]],
+    ] as const) {
+      const description = await site.run(0, command, ...args);
+      expect(description.result).toMatchObject({
+        requires: { lando: ">9999.0.0" },
+        landoCompatibility: { runningVersion: version, satisfied: false },
+      });
+    }
+    for (const [command, args] of [
+      ["templates:validate", ["site-news", "--no-interactive"]],
+      ["create", ["site-news", "--yes", "--dry-run"]],
+      ["create", ["site-news", "--yes"]],
+    ] as const) {
+      const body = await site.run(1, command, ...args);
+      expect(body.error).toMatchObject({
+        _tag: "TemplateRequirementError",
+        message: expect.stringContaining("This template requires Lando >9999.0.0"),
+        remediation: expect.stringContaining("Lando version"),
+      });
+      expect(await readdir(site.destination)).toEqual(["keep.txt"]);
+      expect(await readFile(join(site.destination, "keep.txt"), "utf8")).toBe("keep");
+    }
+    const missing = await site.run(1, "create", "another-site", "--no-interactive");
+    expect(missing.error._tag).toBe("TemplateRequirementError");
+    await expect(readdir(join(site.destination, "..", "another-site"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }, 60_000);
+
+  test("a compatible Lando requirement leaves preview and publication unchanged", async () => {
+    await using site = await fixture();
+    const version = await site.version();
+    const stableVersion = version.split(/[-+]/u)[0];
+    expect(stableVersion).toMatch(/^\d+\.\d+\.\d+$/u);
+    await site.manifest(`requires:
+  lando: ">=${stableVersion}"
+`);
+    await site.file("README", "hello");
+    const description = await site.run(0, "templates:describe");
+    expect(description.result).toMatchObject({
+      requires: { lando: `>=${stableVersion}` },
+      landoCompatibility: { runningVersion: version, satisfied: true },
+    });
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    const validated = await site.run(0, "templates:validate", "site-news", "--yes");
+    expect(validated.result.files).toEqual(preview.result.files);
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(await readFile(join(site.destination, "README"), "utf8")).toBe("hello");
+  }, 60_000);
+
   test("describes checks, validates answers without writing, and refuses before publication", async () => {
     await using site = await fixture();
     await site.manifest(`questions:
@@ -573,6 +795,103 @@ checks:
   }, 60_000);
 });
 
+describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI", () => {
+  test("previews, creates and adopts all seven files without a provider or host Hugo", async () => {
+    await using site = await fixture();
+    const binary = resolve(suppliedBinary ?? "");
+    const destination = join(site.root, "my-site");
+    const env = { ...site.env, PATH: site.root };
+    const run = async (cwd: string, ...args: string[]) => {
+      const output = await runCaptured([binary, ...args, "--format=json"], cwd, env);
+      expect(output.exitCode, output.stdout + output.stderr).toBe(0);
+      return JSON.parse(output.stdout).result;
+    };
+    const files = [
+      "archetypes/default.md",
+      "content/_index.md",
+      "hugo.toml",
+      "layouts/baseof.html",
+      "layouts/home.html",
+      "layouts/list.html",
+      "layouts/single.html",
+    ] as const;
+    expect((await run(site.root, "templates")).templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+    const args = ["create", "hugo", "my-site", "--yes"];
+    const preview = await run(site.root, ...args, "--dry-run");
+    expect(preview).toMatchObject({ id: "hugo", source: "bundled", dryRun: true, started: false });
+    expect(preview.files).toEqual(
+      files.map((path) => ({
+        path,
+        action: path === "hugo.toml" ? "render" : "copy",
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        replaced: false,
+      })),
+    );
+    await expect(readdir(destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const created = await run(site.root, ...args);
+    expect(created).toMatchObject({ dryRun: false, started: false, files: preview.files });
+    expect(created.messages).toEqual([
+      expect.stringMatching(/Hugo Extended 0\.167\.0.*hugo server/u),
+      expect.stringMatching(/^Otherwise, run lando init \. --recipe hugo --yes.*lando start.*provider/u),
+    ]);
+    const before = await readdir(destination, { recursive: true });
+    expect(before.map((path) => path.replaceAll("\\", "/")).sort()).toEqual(
+      [...files, "archetypes", "content", "layouts"].sort(),
+    );
+    const digests = () =>
+      Promise.all(files.map(async (path) => sha256Hex(await readFile(join(destination, path)))));
+    const hashes = await digests();
+    expect(preview.files.map(({ digest }: { digest: string }) => digest)).toEqual(hashes);
+    for (const [index, path] of files.entries()) {
+      if (path === "hugo.toml") continue;
+      const source = new URL(`../../../templates/hugo/files/${path}`, import.meta.url);
+      expect(hashes[index], path).toBe(sha256Hex(await readFile(source)));
+    }
+    expect(Bun.TOML.parse(await readFile(join(destination, "hugo.toml"), "utf8"))).toEqual({
+      baseURL: "/",
+      locale: "en-us",
+      title: "my-site",
+    });
+
+    await run(destination, "init", ".", "--recipe", "hugo", "--yes");
+    expect((await readdir(destination, { recursive: true })).sort()).toEqual(
+      [".lando.yml", ...before].sort(),
+    );
+    expect(await digests()).toEqual(hashes);
+    expect(Bun.YAML.parse(await readFile(join(destination, ".lando.yml"), "utf8"))).toMatchObject({
+      name: "my-site",
+      recipe: { id: "hugo" },
+      services: { builder: { type: "node:lts" }, web: { type: "static:nginx", webroot: "public" } },
+      tooling: { hugo: { service: "builder" } },
+    });
+  }, 60_000);
+
+  test("refuses to create a Hugo site in an occupied directory", async () => {
+    await using site = await fixture();
+    await mkdir(site.destination);
+    const existing = join(site.destination, "hugo.toml");
+    await writeFile(existing, 'title = "Keep this site"\n');
+    const refused = await site.runFor(1, "create", "hugo", "site-news", "--yes");
+    expect(refused.error._tag).toBe("TemplateConflictError");
+    expect(await readdir(site.destination)).toEqual(["hugo.toml"]);
+    expect(await readFile(existing, "utf8")).toBe('title = "Keep this site"\n');
+  }, 60_000);
+
+  test.skipIf(process.platform === "win32")(
+    "escapes destination names as TOML basic strings",
+    async () => {
+      await using site = await fixture();
+      const name = 'My "Hugo" site\u007f';
+      const created = await site.runFor(0, "create", "hugo", name, "--yes");
+      const config = await readFile(join(created.result.destination, "hugo.toml"), "utf8");
+      expect(config).toContain('title = "My \\"Hugo\\" site\\u007f"');
+      expect(Bun.TOML.parse(config)).toMatchObject({ title: name });
+    },
+    60_000,
+  );
+});
+
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
   test("shows a picker in a terminal and does not write on cancellation", async () => {
     await using site = await fixture();
@@ -584,6 +903,7 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
     expect(output).toContain("Pick a template");
     expect(output).toContain("Drupal module");
     expect(output).toContain("drupal-module");
+    expect(output).toContain("Hugo site (hugo)");
     expect(output).not.toContain("Where should Lando create the project?");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }, 30_000);

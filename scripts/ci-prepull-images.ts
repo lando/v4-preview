@@ -33,6 +33,7 @@ const COMMON_IMAGES = [
   "docker.io/library/ruby:3.3-slim",
   "docker.io/library/python:3.12-slim",
   "docker.io/library/busybox:1.37",
+  "docker.io/library/debian:13-slim",
   "docker.io/library/golang:1.22",
   ELASTICSEARCH_DEFAULT_IMAGE,
   "docker.io/getmeili/meilisearch:v1.11",

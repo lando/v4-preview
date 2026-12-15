@@ -17,11 +17,13 @@ lando start
 
 The named init creates `mean-demo/`. Change into it before app commands. `--yes` accepts initialization without prompts; it applies to `lando init`, not `lando start`.
 
-When `api` starts, it installs the dependencies in `package.json` with npm and then runs the `start` script, `node server.js`, which serves the scaffold on port `3000`. `database` starts alongside it. That install runs each time the `api` process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. If it fails, the server never starts and `lando logs --service api` shows the npm error. Open the URL `lando info` prints to see `Hello from Lando`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When `api` starts, it installs the dependencies in `package.json` with npm and then runs the `start` script, `node server.js`, which serves the scaffold on port `3000`. `database` starts alongside it. That install runs each time the `api` process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. If it fails, the server never starts and `lando logs --service api` shows the npm error.
+
+Open the `api` URL from `lando info` in a browser to see the welcome page. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## See what the recipe writes
 
-Init writes `.lando.yml`, `package.json`, and `server.js`. The Express scaffold listens on `PORT` and answers `GET /` with plain text.
+Init writes `.lando.yml`, `package.json`, and `server.js`. The Express starter listens on `PORT`. Its `GET /` handler serves the welcome page when the request explicitly accepts `text/html`. A default `curl` request gets `Hello from Lando` in plain text. To change the response, edit the handler in `server.js` and run `lando restart`.
 
 | Piece | What you get |
 | --- | --- |
@@ -85,6 +87,12 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Verify command="lando exec api -- printenv PORT" expect={{ stdout: { regex: "^3000\\s*$" } }} />
       <Verify command={`lando exec api -- node -e 'process.env.NODE_ENV ||= "test"; console.log(process.env.NODE_ENV)'`} expect={{ stdout: { regex: "^test\\s*$" } }} />
       <Verify command={`lando exec api -- node -e 'const express = require("express"); console.log(express().get("env"))'`} expect={{ stdout: { regex: "^development\\s*$" } }} />
+    </Step>
+    <Step name="check-home-response">
+      <Verify command="lando exec api -- curl -fsSi -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' 'http://localhost:3000/?preview=1'" expect={{ stdout: { regex: "Vary: Accept\\r?\\n[\\s\\S]*<html\\b" } }} />
+      <Verify command="lando exec api -- curl -fsSI -H 'Accept: application/json, text/html;q=0.5' http://localhost:3000/" expect={{ stdout: { regex: "Content-Type: text/html\\b" } }} />
+      <Verify command="lando exec api -- curl -fsS http://localhost:3000/" expect={{ stdout: "Hello from Lando\n" }} />
+      <Verify command="lando exec api -- curl -fsS -H 'Accept: text/html;q=0,*/*' http://localhost:3000/" expect={{ stdout: "Hello from Lando\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

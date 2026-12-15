@@ -499,14 +499,18 @@ scripts, also run by `guide-scenarios-linux-x64-runner` in CI). `lint:guides`,
 `dev:guides`, `check:guide-coverage`, and `check:public-transcripts` don't run
 them locally, so finish these steps from the repository root before you push:
 
-1. Record the fixture in the golden corpus, then commit the changed
-   `landofile/test/fixtures/golden-corpus-digests.json`. The update stores a
-   digest for an app that loads, or the error tag for one that fails to load.
-   Only your fixture's entry should change.
+1. Run the update command whenever you add or edit a fixture Landofile, or
+   make any change that alters how a fixture loads, then commit the changed
+   `landofile/test/fixtures/golden-corpus-digests.json`:
 
    ```sh
    UPDATE_GOLDEN=1 bun test landofile/test/pipeline/golden-corpus.test.ts
    ```
+
+   The snapshot records one outcome per fixture: a digest for an app that
+   loads, or the error tag for one that fails to load. Don't edit digests by
+   hand. Without `UPDATE_GOLDEN=1`, the test fails and names every changed,
+   added, and removed fixture along with this command.
 
 2. If the fixture is deliberately invalid authoring input, put
    `# lando-lint: expect-invalid <reason>` on line 1 of its `.lando.yml`.

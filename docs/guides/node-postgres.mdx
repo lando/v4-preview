@@ -48,10 +48,9 @@ The default provider is `lando` (managed Podman). If default setup fails and you
 
 ## Read the scaffold
 
-The recipe writes three files.
-It does not run a package manager after init.
+The recipe writes `.lando.yml`, `package.json`, and `server.js`. It does not run a package manager after init.
 
-The `web` service uses `node:lts`, publishes container port 3000 on host port 3000, and mounts the app root at `/app`. The `database` service uses Postgres. The example server replies `Hello from Lando`; replace it with your own application code.
+The `web` service uses `node:lts`, publishes container port 3000 on host port 3000, and mounts the app root at `/app`. The `database` service uses Postgres.
 
 ## Use another recipe
 
@@ -62,3 +61,5 @@ For another starting stack, use a bundled recipe such as `drupal`, `drupal-cms`,
 ```sh
 lando info
 ```
+
+Open the `web` URL in a browser to see the welcome page. The starter serves HTML at `/` when the request explicitly accepts `text/html`. A default `curl` request gets `Hello from Lando` in plain text. To change the response, edit the request handler in `server.js` and run `lando restart`.

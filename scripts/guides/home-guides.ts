@@ -139,6 +139,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "cli-web-status",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "core/src/cli/command-specs/app-lifecycle-input.ts",
+      "core/src/cli/commands/web-status.ts",
+      "core/src/cli/web-report.ts",
+      "core/src/cli/web-reporting.ts",
+    ],
+  },
+  {
     feature: "color-selection",
     guide: "docs/guides/cli/verbosity-and-debug.mdx",
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
@@ -690,6 +700,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/compose.ts"],
   },
   {
+    feature: "service-desktop",
+    guide: "docs/guides/services/desktop.mdx",
+    sources: ["plugins/service-lando/src/services/desktop.ts", "sdk/src/schema/services/desktop.ts"],
+  },
+  {
     feature: "service-dotenv",
     guide: "docs/guides/services/dotenv-files.mdx",
     sources: [
@@ -930,6 +945,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-hugo",
+    guide: "templates/hugo/README.mdx",
+    sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
   },
   {
     feature: "template-plugin",

@@ -1,5 +1,4 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
-import validRange from "semver/ranges/valid.js";
 import { numberText } from "../yaml/index.ts";
 
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
@@ -30,6 +29,7 @@ import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 import { LandofileInertFields } from "./landofile-inert-fields.ts";
+import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
@@ -1314,12 +1314,9 @@ const LandofileShapeBase = Schema.Struct({
   lando: Schema.optionalKey(
     Schema.String.pipe(
       Schema.check(
-        Schema.makeFilter(
-          (range) => range.trim().length > 0 && validRange(range, { loose: false }) !== null,
-          {
-            message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',
-          },
-        ),
+        Schema.makeFilter(isNpmSemverRange, {
+          message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',
+        }),
       ),
     ),
   ).annotateKey({

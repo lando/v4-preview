@@ -19,7 +19,12 @@ import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.t
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
-import { toolingName } from "../../src/cli/tooling-route.ts";
+import {
+  type NormalizedToolingRoute,
+  type ToolingAvailability,
+  toolingCanBeWrapper,
+  toolingName,
+} from "../../src/cli/tooling-route.ts";
 import {
   type ToolingRoute,
   resolveToolingRoute,
@@ -84,6 +89,38 @@ test.each([
     expect(toolingVersionRequested(route, argv)).toBe(expected);
   },
 );
+
+test.each([
+  { name: "one command with no declared inputs", inputs: {}, steps: 1, expected: true },
+  { name: "a declared flag", inputs: { flags: { loud: { boolean: true } } }, steps: 1, expected: false },
+  { name: "a declared arg", inputs: { args: { target: { order: 0 } } }, steps: 1, expected: false },
+  { name: "two steps", inputs: {}, steps: 2, expected: false },
+  { name: "arguments disabled", inputs: { arguments: false }, steps: 1, expected: false },
+  { name: "a missing run summary", inputs: {}, expected: false },
+  { name: "a Bun Shell script", inputs: {}, script: true, expected: false },
+])("Given $name, wrapper eligibility is $expected", ({ inputs, steps, script, expected }) => {
+  const input = Result.getOrThrow(normalizeToolingInput("wipe", inputs));
+  const availability = {
+    _tag: "Ready",
+    input,
+    ...(script
+      ? { runs: { kind: "script", path: ".lando/scripts/wipe.bun.sh" } }
+      : steps === undefined
+        ? {}
+        : { runs: { kind: "commands", steps, targets: [{ kind: "host" }] } }),
+  } satisfies ToolingAvailability;
+  const route: NormalizedToolingRoute = {
+    ...(script ? { _tag: "bun-script", appRoot: "/app" } : { _tag: "tooling" }),
+    commandId: "app:wipe",
+    name: "wipe",
+    names: { primary: "wipe", extras: ["app:wipe"] },
+    resolution: { typed: "wipe", kind: "name", fixed: false },
+    summary: "Record input",
+    hidden: false,
+    availability,
+  };
+  expect(toolingCanBeWrapper(route)).toBe(expected);
+});
 
 for (const [token, commandId] of [
   ["stop", "app:stop"],

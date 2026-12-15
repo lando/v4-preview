@@ -116,7 +116,7 @@ describe("node-postgres decomposition", () => {
       "sha256:cd208e8ba15a4a27975d8769942fabf2251fe14adfe5495fc559f94b6605d916",
     );
     expect(recipeAssetDigest(NODE_POSTGRES_SERVER_JS)).toBe(
-      "sha256:e7b7541520c6ef09061663706248abab525d815f7e50fa81fd3ddd132d3b6605",
+      "sha256:5a049f4c5e837e659db1b9bad61895573fb5312df52215371ed18e5bd418a236",
     );
   });
 

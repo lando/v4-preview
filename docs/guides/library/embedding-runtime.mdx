@@ -40,13 +40,16 @@ const program = Effect.gen(function* () {
 const info = await Effect.runPromise(Effect.scoped(program));
 ```
 
-`openLandoRuntime()` acquires the runtime once in the caller's
-`Scope`; `runtime.app(selector?)` resolves a branded `App` handle whose one-shot
-methods (`info`, `exec`, `tooling`, `config.lint`) need no further services and whose
-live-resource methods (`start`, `logs`, `events.subscribe`) stay bound to the
-retained runtime scope. A no-selector `runtime.app()` resolves the project at the
-runtime's construction working directory, and the handle stays bound to that root
-even if the host later changes its process working directory.
+`openLandoRuntime()` acquires the runtime once in the caller's `Scope`.
+`runtime.app(selector?)` resolves an `App` handle that supplies the runtime's
+services to its methods. The scope you supply when calling `exec`, `tooling`,
+`logs`, `events.subscribe`, or a foreground `share` owns the resources for that
+call. Closing that scope closes the foreground share. A detached share outlives
+that scope and you can stop it with `app.shareStop()`.
+
+A no-selector `runtime.app()` resolves the project at the runtime's construction
+working directory. The handle stays bound to that root even if the host later
+changes its process working directory.
 
 To read logs from selected services, pass `services` to `app.logs()`, for
 example `app.logs({ services: [ServiceName.make("web")] })`. Import `ServiceName`

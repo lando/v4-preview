@@ -33,6 +33,9 @@ lando info
 
 Open the `builder` URL from `lando info`. It points at the Hugo `server` process, which rebuilds and reloads as you work. Hugo 0.167.0 writes that output to `public/` on disk, so the app hostname URL (`web`) answers through nginx from the first start and picks up changes as the server rewrites them.
 
+Edit `content/_index.md` to change the welcome page's title and text.
+The home page layout in `layouts/home.html` links to the pages you publish.
+
 Add a post, then run an explicit build when you want one:
 
 ```sh

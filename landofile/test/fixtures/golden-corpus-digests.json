@@ -214,7 +214,7 @@
     },
     {
       "fixture": "docs/guides/compose-passthrough/fixtures/compose-passthrough-demo",
-      "digest": "37a441e3a9e7a061e9fc859c5b3c6d012eab5ef87378b7b0768e7b9c7db2d64b"
+      "digest": "745e3aa4ca77b0ced83c408f69db29fdc29c4c1a8f8e2c15375ad3c716233a5a"
     },
     {
       "fixture": "docs/guides/compose-passthrough/fixtures/compose-pull-policy-always-build",
@@ -226,7 +226,7 @@
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-configs-phpini",
-      "digest": "31d47121fc6cd3b48dd655d7fb64f7f87228dcf731f426277748e68ab1579589"
+      "digest": "4ebcae72dcf5a49539cc758cb2a75a05fe18eff3244d8789a12e16ad23a7ebd0"
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-log-size",
@@ -252,7 +252,7 @@
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-service-block-demo",
-      "digest": "085f959213aad951b20bc2130f18c8c9d1f1d4c1c8705814fe436a28ed3b0545"
+      "digest": "3d4264fe44b4e81f4c329d20ce71bcf6047b72a92509866d33971967bc5b81bb"
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-service-block-rejected",
@@ -269,7 +269,7 @@
       "fixture": "docs/guides/config-explain/fixtures/bare-recipe",
       "invalid": {
         "status": "invalid",
-        "tag": "LandofileValidationError"
+        "tag": "LandofileLoadError"
       }
     },
     {
@@ -303,7 +303,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-demo",
-      "digest": "82f1d0d4ea4f12bde02c0959163066e7f20f58cd9b23993ed0522b0061362a91"
+      "digest": "92d7b634e4486ff193024c111432610bb4019d4616442692a56401b37a5c3759"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-dynamic-vars",
@@ -450,11 +450,11 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/route-declared-http",
-      "digest": "4d49aacd279230fe3efc6458589504641f955efae6f4f4b9465527706608d1de"
+      "digest": "434e6e6d46e821503501283611cf3deb175356d9f0744dd6ecb28e3b8b08abdf"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/route-missing-http",
-      "digest": "ab78ee10251571f12549ce10a6d9728201df7344889fe42eee427380bf283cb9"
+      "digest": "5da1037523b53cad1736a6ee2ca182175c4407240b2a72c7ebde85ed68796916"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/secret-named-finding",
@@ -663,6 +663,10 @@
       "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
     },
     {
+      "fixture": "docs/guides/desktop/fixtures/desktop-demo",
+      "digest": "32101488d7e2bd11f904528f11449d0ab4359f09d0995e16c25e5f7b4d940599"
+    },
+    {
       "fixture": "docs/guides/doctor-walkthrough/fixtures/unstarted-app",
       "digest": "56039f296791a3f63e48c3bedd601e0537e5607a01b7d90c8652867f5bbcf63c"
     },
@@ -719,7 +723,7 @@
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/database-image-pin",
-      "digest": "3f256ed2c224bc94bc91ee335eb6a8fa1111d4f4bd8d7aa0d391d1ff2e44a585"
+      "digest": "10059d996e553cdce9b9016a502aa1712a9415b43794c31a97e7fef686121ad7"
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/drush-uri-webroot",
@@ -731,7 +735,7 @@
     },
     {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/two-database-services",
-      "digest": "c5d890ccf5168bac68eb47a4a55d47145d21cd7fee243fe96175b0b2bdf3514e"
+      "digest": "da9a16684b8fb79ac379a0763a24603fb1f49819882359a9cc79867a8e3ff739"
     },
     {
       "fixture": "docs/guides/drupal-testing/fixtures/drupal-demo",
@@ -743,10 +747,7 @@
     },
     {
       "fixture": "docs/guides/elasticsearch/fixtures/elasticsearch-demo",
-      "invalid": {
-        "status": "invalid",
-        "tag": "NotImplementedError"
-      }
+      "digest": "d9187cc69213c58f3db346fa9b226c97337a2e7ddbfb9930cd7373a21a6ecff5"
     },
     {
       "fixture": "docs/guides/elasticsearch/fixtures/elasticsearch-http-transport-collision",
@@ -798,7 +799,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-escaped-literals",
-      "digest": "5b7e08fc5571540bd86652b554c130a67ffe5ac422348c0fa367dac0cdd84220"
+      "digest": "3672351e195c220d1b8a61b1efe52de6307e574a2c19406a8ec4bec55643f53c"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-info-scope",
@@ -858,7 +859,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-creds",
-      "digest": "096e0c0033fd8b2ddc3fa52d5f415c469c9e733b3adb89712a3c192d37c9b8c9"
+      "digest": "36274fadb387db95f6d9d2863d3e2b5b27f4cca5e60bca49f6157310ab962f27"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-port-misuse",
@@ -873,7 +874,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-typed-values",
-      "digest": "3715d09e705d1dbc5025e94f2f777cd4d7c115372077ee3399b25b312e79a470"
+      "digest": "ebaece9b35d9c102db35dcc86eacfe0b8eb3ed7b8805d07051e7dc1d80e54fc7"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-unescaped-shell",
@@ -914,7 +915,7 @@
     },
     {
       "fixture": "docs/guides/external-access/fixtures/external-access-demo",
-      "digest": "167f5aa0981074f86f93925c54bfc7c9c9d96654132433fd01353049d08111e0"
+      "digest": "37718f59d04b6a4d9f06932bd76089c79273a27601aa455935698da1efe0fdc3"
     },
     {
       "fixture": "docs/guides/extra-args/fixtures/extra-args-unsupported",
@@ -982,7 +983,7 @@
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/help-forwarding",
-      "digest": "ca641ff757fc660852beb359bbb62e173f8079758268b254781448df877b7951"
+      "digest": "45bb66219873160dc99b90f2b68cb37838d226deab63686c75e57a2c22e6582d"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/invalid-wrapper",
@@ -1018,7 +1019,7 @@
     },
     {
       "fixture": "docs/guides/frankenphp/fixtures/frankenphp-demo",
-      "digest": "93e781d9036aeddf186f20ba3b21f899ae6f8f3f516dfc2397c81d8e8b6be7b6"
+      "digest": "48ba233142c110c21d155b435db71d62a3bc55c6132ade9ff75e9115544f3b60"
     },
     {
       "fixture": "docs/guides/git-worktrees/fixtures/shop-feature",
@@ -1078,7 +1079,7 @@
     },
     {
       "fixture": "docs/guides/host-services/fixtures/host-reach-demo",
-      "digest": "bb717d18eb01d22992330342a66440aee195a7c6616a6af971dc4856cf2fc236"
+      "digest": "3aac5bf357ac1a69ce1670a573d98d4a467fed62e546d3f62792ad5491405d12"
     },
     {
       "fixture": "docs/guides/import-a-database/fixtures/import-a-database-demo",
@@ -1133,7 +1134,7 @@
     },
     {
       "fixture": "docs/guides/lando3-transition-options/fixtures/scoped-services",
-      "digest": "3df20fd7811e1e9ea9b8a5c766b11eb66788e7ff2453c7ab6b45609052643a74"
+      "digest": "1377a1cef0c66a2191c0294f6c3d77230d8cfaa80cef759146356f13a49e8188"
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
@@ -1197,7 +1198,7 @@
     },
     {
       "fixture": "docs/guides/magento/fixtures/mageos",
-      "digest": "60703b62deb60584757dd423b60c7ca8d39da5f0350e6a3fc1621c1ae19f0705"
+      "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
     },
     {
       "fixture": "docs/guides/mailpit/fixtures/invalid-target",
@@ -1275,7 +1276,7 @@
       "fixture": "docs/guides/migrating-recipes/fixtures/bare-recipe",
       "invalid": {
         "status": "invalid",
-        "tag": "LandofileValidationError"
+        "tag": "LandofileLoadError"
       }
     },
     {
@@ -1347,15 +1348,15 @@
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-demo",
-      "digest": "1a0e8d66f3e73cef88f44002d918e0522172dd2a39c25f9e5c6785545e0aed6f"
+      "digest": "d88e2477693ed96dd258ca97402038c81faea15e3d2e03b2a600957c34d3f367"
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-include",
-      "digest": "cb069536a4627ca18f8601c497293d1b3ebb4802c1e70aae98184c0ee4ac6d1c"
+      "digest": "36b96bacdea459b24043bd01356ce980643648a2ebef941b611af4c5de195ac9"
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-misdeclared",
-      "digest": "5c6f4865559c80cd10d6e618c2a948e35cfdaf784fe10c98c014e08ae3655eae"
+      "digest": "782fc829f480ae13883e1d7f0fa0e98a108d8e9b8dc894f5c5751a91da9e868c"
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-pinned-address",
@@ -1373,7 +1374,7 @@
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-undeclared",
-      "digest": "1043e09b1fcfa6be384fb3bc16839209bc9df7e8b03a365c6d5655b236beaf93"
+      "digest": "27b9761862739ac441c3169c70cc5f0f23428106357235e66aebb64a2838bc07"
     },
     {
       "fixture": "docs/guides/nginx/fixtures/nginx-demo",
@@ -1408,7 +1409,7 @@
     },
     {
       "fixture": "docs/guides/node-playwright/fixtures/playwright-demo",
-      "digest": "7a07cec9f964825aca7f28fddfa28707839dfd570afa2e80c3f4dc807c453c60"
+      "digest": "606d4a596b23ce13aa893a3fe1e6504a525bd9c726c2b762d723ca63ce595cba"
     },
     {
       "fixture": "docs/guides/node-postgres-scaffold/fixtures/invalid-service-type",
@@ -1504,7 +1505,7 @@
     },
     {
       "fixture": "docs/guides/ollama/fixtures/ollama-demo",
-      "digest": "9191a0b49df33e43ab8e9de2cc600a19888178d59c1598f147fbdd2a5444ff56"
+      "digest": "1e714e8c8c890cdb12076f1c8cd02849aeb4d4af7c494514d303d1667e4d7048"
     },
     {
       "fixture": "docs/guides/opensearch/fixtures/opensearch-demo",
@@ -1524,7 +1525,7 @@
     },
     {
       "fixture": "docs/guides/output-streaming/fixtures/stream-container",
-      "digest": "9185bfe3f0ad6878eed4924a4157fe63bca16fa652f941560b83d8bf328931e9"
+      "digest": "642c32129fa52f19408a4e01bf96763e16400a28439e334180089ab9a3210627"
     },
     {
       "fixture": "docs/guides/park-a-service/fixtures/park-demo",
@@ -1703,7 +1704,7 @@
     },
     {
       "fixture": "docs/guides/phpmyadmin/fixtures/phpmyadmin-demo",
-      "digest": "ac8ba6c81a9d56b47f54cf5c3d4c87f24e252ea4d71f516629f772f1c47fe7ca"
+      "digest": "8cefe741b67af3abf128502c5e69fbf2af9514ad524f8dd24700656c7b1ed03d"
     },
     {
       "fixture": "docs/guides/planetscale/fixtures/planetscale-demo",
@@ -1711,7 +1712,7 @@
     },
     {
       "fixture": "docs/guides/postgres-pgvector/fixtures/pgvector-demo",
-      "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
+      "digest": "1cdc61af8f1ad55337ca6756ec64cc1954a3f8d8ff76f28fe8bfe0f762ec8a76"
     },
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-19",
@@ -1814,7 +1815,7 @@
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-demo",
-      "digest": "a05a7da1df7e4e0880b520fa518a450cfd2ce591ebc275113f5e2c9d70c22e83"
+      "digest": "64553b23665bc3f5fa84ee17a138134df76a12b10f2ac6315832f647723a074f"
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-invalid",
@@ -1963,7 +1964,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
-      "digest": "129bb83ef1bf4571ca18662ff8789457241433a6931b4d0158f075eda41ccc25"
+      "digest": "a65825abc62264747a407eb9d6e0049b8f5a0ee6f8d481a9222df7f6afb690aa"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-direct-commands",
@@ -2061,7 +2062,7 @@
     },
     {
       "fixture": "docs/guides/solr10/fixtures/solr10-demo",
-      "digest": "af52f8b657a1349fc157b50d79d9629754cc761c1263b32016d8eb5a9b03109f"
+      "digest": "64bd6eb92542775f0d24231fe68ecedb08fa4011f0c44394c43c1430109f1c05"
     },
     {
       "fixture": "docs/guides/sqlite-database/fixtures/sqlite-database-demo",
@@ -2093,10 +2094,7 @@
     },
     {
       "fixture": "docs/guides/static/fixtures/static-demo",
-      "invalid": {
-        "status": "invalid",
-        "tag": "NotImplementedError"
-      }
+      "digest": "414f700e136b7d620b521de335df7f8f05a4b89471af7ade6d2121a756b6d3d2"
     },
     {
       "fixture": "docs/guides/storage/fixtures/share-storage-refused",
@@ -2183,7 +2181,7 @@
     },
     {
       "fixture": "docs/guides/typesense/fixtures/typesense-demo",
-      "digest": "95e962df56ce0ced5e73ee2e2c3a9f389464f5aff60fc483ebe4639c785229f0"
+      "digest": "40a6b4a9e3e779d555c8be3bf18d0cd22543242a2d7499acb425372beb37e48e"
     },
     {
       "fixture": "docs/guides/valkey/fixtures/valkey-demo",
@@ -2203,7 +2201,7 @@
     },
     {
       "fixture": "docs/guides/varnish/fixtures/varnish-unknown-backend",
-      "digest": "8827f31b0a039e240264992e1edba873a77eee6806d3c8ea86a36d6de45166f7"
+      "digest": "1c0bcc63ed7647955c92328584a52ba3f8ec0536295b5fa8271b6a8460a4c8da"
     },
     {
       "fixture": "docs/guides/verbosity-and-debug/fixtures/quiet-progress-demo",
@@ -2323,7 +2321,7 @@
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
-      "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
+      "digest": "138472dd08d142703f7bbeaafa124e431f4ed8432443f30b876d1e685919f22e"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",
@@ -2410,340 +2408,5 @@
       "fixture": "docs/guides/zero-services/fixtures/zero-services-demo",
       "digest": "1b229197340070035c8e24137c68d4da07518d323c5c41e4c9a89a1f08afe772"
     }
-  ],
-  "intended": {
-    "docs/guides/compose-passthrough/fixtures/compose-passthrough-demo": {
-      "before": {
-        "digest": "37a441e3a9e7a061e9fc859c5b3c6d012eab5ef87378b7b0768e7b9c7db2d64b"
-      },
-      "after": {
-        "digest": "745e3aa4ca77b0ced83c408f69db29fdc29c4c1a8f8e2c15375ad3c716233a5a"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/compose-service-block/fixtures/compose-configs-phpini": {
-      "before": {
-        "digest": "31d47121fc6cd3b48dd655d7fb64f7f87228dcf731f426277748e68ab1579589"
-      },
-      "after": {
-        "digest": "4ebcae72dcf5a49539cc758cb2a75a05fe18eff3244d8789a12e16ad23a7ebd0"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/compose-service-block/fixtures/compose-service-block-demo": {
-      "before": {
-        "digest": "085f959213aad951b20bc2130f18c8c9d1f1d4c1c8705814fe436a28ed3b0545"
-      },
-      "after": {
-        "digest": "3d4264fe44b4e81f4c329d20ce71bcf6047b72a92509866d33971967bc5b81bb"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/config-explain/fixtures/bare-recipe": {
-      "before": {
-        "invalid": {
-          "status": "invalid",
-          "tag": "LandofileValidationError"
-        }
-      },
-      "after": {
-        "invalid": {
-          "status": "invalid",
-          "tag": "LandofileLoadError"
-        }
-      },
-      "reason": "The compiled authoring pipeline evaluates recorded recipe lookups before strict final validation. A bare recipe supplies no options, so this fixture remains rejected with a located ConfigExpressionError; no bare-recipe acceptance is introduced. Each missing recipe option is now its own located ConfigExpressionError, reported together as LandofileLoadError in one load."
-    },
-    "docs/guides/config-lint/fixtures/config-lint-demo": {
-      "before": {
-        "digest": "82f1d0d4ea4f12bde02c0959163066e7f20f58cd9b23993ed0522b0061362a91"
-      },
-      "after": {
-        "digest": "92d7b634e4486ff193024c111432610bb4019d4616442692a56401b37a5c3759"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/config-lint/fixtures/route-declared-http": {
-      "before": {
-        "digest": "4d49aacd279230fe3efc6458589504641f955efae6f4f4b9465527706608d1de"
-      },
-      "after": {
-        "digest": "434e6e6d46e821503501283611cf3deb175356d9f0744dd6ecb28e3b8b08abdf"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/config-lint/fixtures/route-missing-http": {
-      "before": {
-        "digest": "ab78ee10251571f12549ce10a6d9728201df7344889fe42eee427380bf283cb9"
-      },
-      "after": {
-        "digest": "5da1037523b53cad1736a6ee2ca182175c4407240b2a72c7ebde85ed68796916"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/drupal-stack-overrides/fixtures/database-image-pin": {
-      "before": {
-        "digest": "3f256ed2c224bc94bc91ee335eb6a8fa1111d4f4bd8d7aa0d391d1ff2e44a585"
-      },
-      "after": {
-        "digest": "10059d996e553cdce9b9016a502aa1712a9415b43794c31a97e7fef686121ad7"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The fixture now also names its PHP database client (db_client), because final planning during config lint rejects a custom database image whose client version it cannot infer. Recipe tooling copies now include wrapper: true and the recipe's Drush URL resolution command (#2401). The Drush prelude now runs $LANDO_APP_ROOT/vendor/bin/drush so it works from app subdirectories. Drush now uses the PHP service's :drupal-local launcher instead of the embedded shell prelude. The canonical authored spelling (dbClient and other Compose key names) changes the encoded document. Removed the dead framework: drupal key now that PHP only accepts wordpress or none."
-    },
-    "docs/guides/drupal-stack-overrides/fixtures/two-database-services": {
-      "before": {
-        "digest": "c5d890ccf5168bac68eb47a4a55d47145d21cd7fee243fe96175b0b2bdf3514e"
-      },
-      "after": {
-        "digest": "da9a16684b8fb79ac379a0763a24603fb1f49819882359a9cc79867a8e3ff739"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The fixture now also names its PHP database client (db_client), because final planning during config lint rejects a custom database image whose client version it cannot infer. Recipe tooling copies now include wrapper: true and the recipe's Drush URL resolution command (#2401). The Drush prelude now runs $LANDO_APP_ROOT/vendor/bin/drush so it works from app subdirectories. Drush now uses the PHP service's :drupal-local launcher instead of the embedded shell prelude. The canonical authored spelling (dbClient and other Compose key names) changes the encoded document. Removed the dead framework: drupal key now that PHP only accepts wordpress or none."
-    },
-    "docs/guides/elasticsearch/fixtures/elasticsearch-demo": {
-      "before": {
-        "invalid": {
-          "status": "invalid",
-          "tag": "NotImplementedError"
-        }
-      },
-      "after": {
-        "digest": "d9187cc69213c58f3db346fa9b226c97337a2e7ddbfb9930cd7373a21a6ecff5"
-      },
-      "reason": "The guide fixture replaces unsupported braced positional shell substitution with a POSIX test and set default followed by quoted $1 expansion. The corrected input now loads; the historical NotImplementedError remains preserved rather than refreshing same-input behavior."
-    },
-    "docs/guides/expressions/fixtures/expressions-escaped-literals": {
-      "before": {
-        "digest": "5b7e08fc5571540bd86652b554c130a67ffe5ac422348c0fa367dac0cdd84220"
-      },
-      "after": {
-        "digest": "3672351e195c220d1b8a61b1efe52de6307e574a2c19406a8ec4bec55643f53c"
-      },
-      "reason": "Documented dollar and brace escapes decode exactly once at authored source sites. The encoded load-scoped document now carries the resulting literal text without retaining artificial delimiter escapes or granting later expression authority. The authored primary now names the service at the top level."
-    },
-    "docs/guides/expressions/fixtures/expressions-service-creds": {
-      "before": {
-        "digest": "096e0c0033fd8b2ddc3fa52d5f415c469c9e733b3adb89712a3c192d37c9b8c9"
-      },
-      "after": {
-        "digest": "36274fadb387db95f6d9d2863d3e2b5b27f4cca5e60bca49f6157310ab962f27"
-      },
-      "reason": "The authored guide fixture now sets database port 5433, derives the URL port from services.database.port, and explicitly component-encodes its password. This records the deliberate input update, not a refresh of unchanged inputs. The authored primary now names the service at the top level."
-    },
-    "docs/guides/expressions/fixtures/expressions-typed-values": {
-      "before": {
-        "digest": "3715d09e705d1dbc5025e94f2f777cd4d7c115372077ee3399b25b312e79a470"
-      },
-      "after": {
-        "digest": "ebaece9b35d9c102db35dcc86eacfe0b8eb3ed7b8805d07051e7dc1d80e54fc7"
-      },
-      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level. The documentation example now uses APP_MODE instead of NODE_ENV (#3230), an authored fixture change."
-    },
-    "docs/guides/external-access/fixtures/external-access-demo": {
-      "before": {
-        "digest": "167f5aa0981074f86f93925c54bfc7c9c9d96654132433fd01353049d08111e0"
-      },
-      "after": {
-        "digest": "37718f59d04b6a4d9f06932bd76089c79273a27601aa455935698da1efe0fdc3"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
-    },
-    "docs/guides/frankenphp/fixtures/frankenphp-demo": {
-      "before": {
-        "digest": "93e781d9036aeddf186f20ba3b21f899ae6f8f3f516dfc2397c81d8e8b6be7b6"
-      },
-      "after": {
-        "digest": "48ba233142c110c21d155b435db71d62a3bc55c6132ade9ff75e9115544f3b60"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/host-services/fixtures/host-reach-demo": {
-      "before": {
-        "digest": "bb717d18eb01d22992330342a66440aee195a7c6616a6af971dc4856cf2fc236"
-      },
-      "after": {
-        "digest": "3aac5bf357ac1a69ce1670a573d98d4a467fed62e546d3f62792ad5491405d12"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
-    },
-    "docs/guides/lando3-transition-options/fixtures/scoped-services": {
-      "before": {
-        "digest": "3df20fd7811e1e9ea9b8a5c766b11eb66788e7ff2453c7ab6b45609052643a74"
-      },
-      "after": {
-        "digest": "1377a1cef0c66a2191c0294f6c3d77230d8cfaa80cef759146356f13a49e8188"
-      },
-      "reason": "The service-selection fixture now explicitly disables routing, so the encoded document includes that authored setting. Service identities, primary selection and dependency edges are unchanged. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
-    },
-    "docs/guides/magento/fixtures/mageos": {
-      "before": {
-        "digest": "60703b62deb60584757dd423b60c7ca8d39da5f0350e6a3fc1621c1ae19f0705"
-      },
-      "after": {
-        "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
-      },
-      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level. The fixture now sets its 2G memory limit with ini: on appserver instead of mounting a php.ini drop-in, so the encoded document drops that one mounts entry and adds ini.memory_limit."
-    },
-    "docs/guides/migrating-recipes/fixtures/bare-recipe": {
-      "before": {
-        "invalid": {
-          "status": "invalid",
-          "tag": "LandofileValidationError"
-        }
-      },
-      "after": {
-        "invalid": {
-          "status": "invalid",
-          "tag": "LandofileLoadError"
-        }
-      },
-      "reason": "The compiled authoring pipeline evaluates recorded recipe lookups before strict final validation. Missing options on the bare recipe now produce a located ConfigExpressionError while the same invalid fixture remains refused. Each missing recipe option is now its own located ConfigExpressionError, reported together as LandofileLoadError in one load."
-    },
-    "docs/guides/networks/fixtures/networks-demo": {
-      "before": {
-        "digest": "1a0e8d66f3e73cef88f44002d918e0522172dd2a39c25f9e5c6785545e0aed6f"
-      },
-      "after": {
-        "digest": "d88e2477693ed96dd258ca97402038c81faea15e3d2e03b2a600957c34d3f367"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/networks/fixtures/networks-include": {
-      "before": {
-        "digest": "cb069536a4627ca18f8601c497293d1b3ebb4802c1e70aae98184c0ee4ac6d1c"
-      },
-      "after": {
-        "digest": "36b96bacdea459b24043bd01356ce980643648a2ebef941b611af4c5de195ac9"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The canonical authored spelling changes the encoded document in this track."
-    },
-    "docs/guides/networks/fixtures/networks-misdeclared": {
-      "before": {
-        "digest": "5c6f4865559c80cd10d6e618c2a948e35cfdaf784fe10c98c014e08ae3655eae"
-      },
-      "after": {
-        "digest": "782fc829f480ae13883e1d7f0fa0e98a108d8e9b8dc894f5c5751a91da9e868c"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/networks/fixtures/networks-undeclared": {
-      "before": {
-        "digest": "1043e09b1fcfa6be384fb3bc16839209bc9df7e8b03a365c6d5655b236beaf93"
-      },
-      "after": {
-        "digest": "27b9761862739ac441c3169c70cc5f0f23428106357235e66aebb64a2838bc07"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/node-playwright/fixtures/playwright-demo": {
-      "before": {
-        "digest": "7a07cec9f964825aca7f28fddfa28707839dfd570afa2e80c3f4dc807c453c60"
-      },
-      "after": {
-        "digest": "3d0e396b3afd394c60673c7627c39b93787f5695336a259c28103f2d7844844e"
-      },
-      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key. The authored primary now names the service at the top level."
-    },
-    "docs/guides/ollama/fixtures/ollama-demo": {
-      "before": {
-        "digest": "9191a0b49df33e43ab8e9de2cc600a19888178d59c1598f147fbdd2a5444ff56"
-      },
-      "after": {
-        "digest": "1e714e8c8c890cdb12076f1c8cd02849aeb4d4af7c494514d303d1667e4d7048"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
-    },
-    "docs/guides/output-streaming/fixtures/stream-container": {
-      "before": {
-        "digest": "9185bfe3f0ad6878eed4924a4157fe63bca16fa652f941560b83d8bf328931e9"
-      },
-      "after": {
-        "digest": "642c32129fa52f19408a4e01bf96763e16400a28439e334180089ab9a3210627"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
-    },
-    "docs/guides/phpmyadmin/fixtures/phpmyadmin-demo": {
-      "before": {
-        "digest": "ac8ba6c81a9d56b47f54cf5c3d4c87f24e252ea4d71f516629f772f1c47fe7ca"
-      },
-      "after": {
-        "digest": "8cefe741b67af3abf128502c5e69fbf2af9514ad524f8dd24700656c7b1ed03d"
-      },
-      "reason": "Planning no longer contacts a certificate authority, so a guide app plans without one. The guide fixture dropped its workaround-only certs: false."
-    },
-    "docs/guides/postgres-pgvector/fixtures/pgvector-demo": {
-      "before": {
-        "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
-      },
-      "after": {
-        "digest": "1cdc61af8f1ad55337ca6756ec64cc1954a3f8d8ff76f28fe8bfe0f762ec8a76"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key. The authored primary now names the service at the top level. DATABASE_URL encodes the password and uses the planned port."
-    },
-    "docs/guides/route-shorthand/fixtures/route-shorthand-demo": {
-      "before": {
-        "digest": "a05a7da1df7e4e0880b520fa518a450cfd2ce591ebc275113f5e2c9d70c22e83"
-      },
-      "after": {
-        "digest": "64553b23665bc3f5fa84ee17a138134df76a12b10f2ac6315832f647723a074f"
-      },
-      "reason": "The route shorthand guide now explicitly declares its Compose listener as HTTP. This records the authored protocol change while retaining the previous fixture digest; publishing a TCP port alone no longer implies an HTTP listener. Its two deep-wildcard routes now use the object form with scheme: http, because an HTTPS route with a wildcard below the leftmost label cannot get a certificate. The authored primary now names the service at the top level."
-    },
-    "docs/guides/secret-stores/fixtures/secret-stores-demo": {
-      "before": {
-        "digest": "129bb83ef1bf4571ca18662ff8789457241433a6931b4d0158f075eda41ccc25"
-      },
-      "after": {
-        "digest": "a65825abc62264747a407eb9d6e0049b8f5a0ee6f8d481a9222df7f6afb690aa"
-      },
-      "reason": "Authored secret references now encode as SecretRef descriptors without store access. The guide also adds the API_URL mixed-reference example, encoded as BoundText with raw reference parts rather than decrypted bytes. The authored primary now names the service at the top level."
-    },
-    "docs/guides/solr10/fixtures/solr10-demo": {
-      "before": {
-        "digest": "af52f8b657a1349fc157b50d79d9629754cc761c1263b32016d8eb5a9b03109f"
-      },
-      "after": {
-        "digest": "64bd6eb92542775f0d24231fe68ecedb08fa4011f0c44394c43c1430109f1c05"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/static/fixtures/static-demo": {
-      "before": {
-        "invalid": {
-          "status": "invalid",
-          "tag": "NotImplementedError"
-        }
-      },
-      "after": {
-        "digest": "414f700e136b7d620b521de335df7f8f05a4b89471af7ade6d2121a756b6d3d2"
-      },
-      "reason": "The guide fixture replaces unsupported braced positional shell substitution with a POSIX test and set default followed by quoted $1 expansion. The empty default keeps the static URL at one root slash. The corrected input now loads; the historical NotImplementedError remains preserved rather than refreshing same-input behavior."
-    },
-    "docs/guides/typesense/fixtures/typesense-demo": {
-      "before": {
-        "digest": "95e962df56ce0ced5e73ee2e2c3a9f389464f5aff60fc483ebe4639c785229f0"
-      },
-      "after": {
-        "digest": "40a6b4a9e3e779d555c8be3bf18d0cd22543242a2d7499acb425372beb37e48e"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
-    },
-    "docs/guides/varnish/fixtures/varnish-unknown-backend": {
-      "before": {
-        "digest": "8827f31b0a039e240264992e1edba873a77eee6806d3c8ea86a36d6de45166f7"
-      },
-      "after": {
-        "digest": "1c0bcc63ed7647955c92328584a52ba3f8ec0536295b5fa8271b6a8460a4c8da"
-      },
-      "reason": "Planning no longer contacts a certificate authority, so a guide app plans without one. The guide fixture dropped its workaround-only certs: false."
-    },
-    "docs/guides/xhprof-xhgui/fixtures/xhprof-demo": {
-      "before": {
-        "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
-      },
-      "after": {
-        "digest": "138472dd08d142703f7bbeaafa124e431f4ed8432443f30b876d1e685919f22e"
-      },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, replaces the manual xhprof.ini bind mount with Lando's ini: key, and adds a read-only PHP ini mount that raises xhgui's memory limit. The image moves from xhgui/xhgui:0.23 to ghcr.io/perftools/xhgui:0.26, which carries its own upload limits. The composer tooling task sets wrapper: true so CLI flags pass through to Composer. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
-    }
-  }
+  ]
 }

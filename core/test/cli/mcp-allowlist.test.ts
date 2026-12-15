@@ -9,8 +9,8 @@ import {
 } from "@lando/mcp/allowlist";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
-import type { McpCommandSpec } from "@lando/mcp/registry";
-import { McpAllowlistConflictError } from "@lando/sdk/errors";
+import { type McpCommandSpec, deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
+import { McpAllowlistConflictError, McpToolInputError } from "@lando/sdk/errors";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
@@ -144,6 +144,17 @@ describe("assertMcpAllowlistSafe", () => {
 });
 
 describe("MCP default allowlist derivation", () => {
+  test.each(["app:start", "app:info"])("%s keeps local web reports out of MCP tool inputs", (id) => {
+    const spec = specFor(id);
+    expect(spec.flags?.web).toBeDefined();
+    const tool = mcpRegistryFromBuiltIns([{ spec }]).commandEntries[0]?.spec;
+    if (tool === undefined) throw new Error(`Missing MCP tool for ${id}`);
+
+    expect(deriveToolInputSchema(tool)).not.toHaveProperty("properties.flags.properties.web");
+    expect(() => validateToolInput(tool, { flags: { web: true } })).toThrow(McpToolInputError);
+    expect(validateToolInput(tool, { flags: { service: ["api"] } }).flags).toEqual({ service: ["api"] });
+  });
+
   test.each(["meta:global:disable", "meta:global:reconcile"])(
     "explicitly allowed %s reports destructive cleanup with invocation-only acknowledgement",
     (id) => {

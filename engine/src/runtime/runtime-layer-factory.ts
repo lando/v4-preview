@@ -9,9 +9,7 @@ import { Context, type Layer } from "effect";
 import type { GlobalConfigSnapshot } from "../services/config.ts";
 import type { LandoRuntimeOptions } from "./runtime-options.ts";
 
-export type RuntimeLayer =
-  | Layer.Layer<never>
-  | Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
+export type RuntimeLayer = Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
 export type ProviderRuntimeLayer = Layer.Layer<
   PathsService | RuntimeProviderRegistry | PluginRegistry,
   ConfigError | LandoRuntimeBootstrapError
