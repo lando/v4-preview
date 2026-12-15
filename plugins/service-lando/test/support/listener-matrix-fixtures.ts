@@ -24,6 +24,7 @@ const ruby = [
 // Keep one image per family even when exercising multiple listener-contract variants.
 export const matrixFixtures: readonly MatrixFixture[] = [
   { contract: "apache", service: { type: "apache", appMount: "/app" } }, // httpd:2.4-alpine; webroot needs the app mount.
+  { contract: "desktop", service: { type: "desktop" } }, // Debian trixie with Xvfb and noVNC installed by the build step.
   {
     contract: "dotnet",
     service: {

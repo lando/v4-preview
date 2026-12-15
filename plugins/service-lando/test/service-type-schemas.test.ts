@@ -16,6 +16,7 @@ const representativeConfigs: Readonly<Record<string, Readonly<Record<string, unk
     ini: { memory_limit: "512M" },
   },
   mysql: { type: "mysql:8.4", port: 3306, creds: { database: "app" } },
+  desktop: { type: "desktop", port: 6080 },
   minio: { type: "minio", image: "example.test/minio:fixture", consolePort: 9001, bucket: "uploads" },
   dotnet: { type: "dotnet:9.0", port: 5000 },
   localstack: { type: "localstack", port: 4566 },

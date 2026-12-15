@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect";
 import { adminer6ServiceType, adminerServiceType } from "../src/services/adminer.ts";
 import { apacheServiceType } from "../src/services/apache.ts";
 import { composeServiceType } from "../src/services/compose.ts";
+import { desktopServiceType } from "../src/services/desktop.ts";
 import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "../src/services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "../src/services/elasticsearch.ts";
 import { go122ServiceType, go123ServiceType } from "../src/services/go.ts";
@@ -68,6 +69,7 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
     landofileService: { type: "compose", image: "busybox:1.36" },
     serviceName: "worker",
   },
+  { serviceType: desktopServiceType, landofileService: { type: "desktop" } },
   { serviceType: dotnetServiceType, landofileService: { type: "dotnet" } },
   { serviceType: dotnet80ServiceType, landofileService: { type: "dotnet:8.0" } },
   { serviceType: dotnet90ServiceType, landofileService: { type: "dotnet:9.0" } },
@@ -197,6 +199,7 @@ describe("service catalog per-type checklist × composition contract suite", () 
       "adminer:6",
       "apache",
       "compose",
+      "desktop",
       "dotnet",
       "dotnet:8.0",
       "dotnet:9.0",

@@ -9,6 +9,7 @@ import {
   TomcatServiceConfig,
   VarnishServiceConfig,
 } from "@lando/sdk/schema/services";
+import { DesktopServiceConfig } from "@lando/sdk/schema/services/desktop";
 import { MailhogServiceConfig } from "@lando/sdk/schema/services/mailhog";
 import { MailpitServiceConfig } from "@lando/sdk/schema/services/mailpit";
 import { MinIOServiceConfig } from "@lando/sdk/schema/services/minio";
@@ -39,6 +40,7 @@ test.each([0, 65536, 1.5, "9001"])("rejects invalid MinIO consolePort %j", (cons
 test.each([
   [MailpitServiceConfig, "mailpit"],
   [MailhogServiceConfig, "mailhog"],
+  [DesktopServiceConfig, "desktop"],
   [MysqlServiceConfig, "mysql"],
   [DotnetServiceConfig, "dotnet"],
   [LocalStackServiceConfig, "localstack"],

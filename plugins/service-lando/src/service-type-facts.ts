@@ -5,6 +5,7 @@ import type { ListenerContract } from "./services/_port-helpers.ts";
 import { ADMINER_LISTENER } from "./services/adminer.ts";
 import { APP_MOUNT_TARGET as APACHE_APP_MOUNT, APACHE_LISTENER } from "./services/apache.ts";
 import { APP_MOUNT_TARGET as COMPOSE_APP_MOUNT } from "./services/compose.ts";
+import { DESKTOP_LISTENER } from "./services/desktop.ts";
 import { APP_MOUNT_TARGET as DOTNET_APP_MOUNT, DOTNET_LISTENER } from "./services/dotnet.ts";
 import { ELASTICSEARCH_LISTENER } from "./services/elasticsearch.ts";
 import { GO_LISTENER } from "./services/go.ts";
@@ -47,6 +48,7 @@ import { VARNISH_LISTENER } from "./services/varnish.ts";
  */
 export const listenerContracts = (): Readonly<Record<string, ListenerContract>> => ({
   apache: APACHE_LISTENER,
+  desktop: DESKTOP_LISTENER,
   dotnet: DOTNET_LISTENER,
   elasticsearch: ELASTICSEARCH_LISTENER,
   go: GO_LISTENER,
@@ -111,6 +113,7 @@ export const buildServiceTypeFacts = (
   > = {
     apache: { ...http(APACHE_LISTENER), appMountTarget: APACHE_APP_MOUNT },
     compose: { appMountTarget: COMPOSE_APP_MOUNT },
+    desktop: http(DESKTOP_LISTENER),
     dotnet: { ...http(DOTNET_LISTENER), appMountTarget: DOTNET_APP_MOUNT },
     elasticsearch: { listener: ELASTICSEARCH_LISTENER },
     go: { ...http(GO_LISTENER), appMountTarget: LANGUAGE_APP_MOUNT },
