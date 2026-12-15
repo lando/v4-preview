@@ -78,6 +78,8 @@ If Lando rejects your flags before starting, there's nothing for `--keep-on-fail
 
 `lando run --from lamp -- composer --version` runs one command in a disposable scratch app. When `--from` is omitted, `lando run` uses the bundled toolbox recipe.
 
+A recipe scratch has a separate, managed workspace unless you choose a shared mount. Startup and cleanup own the scratch, not the host files you mounted into it. Use [the mount flags](./mount-and-share-flags.mdx) to share a host directory explicitly.
+
 ## Keep a real app instead
 
 To scaffold into this directory, use init:
