@@ -74,7 +74,8 @@ const lint = async (landofile: string, global?: GlobalConfig["commandAliases"]) 
     await writeFile(join(root, ".lando.yml"), landofile);
     const layers = global === undefined ? registryLayer : Layer.merge(registryLayer, globalConfig(global));
     const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));
-    return { root, result };
+    const shadowFindings = result.violations.filter(({ rule }) => rule !== "landofile.host-access");
+    return { root, result: { ...result, violations: shadowFindings } };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -303,10 +304,18 @@ test.each([true, false])(
       // When
       const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));
       // Then
+      const approval = {
+        rule: "landofile.host-access",
+        reason: "tooling-command",
+        path: ["tooling", "share:list", "cmd"],
+      };
       expect(result.violations.map(({ rule, reason, path }) => ({ rule, reason, path }))).toEqual(
         internal
-          ? []
-          : [{ rule: "landofile.tooling", reason: "built-in-command-id", path: ["tooling", "share:list"] }],
+          ? [approval]
+          : [
+              approval,
+              { rule: "landofile.tooling", reason: "built-in-command-id", path: ["tooling", "share:list"] },
+            ],
       );
     } finally {
       await rm(root, { recursive: true, force: true });
