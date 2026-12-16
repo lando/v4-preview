@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
@@ -31,25 +34,69 @@ import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as EventRuntime from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
+import { type FixtureProcessOutput, withFixtureProcess } from "../_support/process-transport-fixture.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+
+const processOutput = (argv: readonly string[], partialGate?: Promise<void>): FixtureProcessOutput => {
+  const args = argv.slice(argv[1] === "--no-orphans" ? 2 : 1);
+  if (argv[0] !== process.execPath) throw new Error("Unexpected executable in host output fixture");
+  if (args[0] === "-e" && args[1] === "") return { stdout: "wordpress wordpress-seo override-tail" };
+  if (args[0] !== "exec") throw new Error("Unexpected command in host output fixture");
+  switch (args[1]) {
+    case "printf '%s\\n' 'wordpress wordpress-seo override-tail'":
+      return { stdout: "wordpress wordpress-seo override-tail\n" };
+    case "printf split-host-; printf split-host- 1>&2":
+      return { stdout: "split-host-", stderr: "split-host-" };
+    case "printf secret; printf secret 1>&2":
+      return { stdout: "secret", stderr: "secret" };
+    case "printf diagnostic 1>&2; exit 7":
+      return { stdout: "", stderr: "diagnostic", exitCode: 7 };
+    case "exit 9":
+      return { stdout: "", exitCode: 9 };
+    case "printf body":
+      return { stdout: "body" };
+    case "printf host":
+      return { stdout: "host" };
+    case "printf one":
+      if (partialGate === undefined) throw new Error("Missing partial output fixture gate");
+      return {
+        stdout: new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode("one"));
+            await partialGate;
+            controller.enqueue(new TextEncoder().encode("two"));
+            controller.close();
+          },
+        }),
+        finished: partialGate.then(() => 0),
+      };
+    default:
+      throw new Error("Unexpected shell source in host output fixture");
+  }
+};
 
 const harness = (
   task: ToolingTaskShape,
   events?: LandofileEvents,
   onFrame?: (frame: StreamFrameSinkFrame) => void,
+  partialGate?: Promise<void>,
 ) => {
+  const root = mkdtempSync(join(tmpdir(), "lando-host-output-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const frames: StreamFrameSinkFrame[] = [];
   const basePlan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("host-output"),
     name: "host-output",
     slug: "host-output",
-    root: AbsolutePath.make(process.cwd()),
+    root: AbsolutePath.make(root),
     services: {},
   });
   let plan = events === undefined ? basePlan : withProjectEvents(basePlan, events);
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const layer = Layer.mergeAll(
     BunProcessRunner.layer,
+    approvedToolingFixture(root),
     testEnvironmentResolverLayer,
     EventRuntime.layer,
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
@@ -79,7 +126,9 @@ const harness = (
     ),
     Layer.succeed(
       LandofileService,
-      LandofileService.of({ discover: compileTestLandofile({ name: plan.name, tooling: { probe: task } }) }),
+      LandofileService.of({
+        discover: compileTestLandofile({ name: plan.name, tooling: { probe: task } }, root),
+      }),
     ),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
     Layer.succeed(
@@ -136,10 +185,13 @@ const harness = (
                 frames.push({ ...frame, kind: "bytes", chunk: payloads[frame._tag].write(bytes) });
               }),
           });
-          return yield* runTooling({
-            name: "probe",
-            ...(options.env === undefined ? {} : { env: options.env }),
-          }).pipe(
+          return yield* withFixtureProcess(
+            runTooling({
+              name: "probe",
+              ...(options.env === undefined ? {} : { env: options.env }),
+            }),
+            (argv) => processOutput(argv, partialGate),
+          ).pipe(
             Effect.provide(
               Layer.mergeAll(
                 layer,
@@ -204,7 +256,7 @@ test("argv host tooling carries plan redaction tiers into the output boundary", 
   const h = harness({
     service: ":host",
     env: { DB_PASSWORD: "wordpress" },
-    cmd: [process.execPath, "-e", 'process.stdout.write("wordpress wordpress-seo override-tail");'],
+    cmd: [process.execPath, "-e", ""],
   });
   h.commitLiteral("wordpress");
   const result = await h.run({ payload: true, env: { OTHER_PASSWORD: "override" } });
@@ -215,23 +267,16 @@ test("argv host tooling carries plan redaction tiers into the output boundary", 
 test("delivers a host partial line before the body is allowed to finish", async () => {
   // Given
   const gate = Promise.withResolvers<void>();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async () => {
-      await gate.promise;
-      return new Response("ok");
-    },
-  });
   const h = harness(
     {
       service: ":host",
-      cmd: `printf one; bun -e 'await fetch("http://127.0.0.1:${server.port}")'; printf two`,
+      cmd: "printf one",
     },
     undefined,
     () => {
       if (joined(h.frames, "stdout") === "one") gate.resolve();
     },
+    gate.promise,
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -249,7 +294,6 @@ test("delivers a host partial line before the body is allowed to finish", async 
   } finally {
     clearTimeout(timer);
     gate.resolve();
-    server.stop(true);
   }
 });
 
