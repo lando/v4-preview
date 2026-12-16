@@ -1,5 +1,6 @@
+import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { Schema } from "effect";
-import { gt, major, satisfies, valid } from "semver";
+import { gt, major, valid } from "semver";
 
 export type UpdateSelection = "all" | "core" | "plugins";
 
@@ -84,7 +85,7 @@ export interface PlanUpdatesInput {
 
 const supportsCore = (requires: Readonly<Record<string, string>> | undefined, version: string): boolean => {
   const range = requires?.["@lando/core"];
-  return range !== undefined && satisfies(version, range, { includePrerelease: true });
+  return range !== undefined && satisfiesRange(version, range);
 };
 
 const held = (plugin: PluginUpdateInventoryItem, reason: PluginUpdateReason): PluginUpdatePlanRow => ({

@@ -40,6 +40,12 @@ describe("satisfiesRange", () => {
     expect(satisfiesRange("4.2.0", "~4.1")).toBe(false);
   });
 
+  test("caret and tilde ranges accept a prerelease within the numeric range", () => {
+    expect(satisfiesRange("4.0.0-dev", "^4.0.0")).toBe(true);
+    expect(satisfiesRange("4.0.0-dev", "~4.0.0")).toBe(true);
+    expect(satisfiesRange("4.0.0-dev", "^4.0.0 <5")).toBe(true);
+  });
+
   test("exact and v-prefixed versions", () => {
     expect(satisfiesRange("4.1.0", "=4.1.0")).toBe(true);
     expect(satisfiesRange("4.1.1", "4.1.0")).toBe(false);
