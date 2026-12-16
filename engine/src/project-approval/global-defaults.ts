@@ -37,7 +37,10 @@ export const rememberGeneratedGlobalDefaults = (
 ): void => {
   const content = renderGlobalDist(services);
   const materialized = provenanceOf(landofile)?.documents.some(
-    (document) => document.file === file && document.layer === "dist" && document.content === content,
+    (document) =>
+      document.file === file &&
+      document.layer === "dist" &&
+      document.content.replaceAll("\r\n", "\n") === content,
   );
   globalInputs.set(landofile, {
     pin,

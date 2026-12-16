@@ -75,7 +75,7 @@ test("global activation exempts exact generated defaults and refuses authored ho
       mounts: [{ type: "bind", source: outside, target: "/generated", readOnly: true }],
     });
     const defaults = { [web]: config };
-    await Bun.write(dist, renderGlobalDist(defaults));
+    await Bun.write(dist, renderGlobalDist(defaults).replaceAll("\n", "\r\n"));
     const fs = Effect.runSync(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
     const global = makeGlobalAppServiceForRoot(Effect.succeed(AbsolutePath.make(root)), fs);
     const pin = await pinProjectApprovalRoot(root);
