@@ -69,20 +69,27 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
       const scripts = yield* admitProjectScripts(root, () => Effect.succeed(true));
+      const gitFiles: string[] = [];
       const authored = yield* (
         managed
           ? loadLandofileLayers(root, join(root, ".lando.yml"), { name: "global" })
           : Effect.flatMap(LandofileService, (service) => service.discover).pipe(
               Effect.provide(landofileLayer),
             )
-      ).pipe(Effect.provide(projectGitApprovalLayer(root)));
+      ).pipe(
+        Effect.provide(
+          projectGitApprovalLayer(root, undefined, (file) => {
+            gitFiles.push(file);
+          }),
+        ),
+      );
       const tooling = yield* admitProjectTooling(authored);
       const events = yield* admitProjectEvents(authored);
       const exposures = yield* admitProjectExposures(authored);
       return {
         appRoot: root,
         action: "approved" as const,
-        files: [...new Set([...files, ...scripts, ...tooling, ...events, ...exposures])],
+        files: [...new Set([...files, ...scripts, ...gitFiles, ...tooling, ...events, ...exposures])],
       };
     }),
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));

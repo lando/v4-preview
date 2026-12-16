@@ -104,9 +104,9 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
         if (pending?.entries.some((entry) => same(entry, approval))) return Effect.succeed(true);
         return Effect.map(bucket.get, (entries) => entries?.some((entry) => same(entry, approval)) ?? false);
       }),
-    approve: (approval: Approval) =>
+    approve: <E = never>(approval: Approval, verify?: Effect.Effect<void, E>) =>
       Effect.flatMap(PendingProjectApprovals, (pending) => {
-        if (pending === undefined) return change(approval.canonicalRoot, approval);
+        if (pending === undefined) return change(approval.canonicalRoot, approval, verify);
         return Effect.sync(() => {
           const prior = pending.entries.findIndex(
             (entry) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,

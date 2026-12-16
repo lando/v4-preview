@@ -218,3 +218,52 @@ test("revocation rechecks the original pin inside the mutation and preserves the
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test.each(["direct", "transaction"] as const)(
+  "%s approval verifies covered content inside the mutation",
+  async (mode) => {
+    const state = makeTestStateStore();
+    let insideMutation = false;
+    const storeWithDrift = StateStore.of({
+      ...state.service,
+      open: (spec) =>
+        Effect.map(state.service.open(spec), (bucket) => ({
+          ...bucket,
+          mutate: (write) =>
+            bucket.mutate((previous) =>
+              Effect.sync(() => {
+                insideMutation = true;
+              }).pipe(
+                Effect.andThen(Effect.suspend(() => write(previous))),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    insideMutation = false;
+                  }),
+                ),
+              ),
+            ),
+        })),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* makeHostApprovalStore(storeWithDrift);
+        const approval = requireProjectApproval(
+          store,
+          {
+            ...first,
+            verifyUnchanged: Effect.suspend(() =>
+              insideMutation ? Effect.fail("changed content") : Effect.void,
+            ),
+          },
+          () => Effect.succeed(true),
+        );
+        const denied = yield* Effect.flip(
+          mode === "direct" ? approval : withProjectApprovalTransaction(approval),
+        );
+        if (mode === "direct") expect(denied).toBe("changed content");
+        else expect(denied).toMatchObject({ _tag: "HostApprovalRequiredError" });
+        expect(yield* store.has(first)).toBe(false);
+      }).pipe(Effect.provideService(StateStore, storeWithDrift)),
+    );
+  },
+);

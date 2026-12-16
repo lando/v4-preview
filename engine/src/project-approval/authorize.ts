@@ -162,7 +162,7 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     });
   }
   yield* verify;
-  if (yield* store.approve(record)) (yield* ProjectApprovalWrites)?.(record);
+  if (yield* store.approve(record, verify)) (yield* ProjectApprovalWrites)?.(record);
   yield* verify;
   const pending = yield* PendingProjectApprovals;
   pending?.checks.push(verify.pipe(mapFailures(() => missingProjectApproval(canonicalRoot, items))));

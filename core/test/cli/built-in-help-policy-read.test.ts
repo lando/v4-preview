@@ -3,10 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
+import { installEngineComposition } from "@lando/engine/composition";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 import { runCli } from "../../src/cli/run.ts";
 import { withInteractionServiceOverride } from "../../src/interaction/testing-override.ts";
+import { baseEngineCompositionInputs } from "../../src/runtime/engine-composition.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 
 /** A TypeScript Landofile that appends one line to `marker` each time Lando evaluates it. */
@@ -416,3 +418,59 @@ test("the managed global Landofile needs explicit approval at its own root", asy
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("app:trust reports the origin file for a Git-only approval", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-git-only-approval-"));
+  const composition = globalThis.__landoEngineCompositionInputs ?? baseEngineCompositionInputs;
+  try {
+    const url = "git@example.test:team/assets.git";
+    const file = join(root, ".lando.yml");
+    await writeFile(
+      file,
+      `name: git-only-approval
+includes:
+  - source: ${url}
+    path: fragment.yml
+`,
+    );
+    let admitted = 0;
+    installEngineComposition({
+      ...composition,
+      landofileSourcePorts: () => ({
+        sources: {
+          git: {
+            fetch: async ({ dest, authorizeHostAccess }) => {
+              if (authorizeHostAccess === undefined) throw new Error("Missing Git approval");
+              await authorizeHostAccess({ url, authentication: "ssh" });
+              admitted++;
+              await Bun.write(join(dest, "fragment.yml"), "services:\n  web:\n    type: php\n");
+              return { commit: "a".repeat(40) };
+            },
+          },
+        },
+      }),
+    });
+    const env = {
+      ...process.env,
+      LANDO_USER_CACHE_ROOT: join(root, "cache"),
+      LANDO_USER_DATA_ROOT: join(root, "data"),
+      LANDO_USER_CONF_ROOT: join(root, "conf"),
+      LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+    };
+    const io = createBufferedRendererIO();
+    const statuses: number[] = [];
+    await runCli({
+      argv: ["app:trust"],
+      rootUrl: "",
+      context: { cwd: root, env, io, setExitCode: (code) => statuses.push(code) },
+    });
+    if ((statuses.at(-1) ?? 0) !== 0) throw new Error(io.stderr() + io.stdout());
+    expect(admitted).toBe(1);
+    expect(io.stdout()).toContain("Approved project host access");
+    expect(io.stdout()).toContain(".lando.yml");
+    expect(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text()).toContain('"git:');
+  } finally {
+    installEngineComposition(composition);
+    await rm(root, { recursive: true, force: true });
+  }
+});

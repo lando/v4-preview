@@ -13,7 +13,11 @@ import {
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 /** Preserve anonymous access while requiring a grant for the repository's host credentials. */
-export const projectGitApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
+export const projectGitApprovalLayer = (
+  explicitRoot?: string,
+  decide?: DecideProjectApproval,
+  onAdmittedFile?: (file: string) => void,
+) =>
   Layer.effect(
     AuthorizeProjectGitHostAccess,
     Effect.gen(function* () {
@@ -58,6 +62,7 @@ export const projectGitApprovalLayer = (explicitRoot?: string, decide?: DecidePr
               );
             },
           );
+          onAdmittedFile?.(origin.file);
         }).pipe(
           mapFailures((error) =>
             error._tag === "HostApprovalRequiredError"
