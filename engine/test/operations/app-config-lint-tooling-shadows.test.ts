@@ -305,7 +305,7 @@ test.each([true, false])(
       const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));
       // Then
       const approval = {
-        rule: "landofile.host-access",
+        rule: "landofile.host-access" as const,
         reason: "tooling-command",
         path: ["tooling", "share:list", "cmd"],
       };
