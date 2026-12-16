@@ -7,10 +7,10 @@ import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import { discoveryFailure } from "./author-closure-error.ts";
-import { isAuthorImportTerminal } from "./author-imports.ts";
 import { authorVersion } from "./author-closure-observations.ts";
 import { type AuthorClosure, DiscoveryRefusal, checkAuthorLimit } from "./author-closure-protocol.ts";
 import { discoverAuthorClosure, verifyAuthorClosure } from "./author-dependency-closure.ts";
+import { isAuthorImportTerminal } from "./author-imports.ts";
 import { hostModules } from "./host-module-table.ts";
 import type { LandofileSourceDigest } from "./source-file.ts";
 
@@ -147,7 +147,9 @@ const bundleReviewedSource = (
           const imports = new Bun.Transpiler({ loader: "js" }).scanImports(content);
           if (
             /\b(?:import|require)\s*(?:\/\*|\/\/|\()/u.test(content) ||
-            imports.some(({ path, kind }) => kind === "require-call" || !isAuthorImportTerminal(path, snapshotModules))
+            imports.some(
+              ({ path, kind }) => kind === "require-call" || !isAuthorImportTerminal(path, snapshotModules),
+            )
           )
             throw new Error("The snapshot still requires unverified module resolution");
           return content;

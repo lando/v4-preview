@@ -34,8 +34,8 @@ import {
 } from "../plugins/certificate-authority-resolver.ts";
 import { PluginContributionGraph, loadedPluginImplementations } from "../plugins/contribution-graph.ts";
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
-import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { rememberProjectExposure, requireProjectExposure } from "../project-approval/exposure.ts";
+import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
