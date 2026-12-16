@@ -88,6 +88,7 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunne
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { approvedScratchFixtureLayer } from "../_support/project-approval.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const providerId = ProviderId.make("lando");
@@ -477,6 +478,7 @@ const makeScratchForkLayer = (
     ),
   ];
   const scratchDeps = Layer.mergeAll(
+    approvedScratchFixtureLayer(cwd, makeLandoPaths().scratchDir),
     stateStoreLayer,
     options.onProcessRun === undefined
       ? BunProcessRunner.layer
