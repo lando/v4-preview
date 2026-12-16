@@ -76,6 +76,7 @@ const harness = (input: {
   readonly abortOn?: { readonly label: string; readonly controller: AbortController };
   readonly waitForAbort?: string;
   readonly omitEventRuntime?: boolean;
+  readonly omitApproval?: boolean;
   readonly live?: boolean;
   readonly failureOutput?: ReadonlyArray<string | Uint8Array>;
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
@@ -138,7 +139,7 @@ const harness = (input: {
     BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
-    approvedToolingFixture(root),
+    input.omitApproval === true ? Layer.empty : approvedToolingFixture(root),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ToolingEngine,
@@ -273,6 +274,25 @@ const harness = (input: {
       ),
   };
 };
+
+test("an unapproved canonical host event refuses before the shell or provider", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: "web", cmd: "container-fixture" },
+      child: { service: ":host", cmd: "echo inert" },
+    },
+    events: { "pre-build": [{ command: "app:child" }] },
+    omitApproval: true,
+  });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
+  expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+    _tag: "Some",
+    value: { _tag: "HostApprovalRequiredError" },
+  });
+  expect(h.executed).toEqual([]);
+  expect(h.selections).toEqual([]);
+});
 
 test.each(["nested-var", "nested-body"] as const)(
   "interrupts a canonical post-hook while running %s",
