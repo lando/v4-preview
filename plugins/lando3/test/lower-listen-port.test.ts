@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
+import { literalTextAt } from "./fixtures/literal-text.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) =>
@@ -99,10 +100,10 @@ test.each(["nope", "0", "65536", "5433.0", "+5433", " 5433", "${X}", "{{ env.POR
     const text = `services: {db: {type: postgres:17, environment: {PGPORT: ${JSON.stringify(value)}}}}`;
     // When
     const result = await translate(text);
-    // Then
-    expect(result.outputs[0]?.fragment).toMatchObject({
-      services: { db: { environment: { PGPORT: value } } },
-    });
+    // Then the value is kept as the same text, which Lando 4 never reads as an expression.
+    expect(literalTextAt(result.outputs[0]?.fragment, ["services", "db", "environment", "PGPORT"])).toBe(
+      value,
+    );
     expect(result.outputs[0]?.fragment).not.toHaveProperty("services.db.port");
     expect(result.diagnostics).toEqual([
       expect.objectContaining({ kind: "unsupported", keyPath: ["services", "db", "environment", "PGPORT"] }),

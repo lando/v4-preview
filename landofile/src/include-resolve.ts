@@ -58,7 +58,8 @@ const resolveIncludes: (
           });
     const acquisition = yield* Effect.try({
       try: () => includeAcquisitionView(landofile.value),
-      catch: (cause) => validationErrorFromCause(file, landofile.value, cause, landofile.provenance),
+      catch: (cause) =>
+        validationErrorFromCause(file, landofile.value, cause, { provenance: landofile.provenance }),
     });
     if (!hasResolvableIncludes(acquisition))
       return {

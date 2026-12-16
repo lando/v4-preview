@@ -1,12 +1,18 @@
 import { dirname } from "node:path";
 import {
+  type LandofileReplacement,
   type LintLandofileOptions,
+  type UnavailableSkipFact,
   attributeEffectiveLintIssue,
   attributeLintIssue,
   mergeLintFindings,
   overlapsUnavailable,
-  unavailableEntrySkips,
+  refusedPathKey,
+  renderSkips,
+  unavailableEntryFacts,
+  unavailableEntryPath,
 } from "@lando/landofile/lint";
+import { getLandofileValueSource } from "@lando/landofile/validation";
 import { normalizeHostPlatform } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import type {
@@ -17,13 +23,15 @@ import type {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import {
-  CONFIG_LINT_UNAVAILABLE_SKIP_LIMIT,
+  AbsolutePath,
   type ConfigLintResult,
   type ConfigLintSkip,
   type ConfigLintViolation,
   LandofileLayer,
   type ProviderId,
   type ValidationIssue,
+  type ValidationIssuePath,
+  appIdentityKey,
 } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PathsService, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
@@ -39,6 +47,7 @@ import { eventContainerAvailabilityIssues } from "../planner/event-availability-
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
 import { hostShellIssues } from "../planner/host-shell-issues.ts";
+import { PlanningInputs } from "../planner/input-availability.ts";
 import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
@@ -53,6 +62,7 @@ import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins
 import { lintProjectHostAccess } from "../project-approval/exposure.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
+import { makeCandidateReads } from "./candidate-file-system.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
 import {
   planMayHaveFrameworkEnvShadow,
@@ -69,7 +79,19 @@ import {
 } from "./rails-database-env.ts";
 import { systemDatabaseLintFindings } from "./system-database-lint.ts";
 
-export type AppConfigLintOptions = LintLandofileOptions;
+/** Lint candidate bytes in memory as the app a recipe would initialize, not as an installed app. */
+export interface AppConfigLintCandidate {
+  /** Canonical Landofile bytes; its `appRoot` is a root from `mountCandidateFiles`. */
+  readonly landofile: LandofileReplacement;
+  /** Canonical directory the candidate would be initialized into. */
+  readonly destination: string;
+  /** Data name the initialized app would use. */
+  readonly dataName: string;
+}
+
+export type AppConfigLintOptions = Omit<LintLandofileOptions, "candidate"> & {
+  readonly candidate?: AppConfigLintCandidate;
+};
 
 const sourceFile = (source: ValidationIssue["source"]): string | undefined =>
   source !== undefined && "file" in source ? source.file : undefined;
@@ -79,13 +101,38 @@ const resolveSkipSource = (source: ValidationIssue["source"]): ConfigLintSkip["s
     ? { file: source.file, layer: source.layer, path: source.path }
     : undefined;
 
+/**
+ * Why final planning did not run: the one place its reason is chosen. A candidate input that was
+ * not read, and nothing else, is `unavailable` even beside a diagnostic document. Otherwise a load
+ * whose own effective-stage skip says nothing after loading ran gets no planning skip, and the
+ * rest follows the document, the findings, and unavailable entries, in that order.
+ */
+const planningSkipFor = (known: {
+  /** A candidate input was refused or not read: an unread include, `load()`, or file. */
+  readonly unread: boolean;
+  /** The snapshot's trailing skip is an effective-stage load failure. */
+  readonly loadStopped: boolean;
+  readonly diagnostic: boolean;
+  readonly errors: boolean;
+  /** Some entry is unavailable, whatever made it so. */
+  readonly unavailable: boolean;
+  readonly otherwise: "earlier-errors" | "capabilities-undeclared";
+}): ConfigLintSkip | undefined => {
+  if (known.unread && !known.loadStopped && !known.errors) return planningSkip("unavailable");
+  if (known.loadStopped) return undefined;
+  if (known.diagnostic) return planningSkip("diagnostic-document");
+  if (known.errors) return planningSkip("earlier-errors");
+  return planningSkip(known.unavailable ? "unavailable" : known.otherwise);
+};
+
 const planningSkip = (
-  reason: "diagnostic-document" | "earlier-errors" | "capabilities-undeclared",
+  reason: "diagnostic-document" | "earlier-errors" | "capabilities-undeclared" | "unavailable",
 ): ConfigLintSkip => ({
   stage: "planning",
   reason,
   message: {
     "diagnostic-document": "Final planning did not run on a diagnostic Landofile.",
+    unavailable: "Final planning did not run because entries it needs are unavailable.",
     "earlier-errors": "Final planning did not run because earlier checks reported errors.",
     "capabilities-undeclared":
       "Final planning did not run because the provider has no offline capability declaration.",
@@ -96,9 +143,53 @@ const planningSkip = (
  * Config lint shared by `app:config:lint` and doctor: the load snapshot's
  * findings, resolved checks, and final planning using declared capabilities.
  * Validation planning never accesses the plan cache or issues certificates.
+ * A candidate is linted from mounted bytes as the app it would initialize: no installed app
+ * record is read and every file below its root comes from the mount.
  */
 export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   options: AppConfigLintOptions = {},
+): Effect.fn.Return<
+  ConfigLintResult,
+  | LandofileNotFoundError
+  | LandofileFormConflictError
+  | LandofileValidationError
+  | NotImplementedError
+  | AppDataIdentityError,
+  PluginRegistry
+> {
+  const { candidate, ...lintOptions } = options;
+  if (candidate === undefined) return yield* lintConfig(lintOptions, undefined);
+  const reads = makeCandidateReads();
+  return yield* lintConfig({ ...lintOptions, candidate: candidate.landofile }, candidate, reads).pipe(
+    Effect.provideService(FileSystem, reads.fileSystem),
+    Effect.provideService(PlanningInputs, reads.inputs),
+  );
+});
+
+type CandidateReads = ReturnType<typeof makeCandidateReads>;
+
+const refusedReadFacts = (
+  reads: CandidateReads | undefined,
+  sourceAt: (path: ValidationIssuePath) => ConfigLintSkip["source"],
+): readonly UnavailableSkipFact[] =>
+  (reads?.refusals() ?? []).map(({ path, stage, entry }) => {
+    const source = entry === undefined ? undefined : sourceAt(entry);
+    return {
+      key: refusedPathKey(path),
+      skip: {
+        stage,
+        reason: "unavailable",
+        ...(entry === undefined ? {} : { path: unavailableEntryPath(entry) }),
+        ...(source === undefined ? {} : { source }),
+        message: `Checks that need ${path} did not run: candidate lint does not read files outside the candidate.`,
+      },
+    };
+  });
+
+const lintConfig = Effect.fnUntraced(function* (
+  options: LintLandofileOptions,
+  candidate: AppConfigLintCandidate | undefined,
+  reads?: CandidateReads,
 ): Effect.fn.Return<
   ConfigLintResult,
   | LandofileNotFoundError
@@ -152,21 +243,37 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
     violations,
     valid: !violations.some((issue) => issue.severity === "error"),
   };
+  const loadFacts = snapshot.skipFacts.entries;
   if (landofile === undefined) {
-    return result.skipped?.some((skip) => skip.reason === "load-failure")
-      ? result
-      : { ...result, skipped: [...(result.skipped ?? []), planningSkip("earlier-errors")] };
+    const entries = [...loadFacts, ...refusedReadFacts(reads, () => undefined)];
+    const { trailing } = snapshot.skipFacts;
+    const planning = planningSkipFor({
+      unread: reads !== undefined && entries.length > 0,
+      loadStopped: trailing.some(({ stage }) => stage === "effective"),
+      diagnostic: false,
+      errors: result.violations.some(({ severity }) => severity === "error"),
+      unavailable: entries.length > 0,
+      otherwise: "earlier-errors",
+    });
+    const skipped = renderSkips(entries, [...trailing, ...(planning === undefined ? [] : [planning])]);
+    return { ...result, ...(skipped === undefined ? {} : { skipped }) };
   }
-  const unavailable = diagnostic?.unavailable ?? [];
+  const loadUnavailable = diagnostic?.unavailable ?? [];
   const pluginRegistry = yield* PluginRegistry;
   const configService = Option.getOrUndefined(yield* Effect.serviceOption(ConfigService));
   const fileSystem = yield* snapshotLintFileSystem(
     Option.getOrUndefined(yield* Effect.serviceOption(FileSystem)),
   );
   const pathsService = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
-  const identity = yield* resolveAppIdentity(dirname(snapshot.landofilePath));
-  const record = yield* readAppDataIdentity(identity);
-  const dataName = record?.name ?? landofile.document.name ?? "app";
+  const identity =
+    candidate === undefined
+      ? yield* resolveAppIdentity(dirname(snapshot.landofilePath))
+      : {
+          appRoot: AbsolutePath.make(candidate.destination),
+          ownerKey: appIdentityKey("owner", candidate.destination),
+        };
+  const dataName =
+    candidate?.dataName ?? (yield* readAppDataIdentity(identity))?.name ?? landofile.document.name ?? "app";
   const declared = declaredCapabilitiesFrom(
     pluginRegistry,
     pathsService?.platform ?? normalizeHostPlatform(),
@@ -184,31 +291,73 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
     },
     file: snapshot.landofilePath,
     appRoot: dirname(snapshot.landofilePath),
-    unavailableSites: unavailable,
+    unavailableSites: loadUnavailable,
   }).pipe(
     mapFailures((error) => attributePlanningFailure(error, { landofile, file: snapshot.landofilePath })),
     Effect.catchTag("ConfigExpressionError", (error) =>
-      Effect.succeed({ _tag: "ExpressionAborted" as const, error, issues: [], dependentSkips: [] }),
+      Effect.succeed({
+        _tag: "ExpressionAborted" as const,
+        error,
+        issues: [],
+        dependentSkips: [],
+        unavailableInputs: [],
+      }),
     ),
   );
+  const envDocument = resolved._tag === "ExpressionAborted" ? landofile : resolved.resolution.compiled;
+  // Reads the inputs did not offer were refused where they happened, at their materialized paths.
+  const unavailable = [
+    ...loadUnavailable,
+    ...resolved.unavailableInputs.map(({ path, source, failure }) => ({
+      path,
+      failure,
+      source: resolveSkipSource(source) ?? {
+        file: snapshot.landofilePath,
+        layer: "canonical" as const,
+        path,
+      },
+    })),
+  ];
+  const provenance = resolved._tag === "ExpressionAborted" ? undefined : resolved.resolution.provenance;
+  const sourceAt = (path: ValidationIssuePath) =>
+    resolveSkipSource(getLandofileValueSource(provenance, path));
   const envFindings = yield* lintEnvFiles(
-    resolved._tag === "ExpressionAborted" ? landofile : resolved.resolution.compiled,
+    envDocument,
     snapshot.landofilePath,
     fileSystem,
     landofile.document,
     unavailable,
+    reads?.isRefusal,
   );
-  const unavailableSkips = unavailableEntrySkips(
-    [
-      ...unavailable,
-      ...resolved.dependentSkips.map(({ path, cause }) => ({
-        path,
-        source: resolveSkipSource(cause.source),
-      })),
-    ],
-    CONFIG_LINT_UNAVAILABLE_SKIP_LIMIT - (resolved._tag === "ExpressionAborted" ? 1 : 0),
-  );
-  const priorSkips = unavailableSkips.length === 0 ? (result.skipped ?? []) : unavailableSkips;
+  const unreadFiles = () =>
+    new Set([...snapshot.skipFacts.refused, ...(reads?.refusals() ?? []).map(({ path }) => path)]);
+  const entryFacts = [
+    ...loadFacts,
+    ...unavailableEntryFacts(
+      [
+        ...unavailable,
+        ...resolved.dependentSkips.map(({ path, cause }) => ({
+          path,
+          source: resolveSkipSource(cause.source),
+        })),
+      ],
+      unreadFiles(),
+    ),
+  ];
+  const renderWith = (trailing: readonly ConfigLintSkip[]) =>
+    renderSkips([...entryFacts, ...refusedReadFacts(reads, sourceAt)], trailing);
+  // Every way planning can end short of a plan picks its reason here, from what is known then.
+  const planningSkips = ({ errors }: { readonly errors: boolean }): ConfigLintSkip[] => {
+    const skip = planningSkipFor({
+      unread: reads !== undefined && (unreadFiles().size > 0 || entryFacts.length > 0),
+      loadStopped: snapshot.skipFacts.trailing.some(({ stage }) => stage === "effective"),
+      diagnostic: diagnostic !== undefined,
+      errors,
+      unavailable: entryFacts.length > 0 || unavailable.length > 0,
+      otherwise: "capabilities-undeclared",
+    });
+    return skip === undefined ? [] : [skip];
+  };
   if (resolved._tag === "ExpressionAborted") {
     const error = attributePlanningFailure(resolved.error, { landofile, file: snapshot.landofilePath });
     const { path, filePath } = error;
@@ -218,17 +367,18 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
       ...result,
       file: pathUnavailable ? result.file : filePath,
       valid: false,
-      skipped: [
-        ...priorSkips,
-        {
-          stage: "resolve",
-          reason: "earlier-errors",
-          path,
-          ...(source === undefined ? {} : { source }),
-          message: "Remaining resolve checks did not run because a configuration expression failed.",
-        },
-        planningSkip(diagnostic === undefined ? "earlier-errors" : "diagnostic-document"),
-      ],
+      skipped:
+        renderWith([
+          ...snapshot.skipFacts.trailing,
+          {
+            stage: "resolve",
+            reason: "earlier-errors",
+            path,
+            ...(source === undefined ? {} : { source }),
+            message: "Remaining resolve checks did not run because a configuration expression failed.",
+          },
+          ...planningSkips({ errors: true }),
+        ]) ?? [],
       violations: mergeLintFindings([
         ...result.violations,
         ...envFindings,
@@ -298,6 +448,7 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const { placement } = resolution;
   if (
     diagnostic === undefined &&
+    unavailable.length === 0 &&
     !earlier.some((issue) => issue.severity === "error") &&
     placement !== undefined
   ) {
@@ -305,6 +456,7 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
       candidates: fileSyncMetadata(resolution.manifests),
       platform: pathsService?.platform ?? normalizeHostPlatform(),
     });
+    reads?.enterPlanning();
     const planning = planResolvedApp({
       dataName,
       kind: "user",
@@ -317,9 +469,11 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
     const planned = yield* (
       fileSystem === undefined ? planning : planning.pipe(Effect.provideService(FileSystem, fileSystem))
     ).pipe(Effect.result);
-    if (Result.isFailure(planned))
-      planningFindings.push(...planningLintFindings(resolution, planned.failure));
-    else {
+    if (Result.isFailure(planned)) {
+      const { failure } = planned;
+      if (failure._tag === "PlanningInputUnavailableError") [skip] = planningSkips({ errors: false });
+      else planningFindings.push(...planningLintFindings(resolution, failure));
+    } else {
       planningFindings.push(
         ...projectUserLintFindings(planned.success),
         ...systemDatabaseLintFindings(planned.success),
@@ -350,21 +504,17 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
       }
     }
   } else {
-    skip = planningSkip(
-      diagnostic !== undefined
-        ? "diagnostic-document"
-        : earlier.some((issue) => issue.severity === "error")
-          ? "earlier-errors"
-          : "capabilities-undeclared",
-    );
+    [skip] = planningSkips({ errors: earlier.some((issue) => issue.severity === "error") });
   }
   const finalViolations = mergeLintFindings([...earlier, ...planningFindings]);
+  const { skipped: _loadSkips, ...unskipped } = result;
+  const skipped = renderWith([...snapshot.skipFacts.trailing, ...(skip === undefined ? [] : [skip])]);
   return {
-    ...result,
+    ...unskipped,
     file:
       sourceFile(finalViolations.find((issue) => issue.source?.layer !== "script")?.source) ?? result.file,
     valid: !finalViolations.some((issue) => issue.severity === "error"),
     violations: finalViolations,
-    ...(skip === undefined ? {} : { skipped: [...priorSkips, skip] }),
+    ...(skipped === undefined ? {} : { skipped }),
   };
 });

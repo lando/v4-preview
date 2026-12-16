@@ -185,6 +185,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       error: scoped.failure,
       issues: seeds.issues,
       dependentSkips,
+      unavailableInputs: seeds.unavailableInputs,
     };
   landofile = scoped.success.document;
   const { pendingSites } = scoped.success;
@@ -283,8 +284,10 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       services: toolingServices(landofile, effectiveSeeds.services),
     }),
   };
-  if (issues.length > 0) return { _tag: "Invalid" as const, issues, resolution, dependentSkips };
-  return { _tag: "Resolved" as const, resolution, dependentSkips };
+  const { unavailableInputs } = seeds;
+  if (issues.length > 0)
+    return { _tag: "Invalid" as const, issues, resolution, dependentSkips, unavailableInputs };
+  return { _tag: "Resolved" as const, resolution, dependentSkips, unavailableInputs };
 });
 
 const toolingServices = (

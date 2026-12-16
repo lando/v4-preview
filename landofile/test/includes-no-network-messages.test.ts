@@ -71,7 +71,7 @@ describe("offline include diagnostics", () => {
     const error = await Effect.runPromise(Effect.flip(updateLandofileIncludes(options)));
     expect(error).toMatchObject({
       _tag: "LandofileIncludeError",
-      kind: "source-unresolved",
+      kind: "offline-miss",
       source: "github:acme/fragments",
       message:
         "--no-network: no matching pinned cache for github:acme/fragments at requested selector <default>.",
@@ -100,7 +100,7 @@ describe("offline include diagnostics", () => {
     );
     expect(error).toMatchObject({
       _tag: "LandofileIncludeError",
-      kind: "fetch-failed",
+      kind: "offline-miss",
       source: "github:acme/fragments",
       message:
         "--no-network: cached fragment for github:acme/fragments at requested selector <default> is missing.",
@@ -165,7 +165,7 @@ describe("offline include diagnostics", () => {
     );
     expect(error).toMatchObject({
       _tag: "LandofileIncludeError",
-      kind: "source-unresolved",
+      kind: "offline-miss",
       source: "npm:@acme/fragments",
       message:
         "--no-network: no matching pinned cache for npm:@acme/fragments at requested selector <default>.",
@@ -195,7 +195,7 @@ describe("offline include diagnostics", () => {
     );
     expect(error).toMatchObject({
       _tag: "LandofileIncludeError",
-      kind: "fetch-failed",
+      kind: "offline-miss",
       source: "npm:@acme/fragments",
       message:
         "--no-network: cached fragment for npm:@acme/fragments at requested selector <default> is missing.",

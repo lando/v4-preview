@@ -32,7 +32,11 @@ import {
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../interaction/service";
-import { makeGenerationAppBootstrapLayer, makeGenerationHostBootstrapLayer } from "./layers/generation";
+import {
+  makeGenerationAppBootstrapLayer,
+  makeGenerationHostBootstrapLayer,
+  makeGenerationPluginsBootstrapLayer,
+} from "./layers/generation";
 import {
   type BootstrapServicesByLevel,
   type GuaranteedBootstrapServices,
@@ -56,8 +60,10 @@ export { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
 
 type HostLayer = ReturnType<typeof makeGenerationHostBootstrapLayer>;
 type GenerationLayer = ReturnType<typeof makeGenerationAppBootstrapLayer>;
+type HostPluginsLayer = ReturnType<typeof makeGenerationPluginsBootstrapLayer>;
 export type GenerationHostServices = Layer.Success<HostLayer>;
 export type AppGenerationServices = Layer.Success<GenerationLayer>;
+export type HostPluginsServices = Layer.Success<HostPluginsLayer>;
 export type AppRuntimeServices = BootstrapServicesByLevel["app"];
 
 type RuntimeLayerError<TBootstrap extends BootstrapLevel> = TBootstrap extends "none"
@@ -70,6 +76,10 @@ export interface LandoGenerationRuntime {
     readonly cwd: string;
     readonly host: Context.Context<MinimalBootstrapServices>;
   }) => GenerationLayer;
+  /** The plugins tier without app plugin discovery, for commands that never use an app's plugins. */
+  readonly hostPlugins: (input: {
+    readonly host: Context.Context<MinimalBootstrapServices>;
+  }) => HostPluginsLayer;
   readonly pluginPolicy: NormalizedPluginPolicy;
 }
 
@@ -84,6 +94,13 @@ export const makeLandoGenerationRuntime = (
       makeGenerationAppBootstrapLayer({
         ...prepared.inputs,
         cwd,
+        lifecycle: makeBootstrapLifecycleTracker(),
+        minimalContext: host,
+      }),
+    hostPlugins: ({ host }) =>
+      makeGenerationPluginsBootstrapLayer({
+        ...prepared.inputs,
+        pluginDiscovery: { ...prepared.inputs.pluginDiscovery, app: false },
         lifecycle: makeBootstrapLifecycleTracker(),
         minimalContext: host,
       }),

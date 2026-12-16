@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.load@services.app.environment.TZ
+# lando-lint: expect-invalid a braced shell parameter in TZ fails fragment and effective decoding alike
 name: timezone-rejected-interpolation
 primary: app
 services:

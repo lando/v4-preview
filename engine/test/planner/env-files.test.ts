@@ -18,7 +18,8 @@ describe("env file validation issues", () => {
       ),
     );
     expect(Result.isFailure(result)).toBe(true);
-    if (!Result.isFailure(result)) return;
+    if (!Result.isFailure(result) || result.failure._tag !== "LandofileValidationError")
+      throw new Error("Expected an env file validation error");
     const issue = result.failure.issues[0];
     expect(issue?.path).toEqual(["serviceDefaults", "env_file", 0]);
     expect(issue?.message).toContain("Expected KEY=VALUE.");

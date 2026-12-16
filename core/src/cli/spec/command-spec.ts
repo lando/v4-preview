@@ -119,6 +119,12 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   readonly hostProxyAllowed?: boolean;
   /** Explicit online acquisition permits the Downloader to retry transient GET failures. */
   readonly onlineAcquisition?: true;
+  /**
+   * The result never depends on plugins an app registers: the CLI builds its runtime without app
+   * plugin discovery and never promotes its bootstrap (so `notify.commands` does not apply), and
+   * MCP runs it in an app-neutral generation, whatever directory the call names.
+   */
+  readonly appIndependent?: true;
   readonly topLevelAlias?: LandoTopLevelAlias;
   readonly aliases?: ReadonlyArray<LandoAliasSpec>;
   readonly examples?: ReadonlyArray<string>;

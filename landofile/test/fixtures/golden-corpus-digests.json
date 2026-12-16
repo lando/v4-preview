@@ -934,6 +934,13 @@
       "digest": "819a9ac75f075092a3bb1a75d315dc6f5ec202a543b7d220183d4b0cbc172f03"
     },
     {
+      "fixture": "docs/guides/extending-recipes/fixtures/existing-app",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/external-access/fixtures/external-access-demo",
       "digest": "37718f59d04b6a4d9f06932bd76089c79273a27601aa455935698da1efe0fdc3"
     },

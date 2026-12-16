@@ -364,7 +364,11 @@ export class LandofileIncludeError extends Schema.TaggedError<LandofileIncludeEr
       "subpath-invalid",
       "auth",
       "missing-executable",
-    ]),
+      "offline-miss",
+    ]).annotate({
+      description:
+        "Failure class. offline-miss means the include cache does not hold the source and this load may not fetch it.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     path: Schema.optional(ValidationIssuePath).annotate({
       description: "The failing include entry, as a path into the document that declares it.",

@@ -572,6 +572,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/rails-database-env.ts"],
   },
   {
+    feature: "recipe-candidate-lint",
+    guide: "docs/guides/recipes/extending-recipes.mdx",
+    sources: [
+      "core/src/recipes/candidate-lint.ts",
+      "engine/src/operations/candidate-file-system.ts",
+      "landofile/src/candidate-root.ts",
+    ],
+  },
+  {
     feature: "recipe-compiled-serialization",
     guide: "docs/guides/recipes/remote-sources.mdx",
     sources: [

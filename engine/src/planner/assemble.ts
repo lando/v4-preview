@@ -71,6 +71,7 @@ import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
 import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
+import { type PlanningInputUnavailableError, PlanningInputs } from "./input-availability.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
 import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
@@ -110,7 +111,11 @@ export interface ResolvedPlanAppInput extends AssembleInput {
 function* assemblePlan(
   input: AssembleInput,
   known: KnownEventSetResolution,
-): Effect.fn.Return<CurrentExecutableAppPlan, AppPlannerError, PluginRegistry | FileSyncPolicy> {
+): Effect.fn.Return<
+  CurrentExecutableAppPlan,
+  AppPlannerError | PlanningInputUnavailableError,
+  PluginRegistry | FileSyncPolicy
+> {
   const { landofile: authoredLandofile, kind, mode } = input;
   const purpose = input.purpose ?? "create";
   const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
@@ -580,7 +585,13 @@ export const planApp = Effect.fn("AppPlanner.assemble")(
   function* (input: PlanAppInput) {
     return yield* assemblePlan(input, yield* resolveKnownEventSet({ ...(yield* plannerServices), ...input }));
   },
-  (effect, input) => effect.pipe(mapFailures((error) => attributePlanningFailure(error, input))),
+  (effect, input) =>
+    effect.pipe(
+      mapFailures((error) => attributePlanningFailure(error, input)),
+      // An app plan reads every input it names; only a lint narrows them (`planResolvedApp`).
+      Effect.provideService(PlanningInputs, PlanningInputs.defaultValue()),
+      Effect.catchTag("PlanningInputUnavailableError", (error) => Effect.die(error)),
+    ),
 );
 
 export const planResolvedApp = Effect.fn("AppPlanner.assembleResolved")(

@@ -17,6 +17,7 @@ export { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 
 import { inspectScriptContent, readScriptContent, scriptServiceProblem } from "./bun-sh-inspection.ts";
 import { isBunShellScriptMetadataFailure } from "./bun-sh-metadata.ts";
+import { mountedEntry, mountedMissing } from "./candidate-root.ts";
 
 export { bunShellFrontMatterCoordinates } from "./bun-sh-frontmatter.ts";
 export { inspectScriptContent, parseScriptFile } from "./bun-sh-inspection.ts";
@@ -58,19 +59,36 @@ interface WalkEntry {
   readonly relativePath: string;
 }
 
+const readEntries = async (
+  dir: string,
+): Promise<{ readonly name: string; readonly directory: boolean; readonly file: boolean }[]> => {
+  const mounted = mountedEntry(dir);
+  if (mounted === undefined)
+    return (await readdir(dir, { withFileTypes: true })).map((entry) => ({
+      name: entry.name,
+      directory: entry.isDirectory(),
+      file: entry.isFile(),
+    }));
+  if (mounted.kind !== "directory") throw mountedMissing(dir);
+  return mounted.names.map((name) => {
+    const kind = mountedEntry(join(dir, name))?.kind;
+    return { name, directory: kind === "directory", file: kind === "file" };
+  });
+};
+
 const walkScriptsDir = async (root: string): Promise<ReadonlyArray<WalkEntry>> => {
   const found: WalkEntry[] = [];
   const visit = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = await readEntries(dir);
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const absolutePath = join(dir, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.directory) {
         await visit(absolutePath);
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (!entry.file) continue;
       if (!entry.name.endsWith(BUN_SHELL_SCRIPT_EXTENSION)) continue;
       const relativePath = relative(root, absolutePath).split(sep).join("/");
       found.push({ absolutePath, relativePath });
@@ -81,6 +99,8 @@ const walkScriptsDir = async (root: string): Promise<ReadonlyArray<WalkEntry>> =
 };
 
 const scriptsDirExists = async (scriptsDir: string): Promise<boolean> => {
+  const mounted = mountedEntry(scriptsDir);
+  if (mounted !== undefined) return mounted.kind === "directory";
   const s = await stat(scriptsDir).catch((cause: unknown) => {
     if (isErrnoCode(cause, "ENOENT")) return undefined;
     throw cause;

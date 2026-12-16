@@ -13,6 +13,7 @@ import {
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { type LandofileLayer, type LandofileShape, ToolingTaskInput } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { mountedEntry, mountedMissing } from "./candidate-root.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { materializeIncludeConditions } from "./include-conditions.ts";
 import type { LandofileRelaxedRead } from "./include-context.ts";
@@ -88,12 +89,16 @@ export const locateFragment = (
     try: async (): Promise<string | undefined> => {
       const candidate = isAbsolute(entry.source) ? entry.source : resolve(sourceRoot, entry.source);
       const contained = await assertUnderRoot(appRoot, candidate, entry.source);
-      const found = await stat(contained).catch((cause: unknown) => {
+      const mounted = mountedEntry(contained);
+      try {
+        if (mounted === undefined) await stat(contained);
+        else if (mounted.kind === "missing") throw mountedMissing(contained);
+        return contained;
+      } catch (cause) {
         if (entry.optional && cause instanceof Error && "code" in cause && cause.code === "ENOENT")
           return undefined;
         throw includeReadError(contained, entry.source, cause);
-      });
-      return found === undefined ? undefined : contained;
+      }
     },
     catch: (cause) =>
       cause instanceof LandofileIncludeError
@@ -180,7 +185,9 @@ export const loadFragment = Effect.fnUntraced(function* (
       errors: "all",
     }).pipe(
       mapFailures((cause) =>
-        validationErrorFromCause(filePath, materialized.value, cause, materialized.provenance),
+        validationErrorFromCause(filePath, materialized.value, cause, {
+          provenance: materialized.provenance,
+        }),
       ),
     );
   const acquired =
