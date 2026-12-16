@@ -18,6 +18,7 @@ import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
+import type { RootPin } from "./authorize.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
@@ -33,6 +34,7 @@ export interface Exposure {
 export interface ExposureInput {
   readonly landofile: LoadScopedLandofile;
   readonly plan?: AppPlanBase;
+  readonly scratchOwner?: { readonly id: string; readonly owner: RootPin; readonly project: RootPin };
   readonly globalConfig?: GlobalConfig;
   readonly explicit?: true;
   readonly agent?: "ssh" | "gpg";

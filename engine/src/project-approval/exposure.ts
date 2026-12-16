@@ -10,6 +10,7 @@ import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
   requireProjectApproval,
+  verifyNativeProjectRootPin,
 } from "./authorize.ts";
 import {
   type Exposure,
@@ -50,11 +51,13 @@ const approvePlan = Effect.fnUntraced(function* (
   const planRoot = input.plan?.root;
   const verifyRoot = Effect.tryPromise({
     try: async () => {
-      if (
-        (await realpath(appRoot)) !== root ||
-        (planRoot !== undefined && (await realpath(planRoot)) !== root)
-      ) {
-        throw new Error("Project root changed");
+      if ((await realpath(appRoot)) !== root) throw new Error("Project root changed");
+      if (planRoot === undefined || input.plan === undefined) return;
+      if (input.scratchOwner !== undefined && input.scratchOwner.id === input.plan.id) {
+        await verifyNativeProjectRootPin(input.scratchOwner.owner, planRoot);
+        await verifyNativeProjectRootPin(input.scratchOwner.project, appRoot);
+      } else if ((await realpath(planRoot)) !== root) {
+        throw new Error("Plan root does not match the project");
       }
     },
     catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),

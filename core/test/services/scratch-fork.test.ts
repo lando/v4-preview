@@ -260,6 +260,7 @@ const makeScratchForkLayer = (
   appliedPlans: AppPlan[],
   destroyCalls: DestroyCall[] = [],
   options: {
+    readonly approvalRoot?: string;
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
     readonly onSelect?: (target: AppPlanBase | ProviderId | undefined) => void;
@@ -478,7 +479,7 @@ const makeScratchForkLayer = (
     ),
   ];
   const scratchDeps = Layer.mergeAll(
-    approvedScratchFixtureLayer(cwd, makeLandoPaths().scratchDir),
+    approvedScratchFixtureLayer(options.approvalRoot ?? cwd, makeLandoPaths().scratchDir),
     stateStoreLayer,
     options.onProcessRun === undefined
       ? BunProcessRunner.layer
@@ -886,7 +887,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const sub = join(dir, "sub");
       await mkdir(sub);
       const appliedPlans: AppPlan[] = [];
-      const layer = makeScratchForkLayer(sub, appliedPlans);
+      const layer = makeScratchForkLayer(sub, appliedPlans, [], { approvalRoot: dir });
       const acquire = () =>
         Effect.runPromise(
           Effect.flatMap(ScratchAppService, (service) =>
@@ -960,7 +961,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
                   isolate,
                 }),
               ),
-            ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans))),
+            ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans, [], { approvalRoot: dir }))),
           );
           const applied = appliedPlans.at(0);
           const name = applied?.primaryService;

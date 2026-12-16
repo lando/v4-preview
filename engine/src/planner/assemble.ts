@@ -34,6 +34,7 @@ import {
 } from "../plugins/certificate-authority-resolver.ts";
 import { PluginContributionGraph, loadedPluginImplementations } from "../plugins/contribution-graph.ts";
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
+import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { rememberProjectExposure, requireProjectExposure } from "../project-approval/exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
@@ -90,6 +91,7 @@ import { authoredStorageScopes } from "./storage.ts";
 
 interface AssembleInput {
   readonly identity?: AppIdentity;
+  readonly scratchOwner?: ExposureInput["scratchOwner"];
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
@@ -393,6 +395,7 @@ function* assemblePlan(
     const inputs = {
       landofile: { ...authoredLandofile, document: landofile, provenance: landofileProvenance },
       plan,
+      ...(input.scratchOwner === undefined ? {} : { scratchOwner: input.scratchOwner }),
       ...(globalConfig === undefined ? {} : { globalConfig }),
     };
     if (exposure !== undefined) yield* exposure(inputs);

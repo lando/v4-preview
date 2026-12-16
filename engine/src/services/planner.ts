@@ -22,6 +22,7 @@ import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/c
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
+import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
@@ -68,6 +69,22 @@ export const layer = Layer.effect(
         );
         const projectCoordinate =
           kind === "scratch" ? (yield* resolveAppIdentity(projectRoot, undefined)).appRoot : identity.appRoot;
+        const scratchOwner =
+          scratchId === undefined || projectCoordinate === identity.appRoot
+            ? undefined
+            : yield* Effect.tryPromise({
+                try: async () => ({
+                  id: scratchId,
+                  owner: await pinProjectApprovalRoot(ownerRoot),
+                  project: await pinProjectApprovalRoot(projectRoot),
+                }),
+                catch: () =>
+                  new LandofileValidationError({
+                    message: "Cannot verify the managed scratch owner for project approval.",
+                    file: ownerRoot,
+                    issues: [],
+                  }),
+              });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
         const dataName = options?.dataName ?? record?.name ?? landofile.document.name ?? "app";
@@ -95,6 +112,7 @@ export const layer = Layer.effect(
               dataName,
               kind,
               identity: plannedIdentity,
+              ...(scratchOwner === undefined ? {} : { scratchOwner }),
               ...(options?.purpose === undefined ? {} : { purpose: options.purpose }),
               ...(options?.readOnly === true ? { readOnly: true } : {}),
             }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy)),
