@@ -164,7 +164,13 @@ describe("workspace source-root drift gate", () => {
       // Then: every shared runtime consumer remains covered except the owning implementation
       expect(rule).toBeDefined();
       const expectedRoots = CORE_AND_PLUGIN_SOURCE_ROOTS.filter((root) => root !== ownerRoot);
-      expect(rule?.scope.roots).toEqual(id === "renderer" ? [...expectedRoots, "core/bin"] : expectedRoots);
+      expect(rule?.scope.roots).toEqual(
+        id === "renderer"
+          ? [...expectedRoots, "core/bin"]
+          : id === "network"
+            ? [...expectedRoots, "container-runtime/src", "sdk/src"]
+            : expectedRoots,
+      );
       expect(rule?.carveOuts).toEqual({ files: [], prefixes: [] });
     }
   });

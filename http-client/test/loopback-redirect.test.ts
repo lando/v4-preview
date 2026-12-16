@@ -74,6 +74,10 @@ test.each(["follow", "manual", "error"] as const)(
           break;
         case "error":
           expect(Exit.isFailure(result)).toBe(true);
+          if (Exit.isFailure(result))
+            expect(Cause.squash(result.cause)).toMatchObject({
+              reason: { cause: { _tag: "RedirectError", reason: "policy" } },
+            });
           expect(calls).toHaveLength(0);
           break;
         default: {
@@ -198,7 +202,14 @@ test("rejects an https redirect to plain http before requesting it", async () =>
   expect(calls).toEqual(["https://remote.test/artifact"]);
   const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
   const cause = failure instanceof Error && "reason" in failure ? failure.reason : undefined;
-  expect(cause).toMatchObject({ cause: { _tag: "RedirectError", remediation: expect.any(String) } });
+  expect(cause).toMatchObject({
+    cause: {
+      _tag: "RedirectError",
+      reason: "downgrade",
+      targetHost: "remote.test",
+      remediation: expect.any(String),
+    },
+  });
 });
 
 test("bounds redirect loops with a typed failure", async () => {
@@ -222,6 +233,10 @@ test("bounds redirect loops with a typed failure", async () => {
     );
     // Then redirect loops cannot hold a scanner scope indefinitely.
     expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit))
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        reason: { cause: { _tag: "RedirectError", reason: "too-many" } },
+      });
     expect(calls).toBe(21);
   } finally {
     origin.stop(true);

@@ -290,7 +290,25 @@ lando create ./team-module site-news --project=site_news --yes --dry-run
 lando create ./team-module site-news --project=site_news --yes
 ```
 
-The preview lists both `site_news.info.yml` and `CONTRIBUTING.md` without writing either file. The final command creates both under `site-news/`. The bundled template still owns the questions, including `--project`. Your local template can append files and messages, but it can't replace a bundled file. This works with local templates only, not templates fetched from Git.
+The preview lists both `site_news.info.yml` and `CONTRIBUTING.md` without writing either file. The final command creates both under `site-news/`. The bundled template still owns the questions, including `--project`. Your local template can add files and messages, but it can't replace a bundled file. This works with local templates only, not templates fetched from Git.
+
+### Run a local step before or after a bundled step
+
+Local templates that use `extends` can place a files or message step next to an explicitly named parent step. For example, Hugo names its bundled files step `site-files`. Save this as `team-hugo/template.yml`:
+
+```yaml
+id: team-hugo
+title: Team Hugo site
+description: A Hugo site with the team's publishing note
+version: 1.0.0
+extends: hugo
+steps:
+  - id: team-note
+    message: Check the team publishing guide before deploying.
+    after: site-files
+```
+
+Run `lando templates:describe ./team-hugo` to see the order, or `lando create ./team-hugo team-site --yes --dry-run` to preview it without writing files. Use one of `before` or `after` on a step. Steps without placement still go at the end. If several local steps use the same anchor and side, they keep their order in your template. Generated step IDs aren't anchors, and placing a files step earlier doesn't let it overwrite a bundled file.
 
 ## Require a combination of answers
 
