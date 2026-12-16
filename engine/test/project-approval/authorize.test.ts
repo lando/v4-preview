@@ -15,6 +15,7 @@ import {
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "../../src/project-approval/store.ts";
+import { revokeProjectHostApproval } from "../../src/project-approval/typescript.ts";
 
 const first = {
   canonicalRoot: "/example",
@@ -168,4 +169,52 @@ test("a later phase reports unapproved access without opening another native pro
     ),
   );
   expect(confirmations).toBe(1);
+});
+
+test("revocation rechecks the original pin inside the mutation and preserves the receipt on drift", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "lando-revoke-native-pin-"));
+  const root = join(temp, "app");
+  await mkdir(root);
+  const pin = await pinProjectApprovalRoot(root);
+  const { root: canonicalRoot } = await verifyNativeProjectRootPin(pin);
+  const state = makeTestStateStore();
+  const approval = { ...first, canonicalRoot };
+  const neighbor = { ...first, canonicalRoot: temp };
+  let mutations = 0;
+  const drift = StateStore.of({
+    ...state.service,
+    open: (spec) =>
+      Effect.map(state.service.open(spec), (bucket) => ({
+        ...bucket,
+        mutate: (write) =>
+          bucket.mutate((previous) =>
+            Effect.gen(function* () {
+              mutations++;
+              yield* Effect.promise(async () => {
+                await rename(root, join(temp, "original"));
+                await mkdir(root);
+              });
+              return yield* write(previous);
+            }),
+          ),
+      })),
+  });
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* makeHostApprovalStore(state.service);
+        yield* store.approve(approval);
+        yield* store.approve(neighbor);
+        const denied = yield* Effect.flip(
+          revokeProjectHostApproval(canonicalRoot, pin).pipe(Effect.provideService(StateStore, drift)),
+        );
+        expect(denied._tag).toBe("HostApprovalRequiredError");
+        expect(mutations).toBe(1);
+        expect(yield* store.has(approval)).toBe(true);
+        expect(yield* store.has(neighbor)).toBe(true);
+      }),
+    );
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });

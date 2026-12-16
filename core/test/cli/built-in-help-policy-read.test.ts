@@ -287,6 +287,54 @@ test.each([
   }
 });
 
+test.each([["--format=json"], ["--no-interactive"]])(
+  "unresolved tooling with trailing %s refuses TypeScript without a prompt",
+  async (flag) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-unresolved-approval-"));
+    try {
+      const app = join(root, "app");
+      const marker = join(root, "evaluation");
+      await Bun.write(join(app, ".lando.yml"), "name: routing-approval\n");
+      await Bun.write(join(app, ".lando.local.ts"), countingLandofile(marker));
+      const env = {
+        ...process.env,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+      };
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      let prompts = 0;
+      await withInteractionServiceOverride(
+        {
+          ...makeTestInteractionService().service,
+          isInteractive: Effect.succeed(true),
+          confirm: () =>
+            Effect.sync(() => {
+              prompts++;
+              return false;
+            }),
+        },
+        () =>
+          runCli({
+            argv: ["unresolved-probe", "--renderer=plain", flag],
+            rootUrl: "",
+            context: { cwd: app, env, io, setExitCode: (code) => statuses.push(code) },
+          }),
+      );
+      expect(statuses.at(-1)).toBe(1);
+      expect(io.stdout() + io.stderr()).toContain("HostApprovalRequiredError");
+      expect(prompts).toBe(0);
+      expect(await Bun.file(marker).exists()).toBe(false);
+      expect(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).exists()).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
 test("the managed global Landofile needs explicit approval at its own root", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-managed-global-approval-"));
   try {
@@ -327,16 +375,34 @@ test("the managed global Landofile needs explicit approval at its own root", asy
     const sibling = join(root, "sibling");
     const siblingMarker = join(root, "sibling-evaluations");
     await Bun.write(join(sibling, ".lando.ts"), countingLandofile(siblingMarker));
+    await Bun.write(join(global, ".lando/scripts/probe.bun.sh"), "# ---\n# desc: Inert scope\n# ---\ntrue\n");
     expect(await invoke(sibling, validate, "--trust-project")).toMatchObject({
       code: 0,
       output: { result: { valid: true } },
     });
+    expect(await invoke(sibling, "global:config", "validate", "--trust-project")).toMatchObject({
+      code: 1,
+      output: { error: { _tag: "HostApprovalRequiredError", appRoot: sibling } },
+    });
+    const approvals = Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json"));
+    expect(await approvals.text()).not.toContain("script:probe.bun.sh");
     expect(await invoke(sibling, "app:config")).toMatchObject({
       code: 1,
       output: { error: { _tag: "HostApprovalRequiredError", appRoot: sibling } },
     });
     expect(await Bun.file(siblingMarker).exists()).toBe(false);
-    expect(await invoke(global, "app:trust", "--revoke")).toMatchObject({ code: 0 });
+    await Bun.write(join(data, ".lando.yml"), "name: neighboring-project\n");
+    await Bun.write(join(data, ".lando.local.ts"), 'export default { name: "neighboring-project" };');
+    expect(await invoke(data, "app:trust")).toMatchObject({ code: 0 });
+    const managedFiles = [join(global, ".lando.yml"), join(global, ".lando.local.ts")];
+    const layers = await Promise.all(managedFiles.map((file) => Bun.file(file).text()));
+    await Promise.all(managedFiles.map((file) => rm(file)));
+    expect(await invoke(global, "app:trust", "--revoke")).toMatchObject({
+      code: 0,
+      output: { result: { appRoot: global } },
+    });
+    expect(await invoke(data, "app:config")).toMatchObject({ code: 0 });
+    await Promise.all(managedFiles.map((file, index) => Bun.write(file, layers[index] ?? "")));
     await rm(marker);
     expect(await invoke(root, validate)).toMatchObject({
       code: 1,

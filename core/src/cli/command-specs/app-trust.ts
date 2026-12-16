@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ProjectApprovalRootPin,
@@ -32,26 +33,33 @@ const AppTrustResult = Schema.Struct({
 
 const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
   const { cwd } = yield* CliInvocation;
-  const discovered = yield* discoverForOperation(cwd);
   const globalRoot = (yield* PathsService).globalAppRoot;
-  const managed = discovered.kind !== "found";
-  const appRoot = discovered.kind === "found" ? discovered.directory : globalRoot;
+  const managedRoot = yield* Effect.tryPromise(async () => {
+    const root = await realpath(globalRoot);
+    return (await realpath(cwd)) === root ? root : undefined;
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  const appRoot = yield* Effect.gen(function* () {
+    if (managedRoot !== undefined) return globalRoot;
+    const discovered = yield* discoverForOperation(cwd);
+    if (discovered.kind === "found") return discovered.directory;
+    return yield* new LandofileNotFoundError({
+      cwd,
+      message: "No project Landofile was found.",
+      remediation: "Run this command from a directory inside the project.",
+    });
+  });
+  const managed = managedRoot !== undefined;
   const { pin, root } = yield* Effect.tryPromise({
     try: async () => {
       const pin = await pinProjectApprovalRoot(appRoot);
-      return { pin, root: (await verifyNativeProjectRootPin(pin, managed ? cwd : appRoot)).root };
+      const { root } = await verifyNativeProjectRootPin(pin, managed ? cwd : appRoot);
+      if (managed && root !== managedRoot) throw new Error("Managed project root changed");
+      return { pin, root };
     },
-    catch: () =>
-      managed
-        ? new LandofileNotFoundError({
-            cwd,
-            message: "No project Landofile was found.",
-            remediation: "Run this command from a directory inside the project.",
-          })
-        : missingProjectApproval(appRoot, [{ kind: "project-root", file: appRoot, path: [] }]),
+    catch: () => missingProjectApproval(appRoot, [{ kind: "project-root", file: appRoot, path: [] }]),
   });
   if (booleanFlag(specFlagsOf(input), "revoke")) {
-    yield* revokeProjectHostApproval(root);
+    yield* revokeProjectHostApproval(root, pin);
     return { appRoot: root, action: "revoked" as const, files: [] };
   }
 

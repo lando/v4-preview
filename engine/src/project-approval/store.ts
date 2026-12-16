@@ -40,8 +40,12 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     mode: 0o600,
     lock: "advisory",
   });
-  const change = (canonicalRoot: string, write: Approval | "revoke") =>
-    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], boolean>> => {
+  const change = <E = never>(
+    canonicalRoot: string,
+    write: Approval | "revoke",
+    verify: Effect.Effect<void, E> = Effect.void,
+  ) =>
+    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], boolean>, E> => {
       const entries = previous ?? [];
       const matches = (entry: Approval) =>
         entry.canonicalRoot === canonicalRoot && (write === "revoke" || entry.scope === write.scope);
@@ -63,9 +67,10 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       );
       switch (plan._tag) {
         case "Keep":
-          return Effect.succeed({ _tag: "Keep", result: false });
+          return Effect.as(verify, { _tag: "Keep", result: false });
         case "Write":
-          return Effect.succeed(
+          return Effect.as(
+            verify,
             plan.value === null || plan.value.length === 0
               ? { _tag: "Remove", result: true }
               : { _tag: "Set", value: plan.value, result: true },
@@ -112,6 +117,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
         });
       }),
     commit,
-    revoke: (canonicalRoot: string) => change(canonicalRoot, "revoke"),
+    revoke: <E = never>(canonicalRoot: string, verify?: Effect.Effect<void, E>) =>
+      change(canonicalRoot, "revoke", verify),
   };
 });

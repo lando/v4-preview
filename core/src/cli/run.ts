@@ -255,10 +255,13 @@ const runCompiledCli = async (
     }
     if (reviewed.value !== undefined) {
       const { pin, root, explicit } = reviewed.value;
+      const { explicitlyTrustedProjectRoot: previousRoot, ...previousContext } = context;
       context = {
-        ...context,
+        ...previousContext,
         projectApprovalRootPin: pin,
-        ...(explicit ? { explicitlyTrustedProjectRoot: root } : {}),
+        ...(!targetGlobalLandofile && (explicit || previousRoot === root)
+          ? { explicitlyTrustedProjectRoot: root }
+          : {}),
       };
     }
   };

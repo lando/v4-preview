@@ -1,4 +1,3 @@
-import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import { readFileContent } from "@lando/landofile/source";
 import {
@@ -6,12 +5,15 @@ import {
   prepareTypeScriptApprovalContent,
 } from "@lando/landofile/typescript-approval-content";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError, LandofileNotFoundError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import {
   type DecideProjectApproval,
+  type RootPin,
+  missingProjectApproval,
   requireProjectApproval,
+  verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "./authorize.ts";
 import { makeHostApprovalStore } from "./store.ts";
@@ -118,16 +120,17 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
 });
 
 /** Revoke every project scope without loading any source layer. */
-export const revokeProjectHostApproval = Effect.fnUntraced(function* (appRoot: string) {
-  const canonicalRoot = yield* Effect.tryPromise({
-    try: () => realpath(appRoot),
-    catch: () =>
-      new LandofileNotFoundError({
-        cwd: appRoot,
-        message: "Lando could not locate the project to revoke its host approval.",
-        remediation: "Run this command from a directory inside the project.",
-      }),
-  });
+export const revokeProjectHostApproval = Effect.fnUntraced(function* (canonicalRoot: string, pin: RootPin) {
   const store = yield* makeHostApprovalStore(yield* StateStore);
-  yield* store.revoke(canonicalRoot);
+  yield* store.revoke(
+    canonicalRoot,
+    Effect.tryPromise({
+      try: async () => {
+        if ((await verifyNativeProjectRootPin(pin, canonicalRoot)).root !== canonicalRoot)
+          throw new Error("Project root changed");
+      },
+      catch: () =>
+        missingProjectApproval(canonicalRoot, [{ kind: "project-root", file: canonicalRoot, path: [] }]),
+    }),
+  );
 });

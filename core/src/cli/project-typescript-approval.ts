@@ -59,7 +59,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const layers = selection.success;
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
   const split = staticDispatcherSplit(argv, head);
-  const globals = input.dispatcherGlobals ?? split?.globals ?? head.headGlobals;
+  const globals = input.dispatcherGlobals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
   if (files.length === 0 && !explicit) return { pin, root, explicit };
   const output = preCommandOutputMode({
@@ -67,7 +67,9 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     env: context.env,
     configRenderer: input.configRenderer,
   });
-  const nonInteractive = !projectApprovalPromptEligible(output, split?.command.argv ?? []);
+  const nonInteractive =
+    input.dispatcherGlobals === undefined ||
+    !projectApprovalPromptEligible(output, split?.command.argv ?? []);
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
