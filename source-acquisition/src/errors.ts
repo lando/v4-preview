@@ -1,6 +1,6 @@
 import { GitTransportError, isGitAuthFailure, isTransientGitFailure } from "@lando/git/transport-error";
 import { displaySource } from "@lando/redaction/source-url";
-import { StateStoreError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, StateStoreError } from "@lando/sdk/errors";
 import { Schema } from "effect";
 
 export { displaySource } from "@lando/redaction/source-url";
@@ -35,6 +35,7 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     expected: Schema.optionalKey(Schema.String),
     actual: Schema.optionalKey(Schema.String),
     transient: Schema.optionalKey(Schema.Literal(true)),
+    hostApproval: Schema.optionalKey(HostApprovalRequiredError),
     phase: Schema.optionalKey(Schema.Literals(["metadata", "download"])),
   },
 ) {}
@@ -49,6 +50,14 @@ export const acquisitionError = (
   source: string,
   cause: unknown,
 ): SourceAcquisitionError => {
+  if (cause instanceof HostApprovalRequiredError)
+    return new SourceAcquisitionError({
+      kind: "auth",
+      source: displaySource(source),
+      message: cause.message,
+      remediation: cause.remediation,
+      hostApproval: cause,
+    });
   if (cause instanceof SourceAcquisitionError || cause instanceof GitTransportError)
     return new SourceAcquisitionError({
       kind: cause.kind,
@@ -59,6 +68,9 @@ export const acquisitionError = (
       ...(cause.actual === undefined ? {} : { actual: displaySource(cause.actual) }),
       ...(cause.transient === undefined ? {} : { transient: cause.transient }),
       ...(cause instanceof SourceAcquisitionError && cause.phase !== undefined ? { phase: cause.phase } : {}),
+      ...(cause instanceof SourceAcquisitionError && cause.hostApproval !== undefined
+        ? { hostApproval: cause.hostApproval }
+        : {}),
     });
   const message =
     cause instanceof StateStoreError ? cause.message : cause instanceof Error ? cause.message : String(cause);

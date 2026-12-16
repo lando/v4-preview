@@ -206,6 +206,8 @@
     "./plugins/selection": "./src/plugins/selection.ts",
     "./plugins/setup-flags": "./src/plugins/setup-flags.ts",
     "./plugins/trust-store": "./src/plugins/trust-store.ts",
+    "./project-approval/git": "./src/project-approval/git.ts",
+    "./project-approval/scripts": "./src/project-approval/scripts.ts",
     "./project-approval/typescript": "./src/project-approval/typescript.ts",
     "./providers/app-placement": "./src/providers/app-placement.ts",
     "./providers/engine-records": "./src/providers/engine-records.ts",

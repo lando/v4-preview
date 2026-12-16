@@ -13,7 +13,17 @@ import { gitRefCandidates, isLiteralGitRef } from "./ref.ts";
 import { gitRepositorySelectors } from "./repository-request.ts";
 import { GitTransportError, gitProcessFailure } from "./transport-error.ts";
 
-export type GitInput = { readonly url: string; readonly ref?: string; readonly signal?: AbortSignal };
+export type GitHostAccessApproval = (input: {
+  readonly url: string;
+  readonly authentication: "ssh" | "https-challenge";
+}) => Promise<void>;
+
+export type GitInput = {
+  readonly url: string;
+  readonly ref?: string;
+  readonly signal?: AbortSignal;
+  readonly authorizeHostAccess?: GitHostAccessApproval;
+};
 
 /** Lets one run of host Git use the user's stored credentials for an HTTPS origin that challenged. */
 type CredentialHelper = { readonly credentialHelper?: true };

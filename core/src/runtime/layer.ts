@@ -174,6 +174,9 @@ export const prepareRuntime = (
       externalImports: pluginPolicy.externalImports,
       cwd: capturedCwd,
       projectTypeScriptApproval: decoded.success.projectTypeScriptApproval ?? (() => false),
+      ...(invocation.explicitlyTrustedProjectRoot === undefined
+        ? {}
+        : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
       configInputs:
         snapshot === undefined
           ? requested

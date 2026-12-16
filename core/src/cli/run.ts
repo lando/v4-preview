@@ -172,7 +172,8 @@ const runCompiledCli = async (
   rawArgv: ReadonlyArray<string>,
   invocation: CompiledInvocation,
 ): Promise<void> => {
-  const { signal, hostProxy, context, state } = invocation;
+  const { signal, hostProxy, state } = invocation;
+  let { context } = invocation;
   if (signal?.aborted) return;
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
@@ -214,13 +215,6 @@ const runCompiledCli = async (
 
   const configGlobals =
     invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
-  // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
-  const catalog = createPluginCommandCatalog({
-    signal,
-    context,
-    globalAliasPolicy: configGlobals.commandAliases,
-    aliasPolicyFailure: configGlobals.aliasPolicyFailure,
-  });
   const head = resolveInvocationHead(rawArgv);
   if (hostProxy === undefined && head.commandId !== "app:trust") {
     const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
@@ -234,8 +228,16 @@ const runCompiledCli = async (
       signal === undefined ? undefined : { signal },
     );
     if (reviewed._tag === "Failure") throw reviewed.cause;
+    if (reviewed.value !== undefined) context = { ...context, explicitlyTrustedProjectRoot: reviewed.value };
   }
 
+  // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
+  const catalog = createPluginCommandCatalog({
+    signal,
+    context,
+    globalAliasPolicy: configGlobals.commandAliases,
+    aliasPolicyFailure: configGlobals.aliasPolicyFailure,
+  });
   const inferStdout = async () => inferFailurePayloadStdout(rawArgv, head);
   const owner = await resolveInvocationOwner({
     head,

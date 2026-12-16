@@ -22,6 +22,7 @@ export type AuthoringEvidence =
 export interface CliInvocationContext {
   readonly coldConfig?: ColdConfigSnapshot;
   readonly cwd: string;
+  readonly explicitlyTrustedProjectRoot?: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;
   readonly setExitCode: (code: number) => void;

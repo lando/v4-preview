@@ -36,6 +36,7 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly externalImports: boolean;
   readonly cwd: string;
   readonly projectTypeScriptApproval?: HostProjectApproval;
+  readonly explicitlyTrustedProjectRoot?: string;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 

@@ -5,6 +5,8 @@ import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
+import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
+import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import {
   type BootstrapLayerInputs,
@@ -111,7 +113,11 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
             Effect.orElseSucceed(() => false),
           ),
   );
-  const reviewedRuntimeLayer = approvedTypeScript.pipe(Layer.provideMerge(minimalRuntimeLayer));
+  const reviewedRuntimeLayer = Layer.mergeAll(
+    approvedTypeScript,
+    projectScriptApprovalLayer,
+    projectGitApprovalLayer(inputs.explicitlyTrustedProjectRoot),
+  ).pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),
   );

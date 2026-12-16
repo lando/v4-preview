@@ -1,6 +1,7 @@
 import type {
   ComposeKeyRejectedError,
   ConfigExpressionError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileIncludeError,
@@ -180,6 +181,7 @@ export const resolveCacheRoot = (
   return Effect.fail(missingRuntimeInput("cache root"));
 };
 export type ResolveIncludesError =
+  | HostApprovalRequiredError
   | Lando3LandofileDetected
   | LandofileDialectMixError
   | LandofileLoadFailure

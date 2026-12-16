@@ -510,6 +510,7 @@ export type ToolingError =
   | ProviderError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
+  | HostApprovalRequiredError
   | ShellExecError
   | ShellScriptOutsideRootError
   | ToolingDisabledError

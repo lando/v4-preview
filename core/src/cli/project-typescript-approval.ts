@@ -1,3 +1,5 @@
+import { realpath } from "node:fs/promises";
+import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -30,9 +32,10 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   if (Result.isFailure(selection)) return;
   const layers = selection.success;
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
-  if (files.length === 0) return;
   const split = staticDispatcherSplit(argv, head);
   const globals = split?.globals ?? head.headGlobals;
+  const explicit = globals.includes("--trust-project");
+  if (files.length === 0 && !explicit) return;
   const output = preCommandOutputMode({
     argv: globals,
     env: context.env,
@@ -44,8 +47,8 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     split?.command.argv.includes("--no-interactive") === true;
   const interaction = makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
   const paths = makeLandoPaths(context);
-  yield* admitProjectTypeScript(found.directory, files, ({ items }) =>
-    globals.includes("--trust-project")
+  const typeScript = admitProjectTypeScript(found.directory, files, ({ items }) =>
+    explicit
       ? Effect.succeed(true)
       : confirmThroughInteraction(
           interaction,
@@ -54,5 +57,10 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
             ...items.map(({ file }) => `  ${escapeDiagnosticText(file)}`),
           ].join("\n"),
         ).pipe(Effect.map((answer) => answer === "accepted")),
-  ).pipe(Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))));
+  );
+  yield* Effect.gen(function* () {
+    yield* typeScript;
+    if (explicit) yield* admitProjectScripts(found.directory, () => Effect.succeed(true));
+  }).pipe(Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))));
+  return explicit ? yield* Effect.tryPromise(() => realpath(found.directory)) : undefined;
 });

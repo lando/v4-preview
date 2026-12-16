@@ -1,3 +1,4 @@
+import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
@@ -34,7 +35,8 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
   const layers = yield* presentLandofileLayers(appRoot);
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
   yield* admitProjectTypeScript(appRoot, files, () => Effect.succeed(true));
-  return { appRoot, action: "approved" as const, files };
+  const scripts = yield* admitProjectScripts(appRoot, () => Effect.succeed(true));
+  return { appRoot, action: "approved" as const, files: [...files, ...scripts] };
 });
 
 export const appTrustSpec = {
@@ -44,7 +46,7 @@ export const appTrustSpec = {
   render: ({ appRoot, action, files }) => {
     const root = escapeDiagnosticText(appRoot);
     if (action === "revoked") return `Revoked project host approvals for ${root}.`;
-    if (files.length === 0) return `No TypeScript Landofile layers to approve in ${root}.`;
-    return [`Approved TypeScript configuration for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n");
+    if (files.length === 0) return `No project host code to approve in ${root}.`;
+    return [`Approved project host code for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n");
   },
 } satisfies LandoCommandSpec<typeof AppTrustResult.Type>;
