@@ -102,7 +102,10 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
       : { content: replacement, digest: landofileSourceDigest(new TextEncoder().encode(replacement)) };
   const form = filePath.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const);
   const templateContext = inputs?.templates.context;
-  const authorize = form === "typescript" ? yield* AuthorizeProjectTypeScript : undefined;
+  if (form === "typescript") {
+    const authorize = yield* AuthorizeProjectTypeScript;
+    if (authorize !== undefined) yield* authorize(resolvedContext.appRoot, { filePath, digest });
+  }
   const parsed = yield* form === "typescript"
     ? loadLandofileTs({
         filePath,
@@ -110,9 +113,6 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
         content,
         env: capturedEnv,
         environmentRecorder,
-        ...(authorize === undefined
-          ? {}
-          : { authorize: authorize(resolvedContext.appRoot, { filePath, digest }) }),
         ...(resolvedContext.contained === true ? { contained: true } : {}),
       })
     : parseLandofileSource({ ...resolvedContext, sourceFile: filePath }, content, {

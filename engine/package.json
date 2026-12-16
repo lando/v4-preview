@@ -262,6 +262,7 @@
     "./services/host-execution-context": "./src/services/host-execution-context.ts",
     "./services/host-opener": "./src/services/host-opener.ts",
     "./services/json-fetch": "./src/services/json-fetch.ts",
+    "./project-approval/typescript": "./src/project-approval/typescript.ts",
     "./services/landofile-live": "./src/services/landofile-live.ts",
     "./services/plan-redaction": "./src/services/plan-redaction.ts",
     "./services/planner": "./src/services/planner.ts",

@@ -210,13 +210,11 @@ const evaluateImport = Effect.fnUntraced(function* (
   });
 });
 
-export interface LoadLandofileTsOptions<E = never> {
+export interface LoadLandofileTsOptions {
   readonly filePath: string;
   readonly appRoot: string;
   readonly content: string;
   readonly timeoutMs?: number;
-  /** Authorize the selected source and revalidate its reviewed dependencies before evaluation. */
-  readonly authorize?: Effect.Effect<void, E>;
   readonly contained?: boolean;
   /**
    * Captured host environment. When `environmentRecorder` is set, `ctx.env` is
@@ -266,10 +264,9 @@ const readsAmbientEnvironment = async (
   return false;
 };
 
-export const loadLandofileTs = Effect.fnUntraced(function* <E = never>(
-  options: LoadLandofileTsOptions<E>,
-): Effect.fn.Return<unknown, E | LandofileSandboxError | LandofileTimeoutError | LandofileParseError> {
-  if (options.authorize !== undefined) yield* options.authorize;
+export const loadLandofileTs = Effect.fnUntraced(function* (
+  options: LoadLandofileTsOptions,
+): Effect.fn.Return<unknown, LandofileSandboxError | LandofileTimeoutError | LandofileParseError> {
   const physical = options.contained
     ? yield* Effect.tryPromise({
         try: () => assertUnderRoot(options.appRoot, options.filePath, options.filePath),

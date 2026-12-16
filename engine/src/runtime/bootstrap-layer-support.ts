@@ -6,6 +6,7 @@ import { type Context, Effect, type Layer, Schema, Stream } from "effect";
 import type { LoggerMode } from "../logging/service.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
+import type { HostProjectApproval } from "./runtime-options.ts";
 
 export type LibraryRendererMode = "json" | "plain" | "verbose" | "lando";
 
@@ -34,6 +35,7 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly pluginManifests: ReadonlyArray<ResolvedPluginInput>;
   readonly externalImports: boolean;
   readonly cwd: string;
+  readonly projectTypeScriptApproval?: HostProjectApproval;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 

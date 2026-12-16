@@ -285,20 +285,6 @@ test("TypeScript approval preparation identifies imports without evaluating eith
   expect((await Effect.runPromise(prepare)).digest).not.toBe(before.digest);
 });
 
-test("a refusal stops the actual TypeScript loader before the author module runs", async () => {
-  const content = 'throw new Error("evaluation sentinel");';
-  const appRoot = await fixture({ ".lando.ts": content });
-  const filePath = join(appRoot, ".lando.ts");
-  const refused = await Effect.runPromise(
-    Effect.flip(loadLandofileTs({ appRoot, filePath, content, authorize: Effect.fail("approval refused") })),
-  );
-  expect(refused).toBe("approval refused");
-  const evaluated = await Effect.runPromise(
-    Effect.flip(loadLandofileTs({ appRoot, filePath, content, authorize: Effect.void })),
-  );
-  expect(evaluated.message).toContain("evaluation sentinel");
-});
-
 test("project source loading preserves approval refusal and leaves declarative sources readable", async () => {
   const root = await fixture({
     ".lando.ts": 'throw new Error("the source evaluator must remain idle");',
