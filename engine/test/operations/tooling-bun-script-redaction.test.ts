@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { parseScriptFile } from "@lando/landofile/bun-sh-discovery";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -17,41 +17,8 @@ import {
   recordingScriptEvents,
   scriptHostLayer,
   withBunScript,
+  withScriptOutput,
 } from "./tooling-bun-script-support.ts";
-
-const fakeScriptOutput = (
-  output: (env: Readonly<Record<string, string | undefined>>) => { stdout: string; stderr?: string },
-) =>
-  spyOn(Bun, "spawn").mockImplementation((argv, options) => {
-    if (argv[0] !== process.execPath || options?.env?.BUN_BE_BUN !== "1")
-      throw new Error("Unexpected spawn while recording fixture script output");
-    const pipe = (text: string) =>
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(text));
-          controller.close();
-        },
-      });
-    const result = output(options.env);
-    return {
-      stdout: pipe(result.stdout),
-      stderr: pipe(result.stderr ?? ""),
-      stdin: undefined,
-      exitCode: 0,
-      signalCode: null,
-      exited: Promise.resolve(0),
-    } as ReturnType<typeof Bun.spawn>;
-  });
-
-const withScriptOutput = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  output: Parameters<typeof fakeScriptOutput>[0],
-) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => fakeScriptOutput(output)),
-    () => effect,
-    (spawn) => Effect.sync(() => spawn.mockRestore()),
-  );
 
 for (const entry of ["direct", "discovery"] as const) {
   test.each(

@@ -1,7 +1,8 @@
+import { spyOn } from "bun:test";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { EventService, type LandoEvent, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -25,6 +26,46 @@ export const approvedScriptFixture = (root: string) => {
     Layer.provide(Layer.succeed(StateStore, makeTestStateStore().service)),
   );
 };
+
+const fakeScriptOutput = (
+  output: (env: Readonly<Record<string, string | undefined>>) => { stdout: string; stderr?: string },
+) =>
+  spyOn(Bun, "spawn").mockImplementation((argv, options) => {
+    const script = argv[argv[1] === "--no-orphans" ? 2 : 1];
+    if (
+      argv[0] !== process.execPath ||
+      options?.env?.BUN_BE_BUN !== "1" ||
+      script === undefined ||
+      !basename(dirname(script)).startsWith("lando-approved-script-")
+    )
+      throw new Error("Unexpected spawn while recording fixture script output");
+    const pipe = (text: string) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      });
+    const result = output(options.env);
+    return {
+      stdout: pipe(result.stdout),
+      stderr: pipe(result.stderr ?? ""),
+      stdin: undefined,
+      exitCode: 0,
+      signalCode: null,
+      exited: Promise.resolve(0),
+    } as ReturnType<typeof Bun.spawn>;
+  });
+
+export const withScriptOutput = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  output: Parameters<typeof fakeScriptOutput>[0],
+) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => fakeScriptOutput(output)),
+    () => effect,
+    (spawn) => Effect.sync(() => spawn.mockRestore()),
+  );
 
 export const withBunScript = async <T>(content: string, run: (root: string) => Promise<T>): Promise<T> => {
   const root = await mkdtemp(join(tmpdir(), "lando-script-input-"));
