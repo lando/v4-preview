@@ -76,18 +76,22 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     });
   const same = (a: Approval, b: Approval) =>
     a.canonicalRoot === b.canonicalRoot && a.scope === b.scope && a.digest === b.digest;
-  const commit = (approvals: readonly Approval[]) =>
-    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], readonly Approval[]>> => {
-      const written = approvals.filter((approval) => !previous?.some((entry) => same(entry, approval)));
-      if (written.length === 0) return Effect.succeed({ _tag: "Keep", result: written });
-      const entries = (previous ?? []).filter(
-        (entry) =>
-          !written.some(
-            (approval) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
-          ),
-      );
-      return Effect.succeed({ _tag: "Set", value: [...entries, ...written], result: written });
-    });
+  const commit = <E = never>(approvals: readonly Approval[], verify: Effect.Effect<void, E> = Effect.void) =>
+    bucket.mutate(
+      (previous): Effect.Effect<StateWrite<readonly Approval[], readonly Approval[]>, E> =>
+        Effect.map(verify, (): StateWrite<readonly Approval[], readonly Approval[]> => {
+          const written = approvals.filter((approval) => !previous?.some((entry) => same(entry, approval)));
+          if (written.length === 0) return { _tag: "Keep", result: written };
+          const entries = (previous ?? []).filter(
+            (entry) =>
+              !written.some(
+                (approval) =>
+                  entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
+              ),
+          );
+          return { _tag: "Set", value: [...entries, ...written], result: written };
+        }),
+    );
   return {
     has: ({ canonicalRoot, scope, digest }: Approval) =>
       Effect.flatMap(PendingProjectApprovals, (pending) => {

@@ -26,8 +26,10 @@ const readProjectIdentity = async (directory: string) => {
 
 export const pinProjectApprovalRoot = async (directory: string, inspect = readProjectIdentity) => {
   const selected = await inspect(directory);
-  return {
+  return Object.freeze({
     root: selected.root,
+    device: selected.device.toString(),
+    inode: selected.inode.toString(),
     verify: async () => {
       const current = await inspect(directory);
       return (
@@ -36,7 +38,7 @@ export const pinProjectApprovalRoot = async (directory: string, inspect = readPr
         current.inode === selected.inode
       );
     },
-  };
+  });
 };
 
 export const ProjectApprovalRootPin = Context.Reference<

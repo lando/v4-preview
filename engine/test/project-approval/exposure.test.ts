@@ -14,6 +14,7 @@ import { Effect } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import { pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   enrollTemplateProjectExposures,
@@ -247,9 +248,12 @@ test("template enrollment requires an exact affirmative decision and durable dec
     const plan = makeAppPlanFixture({ root: AbsolutePath.make(root), services: { [service.name]: service } });
     rememberProjectExposure(plan, { landofile });
     const store = makeTestStateStore().service;
+    let inode = 41n;
+    const rootPin = await pinProjectApprovalRoot(root, async () => ({ root, device: 12n, inode }));
     const review = await Effect.runPromise(
       prepareTemplateProjectExposures({
         projectRoot: root,
+        rootPin,
         projectedLandofile: landofile,
         actionFingerprint: "normalized-template-actions",
         expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
@@ -303,6 +307,12 @@ test("template enrollment requires an exact affirmative decision and durable dec
     );
     expect((await Effect.runPromise(Effect.flip(receive)))._tag).toBe("HostApprovalRequiredError");
     await Bun.write(file, yaml);
+    inode = 42n;
+    expect((await Effect.runPromise(Effect.flip(underLock(enroll()))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
+    expect((await Effect.runPromise(Effect.flip(receive)))._tag).toBe("HostApprovalRequiredError");
+    inode = 41n;
     await Effect.runPromise(underLock(enroll()));
     await Effect.runPromise(receive);
     await withHarness(async (harness) => {

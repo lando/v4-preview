@@ -20,7 +20,7 @@ import {
   type TemplateConsentScope,
   templateConsentCovers,
 } from "../templates/consent-policy.ts";
-import { pinProjectApprovalRoot } from "./authorize.ts";
+import type { pinProjectApprovalRoot } from "./authorize.ts";
 import {
   type Exposure,
   collectBindExposures,
@@ -36,6 +36,8 @@ type TemplateFinalFile = {
   readonly digest?: string;
 };
 
+type RootPin = Awaited<ReturnType<typeof pinProjectApprovalRoot>>;
+
 interface PreparedTemplateExposure {
   readonly fingerprint: string;
   readonly locations: readonly Pick<Exposure, "kind" | "file" | "path">[];
@@ -45,7 +47,7 @@ interface PreparedTemplateExposure {
 const templateExposureReviews = new WeakMap<
   PreparedTemplateExposure,
   {
-    readonly canonicalRoot: string;
+    readonly rootPin: RootPin;
     readonly baseFingerprint: string;
     readonly finalFiles: readonly TemplateFinalFile[];
   }
@@ -53,6 +55,10 @@ const templateExposureReviews = new WeakMap<
 
 const templateProjectRefusal = (root: string) =>
   refused(root, [{ kind: "template-host-exposure", file: join(root, ".lando.yml"), path: [] }]);
+
+const verifyRootPin = async (root: string, pin: RootPin) => {
+  if (pin.root !== root || !(await pin.verify())) throw new Error("Project root changed");
+};
 
 const verifyFinalFile = async (root: string, { path, digest }: TemplateFinalFile) => {
   const file = join(root, path);
@@ -131,11 +137,13 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
 export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (input: {
   readonly projectRoot: string;
   readonly projectedLandofile: LoadScopedLandofile;
+  readonly rootPin: RootPin;
   readonly actionFingerprint: string;
   readonly expectedFinalFiles: readonly TemplateFinalFile[];
 }) {
   const refusal = templateProjectRefusal(input.projectRoot);
-  const root = yield* canonicalMissingAppRoot(input.projectRoot).pipe(mapFailures(() => refusal));
+  const root = input.projectRoot;
+  yield* Effect.tryPromise({ try: () => verifyRootPin(root, input.rootPin), catch: () => refusal });
   const finalFiles = input.expectedFinalFiles
     .map(({ path, digest }) => (digest === undefined ? { path } : { path, digest }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -158,7 +166,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
   const { grants, locations } = yield* projectTemplateFacts(root, input.projectedLandofile, finalFiles);
   const fingerprint = coveredContentDigest("template-exposure", [
     input.actionFingerprint,
-    root,
+    [root, input.rootPin.device, input.rootPin.inode],
     finalFiles,
     grants,
   ]);
@@ -167,7 +175,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
   );
   const review = Object.freeze({ fingerprint, locations, hostExposures });
   templateExposureReviews.set(review, {
-    canonicalRoot: root,
+    rootPin: input.rootPin,
     baseFingerprint: input.actionFingerprint,
     finalFiles,
   });
@@ -186,7 +194,7 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
   const refusal = templateProjectRefusal(root);
   if (
     pending === undefined ||
-    pending.canonicalRoot !== root ||
+    pending.rootPin.root !== root ||
     input.scope.authority.kind !== "resolved" ||
     input.scope.authority.fingerprint !== input.review.fingerprint ||
     input.review.hostExposures.length === 0 ||
@@ -198,13 +206,11 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
     mapFailures(() => refusal),
   );
   if (identity.canonicalRoot !== root || !(yield* HeldAppLockKeys).has(identity.key)) return yield* refusal;
-  const pin = yield* Effect.tryPromise({ try: () => pinProjectApprovalRoot(root), catch: () => refusal });
-  if (pin.root !== root) return yield* refusal;
   const verifyFinal = Effect.tryPromise({
     try: async () => {
-      if (!(await pin.verify())) throw new Error("Project root changed");
+      await verifyRootPin(root, pending.rootPin);
       for (const file of pending.finalFiles) await verifyFinalFile(root, file);
-      if (!(await pin.verify())) throw new Error("Project root changed");
+      await verifyRootPin(root, pending.rootPin);
     },
     catch: () => refusal,
   });
@@ -212,13 +218,12 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
   const facts = yield* projectTemplateFacts(root, input.committedLandofile, pending.finalFiles);
   const fingerprint = coveredContentDigest("template-exposure", [
     pending.baseFingerprint,
-    root,
+    [root, pending.rootPin.device, pending.rootPin.inode],
     pending.finalFiles,
     facts.grants,
   ]);
   if (fingerprint !== input.review.fingerprint || facts.grants.length === 0) return yield* refusal;
   yield* Effect.forEach(facts.checks, (check) => check, { discard: true });
   const store = yield* makeHostApprovalStore(yield* StateStore).pipe(mapFailures(() => refusal));
-  yield* verifyFinal;
-  yield* store.commit(facts.grants).pipe(mapFailures(() => refusal));
+  yield* store.commit(facts.grants, verifyFinal).pipe(mapFailures(() => refusal));
 });
