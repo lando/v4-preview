@@ -271,6 +271,27 @@ const runCompiledCli = async (
     ...(typeof payloadStdoutIntent === "boolean" ? { payloadStdout: payloadStdoutIntent } : {}),
   };
   state.failureOutput = failureOutput;
+  // Dynamic commands own their tail until routing has supplied an argument policy.
+  if (
+    hostProxy === undefined &&
+    owner.kind === "tooling" &&
+    context.explicitlyTrustedProjectRoot === undefined &&
+    split.globals.includes("--trust-project")
+  ) {
+    const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
+    const reviewed = await Effect.runPromiseExit(
+      requireNativeProjectTypeScriptApproval({
+        argv: rawArgv,
+        head,
+        context,
+        configRenderer: configGlobals.renderer,
+        dispatcherGlobals: split.globals,
+      }),
+      signal === undefined ? undefined : { signal },
+    );
+    if (reviewed._tag === "Failure") throw reviewed.cause;
+    if (reviewed.value !== undefined) context = { ...context, explicitlyTrustedProjectRoot: reviewed.value };
+  }
 
   if (owner.kind === "tooling" && refusedTooling !== undefined) {
     await refuseToolingInvocation({

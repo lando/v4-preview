@@ -21,6 +21,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   readonly head: InvocationHead;
   readonly context: CliInvocationContext;
   readonly configRenderer: string | undefined;
+  readonly dispatcherGlobals?: readonly string[];
 }) {
   const { argv, head, context } = input;
   const discovery = currentDiscoveryOperation();
@@ -33,7 +34,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const layers = selection.success;
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
   const split = staticDispatcherSplit(argv, head);
-  const globals = split?.globals ?? head.headGlobals;
+  const globals = input.dispatcherGlobals ?? split?.globals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
   if (files.length === 0 && !explicit) return;
   const output = preCommandOutputMode({
