@@ -120,11 +120,10 @@ test("unattended event and container security reviews deny without prompting or 
           ["cap_add", ["NET_BIND_SERVICE"]],
           ["devices", ["/dev/inert-fixture:/dev/inert-fixture"]],
         ] as const) {
+          const service = makeServicePlanFixture({ extensions: { compose: { [key]: value } } });
           const plan = makeAppPlanFixture({
             root: AbsolutePath.make(root),
-            services: {
-              web: makeServicePlanFixture({ extensions: { compose: { [key]: value } } }),
-            },
+            services: { [service.name]: service },
           });
           const refusal = yield* Effect.flip(recheckProjectExposure(plan));
           expect(refusal.items[0]).toMatchObject({
