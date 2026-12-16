@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeGitTransport } from "@lando/git/transport";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
-import { StateStore } from "@lando/sdk/services";
+import { InteractionService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
@@ -80,6 +80,28 @@ test("the project include returns a tagged refusal before dispatching host Git",
       ),
     );
     expect(other._tag).toBe("HostApprovalRequiredError");
+    let confirmation: string | undefined;
+    await Effect.runPromise(
+      requireRepository("git@example.test:team/other.git").pipe(
+        Effect.provide(projectGitApprovalLayer()),
+        Effect.provideService(InteractionService, {
+          id: "test",
+          isInteractive: Effect.succeed(true),
+          prompt: () => Effect.die("unexpected prompt"),
+          promptAll: () => Effect.die("unexpected prompt"),
+          select: () => Effect.die("unexpected selection"),
+          secret: () => Effect.die("unexpected credential prompt"),
+          confirm: ({ message, default: defaultAnswer }) =>
+            Effect.sync(() => {
+              expect(defaultAnswer).toBe(false);
+              confirmation = message;
+              return true;
+            }),
+        }),
+        Effect.provideService(StateStore, stateStore),
+      ),
+    );
+    expect(confirmation).toContain(file);
   } finally {
     await rm(root, { force: true, recursive: true });
   }

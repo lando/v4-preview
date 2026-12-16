@@ -27,14 +27,15 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
       ),
     { concurrency: "unbounded" },
   );
-  const failures = [
-    ...outcome.failures,
-    ...groups.flatMap((group) =>
-      Result.isFailure(group.result)
-        ? [{ names: group.services.map((service) => String(service.name)), error: group.result.failure }]
-        : [],
-    ),
-  ];
+  const failures: {
+    readonly names: readonly string[];
+    readonly error: E | ServiceNotReadyError | HealthcheckTargetUnsupportedError;
+  }[] = [...outcome.failures];
+  for (const { services, result } of groups) {
+    if (Result.isSuccess(result)) continue;
+    if (result.failure._tag === "HostApprovalRequiredError") return yield* Effect.fail(result.failure);
+    failures.push({ names: services.map((service) => String(service.name)), error: result.failure });
+  }
   const completed = {
     builtPlan: outcome.builtPlan,
     services: groups.flatMap((group) => (Result.isSuccess(group.result) ? group.services : [])),

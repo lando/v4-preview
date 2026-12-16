@@ -2,9 +2,9 @@ import { realpath } from "node:fs/promises";
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
-import { Effect, Layer } from "effect";
-import { requireProjectApproval } from "./authorize.ts";
+import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
+import { Effect, Layer, Option } from "effect";
+import { confirmProjectHostApproval, requireProjectApproval } from "./authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 /** Preserve anonymous access while requiring a grant for the repository's host credentials. */
@@ -13,6 +13,8 @@ export const projectGitApprovalLayer = (explicitRoot?: string) =>
     AuthorizeProjectGitHostAccess,
     Effect.gen(function* () {
       const stateStore = yield* StateStore;
+      const interaction = yield* Effect.serviceOption(InteractionService);
+      const renderer = yield* Effect.serviceOption(Renderer);
       return ({ appRoot, origin, url, authentication }) => {
         const items = [{ kind: "git-credentials", file: origin.file, path: origin.path }] as const;
         const root = Effect.tryPromise(() => realpath(appRoot));
@@ -39,7 +41,14 @@ export const projectGitApprovalLayer = (explicitRoot?: string) =>
                 observed === canonicalRoot ? Effect.void : Effect.fail(failure()),
               ),
             },
-            explicitRoot === canonicalRoot ? () => Effect.succeed(true) : undefined,
+            (request) => {
+              if (explicitRoot === canonicalRoot) return Effect.succeed(true);
+              if (Option.isNone(interaction) || (Option.isSome(renderer) && renderer.value.id === "json"))
+                return Effect.succeed(false);
+              return confirmProjectHostApproval(request).pipe(
+                Effect.provideService(InteractionService, interaction.value),
+              );
+            },
           );
         }).pipe(
           mapFailures((error) =>
