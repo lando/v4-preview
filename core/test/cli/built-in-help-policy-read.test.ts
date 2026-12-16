@@ -186,3 +186,42 @@ test.each([
   },
   30_000,
 );
+
+test.each([
+  ["egress: none", ["egress"]],
+  ["services:\n  web:\n    type: lando\n    egress: none", ["services", "web", "egress"]],
+  ["agent:\n  sandboxes:\n    trial:\n      provider: synthetic", ["agent"]],
+] as const)("unsupported networking configuration fails closed: %s", async (input, path) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-unsupported-project-posture-"));
+  try {
+    const app = join(root, "app");
+    await Bun.write(join(app, ".lando.yml"), `name: inert-posture\n${input}\n`);
+    const io = createBufferedRendererIO();
+    const statuses: number[] = [];
+    await runCli({
+      argv: ["app:config", "--format=json"],
+      rootUrl: "",
+      context: {
+        cwd: app,
+        env: {
+          ...process.env,
+          LANDO_PROVIDER: "no-such-provider",
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_USER_DATA_ROOT: join(root, "data"),
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+        },
+        io,
+        setExitCode: (code) => statuses.push(code),
+      },
+    });
+    expect(statuses.at(-1)).toBe(1);
+    expect(JSON.parse(io.stdout()).error).toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: expect.arrayContaining([expect.objectContaining({ path })]),
+    });
+    expect(await Bun.file(join(root, "conf", "host-approvals.json")).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
