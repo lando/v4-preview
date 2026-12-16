@@ -2,9 +2,8 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { HostApprovalRequiredError, ProcessExecError } from "@lando/sdk/errors";
-import type { ProcessRunner } from "@lando/sdk/services";
-import { Effect, Stream } from "effect";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 import {
   discoverAuthorClosure,
   verifyAuthorClosure,
@@ -23,6 +22,8 @@ import {
   mintTypeScriptEvaluation,
   pinTypeScriptEvaluationRoot,
 } from "../src/typescript-evaluation.ts";
+
+import { fixtureAuthorRunner as runner } from "./typescript-approval-fixture.ts";
 
 test("the low-level loader refuses unminted and mismatched snapshots before evaluation", async () => {
   const root = await fixture({ ".lando.ts": "export default {};" });
@@ -88,39 +89,6 @@ test("pre-approval JSX discovery scans without transforming the source", () => {
     transform.mockRestore();
   }
 });
-
-const runner: typeof ProcessRunner.Service = {
-  run: (options) =>
-    Effect.tryPromise({
-      try: async (signal) => {
-        const child = Bun.spawn([options.cmd, ...options.args], {
-          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-          ...(options.env === undefined ? {} : { env: options.env }),
-          stdin:
-            typeof options.stdin === "string"
-              ? new TextEncoder().encode(options.stdin)
-              : (options.stdin ?? "ignore"),
-          stdout: "pipe",
-          stderr: "pipe",
-          signal,
-        });
-        const [exitCode, stdout, stderr] = await Promise.all([
-          child.exited,
-          child.stdout.text(),
-          child.stderr.text(),
-        ]);
-        return { exitCode, stdout, stderr };
-      },
-      catch: () =>
-        new ProcessExecError({
-          cmd: options.cmd,
-          message: "Could not run the test child",
-          remediation: "Check the Bun executable",
-        }),
-    }),
-  stream: () => Stream.empty,
-  streamWithExit: () => Stream.empty,
-};
 
 const tempDirs: string[] = [];
 afterEach(async () => {
