@@ -13,6 +13,9 @@ test("missing project script approval refuses before invoking the shell", async 
     const unexpected = () => Effect.die("Script reached the shell");
     const result = await Effect.runPromise(
       Effect.flip(runBunShellTooling({ name: "probe" }, root)).pipe(
+        Effect.provideService(EnvironmentValueResolver, {
+          openSession: () => Effect.die("Unexpected environment resolution"),
+        }),
         Effect.provideService(ShellRunner, {
           exec: unexpected,
           run: unexpected,
