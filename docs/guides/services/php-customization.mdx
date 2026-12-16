@@ -268,7 +268,6 @@ services:
   app:
     type: php:8.3
     via: fpm
-    home: false
     build:
       context: .
       dockerfile: Dockerfile.php
@@ -277,9 +276,8 @@ services:
     backend: app
 ```
 
-`home: false` disables home persistence for this custom build. Use an explicit
-`home.path` instead if you want to persist a home directory you know exists
-in your image.
+To persist a home directory for this custom image, set `home.path` to that
+directory. Lando does not choose a home path for a custom image.
 
 From the project directory on your host, start and check the extension:
 
@@ -359,7 +357,7 @@ configuration and planning; use the extension and HTTP checks above after start.
     <Step name="inspect-replacement-config">
       <UseFixture name="replacement-context" />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"build\":\\s*\\{\"context\":\\s*\"\\.\",\"dockerfile\":\\s*\"Dockerfile\\.php\"\\},\"via\":\\s*\"fpm\",\"home\":\\s*false" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"build\":\\s*\\{\"context\":\\s*\"\\.\",\"dockerfile\":\\s*\"Dockerfile\\.php\"\\},\"via\":\\s*\"fpm\"" } }} />
     </Step>
     <Step name="plan-replacement">
       <Run command="lando app:cache:refresh --format=json" />

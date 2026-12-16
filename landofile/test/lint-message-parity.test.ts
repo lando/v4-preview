@@ -195,6 +195,77 @@ test("checks recipe provenance in a local layer after applying !override", async
   ]);
 });
 
+test("lints recorded recipe option answers as plain data in both scopes (#3200)", async () => {
+  // Given
+  const options = [
+    "  options:",
+    '    braces: "{{ docs }}"',
+    '    home: "${HOME}/site"',
+    '    port: "$PORT"',
+    '    list: ["{{ docs }}", 1]',
+  ].join("\n");
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: 1.0.0\n  producer:\n${producer}\n${options}\n`,
+  });
+  // Then
+  expect(result).toMatchObject({ valid: true, violations: [] });
+});
+
+test("checks recipe provenance identity beside expression-shaped recorded text in both scopes", async () => {
+  // Given
+  const mismatched = producer
+    .replace('packageName: "@lando/recipe-demo"', 'packageName: "{{ docs }}"')
+    .replace("recipeId: demo", "recipeId: other");
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: 1.0.0\n  producer:\n${mismatched}\n  options:\n    site: "{{ docs }}"\n`,
+  });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      path: ["recipe", "producer", "recipeId"],
+      message: 'Recipe provenance id "demo" disagrees with producer.recipeId "other".',
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
+test("offers no expression repair for a malformed value under the inert recipe block", async () => {
+  // Given
+  const mismatched = producer.replace("manifestVersion: 1.0.0", 'manifestVersion: "{{ app.name }}"');
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: $VERSION\n  producer:\n${mismatched}\n  options: {}\n`,
+  });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({ path: ["recipe", "version"], scopes: ["fragment", "effective"] }),
+    expect.objectContaining({
+      path: ["recipe", "producer", "manifestVersion"],
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+  expect(result.violations.map((violation) => violation.suggestion)).toEqual([undefined, undefined]);
+});
+
+test("reads bare $NAME as text and reports a typed field once with the host-value repair (#3201)", async () => {
+  // Given
+  const services = "services:\n  web:\n    type: nginx\n    init: $INIT\n    command: echo $HOME";
+  // When
+  const { result } = await lintLayers({ ".lando.yml": `name: lint-parity\n${services}\n` });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.validation",
+      path: ["services", "web", "init"],
+      suggestion:
+        'Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.',
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
 test.each([
   [
     "services:\n  api:\n    environment: 5",

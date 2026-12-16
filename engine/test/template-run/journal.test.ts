@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -8,6 +9,7 @@ import {
   readdir,
   readlink,
   realpath,
+  rename,
   rm,
   rmdir,
   stat,
@@ -22,18 +24,21 @@ import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Deferred, Effect, Fiber, Layer, Ref } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { readTemplateRunInventory, withTemplateRunJournal } from "../../src/template-run/journal.ts";
-import type {
-  Checkpoint,
-  DriftEvidence,
-  RunInputs,
-  RunRequest,
-  TemplateRunJournal,
+import {
+  type Checkpoint,
+  type DriftEvidence,
+  type RunInputs,
+  type RunRequest,
+  type TemplateRunJournal,
+  TemplateRunStateError,
+  planNext,
+  planReceipt,
 } from "../../src/template-run/journal-state.ts";
 
 const roots: string[] = [];
@@ -106,27 +111,15 @@ const action = <Kind extends Next["kind"]>(actual: Next, kind: Kind): Extract<Ne
   return actual as Extract<Next, { kind: Kind }>;
 };
 
-const claimStep = Effect.fnUntraced(function* (journal: Handle, id: string, ref: string, keepFailed = false) {
-  const preview = action(yield* journal.next(resume), "checkpoint");
-  expect(preview.step.id).toBe(id);
-  return action(
-    yield* journal.next({
-      ...resume,
-      keepFailed,
-      checkpoint: { observed: preview.observed, step: id, value: checkpoint(ref) },
-    }),
-    "execute-step",
-  );
-});
-
-const claimCapturedStep = Effect.fnUntraced(function* (journal: Handle, id: string) {
+const claimCapturedStep = Effect.fnUntraced(function* (journal: Handle, id: string, keepFailed = false) {
   const request = action(yield* journal.next(resume), "checkpoint");
   expect(request.step.id).toBe(id);
   const captured = yield* journal.captureCheckpoint(request.observed, []);
   return action(
     yield* journal.next({
       ...resume,
-      checkpoint: { observed: request.observed, step: id, value: captured.checkpoint },
+      keepFailed,
+      checkpoint: captured.ticket,
     }),
     "execute-step",
   );
@@ -137,9 +130,20 @@ const evidence = (
   drift: DriftEvidence["drift"] = "unchanged",
 ): DriftEvidence => ({ observed: preview.observed, action: preview.recovery.kind, drift });
 
-const failedRun = Effect.fnUntraced(function* (journal: Handle, keepFailed = false) {
+const plannedRestoration = (
+  run: TemplateRunJournal | null,
+  request: RunRequest,
+  preview: Extract<Next, { kind: "recovery-blocked" }>,
+) => {
+  const decision = planNext(run, request, evidence(preview));
+  if (decision instanceof TemplateRunStateError) throw decision;
+  if (!decision.change?.next) throw new Error("Expected a planned restoration transition.");
+  return decision.change.next;
+};
+
+const failedRun = Effect.fnUntraced(function* (journal: Handle) {
   yield* journal.start({ inputs, steps: [{ id: "only" }] });
-  const step = yield* claimStep(journal, "only", "original", keepFailed);
+  const step = yield* claimCapturedStep(journal, "only");
   return yield* journal.settle(step.token, { kind: "step-failed", exitCode: 17 });
 });
 
@@ -190,7 +194,7 @@ test("the journal rejects bad plans, stale checkpoints and wrong receipts", asyn
 
   await run((journal) =>
     Effect.gen(function* () {
-      const planned = yield* journal.start({ inputs, steps: [{ id: "only" }] });
+      yield* journal.start({ inputs, steps: [{ id: "only" }] });
       for (const different of [
         { ...inputs, answerDigest: sha256Hex("other answer") },
         { ...inputs, planDigest: sha256Hex("other plan") },
@@ -202,17 +206,13 @@ test("the journal rejects bad plans, stale checkpoints and wrong receipts", asyn
       const stale = yield* Effect.result(
         journal.next({
           ...resume,
-          checkpoint: {
-            observed: { runId: planned.runId, revision: 1 },
-            step: "only",
-            value: checkpoint("stale"),
-          },
+          checkpoint: Symbol("unissued checkpoint"),
         }),
       );
       expect(stale).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateRunStateError" } });
-      const next = yield* claimStep(journal, "only", "first");
+      const next = yield* claimCapturedStep(journal, "only");
       expect(yield* journal.read).toMatchObject({
-        state: { phase: "running", checkpoint: checkpoint("first") },
+        state: { phase: "running", checkpoint: next.checkpoint },
       });
       const wrong = yield* Effect.result(journal.settle(next.token, { kind: "cleaned" }));
       expect(wrong).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateRunStateError" } });
@@ -246,15 +246,20 @@ test("group restoration rewinds the affected suffix and preserves whole-run reso
           { id: "group-two", group: "together" },
         ],
       });
+      const checkpoints = new Map<string, Checkpoint>();
       for (const id of ["prefix", "group-one", "intervening"]) {
-        const step = yield* claimStep(journal, id, id);
+        const step = yield* claimCapturedStep(journal, id);
+        checkpoints.set(id, step.checkpoint);
         yield* journal.settle(step.token, {
           kind: "step-completed",
           createdPaths: [`${id}.txt`],
           ...(id === "group-one" ? { ownedResources: [createdVolume] } : {}),
         });
       }
-      const step = yield* claimStep(journal, "group-two", "failure");
+      const initial = checkpoints.get("prefix");
+      const group = checkpoints.get("group-one");
+      if (initial === undefined || group === undefined) throw new Error("Expected both checkpoints.");
+      const step = yield* claimCapturedStep(journal, "group-two");
       expect(yield* journal.settle(step.token, { kind: "step-failed", exitCode: 17 })).toMatchObject({
         state: { phase: "failed-pending", failure: { reason: "step", exitCode: 17 } },
       });
@@ -262,90 +267,86 @@ test("group restoration rewinds the affected suffix and preserves whole-run reso
       expect(preview.recovery).toEqual({
         kind: "restore-step",
         rewindTo: 1,
-        checkpoint: checkpoint("group-one"),
+        checkpoint: group,
       });
-      const restore = action(yield* journal.next({ ...resume, evidence: evidence(preview) }), "restore-step");
-      const restored = yield* journal.settle(restore.token, {
+      const restoring = plannedRestoration(yield* journal.read, resume, preview);
+      const receipt = planReceipt(restoring, {
         kind: "restored",
         notRestored: ["ignored", "nested", "ignored"],
       });
+      if (receipt instanceof TemplateRunStateError) throw receipt;
+      const restored = receipt.next;
       expect(restored).toMatchObject({
-        completed: [{ checkpoint: checkpoint("prefix"), createdPaths: ["prefix.txt"] }],
-        initial: checkpoint("prefix"),
+        completed: [{ checkpoint: initial, createdPaths: ["prefix.txt"] }],
+        initial,
         ownedResources: [createdVolume],
         notRestored: ["ignored", "nested"],
         state: { phase: "failed-restored", failure: { stepIndex: 3, reason: "step", exitCode: 17 } },
       });
-      const retry = action(yield* journal.next(resume), "checkpoint");
-      expect(retry.step.id).toBe("group-one");
+      expect(planNext(restored, resume)).toMatchObject({
+        action: { kind: "checkpoint", step: { id: "group-one" } },
+      });
       const rollback = action(yield* journal.next(abort), "recovery-blocked");
       expect(rollback.recovery).toEqual({
         kind: "restore-run",
-        checkpoint: checkpoint("prefix"),
+        checkpoint: initial,
         ownedResources: [createdVolume],
       });
-      const restoredRun = action(
-        yield* journal.next({ ...abort, evidence: evidence(rollback) }),
-        "restore-run",
-      );
-      expect(
-        yield* journal.settle(restoredRun.token, { kind: "restored", notRestored: ["other"] }),
-      ).toMatchObject({
-        state: { phase: "aborted", receipt: { notRestored: ["other"] } },
+      const aborting = plannedRestoration(yield* journal.read, abort, rollback);
+      expect(planReceipt(aborting, { kind: "restored", notRestored: ["other"] })).toMatchObject({
+        next: { state: { phase: "aborted", receipt: { notRestored: ["other"] } } },
       });
-      const cleanup = action(yield* journal.next(abort), "cleanup");
-      expect(cleanup.outcome).toBe("aborted");
-      yield* journal.settle(cleanup.token, { kind: "cleaned" });
-      expect(yield* journal.next(abort)).toEqual({ kind: "no-run" });
     }),
   );
 });
 
-test("known, missing and stale drift evidence leave a kept failure untouched", async () => {
-  const { run, path } = await fixture();
-  const kept = await run((journal) => failedRun(journal, true));
-  expect(kept).toMatchObject({ state: { phase: "failed-kept", failure: { reason: "step", exitCode: 17 } } });
-  const readBefore = await readFile(path);
-  const metadata = await stat(path);
-  const outsideSession = action(await run((journal) => journal.next(resume)), "recovery-blocked");
+test("a kept failure stays blocked even when checkpoint bytes match", async () => {
+  const { destination, path, run } = await fixture();
+  await mkdir(destination);
+  await writeFile(join(destination, "original.txt"), "original");
   await run((journal) =>
     Effect.gen(function* () {
-      const older = action(yield* journal.next(resume), "recovery-blocked");
-      const recent = action(yield* journal.next(resume), "recovery-blocked");
-      const refusal = yield* journal.next({ ...resume, evidence: evidence(recent, "changed") });
-      expect(refusal).toMatchObject({ kind: "recovery-blocked", drift: "changed" });
-      const requests: readonly RunRequest[] = [
-        resume,
-        { ...resume, evidence: evidence(older) },
-        { ...resume, evidence: evidence(outsideSession) },
-        { ...abort, evidence: evidence(older) },
-      ];
-      for (const request of requests)
-        expect(yield* journal.next(request)).toMatchObject({ kind: "recovery-blocked", drift: "unverified" });
-      const abortPreview = action(yield* journal.next(abort), "recovery-blocked");
-      expect(yield* journal.next({ ...abort, evidence: evidence(abortPreview, "changed") })).toMatchObject({
-        kind: "recovery-blocked",
-        drift: "changed",
+      yield* journal.start({ inputs, steps: [{ id: "only" }] });
+      const step = yield* claimCapturedStep(journal, "only", true);
+      yield* journal.settle(step.token, { kind: "step-failed", exitCode: 17 });
+    }),
+  );
+  const bytes = await readFile(path);
+  const project = await treeFingerprint(destination);
+
+  await run((journal) =>
+    Effect.gen(function* () {
+      const current = yield* journal.read;
+      expect(current).toMatchObject({
+        state: { phase: "failed-kept", failure: { reason: "step", exitCode: 17 } },
       });
-      const stepPreview = action(yield* journal.next(resume), "recovery-blocked");
-      expect(yield* journal.next({ ...resume, evidence: evidence(stepPreview, "unverified") })).toMatchObject(
-        {
-          kind: "recovery-blocked",
-          drift: "unverified",
-        },
-      );
-    }),
-  );
-  expect(await readFile(path)).toEqual(readBefore);
-  expect((await stat(path)).ino).toBe(metadata.ino);
-  expect(await run((journal) => journal.read)).toEqual(kept);
-  await run((journal) =>
-    Effect.gen(function* () {
       const preview = action(yield* journal.next(resume), "recovery-blocked");
-      const next = action(yield* journal.next({ ...resume, evidence: evidence(preview) }), "restore-step");
-      yield* journal.settle(next.token, { kind: "restored", notRestored: [] });
+      const { assessment } = yield* journal.inspectRecoveryCheckpoint(preview.observed);
+      expect(assessment).toEqual({
+        recovery: "unverified",
+        reason: "no-run-bound-path-receipts",
+        paths: [{ path: "original.txt", status: "already-correct" }],
+      });
+
+      // The pure planner still validates evidence supplied by its trusted caller.
+      const observed = evidence(preview, "changed");
+      expect(planNext(current, resume, observed)).toMatchObject({
+        action: { kind: "recovery-blocked", drift: "changed" },
+      });
+      expect(
+        planNext(current, resume, {
+          ...observed,
+          observed: { ...observed.observed, revision: observed.observed.revision - 1 },
+        }),
+      ).toMatchObject({ action: { kind: "recovery-blocked", drift: "unverified" } });
+
+      const asserted = { ...resume, evidence: evidence(preview) };
+      expect(yield* journal.next(asserted)).toMatchObject({ kind: "recovery-blocked", drift: "unverified" });
+      expect(yield* journal.read).toEqual(current);
     }),
   );
+  expect(await readFile(path)).toEqual(bytes);
+  expect(await treeFingerprint(destination)).toEqual(project);
 });
 
 test("a reopened running step requires drift evidence before issuing interrupted-step recovery", async () => {
@@ -357,7 +358,7 @@ test("a reopened running step requires drift evidence before issuing interrupted
         at((journal) =>
           Effect.gen(function* () {
             yield* journal.start({ inputs, steps: [{ id: "only" }] });
-            yield* claimStep(journal, "only", "before");
+            yield* claimCapturedStep(journal, "only");
             yield* Deferred.succeed(ready, undefined);
             yield* Effect.never;
           }),
@@ -370,70 +371,20 @@ test("a reopened running step requires drift evidence before issuing interrupted
   await run((journal) =>
     Effect.gen(function* () {
       const preview = action(yield* journal.next(resume), "recovery-blocked");
-      expect(yield* journal.read).toMatchObject({ state: { phase: "running" } });
-      const next = action(yield* journal.next({ ...resume, evidence: evidence(preview) }), "restore-step");
-      expect(next.checkpoint).toEqual(checkpoint("before"));
-      expect(yield* journal.read).toMatchObject({
+      const running = yield* journal.read;
+      expect(running).toMatchObject({ state: { phase: "running" } });
+      expect(preview.recovery.checkpoint).toEqual(running?.initial);
+      expect(plannedRestoration(running, resume, preview)).toMatchObject({
         state: { phase: "restoring-step", failure: { reason: "interrupted" } },
       });
+      expect(yield* journal.read).toEqual(running);
     }),
   );
 });
 
-test.each([false, true])(
-  "synthetic restoration interruption after external write=%s leaves the same target pending",
-  async (afterWrite) => {
-    const { at, layer, run } = await fixture();
-    await run((journal) => failedRun(journal));
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const external = yield* Ref.make("dirty");
-        const firstClaim = yield* Deferred.make<Extract<Next, { kind: "restore-step" }>>();
-        const holder = yield* Effect.forkChild(
-          at((journal) =>
-            Effect.gen(function* () {
-              const preview = action(yield* journal.next(resume), "recovery-blocked");
-              const first = action(
-                yield* journal.next({ ...resume, evidence: evidence(preview) }),
-                "restore-step",
-              );
-              if (afterWrite) yield* Ref.set(external, first.checkpoint.ref);
-              yield* Deferred.succeed(firstClaim, first);
-              yield* Effect.never;
-            }),
-          ),
-        );
-        const first = yield* Deferred.await(firstClaim);
-        yield* Fiber.interrupt(holder);
-        expect(yield* Ref.get(external)).toBe(afterWrite ? "original" : "dirty");
-
-        yield* at((journal) =>
-          Effect.gen(function* () {
-            const preview = action(yield* journal.next(resume), "recovery-blocked");
-            expect(yield* journal.read).toMatchObject({ state: { phase: "restoring-step" } });
-            const repeated = action(
-              yield* journal.next({ ...resume, evidence: evidence(preview) }),
-              "restore-step",
-            );
-            expect(repeated.checkpoint).toEqual(first.checkpoint);
-            const stale = yield* Effect.result(
-              journal.settle(first.token, { kind: "restored", notRestored: [] }),
-            );
-            expect(stale).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateRunStateError" } });
-            yield* Ref.set(external, repeated.checkpoint.ref);
-            yield* journal.settle(repeated.token, { kind: "restored", notRestored: [] });
-            expect(yield* journal.next(resume)).toMatchObject({ kind: "checkpoint" });
-          }),
-        );
-        expect(yield* Ref.get(external)).toBe("original");
-      }).pipe(Effect.provide(layer)),
-    );
-  },
-);
-
 test("concurrent top-level journal sessions serialize on the app lock", async () => {
   const { at, layer, run } = await fixture();
-  await run((journal) => failedRun(journal));
+  await run((journal) => journal.start({ inputs, steps: [{ id: "only" }] }));
   const contended = Deferred.makeUnsafe<void>();
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -442,11 +393,7 @@ test("concurrent top-level journal sessions serialize on the app lock", async ()
       const first = yield* Effect.forkChild(
         at((journal) =>
           Effect.gen(function* () {
-            const preview = action(yield* journal.next(resume), "recovery-blocked");
-            const next = action(
-              yield* journal.next({ ...resume, evidence: evidence(preview) }),
-              "restore-step",
-            );
+            const next = action(yield* journal.next(abort), "restore-run");
             yield* Deferred.succeed(firstClaimed, undefined);
             yield* Deferred.await(releaseFirst);
             yield* journal.settle(next.token, { kind: "restored", notRestored: [] });
@@ -454,11 +401,11 @@ test("concurrent top-level journal sessions serialize on the app lock", async ()
         ),
       );
       yield* Deferred.await(firstClaimed);
-      const second = yield* Effect.forkChild(at((journal) => journal.next(resume)));
+      const second = yield* Effect.forkChild(at((journal) => journal.next(abort)));
       yield* Deferred.await(contended);
       yield* Deferred.succeed(releaseFirst, undefined);
       yield* Fiber.join(first);
-      expect(yield* Fiber.join(second)).toMatchObject({ kind: "checkpoint", step: { id: "only" } });
+      expect(yield* Fiber.join(second)).toMatchObject({ kind: "cleanup", outcome: "aborted" });
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(EventPublicationObserver, (event) =>
@@ -499,7 +446,7 @@ test("a journal rejects both live and expired inherited app locks", async () => 
 
 test("contradictory or unsupported journals issue no action and stay intact", async () => {
   const { path, run } = await fixture();
-  await run((journal) =>
+  const restoring = await run((journal) =>
     Effect.gen(function* () {
       yield* journal.start({
         inputs,
@@ -508,17 +455,18 @@ test("contradictory or unsupported journals issue no action and stay intact", as
           { id: "last", group: "group" },
         ],
       });
-      const first = yield* claimStep(journal, "first", "before-first");
+      const first = yield* claimCapturedStep(journal, "first");
       yield* journal.settle(first.token, { kind: "step-completed", createdPaths: [] });
-      const last = yield* claimStep(journal, "last", "before-last");
+      const last = yield* claimCapturedStep(journal, "last");
       yield* journal.settle(last.token, { kind: "step-failed" });
       const preview = action(yield* journal.next(resume), "recovery-blocked");
-      yield* journal.next({ ...resume, evidence: evidence(preview) });
+      return plannedRestoration(yield* journal.read, resume, preview);
     }),
   );
 
-  const validBytes = await readFile(path, "utf8");
-  const frame = JSON.parse(validBytes) as { version: number; data: TemplateRunJournal };
+  const saved = JSON.parse(await readFile(path, "utf8")) as { version: number };
+  const frame = { version: saved.version, data: restoring };
+  const validBytes = JSON.stringify(frame);
   const { state } = frame.data;
   if (state.phase !== "restoring-step") throw Error("Expected an interrupted restoration.");
   const payload = `private-marker\n${"x".repeat(4096)}`;
@@ -565,37 +513,34 @@ test("contradictory or unsupported journals issue no action and stay intact", as
   await run((journal) =>
     Effect.gen(function* () {
       const preview = action(yield* journal.next(resume), "recovery-blocked");
-      const repeated = action(
-        yield* journal.next({ ...resume, evidence: evidence(preview) }),
-        "restore-step",
-      );
-      expect(repeated).toMatchObject({ rewindTo: 0, checkpoint: checkpoint("before-first") });
-      yield* journal.settle(repeated.token, { kind: "restored", notRestored: [] });
-      expect(yield* journal.next(resume)).toMatchObject({ kind: "checkpoint", step: { id: "first" } });
+      expect(preview.recovery).toMatchObject({ rewindTo: 0, checkpoint: restoring.initial });
+      expect(yield* journal.read).toEqual(restoring);
     }),
   );
 });
 
-test("invalid transitions leave the journal intact and issue no action", async () => {
+test("invalid transitions and stale no-work abort receipts leave the journal intact", async () => {
   const { path, run } = await fixture();
   const readBytes = Effect.promise(() => readFile(path, "utf8"));
-  await run((journal) =>
+  const previous = await run((journal) =>
     Effect.gen(function* () {
       yield* journal.start({ inputs, steps: [{ id: "only" }] });
       const planned = yield* readBytes;
-      const preview = action(yield* journal.next(resume), "checkpoint");
+      action(yield* journal.next(resume), "checkpoint");
       const invalid = yield* journal
         .next({
           ...resume,
-          checkpoint: { observed: preview.observed, step: "only", value: checkpoint("invalid ref") },
+          checkpoint: Symbol("unissued checkpoint"),
         })
         .pipe(Effect.result);
       expect(invalid).toMatchObject({
         _tag: "Failure",
-        failure: { _tag: "StateStoreError", reason: "decode" },
+        failure: { _tag: "TemplateRunStateError" },
       });
       expect(yield* readBytes).toBe(planned);
       const noWork = action(yield* journal.next(abort), "restore-run");
+      expect(noWork.checkpoint).toBeUndefined();
+      expect(noWork.ownedResources).toEqual([]);
       const aborting = yield* readBytes;
       const impossible = yield* journal
         .settle(noWork.token, { kind: "restored", notRestored: ["never-written"] })
@@ -605,10 +550,68 @@ test("invalid transitions leave the journal intact and issue no action", async (
         failure: { _tag: "StateStoreError", reason: "decode" },
       });
       expect(yield* readBytes).toBe(aborting);
-      yield* journal.settle(noWork.token, { kind: "restored", notRestored: [] });
-      expect(yield* journal.next(abort)).toMatchObject({ kind: "cleanup", outcome: "aborted" });
+      return { token: noWork.token, aborting };
     }),
   );
+  await run((journal) =>
+    Effect.gen(function* () {
+      const current = action(yield* journal.next(abort), "restore-run");
+      // Reopening preserves the intent and revision while issuing a new session token.
+      expect(current.token).toEqual(previous.token);
+      const receipt = { kind: "restored", notRestored: [] } as const;
+      expect(yield* Effect.result(journal.settle(previous.token, receipt))).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "TemplateRunStateError" },
+      });
+      expect(yield* readBytes).toBe(previous.aborting);
+      yield* journal.settle(current.token, receipt);
+      const cleanup = action(yield* journal.next(abort), "cleanup");
+      expect(cleanup.outcome).toBe("aborted");
+      yield* journal.settle(cleanup.token, { kind: "cleaned" });
+      expect(yield* journal.next(abort)).toEqual({ kind: "no-run" });
+    }),
+  );
+});
+
+test("rejects a fabricated checkpoint using the current preview", async () => {
+  const { run } = await fixture();
+  await run((journal) =>
+    Effect.gen(function* () {
+      yield* journal.start({ inputs, steps: [{ id: "only" }] });
+      const request = action(yield* journal.next(resume), "checkpoint");
+      const forged = { observed: request.observed, step: request.step.id, value: checkpoint("forged") };
+      const result = yield* Effect.result(
+        journal.next({ ...resume, checkpoint: forged as unknown as symbol }),
+      );
+      expect(result._tag).toBe("Failure");
+      expect((yield* journal.read)?.revision).toBe(request.observed.revision);
+    }),
+  );
+});
+
+test("refuses a redirected destination and invalidates the earlier capture", async () => {
+  const { root, destination, run } = await fixture();
+  const outside = join(root, "independent");
+  await mkdir(destination);
+  await mkdir(outside);
+  await writeFile(join(outside, "untouched.txt"), "independent data");
+  await run((journal) =>
+    Effect.gen(function* () {
+      yield* journal.start({ inputs, steps: [{ id: "files" }] });
+      const preview = action(yield* journal.next(resume), "checkpoint");
+      const earlier = yield* journal.captureCheckpoint(preview.observed, []);
+      yield* Effect.promise(async () => {
+        await rename(destination, join(root, "original"));
+        await symlink(outside, destination, process.platform === "win32" ? "junction" : "dir");
+      });
+      expect((yield* Effect.result(journal.captureCheckpoint(preview.observed, [])))._tag).toBe("Failure");
+      expect((yield* Effect.result(journal.next({ ...resume, checkpoint: earlier.ticket })))._tag).toBe(
+        "Failure",
+      );
+      expect((yield* journal.read)?.revision).toBe(preview.observed.revision);
+    }),
+  );
+  expect(await readFile(join(outside, "untouched.txt"), "utf8")).toBe("independent data");
 });
 
 test("captures the requested checkpoint under the journal lock before claiming the step", async () => {
@@ -624,20 +627,22 @@ test("captures the requested checkpoint under the journal lock before claiming t
         const request = action(yield* journal.next(resume), "checkpoint");
         const simulated = yield* Effect.result(journal.captureCheckpoint({ ...request.observed }, []));
         expect(simulated._tag).toBe("Failure");
-        const captured = yield* journal.captureCheckpoint(request.observed, ["managed.generated"]);
-        expect(captured.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
-        expect(captured.checkpoint.modes["managed.generated"]).toBeDefined();
-        expect(captured.checkpoint.modes["user.generated"]).toBeUndefined();
-        expect(captured.excluded).toEqual(["user.generated"]);
+        const captured = yield* journal.captureCheckpoint(request.observed, []);
         const repeated = yield* journal.captureCheckpoint(request.observed, ["managed.generated"]);
-        expect(repeated).toEqual(captured);
+        expect(repeated.excluded).toEqual(["user.generated"]);
+        expect((yield* Effect.result(journal.next({ ...resume, checkpoint: captured.ticket })))._tag).toBe(
+          "Failure",
+        );
 
         expect((yield* journal.read)?.revision).toBe(request.observed.revision);
-        const claimed = yield* journal.next({
-          ...resume,
-          checkpoint: { observed: request.observed, step: request.step.id, value: captured.checkpoint },
-        });
-        expect(claimed.kind).toBe("execute-step");
+        const claimed = action(
+          yield* journal.next({ ...resume, checkpoint: repeated.ticket }),
+          "execute-step",
+        );
+        expect(claimed.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
+        expect(claimed.checkpoint.modes["managed.generated"]).toBeDefined();
+        expect(claimed.checkpoint.modes["user.generated"]).toBeUndefined();
+        expect((yield* journal.read)?.state).toMatchObject({ checkpoint: claimed.checkpoint });
         expect((yield* Effect.result(journal.captureCheckpoint(request.observed, [])))._tag).toBe("Failure");
       }),
     ).pipe(Effect.provide(layer)),
@@ -692,7 +697,8 @@ test.skipIf(process.platform !== "win32")(
           expect(yield* Effect.promise(() => stat(snapshot).then((value) => value.isDirectory()))).toBe(true);
           yield* Effect.promise(() => rmdir(snapshot));
           const retried = yield* journal.captureCheckpoint(request.observed, []);
-          expect(retried.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
+          const step = action(yield* journal.next({ ...resume, checkpoint: retried.ticket }), "execute-step");
+          expect(step.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
         }),
       ).pipe(Effect.provide(layer)),
     );
@@ -870,11 +876,7 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
       // Exposed preview metadata is not the source of authority for inspection.
       Object.assign(grouped.recovery.checkpoint, { ref: "untrusted-preview" });
       const manifest = yield* journal.inspectRecoveryCheckpoint(grouped.observed);
-      expect(manifest).toEqual({
-        kind: "verified-checkpoint-manifest",
-        ref: groupedRef,
-        entries: manifest.entries,
-      });
+      expect(manifest).toMatchObject({ kind: "verified-checkpoint-manifest", ref: groupedRef });
       expect(manifest.entries.map(({ path }) => path)).toEqual([
         ".gitignore",
         "prefix.txt",
@@ -882,6 +884,20 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
         "tool.txt",
       ]);
       expect(JSON.stringify(manifest)).not.toContain("fixture");
+      expect(manifest.assessment).toMatchObject({
+        recovery: "unverified",
+        reason: "no-run-bound-path-receipts",
+      });
+      expect(manifest.assessment.paths).toContainEqual({
+        path: "first.txt",
+        status: "unverified",
+        reason: "not-captured",
+      });
+      expect(manifest.assessment.paths).toContainEqual({
+        path: "nested",
+        status: "unverified",
+        reason: "not-captured",
+      });
       expect(yield* journal.inspectRecoveryCheckpoint(grouped.observed)).toEqual(manifest);
       const whole = action(yield* journal.next(abort), "recovery-blocked");
       expect((yield* Effect.result(journal.inspectRecoveryCheckpoint(grouped.observed)))._tag).toBe(
@@ -889,10 +905,13 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
       );
       if (whole.recovery.checkpoint === undefined) throw new Error("Expected the whole-run checkpoint.");
       const initial = yield* journal.inspectRecoveryCheckpoint(whole.observed);
-      expect(initial).toEqual({
+      expect(initial).toMatchObject({
         kind: "verified-checkpoint-manifest",
         ref: whole.recovery.checkpoint.ref,
-        entries: initial.entries,
+      });
+      expect(initial.assessment).toMatchObject({
+        recovery: "unverified",
+        reason: "no-run-bound-path-receipts",
       });
       expect(initial.ref).not.toBe(manifest.ref);
       expect(initial.entries.map(({ path }) => path)).toEqual([".gitignore", "settings", "tool.txt"]);
@@ -907,6 +926,96 @@ test("inspects verified grouped and whole-run checkpoint manifests without autho
   expect(await treeFingerprint(snapshot)).toEqual(retained);
   expect(await treeFingerprint(destination)).toEqual(projectFiles);
 });
+
+test.skipIf(process.platform === "win32")(
+  "assesses mixed recovery paths without attributing drift or changing bytes",
+  async () => {
+    const { root, destination, path, run } = await fixture();
+    await mkdir(destination);
+    const file = (name: string) => join(destination, name);
+    await mkdir(file(".git"));
+    await writeFile(file(".git/index"), "original git metadata");
+    await writeFile(file(".gitignore"), "*.local\n");
+    await mkdir(file("empty"));
+    await mkdir(file("redirected"));
+    await writeFile(file("redirected/child"), "original child");
+    await mkdir(file("nested-after"));
+    await writeFile(file("nested-after/child"), "original child");
+    for (const name of ["correct", "changed", "missing", "mode", "linked", "hardlinked", "longer"])
+      await writeFile(file(name), "original", { mode: 0o644 });
+    await chmod(file("mode"), 0o644);
+    await writeFile(file("ignored.local"), "ignored original");
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "child"), "outside sentinel");
+    // The normal legacy journal contains no post-failure path ownership evidence.
+    await run(failedCapturedRun);
+    await writeFile(file("changed"), "modified");
+    await writeFile(file("longer"), "unattributed change");
+    await rm(file("missing"));
+    await chmod(file("mode"), 0o600);
+    await rm(file("linked"));
+    await symlink(join(outside, "child"), file("linked"));
+    await rm(file("hardlinked"));
+    await link(join(outside, "child"), file("hardlinked"));
+    await writeFile(file("nested-after/.git"), "gitdir: elsewhere\n");
+    await rm(file("redirected"), { recursive: true });
+    await symlink(outside, file("redirected"), "dir");
+    await writeFile(file("empty/new"), "not in checkpoint");
+    await writeFile(file("ignored.local"), "ignored change");
+    await writeFile(file("new"), "unknown creator");
+
+    const snapshot = join(path, "..", "snapshot.git");
+    const original = await treeFingerprint(destination);
+    const retained = await treeFingerprint(snapshot);
+    const journalBytes = await readFile(path);
+    const sentinel = await treeFingerprint(outside);
+    await run((journal) =>
+      Effect.gen(function* () {
+        const before = yield* journal.read;
+        for (const request of [resume, abort]) {
+          const preview = action(yield* journal.next(request), "recovery-blocked");
+          const { assessment } = yield* journal.inspectRecoveryCheckpoint(preview.observed);
+          expect(assessment).toEqual({
+            recovery: "unverified",
+            reason: "no-run-bound-path-receipts",
+            paths: [
+              { path: ".gitignore", status: "already-correct" },
+              { path: "changed", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "correct", status: "already-correct" },
+              { path: "empty", status: "already-correct" },
+              { path: "empty/new", status: "unverified", reason: "not-captured" },
+              { path: "hardlinked", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "linked", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "longer", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "missing", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "mode", status: "conflicting", reason: "checkpoint-difference" },
+              { path: "nested-after", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "nested-after/child", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "redirected", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "redirected/child", status: "unverified", reason: "unsafe-or-unreadable" },
+              { path: "ignored.local", status: "unverified", reason: "not-captured" },
+              { path: "new", status: "unverified", reason: "not-captured" },
+            ],
+          });
+          let current = preview;
+          for (const drift of ["unchanged", "changed", "unverified"] as const) {
+            // A stale caller can still supply extra properties at runtime.
+            const asserted = { ...request, evidence: evidence(current, drift) };
+            const blocked = action(yield* journal.next(asserted), "recovery-blocked");
+            expect(blocked).toMatchObject({ drift: "unverified", observed: current.observed });
+            current = blocked;
+            expect(yield* journal.read).toEqual(before);
+          }
+        }
+      }),
+    );
+    expect(await treeFingerprint(destination)).toEqual(original);
+    expect(await treeFingerprint(snapshot)).toEqual(retained);
+    expect(await readFile(path)).toEqual(journalBytes);
+    expect(await treeFingerprint(outside)).toEqual(sentinel);
+  },
+);
 
 test("inspection rejects a stale journal revision and invalid retained metadata without modifying either tree", async () => {
   const { destination, path, run } = await fixture();
@@ -983,6 +1092,7 @@ test("a missing retained snapshot refuses inspection and is not initialized by r
   await run((journal) => failedRun(journal));
   const before = await readFile(path);
   const snapshot = join(path, "..", "snapshot.git");
+  await rm(snapshot, { recursive: true });
   const preview = action(await run((journal) => journal.next(resume)), "recovery-blocked");
   const { journal, observed } = await run((journal) =>
     Effect.gen(function* () {

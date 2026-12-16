@@ -6,7 +6,6 @@ services:
     type: compose
     image: docker.io/library/alpine:3.22
     appMount: false
-    home: false
     command: ["sh", "-c", "trap 'exit 0' TERM; while :; do sleep 1; done"]
     schedule:
       - name: tick

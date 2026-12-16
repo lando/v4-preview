@@ -43,15 +43,21 @@ type CloneDraftRequest = Omit<RecordedClonedService, "feature"> &
 
 const companionExtensions = (
   extensions: ServicePlan["extensions"],
-  resetStopSignal: boolean,
+  stopSignal: string | undefined,
 ): ServicePlan["extensions"] => {
   const composeExtension = extensions.compose;
-  if (!Predicate.isObject(composeExtension) && !resetStopSignal) return { ...extensions };
+  if (!Predicate.isObject(composeExtension) && stopSignal === undefined) return { ...extensions };
   const compose = { ...(Predicate.isObject(composeExtension) ? composeExtension : {}) };
   for (const key of COMPOSE_PARENT_PROCESS_KEYS) delete compose[key];
-  // The clone replaces the server, whose image may specify its own shutdown signal.
-  if (resetStopSignal) compose.stop_signal = "SIGTERM";
+  if (stopSignal !== undefined) compose.stop_signal = stopSignal;
   return { ...extensions, compose };
+};
+
+const authoredStopSignal = (extensions: ServicePlan["extensions"]): string | undefined => {
+  const compose = extensions.compose;
+  return Predicate.isObject(compose) && typeof compose.stop_signal === "string"
+    ? compose.stop_signal
+    : undefined;
 };
 
 const inheritedBuildSteps = (
@@ -106,12 +112,20 @@ export const clonePlannedDraft = (
     "@lando/core/certs": certs,
     ...inheritedExtensions
   } = parent.extensions;
+  const stopSignalKnob =
+    capabilities?.composeSpec === "native" &&
+    capabilities.composeKnobs?.supported.includes("stop_signal") === true;
   const extensions = companionExtensions(
     derived === undefined ? parent.extensions : inheritedExtensions,
-    capabilities?.composeSpec === "native" &&
-      capabilities.composeKnobs?.supported.includes("stop_signal") === true,
+    // A derived service cannot author stop settings, so it stops with its source's signal. Otherwise
+    // the clone replaces the server, whose image may specify its own shutdown signal.
+    (derived === undefined ? undefined : authoredStopSignal(parent.extensions)) ??
+      (stopSignalKnob ? "SIGTERM" : undefined),
   );
   const parentCertTargets = new Set<string>();
+  // An entrypoint without a command replaces the image ENTRYPOINT and suppresses its CMD.
+  const entrypoint =
+    typeof request.command === "string" ? ["sh", "-c", request.command] : [...request.command];
   if (derived !== undefined) {
     if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) environment.LANDO_SERVICE_NAME = name;
     if (parentDraft.certs !== undefined || certs === "custom")
@@ -130,11 +144,7 @@ export const clonePlannedDraft = (
     artifact: "inherit",
     command: "drop",
     launcherProjectUser: "drop",
-    // An entrypoint without a command replaces the image ENTRYPOINT and suppresses its CMD.
-    entrypoint:
-      typeof request.command === "string"
-        ? { replace: ["sh", "-c", request.command] }
-        : { replace: [...request.command] },
+    entrypoint: { replace: entrypoint },
     init: "inherit",
     environment: { replace: environment },
     connection: "drop",
@@ -212,7 +222,9 @@ export const clonePlannedDraft = (
     extraArgsProcess: "drop",
     dataVersionProcess: "drop",
     authoredStorage: "inherit",
-    authoredCommand: "drop",
+    // A derived service runs its author's command; a companion runs a feature's.
+    authoredCommand:
+      derived === undefined ? "drop" : { replace: { runsAs: "entrypoint", argv: [...entrypoint] } },
     hostnames: { replace: [] },
     authoredArtifact: "inherit",
     pullPolicy: "inherit",

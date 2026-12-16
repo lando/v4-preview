@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
+import { parseLandofile } from "@lando/sdk/landofile";
+import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
 import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { loadCompiledLandofile } from "../src/compiled-loader.ts";
@@ -258,4 +259,44 @@ test("serializes materialized route facts by their member and reloads them uncha
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("writes recipe list entries with their authored KEY= prefix and reloads them", async () => {
+  // Given
+  const labels = ["$${KEY}={{ app.name }}", "PLAIN={{ app.name }}", "$${LIT}=$${X}"];
+  const environment = ["TOKEN=${secret:A}"];
+  const config = { services: { web: { type: "nginx", labels, environment } } };
+  const manifest = Result.getOrThrow(
+    compileRecipeSource(
+      { id: "example", title: "Example", description: "Example", version: "1.0.0", config },
+      { sourceKind: "local", packageName: "example", assets: [] },
+    ),
+  );
+  const compiled = Result.getOrThrow(
+    renderCompiledRecipeSnapshot(manifest.snapshot, {}, { appRoot: AbsolutePath.make("/app"), env: {} }),
+  );
+  // When
+  const written = await Effect.runPromise(
+    parseLandofile({ file: "/app/.lando.yml", cwd: "/app", content: emitCompiledLandofileYaml(compiled) }),
+  );
+  const reloaded = await Effect.runPromise(
+    loadAuthoredDocuments([{ file: "/app/.lando.yml", value: written }], {
+      appRoot: "/app",
+      file: "/app/.lando.yml",
+    }),
+  );
+  // Then
+  expect(written).toEqual(config);
+  expect(reloaded.document).toMatchObject({
+    services: {
+      web: {
+        labels: { "$${KEY}": "{{ app.name }}", PLAIN: "{{ app.name }}", "$${LIT}": "${X}" },
+        environment: { TOKEN: { _tag: "SecretRef", reference: "A" } },
+      },
+    },
+  });
+  expect(reloaded.pendingSites.map((site) => site.path)).toEqual([
+    ["services", "web", "labels", "$${KEY}"],
+    ["services", "web", "labels", "PLAIN"],
+  ]);
 });

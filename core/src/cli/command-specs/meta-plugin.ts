@@ -1,5 +1,4 @@
 import { type PluginAddResult, PluginAddResultSchema } from "@lando/engine/operations/plugin-install";
-import { type PluginNewResult, PluginNewResultSchema } from "@lando/engine/operations/plugin-scaffold";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { NotImplementedError } from "@lando/sdk/errors";
 import { Effect, Predicate } from "effect";
@@ -18,7 +17,6 @@ import {
   pluginLink,
   renderPluginLinkResult,
 } from "../commands/plugin-link";
-import { pluginNew, renderPluginNewResult } from "../commands/plugin-new";
 import {
   type PluginPublishOptions,
   type PluginPublishResult,
@@ -106,34 +104,6 @@ export const pluginLinkSpec: LandoCommandSpec<PluginLinkResult> = {
     return pluginLink(path === undefined ? {} : { path });
   },
   render: (result) => renderPluginLinkResult(result),
-};
-
-export const pluginNewSpec: LandoCommandSpec<PluginNewResult> = {
-  ...builtInMeta("meta:plugin:new"),
-  resultSchema: PluginNewResultSchema,
-  run: (input) =>
-    Effect.flatMap(CliInvocation, (invocation) => {
-      const args = specArgsOf(input);
-      const flags = specFlagsOf(input);
-      const arrayFlag = (name: string): ReadonlyArray<string> | undefined =>
-        Array.isArray(flags[name]) && flags[name].every((entry) => typeof entry === "string")
-          ? (flags[name] as ReadonlyArray<string>)
-          : undefined;
-      return pluginNew({
-        name: stringFlag(args, "name"),
-        destination: stringFlag(args, "destination"),
-        template: stringFlag(flags, "template"),
-        cspace: stringFlag(flags, "cspace"),
-        description: stringFlag(flags, "description"),
-        answers: arrayFlag("answer"),
-        answersFile: stringFlag(flags, "answers"),
-        nonInteractive: resolveNonInteractive({
-          noInteractive: flags["no-interactive"] === true,
-          isTTY: invocation.io.stdinIsTTY === true,
-        }),
-      });
-    }),
-  render: (result) => renderPluginNewResult(result),
 };
 
 export const pluginPublishSpec: LandoCommandSpec<PluginPublishResult> = {

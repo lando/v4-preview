@@ -37,7 +37,7 @@ The split is almost one section per file, with these principled merges and addit
 | 08 | [`08-cli-and-tooling.md`](./08-cli-and-tooling.md) | §8 | Defines command identity and dispatch, built-ins, tooling, recipes, rendering, interaction, help, and machine-readable output. |
 | 09 | [`09-embedding.md`](./09-embedding.md) | §16 | Defines the Effect-native library API, runtime and app handles, plugin/config policy, scope ownership, programmatic CLI access, testing exports, and compatibility. |
 | 10 | [`10-plugins.md`](./10-plugins.md) | §9 | Defines plugin identity, discovery, manifest keys, contribution surfaces, install and loading policy, constrained context, and authoring commands. |
-| 11 | [`11-subsystems.md`](./11-subsystems.md) | §10 | Specifies networking, routing, tunnels, trust and downloads, SSH, probes, file sync, setup, diagnostics, host proxy, data movement, managed files, remote sync with code sync and vendor tools, browser authorization, and MCP. |
+| 11 | [`11-subsystems.md`](./11-subsystems.md) | §10 | Specifies networking, routing, tunnels, trust and downloads, SSH, probes, file sync, setup, diagnostics, host proxy, data movement, managed files, remote sync with code sync and vendor tools, browser authorization, MCP, and container egress proxy. |
 | 12 | [`12-caches-and-persistence.md`](./12-caches-and-persistence.md) | §12 | Catalogs caches and persistent artifacts, encoding and atomicity, managed-file transactions, the durable ownership manifest, hot-path budgets, offline state, and `StateStore`. |
 | 13 | [`13-testing-and-distribution.md`](./13-testing-and-distribution.md) | §13 | Defines test layers, schema/type/quality gates, synchronized binary and library distribution, CI cadences, release channels, and boundary enforcement. |
 | 14 | [`14-appendices.md`](./14-appendices.md) | §15 | Provides provider-neutral terminology, forbidden dependencies, the source-derived acceptance checklist, historical dispatcher rationale, and glossary. |
@@ -100,10 +100,10 @@ If you are looking for a public surface or policy:
 | Provider extensions and error family, including `AppliedStateVersionError` and `ServiceStartError.publishRefusal` | 05 | §5.6 + §5.7 |
 | Bundled providers (managed init helper ownership, `0.1.7` bridge, existing-runtime rescue) and multi-provider non-goal | 05 | §5.8 + §5.9 |
 | Service bases and common service schema, including `extraArgs` | 06 | §6.1 + §6.2 |
-| Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, and signal guarantees | 06 | §6.2.1 |
+| Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, signal guarantees, and command supervision eligibility (including derived workers) | 06 | §6.2.1 |
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
-| Authored derived services: `from`, process replacement, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.7 |
+| Authored derived services: `from`, process replacement, command supervision with the source's stop settings, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
 | File-sync eligibility, shared policy, and provider prepared-volume support | 04 + 05 | §4.3 + §4.4 + §5.4 |
@@ -116,8 +116,9 @@ If you are looking for a public surface or policy:
 | Engine readiness-attempt delegation, provider start-graph ownership, and private bounded capture | 05 + 11 | §5.3 + §10.5.1 |
 | Native-health observations (including who schedules native checks, `serviceHealth`, and the managed Linux runtime's in-service scheduler) and readiness configuration metadata, without last-proof inference | 05 + 06 | §5.4 + §5.8.1 + §6.10 |
 | Certificates and trust injection | 06 | §6.8 |
-| Reserved service environment variables and agent context | 06 | §6.9 |
+| Service environment precedence, reserved variables, and agent context | 06 | §6.9 |
 | `ServiceInfo`, scoped `ServiceConnection`, `ServiceRoute`, and `ScratchPublishedRoute` | 06 + 19 | §6.10 + §21.10 |
+| `ServiceInfo.restartCount` and `ServiceInfo.startedAt`: policy restarts and the last container start, observed from the provider inspect info already makes | 05 + 06 | §5.3 + §6.10 |
 | `ServiceInfo.removedFromLandofile`, omission of absent removed services, and explicit selection refusal | 06 | §6.10 |
 | `InfoAppResult.appliedStateIssue` for a protected applied-state record | 05 + 06 + 08 | §5.5.2 + §6.10 + §8.2 |
 | `ServiceType` (including planned primary listen-port selection), `ServiceFeature`, and `AppFeature` contracts | 06 | §6.11 |
@@ -173,6 +174,7 @@ If you are looking for a public surface or policy:
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
 | Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
 | Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
+| Bare Compose variable lint (`landofile.literal-shell-parameter`) at environment values and service name and path fields, source coordinates, and quoted whole-value repairs | 07 | §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
 | Editor naming gate, exact debt ledger, and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |
@@ -277,7 +279,7 @@ If you are looking for a public surface or policy:
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, offline catalog generation, and automation and main CI failure reporting | 15 | §17.2 |
+| Paired Tomcat image/config maintenance, offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
 | Signing, supply chain, update, and installation | 15 | §17.4 + §17.7 |
 | Release workflow and shipping criteria | 15 | §17.8 + §17.9 |
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection | 16 | §18.1 |
@@ -315,18 +317,19 @@ If you are looking for a public surface or policy:
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands | 21 | §23.2 |
 | `SourceLocator` grammar and the reviewed source index | 21 | §23.3 |
-| Template manifest, questions, per-question flags, and secret answers | 21 | §23.4 + §23.5 |
+| Template manifest, questions, per-question flags, nested answer addresses, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
 | Step kinds, the `command` step allowlist, and step environments | 21 | §23.7 + §23.8 |
 | Template Lando part: wrapped recipe, fragments, and include edits | 21 | §23.9 |
-| Template inheritance, nested templates, requirements, and instances | 21 | §23.10 |
+| Template inheritance, nested templates, answer mappings, effective step IDs, requirements, and instances | 21 | §23.10 |
 | Template consent, runnable digest, and trust reasons | 21 | §23.11 |
 | Run lifecycle, snapshots, resume, and rollback | 21 | §23.12 |
 | Template plugin contributions and persistence | 21 | §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |
 | Service profiles (`profiles`, `--profile`, `LANDO_PROFILES`) and dependency-closure rules | 06 + 22 | §6.2.4 + §24.2 |
 | `AgentProvider` plugin abstraction (`contributes.agentProviders`), Landofile `agent:`, sandbox synthesis, and `app:agent:*` commands | 04 + 07 + 08 + 10 + 22 | §4.2 + §7.4 + §8.2 + §9.5 + §24.3 |
-| Sandboxed `EgressProxy`, `internalNetwork` fail-closed capability, ephemeral egress CA, host-side `SecretStore` header injection, and full-posture §7.9 approval | 05 + 07 + 12 + 22 | §5.4 + §7.9 + §12.4 + §24.4 |
+| Container egress isolation (`egress`, `internalNetwork` fail-closed capability, `isolationNetwork`, router isolation aliasing, side-channel closures, widening confirmation) | 05 + 06 + 07 + 08 + 11 + 13 | §5.4 + §6.2.8 + §7.4 + §8.6 + §10.1 + §10.2 + §13.1 |
+| Core `EgressProxy` (`egress: allowlist`, per-service worker, port-443 `CONNECT`, SSRF IP pinning, ephemeral egress CA, host-side `SecretStore` header injection, §7.9 approval, sandbox defaults) | 04 + 06 + 07 + 11 + 12 + 22 | §4.2 + §6.2.8 + §7.9 + §10.15 + §12.4 + §24.4 |
 | Streamable HTTP MCP (`--transport http` with mandatory bearer auth and sandbox-bridged Unix socket, `Host`/`Origin` validation, restricted sandbox allowlist) | 08 + 11 + 22 | §8.2.6 + §10.14 + §24.5 |
 | Private-by-default tunnels (`TunnelVisibility`, owning-identity auth, `Host` pinning, sensitive-target `--allow-public` guard) | 04 + 08 + 10 + 11 + 22 | §4.2 + §8.2 + §9.5 + §10.2.2 + §24.6 |
 | Multi-store app checkpoints (`app:checkpoint:*`, `AppCheckpointInfo`, `SnapshotInfo` v4, snapshot participants) over `DataMover` | 08 + 11 + 12 + 22 | §8.2 + §10.11.3 + §12.4 + §24.7 |
@@ -361,6 +364,7 @@ Canonical owners:
 - Secret and PII redaction: `@lando/sdk/secrets` owns the value layer, pattern-class catalog, `secrets`/`telemetry`/`transcript` profiles, and `[redacted]` sentinel, surfaced through `RedactionService` (§3.7, §3.4). This invariant is non-replaceable, has no `redactors:` plugin surface (§4.2), composes into every sensitive emitter, and is protected by the §13.4 boundary gate.
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).
 - Landofile literal expression encoding: `encodeExpressionLiteral` on `@lando/sdk/expressions` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
+- Landofile value parse, inert `recipe` region, and secret reference sites: `parseLandofileValueEither` on `@lando/sdk/expressions`, and `inertLandofilePath`, `secretReferenceSite`, `SECRET_LOWERED_COMMAND_SITES`, `secretCommandBinding`, and `secretCommandAdvice` on `@lando/sdk/landofile` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
 - Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
 - Offline GitHub Actions event planning (`github-actions:plan`, `planWorkflows` and their report schema): [plugin plan, offline plan slice](./github-actions-plugin-plan.md#offline-plan-slice-1777-plan-half-1767-1769-1765-1784).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).

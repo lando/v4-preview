@@ -4,7 +4,6 @@ services:
   app:
     type: php:8.3
     via: fpm
-    home: false
     build:
       context: .
       dockerfile: Dockerfile.php

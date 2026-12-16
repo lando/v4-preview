@@ -40,7 +40,8 @@ export const printGuides = (plan: AffectedGuideRunPlan): void => {
     console.log(`  guide ${guide.guide} (${guide.guideId}): ${guide.reasons.join("; ")}`);
     for (const variant of guide.variants) {
       const name = `${guide.guideId}:${variant.scenarioId}${variant.label === "" ? "" : ` (${variant.label})`}`;
-      console.log(`    ${name}: ${variantSuffix(variant)}`);
+      const prCi = variant.prCi === undefined ? "" : `; PR CI: ${variant.prCi}`;
+      console.log(`    ${name}: ${variantSuffix(variant)}${prCi}`);
     }
   }
   if (plan.e2eCommand !== undefined) {

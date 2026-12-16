@@ -1,4 +1,11 @@
+import { createStandaloneRedactor } from "@lando/redaction/service";
+
 export type MaintenanceFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+const diagnosticRedactor = createStandaloneRedactor("secrets");
+
+export const redactErrorMessage = (error: unknown): string =>
+  diagnosticRedactor.redactString(error instanceof Error ? error.message : String(error));
 
 export type RetryFetchOptions = {
   readonly fetch: MaintenanceFetch;
@@ -177,7 +184,7 @@ export const fetchWithRetry = async (url: string, options: RetryFetchOptions): P
         };
       }
     } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
+      lastError = redactErrorMessage(error);
     }
     if (attempt === 1) {
       return {

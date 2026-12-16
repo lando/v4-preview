@@ -423,6 +423,8 @@ export interface ServiceRuntimeFields {
   readonly mounts?: MountObservation;
   /** Stop signal and grace period from the same container inspection, absent when unreported. */
   readonly stop?: ServiceStopObservation;
+  /** Policy restarts the runtime reported for this container, absent when unreported or malformed. */
+  readonly restartCount?: number;
   readonly lastStartedAt?: Date;
 }
 

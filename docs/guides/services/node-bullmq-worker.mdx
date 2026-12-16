@@ -1,0 +1,305 @@
+---
+id: node-bullmq-worker
+provider: test
+timeout: 120000
+tags: [docs, node, redis, bullmq, workers, jobs]
+---
+
+# Run a BullMQ worker on Node
+
+Put job processing in its own `worker` container, built from the same image and app files as your Node API. The API adds jobs to a Redis queue, the worker runs them, and you can restart or stop either one on its own.
+
+Once you've run `lando setup`, make an empty directory on your host and run the commands below from it.
+
+## Set up the app
+
+Save this as `.lando.yml`:
+
+```yaml fixture="queue-demo/.lando.yml"
+name: queue-demo
+primary: api
+services:
+  api:
+    type: "node:22"
+    port: 3000
+    command: [node, server.js]
+    readiness:
+      kind: http
+      url: http://localhost:3000/
+      intervalSeconds: 2
+      timeoutSeconds: 5
+      retries: 15
+    environment:
+      REDIS_URL: redis://cache:6379
+    depends_on:
+      cache:
+        condition: service_healthy
+  cache:
+    type: redis
+  worker:
+    from: api
+    command: [node, worker.js]
+    restart: unless-stopped
+```
+
+`api` waits for Redis to be healthy, and `lando start` [waits](./wait-for-your-app.mdx) until the API answers. [`from: api`](./derived-services.mdx) gives `worker` the same image, `/app` mount, `node_modules` and environment as `api`, so `REDIS_URL` reaches both. `worker` starts Redis too, but it doesn't need `api` running. With `restart: unless-stopped`, the container runtime restarts the worker if it crashes, and `lando info` shows how many times it did. If you stop it yourself, it stays down.
+
+Save the dependencies as `package.json`:
+
+```json fixture="queue-demo/package.json"
+{
+  "name": "queue-demo",
+  "private": true,
+  "dependencies": {
+    "bullmq": "^6.7.14",
+    "ioredis": "^6.2.0"
+  }
+}
+```
+
+BullMQ 6 treats its Redis client as an optional peer dependency, so list `ioredis` beside it. Without it, `api` and `worker` exit with `BullMQ could not load the optional 'ioredis' package`.
+
+Save the API as `server.js`. It answers `/` for the readiness check, adds a `weekly` job to the `reports` queue, and reports the queue's counts and a job's state:
+
+```js fixture="queue-demo/server.js"
+const http = require("node:http");
+const { Queue } = require("bullmq");
+
+const queue = new Queue("reports", { connection: { url: process.env.REDIS_URL } });
+
+http
+  .createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    res.setHeader("content-type", "application/json");
+    if (url.pathname === "/") return res.end(JSON.stringify({ ok: true }));
+    if (req.method === "GET" && url.pathname === "/reports") {
+      return res.end(JSON.stringify(await queue.getJobCounts("waiting", "active", "completed", "failed")));
+    }
+    if (req.method === "POST" && url.pathname === "/reports") {
+      const job = await queue.add("weekly", { to: url.searchParams.get("to") || "team@example.test" });
+      res.statusCode = 202;
+      return res.end(JSON.stringify({ id: job.id }));
+    }
+    const match = url.pathname.match(/^\/reports\/(.+)$/);
+    if (req.method === "GET" && match) {
+      const job = await queue.getJob(match[1]);
+      if (!job) {
+        res.statusCode = 404;
+        return res.end(JSON.stringify({ error: "not found" }));
+      }
+      return res.end(JSON.stringify({ id: job.id, state: await job.getState(), result: job.returnvalue }));
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: "not found" }));
+  })
+  .listen(3000, "0.0.0.0");
+```
+
+Save the worker as `worker.js`. It handles the stop signal so a job in progress can finish before the container exits:
+
+```js fixture="queue-demo/worker.js"
+const { Worker } = require("bullmq");
+
+const worker = new Worker(
+  "reports",
+  async (job) => {
+    console.log(`report ${job.id} built for ${job.data.to}`);
+    return { sentTo: job.data.to };
+  },
+  { connection: { url: process.env.REDIS_URL } },
+);
+
+process.on("SIGTERM", async () => {
+  console.log("stopping after the current job");
+  await worker.close();
+  process.exit(0);
+});
+```
+
+`lando stop` sends `SIGTERM` and gives the worker ten seconds before it kills the process. `worker.close()` lets BullMQ finish the job it's running first. If a job can take longer, set `stop_grace_period` on `api`. `worker` uses its source's stop settings and can't set its own. [Stop a service cleanly](./stop-cleanly.mdx) covers the signal and the grace period.
+
+## Install and start
+
+```sh
+lando app:config:lint
+lando npm install
+lando start
+```
+
+`lando npm install` runs in `api` and fills the `node_modules` volume that `worker` shares. If `api` isn't running, Lando starts it [parked](./park-a-service.mdx) for the install, and `lando start` then runs its real command. `lando start` brings up Redis, `api` and `worker`. If it fails on `api`'s readiness, run `lando logs -s api` and look for the error.
+
+The commands below call the API from inside the `api` container, so they work the same whatever URL `lando info` shows for it.
+
+## Queue a job and watch it run
+
+```sh
+lando exec api -- curl -s -X POST 'http://localhost:3000/reports?to=ops@example.test'
+lando logs -s worker
+```
+
+The POST answers `{"id":"1"}`. Look for `report 1 built for ops@example.test` in the worker's log. If the line isn't there yet, run `lando logs -s worker` again. Then ask `api` for the job:
+
+```sh
+lando exec api -- curl -s http://localhost:3000/reports/1
+```
+
+`state` is `completed` and `result` holds what `worker.js` returned. A job that's still running shows `active`, and one that hasn't started shows `waiting`.
+
+## Stop the worker and let jobs pile up
+
+Redis keeps the jobs while the worker is down:
+
+```sh
+lando stop -s worker
+lando exec api -- curl -s -X POST 'http://localhost:3000/reports?to=late@example.test'
+lando exec api -- curl -s http://localhost:3000/reports
+```
+
+`api` still answers, and the counts show `"waiting":1`. `lando stop -s worker` leaves `api` and Redis running. Start the worker again and the job drains:
+
+```sh
+lando start -s worker
+lando exec api -- curl -s http://localhost:3000/reports/2
+```
+
+The job shows `completed` within a few seconds. `lando start -s worker` brings up Redis if it was stopped, but not `api`.
+
+## Change the worker's code
+
+Node loads `worker.js` once, so edit it and restart only the worker. For example, change the `console.log` line to `report ${job.id} sent to ${job.data.to}`, then run:
+
+```sh
+lando restart -s worker
+lando exec api -- curl -s -X POST 'http://localhost:3000/reports?to=ops@example.test'
+lando logs -s worker
+```
+
+The new job logs `sent to`. Edits to `server.js` need `lando restart -s api` instead.
+
+## If jobs stay in `waiting`
+
+Check that the worker is running and reading the same Redis:
+
+```sh
+lando info
+lando logs -s worker
+lando exec worker -- printenv REDIS_URL
+```
+
+`worker` should be running, and `REDIS_URL` should print `redis://cache:6379`. If `lando info` shows `restarts` for `worker`, it keeps crashing; its log says why. A worker that exits at start usually has a missing package, so repeat `lando npm install` and `lando restart -s worker`.
+
+## Tear down the app
+
+```sh
+lando destroy -y
+```
+
+Your project files stay on the host. The Redis data volume and `node_modules` volume stay unless you pass `--volumes` or `--purge`. Those flags delete data.
+
+<Guide>
+  <Scenario id="queue-config" render={false} reason="Check the worker's derivation, dependencies and routes without installing packages">
+    <Step name="check-config">
+      <UseFixture name="queue-demo" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config --source merged --path services.worker --jq '.result.value | [.from, (.command | join(" ")), .restart] | join(" ")'`} expect={{ stdout: "api node worker.js unless-stopped\n" }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .routes | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="bullmq-worker" layer="e2e" timeout={600000} render={false} reason="Install BullMQ, run a job on a derived worker, and keep jobs while the worker is stopped">
+    <Step name="install-and-start">
+      <UseFixture name="queue-demo" />
+      <Run command="lando npm install" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"api\",\\s*\"url\":\\s*\"[^\"]+\",\\s*\"verdict\":\\s*\"ready\"", not: { regex: "\"verdict\":\\s*\"(?:app-error|service-error|lando-error)\"" } } }} />
+    </Step>
+    <Hidden reason="The worker shares the api build and environment and runs beside Redis">
+      <Step name="worker-identity">
+        <Verify command="lando exec worker -- printenv LANDO_SERVICE_NAME REDIS_URL" expect={{ stdout: { regex: "^worker\\r?\\nredis://cache:6379\\s*$" } }} />
+        <Verify command={`lando info --jq '[.result.services[] | .service + ":" + .status] | sort | join(",")'`} expect={{ stdout: { regex: "^api:\\w+,cache:\\w+,worker:running" } }} />
+      </Step>
+    </Hidden>
+    <Step name="queue-a-job">
+      <Verify command="lando exec api -- curl -s -X POST 'http://localhost:3000/reports?to=ops@example.test'" expect={{ stdout: { regex: "\"id\":\"1\"" } }} />
+    </Step>
+    <Hidden reason="Wait for the worker to finish job 1 before reading its log">
+      <Step name="wait-for-job-1">
+        <Run command="lando exec api -- sh -c 'for i in $(seq 1 30); do curl -s http://localhost:3000/reports/1 | grep -q completed && exit 0; sleep 1; done; exit 1'" />
+      </Step>
+    </Hidden>
+    <Step name="worker-log">
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "report 1 built for ops@example[.]test" } }} />
+      <Verify command="lando exec api -- curl -s http://localhost:3000/reports/1" expect={{ stdout: { regex: "\"state\":\"completed\".*\"sentTo\":\"ops@example[.]test\"" } }} />
+    </Step>
+    <Step name="stop-worker">
+      <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
+      <Verify command="lando exec api -- curl -s -X POST 'http://localhost:3000/reports?to=late@example.test'" expect={{ stdout: { regex: "\"id\":\"2\"" } }} />
+      <Verify command="lando exec api -- curl -s http://localhost:3000/reports" expect={{ stdout: { regex: "\"waiting\":1[,}]" } }} />
+    </Step>
+    <Step name="start-worker">
+      <Run command="lando start -s worker" />
+    </Step>
+    <Hidden reason="Wait for the restarted worker to drain job 2">
+      <Step name="wait-for-job-2">
+        <Run command="lando exec api -- sh -c 'for i in $(seq 1 30); do curl -s http://localhost:3000/reports/2 | grep -q completed && exit 0; sleep 1; done; exit 1'" />
+      </Step>
+    </Hidden>
+    <Step name="job-2-state">
+      <Verify command="lando exec api -- curl -s http://localhost:3000/reports/2" expect={{ stdout: { regex: "\"state\":\"completed\"" } }} />
+    </Step>
+    <Step name="edit-and-restart-worker">
+      <Run command="lando exec worker -- sed -i 's/built for/sent to/' worker.js" />
+      <Run command="lando restart -s worker" />
+      <Verify command="lando exec api -- curl -s -X POST 'http://localhost:3000/reports?to=ops@example.test'" expect={{ stdout: { regex: "\"id\":\"3\"" } }} />
+    </Step>
+    <Hidden reason="Wait for the restarted worker to run job 3">
+      <Step name="wait-for-job-3">
+        <Run command="lando exec api -- sh -c 'for i in $(seq 1 30); do curl -s http://localhost:3000/reports/3 | grep -q completed && exit 0; sleep 1; done; exit 1'" />
+      </Step>
+    </Hidden>
+    <Step name="new-log-line">
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "report 3 sent to ops@example[.]test" } }} />
+    </Step>
+    <Hidden reason="restart: unless-stopped brings a crashed worker back to run the next job">
+      <Step name="crashed-worker-restarts">
+        <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .restartCount'`} expect={{ stdout: "0\n" }} />
+        <Run command={`lando exec worker -- sh -c 'pgrep -f "^node worker.js" >/dev/null || exit 1; setsid sh -c "sleep 1; pkill -KILL -f \\"^node worker.js\\"" >/dev/null 2>&1 </dev/null &'`} />
+        <Run command={`lando exec api -- sh -c 'sleep 3; curl -s -X POST "http://localhost:3000/reports?to=crash@example.test"; for i in $(seq 1 30); do curl -s http://localhost:3000/reports/4 | grep -q completed && exit 0; sleep 1; done; exit 1'`} />
+        <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .status + " " + (.restartCount | tostring)'`} expect={{ stdout: "running 1\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="troubleshoot-checks">
+      <Run command="lando info" />
+      <Verify command="lando exec worker -- printenv REDIS_URL" expect={{ stdout: { regex: "^redis://cache:6379\\s*$" } }} />
+    </Step>
+    <Hidden reason="lando stop -s worker lets a job that's already running finish before the worker exits">
+      <Step name="stop-during-job">
+        <Run command={`lando exec worker -- sh -c 'sed -i "s|async (job) => {|async (job) => { await new Promise((resolve) => setTimeout(resolve, 5000));|" worker.js && grep -q setTimeout worker.js'`} />
+        <Run command="lando restart -s worker" />
+        <Run command={`lando exec api -- sh -c 'curl -s -X POST "http://localhost:3000/reports?to=inflight@example.test"; for i in $(seq 1 50); do curl -s http://localhost:3000/reports/5 | grep -q active && exit 0; sleep 0.1; done; exit 1'`} />
+        <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
+        <Verify command="lando exec api -- curl -s http://localhost:3000/reports/5" expect={{ stdout: { regex: "\"state\":\"completed\"" } }} />
+        <Verify command="lando logs -s worker" expect={{ stdout: { regex: "stopping after the current job[^\\n]*\\n[^\\n]*report 5 sent to inflight@example[.]test" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Starting only the worker brings up Redis but not the API">
+      <Step name="worker-only-start">
+        <Run command="lando stop" />
+        <Run command="lando start -s worker" />
+        <Verify command={`lando info --jq '[.result.services[] | .service + ":" + .status] | sort | join(",")'`} expect={{ stdout: "api:stopped,cache:running,worker:running\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run a worker with your web service's build](./derived-services.mdx)
+- [Stop a service cleanly](./stop-cleanly.mdx)
+- [Add Redis](./redis.mdx)
+- [Run Laravel Horizon queues](../recipes/laravel-horizon.mdx)

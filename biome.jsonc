@@ -276,6 +276,17 @@
       }
     },
     {
+      // Hugo fills the lang attribute from the site locale when it renders this layout.
+      "includes": ["templates/hugo/files/layouts/baseof.html"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "useValidLang": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/*.astro"],
       "linter": {
         "rules": {

@@ -78,6 +78,8 @@ If Lando rejects your flags before starting, there's nothing for `--keep-on-fail
 
 `lando run --from lamp -- composer --version` runs one command in a disposable scratch app. When `--from` is omitted, `lando run` uses the bundled toolbox recipe.
 
+A recipe scratch has a separate, managed workspace unless you choose a shared mount. Startup and cleanup own the scratch, not the host files you mounted into it. Use [the mount flags](./mount-and-share-flags.mdx) to share a host directory explicitly.
+
 ## Keep a real app instead
 
 To scaffold into this directory, use init:
@@ -97,7 +99,7 @@ lando start
     <Step name="start-from-local-yaml-recipe">
       <UseFixture name="tool-runner-recipes" />
       <Run command="lando scratch:start --from ./tool-runner --yes --detach --format=json" />
-      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner\"" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"source\"\\s*:\\s*\\{\\s*\"kind\"\\s*:\\s*\"recipe\"\\s*,\\s*\"ref\"\\s*:\\s*\"\\./tool-runner\"\\s*\\}" } }} />
     </Step>
     <Step name="refuse-untrusted-recipe-ts">
       <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --format=json" expectExit={1} />

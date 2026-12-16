@@ -52,6 +52,18 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
+### Check app status in a browser
+
+Run `lando info --web` from the app directory on your host to open a snapshot alongside the usual terminal output. Check the status and reported health of `app` and `db`. The [readiness policy](../services/wait-for-your-app.mdx) tells you what Lando checks at startup, not whether the service is ready now.
+
+If your app publishes a web address, follow a link in the report to visit it. The report leaves out addresses with paths, queries, or credentials. For a route like `/shop`, check the full URL in the terminal instead.
+
+Next time you start the app, use `lando start --web` to see the result in a browser tab. The tab refreshes for up to 10 minutes while it waits for startup to finish or fail. Neither report keeps watching the app. Run `lando info --web` again for a fresh snapshot.
+
+Lando saves each report as a private HTML file in your local cache. It doesn't run a dashboard server. When you use `--web` again, Lando removes unchanged reports at least 24 hours old.
+
+Lando prints the file path on stderr so you can open it yourself if no browser opens. If Lando can't save the report safely, it warns you and continues in the terminal. Omit `--web` in scripts. Lando rejects it with machine-readable output such as `--format=json` before starting the app.
+
 ## Work inside the app
 
 Run one-off commands in a service, or open a shell:
@@ -491,6 +503,45 @@ See [Set the signal and grace period](../services/stop-cleanly.mdx#set-the-signa
         <Verify command={`lando info --jq '.result.services[] | select(.service == "extra") | has("stop")'`} expect={{ stdout: { regex: "^\\s*false\\s*$" } }} />
       </Step>
     </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+### Check restarts and the last start time
+
+`lando info --format=json` reports how many times the container runtime restarted each service under its `restart:` policy (`result.services[].restartCount`) and when the current container last started (`result.services[].startedAt`). Use them to spot a worker that keeps crashing while `lando info` still says `running`. Take this service:
+
+```yaml fixture="app-lifecycle-restarts/.lando.yml"
+name: app-lifecycle-restarts
+services:
+  worker:
+    type: lando
+    image: docker.io/library/busybox:1.37
+    command: sleep 3600
+    restart: unless-stopped
+```
+
+After the worker's process exits and the runtime restarts the container once, ask `info` for the observed values:
+
+```sh
+lando info --jq '.result.services[] | select(.service == "worker") | [.restartCount, .startedAt]'
+```
+
+The result is a two-element list with `restartCount` set to `1` and `startedAt` set to the container's start time in UTC. `restartCount` counts restarts the runtime performed under the service's restart policy. It's `0` when the runtime hasn't restarted the container. Either field is absent when there's no container yet or the runtime didn't report a usable value. The count is the runtime's own: `lando stop` keeps it, and `lando start` or `lando restart` resets it to `0` when it starts the container again, on Podman and Docker alike. `startedAt` changes on every start, including a manual restart.
+
+The human `lando info` view adds a `restarts` row only when the count is above zero. JSON and `--jq` include `restartCount` and `startedAt` when they were observed.
+
+  <Scenario id="info-restart-fields" layer="e2e" timeout={300000} render={false} reason="Info reports the observed restart count and start time of a live service container">
+    <Step name="start">
+      <UseFixture name="app-lifecycle-restarts" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="observe">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .restartCount'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | has("startedAt")'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />

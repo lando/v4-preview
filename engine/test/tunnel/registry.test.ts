@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,13 +7,21 @@ import { makeLandoPaths } from "@lando/paths";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AppId, ServiceName, type TunnelSession } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
-import { encodeFrame } from "@lando/state-store/codec";
+import { encodeFrame, readFrame } from "@lando/state-store/codec";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { reconcileTunnelRegistry, recordTunnelSession } from "../../src/tunnel/registry.ts";
-import { TUNNEL_REGISTRY_VERSION, migrateTunnelRegistryEntries } from "../../src/tunnel/registry-migrate.ts";
+import {
+  reconcileTunnelRegistry,
+  recordTunnelSession,
+  removeTunnelSession,
+} from "../../src/tunnel/registry.ts";
+import {
+  TUNNEL_REGISTRY_VERSION,
+  TunnelRegistryEntries,
+  migrateTunnelRegistryEntries,
+} from "../../src/tunnel/registry-migrate.ts";
 
 const stateStoreLayer = Layer.merge(
   StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer)),
@@ -146,6 +155,75 @@ describe("tunnel registry liveness", () => {
       });
     },
   );
+});
+
+describe("targeted tunnel registry mutations", () => {
+  const survivor = sampleSession();
+  const target = sampleSession({ id: "tun_target" });
+
+  const setup = async (dataRoot: string, cacheRoot: string) => {
+    const fixture = join(import.meta.dir, "fixtures", "register-tunnel-sessions.ts");
+    const child = Bun.spawn([process.execPath, fixture, JSON.stringify([survivor, target])], {
+      env: { ...process.env, LANDO_USER_DATA_ROOT: dataRoot, LANDO_USER_CACHE_ROOT: cacheRoot },
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect({ exitCode, stderr }).toMatchObject({ exitCode: 0 });
+
+    const registryPath = join(dataRoot, "tunnels", "registry.bin");
+    const readEntries = async () => {
+      const frame = readFrame("binary", await readFile(registryPath));
+      expect(frame.version).toBe(TUNNEL_REGISTRY_VERSION);
+      return Schema.decodeUnknownSync(TunnelRegistryEntries)(frame.readPayload());
+    };
+    const entries = await readEntries();
+    const survivorEntry = entries.find((entry) => entry.session.id === survivor.id);
+    assert.ok(survivorEntry, "The child must register the unrelated session before exiting");
+    expect(survivorEntry).toMatchObject({ session: { detached: true }, pid: child.pid });
+    expect(entries.find((entry) => entry.session.id === target.id)).toMatchObject({ pid: child.pid });
+
+    const dir = makeLandoPaths().tunnelRunDir;
+    const survivorPaths = [join(dir, `${survivor.id}.json`), join(dir, `${survivor.id}.pid`)];
+    const readSurvivorFiles = () => Promise.all(survivorPaths.map((path) => readFile(path)));
+    const survivorFiles = await readSurvivorFiles();
+    return { readEntries, readSurvivorFiles, survivorEntry, survivorFiles, dir };
+  };
+
+  test("register preserves an unrelated detached row after its registrant exits", async () => {
+    await withTempRoots(async ({ dataRoot, cacheRoot }) => {
+      const fixture = await setup(dataRoot, cacheRoot);
+      const replacement = { ...target, startedAt: "2026-01-02T00:00:00.000Z" };
+      await Effect.runPromise(recordTunnelSession(replacement).pipe(Effect.provide(stateStoreLayer)));
+
+      const entries = await fixture.readEntries();
+      expect(entries.find((entry) => entry.session.id === survivor.id)).toEqual(fixture.survivorEntry);
+      expect(await fixture.readSurvivorFiles()).toEqual(fixture.survivorFiles);
+      expect(entries).toHaveLength(2);
+      expect(entries.find((entry) => entry.session.id === target.id)).toMatchObject({
+        session: { startedAt: replacement.startedAt },
+        pid: process.pid,
+      });
+      expect(await Bun.file(join(fixture.dir, `${target.id}.json`)).json()).toMatchObject({
+        session: { startedAt: replacement.startedAt },
+        pid: process.pid,
+      });
+      expect(await Bun.file(join(fixture.dir, `${target.id}.pid`)).text()).toBe(`${process.pid}\n`);
+    });
+  }, 20_000);
+
+  test("remove preserves an unrelated detached row after its registrant exits", async () => {
+    await withTempRoots(async ({ dataRoot, cacheRoot }) => {
+      const fixture = await setup(dataRoot, cacheRoot);
+      await Effect.runPromise(removeTunnelSession(target.id).pipe(Effect.provide(stateStoreLayer)));
+
+      const entries = await fixture.readEntries();
+      expect(entries).toEqual([fixture.survivorEntry]);
+      expect(await fixture.readSurvivorFiles()).toEqual(fixture.survivorFiles);
+      expect(await Bun.file(join(fixture.dir, `${target.id}.json`)).exists()).toBe(false);
+      expect(await Bun.file(join(fixture.dir, `${target.id}.pid`)).exists()).toBe(false);
+    });
+  }, 20_000);
 });
 
 describe("tunnel registry version migration", () => {

@@ -8,6 +8,7 @@ import {
   SUPPORTED_PHP_VERSIONS,
   phpImageFor,
 } from "../plugins/service-lando/src/services/default-images.ts";
+import { DESKTOP_IMAGE } from "../plugins/service-lando/src/services/desktop.ts";
 import { DEFAULT_IMAGE as LOCALSTACK_IMAGE } from "../plugins/service-lando/src/services/localstack.ts";
 import { MAILHOG_IMAGE } from "../plugins/service-lando/src/services/mailhog.ts";
 import { DEFAULT_IMAGE as MEMCACHED_IMAGE } from "../plugins/service-lando/src/services/memcached.ts";
@@ -16,6 +17,7 @@ import { DEFAULT_IMAGE as VALKEY_IMAGE } from "../plugins/service-lando/src/serv
 
 export const STOCK_DEFAULT_SERVICE_IMAGES: Readonly<Record<string, string>> = {
   apache: APACHE_IMAGE,
+  desktop: DESKTOP_IMAGE,
   localstack: LOCALSTACK_IMAGE,
   mailhog: MAILHOG_IMAGE,
   mailpit: MAILPIT_IMAGE,

@@ -1,9 +1,10 @@
-import { sep } from "node:path";
-import { sha256Hex } from "@lando/sdk/digest";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { Schema } from "effect";
 import { batchError } from "./batch-error.ts";
 import {
   type BatchEntry,
+  type BatchJournal,
   type BatchReadCondition,
   type DirectoryPolicy,
   ExpectedBefore,
@@ -53,6 +54,50 @@ export interface PlannedBatchEntry {
 
 const toBytes = (content: string | Uint8Array): Uint8Array =>
   typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
+
+const createEntry = (
+  path: string,
+  bytes: Uint8Array,
+  mode: number | undefined,
+  index: number,
+): BatchEntry => ({
+  path,
+  kind: "create",
+  before: { present: false },
+  after: { present: true, digest: sha256Hex(bytes), mode: mode ?? 0o644 },
+  stageFile: `${index}.stage`,
+});
+
+/** Match a create-only plan for a formerly empty tree, without consulting its
+ * now partially published files. Recovery still verifies the actual entries. */
+export const matchesEmptyCreateIntent = (journal: BatchJournal, request: BatchRequest): boolean => {
+  if (
+    journal.root !== request.appRoot ||
+    (request.readConditions?.length ?? 0) !== 0 ||
+    journal.readConditions.length !== 0 ||
+    journal.entries.length !== request.operations.length
+  )
+    return false;
+
+  const directories = new Set<string>();
+  for (const [index, op] of request.operations.entries()) {
+    if (op.kind !== "create" || isAbsolute(op.path)) return false;
+    const path = relative(request.appRoot, resolve(request.appRoot, op.path));
+    if (!path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return false;
+    if (
+      canonicalJson(journal.entries[index]) !==
+      canonicalJson(createEntry(path, toBytes(op.content), op.mode, index))
+    )
+      return false;
+    for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) directories.add(parent);
+  }
+
+  return (
+    journal.directoryPolicy.length === directories.size &&
+    journal.directoryPolicy.every(({ path }) => directories.delete(path)) &&
+    directories.size === 0
+  );
+};
 
 export const verifyReadConditions = async (input: {
   readonly root: string;
@@ -114,13 +159,7 @@ export const planBatch = async (
       }
       const afterBytes = toBytes(op.content);
       planned.push({
-        entry: {
-          path: resolved.normalizedRelative,
-          kind: "create",
-          before: { present: false },
-          after: { present: true, digest: sha256Hex(afterBytes), mode: op.mode ?? 0o644 },
-          stageFile: `${planned.length}.stage`,
-        },
+        entry: createEntry(resolved.normalizedRelative, afterBytes, op.mode, planned.length),
         beforeBytes: new Uint8Array(),
         afterBytes,
       });
@@ -178,9 +217,14 @@ export const planBatch = async (
     });
   }
 
-  const allPaths = [...seenTargets];
-  if (allPaths.some((p) => allPaths.some((o) => o !== p && o.startsWith(`${p}${sep}`)))) {
-    throw batchError("path", "prepare");
+  for (const target of seenTargets) {
+    for (
+      let parent = dirname(target);
+      parent !== root && parent !== dirname(parent);
+      parent = dirname(parent)
+    ) {
+      if (seenTargets.has(parent)) throw batchError("path", "prepare");
+    }
   }
   return { entries: planned, directoryPolicy };
 };

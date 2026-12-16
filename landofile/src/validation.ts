@@ -109,6 +109,18 @@ export const landofileValidationError = (
   });
 };
 
+const authoredValueAt =
+  (provenance: LandofileProvenance) =>
+  (path: ValidationIssuePath): unknown => {
+    const source = getExactLandofileValueSource(provenance, path);
+    const document = provenance.documents.find(
+      (candidate) => candidate.file === source?.file && candidate.layer === source.layer,
+    );
+    return document === undefined || source === undefined
+      ? undefined
+      : valueAtPath(document.document, source.path);
+  };
+
 export const validationErrorFromCause = (
   file: string,
   parsed: unknown,
@@ -120,7 +132,9 @@ export const validationErrorFromCause = (
   const origins = provenance === undefined ? undefined : provenance.origins;
   const issues = (
     Schema.isSchemaError(cause)
-      ? landofileIssuesFromSchema(cause.issue, parsed)
+      ? landofileIssuesFromSchema(cause.issue, parsed, {
+          ...(provenance === undefined ? {} : { authoredValueAt: authoredValueAt(provenance) }),
+        })
       : validationIssuesFromCause(cause, { fallback: "Invalid Landofile." })
   ).map((issue) => ({
     ...issue,

@@ -35,9 +35,9 @@ const buildWithInspection = (
       "@lando/core/service-features": {
         buildSteps: [
           {
-            id: "lando.boot",
+            id: "root-setup",
             phase: "build",
-            command: "mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs",
+            command: "mkdir -p /opt/app/cache",
             user: "root",
           },
         ],
@@ -124,9 +124,7 @@ describe("inherited image user inspection through artifact builds", () => {
     const dockerfile = await dockerfileFor(user);
 
     // Then
-    expect(dockerfile).toBe(
-      `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER ${user}\n`,
-    );
+    expect(dockerfile).toBe(`FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER ${user}\n`);
   });
 
   test.each([undefined, "", "root"])(
@@ -136,7 +134,7 @@ describe("inherited image user inspection through artifact builds", () => {
       const dockerfile = await dockerfileFor(user);
 
       // Then
-      expect(dockerfile).toBe(`FROM ${baseTag}\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\n`);
+      expect(dockerfile).toBe(`FROM ${baseTag}\nRUN mkdir -p /opt/app/cache\n`);
     },
   );
 

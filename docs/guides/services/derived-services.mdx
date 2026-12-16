@@ -70,13 +70,15 @@ In an existing app, add only the `worker` block under `services`. Replace `web` 
 
 Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a nonempty argument list such as `[node, worker.js]` to run without a shell. It replaces the whole process, including the image's entrypoint. The only other setting that changes how the worker runs is `restart`.
 
+When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source. The worker stops with its source's `stop_signal` and `stop_grace_period`, so set them on the source service. The worker can't set its own.
+
 Keep `environment` and `build` on the source service. The worker uses the same user, working directory and environment, including secrets, but its `LANDO_SERVICE_NAME` is `worker`. It joins the same networks without taking the source's aliases, ports, routes or health checks. If Lando warns about a shared setting, fix it on the source service, even if you started only the worker.
 
 Sharing a dependency directory like `node_modules` doesn't install packages or repeat the source's `build.app` steps. If a module is missing, run your project's usual install in the source service.
 
 You can't derive a worker from a service with [`build.prepare` steps](./build-steps.mdx). The [preparation job is tied to the original service](https://github.com/lando/v4-preview/issues/3593). If the setup only changes the image, move it to `build.artifact`. If it needs your project mounted, define the worker as a separate service with its own setup instead of using `from`.
 
-For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx).
+For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx). For a Node queue worker, see [Run a BullMQ worker on Node](./node-bullmq-worker.mdx).
 
 <Guide>
   <Scenario id="worker-config" render={false} reason="Check the source reference and the worker's planned Node dependency volume before starting either service">
@@ -89,6 +91,13 @@ For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx).
     <Hidden reason="Reject a non-string source at the field the author needs to fix">
       <Step name="invalid-source">
         <Verify command={`lando app:config set services.worker.from true --type yaml --dry-run --jq '.error.issues[0].path | join(".")'`} expectExit={1} expect={{ stdout: "services.worker.from\n" }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Supervise the worker command with the stop settings it inherits from its source">
+      <Step name="inherited-stop">
+        <Verify command={`lando app:config set services.worker.stop_grace_period 30s --dry-run --jq '.error.issues[0] | .reason + " " + (.path | join("."))'`} expectExit={1} expect={{ stdout: "derived-service.override services.worker.stop_grace_period\n" }} />
+        <Run command="lando app:config:set services.web.stop_grace_period 30s" />
+        <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | .createConfig | "\\(.entrypointSource) \\(.stop.signal) \\(.stop.gracePeriodSeconds) \\(.stop.enforcedBy)"'`} expect={{ stdout: "supervised SIGTERM 30 lando-service-run\n" }} />
       </Step>
     </Hidden>
     <Hidden reason="Report inherited settings once at their editable paths, even on a worker-only start">

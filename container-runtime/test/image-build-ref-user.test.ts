@@ -30,9 +30,9 @@ const plan = (withRootStep: boolean): AppPlan => {
         buildSteps: withRootStep
           ? [
               {
-                id: "lando.boot",
+                id: "root-setup",
                 phase: "build",
-                command: "mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs",
+                command: "mkdir -p /opt/app/cache",
                 user: "root",
               },
               { id: "later", phase: "build", command: "compile-as-app" },
@@ -113,7 +113,7 @@ test("materializes a digest-pinned base before inherited-user inspection", async
   ]);
   expect(first.dockerfiles).toEqual([
     "FROM debian:12@sha256:resolved-parent\n",
-    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER runtime-only\nRUN compile-as-app\n`,
+    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER runtime-only\nRUN compile-as-app\n`,
   ]);
   expect(first.dockerfiles[1]?.match(/^USER .+$/gmu)?.at(-1)).toBe(`USER ${runtimeUser}`);
   expect(repeated).toEqual(first);
@@ -126,7 +126,7 @@ test("distinguishes root with a group and restores the final service user", asyn
   // Then
   expect(result.dockerfiles).toEqual([
     "FROM debian:12@sha256:resolved-parent\n",
-    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER runtime-only\nRUN compile-as-app\n`,
+    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER runtime-only\nRUN compile-as-app\n`,
   ]);
   expect(result.dockerfiles[0]).not.toContain("USER");
   expect(result.dockerfiles[1]?.match(/^USER .+$/gmu)).toEqual(["USER root", `USER ${runtimeUser}`]);

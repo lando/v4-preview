@@ -52,6 +52,7 @@ import { ScheduleJob } from "./schedule.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import {
   AdminerServiceConfig,
+  DesktopServiceConfig,
   DotnetServiceConfig,
   LocalStackServiceConfig,
   MailhogServiceConfig,
@@ -101,6 +102,7 @@ const schemaRegistry = <const Name extends string>(
 
 const catalogServiceSchemaRegistry = schemaRegistry({
   AdminerServiceConfig,
+  DesktopServiceConfig,
   DotnetServiceConfig,
   LocalStackServiceConfig,
   MailhogServiceConfig,

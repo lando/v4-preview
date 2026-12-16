@@ -394,7 +394,6 @@
           }
         ],
         "serviceFeatures": [
-          "lando.boot",
           "lando.user-id",
           "lando.gpg-agent",
           "lando.storage",
@@ -408,6 +407,7 @@
           "lando.user",
           "service-lando.apache",
           "service-lando.compose",
+          "service-lando.desktop",
           "service-lando.dotnet",
           "service-lando.elasticsearch",
           "service-lando.go",
@@ -443,6 +443,7 @@
         "serviceTypes": [
           "apache",
           "compose",
+          "desktop",
           "dotnet",
           "dotnet:8.0",
           "dotnet:9.0",

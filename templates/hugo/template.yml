@@ -1,0 +1,13 @@
+id: hugo
+title: Hugo site
+description: Create a theme-free Hugo starter site.
+version: 0.1.0
+rules:
+  - match: archetypes/default.md
+    render: false
+  - match: layouts/*.html
+    render: false
+steps:
+  - files: {}
+  - message: 'With Hugo Extended 0.167.0 installed on your host, run hugo server from the site directory.'
+  - message: 'Otherwise, run lando init . --recipe hugo --yes in the site directory, then run lando start with a configured provider.'

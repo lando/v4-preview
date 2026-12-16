@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
 import { AppId, appIdentityKey } from "@lando/sdk/schema";
@@ -31,15 +32,15 @@ describe("router selection at bootstrap", () => {
   });
 
   test("#2138 an unselectable router withdraws an owner's persisted routes through the installed Traefik router", async () => {
-    // Given: a persisted Traefik route file for an app while the configured router is not installed.
+    const dataRoot = await mkdtemp(join(tmpdir(), "lando-router-selection-"));
+    onTestFinished(() => rm(dataRoot, { recursive: true, force: true }));
     const runtime = makeLandoRuntime({
       bootstrap: "app",
-      config: { defaultRouterService: "missing" },
+      config: { defaultRouterService: "missing", userDataRoot: dataRoot },
       configSources: { user: false, env: false },
     });
     const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };
 
-    // When: the owner's routes are withdrawn through the runtime router.
     const { file, reason, removed } = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -61,7 +62,6 @@ describe("router selection at bootstrap", () => {
       ),
     );
 
-    // Then: the router stays unavailable, yet the persisted route file is gone.
     expect({ reason, removed, persisted: existsSync(file) }).toEqual({
       reason: "missing",
       removed: Result.succeed(undefined),

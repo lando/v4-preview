@@ -22,6 +22,7 @@ import {
 import { createConfigFields } from "./info-create-config-render.ts";
 import { fileSyncSection, plainFileSyncLines } from "./info-file-sync-render.ts";
 import { probeFields } from "./info-probes-render.ts";
+import { restartFields } from "./info-restart-render.ts";
 import { stopFields } from "./info-stop-render.ts";
 import { homeFields, plainStorageRows, storageFields, storageRemedy } from "./info-storage-render";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
@@ -142,6 +143,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
         ...planMetadataFields(service),
         ...probeFields(service),
         ...stopFields(service),
+        ...restartFields(service),
         ...(service.url === undefined ? [] : [{ label: "URL", value: service.url }]),
         ...addressFields(service),
         ...storageFields(service),
@@ -280,7 +282,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
     const metadataRows = planMetadataFields(service).map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
-    const probes = [...probeFields(service), ...stopFields(service)].map(
+    const observed = [...probeFields(service), ...stopFields(service), ...restartFields(service)].map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
     const createRows = createConfigFields(service).map(
@@ -293,7 +295,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
       ...plainRoutePatternRows(service),
       ...urlRows,
       ...metadataRows,
-      ...probes,
+      ...observed,
       ...plainStorageRows(service),
       ...homeRows,
       ...logRows,

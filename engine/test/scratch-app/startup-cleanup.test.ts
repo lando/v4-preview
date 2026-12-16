@@ -182,6 +182,28 @@ test("scratch interruption during apply reaps the acquiring instance", async () 
       // Then the failure boundary reaps once and preserves the interruption and source.
       expect(Exit.isFailure(exit)).toBe(true);
       if (Exit.isFailure(exit)) expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+      const lifecycle = f.events.map(({ _tag }) => _tag);
+      const nested = [
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
+        "pre-scratch-destroy",
+        "pre-scratch-stop",
+        "pre-stop",
+        "post-stop",
+        "post-scratch-stop",
+        "pre-destroy",
+        "post-destroy",
+        "post-scratch-destroy",
+      ];
+      expect(lifecycle.filter((tag) => nested.includes(tag))).toEqual(nested);
+      expect(lifecycle).not.toContain("post-scratch-start");
+      expect(lifecycle).not.toContain("post-start");
+      expect(lifecycle).not.toContain("post-app-start");
+      expect(lifecycle).not.toContain("post-scratch-acquire");
       expect(f.destroyed).toHaveLength(1);
       expect(f.entries.size).toBe(0);
       expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
@@ -239,3 +261,40 @@ test.each([false, true])(
     );
   },
 );
+
+test("real scratch acquisition brackets materialization and app startup exactly once", async () => {
+  await withStartupFixture(
+    { inspect: running, exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
+    async (f) => {
+      const handle = await Effect.runPromise(
+        Effect.gen(function* () {
+          const handle = yield* acquire({ detached: true });
+          const scratch = yield* ScratchAppService;
+          expect(yield* scratch.start(handle.id)).toEqual(handle);
+          return handle;
+        }).pipe(Effect.scoped, Effect.provide(f.layer)),
+      );
+      const bracket = [
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
+        "post-app-start",
+        "post-start",
+        "post-scratch-start",
+        "post-scratch-acquire",
+      ];
+      expect(f.events.map(({ _tag }) => _tag).filter((tag) => bracket.includes(tag))).toEqual(bracket);
+      expect(f.events.find(({ _tag }) => _tag === "post-scratch-acquire")).toMatchObject({
+        scope: "scratch",
+        app: handle.app,
+        reason: "acquire",
+        source: { kind: "fork" },
+        isolate: "cwd",
+        detached: true,
+      });
+    },
+  );
+});

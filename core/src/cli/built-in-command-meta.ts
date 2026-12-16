@@ -177,6 +177,10 @@ const TEMPLATE_FLAGS = {
   "no-interactive": Flags.boolean({ description: "Never prompt for missing answers." }),
 };
 
+const WEB_REPORT_FLAG = Flags.boolean({
+  description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
+});
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -503,6 +507,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Inspect a specific planned service (repeatable).",
         multiple: true,
       }),
+      web: WEB_REPORT_FLAG,
     },
   },
   {
@@ -809,7 +814,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park]",
+    usage: "[--service SERVICE] [--park] [--web]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
@@ -822,6 +827,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.",
       }),
+      web: WEB_REPORT_FLAG,
     },
   },
   {
@@ -930,7 +936,8 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     args: {
       template: Args.string({
-        description: "Local directory or Git locator with optional ref and subdirectory.",
+        description:
+          "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
         ignoreStdin: true,
       }),
       destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
@@ -1745,43 +1752,6 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
-    id: "meta:plugin:new",
-    namespace: "meta",
-    summary: "Scaffold a new plugin from a built-in template (authoring command).",
-    bootstrap: "minimal",
-    topLevelAlias: false,
-    args: {
-      name: Args.string({ description: "New plugin package name.", required: false }),
-      destination: Args.string({ description: "Destination directory.", required: false }),
-    },
-    flags: {
-      template: Flags.string({
-        description: "Bundled plugin template id.",
-        options: [
-          "service-type",
-          "provider",
-          "tooling-engine",
-          "template-engine",
-          "route-filter",
-          "config-translator",
-          "recipe",
-          "bare",
-        ],
-      }),
-      cspace: Flags.string({ description: "Contribution namespace used by the scaffold." }),
-      description: Flags.string({ description: "Plugin description." }),
-      answer: Flags.string({
-        description: "Scaffold answer in key=value form (repeatable).",
-        multiple: true,
-      }),
-      answers: Flags.string({ description: "Path to a JSON answers file." }),
-      "no-interactive": Flags.boolean({
-        description: "Never prompt; name, template, cspace, and description must be supplied.",
-        default: false,
-      }),
-    },
-  },
-  {
     id: "meta:plugin:publish",
     namespace: "meta",
     summary: "Publish the current plugin (authoring command).",
@@ -1889,7 +1859,12 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:describe"],
-    args: { template: Args.string({ description: "Local template directory.", ignoreStdin: true }) },
+    args: {
+      template: Args.string({
+        description: "Bundled template ID or local template directory.",
+        ignoreStdin: true,
+      }),
+    },
   },
   {
     id: "meta:templates:validate",
@@ -1901,7 +1876,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     strict: false,
     tail: "none",
     args: {
-      template: Args.string({ description: "Local template directory.", ignoreStdin: true }),
+      template: Args.string({
+        description: "Bundled template ID or local template directory.",
+        ignoreStdin: true,
+      }),
       destination: Args.string({ description: "Output directory.", ignoreStdin: true }),
     },
     flags: TEMPLATE_FLAGS,

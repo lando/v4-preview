@@ -48,6 +48,17 @@ An invalid value within an include declaration points at that value. For example
 
 Env-file findings point to the configuration entry that declared the file. Their messages name the resolved env-file path and, for syntax and literal warnings, its line number. Warnings stay in `violations` with `severity: "warning"`; they leave `valid` true when no errors exist. Env-file values are never interpolated. See [Quote env file values](./env-overrides.mdx#quote-env-file-values) for quoting rules and fixes.
 
+### Bare variables copied from Compose
+
+Compose expands `$NAME` anywhere in its file. Lando doesn't, so a value copied from a Compose file keeps the literal text. [`landofile.literal-shell-parameter`](../../reference/config-lint-rules.mdx#landofile-literal-shell-parameter) warns in two places:
+
+- **A free-form value that is exactly `$NAME`.** This covers a service `environment` or `labels` value or `KEY=value` entry, a tooling, tooling var, or event step `env` value, and a `build.args` entry. `DB_HOST: $DB_HOST` gets the fix `DB_HOST: "{{ env.DB_HOST }}"`, and `- DB_HOST=$DB_HOST` gets `- "DB_HOST={{ env.DB_HOST }}"`.
+- **A `$NAME` anywhere in a service field that names an image, a user, a path, a port, or a host.** The fix rewrites the whole value: `image: node:$NODE_VERSION` becomes `image: "node:{{ env.NODE_VERSION }}"`, and a `volumes` or `ports` entry gets the same kind of rewrite. A leading `$PWD` that starts an env file path or a bind mount's host path becomes the app directory: `- $PWD/data:/data` becomes `- "./data:/data"`.
+
+Include the quotes so YAML reads the expression as a string. When the field also rejects the text and the error's fix is the same rewrite, as for `user: "$UID:$GID"` or a `ports` entry such as `"$PORT:80"`, lint reports only the error. Another error at that field keeps the warning beside it.
+
+Lint checks locally authored Landofile YAML, including local Landofile fragments, but not Compose files, env files, TypeScript, YAML with a template directive, or user-profile and remote includes. It points to the value as written, even if another layer replaces it. It doesn't flag a command, which its shell expands (`command: echo $HOME`), Compose's `$$` escape, a value that already holds a `{{ }}` expression, a `$` inside a longer environment or label value, such as `GREETING: "hi $HOME"`, a password, or an htpasswd hash, or file content under `mounts`. This warning alone leaves `valid` true and exits `0`.
+
 ## Keep local overrides out of Git
 
 `lando app:config:lint` checks each `.lando.local.yml`, `.lando.local.ts`, `.lando.user.yml`, and `.lando.user.ts` in the app directory, even when the app is in a subdirectory of a repository. A `landofile.local-override-git` warning names the file in `source.file`. Use its `reason` to choose the fix:

@@ -242,7 +242,6 @@ describe("PHP xdebug option", () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: false, xdebug: true }));
 
     expect(steps.map(({ id }) => id)).toEqual([
-      "lando.boot:scaffold",
       "service-lando.php:baseline",
       "service-lando.php:prerequisites",
       "service-lando.php:xdebug",
@@ -298,7 +297,7 @@ describe("PHP xdebug option", () => {
     const plan = await composePhpPlan({ image: "registry.example.com/php:8.2-custom", xdebug: true });
     const resolution = await resolvePhp({ image: "registry.example.com/php:8.2-custom", xdebug: true });
 
-    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual(["lando.boot:scaffold"]);
+    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual([]);
     expect(plan.environment.XDEBUG_MODE).toBeUndefined();
     expect(plan.environment.XDEBUG_CONFIG).toBe(
       `client_host=${PHP_XDEBUG_CLIENT_HOST} client_port=${PHP_XDEBUG_PORT}`,

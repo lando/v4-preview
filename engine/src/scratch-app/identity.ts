@@ -1,5 +1,5 @@
 import { basename, dirname, join } from "node:path";
-import { AbsolutePath, type AppPlanBase } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, type LoadScopedLandofile } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 
 export const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
@@ -11,6 +11,13 @@ export const isCanonicalScratchId = (id: string): boolean => CANONICAL_SCRATCH_I
 /** Reject ids that `join` could use to escape `<userDataRoot>/scratch/<id>/`. */
 export const isUnsafeScratchId = (id: string): boolean =>
   id.length === 0 || /[/\\\0]/u.test(id) || /^\.+$/u.test(id);
+
+/** Project the scratch identity for planning and replay without changing the retained load. */
+export const scratchNamedLandofile = (landofile: LoadScopedLandofile, id: string): LoadScopedLandofile => ({
+  ...landofile,
+  document: { ...landofile.document, name: id },
+  pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
+});
 
 export type ScratchPaths = {
   readonly instanceRoot: AbsolutePath;

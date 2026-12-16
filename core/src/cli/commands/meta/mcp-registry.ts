@@ -68,6 +68,10 @@ export const mcpRegistryFromBuiltIns = (
     if (isAppConfigMcpUnsafeId(spec.id) && spec.id !== "app:config") return [];
     if (spec.id === "app:config")
       return appConfigMcpSpecs.map((spec: LandoCommandSpec) => ({ spec, kind: "command" as const }));
+    if ((spec.id === "app:start" || spec.id === "app:info") && spec.flags !== undefined) {
+      const { web: _web, ...flags } = spec.flags;
+      return [{ spec: { ...spec, flags }, kind: "command" }];
+    }
     return [{ spec: spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec, kind: "command" }];
   }),
 });

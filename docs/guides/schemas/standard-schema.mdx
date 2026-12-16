@@ -66,6 +66,14 @@ expression belongs there:
 | boolean, number, list, or object field | the literal type, or one `{{ ... }}` with no text around it |
 | any field | nothing else: `packageCache: maybe` and `httpPort: abc` fail |
 
+A bare `$NAME` is plain text at every field. It passes at a text field and
+fails at a typed one: `init: $INIT` is the string `$INIT`, which a boolean
+field doesn't accept. Read the host value with `{{ boolean(env.INIT) }}`.
+
+Values under `recipe:` are recorded data, not expressions, so they pass as
+written: a recorded answer such as `site: "{{ docs }}"` under
+`recipe.options` is the text `{{ docs }}`.
+
 At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `{{-` / `-}}` inside the braces is still whole. Plan-time scopes (`app`,
@@ -210,6 +218,58 @@ expect(("issues" in result && result.issues ? result.issues : []).map((issue) =>
   'Expression calls unknown helper "lowr".',
   'Unsupported shell parameter operator ":=".',
 ]);`}
+        />
+      </Step>
+    </Hidden>
+    <Hidden reason="Regression for #3201: bare $NAME is plain text, so a typed field refuses it">
+      <Step name="read-bare-shell-parameter-as-text">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const validate = (web: Record<string, unknown>) =>
+  Effect.promise(async () =>
+    LandofileStandardSchema["~standard"].validate({ name: "standard-demo", services: { web: { type: "node:22", ...web } } }),
+  );
+const text = yield* validate({ command: "echo $HOME" });
+expect("issues" in text && text.issues).toBeFalsy();
+expect("value" in text ? text.value : undefined).toMatchObject({ services: { web: { command: "echo $HOME" } } });
+const typed = yield* validate({ init: "$INIT" });
+const paths = ("issues" in typed && typed.issues ? typed.issues : []).map((issue) =>
+  (issue.path ?? []).map((segment) => (typeof segment === "object" ? segment.key : segment)),
+);
+expect(paths).toEqual([["services", "web", "init"]]);
+const read = yield* validate({ init: "{{ boolean(env.INIT) }}" });
+expect("issues" in read && read.issues).toBeFalsy();`}
+        />
+      </Step>
+    </Hidden>
+    <Hidden reason="Regression for #3200: recorded recipe answers pass as written">
+      <Step name="accept-recipe-answers-as-data">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const options = { site: "{{ docs }}", root: "$" + "{HOME}/site" };
+const result = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "standard-demo",
+    recipe: {
+      id: "demo",
+      version: "1.0.0",
+      producer: {
+        sourceKind: "bundled",
+        packageName: "@lando/recipe-demo",
+        recipeId: "demo",
+        manifestVersion: "1.0.0",
+        contentDigest: "sha256:" + "a".repeat(64),
+      },
+      options,
+    },
+  }),
+);
+expect("issues" in result && result.issues).toBeFalsy();
+expect("value" in result && result.value.recipe).toMatchObject({ options });`}
         />
       </Step>
     </Hidden>

@@ -4,7 +4,10 @@ import { expressionCauseText } from "@lando/sdk/expressions";
 import {
   SECRET_BINDING_SITES,
   SECRET_BINDING_SITES_SUGGESTION,
+  SECRET_LOWERED_COMMAND_SITES,
   eligibleBindingPath,
+  secretCommandBinding,
+  secretReferenceSite,
 } from "@lando/sdk/landofile";
 import { executionSiteAt } from "@lando/sdk/landofile/execution-sites";
 
@@ -114,13 +117,41 @@ test("the secret guide table matches the shipped binding sites in order", async 
   expect(guide, `Paste this binding-site table into the guide:\n${table}`).toContain(table);
 });
 
-test.each(SECRET_BINDING_SITES.map((site) => site.label.replaceAll("`", "")))(
-  "a refused secret reference names %s as a binding site",
-  (label) => {
-    // Given / When
-    const { suggestion } = expressionCauseText({ _tag: "SecretNotAdmitted" });
-    // Then: every site that binds secrets is named, so no binding site goes missing from the advice.
-    expect(suggestion).toBe(SECRET_BINDING_SITES_SUGGESTION);
-    expect(suggestion).toContain(label);
+test.each(SECRET_LOWERED_COMMAND_SITES.flatMap((site) => site.paths))(
+  "a reference in the command text at %s is lowered",
+  (pattern) => {
+    expect(secretReferenceSite(examplePath(pattern))).toBe("lowered-command");
   },
 );
+
+test.each([
+  [["tooling", "deploy", "cmd", 1]],
+  [["tooling", "deploy", "cmds", 0, "env", "TOKEN"]],
+  [["tooling", "deploy", "description"]],
+  [["services", "app", "command"]],
+  [["events", "post-start", 0, "task"]],
+] as const)("a reference outside the lowered command text at %j is not lowered", (path) => {
+  expect(secretReferenceSite(path)).not.toBe("lowered-command");
+});
+
+test.each(
+  [...SECRET_BINDING_SITES, ...SECRET_LOWERED_COMMAND_SITES].map((site) => site.label.replaceAll("`", "")),
+)("a refused secret reference names %s", (label) => {
+  // Given / When
+  const { suggestion } = expressionCauseText({ _tag: "SecretNotAdmitted" });
+  // Then: every site that admits a reference is named, so none goes missing from the advice.
+  expect(suggestion).toBe(SECRET_BINDING_SITES_SUGGESTION);
+  expect(suggestion).toContain(label);
+});
+
+test.each([
+  [["tooling", "deploy", "cmd"], ["tooling", "deploy", "env"], false],
+  [["tooling", "deploy"], ["tooling", "deploy", "env"], true],
+  [["tooling", "deploy", "cmds", 1], ["tooling", "deploy", "env"], false],
+  [["tooling", "deploy", "cmds", 1, "cmd"], ["tooling", "deploy", "cmds", 1, "env"], false],
+  [["tooling", "deploy", "vars", "token", "sh"], ["tooling", "deploy", "vars", "token", "env"], false],
+  [["events", "post-start", 0], ["events", "post-start", 0, "env"], true],
+  [["events", "post-start", 0, "defer"], ["events", "post-start", 0, "env"], false],
+] as const)("a secret in the command at %j binds through %j", (path, env, objectForm) => {
+  expect(secretCommandBinding(path)).toEqual({ env, objectForm });
+});

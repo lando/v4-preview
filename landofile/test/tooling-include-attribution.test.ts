@@ -322,3 +322,30 @@ describe("tooling include attribution", () => {
     ).toEqual(["canonical", "local"]);
   });
 });
+
+test.each([
+  ["authored", "$OTHER_MODE", true],
+  ["produced", "{{ env.LANDO_TEST_TOOLING_MODE }}", false],
+] as const)(
+  "offers a tooling include the literal-text repair only for %s text",
+  async (_label, value, repaired) => {
+    // Given
+    const previous = process.env.LANDO_TEST_TOOLING_MODE;
+    process.env.LANDO_TEST_TOOLING_MODE = "$OTHER_MODE";
+    try {
+      await write(".lando.yml", `name: demo\nincludes:\n${entry("./tasks.yml", "docs")}`);
+      await write("tasks.yml", `tooling:\n  task:\n    cmd: echo ok\n    whenStopped: "${value}"\n`);
+      // When
+      const error = await failure();
+      // Then
+      const issue =
+        "issues" in error ? error.issues.find(({ path }) => path.at(-1) === "whenStopped") : undefined;
+      expect(
+        issue?.suggestion?.includes('Write "{{ env.OTHER_MODE }}" to read the host value.') ?? false,
+      ).toBe(repaired);
+    } finally {
+      if (previous === undefined) delete process.env.LANDO_TEST_TOOLING_MODE;
+      else process.env.LANDO_TEST_TOOLING_MODE = previous;
+    }
+  },
+);

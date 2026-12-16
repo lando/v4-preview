@@ -1,3 +1,5 @@
+import { nodeWelcomeHelpers } from "../node-welcome.ts";
+
 export const MEAN_PACKAGE_JSON_TEMPLATE = `${JSON.stringify(
   {
     name: "{{ app.name }}",
@@ -19,7 +21,9 @@ const express = require("express");
 const app = express();
 const port = Number(process.env.PORT || 3000);
 
-app.get("/", function (_req, res) {
+app.get("/", function (req, res) {
+  res.vary("Accept");
+  if (acceptsHtml(req.headers.accept)) return res.type("text/html").send(welcomePage());
   res.type("text/plain").send("Hello from Lando\\n");
 });
 
@@ -36,4 +40,5 @@ const shutdown = function () {
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
-`;
+
+${nodeWelcomeHelpers("mean")}`;

@@ -1,0 +1,11 @@
+name: build-steps-catalog-image-live
+services:
+  cache:
+    type: redis
+  worker:
+    type: lando
+    image: docker.io/library/alpine:3.20
+    command: sleep infinity
+    build:
+      artifact:
+        - echo built > /opt/built-marker

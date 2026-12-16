@@ -68,7 +68,7 @@ test.each([
   ["unrecognized", "unknown"],
 ] as const)("Docker list normalizes engine state %s to %s", async (raw, expected) => {
   const provider = await Effect.runPromise(providerFor({}, raw));
-  const rows = await Effect.runPromise(provider.list({ app: plan.id }));
+  const rows = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   expect(rows.map((row) => row.status)).toEqual([expected]);
   // The list endpoint carries neither a healthcheck verdict nor an exit code.
   expect(rows[0]).not.toHaveProperty("health");
@@ -79,7 +79,7 @@ test.each([
 
 test("Docker list reports a row without a state as unknown instead of stopped", async () => {
   const provider = await Effect.runPromise(providerFor({}));
-  const rows = await Effect.runPromise(provider.list({ app: plan.id }));
+  const rows = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   expect(rows.map((row) => row.status)).toEqual(["unknown"]);
 });
 
@@ -113,6 +113,34 @@ test("Docker inspect reports a missing container as absent", async () => {
   const provider = await Effect.runPromise(providerFor(undefined, undefined, 404));
   const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
   expect(result).toMatchObject({ status: "absent", mounts: { status: "missing" } });
+  expect(result).not.toHaveProperty("restartCount");
+  expect(result).not.toHaveProperty("lastStartedAt");
+});
+
+test("Docker inspect reports the runtime's restart count and last start time", async () => {
+  // Given a container whose inspection reports both observed facts.
+  const provider = await Effect.runPromise(
+    providerFor({ Status: "running", StartedAt: "2026-11-23T21:00:10.5Z" }, undefined, 200, {
+      RestartCount: 4,
+    }),
+  );
+  // When
+  const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
+  // Then
+  expect(result.restartCount).toBe(4);
+  expect(result.lastStartedAt?.toISOString()).toBe("2026-11-23T21:00:10.500Z");
+});
+
+test("Docker inspect omits a malformed restart count", async () => {
+  // Given a container whose restart count is negative.
+  const provider = await Effect.runPromise(
+    providerFor({ Status: "running" }, undefined, 200, { RestartCount: -1 }),
+  );
+  // When
+  const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
+  // Then
+  expect(result.status).toBe("running");
+  expect(result).not.toHaveProperty("restartCount");
 });
 
 test("Docker list carries the mount table its inspection already read", async () => {
@@ -126,7 +154,7 @@ test("Docker list carries the mount table its inspection already read", async ()
     }),
   );
   // When its row is listed.
-  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   // Then the row proves what the container still mounts, so holder evidence need not guess.
   expect(row?.mounts).toEqual({
     status: "present",
@@ -144,7 +172,7 @@ test("Docker list inspects the listed container id, not its possibly reused name
     providerFor({}, undefined, 200, {}, { id: "cid-1", name: "/reused-name" }, paths),
   );
   // When its row is listed.
-  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   // Then the mount/publication inspection addressed the id the row reports.
   expect(row?.containerId).toBe("cid-1");
   expect(paths.at(-1)).toBe("/containers/cid-1/json");
@@ -168,7 +196,7 @@ test.each([
   const provider = await Effect.runPromise(
     makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
   );
-  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   const inspected = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
   for (const observed of [row, inspected]) {
     expect(observed?.status).toBe(listState);

@@ -1,6 +1,6 @@
 import { dirname, isAbsolute } from "node:path";
 import { ConfigExpressionError } from "@lando/sdk/errors";
-import { parseExpressionEither } from "@lando/sdk/expressions";
+import { parseLandofileValueEither } from "@lando/sdk/expressions";
 import {
   type ValueOrigins,
   isLandofileOverride,
@@ -109,9 +109,8 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
       const id = authoredSiteId(source);
       conditionIds.add(id);
       if (scope.pendingSites.some((site) => site.id === id)) continue;
-      const parsed = parseExpressionEither(target.value.when, {
+      const parsed = parseLandofileValueEither(target.value.when, {
         filePath: source.file,
-        bareShellParameters: "preserve",
       });
       if (Result.isFailure(parsed)) {
         recorder.record(
