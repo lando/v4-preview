@@ -351,7 +351,7 @@ rules:
 `;
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.issues).toEqual([
-    'questions[0].type: Expected "text" | "select" | "multiselect" | "confirm" | "number" | "path"',
+    'questions[0].type: Expected "text" | "select" | "multiselect" | "confirm" | "number" | "path" | "editor"',
     'rules[0].rennder: Expected no excess property. Did you mean "render"?',
   ]);
   expect(JSON.stringify(failure)).not.toContain("private-manifest-value");

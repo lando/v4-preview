@@ -1168,3 +1168,94 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }, 30_000);
 });
+
+test
+  .skipIf(process.platform === "win32")
+  .each(["accept", "editor failure", "default no", "no with --yes", "yaml", "json"] as const)(
+  "local editor questions require consent and clean up their buffer (%s)",
+  async (mode) => {
+    const failed = mode === "editor failure";
+    const machine = mode === "yaml" || mode === "json";
+    const decline = mode === "default no" || mode === "no with --yes";
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: notes
+    type: editor
+    message: Release notes
+    default: machine-default
+`);
+    await site.file("README.md.tmpl", "{{ answers.notes }}");
+    const editor = join(site.root, "test-editor");
+    const receipt = join(site.root, "editor-buffer-path");
+    await writeFile(
+      editor,
+      '#!/bin/sh\nset -eu\ntest "$PWD" = "$EXPECTED_CWD"\ntest ! -e site-news\n' +
+        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
+    );
+    await chmod(editor, 0o700);
+    const env = {
+      ...site.env,
+      LANDO_NO_OPENTUI_PROMPTS: "1",
+      VISUAL: editor,
+      EDITOR_RECEIPT: receipt,
+      EXPECTED_CWD: site.root,
+      EDITOR_FAIL: failed ? "1" : "0",
+    };
+    const args = ["create", "./starter", "site-news"];
+    const preview = await runCaptured(
+      [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
+      site.root,
+      env,
+    );
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    let output = "";
+    let confirmed = false;
+    let fellBack = false;
+    const outputFlags = mode === "yaml" ? ["--format=yaml"] : mode === "json" ? ["--format=json"] : [];
+    const proc = Bun.spawn({
+      cmd: [...cli, ...args, ...(machine || mode === "no with --yes" ? ["--yes"] : []), ...outputFlags],
+      cwd: site.root,
+      env,
+      terminal: {
+        cols: 100,
+        rows: 30,
+        data(terminal, data) {
+          output += new TextDecoder().decode(data);
+          if (!confirmed && output.includes("Open your configured editor")) {
+            confirmed = true;
+            terminal.write(mode === "default no" ? "\n" : decline || machine ? "n\n" : "y\n");
+          }
+          if (
+            !fellBack &&
+            ((failed && output.includes("Falling back to text input")) ||
+              (decline && output.match(/Release notes/g)?.length === 2))
+          ) {
+            fellBack = true;
+            terminal.write("fallback\n");
+          }
+        },
+      },
+    });
+    const deadline = setTimeout(() => proc.kill(), 15_000);
+    try {
+      expect(await proc.exited, output).toBe(0);
+    } finally {
+      clearTimeout(deadline);
+      proc.terminal?.close();
+    }
+    expect(confirmed, output).toBe(!machine);
+    expect(await Bun.file(join(site.destination, "README.md")).exists(), output).toBe(true);
+    expect(fellBack).toBe(failed || decline);
+    if (decline || machine) await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    else {
+      const buffer = await readFile(receipt, "utf8");
+      await expect(lstat(buffer)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe(
+      machine ? "machine-default" : failed || decline ? "fallback" : "first line\nsecond line\n",
+    );
+  },
+  30_000,
+);

@@ -269,6 +269,7 @@ interface MappedAnswers {
 // without an explicit valueType still use destination-relative path validation.
 const mappedValueTypes = {
   text: "string",
+  editor: "string",
   number: "number",
   confirm: "boolean",
   select: "choice",
@@ -281,10 +282,14 @@ const mappingValidation = (question: TemplateQuestion) => {
   return valueType === undefined ? question.validate : { ...question.validate, valueType };
 };
 
+type TemplatePromptInput = Effect.Success<ReturnType<typeof templateArguments>> & {
+  readonly editorCwd?: string;
+};
+
 const resolvePrompts = Effect.fnUntraced(function* (
   source: CompiledTemplateSource,
   base: Omit<TemplateScopes, "answers" | "values">,
-  input: Effect.Success<ReturnType<typeof templateArguments>>,
+  input: TemplatePromptInput,
   prefix?: string,
   mapped?: MappedAnswers,
 ) {
@@ -345,13 +350,42 @@ const resolvePrompts = Effect.fnUntraced(function* (
         address,
         "mapped",
       );
+    const canOfferEditor =
+      question.type === "editor" &&
+      acceptingInput &&
+      !Object.hasOwn(input.explicit, address) &&
+      input.mode !== "non-interactive" &&
+      input.editorCwd !== undefined &&
+      process.stdin.isTTY === true &&
+      process.stdout.isTTY === true &&
+      (yield* interaction.isInteractive);
+    const editorLabel =
+      question.type === "editor"
+        ? Array.from(
+            question.message
+              .replace(/[\p{C}\p{Z}]/gu, " ")
+              .replace(/ +/gu, " ")
+              .trim(),
+          )
+            .slice(0, 120)
+            .join("")
+        : undefined;
+    const message = question.type === "editor" ? editorLabel || address : question.message;
+    const useEditor =
+      canOfferEditor &&
+      (yield* interaction.confirm({
+        message: `Open your configured editor for ${message}? Choose No to type your answer.`,
+        default: false,
+        yes: false,
+      }));
     const result = yield* interaction
       .promptAll(
         [
           {
             ...question,
+            type: question.type === "editor" && !useEditor ? "text" : question.type,
             name: address,
-            message: prefix === undefined ? question.message : `${question.message} (${address})`,
+            message: prefix === undefined ? message : `${message} (${address})`,
             ...(validation === undefined ? {} : { validate: validation }),
             ...(value === undefined ? {} : { default: value }),
             ...(choices === undefined ? {} : { choices }),
@@ -359,9 +393,9 @@ const resolvePrompts = Effect.fnUntraced(function* (
         ],
         {
           mode: acceptingInput ? input.mode : "non-interactive",
-          yes: input.yes,
+          yes: canOfferEditor ? false : input.yes,
           answers: acceptingInput ? input.explicit : {},
-          cwd: base.destination.path,
+          cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
         },
       )
       .pipe(
@@ -400,7 +434,7 @@ export interface ResolvedTemplateApplication {
 export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   template: LoadedTemplate,
   base: Omit<TemplateScopes, "answers" | "values">,
-  input: Effect.Success<ReturnType<typeof templateArguments>>,
+  input: TemplatePromptInput,
 ) {
   const scopes = yield* resolvePrompts(template.source, base, input);
   const answers = { ...scopes.answers };
