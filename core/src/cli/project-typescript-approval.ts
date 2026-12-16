@@ -1,5 +1,6 @@
 import {
   ProjectApprovalRootPin,
+  ProjectApprovalWrites,
   ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   missingProjectApproval,
@@ -81,6 +82,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
+    Effect.provideService(ProjectApprovalWrites, explicit ? context.observeProjectApprovalWrite : undefined),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))),
   );
   return { pin, explicit };

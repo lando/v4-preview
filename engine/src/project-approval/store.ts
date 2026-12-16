@@ -41,7 +41,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     lock: "advisory",
   });
   const change = (canonicalRoot: string, write: Approval | "revoke") =>
-    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], void>> => {
+    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], boolean>> => {
       const entries = previous ?? [];
       const matches = (entry: Approval) =>
         entry.canonicalRoot === canonicalRoot && (write === "revoke" || entry.scope === write.scope);
@@ -63,12 +63,12 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       );
       switch (plan._tag) {
         case "Keep":
-          return Effect.succeed({ _tag: "Keep", result: undefined });
+          return Effect.succeed({ _tag: "Keep", result: false });
         case "Write":
           return Effect.succeed(
             plan.value === null || plan.value.length === 0
-              ? { _tag: "Remove", result: undefined }
-              : { _tag: "Set", value: plan.value, result: undefined },
+              ? { _tag: "Remove", result: true }
+              : { _tag: "Set", value: plan.value, result: true },
           );
         case "Illegal":
           return Effect.die(plan.verdict);
@@ -77,15 +77,16 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
   const same = (a: Approval, b: Approval) =>
     a.canonicalRoot === b.canonicalRoot && a.scope === b.scope && a.digest === b.digest;
   const commit = (approvals: readonly Approval[]) =>
-    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], void>> => {
-      if (approvals.length === 0) return Effect.succeed({ _tag: "Keep", result: undefined });
+    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], readonly Approval[]>> => {
+      const written = approvals.filter((approval) => !previous?.some((entry) => same(entry, approval)));
+      if (written.length === 0) return Effect.succeed({ _tag: "Keep", result: written });
       const entries = (previous ?? []).filter(
         (entry) =>
-          !approvals.some(
+          !written.some(
             (approval) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
           ),
       );
-      return Effect.succeed({ _tag: "Set", value: [...entries, ...approvals], result: undefined });
+      return Effect.succeed({ _tag: "Set", value: [...entries, ...written], result: written });
     });
   return {
     has: ({ canonicalRoot, scope, digest }: Approval) =>
@@ -103,6 +104,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
           );
           if (prior < 0) pending.entries.push(approval);
           else pending.entries[prior] = approval;
+          return false;
         });
       }),
     commit,

@@ -8,6 +8,15 @@ import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
 
+export type ObserveProjectApprovalWrite = (approval: {
+  readonly canonicalRoot: string;
+  readonly scope: string;
+}) => void;
+export const ProjectApprovalWrites = Context.Reference<ObserveProjectApprovalWrite | undefined>(
+  "@lando/engine/ProjectApprovalWrites",
+  { defaultValue: () => undefined },
+);
+
 const readProjectIdentity = async (directory: string) => {
   const root = await realpath(directory);
   const identity = await stat(root, { bigint: true });
@@ -57,7 +66,9 @@ export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E,
   if (pending.entries.length > 0) {
     const store = yield* makeHostApprovalStore(yield* StateStore);
     yield* Effect.forEach(pending.checks, (verify) => verify, { discard: true });
-    yield* store.commit(pending.entries);
+    const written = yield* store.commit(pending.entries);
+    const report = yield* ProjectApprovalWrites;
+    for (const approval of written) report?.(approval);
   }
   return result;
 });
@@ -133,7 +144,7 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     });
   }
   yield* verify;
-  yield* store.approve(record);
+  if (yield* store.approve(record)) (yield* ProjectApprovalWrites)?.(record);
   yield* verify;
   const pending = yield* PendingProjectApprovals;
   pending?.checks.push(verify.pipe(mapFailures(() => missingProjectApproval(canonicalRoot, items))));

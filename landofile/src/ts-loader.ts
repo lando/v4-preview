@@ -19,10 +19,15 @@ import { Duration, Effect, Predicate } from "effect";
 import { assertContainedImports, layerHasVerifiedEdges } from "./author-edge-replay.ts";
 import { authorImportViolation, literalRequireCalls } from "./author-import-policy.ts";
 import { authorTranspiler } from "./author-imports.ts";
-import { importAuthorModule, missingPackageRemediation } from "./author-modules.ts";
+import { ensureHostModules, missingPackageRemediation } from "./author-modules.ts";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import { assertUnderRoot } from "./include-guard.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
+import {
+  type ApprovedTypeScriptEvaluation,
+  reviewedTypeScriptEvaluation,
+  typeScriptApprovalRequired,
+} from "./typescript-evaluation.ts";
 
 export const DEFAULT_TS_TIMEOUT_MS = 5000;
 export const TS_TIMEOUT_ENV = "LANDO_LANDOFILE_TS_TIMEOUT_MS";
@@ -40,6 +45,7 @@ interface ImportLike {
 const violationFor = (filePath: string, importPath: string, reason: string): LandofileSandboxError =>
   new LandofileSandboxError({
     message: `Programmatic Landofile at ${filePath} imports "${importPath}": ${reason}.`,
+    appRoot,
     filePath,
     violation: importPath,
     remediation: SANDBOX_REMEDIATION,
@@ -186,17 +192,22 @@ const evaluateImport = Effect.fnUntraced(function* (
     filePath,
     contained,
     approvedSnapshot,
-  }: Pick<LoadLandofileTsOptions, "filePath" | "contained"> & { readonly approvedSnapshot: string },
+  }: Pick<LoadLandofileTsOptions, "appRoot" | "filePath" | "contained"> & {
+    readonly approvedSnapshot: NonNullable<ReturnType<typeof reviewedTypeScriptEvaluation>>;
+  },
   env: Readonly<Record<string, string | undefined>>,
 ) {
   return yield* Effect.tryPromise({
     try: async () => {
-      const bytes = Buffer.from(`${approvedSnapshot}\n// ${randomUUID()}\n`);
-      const module = await importAuthorModule(`data:text/javascript;base64,${bytes.toString("base64")}`);
+      await ensureHostModules();
+      if (!(await approvedSnapshot.verifyRoot().catch(() => false)))
+        throw typeScriptApprovalRequired({ appRoot, filePath });
+      const bytes = Buffer.from(`${approvedSnapshot.javascript}\n// ${randomUUID()}\n`);
+      const module = await import(`data:text/javascript;base64,${bytes.toString("base64")}`);
       return await unwrapDefault(filePath, module, env);
     },
     catch: (cause) => {
-      if (cause instanceof LandofileParseError) return cause;
+      if (cause instanceof LandofileParseError || cause instanceof HostApprovalRequiredError) return cause;
       const detail = causeMessage(cause);
       const missing = missingPackageRemediation(detail);
       const remediation =
@@ -222,7 +233,7 @@ export interface LoadLandofileTsOptions {
   readonly content: string;
   readonly timeoutMs?: number;
   readonly contained?: boolean;
-  readonly approvedSnapshot?: string;
+  readonly approvedSnapshot?: ApprovedTypeScriptEvaluation;
   /**
    * Captured host environment. When `environmentRecorder` is set, `ctx.env` is
    * its read-only view so factory reads are tracked; otherwise a frozen copy of
@@ -242,6 +253,8 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
   unknown,
   HostApprovalRequiredError | LandofileSandboxError | LandofileTimeoutError | LandofileParseError
 > {
+  const approvedSnapshot = reviewedTypeScriptEvaluation(options.approvedSnapshot, options);
+  if (approvedSnapshot === undefined) return yield* typeScriptApprovalRequired(options);
   const physical = options.contained
     ? yield* Effect.tryPromise({
         try: () => assertUnderRoot(options.appRoot, options.filePath, options.filePath),
@@ -252,7 +265,7 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
   if (options.contained && !(yield* layerHasVerifiedEdges(options, physical)))
     yield* Effect.tryPromise({
       // Bun resolves dependencies of a symlinked module relative to its physical target.
-      try: () => assertContainedImports({ ...options, filePath: physical }),
+      try: () => assertContainedImports({ ...options, filePath: physical, scanOnly: true }),
       catch: (cause) =>
         cause instanceof LandofileParseError || cause instanceof LandofileSandboxError
           ? cause
@@ -265,15 +278,8 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
     });
   // Reads that bypass ctx.env cannot be recorded, so the load depends on the whole environment.
   // A module graph Lando cannot analyze counts as reading the environment.
-  const approvedSnapshot = options.approvedSnapshot;
-  if (approvedSnapshot === undefined)
-    return yield* new HostApprovalRequiredError({
-      appRoot: options.appRoot,
-      items: [{ kind: "typescript", file: options.filePath, path: [] }],
-      message: "Lando cannot verify an approved TypeScript evaluation snapshot.",
-      remediation: "Use a runtime with project host approval configured.",
-    });
-  if (AMBIENT_ENVIRONMENT_REFERENCE.test(approvedSnapshot)) options.environmentRecorder?.recordComplete();
+  if (AMBIENT_ENVIRONMENT_REFERENCE.test(approvedSnapshot.javascript))
+    options.environmentRecorder?.recordComplete();
   const timeoutMs = options.timeoutMs ?? resolveTimeoutMs(options.env);
   const env =
     options.environmentRecorder?.view ??

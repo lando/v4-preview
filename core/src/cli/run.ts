@@ -5,6 +5,7 @@ import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import { ToolingInputError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
@@ -784,12 +785,25 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     ...(options.discovery === undefined ? {} : { cwd: options.discovery.cwd }),
   };
   let context = supplied;
+  let exitCode = 0;
+  const writtenScopes = new Set<string>();
   const state: InvocationState = {};
   try {
     const entryConfig = options.hostProxy === undefined ? options.entryConfig : undefined;
     const env = { ...supplied.env };
     const { coldConfig } = acquireColdConfig({ env, coldConfig: entryConfig });
-    context = { ...supplied, env, coldConfig };
+    context = {
+      ...supplied,
+      env,
+      coldConfig,
+      setExitCode: (code) => {
+        exitCode = code;
+        supplied.setExitCode(code);
+      },
+      observeProjectApprovalWrite: ({ canonicalRoot, scope }) => {
+        writtenScopes.add(`${escapeDiagnosticText(canonicalRoot)} — ${escapeDiagnosticText(scope)}`);
+      },
+    };
     if (options.hostProxy !== undefined) {
       context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
     }
@@ -808,6 +822,7 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
         }),
     );
   } catch (error) {
+    exitCode = 1;
     await renderInvocationFailure({
       error,
       context,
@@ -816,5 +831,10 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       failureOutput: state.failureOutput,
       selections: state.selections,
     });
+  } finally {
+    if (exitCode !== 0 && writtenScopes.size > 0) {
+      const scopes = [...writtenScopes].map((scope) => `  ${scope}`).join("\n");
+      context.io.writeStderr(`--trust-project saved these scopes before the command failed\n${scopes}\n`);
+    }
   }
 };

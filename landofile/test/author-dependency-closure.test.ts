@@ -18,6 +18,43 @@ import {
   AuthorizeProjectTypeScript,
   prepareTypeScriptApprovalContent,
 } from "../src/typescript-approval-content.ts";
+import {
+  type ApprovedTypeScriptEvaluation,
+  mintTypeScriptEvaluation,
+  pinTypeScriptEvaluationRoot,
+} from "../src/typescript-evaluation.ts";
+
+test("the low-level loader refuses unminted and mismatched snapshots before evaluation", async () => {
+  const root = await fixture({ ".lando.ts": "export default {};" });
+  const symbol = Symbol.for(`lando.test.snapshot-${crypto.randomUUID()}`);
+  let calls = 0;
+  Reflect.set(globalThis, symbol, () => calls++);
+  try {
+    const input = { appRoot: root, filePath: join(root, ".lando.ts"), content: "export default {};" };
+    const code = `Reflect.get(globalThis, Symbol.for(${JSON.stringify(Symbol.keyFor(symbol))}))(); export default {};`;
+    const fabricated = code as unknown as ApprovedTypeScriptEvaluation;
+    const real = await mintTypeScriptEvaluation(input, code, await pinTypeScriptEvaluationRoot(root));
+    const unminted = await Effect.runPromise(
+      Effect.flip(loadLandofileTs({ ...input, approvedSnapshot: fabricated })),
+    );
+    const mismatched = await Effect.runPromise(
+      Effect.flip(
+        loadLandofileTs({
+          ...input,
+          content: "export default { name: 'different-source' };",
+          approvedSnapshot: real,
+        }),
+      ),
+    );
+    expect(unminted._tag).toBe("HostApprovalRequiredError");
+    expect(mismatched._tag).toBe("HostApprovalRequiredError");
+    expect(calls).toBe(0);
+    await Effect.runPromise(loadLandofileTs({ ...input, approvedSnapshot: real }));
+    expect(calls).toBe(1);
+  } finally {
+    Reflect.deleteProperty(globalThis, symbol);
+  }
+});
 
 test("pre-approval JSX discovery scans without transforming the source", () => {
   const transform = spyOn(Bun.Transpiler.prototype, "transformSync").mockImplementation(() => {
@@ -158,11 +195,16 @@ test("replays both import and require branches of an installed nested package", 
     edge.mode === "require" ? { ...edge, target: join(branch, "import.js") } : edge,
   );
   const content = await Bun.file(filePath).text();
+  const approvedSnapshot = await mintTypeScriptEvaluation(
+    { filePath, appRoot: root, content },
+    "export default {};",
+    await pinTypeScriptEvaluationRoot(root),
+  );
   await expect(
     Effect.runPromise(
       withVerifiedAuthorEdges(
         { root, edges: wrong, tsLayers: [filePath] },
-        loadLandofileTs({ filePath, appRoot: root, content, contained: true }),
+        loadLandofileTs({ filePath, appRoot: root, content, contained: true, approvedSnapshot }),
       ),
     ),
   ).rejects.toMatchObject({ _tag: "LandofileSandboxError" });

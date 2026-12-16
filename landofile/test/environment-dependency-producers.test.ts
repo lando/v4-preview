@@ -11,6 +11,7 @@ import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
 import { authoredDocumentFrom } from "../src/provenance.ts";
 import { renderLandofileTemplate } from "../src/template-render.ts";
 import { loadLandofileTs } from "../src/ts-loader.ts";
+import { mintTypeScriptEvaluation, pinTypeScriptEvaluationRoot } from "../src/typescript-evaluation.ts";
 
 const envContext = (env: Record<string, string>): TemplateRenderContext => ({
   bootstrapLevel: "app",
@@ -205,15 +206,15 @@ describe("typescript producer records ctx.env reads", () => {
       const { Effect } = await import("effect");
       const { recordEnvironment } = await import(${JSON.stringify(resolve(import.meta.dirname, "../src/environment-dependencies.ts"))});
       const { loadLandofileTs } = await import(${JSON.stringify(resolve(import.meta.dirname, "../src/ts-loader.ts"))});
+      const { mintTypeScriptEvaluation, pinTypeScriptEvaluationRoot } = await import(${JSON.stringify(resolve(import.meta.dirname, "../src/typescript-evaluation.ts"))});
       const filePath = ${JSON.stringify(filePath)};
       const captured = { APP_NAME: "from-env", OTHER: "ignored" };
       const recorder = recordEnvironment(captured);
       const fixture = await Bun.build({ entrypoints: [filePath], target: "bun", format: "esm" });
+      const input = { filePath, appRoot: ${JSON.stringify(dir)}, content: await Bun.file(filePath).text() };
       const value = await Effect.runPromise(loadLandofileTs({
-        filePath,
-        appRoot: ${JSON.stringify(dir)},
-        content: await Bun.file(filePath).text(),
-        approvedSnapshot: await fixture.outputs[0].text(),
+        ...input,
+        approvedSnapshot: await mintTypeScriptEvaluation(input, await fixture.outputs[0].text(), await pinTypeScriptEvaluationRoot(input.appRoot)),
         env: captured,
         environmentRecorder: recorder,
       }));
@@ -259,12 +260,15 @@ test.skipIf(process.platform === "win32")(
       });
       const [snapshot] = fixture.outputs;
       if (snapshot === undefined) throw new Error("Expected a compiled synthetic fixture");
+      const input = { filePath, appRoot: root, content };
       const value = await Effect.runPromise(
         loadLandofileTs({
-          filePath,
-          appRoot: root,
-          content,
-          approvedSnapshot: await snapshot.text(),
+          ...input,
+          approvedSnapshot: await mintTypeScriptEvaluation(
+            input,
+            await snapshot.text(),
+            await pinTypeScriptEvaluationRoot(root),
+          ),
           contained: true,
           environmentRecorder: recorder,
         }),

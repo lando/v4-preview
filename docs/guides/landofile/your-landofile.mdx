@@ -338,6 +338,8 @@ A TypeScript Landofile runs code on your host, even when a command only reads co
 
 An interactive command asks at most once. If it discovers additional host access after loading an approved TypeScript layer, Lando lists the additional locations for review before that access takes effect.
 
+`--trust-project` can save each verified scope as the command proceeds. If a later step fails, Lando lists the newly saved scopes on stderr. Use `lando app:trust` to review project host access in one discovery operation and save its grants together.
+
 
 ```ts
 import { defineLandofile, override, reset } from "@lando/sdk";

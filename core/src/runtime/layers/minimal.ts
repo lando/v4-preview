@@ -7,6 +7,7 @@ import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
 import {
   ProjectApprovalRootPin,
+  ProjectApprovalWrites,
   ReserveProjectApprovalPrompt,
 } from "@lando/engine/project-approval/authorize";
 import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
@@ -123,6 +124,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   const explicitRoot = inputs.explicitlyTrustedProjectRoot;
   const reviewedRuntimeLayer = Layer.mergeAll(
     Layer.succeed(ProjectApprovalRootPin, inputs.projectApprovalRootPin),
+    Layer.succeed(ProjectApprovalWrites, inputs.observeProjectApprovalWrite),
     projectTypeScriptApprovalLayer(decide),
     projectScriptApprovalLayer(decide),
     projectEventApprovalLayer(explicitRoot, decide),

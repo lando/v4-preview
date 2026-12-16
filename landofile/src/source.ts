@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError, LandofileParseError } from "@lando/sdk/errors";
+import { LandofileParseError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { captureCompilationContext, sourceCarrier } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
@@ -30,6 +30,11 @@ import {
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { loadLandofileTs } from "./ts-loader.ts";
 import { AuthorizeProjectTypeScript } from "./typescript-approval-content.ts";
+import {
+  mintTypeScriptEvaluation,
+  pinTypeScriptEvaluationRoot,
+  typeScriptApprovalRequired,
+} from "./typescript-evaluation.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
 export const readFileContent = (filePath: string): Effect.Effect<SourceFileSnapshot, LandofileParseError> =>
@@ -104,16 +109,19 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
   const templateContext = inputs?.templates.context;
   const approvedSnapshot = yield* Effect.gen(function* () {
     if (form !== "typescript") return undefined;
+    const source = { appRoot: resolvedContext.appRoot, filePath, content };
+    const refusal = typeScriptApprovalRequired(source);
     const authorize = yield* AuthorizeProjectTypeScript;
-    if (authorize === undefined) {
-      return yield* new HostApprovalRequiredError({
-        appRoot: resolvedContext.appRoot,
-        items: [{ kind: "typescript", file: filePath, path: [] }],
-        message: "Lando cannot verify an approved TypeScript evaluation snapshot.",
-        remediation: "Use a runtime with project host approval configured.",
-      });
-    }
-    return yield* authorize(resolvedContext.appRoot, { filePath, digest });
+    if (authorize === undefined) return yield* refusal;
+    const verifyRoot = yield* Effect.tryPromise({
+      try: () => pinTypeScriptEvaluationRoot(source.appRoot),
+      catch: () => refusal,
+    });
+    const javascript = yield* authorize(source.appRoot, { filePath, digest });
+    return yield* Effect.tryPromise({
+      try: () => mintTypeScriptEvaluation(source, javascript, verifyRoot),
+      catch: () => refusal,
+    });
   });
   const parsed = yield* form === "typescript"
     ? loadLandofileTs({
