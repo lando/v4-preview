@@ -5,7 +5,7 @@ import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from "@lando/sdk/errors";
-import { withValueOrigins } from "@lando/sdk/landofile";
+import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import type {
   AppPlanBase,
   BindMountPlan,
@@ -355,7 +355,33 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
     return;
   }
   const file = plan.metadata.source;
-  for (const [name, service] of Object.entries(plan.services)) {
+  const services = Object.entries(plan.services);
+  const compose = Object.fromEntries(
+    services.flatMap(([name, service]) =>
+      isPlainRecord(service.extensions.compose) ? [[name, service.extensions.compose]] : [],
+    ),
+  );
+  if (Object.keys(compose).length > 0) {
+    const document = { services: compose };
+    const inventory = inventoryProjectHostAccess({
+      identity: crypto.randomUUID(),
+      document: {
+        value: document,
+        provenance: emptyProvenance(
+          withValueOrigins(document, (path) => ({ file, layer: "canonical" as const, path })).origins,
+        ),
+      },
+      layers: [],
+      scripts: [],
+      unavailable: [],
+    });
+    const [security, ...rest] = inventory.items.filter(({ kind }) => kind === "container-security");
+    if (security !== undefined) {
+      const location = ({ kind, path }: typeof security) => ({ kind, file, path });
+      return yield* refused(plan.root, [location(security), ...rest.map(location)]);
+    }
+  }
+  for (const [name, service] of services) {
     if (
       service.readiness?.kind === "command" &&
       service.readiness.executionTarget === "host" &&
@@ -366,7 +392,7 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
       ]);
     }
   }
-  const hasReviewedMounts = Object.values(plan.services).some((service) =>
+  const hasReviewedMounts = services.some(([, service]) =>
     service.mounts.some(
       (mount) =>
         mount.type === "bind" &&

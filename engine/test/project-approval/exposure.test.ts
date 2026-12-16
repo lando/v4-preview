@@ -71,7 +71,7 @@ test("review distinguishes ordinary bind mounts from external sources and privil
   }
 });
 
-test("retained mount include and host command plans require live project evidence", async () => {
+test("retained Compose security, mount includes, and host commands require live project evidence", async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-retained-exposure-")));
   const root = join(temp, "project");
   const outside = join(temp, "synthetic-external");
@@ -100,6 +100,17 @@ test("retained mount include and host command plans require live project evidenc
       Effect.flip(verify(makeServicePlanFixture({ mounts: [{ ...mount, includes: ["selected-fixture"] }] }))),
     );
     expect(bindError.items[0]).toMatchObject({ kind: "bind-mount" });
+
+    await Effect.runPromise(
+      verify(makeServicePlanFixture({ extensions: { compose: { privileged: false } } })),
+    );
+    const securityError = await Effect.runPromise(
+      Effect.flip(verify(makeServicePlanFixture({ extensions: { compose: { privileged: true } } }))),
+    );
+    expect(securityError.items[0]).toMatchObject({
+      kind: "container-security",
+      path: ["services", "web", "privileged"],
+    });
 
     const readiness = { executionTarget: "host", intervalSeconds: 1, timeoutSeconds: 1, retries: 1 } as const;
     await Effect.runPromise(verify(makeServicePlanFixture({ readiness: { ...readiness, kind: "tcp" } })));
