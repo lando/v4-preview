@@ -265,7 +265,7 @@ expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileValidationError");
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"warnings\":\\s*\\[\\s*\\{\\s*\"code\":\\s*\"LANDO_TOOLING_INVALID\"[\\s\\S]*?\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"deploy\"\\s*\\}" } }} />
     </Step>
     <Step name="run-healthy-task-quietly">
-      <Verify command="lando hello --format=json" expect={{ stdout: { regex: "healthy-task", not: { regex: "LANDO_TOOLING_INVALID" } } }} />
+      <Verify command="lando hello --trust-project --format=json" expect={{ stdout: { regex: "healthy-task", not: { regex: "LANDO_TOOLING_INVALID" } } }} />
     </Step>
     <Step name="refuse-malformed-wrapper">
       <Run command="lando deploy --format=json" expectExit={1} />
@@ -274,7 +274,7 @@ expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileValidationError");
     </Step>
     <Step name="repair-and-rerun">
       <UseFixture name="cache-refresh-repaired-task" />
-      <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "repaired-task" } }} />
+      <Verify command="lando --trust-project deploy --format=json" expect={{ stdout: { regex: "repaired-task" } }} />
     </Step>
     <Step name="cleanup-invalid-task">
       <Cleanup />

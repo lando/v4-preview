@@ -14,7 +14,7 @@ import type {
   LoadScopedLandofile,
   ValidationIssuePath,
 } from "@lando/sdk/schema";
-import { ConfigService, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { ConfigService, GlobalAppService, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
@@ -399,6 +399,18 @@ export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput)
 export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const authorize = yield* requireProjectExposure;
   if (authorize === undefined) return;
+  if (plan.id === "global") {
+    const installation = yield* Effect.serviceOption(GlobalAppService);
+    if (Option.isSome(installation)) {
+      const insideInstallation = yield* installation.value.root.pipe(
+        Effect.flatMap((root) =>
+          Effect.tryPromise(async () => (await realpath(root)) === (await realpath(plan.root))),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      if (insideInstallation) return;
+    }
+  }
   const input = reviewedPlans.get(plan.metadata);
   if (input !== undefined) {
     yield* authorize({ ...input, plan }).pipe(

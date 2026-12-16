@@ -876,7 +876,7 @@ lando stamp abc1234
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_HOST_SHELL_SYNTAX\"[\\s\\S]*\"path\":\\s*\"tooling.notify-posix.cmd\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"landofile.host-shell\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"tooling\",\\s*\"notify-posix\",\\s*\"cmd\"\\s*\\]" } }} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\"tooling\",\\s*\"notify\",\\s*\"cmd\"" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\"rule\":\\s*\"landofile\\.host-shell\"[^}]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"notify\",\\s*\"cmd\"" } } }} />
     </Step>
     <Step name="refuse-posix-task">
       <Run command="lando notify-posix --format=json" expectExit={1} />

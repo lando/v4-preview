@@ -380,7 +380,10 @@ function* assemblePlan(
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
-  const exposure = purpose === "create" && mode !== "validate" ? yield* requireProjectExposure : undefined;
+  const exposure =
+    purpose === "create" && mode !== "validate" && kind !== "global"
+      ? yield* requireProjectExposure
+      : undefined;
   const authorizeExposure = Effect.fnUntraced(function* (plan: CurrentExecutableAppPlan) {
     const inputs = {
       landofile: { ...authoredLandofile, document: landofile, provenance: landofileProvenance },
@@ -388,7 +391,7 @@ function* assemblePlan(
       ...(globalConfig === undefined ? {} : { globalConfig }),
     };
     if (exposure !== undefined) yield* exposure(inputs);
-    if (mode !== "validate") rememberProjectExposure(plan, inputs);
+    if (mode !== "validate" && kind !== "global") rememberProjectExposure(plan, inputs);
   });
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
