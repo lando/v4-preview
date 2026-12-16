@@ -1,10 +1,12 @@
+import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
+import { readFileContent } from "@lando/landofile/source";
 import {
   AuthorizeProjectTypeScript,
   prepareTypeScriptApprovalContent,
 } from "@lando/landofile/typescript-approval-content";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, LandofileNotFoundError } from "@lando/sdk/errors";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { type DecideProjectApproval, requireProjectApproval } from "./authorize.ts";
@@ -46,3 +48,54 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
         );
     }),
   );
+
+/** Review the selected project layers before routing can load any of them. */
+export const admitProjectTypeScript = Effect.fnUntraced(function* (
+  appRoot: string,
+  files: readonly string[],
+  decide?: DecideProjectApproval,
+) {
+  const [first, ...rest] = files;
+  if (first === undefined) return;
+  const runner = yield* ProcessRunner;
+  const store = yield* makeHostApprovalStore(yield* StateStore);
+  const item = (file: string) => ({ kind: "typescript", file, path: [] as const });
+  const locations = [item(first), ...rest.map(item)] as const;
+  const reviews = yield* Effect.forEach(files, (filePath) =>
+    readFileContent(filePath).pipe(
+      Effect.flatMap(({ digest }) =>
+        prepareTypeScriptApprovalContent(appRoot, [{ filePath, digest }], runner),
+      ),
+      Effect.map((review) => ({
+        ...review,
+        scope: `typescript:${relative(appRoot, filePath)}`,
+        items: locations,
+      })),
+    ),
+  );
+  let decision: boolean | undefined;
+  const once: DecideProjectApproval | undefined =
+    decide === undefined
+      ? undefined
+      : (request) =>
+          Effect.gen(function* () {
+            decision ??= yield* decide(request);
+            return decision;
+          });
+  for (const review of reviews) yield* requireProjectApproval(store, review, once);
+});
+
+/** Revoke every project scope without loading any source layer. */
+export const revokeProjectHostApproval = Effect.fnUntraced(function* (appRoot: string) {
+  const canonicalRoot = yield* Effect.tryPromise({
+    try: () => realpath(appRoot),
+    catch: () =>
+      new LandofileNotFoundError({
+        cwd: appRoot,
+        message: "Lando could not locate the project to revoke its host approval.",
+        remediation: "Run this command from a directory inside the project.",
+      }),
+  });
+  const store = yield* makeHostApprovalStore(yield* StateStore);
+  yield* store.revoke(canonicalRoot);
+});

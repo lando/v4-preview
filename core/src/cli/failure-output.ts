@@ -55,6 +55,14 @@ export const staticCommandTailSplit = (
   return splitInvocation(argv, head, specOwnerPolicy(metadata.spec, metadata.flags));
 };
 
+/** Separate dispatcher flags from a known command's declared flags and payload before routing. */
+export const staticDispatcherSplit = (argv: ReadonlyArray<string>, head: InvocationHead) => {
+  if (head.commandId === undefined) return undefined;
+  const metadata = staticCommandMetadata(head.commandId);
+  if (metadata === undefined || specTailFor(metadata.spec) === "all") return undefined;
+  return splitInvocation(argv, head, specOwnerPolicy(metadata.spec, metadata.flags));
+};
+
 export const staticCommandTailGlobals = (argv: ReadonlyArray<string>, head?: InvocationHead) =>
   staticCommandTailSplit(argv, head)?.globals ?? argv;
 

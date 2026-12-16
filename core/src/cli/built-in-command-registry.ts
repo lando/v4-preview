@@ -113,6 +113,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:shell": () => loadAppExec().then((m) => m.appShellSpec),
   "app:ssh": () => loadAppExec().then((m) => m.sshSpec),
   "app:start": () => loadAppLifecycle().then((m) => m.startSpec),
+  "app:trust": () => import("./command-specs/app-trust").then((m) => m.appTrustSpec),
   "app:stop": () => loadAppLifecycle().then((m) => m.stopSpec),
   "app:storage:list": () => loadAppStorage().then((m) => m.storageListSpec),
   "app:storage:prune": () => loadAppStorage().then((m) => m.storagePruneSpec),

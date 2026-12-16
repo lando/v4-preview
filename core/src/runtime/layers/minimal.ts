@@ -103,14 +103,15 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     VerifiedDownloader.layer.pipe(Layer.provide(Layer.mergeAll(httpClientLayer, eventServiceLayer))),
   );
   const decide = inputs.projectTypeScriptApproval;
-  const reviewedRuntimeLayer =
+  const approvedTypeScript = projectTypeScriptApprovalLayer(
     decide === undefined
-      ? minimalRuntimeLayer
-      : projectTypeScriptApprovalLayer((request) =>
+      ? undefined
+      : (request) =>
           Effect.tryPromise(async () => (await decide(request)) === true).pipe(
             Effect.orElseSucceed(() => false),
           ),
-        ).pipe(Layer.provideMerge(minimalRuntimeLayer));
+  );
+  const reviewedRuntimeLayer = approvedTypeScript.pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),
   );

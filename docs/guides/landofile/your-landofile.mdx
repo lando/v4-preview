@@ -334,6 +334,9 @@ lando app:config --format=json
 
 A `.lando.*.ts` layer uses the same operations through helpers. Save this as `.lando.local.ts` next to the `.lando.yml` above and inspect the same merged result:
 
+A TypeScript Landofile runs code on your host, even when a command only reads configuration. Review the layer and its imports before you approve it. Run `lando app:trust` to save approval for this project. In a non-interactive invocation, `--trust-project` explicitly approves the reviewed configuration. Lando asks for new approval when the TypeScript layer or its selected imports change. Use `lando app:trust --revoke` to remove the project's saved approval.
+
+
 ```ts
 import { defineLandofile, override, reset } from "@lando/sdk";
 
@@ -801,6 +804,16 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
     <Step name="scaffold-typescript-layer">
       <UseFixture name="typescript-local-layer" />
     </Step>
+    <Hidden reason="Read-only entry points must refuse before evaluating an unapproved TypeScript layer">
+      <Step name="refuse-unapproved-typescript">
+        <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+        <Verify command="lando help --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+        <Verify command="lando unknown-approval-fixture --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+      </Step>
+    </Hidden>
+    <Step name="approve-typescript-layer">
+      <Run command="lando app:trust" />
+    </Step>
     <Step name="inspect-typescript-merge">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"typescript-local-layer\"" } }} />
@@ -809,6 +822,13 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"APP_ENV\":\\s*\"dev\"\\s*\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "DEBUG" } } }} />
     </Step>
+    <Hidden reason="Revocation removes the approval before the next read-only invocation">
+      <Step name="revoke-and-approve-typescript">
+        <Verify command="lando app:trust --revoke --format=json" expect={{ stdout: { regex: "revoked" } }} />
+        <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+        <Verify command="lando app:config --trust-project --format=json" expect={{ stdout: { regex: "typescript-local-layer" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup-typescript-layer">
       <Cleanup />
     </Step>
@@ -816,7 +836,7 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
   <Scenario id="typescript-package-exports" layer="e2e" tags={["@smoke"]} render={false} reason="Regression for #3098: the compiled CLI resolves an installed package that only declares exports">
     <Step name="load-exports-only-package">
       <UseFixture name="typescript-package-exports" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\\s*\"result\":\\s*\\{\\s*\"app\":\\s*\"typescript-package-exports\"" }, stderr: "" }} />
+      <Verify command="lando app:config --trust-project --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\\s*\"result\":\\s*\\{\\s*\"app\":\\s*\"typescript-package-exports\"" }, stderr: "" }} />
     </Step>
     <Step name="cleanup-exports-only-package">
       <Cleanup />

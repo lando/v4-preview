@@ -1,7 +1,9 @@
 import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
+import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import * as EngineLandofileService from "@lando/engine/services/landofile-live";
+import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeLandoPaths } from "@lando/paths";
@@ -41,9 +43,11 @@ export const readComposedAliasPolicy = Effect.fnUntraced(function* (
   // Template engines come from bundled plugin modules; importing them registers nothing.
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
   const paths = makeLandoPaths(invocation);
-  const landofileService = EngineLandofileService.layerDefault.pipe(
-    Layer.provide(StateStoreLayer.layerAt(paths.roots, { writer: CORE_VERSION })),
-  );
+  const disk = StateStoreLayer.layerAt(paths.roots, { writer: CORE_VERSION });
+  const landofileService = Layer.merge(
+    EngineLandofileService.layerDefault,
+    projectTypeScriptApprovalLayer(),
+  ).pipe(Layer.provide(Layer.merge(disk, processRunnerLayer)));
   const load = Effect.flatMap(LandofileService, (service) =>
     loadUserLandofile(service, { env: invocation.env }),
   );

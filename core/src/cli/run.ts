@@ -222,6 +222,20 @@ const runCompiledCli = async (
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
   const head = resolveInvocationHead(rawArgv);
+  if (hostProxy === undefined && head.commandId !== "app:trust") {
+    const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
+    const reviewed = await Effect.runPromiseExit(
+      requireNativeProjectTypeScriptApproval({
+        argv: rawArgv,
+        head,
+        context,
+        configRenderer: configGlobals.renderer,
+      }),
+      signal === undefined ? undefined : { signal },
+    );
+    if (reviewed._tag === "Failure") throw reviewed.cause;
+  }
+
   const inferStdout = async () => inferFailurePayloadStdout(rawArgv, head);
   const owner = await resolveInvocationOwner({
     head,
