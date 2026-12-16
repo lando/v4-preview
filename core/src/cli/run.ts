@@ -227,7 +227,8 @@ const runCompiledCli = async (
   const configGlobals =
     invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   const head = resolveInvocationHead(rawArgv);
-  if (hostProxy === undefined && head.commandId !== "app:trust") {
+  // Trust manages permissions itself, and explain inspects programmatic layers as inert files.
+  if (hostProxy === undefined && head.commandId !== "app:trust" && head.commandId !== "app:config:explain") {
     const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
     const reviewed = await Effect.runPromiseExit(
       requireNativeProjectTypeScriptApproval({

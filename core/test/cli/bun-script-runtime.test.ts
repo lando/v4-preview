@@ -136,7 +136,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
           await writeFile(path, encodeAppCommandIndex({ ...payload, landoVersion: version }));
         }
         // When
-        const child = Bun.spawn([binary, "probe"], {
+        const child = Bun.spawn([binary, "--trust-project", "probe"], {
           cwd: root,
           env,
           stdout: "pipe",
@@ -222,6 +222,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         const child = Bun.spawn(
           [
             binary,
+            "--trust-project",
             "probe",
             "two words",
             "",

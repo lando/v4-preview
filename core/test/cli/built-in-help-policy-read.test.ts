@@ -53,7 +53,7 @@ test.each([
 
       // When
       await runCli({
-        argv: [...argv, "--format=json"],
+        argv: ["--trust-project", ...argv, "--format=json"],
         rootUrl: "",
         context: { cwd: app, env, io, setExitCode: (code) => statuses.push(code) },
       });

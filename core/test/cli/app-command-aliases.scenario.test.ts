@@ -45,6 +45,11 @@ const inheritedEnvironment = (): Record<string, string> =>
     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
 
+const trustFixture = async (appRoot: string, env: Record<string, string>): Promise<void> => {
+  const result = await run([process.execPath, sourceCli, "app:trust", "--format=json"], appRoot, env);
+  expect(result.exitCode, result.stderr || result.stdout).toBe(0);
+};
+
 const makeEntryFixture = async (commandAliases: {
   readonly enabled?: boolean;
   readonly disabled?: ReadonlyArray<string>;
@@ -162,6 +167,7 @@ test("custom aliases preserve resolved canonical JSON identity in shipping and p
         "",
       ].join("\n"),
     );
+    await trustFixture(appRoot, env);
 
     // When
     const [shipping, programmatic] = await Promise.all([
@@ -184,6 +190,7 @@ test("shipping entry aliases honor app custom remaps before fast paths", async (
     custom: { version: "app:greet", shellenv: "app:greet", recipes: "app:greet" },
   });
   try {
+    await trustFixture(fixture.appRoot, fixture.env);
     // Given / When
     const results = await Promise.all(
       ["version", "shellenv", "recipes"].map((token) =>
@@ -300,6 +307,7 @@ test("shipping entry parses universal flags after bun and x aliases are remapped
     custom: { bun: "app:greet", x: "app:greet" },
   });
   try {
+    await trustFixture(fixture.appRoot, fixture.env);
     // Given / When
     const results = await Promise.all(
       ["bun", "x"].map((token) =>
