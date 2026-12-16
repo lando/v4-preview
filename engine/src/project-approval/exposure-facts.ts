@@ -199,6 +199,13 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
       kind !== "readiness-command"
     )
       return [];
+    if (
+      kind === "readiness-command" &&
+      input.plan !== undefined &&
+      typeof path[1] === "string" &&
+      !Object.hasOwn(input.plan.services, path[1])
+    )
+      return [];
     // Bind selection is verified separately on the actual mount list. Disabled or
     // unselected grants do not become active merely because they have a declaration.
     if (status === "declared" && kind !== "router-bind") return [];

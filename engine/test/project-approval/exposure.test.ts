@@ -74,7 +74,14 @@ test("global activation exempts exact generated defaults and refuses authored ho
       cap_add: ["NET_BIND_SERVICE"],
       mounts: [{ type: "bind", source: outside, target: "/generated", readOnly: true }],
     });
-    const defaults = { [web]: config };
+    const defaults = {
+      [web]: config,
+      unused: Schema.decodeUnknownSync(ServiceConfig)({
+        type: "compose",
+        image: "alpine",
+        readiness: { command: ["ready"] },
+      }),
+    };
     await Bun.write(dist, renderGlobalDist(defaults).replaceAll("\n", "\r\n"));
     const fs = Effect.runSync(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
     const global = makeGlobalAppServiceForRoot(Effect.succeed(AbsolutePath.make(root)), fs);
@@ -208,7 +215,7 @@ test("global activation exempts exact generated defaults and refuses authored ho
       expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
 
       await rm(authored);
-      await Bun.write(dist, renderGlobalDist({ [web]: { ...config, privileged: true } }));
+      await Bun.write(dist, renderGlobalDist({ ...defaults, [web]: { ...config, privileged: true } }));
       expect(await activate()).toMatchObject({
         _tag: "Failure",
         failure: {
