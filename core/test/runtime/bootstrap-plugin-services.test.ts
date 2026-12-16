@@ -141,8 +141,8 @@ describe("bootstrap plugin services", () => {
     });
 
     try {
-      const run = (projectHostApproval?: LandoRuntimeOptions["projectHostApproval"]) =>
-        runAppEvent(plan, "post-stop").pipe(
+      const run = (projectHostApproval?: LandoRuntimeOptions["projectHostApproval"], selectedPlan = plan) =>
+        runAppEvent(selectedPlan, "post-stop").pipe(
           Effect.provide(
             makeLandoRuntime({
               bootstrap: "scratch",
@@ -164,6 +164,26 @@ describe("bootstrap plugin services", () => {
       );
       // Then: the step ran instead of degrading to an unavailable-tooling warning.
       expect(await Bun.file(marker).exists()).toBe(true);
+      const hostMarker = join(root, "installation-hook-ran");
+      const installationPlan = {
+        ...plan,
+        events: {
+          "post-stop": [
+            {
+              step: { cmd: `echo stopped > ${Bun.$.escape(hostMarker)}`, service: ":host" },
+              source: "host",
+              sourceIndex: 0,
+              status: "active",
+            },
+          ],
+        },
+      } satisfies AppPlan;
+      await Effect.runPromise(
+        run(() => {
+          throw new Error("installation-owned events should not ask for project approval");
+        }, installationPlan),
+      );
+      expect(await Bun.file(hostMarker).exists()).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
