@@ -99,6 +99,7 @@ import { globalStatus, renderGlobalStatusResult } from "../../src/cli/commands/m
 import { renderGlobalStopResult } from "../../src/cli/commands/meta/global-stop.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
+import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 
 interface ApplyCall {
   readonly environments: Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -3704,7 +3705,12 @@ describe("meta:global command effects", () => {
       await rm(join(root, ".lando.yml"), { force: true });
       await writeFile(join(root, ".lando.ts"), "export default { runtime: 4 };\n");
 
-      const result = await Effect.runPromise(globalConfig().pipe(Effect.provide(harness.layer)));
+      const result = await Effect.runPromise(
+        globalConfig().pipe(
+          Effect.provide(approvedTypeScriptFixtureLayer(root)),
+          Effect.provide(harness.layer),
+        ),
+      );
 
       expect(result).toMatchObject({ userLandofile: join(root, ".lando.ts") });
     });

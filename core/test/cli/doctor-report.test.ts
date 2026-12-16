@@ -42,6 +42,7 @@ import { collectDoctorReport, makeDoctorReport } from "../../src/cli/commands/do
 import { independentSection } from "../../src/cli/commands/doctor-sections";
 import { appVersionConstraintsForReport } from "../../src/cli/commands/doctor-version-constraint.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 import { collectRuntimeDoctor, renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
@@ -710,7 +711,12 @@ describe("meta:doctor combined report", () => {
     );
     try {
       const report = await withCwd(dir, () =>
-        Effect.runPromise(doctorReport({ app: true, env: {} }).pipe(Effect.provide(buildLayers(provider)))),
+        Effect.runPromise(
+          doctorReport({ app: true, env: {} }).pipe(
+            Effect.provide(approvedTypeScriptFixtureLayer(dir)),
+            Effect.provide(buildLayers(provider)),
+          ),
+        ),
       );
 
       expect(report.checks.find((entry) => entry.section === "app-version-constraints")).toMatchObject({

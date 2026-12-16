@@ -5,12 +5,12 @@ import { join } from "node:path";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
-import { Renderer } from "@lando/sdk/services";
+import { Renderer, ShellRunner } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor";
-import * as BunShellRunner from "../_support/shell-runner";
+import { approvedScriptFixtureLayer } from "../_support/project-approval.ts";
 import { environmentResolverLayer } from "../_support/value-contracts";
 
 test("event script maps preserve sparse identity and false without requiring a planner or provider", async () => {
@@ -30,9 +30,14 @@ test("event script maps preserve sparse identity and false without requiring a p
       services: {},
     });
     const layer = Layer.mergeAll(
+      approvedScriptFixtureLayer(root),
       BunProcessRunner.layer,
-      BunShellRunner.layer(() => {
-        throw new TypeError("Interactive host tooling is unavailable in tests.");
+      Layer.succeed(ShellRunner, {
+        exec: () => Effect.die("Unexpected shell execution"),
+        run: () => Effect.die("Unexpected shell execution"),
+        interactive: () => Effect.die("Unexpected interactive shell"),
+        runScript: (_path, options) =>
+          Effect.succeed({ exitCode: 0, stdout: options?.env?.LANDO_INPUT ?? "", stderr: "" }),
       }),
       PrivateFileAccessService.layer,
       environmentResolverLayer(),
