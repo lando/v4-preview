@@ -84,7 +84,6 @@ const bundleReviewedSource = (
       const result = await Bun.build({
         root,
         entrypoints: [entry],
-        write: false,
         format: "esm",
         target: "bun",
         plugins: [
