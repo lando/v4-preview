@@ -21,7 +21,7 @@ import { runAppBuild } from "./build-app-runner.ts";
 import { buildStepFor } from "./build-artifact-cache.ts";
 import { publishArtifactBuildStepSkip, redactedBuildContext } from "./build-artifact-events.ts";
 import { artifactBuildStoreKey } from "./build-artifact-name.ts";
-import { ArtifactOutcomesRef } from "./build-artifact-outcomes.ts";
+import { ArtifactOutcomesRef, artifactOutcomesForPlan } from "./build-artifact-outcomes.ts";
 import { sweepBuiltArtifacts } from "./build-artifact-reclamation.ts";
 import { openArtifactBuildResults } from "./build-artifact-results.ts";
 import { serviceWithArtifact } from "./build-artifact-runner.ts";
@@ -139,7 +139,7 @@ export const layer = Layer.effect(
         const refresh = options?.refresh === true;
         const operation = yield* OperationBuildsRef;
         const operationKeys = operation?.refresh === refresh ? operation.built : undefined;
-        const artifacts = (yield* ArtifactOutcomesRef) ?? new Map<string, StartedServiceArtifact>();
+        const artifacts = artifactOutcomesForPlan(yield* ArtifactOutcomesRef, plan.id);
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
         const redaction = yield* registerBuildRedaction(plan);
         const targets = artifactBuildTargets(plan.services);
@@ -205,7 +205,12 @@ export const layer = Layer.effect(
               stateStore,
               redact: (text) => redaction.redactor.redactString(text),
             });
-          return { plan: { ...plan, services }, artifacts };
+          const snapshot = new Map<string, StartedServiceArtifact>();
+          for (const service of Object.values(plan.services)) {
+            const outcome = artifacts.get(service.name);
+            if (outcome !== undefined) snapshot.set(String(service.name), outcome);
+          }
+          return { plan: { ...plan, services }, artifacts: snapshot };
         }).pipe(
           Effect.onExit((exit) => {
             if (Exit.isSuccess(exit)) return progress.completeTree;

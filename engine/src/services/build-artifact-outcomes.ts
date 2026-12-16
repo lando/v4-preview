@@ -2,9 +2,10 @@ import type { StartedServiceArtifact } from "@lando/sdk/schema";
 import { Context, Effect } from "effect";
 import type { RealizedArtifact } from "./build-artifact-runner.ts";
 
-type ArtifactOutcomes = Map<string, StartedServiceArtifact>;
+type ArtifactOutcomeMap = Map<string, StartedServiceArtifact>;
+type InvocationArtifactOutcomes = Map<string, ArtifactOutcomeMap>;
 
-export const ArtifactOutcomesRef = Context.Reference<ArtifactOutcomes | undefined>(
+export const ArtifactOutcomesRef = Context.Reference<InvocationArtifactOutcomes | undefined>(
   "@lando/engine/ArtifactOutcomes",
   { defaultValue: () => undefined },
 );
@@ -16,9 +17,21 @@ export const withArtifactOutcomes = Effect.fnUntraced(function* <A, E, R>(
   const existing = yield* ArtifactOutcomesRef;
   if (existing !== undefined) return yield* effect;
   return yield* effect.pipe(
-    Effect.provideService(ArtifactOutcomesRef, new Map<string, StartedServiceArtifact>()),
+    Effect.provideService(ArtifactOutcomesRef, new Map<string, ArtifactOutcomeMap>()),
   );
 });
+
+/** The invocation-local outcome map for one app; other apps built in the same scope stay separate. */
+export const artifactOutcomesForPlan = (
+  invocation: InvocationArtifactOutcomes | undefined,
+  planId: string,
+): ArtifactOutcomeMap => {
+  const existing = invocation?.get(planId);
+  if (existing !== undefined) return existing;
+  const outcomes: ArtifactOutcomeMap = new Map();
+  invocation?.set(planId, outcomes);
+  return outcomes;
+};
 
 const startedServiceArtifact = (
   { ref, digest }: RealizedArtifact,

@@ -2257,6 +2257,107 @@ describe("BuildOrchestratorLayer.layer", () => {
     buildArtifact: () =>
       Effect.succeed({ providerId, ref: "example.local/built-web:1", digest: "sha256:built" }),
   };
+  const referencedWebService: ServicePlan = makeServicePlanFixture({
+    ...outcomeBuiltService,
+    artifact: { kind: "ref", ref: "redis:7" },
+    extensions: {},
+  });
+  const outcomePlan = (
+    id: string,
+    name: string,
+    services: Readonly<Record<string, ServicePlan>>,
+    primaryService: ServicePlan,
+  ): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      id: AppId.make(id),
+      name,
+      slug: name,
+      services,
+      primaryService: primaryService.name,
+    });
+
+  test("scopes artifact outcomes by app when plans share a service name", async () => {
+    await withTempUserRoots(async () => {
+      const desired = outcomePlan(
+        "artifact-user-app",
+        "artifact-user",
+        { [outcomeBuiltService.name]: outcomeBuiltService },
+        outcomeBuiltService,
+      );
+      const globalPlan = outcomePlan(
+        "global",
+        "global",
+        { [outcomeBuiltService.name]: referencedWebService },
+        referencedWebService,
+      );
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const orchestrator = yield* BuildOrchestrator;
+            return yield* withArtifactOutcomes(
+              Effect.gen(function* () {
+                const user = yield* orchestrator.build(desired);
+                const global = yield* orchestrator.build(globalPlan);
+                return { user, global };
+              }),
+            );
+          }),
+        ).pipe(Effect.provide(layer(outcomeProvider))),
+      );
+
+      expect(result.user.artifacts.get(String(outcomeBuiltService.name))).toEqual({
+        ref: "example.local/built-web:1",
+        digest: "sha256:built",
+        outcome: "built",
+      });
+      expect(result.global.artifacts.get(String(outcomeBuiltService.name))).toEqual({
+        ref: "redis:7",
+        digest: "sha256:referenced",
+        outcome: "referenced",
+      });
+      expect(result.user.artifacts).not.toBe(result.global.artifacts);
+    });
+  });
+
+  test("returns an artifact map snapshot that later builds do not mutate", async () => {
+    await withTempUserRoots(async () => {
+      const firstPlan = outcomePlan(
+        "artifact-snapshot-app",
+        "artifact-snapshot",
+        { [outcomeBuiltService.name]: outcomeBuiltService },
+        outcomeBuiltService,
+      );
+      const cache: ServicePlan = makeServicePlanFixture({
+        ...db,
+        name: ServiceName.make("cache"),
+        artifact: { kind: "ref", ref: "redis:7" },
+      });
+      const secondPlan = outcomePlan(firstPlan.id, firstPlan.name, { [cache.name]: cache }, cache);
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const orchestrator = yield* BuildOrchestrator;
+            return yield* withArtifactOutcomes(
+              Effect.gen(function* () {
+                const first = yield* orchestrator.build(firstPlan);
+                const snapshotKeys = [...first.artifacts.keys()];
+                const snapshotOutcome = first.artifacts.get(String(outcomeBuiltService.name));
+                const second = yield* orchestrator.build(secondPlan);
+                return { first, second, snapshotKeys, snapshotOutcome };
+              }),
+            );
+          }),
+        ).pipe(Effect.provide(layer(outcomeProvider))),
+      );
+
+      expect([...result.first.artifacts.keys()]).toEqual([String(outcomeBuiltService.name)]);
+      expect(result.snapshotKeys).toEqual([String(outcomeBuiltService.name)]);
+      expect(result.first.artifacts.get(String(outcomeBuiltService.name))).toEqual(result.snapshotOutcome);
+      expect(result.first.artifacts).not.toBe(result.second.artifacts);
+      expect(result.first.artifacts.get(String(cache.name))).toBeUndefined();
+    });
+  });
 
   test("reports built, reused, and referenced artifact outcomes with progress from the same outcome", async () => {
     await withTempUserRoots(async () => {
@@ -2324,11 +2425,18 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("keeps built when an earlier step of the same invocation built the image activation reuses", async () => {
     await withTempUserRoots(async () => {
       const builtService = outcomeBuiltService;
-      const desired: AppPlan = makeAppPlanFixture({
-        ...plan,
-        services: { [builtService.name]: builtService },
-        primaryService: plan.primaryService,
-      });
+      const desired = outcomePlan(
+        "artifact-preserve-app",
+        "artifact-preserve",
+        { [builtService.name]: builtService },
+        builtService,
+      );
+      const globalPlan = outcomePlan(
+        "global",
+        "global",
+        { [builtService.name]: referencedWebService },
+        referencedWebService,
+      );
       const result = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -2338,8 +2446,9 @@ describe("BuildOrchestratorLayer.layer", () => {
             return yield* withArtifactOutcomes(
               Effect.gen(function* () {
                 const early = yield* orchestrator.build(desired);
+                const global = yield* orchestrator.build(globalPlan);
                 const main = yield* orchestrator.build(desired);
-                return { early, main, events: [...(yield* Queue.clear(queue))] };
+                return { early, global, main, events: [...(yield* Queue.clear(queue))] };
               }),
             );
           }),
@@ -2347,10 +2456,11 @@ describe("BuildOrchestratorLayer.layer", () => {
       );
 
       expect(result.early.artifacts.get(String(builtService.name))?.outcome).toBe("built");
+      expect(result.global.artifacts.get(String(builtService.name))?.outcome).toBe("referenced");
       expect(result.main.artifacts.get(String(builtService.name))?.outcome).toBe("built");
       expect(
         result.events.filter((event) => event._tag === "task.complete").map((event) => event.summary),
-      ).toEqual(["Built web", "Built web"]);
+      ).toEqual(["Built web", "web image ready", "Built web"]);
     });
   });
 
