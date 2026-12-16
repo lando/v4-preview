@@ -52,9 +52,9 @@ services:
     webroot: target/myapp
 ```
 
-An absolute container path works too. On catalog images, Lando writes a ROOT context (`conf/Catalina/localhost/ROOT.xml`) during the image build to serve the webroot at `/`. A custom `command:` such as `catalina.sh jpda run` still serves the same webroot. Tomcat's upstream deployment defaults stay in place; Lando does not disable other webapps or WAR deployment.
+An absolute container path works too. On catalog images, Lando mounts a ROOT context (`conf/Catalina/localhost/ROOT.xml`) read-only to serve the webroot at `/`. A custom `command:` such as `catalina.sh jpda run` still serves the same webroot. Tomcat's upstream deployment defaults stay in place; Lando does not disable other webapps or WAR deployment.
 
-With a custom `image:` or `build.context`, you own Tomcat's configuration. Lando writes neither `server.xml` nor a ROOT context. Set your image's listener to match `port:`; that value still selects Lando's endpoint and healthcheck. With the app mount enabled, `webroot` only sets `LANDO_WEBROOT`. An explicitly authored image matching the selected catalog's exact digest-pinned reference still uses Lando's configuration. A floating upstream tag is a custom image, not the catalog pin.
+With a custom `image:` or `build.context`, you own Tomcat's configuration. Lando delivers neither `server.xml` nor a ROOT context. Set your image's listener to match `port:`; that value still selects Lando's endpoint and healthcheck. With the app mount enabled, `webroot` only sets `LANDO_WEBROOT`. An explicitly authored image matching the selected catalog's exact digest-pinned reference still uses Lando's configuration. A floating upstream tag is a custom image, not the catalog pin.
 
 `LANDO_APP_ROOT` is `/app`, `lando exec` starts in `/app`, and `LANDO_WEBROOT` is the resolved webroot. `appMount: /site` moves the mount. Set `appMount: false` when the service should not mount app code. On a catalog image, also set `webroot` to an absolute container path to content the image provides; a relative or omitted `webroot` fails planning. On a custom `image:` or `build.context`, leave `webroot` out: nothing would use it, so planning rejects it as unused.
 
@@ -69,7 +69,9 @@ services:
     port: 9090
 ```
 
-Lando bakes a reviewed, upstream-based `conf/server.xml` into every catalog image, including when `port:` is omitted or set to `8080`. Each supported major pairs an exact image version and immutable multiarch digest with its matching Apache configuration. Lando sets the active HTTP connector's port and adds one `RemoteIpValve` so Tomcat sees the router's scheme and port. Apache notices, listeners, realms, upstream valves, shutdown settings, deployment defaults, and commented AJP/TLS examples stay intact. No startup script rewrites the config, and your `command:` and `entrypoint:` stay yours.
+Lando mounts a reviewed, upstream-based `conf/server.xml` read-only at `/usr/local/tomcat/conf/server.xml` on every catalog image, including when `port:` is omitted or set to `8080`. Each supported major pairs an exact image version and immutable multiarch digest with its matching Apache configuration. Lando sets the active HTTP connector's port and adds one `RemoteIpValve` so Tomcat sees the router's scheme and port. Apache notices, listeners, realms, upstream valves, shutdown settings, deployment defaults, and commented AJP/TLS examples stay intact. No startup script rewrites the config, and your `command:` and `entrypoint:` stay yours. Each file is its own mount, so Tomcat can still write elsewhere in `conf/`. With no `build.artifact` steps, a catalog Tomcat service runs its published image unbuilt, and changing `port:` or `webroot` recreates the container without rebuilding an image. To replace either file, mount your own at the same path or at a directory above it; Lando skips its mount there. A `build.artifact` step can't change these files because they're read-only mounts.
+
+The generated ROOT context sets `<Resources cachingAllowed="false"/>`, so edits to static files under the webroot show on the next request. Only the static resource cache is off: class reloading and JSP compilation keep Tomcat's defaults, and Lando doesn't set `reloadable`.
 
 Port `8005` fails during planning on a catalog image. Tomcat reserves it for the shutdown listener in that owned `server.xml`, so HTTP cannot share it. A custom `image:` or `build.context` drops that reservation because you own the configuration; match your Connector to `port:` yourself. Lando never appends flags to an authored `command:` or `entrypoint:`. When startup fails with a custom image or build, remediation names the setting your image must supply, such as `<Connector port="8081">` in `server.xml` for `port: 8081`.
 
@@ -116,5 +118,34 @@ lando info --format=json
 ```
 
 The proxy ends HTTPS and forwards plain HTTP to Tomcat. On a catalog image, Lando's `server.xml` reads the proxy's `X-Forwarded-Proto` and `X-Forwarded-Port` headers, so `request.isSecure()` is `true` and `request.getRequestURL()` starts with the `https://` URL and port from `lando info`. A custom image or `build.context` owns its `server.xml`; add a `RemoteIpValve` there for the same result.
+
+  <Scenario id="unbuilt-tomcat" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="A default Tomcat service runs its stock image unbuilt, serves its mounted ROOT context, redeploys app files with conf writable, and an authored mount at ROOT.xml replaces Lando's file">
+    <Step name="start-stock">
+      <UseFixture name="tomcat-demo" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="verify-stock-config">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "appserver") | .artifact.ref'`} expect={{ stdout: { regex: "tomcat:11", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando exec appserver -- curl --fail --silent http://127.0.0.1:8080/" expect={{ stdout: { regex: "hello from tomcat" } }} />
+      <Verify command="lando exec appserver -- cat /usr/local/tomcat/conf/server.xml" expect={{ stdout: { regex: "port=.*8080" } }} />
+      <Verify command="lando exec appserver -- cat /usr/local/tomcat/conf/Catalina/localhost/ROOT.xml" expect={{ stdout: { regex: "/app" } }} />
+      <Verify command="lando exec appserver -- sh -c 'touch /usr/local/tomcat/conf/lando-writable'" />
+    </Step>
+    <Step name="redeploy">
+      <Run command="lando exec appserver -- sh -c 'echo redeployed > /app/index.html'" />
+      <Verify command="lando exec appserver -- curl --fail --silent http://127.0.0.1:8080/" expect={{ stdout: { regex: "redeployed" } }} />
+    </Step>
+    <Step name="override-root-context">
+      <Run command={`lando app:config:set 'services.appserver.mounts[+]' '{"source":"./custom-ROOT.xml","target":"/usr/local/tomcat/conf/Catalina/localhost/ROOT.xml","readOnly":true}' --type json`} />
+      <Run command="lando start --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "appserver") | .artifact.ref'`} expect={{ stdout: { regex: "tomcat:11", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando exec appserver -- cat /usr/local/tomcat/conf/Catalina/localhost/ROOT.xml" expect={{ stdout: { regex: "/app/custom" } }} />
+      <Verify command="lando exec appserver -- curl --fail --silent http://127.0.0.1:8080/" expect={{ stdout: { regex: "tomcat root override" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 </Guide>

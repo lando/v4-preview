@@ -242,11 +242,7 @@ test.each(["tomcat", "tomcat:10"])(
     expect(Exit.isSuccess(exit)).toBe(true);
     const web = exit.value.services[ServiceName.make("web")];
     expect(web?.artifact).toMatchObject({ kind: "build", context: APP_ROOT });
-    expect(web?.extensions["@lando/core/service-features"]).not.toMatchObject({
-      buildSteps: expect.arrayContaining([
-        expect.objectContaining({ id: "service-lando.tomcat:root-context" }),
-      ]),
-    });
+    expect(web?.mounts.filter((mount) => mount.type === "inline")).toEqual([]);
   },
 );
 
