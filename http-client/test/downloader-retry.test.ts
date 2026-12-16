@@ -9,7 +9,7 @@ import {
   mergeFailure,
   orDieWithRole,
 } from "@lando/sdk/command-result";
-import { HttpTrustError } from "@lando/sdk/errors";
+import { HttpTrustError, RedirectError } from "@lando/sdk/errors";
 import type { DownloadRequest, DownloadResult } from "@lando/sdk/schema";
 import { Downloader, EventService, type LandoEvent, OnlineAcquisition } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
@@ -28,6 +28,13 @@ const URL_ = "https://artifacts.test/pkg/artifact.bin";
 /** Bun 1.4 fetch failures are TypeErrors carrying a socket `code`. */
 const bunError = (code: string, message = `socket failure ${code}`) =>
   Object.assign(new TypeError(message), { code });
+
+/** Web `Response` rejects nonstandard statuses such as GitHub's 618 that real servers can return. */
+const responseWithStatus = (body: string | null, status: number): Response => {
+  const response = new Response(body, { status: status >= 200 && status <= 599 ? status : 500 });
+  if (response.status !== status) Object.defineProperty(response, "status", { value: status });
+  return response;
+};
 
 type Step =
   | { readonly kind: "ok" }
@@ -70,7 +77,7 @@ const scriptedClient = (steps: ReadonlyArray<Step>, dir?: string) => {
         case "ok":
           return HttpClientResponse.fromWeb(request, new Response(new Uint8Array(payload)));
         case "status":
-          return HttpClientResponse.fromWeb(request, new Response("unavailable", { status: step.status }));
+          return HttpClientResponse.fromWeb(request, responseWithStatus("unavailable", step.status));
         case "open-error":
           return yield* Effect.fail(
             new HttpClientError.HttpClientError({
@@ -277,6 +284,20 @@ describe("Downloader transient retry", () => {
     });
   });
 
+  test.each([618, 520])("retries HTTP %d then succeeds under OnlineAcquisition", async (status) => {
+    await withTempDir(async (dir) => {
+      const transport = scriptedClient([{ kind: "status", status }]);
+      const { exit, harness } = await runDownload(fileRequest(dir), transport, (_fiber, h) =>
+        Effect.andThen(h.nextRetry, TestClock.adjust("1 second")),
+      );
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(transport.calls.length).toBe(2);
+      expect(harness.ofTag("message.info")[0]).toMatchObject({
+        body: expect.stringContaining(`the origin returned HTTP ${status}`),
+      });
+    });
+  });
+
   test("retries HTTP 503 then succeeds; a clean opted-in transfer issues exactly one GET", async () => {
     await withTempDir(async (dir) => {
       const flaky = scriptedClient([{ kind: "status", status: 503 }]);
@@ -320,6 +341,9 @@ describe("Downloader transient retry", () => {
 
   const permanent: ReadonlyArray<readonly [string, Step, Partial<DownloadRequest>]> = [
     ["HTTP 404", { kind: "status", status: 404 }, {}],
+    ["HTTP 501", { kind: "status", status: 501 }, {}],
+    ["HTTP 505", { kind: "status", status: 505 }, {}],
+    ["HTTP 511", { kind: "status", status: 511 }, {}],
     ["ENOTFOUND", { kind: "open-error", cause: bunError("ENOTFOUND") }, {}],
     ["EPROTO", { kind: "open-error", cause: bunError("EPROTO", "The TLS handshake failed") }, {}],
     ["an uncoded body failure", { kind: "body-error", cause: new Error("decoder exploded") }, {}],
@@ -333,6 +357,20 @@ describe("Downloader transient retry", () => {
           kind: "missing-custom-ca",
           remediation: "Add the issuer CA.",
           cause: bunError("ECONNRESET"),
+        }),
+      },
+      {},
+    ],
+    [
+      "a redirect refusal",
+      {
+        kind: "open-error",
+        cause: new RedirectError({
+          message: "remote redirect to private address forbidden",
+          urlOrigin: "https://artifacts.test",
+          reason: "private",
+          targetHost: "mirror.internal",
+          remediation: "Add the mirror to network.redirects.allowPrivateHosts.",
         }),
       },
       {},

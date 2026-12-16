@@ -88,8 +88,11 @@ const transportCause = (failure: TransportFailure): ScanFailureCause | undefined
       return "timeout";
     case "trust":
       return trustCause(failure.trustKind);
+    case "redirect":
     case "transport":
       return undefined;
+    default:
+      return failure.reason satisfies never;
   }
 };
 
