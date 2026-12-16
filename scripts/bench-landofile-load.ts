@@ -8,7 +8,13 @@ import { Effect, References, Schema, Tracer } from "effect";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "../landofile/test/support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-export const fixtureNames = ["one-layer", "three-layers", "six-layers", "fragment-heavy"] as const;
+export const fixtureNames = [
+  "one-layer",
+  "three-layers",
+  "six-layers",
+  "fragment-heavy",
+  "expression-heavy",
+] as const;
 const TimingBaseline = Schema.Struct({
   medianMs: Schema.Number.check(Schema.isGreaterThan(0)),
   p95Ms: Schema.Number.check(Schema.isGreaterThan(0)),
@@ -25,6 +31,7 @@ const BaselineFile = Schema.Struct({
       "three-layers": TimingBaseline,
       "six-layers": TimingBaseline,
       "fragment-heavy": TimingBaseline,
+      "expression-heavy": TimingBaseline,
     }),
   }),
 });

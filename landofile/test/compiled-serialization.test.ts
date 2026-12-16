@@ -300,3 +300,71 @@ test("writes recipe list entries with their authored KEY= prefix and reloads the
     ["services", "web", "labels", "PLAIN"],
   ]);
 });
+
+test("writes recipe extra_hosts entries as authored and reloads their load-time hostnames", async () => {
+  // Given a literal hostname with a plan-time address, and a hostname read from the host environment
+  const extraHosts = [
+    "peer.test={{ app.name }}.internal",
+    "{{ default(env.PEER_HOST, 'peer2.test') }}=192.0.2.{{ app.name | length }}",
+    "lit.test:192.0.2.8",
+  ];
+  const config = { services: { web: { type: "nginx", extra_hosts: extraHosts } } };
+  const manifest = Result.getOrThrow(
+    compileRecipeSource(
+      { id: "example", title: "Example", description: "Example", version: "1.0.0", config },
+      { sourceKind: "local", packageName: "example", assets: [] },
+    ),
+  );
+  const compiled = Result.getOrThrow(
+    renderCompiledRecipeSnapshot(manifest.snapshot, {}, { appRoot: AbsolutePath.make("/app"), env: {} }),
+  );
+  // When the generated Landofile is written and loaded with a pinned host environment
+  const yaml = emitCompiledLandofileYaml(compiled);
+  const root = await mkdtemp(join(tmpdir(), "lando-compiled-extra-hosts-"));
+  try {
+    await Bun.write(join(root, ".lando.yml"), yaml);
+    const reloaded = await Effect.runPromise(
+      loadLandofileLayers(root, join(root, ".lando.yml"), {
+        ports: makeTestLandofilePorts(join(root, "cache")),
+        templates: {
+          modules: [],
+          context: { env: { PEER_HOST: "peer2.example" }, scope: "test", bootstrapLevel: "minimal" },
+        },
+      }),
+    );
+    // Then each entry is written as one expression site in the canonical expression spelling
+    expect(yaml).toBe(
+      [
+        "services:",
+        "  web:",
+        "    type: nginx",
+        "    extra_hosts:",
+        '      - "peer.test={{ app.name }}.internal"',
+        '      - "{{ default(env.PEER_HOST, \\"peer2.test\\") }}=192.0.2.{{ length(app.name) }}"',
+        "      - lit.test:192.0.2.8",
+        "",
+      ].join("\n"),
+    );
+    // And each hostname resolves at load and each address at plan time
+    const resolved = consumeSites({
+      document: reloaded.document,
+      pendingSites: reloaded.pendingSites,
+      context: { app: { name: "demo" } },
+      scopes: ["app"],
+    });
+    if (Result.isFailure(resolved)) throw resolved.failure;
+    expect(resolved.success.document).toMatchObject({
+      services: {
+        web: {
+          extra_hosts: {
+            "peer.test": "demo.internal",
+            "peer2.example": "192.0.2.4",
+            "lit.test": "192.0.2.8",
+          },
+        },
+      },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

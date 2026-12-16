@@ -89,7 +89,24 @@ export const makeCompiledRecipeDecomposer = (
       );
       const compiled = yield* Effect.fromResult(
         renderCompiledRecipeSnapshot(snapshot, options, { appRoot: context.appRoot, env: {} }),
-      ).pipe(mapFailures((error) => fail(error.path ?? "snapshot.template")));
+      ).pipe(
+        mapFailures((error) => {
+          const path = error.path ?? "snapshot.template";
+          // Only an authored-value refusal is worded from authored text alone; other render
+          // failures can quote option data, so they stay generic. Init shows a decomposer's
+          // remediation, not its message, so the refusal travels in both.
+          if (error.reason !== "authored-value-refused") return fail(path);
+          return new RecipeDecomposeError({
+            recipeId: manifest.id,
+            reason: "fragment-invalid",
+            path,
+            message: ports.redactor.redactString(
+              `Cannot decompose recipe at ${context.source} (${path}): ${error.message}`,
+            ),
+            remediation: ports.redactor.redactString(`${error.message} ${error.remediation}`),
+          });
+        }),
+      );
       const source = yield* Effect.try({
         try: () => compiledLandofileSource(compiled),
         catch: () => fail("snapshot.template"),

@@ -65,7 +65,7 @@ test.each([
   [
     { config: { services: { web: { command: "run ${secret:TOKEN}" } } } },
     ["config", "services", "web", "command"],
-    "Secret references are not available at this field.",
+    "Secret references are not supported at services.web.command.",
   ],
   [
     { variants: [{ when: "optons.flavor", config: {} }] },

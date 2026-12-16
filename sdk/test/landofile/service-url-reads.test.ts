@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import {
+  isServiceUrlInvocationPath,
+  serviceUrlReadPath,
+  serviceUrlReads,
+} from "@lando/sdk/landofile/execution-sites";
 import { Result } from "effect";
-import { isServiceUrlInvocationPath, serviceUrlReadPath, serviceUrlReads } from "../src/service-url-reads.ts";
 
 const parse = (text: string): ExpressionTemplate => {
   const parsed = parseExpressionEither(text, { filePath: "test.yml" });

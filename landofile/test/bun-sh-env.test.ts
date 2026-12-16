@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
-import { serviceUrlReads } from "@lando/landofile/compiled-sites";
 import { BunShellScriptFrontMatterError } from "@lando/sdk/errors";
+import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import type { BunShellScriptFrontMatter } from "@lando/sdk/schema";
 import { Result } from "effect";
 

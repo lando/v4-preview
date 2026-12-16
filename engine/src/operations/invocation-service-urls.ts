@@ -1,10 +1,7 @@
-import {
-  type InvocationProgram,
-  type InvocationSite,
-  serviceUrlReads,
-} from "@lando/landofile/compiled-sites";
+import type { InvocationProgram, InvocationSite } from "@lando/landofile/compiled-sites";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppliedStateVersionError, ToolingCompileError } from "@lando/sdk/errors";
+import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import {
   type AppPlanBase,
   type LandofileEventName,

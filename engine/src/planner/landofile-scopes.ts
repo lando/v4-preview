@@ -1,11 +1,4 @@
-import {
-  compiledValueError,
-  consumeSites,
-  isPublicRouteFact,
-  isServiceUrlInvocationPath,
-  serviceUrlReads,
-  siteExpression,
-} from "@lando/landofile/compiled-sites";
+import { compiledValueError, consumeSites, siteExpression } from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import {
   PLAN_IDENTITY_EXPRESSION_SCOPES,
@@ -16,7 +9,12 @@ import { pathHasPrefix, pathsOverlap } from "@lando/landofile/validation";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError } from "@lando/sdk/errors";
 import { type ExpressionContext, expressionScopeMemberPaths } from "@lando/sdk/expressions";
-import { executableExpressionPath } from "@lando/sdk/landofile/execution-sites";
+import {
+  executableExpressionPath,
+  isPublicRouteFact,
+  isServiceUrlInvocationPath,
+  serviceUrlReads,
+} from "@lando/sdk/landofile/execution-sites";
 import {
   type AppPlanBase,
   type CompilationContext,

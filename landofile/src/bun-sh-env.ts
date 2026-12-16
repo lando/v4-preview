@@ -4,10 +4,10 @@ import {
   expressionScopeRoots,
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
+import { isPublicRouteFact, serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import { PUBLIC_ROUTE_FACTS, type ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type InvocationSite, InvocationSite as InvocationSiteSchema } from "./invocation-sites.ts";
-import { isPublicRouteFact, serviceUrlReads } from "./service-url-reads.ts";
 
 /**
  * One authored `.bun.sh` front-matter `env` value, parsed once at discovery into the expression

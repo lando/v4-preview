@@ -123,3 +123,52 @@ for (const options of [{ unknown: "value" }, { image: false }]) {
     expect(result._tag).toBe("Failure");
   });
 }
+
+test("external decomposer keeps the snapshot renderer's refusal and advice", async () => {
+  // Given a snapshot whose authored literal loading would refuse
+  const manifest = manifestWithSnapshot();
+  const literal = (text: string) => ({
+    kind: "Literal" as const,
+    value: `lando:authoring:base64:${Buffer.from(text).toString("base64")}`,
+  });
+  const tooling = {
+    kind: "ObjectLiteral" as const,
+    entries: [
+      {
+        key: "open",
+        value: {
+          kind: "ObjectLiteral" as const,
+          entries: [
+            { key: "cmd", value: literal("ls") },
+            { key: "dir", value: literal("/srv/{{ services.app.hostname }}") },
+          ],
+        },
+      },
+    ],
+  };
+  const snapshot = {
+    ...manifest.snapshot,
+    template: {
+      expression: { kind: "ObjectLiteral" as const, entries: [{ key: "tooling", value: tooling }] },
+    },
+  };
+  const factory = makeCompiledRecipeDecomposer(
+    { ...manifest, snapshot },
+    { source: "/recipe.yml", appRoot: AbsolutePath.make("/app") },
+  );
+  const decomposer = factory({ redactor: createStandaloneRedactor("secrets") });
+  // When
+  const result = await Effect.runPromise(
+    Effect.result(decomposer.decompose({ producer: decomposer.producer, options: {}, secrets: {} })),
+  );
+  // Then the tag and location stay, and the loader's wording reaches the user
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "RecipeDecomposeError",
+      reason: "fragment-invalid",
+      message: expect.stringContaining("services.app.hostname is not supported at tooling.open.dir."),
+      remediation: expect.stringContaining("Read a public route fact with {{ services.<name>.<fact> }}"),
+    },
+  });
+});
