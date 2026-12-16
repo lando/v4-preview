@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
-import { StateStore } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { EnvironmentValueResolver, StateStore } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
+import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import {
   admitProjectExposures,
   projectExposureApprovalLayer,
@@ -15,6 +17,9 @@ import {
   rememberProjectExposure,
   requireProjectExposure,
 } from "../../src/project-approval/exposure.ts";
+import { prepareProvider } from "../../src/providers/prepared.ts";
+import { session, unusedResolver } from "../lifecycle/activation-apply-support.ts";
+import { withHarness } from "../lifecycle/service-certificates-support.ts";
 
 test("review distinguishes ordinary bind mounts from external sources and privilege", async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-approval-exposure-")));
@@ -148,6 +153,63 @@ test("the Compose settings selected by the service planner are reviewed with the
     ]);
     await Effect.runPromise(verify(() => Effect.succeed(true)));
     await Effect.runPromise(verify());
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("retained activation requires a live exposure receipt before mounting or journaling provider dispatch", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-journal-exposure-")));
+  try {
+    await withHarness(async (harness) => {
+      const file = join(root, ".lando.yml");
+      await Bun.write(
+        file,
+        "name: retained-exposure\nservices:\n  web:\n    type: lando\n    privileged: true\n",
+      );
+      const landofile = await Effect.runPromise(loadLandofileFile(file));
+      const service = makeServicePlanFixture({ extensions: { compose: { privileged: true } } });
+      const plan = makeAppPlanFixture({
+        root: AbsolutePath.make(root),
+        services: { [service.name]: service },
+      });
+      const { certificates } = await Effect.runPromise(harness.run(plan));
+      const store = makeTestStateStore().service;
+      const calls: string[] = [];
+      const mark = (stage: string) => Effect.sync(() => void calls.push(stage));
+      const provider = await Effect.runPromise(
+        prepareProvider({
+          ...TestRuntimeProvider,
+          apply: () => mark("apply").pipe(Effect.as({ changed: true })),
+        }),
+      );
+      rememberProjectExposure(plan, { landofile });
+      const activate = applyActivation({
+        plan,
+        certificates,
+        provider,
+        reconcile: false,
+        environment: session,
+        applyJournal: { recordIntent: mark("intent"), complete: mark("complete") },
+      }).pipe(
+        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provideService(StateStore, store),
+        Effect.provideService(EnvironmentValueResolver, unusedResolver),
+        Effect.provideService(HostMountPoints, { prepare: () => mark("mount") }),
+      );
+      const result = await Effect.runPromise(Effect.result(activate));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "HostApprovalRequiredError", items: [{ kind: "container-security", file }] },
+      });
+      expect(calls).toEqual([]);
+
+      await Effect.runPromise(
+        admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)),
+      );
+      await Effect.runPromise(activate);
+      expect(calls).toEqual(["mount", "intent", "apply", "complete"]);
+    });
   } finally {
     await rm(root, { force: true, recursive: true });
   }
