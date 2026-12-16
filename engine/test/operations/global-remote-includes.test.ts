@@ -8,16 +8,14 @@ import { GlobalAppError } from "@lando/sdk/errors";
 import { PluginManifest } from "@lando/sdk/schema";
 import { GlobalAppService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
-import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, type Layer, Schema } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import { globalInstall, installAndLoadGlobalPlan } from "../../src/global-app/catalog.ts";
 import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts";
 import { globalEnable, globalReconcile } from "../../src/operations/global-policy.ts";
-import { projectTypeScriptApprovalLayer } from "../../src/project-approval/typescript.ts";
 import { withReadOnlyLandofile } from "../../src/services/landofile-live.ts";
-import { layer as processRunnerLayer } from "../../src/services/process-runner.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
 const previous = globalThis.__landoEngineCompositionInputs;
 const revision = "a".repeat(40);
@@ -37,13 +35,7 @@ let store = makeStateStore({
 const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof fixture.layer>>) =>
   Effect.runPromise(
     effect.pipe(
-      Effect.provide(
-        projectTypeScriptApprovalLayer(({ appRoot }) => Effect.succeed(appRoot === fixture.root)).pipe(
-          Layer.provide(
-            Layer.merge(processRunnerLayer, Layer.succeed(StateStore, makeTestStateStore().service)),
-          ),
-        ),
-      ),
+      Effect.provide(approvedTypeScriptFixture(fixture.root)),
       Effect.provideService(StateStore, store),
       Effect.provide(fixture.layer),
     ),
