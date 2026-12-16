@@ -28,10 +28,14 @@ export const approvedScriptFixture = (root: string) => {
 };
 
 const fakeScriptOutput = (
-  output: (env: Readonly<Record<string, string | undefined>>) => { stdout: string; stderr?: string },
+  output: (
+    env: Readonly<Record<string, string | undefined>>,
+    args: readonly string[],
+  ) => { stdout: string; stderr?: string },
 ) =>
   spyOn(Bun, "spawn").mockImplementation((argv, options) => {
-    const script = argv[argv[1] === "--no-orphans" ? 2 : 1];
+    const scriptIndex = argv[1] === "--no-orphans" ? 2 : 1;
+    const script = argv[scriptIndex];
     if (
       argv[0] !== process.execPath ||
       options?.env?.BUN_BE_BUN !== "1" ||
@@ -46,7 +50,7 @@ const fakeScriptOutput = (
           controller.close();
         },
       });
-    const result = output(options.env);
+    const result = output(options.env, argv.slice(scriptIndex + 1));
     return {
       stdout: pipe(result.stdout),
       stderr: pipe(result.stderr ?? ""),
