@@ -29,6 +29,7 @@ import {
 } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { loadLandofileTs } from "./ts-loader.ts";
+import { AuthorizeProjectTypeScript } from "./typescript-approval-content.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
 export const readFileContent = (filePath: string): Effect.Effect<SourceFileSnapshot, LandofileParseError> =>
@@ -101,6 +102,7 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
       : { content: replacement, digest: landofileSourceDigest(new TextEncoder().encode(replacement)) };
   const form = filePath.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const);
   const templateContext = inputs?.templates.context;
+  const authorize = form === "typescript" ? yield* AuthorizeProjectTypeScript : undefined;
   const parsed = yield* form === "typescript"
     ? loadLandofileTs({
         filePath,
@@ -108,6 +110,9 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
         content,
         env: capturedEnv,
         environmentRecorder,
+        ...(authorize === undefined
+          ? {}
+          : { authorize: authorize(resolvedContext.appRoot, { filePath, digest }) }),
         ...(resolvedContext.contained === true ? { contained: true } : {}),
       })
     : parseLandofileSource({ ...resolvedContext, sourceFile: filePath }, content, {

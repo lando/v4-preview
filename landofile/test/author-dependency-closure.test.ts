@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ProcessExecError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, ProcessExecError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 import {
@@ -10,9 +10,13 @@ import {
   verifyAuthorClosure,
   withVerifiedAuthorEdges,
 } from "../src/author-dependency-closure.ts";
+import { prepareLandofileSource } from "../src/source.ts";
 import { readSourceFile } from "../src/source-file.ts";
 import { loadLandofileTs } from "../src/ts-loader.ts";
-import { prepareTypeScriptApprovalContent } from "../src/typescript-approval-content.ts";
+import {
+  AuthorizeProjectTypeScript,
+  prepareTypeScriptApprovalContent,
+} from "../src/typescript-approval-content.ts";
 
 const runner: typeof ProcessRunner.Service = {
   run: (options) =>
@@ -293,4 +297,37 @@ test("a refusal stops the actual TypeScript loader before the author module runs
     Effect.flip(loadLandofileTs({ appRoot, filePath, content, authorize: Effect.void })),
   );
   expect(evaluated.message).toContain("evaluation sentinel");
+});
+
+test("project source loading preserves approval refusal and leaves declarative sources readable", async () => {
+  const root = await fixture({
+    ".lando.ts": 'throw new Error("the source evaluator must remain idle");',
+    ".lando.yml": "name: plain-project",
+  });
+  const typed = join(root, ".lando.ts");
+  const attempts: string[] = [];
+  const denied = new HostApprovalRequiredError({
+    appRoot: root,
+    items: [{ kind: "typescript", file: typed, path: [] }],
+    message: "Approval required.",
+    remediation: "Review project host access.",
+  });
+  const authorization = (appRoot: string, { filePath }: { readonly filePath: string }) => {
+    expect(appRoot).toBe(root);
+    attempts.push(filePath);
+    return Effect.fail(denied);
+  };
+  const result = await Effect.runPromise(
+    Effect.flip(
+      prepareLandofileSource(typed).pipe(Effect.provideService(AuthorizeProjectTypeScript, authorization)),
+    ),
+  );
+  expect(result).toBe(denied);
+  const yaml = await Effect.runPromise(
+    prepareLandofileSource(join(root, ".lando.yml")).pipe(
+      Effect.provideService(AuthorizeProjectTypeScript, authorization),
+    ),
+  );
+  expect(yaml.value).toEqual({ name: "plain-project" });
+  expect(attempts).toEqual([typed]);
 });

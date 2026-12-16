@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
 import { discoveryFailure } from "./author-closure-error.ts";
 import { authorVersion } from "./author-closure-observations.ts";
 import { type AuthorClosure, DiscoveryRefusal, checkAuthorLimit } from "./author-closure-protocol.ts";
@@ -13,6 +14,17 @@ interface SelectedTypeScriptSource {
   readonly filePath: string;
   readonly digest: LandofileSourceDigest;
 }
+
+type AuthorizeSelectedTypeScript = (
+  appRoot: string,
+  source: SelectedTypeScriptSource,
+) => Effect.Effect<void, HostApprovalRequiredError>;
+
+/** Invocation-owned project approval, independent of plugin and recipe module loading. */
+export const AuthorizeProjectTypeScript = Context.Reference<AuthorizeSelectedTypeScript | undefined>(
+  "@lando/landofile/AuthorizeProjectTypeScript",
+  { defaultValue: () => undefined },
+);
 
 const readCoveredFiles = (closure: AuthorClosure) =>
   Effect.tryPromise({

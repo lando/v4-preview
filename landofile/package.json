@@ -74,6 +74,7 @@
     "./tooling-include-entries": "./src/tooling-include-entries.ts",
     "./tooling-includes": "./src/tooling-includes.ts",
     "./ts-loader": "./src/ts-loader.ts",
+    "./typescript-approval-content": "./src/typescript-approval-content.ts",
     "./version-constraint": "./src/version-constraint.ts",
     "./validation": "./src/validation.ts"
   },

@@ -30,6 +30,7 @@ import type {
   GpgAgentTransportError,
   GpgAgentUnavailableError,
   HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
   HostProxySocketStaleError,
   HostProxyTransportUnavailableError,
   Lando3LandofileDetected,
@@ -146,6 +147,7 @@ type LegacyDiscoverChannel =
   | RouteInputError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileFormConflictError
   | LandofileIncludeError
   | LandofileLoadError
@@ -181,6 +183,7 @@ type LegacyStartAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
@@ -240,6 +243,7 @@ type LegacyStopAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
@@ -274,6 +278,7 @@ type LegacyInfoAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
@@ -310,6 +315,7 @@ type LegacyExecAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
@@ -348,6 +354,7 @@ type LegacyToolingError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
@@ -381,6 +388,7 @@ type LegacyLogsAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
