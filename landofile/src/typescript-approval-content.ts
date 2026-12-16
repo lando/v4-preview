@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, join, relative } from "node:path";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -19,6 +19,7 @@ const snapshotModules = new Set(Object.keys(hostModules));
 interface SelectedTypeScriptSource {
   readonly filePath: string;
   readonly digest: LandofileSourceDigest;
+  readonly expectedApprovalDigest?: string;
 }
 
 type AuthorizeSelectedTypeScript = (
@@ -199,6 +200,24 @@ export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
   const digest = sha256Hex(
     canonicalJson(["lando-typescript-approval", 3, sources, hashes, closure.edges, closure.links]),
   );
+  // Compare exact file bytes and resolved graph in the copy layout. The durable digest also
+  // binds absolute paths and source links, which can become physical files in a full fork.
+  const forkContentAt = (
+    coordinate = (path: string) => relative(canonicalRoot, path).replaceAll("\\", "/"),
+  ) =>
+    sha256Hex(
+      canonicalJson([
+        sources.map(coordinate),
+        Object.entries(hashes)
+          .map(([path, hash]) => canonicalJson([coordinate(path), hash]))
+          .sort(),
+        closure.edges
+          .map(({ importer, target, mode, specifier }) =>
+            canonicalJson([coordinate(importer), coordinate(target), mode, specifier]),
+          )
+          .sort(),
+      ]),
+    );
   const verifyUnchanged = Effect.gen(function* () {
     yield* Effect.tryPromise({
       try: async () => {
@@ -221,5 +240,5 @@ export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
   const snapshot = bundleReviewedSource(canonicalRoot, entry, closure, files).pipe(
     Effect.tap(() => verifyUnchanged),
   );
-  return { canonicalRoot, digest, verifyUnchanged, snapshot };
+  return { canonicalRoot, digest, forkContentAt, verifyUnchanged, snapshot };
 });

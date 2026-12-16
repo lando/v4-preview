@@ -87,6 +87,9 @@ import { publishStartWarnings } from "../operations/start-warnings.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
+import { DeferFullForkExposureCheck } from "../project-approval/plan-exposure.ts";
+import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
@@ -375,7 +378,16 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
     }
     next = applyShareGlobalStorage(next);
   }
-  return yield* finalizeScratchPlan(next, projectRoot, input);
+  const final = yield* finalizeScratchPlan(next, projectRoot, input);
+  if (cwdTarget !== undefined) {
+    yield* rememberExplicitScratchCwd(final, cwdTarget, hostCwd).pipe(
+      mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+    );
+  }
+  yield* recheckProjectExposure(final).pipe(
+    mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+  );
+  return final;
 });
 
 const finalizeScratchPlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
@@ -591,14 +603,22 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
     ),
   );
-  const planScratch = Effect.fnUntraced(function* (id: string, landofile: LoadScopedLandofile, cwd: string) {
+  const planScratch = Effect.fnUntraced(function* (
+    id: string,
+    landofile: LoadScopedLandofile,
+    cwd: string,
+    fullFork = false,
+  ) {
     const named = scratchNamedLandofile(landofile, id);
     const placement = yield* placeScratch(named);
     const plan = yield* withDiscoveryCwd(
       cwd,
       planner
         .plan(named, { kind: "scratch", capabilities: { placed: placement } })
-        .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
+        .pipe(
+          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
+          Effect.provideService(DeferFullForkExposureCheck, fullFork),
+        ),
     ).pipe(
       mapFailures((cause) =>
         cause instanceof ScratchAppError
@@ -1060,6 +1080,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           scratchId,
           landofile,
           landofile.context.appRoot,
+          isolate === "full",
         );
         if (isolate !== "full") yield* verify;
         const startPlan = yield* applyScratchStartFlags(

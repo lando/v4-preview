@@ -572,6 +572,7 @@ For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. Fr
   <Scenario id="raw-help-forwarding" render={false} reason="A wrapper owns every flag after its name; an undeclared plain task leaves Lando its flags and help">
     <Step name="prepare-forwarding">
       <UseFixture name="help-forwarding" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="show-task-help">
       <Verify command="lando plain --help --format=json" expect={{ stdout: { regex: "app:plain" } }} />
@@ -723,6 +724,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="ask-for-a-missing-value" render>
     <Step name="scaffold-prompts">
       <UseFixture name="prompt-demo" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-without-a-terminal">
       <Verify command="lando word --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=bird\\\\n\"" } }} />
@@ -852,6 +854,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="compute-var-with-sh" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-pkg-version">
       <Verify command="lando pkg-version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"version 1\\.4\\.2\\\\n\"" } }} />

@@ -30,6 +30,11 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
           Effect.gen(function* () {
             const items = [{ kind: "typescript", file: source.filePath, path: [] }] as const;
             const review = yield* prepareTypeScriptApprovalContent(appRoot, [source], runner);
+            if (
+              source.expectedApprovalDigest !== undefined &&
+              review.digest !== source.expectedApprovalDigest
+            )
+              return yield* missingProjectApproval(appRoot, items);
             const store = yield* makeHostApprovalStore(stateStore);
             yield* requireProjectApproval(
               store,

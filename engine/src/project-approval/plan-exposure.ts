@@ -1,10 +1,16 @@
 import type { AppRef, CurrentExecutableAppPlan, LoadScopedLandofile } from "@lando/sdk/schema";
 import type { AppPlanPurpose } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { recheckProjectExposure, rememberProjectExposure, requireProjectExposure } from "./exposure.ts";
 import type { ExposureInput } from "./exposure-facts.ts";
 import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
+
+/** Full forks check effective mounts after dropping sources outside the copied workspace. */
+export const DeferFullForkExposureCheck = Context.Reference<boolean>(
+  "@lando/engine/DeferFullForkExposureCheck",
+  { defaultValue: () => false },
+);
 
 export const planExposureGate = Effect.fnUntraced(function* (
   input: {
@@ -22,7 +28,8 @@ export const planExposureGate = Effect.fnUntraced(function* (
 ) {
   if (input.mode === "validate") return (_plan: CurrentExecutableAppPlan) => Effect.void;
   const create = (input.purpose ?? "create") === "create";
-  const approve = create ? yield* requireProjectExposure : undefined;
+  const defer = input.kind === "scratch" && (yield* DeferFullForkExposureCheck);
+  const approve = create && !defer ? yield* requireProjectExposure : undefined;
   const compiled = retainGeneratedGlobalDefaults(input.landofile, {
     ...input.landofile,
     document: landofile,

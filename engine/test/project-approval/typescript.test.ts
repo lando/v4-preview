@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareLandofileSource } from "@lando/landofile/source";
 import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
-import { StateStore } from "@lando/sdk/services";
+import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
+import { pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
+import { withScratchTypeScriptApproval } from "../../src/project-approval/scratch-typescript.ts";
 import { projectTypeScriptApprovalLayer } from "../../src/project-approval/typescript.ts";
 import { layer as processRunnerLayer } from "../../src/services/process-runner.ts";
 
@@ -98,5 +100,59 @@ test("runtime TypeScript authorization denies by default and trusts the same rev
   } finally {
     Reflect.deleteProperty(globalThis, spy);
     await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("a full fork uses source approval only for the pinned copy of the same TypeScript inputs", async () => {
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-typescript-approval-")));
+  try {
+    const sourceRoot = join(fixture, "source");
+    const copiedRoot = join(fixture, "copy");
+    await Promise.all([mkdir(sourceRoot), mkdir(copiedRoot)]);
+    const original = join(sourceRoot, ".lando.ts");
+    const copied = join(copiedRoot, ".lando.ts");
+    const dependency = join(copiedRoot, "project-name.ts");
+    for (const root of [sourceRoot, copiedRoot]) {
+      await Bun.write(
+        join(root, ".lando.ts"),
+        'import { name } from "./project-name.ts"; export default { name };',
+      );
+      await Bun.write(join(root, "project-name.ts"), 'export const name = "approved-copy";');
+    }
+    const sourcePin = await pinProjectApprovalRoot(sourceRoot);
+    const copiedPin = await pinProjectApprovalRoot(copiedRoot);
+    const deps = Layer.merge(processRunnerLayer, Layer.succeed(StateStore, makeTestStateStore().service));
+    const fork = Effect.gen(function* () {
+      const runner = yield* ProcessRunner;
+      return yield* withScratchTypeScriptApproval(
+        { sourceRoot, copiedRoot, sourcePin, copiedPin, sourceFiles: [original], runner },
+        prepareLandofileSource(copied),
+      );
+    }).pipe(Effect.provide(projectTypeScriptApprovalLayer()), Effect.provide(deps));
+
+    expect((await Effect.runPromise(Effect.flip(fork)))._tag).toBe("HostApprovalRequiredError");
+    await Effect.runPromise(
+      prepareLandofileSource(original).pipe(
+        Effect.provide(projectTypeScriptApprovalLayer(() => Effect.succeed(true))),
+        Effect.provide(deps),
+      ),
+    );
+    expect((await Effect.runPromise(fork)).value).toEqual({ name: "approved-copy" });
+    await Bun.write(dependency, 'export const name = "changed-copy";');
+    expect((await Effect.runPromise(Effect.flip(fork)))._tag).toBe("HostApprovalRequiredError");
+    expect(
+      (
+        await Effect.runPromise(
+          Effect.flip(
+            prepareLandofileSource(copied).pipe(
+              Effect.provide(projectTypeScriptApprovalLayer()),
+              Effect.provide(deps),
+            ),
+          ),
+        )
+      )._tag,
+    ).toBe("HostApprovalRequiredError");
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
   }
 });

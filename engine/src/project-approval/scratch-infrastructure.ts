@@ -4,7 +4,7 @@ import type { AppPlanBase, BindMountPlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { planAppKind } from "../providers/app-placement.ts";
 import { isCanonicalScratchId } from "../scratch-app/identity.ts";
-import { missingProjectApproval } from "./authorize.ts";
+import { missingProjectApproval, pinProjectApprovalRoot, verifyNativeProjectRootPin } from "./authorize.ts";
 
 interface ScratchDirectoryPin {
   readonly root: string;
@@ -22,8 +22,8 @@ const scratchInfrastructure = new WeakMap<
   {
     readonly id: AppPlanBase["id"];
     readonly root: AppPlanBase["root"];
-    readonly mounts: readonly ScratchInfrastructureMount[];
-    readonly verify: Effect.Effect<void, ScratchAppError>;
+    readonly mounts: readonly Pick<ScratchInfrastructureMount, "service" | "mount">[];
+    readonly verify: Effect.Effect<void, ScratchAppError | ReturnType<typeof missingProjectApproval>>;
   }
 >();
 
@@ -77,6 +77,55 @@ export const rememberScratchInfrastructureMounts = Effect.fnUntraced(function* (
     id: plan.id,
     root: plan.root,
     mounts: structuredClone(mounts.map(({ role, service, mount }) => ({ role, service, mount }))),
+    verify,
+  });
+});
+
+/** Record the exact bind added for the caller's explicit --mount-cwd request. */
+export const rememberExplicitScratchCwd = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  target: string,
+  hostCwd: string,
+) {
+  const failure = missingProjectApproval(plan.root, [
+    { kind: "scratch-infrastructure", file: plan.metadata.source, path: [] },
+  ]);
+  const service = plan.primaryService;
+  const mount =
+    service === undefined
+      ? undefined
+      : plan.services[service]?.mounts.find(
+          (entry): entry is BindMountPlan => entry.type === "bind" && entry.target === target,
+        );
+  if (
+    planAppKind(plan) !== "scratch" ||
+    !isCanonicalScratchId(plan.id) ||
+    service === undefined ||
+    mount === undefined ||
+    mount.source !== hostCwd ||
+    mount.origin !== "authored" ||
+    mount.readOnly ||
+    mount.realization !== "passthrough" ||
+    mount.createHostPath !== false ||
+    !exactMount(plan, service, mount)
+  )
+    return yield* failure;
+  const pins = yield* Effect.tryPromise({
+    try: () => Promise.all([pinProjectApprovalRoot(plan.root), pinProjectApprovalRoot(hostCwd)]),
+    catch: () => failure,
+  });
+  const verify = Effect.tryPromise({
+    try: async () => {
+      await verifyNativeProjectRootPin(pins[0], plan.root);
+      await verifyNativeProjectRootPin(pins[1], hostCwd);
+    },
+    catch: () => failure,
+  });
+  yield* verify;
+  scratchInfrastructure.set(plan.metadata, {
+    id: plan.id,
+    root: plan.root,
+    mounts: [{ service, mount: structuredClone(mount) }],
     verify,
   });
 });

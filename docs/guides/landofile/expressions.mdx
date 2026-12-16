@@ -514,9 +514,10 @@ A real scope or helper can still be off limits at a field. In an `environment` v
     <Step name="scaffold-url-tooling"><UseFixture name="expressions-url-tooling" /></Step>
     <Step name="lint-url-tooling">
       <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[[\\s\\S]*landofile\\.host-access" } }} />
     </Step>
     <Step name="refuse-unstarted-url-tooling">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando site-url --format=json" expectExit={1} />
       <Verify command="lando site-url --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ToolingCompileError\"[\\s\\S]*\"reason\":\\s*\"app-not-started\"[\\s\\S]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"site-url\",\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
     </Step>
@@ -1254,6 +1255,8 @@ yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);
 expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const result = yield* context.runCli("lando show-port --format=json");
 expect(result.exitCode, result.stdout).toBe(0);
 expect(JSON.parse(result.stdout).result.stdout).toBe("4321\n");

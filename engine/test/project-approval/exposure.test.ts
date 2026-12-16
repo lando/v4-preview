@@ -49,6 +49,7 @@ import {
   requireProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 import { rememberGeneratedGlobalDefaults } from "../../src/project-approval/global-defaults.ts";
+import { rememberExplicitScratchCwd } from "../../src/project-approval/scratch-infrastructure.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { pinScratchForkRoot } from "../../src/scratch-app/fork-source.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -759,6 +760,54 @@ test("scratch exposure receipts require continuity of both the project and manag
     await rename(owner, join(temp, "previous-owner"));
     await mkdir(owner);
     expect((await Effect.runPromise(Effect.flip(recheck))).items[0]?.kind).toBe("project-root");
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});
+
+test("an explicit scratch cwd covers only the pinned bind requested by the caller", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-cwd-approval-")));
+  try {
+    const root = join(temp, "scratch");
+    const cwd = join(temp, "caller");
+    await Promise.all([mkdir(root), mkdir(cwd)]);
+    const file = join(root, ".lando.yml");
+    await Bun.write(file, "name: scratch-cwd-fixture\n");
+    const landofile = await Effect.runPromise(loadLandofileFile(file));
+    const mount = {
+      type: "bind",
+      origin: "authored",
+      createHostPath: false,
+      realization: "passthrough",
+      source: cwd,
+      target: PortablePath.make("/cwd"),
+      readOnly: false,
+    } as const;
+    const service = makeServicePlanFixture({ mounts: [mount] });
+    const plan = makeAppPlanFixture({
+      id: AppId.make("scratch-cwd-fixture-123abc"),
+      root: AbsolutePath.make(root),
+      primaryService: service.name,
+      extensions: { "@lando/core/scratch": {} },
+      services: { [service.name]: service },
+    });
+    const store = makeTestStateStore().service;
+    rememberProjectExposure(plan, { landofile });
+    const receive = (candidate = plan) =>
+      recheckProjectExposure(candidate, "lookup-only").pipe(Effect.provideService(StateStore, store));
+    expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
+    await Effect.runPromise(rememberExplicitScratchCwd(plan, mount.target, cwd));
+    await Effect.runPromise(receive());
+    const changed = {
+      ...plan,
+      services: {
+        [service.name]: { ...service, mounts: [{ ...mount, target: PortablePath.make("/other") }] },
+      },
+    };
+    expect((await Effect.runPromise(Effect.flip(receive(changed))))._tag).toBe("HostApprovalRequiredError");
+    await rename(cwd, join(temp, "old-caller"));
+    await mkdir(cwd);
+    expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
   } finally {
     await rm(temp, { force: true, recursive: true });
   }
