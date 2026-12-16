@@ -176,7 +176,7 @@ With `--format=json`, look for `artifact` on each entry in `result.servicesStart
 | `reused` | Checked that an image Lando built earlier was still available and used it again. |
 | `referenced` | Used the supplied or published image without building it, whether it pulled the image or found it locally. |
 
-If nothing changes and both images are still available, the next start reports `reused` for Node and `referenced` for Redis.
+Start the app again with nothing changed, and a service Lando built reports `reused` while Redis still reports `referenced`.
 
 ## When a step runs again
 
