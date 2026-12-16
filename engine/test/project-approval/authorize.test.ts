@@ -21,7 +21,7 @@ test("a refusal lists locations and records no grant", async () => {
         ),
       );
       expect(error._tag).toBe("HostApprovalRequiredError");
-      expect(error.items).toEqual(first.items);
+      if (error._tag === "HostApprovalRequiredError") expect(error.items).toEqual(first.items);
       expect(yield* store.has(first)).toBe(false);
     }),
   );

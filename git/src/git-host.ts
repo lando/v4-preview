@@ -41,7 +41,7 @@ export const requireLiteralRef = (input: GitInput): void => {
  * the same list to redirects. Remote-helper syntax such as `ext::` names none and never
  * reaches Git.
  */
-const gitProtocols = (url: string): string | undefined => {
+export const gitProtocols = (url: string): string | undefined => {
   const scheme = /^([a-z][a-z\d+.-]*):\/\//iu.exec(url)?.[1]?.toLowerCase();
   switch (scheme) {
     case undefined:

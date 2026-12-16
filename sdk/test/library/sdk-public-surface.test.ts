@@ -193,6 +193,7 @@ describe("SDK public-surface snapshot", () => {
       LandofileNotFoundError: true,
       LandofileParseError: true,
       LandofileSandboxError: true,
+      HostApprovalRequiredError: true,
       LandofileTimeoutError: true,
       LandofileValidationError: true,
       ManagedFileTransactionError: true,
