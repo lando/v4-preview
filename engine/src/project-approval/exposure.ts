@@ -54,14 +54,20 @@ export const requireProjectExposure = Context.Reference<PlanExposureApproval | u
   { defaultValue: () => undefined },
 );
 
-const refused = (appRoot: string, items: HostApprovalRequiredError["items"]) =>
-  new HostApprovalRequiredError({
+const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredError["items"]) => {
+  const location = ({ kind, file, path }: HostApprovalRequiredError["items"][number]) => ({
+    kind,
+    file,
+    path,
+  });
+  return new HostApprovalRequiredError({
     appRoot,
-    items,
+    items: [location(first), ...rest.map(location)],
     message: "Lando could not verify project approval for the listed host access.",
     remediation:
       "Review the listed settings and any link targets, then approve the current project configuration.",
   });
+};
 
 /** Preserve normal missing in-project bind sources while refusing ambiguous dangling links. */
 const physicalBind = async (source: string): Promise<string> => {
@@ -115,6 +121,43 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
     document,
   );
 
+const effectiveComposeSecurity = (plan: AppPlanBase, file: string): readonly Exposure[] => {
+  const compose = Object.fromEntries(
+    Object.entries(plan.services).flatMap(([name, service]) =>
+      isPlainRecord(service.extensions.compose) ? [[name, service.extensions.compose]] : [],
+    ),
+  );
+  if (Object.keys(compose).length === 0) return [];
+  const document = { services: compose };
+  const identity = crypto.randomUUID();
+  return inventoryProjectHostAccess({
+    identity,
+    document: {
+      value: document,
+      provenance: emptyProvenance(
+        withValueOrigins(document, (path) => ({ file, layer: "canonical" as const, path })).origins,
+      ),
+    },
+    layers: [],
+    scripts: [],
+    unavailable: [],
+    evidence: { identity, acquisition: "complete", validation: "complete" },
+  }).items.flatMap(({ kind, path, status }) =>
+    kind === "container-security"
+      ? [
+          {
+            kind,
+            path,
+            file,
+            scope: `effective-compose-security:${JSON.stringify(path)}`,
+            content: [atPath(document, path)],
+            ...(status === "unresolved" ? { unresolved: true as const } : {}),
+          },
+        ]
+      : [],
+  );
+};
+
 const projectInventory = (input: ExposureInput, file: string) => {
   const document = input.landofile.document;
   const provenance =
@@ -157,7 +200,7 @@ const projectInventory = (input: ExposureInput, file: string) => {
 
 const collectConfigurationExposures = (input: ExposureInput, file: string): readonly Exposure[] => {
   const { items, document, ssh, gpg } = projectInventory(input, file);
-  return items.flatMap((item) => {
+  const authored = items.flatMap((item) => {
     const { kind, status, path, source, related } = item;
     if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
       return [];
@@ -187,6 +230,17 @@ const collectConfigurationExposures = (input: ExposureInput, file: string): read
       },
     ];
   });
+  if (input.plan === undefined || input.agent !== undefined) return authored;
+  const materialized = effectiveComposeSecurity(input.plan, file).filter((exposure) => {
+    const authoredScope = `container-security:${JSON.stringify(exposure.path)}`;
+    const covered = authored.find(({ scope }) => scope === authoredScope);
+    return (
+      covered === undefined ||
+      coveredContentDigest("compose-value", covered.content) !==
+        coveredContentDigest("compose-value", exposure.content)
+    );
+  });
+  return [...authored, ...materialized];
 };
 
 const collectBindExposures = Effect.fnUntraced(function* (
@@ -356,31 +410,8 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   }
   const file = plan.metadata.source;
   const services = Object.entries(plan.services);
-  const compose = Object.fromEntries(
-    services.flatMap(([name, service]) =>
-      isPlainRecord(service.extensions.compose) ? [[name, service.extensions.compose]] : [],
-    ),
-  );
-  if (Object.keys(compose).length > 0) {
-    const document = { services: compose };
-    const inventory = inventoryProjectHostAccess({
-      identity: crypto.randomUUID(),
-      document: {
-        value: document,
-        provenance: emptyProvenance(
-          withValueOrigins(document, (path) => ({ file, layer: "canonical" as const, path })).origins,
-        ),
-      },
-      layers: [],
-      scripts: [],
-      unavailable: [],
-    });
-    const [security, ...rest] = inventory.items.filter(({ kind }) => kind === "container-security");
-    if (security !== undefined) {
-      const location = ({ kind, path }: typeof security) => ({ kind, file, path });
-      return yield* refused(plan.root, [location(security), ...rest.map(location)]);
-    }
-  }
+  const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);
+  if (security !== undefined) return yield* refused(plan.root, [security, ...otherSecurity]);
   for (const [name, service] of services) {
     if (
       service.readiness?.kind === "command" &&

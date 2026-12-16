@@ -12,6 +12,7 @@ import {
   admitProjectExposures,
   projectExposureApprovalLayer,
   recheckProjectExposure,
+  rememberProjectExposure,
   requireProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 
@@ -120,5 +121,34 @@ test("retained Compose security, mount includes, and host commands require live 
     expect(probeError.items[0]).toMatchObject({ kind: "readiness-command" });
   } finally {
     await rm(temp, { force: true, recursive: true });
+  }
+});
+
+test("the Compose settings selected by the service planner are reviewed with the live project", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-compose-exposure-")));
+  try {
+    const file = join(root, ".lando.yml");
+    await Bun.write(
+      file,
+      "name: compose-exposure\nservices:\n  web:\n    type: lando\n    privileged: false\n",
+    );
+    const landofile = await Effect.runPromise(loadLandofileFile(file));
+    const service = makeServicePlanFixture({ extensions: { compose: { privileged: true } } });
+    const plan = makeAppPlanFixture({ root: AbsolutePath.make(root), services: { web: service } });
+    const store = makeTestStateStore().service;
+    rememberProjectExposure(plan, { landofile });
+    const verify = (decision?: () => Effect.Effect<boolean>) =>
+      recheckProjectExposure(plan).pipe(
+        Effect.provide(projectExposureApprovalLayer(undefined, decision)),
+        Effect.provideService(StateStore, store),
+      );
+    const denied = await Effect.runPromise(Effect.flip(verify()));
+    expect(denied.items).toEqual([
+      { kind: "container-security", file, path: ["services", "web", "privileged"] },
+    ]);
+    await Effect.runPromise(verify(() => Effect.succeed(true)));
+    await Effect.runPromise(verify());
+  } finally {
+    await rm(root, { force: true, recursive: true });
   }
 });
