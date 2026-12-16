@@ -309,6 +309,18 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   ToolingExecutionError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver | Scope.Scope
 > {
+  const authorizeHost =
+    input.authorizeHost ??
+    Effect.fail(
+      missingProjectApproval(input.plan.root, [
+        {
+          kind: "tooling-command",
+          file: input.plan.metadata.source,
+          path: ["tooling", input.tool],
+        },
+      ]),
+    );
+  if (input.invocations.some(({ service }) => service === ":host")) yield* authorizeHost;
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   // Running-command defaults come from the applied plan: a container created
   // before the project user existed has no mapping, so its commands must keep
@@ -389,16 +401,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     > =
       invocation.service === ":host"
         ? Effect.gen(function* () {
-            yield* input.authorizeHost ??
-              Effect.fail(
-                missingProjectApproval(input.plan.root, [
-                  {
-                    kind: "tooling-command",
-                    file: input.plan.metadata.source,
-                    path: ["tooling", input.tool],
-                  },
-                ]),
-              );
+            yield* authorizeHost;
             const shell = yield* Effect.serviceOption(ShellRunner);
             if (Option.isNone(shell)) {
               return yield* Effect.fail(
