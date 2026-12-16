@@ -248,15 +248,20 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
     )
       return [];
     const path = ["services", name, service.readiness === undefined ? "healthcheck" : "readiness", "command"];
-    if (service.readiness !== undefined && Bun.deepEquals(probe.command, atPath(document, path), true))
-      return [];
+    const authoredHostProbe = items.some(
+      (item) =>
+        item.kind === "readiness-command" &&
+        item.status === "effective" &&
+        Bun.deepEquals(item.path, path, true),
+    );
+    if (authoredHostProbe && Bun.deepEquals(probe.command, atPath(document, path), true)) return [];
     return [
       {
         kind: "readiness-command",
         file,
         path,
         scope: `readiness-command-effective:${JSON.stringify(path)}`,
-        ...(service.readiness === undefined ? { unresolved: true as const } : {}),
+        ...(!authoredHostProbe ? { unresolved: true as const } : {}),
         content: [probe.executionTarget, probe.command],
       },
     ];

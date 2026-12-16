@@ -9,6 +9,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Stream } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
+import { ProjectApprovalWrites } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   projectExposureApprovalLayer,
@@ -67,9 +68,11 @@ services:
     },
   };
   // When
-  const wait = (target: typeof plan) =>
+  const writes: string[] = [];
+  const wait = (target: typeof plan, explicitRoot?: string) =>
     waitForServiceReadiness({ provider, plan: target, services: [web] }).pipe(
-      Effect.provide(projectExposureApprovalLayer()),
+      Effect.provide(projectExposureApprovalLayer(explicitRoot)),
+      Effect.provideService(ProjectApprovalWrites, ({ scope }) => writes.push(scope)),
       Effect.provideService(StateStore, store),
       Effect.provideService(
         ProcessRunner,
@@ -101,6 +104,23 @@ services:
       _tag: "HostApprovalRequiredError",
       items: [expect.objectContaining({ kind: "readiness-command" })],
     });
+    const authoredHost = await Bun.file(file).text();
+    await Bun.write(file, authoredHost.replace("target: host", "target: service"));
+    const authoredService = await Effect.runPromise(loadLandofileFile(file));
+    const retainedHost = { ...plan, metadata: { ...plan.metadata } };
+    rememberProjectExposure(retainedHost, { landofile: authoredService });
+    expect(await Effect.runPromise(Effect.flip(wait(retainedHost, root)))).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [
+        expect.objectContaining({
+          kind: "readiness-command",
+          path: ["services", web, "readiness", "command"],
+        }),
+      ],
+    });
+    expect(calls).toEqual([]);
+    expect(writes).toEqual([]);
+    await Bun.write(file, authoredHost);
     const { readiness, ...withoutReadiness } = service;
     const fallback = {
       ...plan,
