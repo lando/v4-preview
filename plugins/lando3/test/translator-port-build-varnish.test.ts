@@ -7,6 +7,7 @@ import { lowerApi4Service } from "../src/lower-api4.ts";
 import { lowerTypeOptions } from "../src/lower-type-options.ts";
 import type { ServiceLoweringContext } from "../src/lowering-contract.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
+import { literalTextAt } from "./fixtures/literal-text.ts";
 import { makeTestTranslator, testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
@@ -121,4 +122,23 @@ test("keeps an API-4 imagefile build and its app hook in one build block", async
   Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment);
   expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   expect(result.diagnostics.filter(({ message }) => message.startsWith("Unclaimed"))).toEqual([]);
+});
+
+test("keeps an API-4 imagefile's build arguments as Dockerfile text", async () => {
+  // Given a Dockerfile that reads a build argument with braces.
+  const dockerfile = "ARG nginx=1.21.4\nFROM nginx:${nginx}\n";
+  const translator = makeTestTranslator();
+  const input = documentSet([
+    document(
+      ".lando.yml",
+      `name: fidelity\nservices:\n  web:\n    api: 4\n    type: lando\n    image:\n      imagefile: ${JSON.stringify(dockerfile)}\n`,
+    ),
+  ]);
+  // When
+  const result = await Effect.runPromise(translator.translate(input));
+  const fragment = result.outputs[0]?.fragment;
+  Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment);
+  // Then the written value reads back as the Dockerfile, with no expression in it.
+  expect(literalTextAt(fragment, ["services", "web", "build", "dockerfile_inline"])).toBe(dockerfile);
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
 });

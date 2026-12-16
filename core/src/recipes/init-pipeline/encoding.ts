@@ -6,7 +6,7 @@ import * as ConfigTranslatorRegistryLayer from "@lando/engine/plugins/config-tra
 import { runConfigTranslator } from "@lando/landofile/config-translate";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { containsReservedBinding } from "@lando/sdk/expressions";
+import { containsReservedBinding, encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { mergeLandofiles } from "@lando/sdk/landofile";
 import { validateRecipeSecretPrompts } from "@lando/sdk/recipes";
 import {
@@ -95,7 +95,10 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     mapFailures(() => blocked("validate")),
   );
   if (containsReservedBinding(mapping)) return yield* Effect.fail(blocked("validate"));
-  const context = snapshotRecipeInitData(mergeLandofiles([mapping, { name: request.appName }]));
+  // The app name is data: written as literal text, it reloads as exactly that name.
+  const context = snapshotRecipeInitData(
+    mergeLandofiles([mapping, { name: encodeExpressionLiteral(request.appName) }]),
+  );
   const source = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(context, {
     onExcessProperty: "error",
   }).pipe(

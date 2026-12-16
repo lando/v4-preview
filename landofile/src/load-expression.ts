@@ -28,7 +28,7 @@ import {
 } from "./load-expression-decoders.ts";
 import { normalizeLoadExpressionFailure } from "./load-expression-failure.ts";
 import { LandofileFileSession } from "./load-expression-file.ts";
-import { expressionRefusal, siteRefusal, unsupportedFormRefusal } from "./load-expression-refusal.ts";
+import { authoredValueRefusal, unsupportedFormRefusal } from "./load-expression-refusal.ts";
 import {
   type ResolveLandofileLoadExpressionsOptions,
   callDepth,
@@ -58,7 +58,7 @@ export type ResolveLandofileLoadExpressionError =
   | LandofileValidationError;
 
 const loadHelpers: ReadonlySet<string> = new Set(LANDOFILE_LOAD_HELPER_NAMES);
-const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
+export const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
   cause._tag === "HelperNotAdmitted" && cause.names.every((name) => loadHelpers.has(name));
 
 // The whole-file renderer escapes every opener it outputs for the value pass to decode. Keys and
@@ -158,43 +158,20 @@ export const resolveLandofileLoadExpressions = (
             return value;
           }
           const { refusal } = decision;
-          const source = { file: options.source.sourcePath, layer: options.source.layer, path };
-          switch (refusal.reason) {
-            case "parse":
-              throw new LandofileValidationError({
-                file: options.source.sourcePath,
-                message: refusal.message,
-                remediation: refusal.suggestion,
-                issues: [{ path, message: refusal.message, source }],
-              });
-            case "key-expression":
-            case "extra-host-key":
-            case "route-read":
-            case "service-port":
-            case "secret-reference":
-              throw siteRefusal(options.source, path, refusal);
-            case "deferred-scope":
-              throw new NotImplementedError({
-                commandId: "landofile.parse",
-                message: `${path.join(".")} in ${options.source.sourcePath}: ${refusal.message}`,
-                remediation: refusal.suggestion,
-              });
-            case "expression":
-              break;
-            default:
-              return refusal satisfies never;
-          }
           // A template refused only for load helpers still runs as one whole load or import of a literal path.
-          const expression = parsed === undefined ? undefined : templateExpression(parsed.template);
+          const expression =
+            refusal.reason === "expression" && parsed !== undefined
+              ? templateExpression(parsed.template)
+              : undefined;
           if (
+            refusal.reason !== "expression" ||
             parsed === undefined ||
             !refusal.causes.every(refusesOnlyLoadHelpers) ||
             expression === undefined ||
             !containsLoad(expression) ||
             containsContextPath(expression)
-          ) {
-            throw expressionRefusal(options.source, path, refusal);
-          }
+          )
+            throw authoredValueRefusal(options.source, path, refusal);
           const depth = callDepth(expression);
           if (depth > options.policy.maxRecursionDepth) {
             throw new LandofileLoadLimitError({

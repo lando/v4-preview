@@ -1,8 +1,14 @@
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileLoadFailure, LandofileParseError } from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
-import { LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
+import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
+import {
+  LandofileAuthoringFragmentNative,
+  LandofileShape,
+  authoringExpressionSlot,
+  deriveAuthoringAst,
+} from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { captureCompilationContext } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
@@ -206,19 +212,76 @@ export const projectLandofileRootName = Effect.fnUntraced(function* (
   return typeof value.name === "string" ? value.name : undefined;
 }, Effect.scoped);
 
+// Every value as data: each field keeps its own schema, and no string is read as an expression.
+const LandofileLayerData = Schema.make<Schema.Codec<unknown>>(
+  deriveAuthoringAst(LandofileShape.ast, {
+    partial: true,
+    inert: true,
+    directives: true,
+    nativeDirectives: true,
+    slotFor: (kind) => authoringExpressionSlot(kind).ast,
+  }),
+);
+
+const decodeLayer = (schema: Schema.Codec<unknown>, file: string, value: unknown) =>
+  Schema.decodeUnknownEffect(schema)(value, { errors: "all", onExcessProperty: "error" }).pipe(
+    mapFailures((cause) => validationErrorFromCause(file, value, cause)),
+  );
+
+type ValuePath = readonly (string | number)[];
+
+const samePath = (left: ValuePath, right: ValuePath) =>
+  left.length === right.length && left.every((part, index) => part === right[index]);
+
+/**
+ * Authored expression text loading left in place for composition to resolve: a string the prepared
+ * value holds unchanged from the authored one. Every string loading produced differs from it.
+ */
+const deferredSites = (prepared: unknown, authored: unknown, at: ValuePath = []): ValuePath[] => {
+  if (typeof prepared === "string")
+    return prepared === authored && containsExpressionOpener(prepared) ? [at] : [];
+  const unwrap = (value: unknown) => (isLandofileOverride(value) ? value.value : value);
+  const [value, source] = [unwrap(prepared), unwrap(authored)];
+  if (Array.isArray(value) && Array.isArray(source))
+    return value.flatMap((item, index) => deferredSites(item, source[index], [...at, index]));
+  if (isPlainRecord(value) && isPlainRecord(source))
+    return Object.keys(value).flatMap((key) => deferredSites(value[key], source[key], [...at, key]));
+  return [];
+};
+
+/** Types of the prepared values, except at authored expression text the authored check admitted. */
+const decodeLayerData = (file: string, value: unknown, deferred: readonly ValuePath[]) =>
+  Schema.decodeUnknownEffect(LandofileLayerData)(value, { errors: "all", onExcessProperty: "error" }).pipe(
+    Effect.asVoid,
+    Effect.catch((cause) => {
+      const error = validationErrorFromCause(file, value, cause, {
+        keep: (path) => !deferred.some((site) => samePath(site, path)),
+      });
+      return error.issues.length === 0 ? Effect.void : Effect.fail(error);
+    }),
+  );
+
+/**
+ * Checks each root layer twice, by provenance: expressions only in the values as authored, where the
+ * parser decodes escapes once, and types in the prepared values, where loaded results are data.
+ */
 export const validatePreparedAuthoringLayers = Effect.fnUntraced(function* (
   root: Effect.Success<ReturnType<typeof prepareLandofileRootLayers>>,
   includeMode: "conditional" | "all" = "conditional",
 ) {
-  yield* Effect.forEach(root.prepared, ({ layer, landofile: authored }) => {
-    const value = includeMode === "all" ? withoutIncludeConditions(authored.value) : authored.value;
-    return rejectUnsupportedToolingFeatures(layer.filePath, value).pipe(
+  const forMode = (value: unknown) =>
+    includeMode === "all" && isPlainRecord(value) ? withoutIncludeConditions(value) : value;
+  const prepared = new Map(root.prepared.map(({ layer, landofile }) => [layer, landofile.value]));
+  yield* Effect.forEach(root.sources, ({ layer, source }) => {
+    const authored = forMode(source.value);
+    const loaded = prepared.has(layer) ? forMode(prepared.get(layer)) : undefined;
+    return rejectUnsupportedToolingFeatures(layer.filePath, authored).pipe(
       Effect.flatMap((candidate) => rejectComposeKeys(layer.filePath, candidate)),
+      Effect.flatMap(() => decodeLayer(LandofileAuthoringFragmentNative, layer.filePath, authored)),
       Effect.flatMap(() =>
-        Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(value, {
-          errors: "all",
-          onExcessProperty: "error",
-        }).pipe(mapFailures((cause) => validationErrorFromCause(layer.filePath, value, cause))),
+        prepared.has(layer)
+          ? decodeLayerData(layer.filePath, loaded, deferredSites(loaded, authored))
+          : Effect.void,
       ),
     );
   }).pipe(

@@ -24,58 +24,59 @@ test("keeps the authored list index when materialization consumes an earlier res
 test.each([
   [
     { config: { services: { web: { webroot: false } } } },
-    ["config", "services", "web", "webroot"],
-    "Expected string",
+    { path: ["config", "services", "web", "webroot"], message: "Expected string" },
   ],
   [
     { variants: [{ when: "true", config: { services: { web: { webroot: false } } } }] },
-    ["variants", 0, "config", "services", "web", "webroot"],
-    "Expected string",
+    { path: ["variants", 0, "config", "services", "web", "webroot"], message: "Expected string" },
   ],
   [
     { variants: [{ when: "options.missing", config: {} }] },
-    ["variants", 0, "when"],
-    "Condition reads undeclared option 'missing'.",
+    { path: ["variants", 0, "when"], message: "Condition reads undeclared option 'missing'." },
   ],
   [
     { variants: [{ when: "{{ options.missing }} or more", config: {} }] },
-    ["variants", 0, "when"],
-    "This field does not take text, but this template builds text.",
+    {
+      path: ["variants", 0, "when"],
+      message: "This field does not take text, but this template builds text.",
+    },
   ],
   [
     { config: { "x-value": "{{ recipe.missing }}" } },
-    ["config", "x-value"],
-    "Expression reads undeclared recipe option 'missing'.",
+    { path: ["config", "x-value"], message: "Expression reads undeclared recipe option 'missing'." },
   ],
   [
     { config: { "x-value": "{{ args.name }}" } },
-    ["config", "x-value"],
-    'Expression scope "args" is not available at this field.',
+    { path: ["config", "x-value"], message: 'Expression scope "args" is not available at this field.' },
   ],
   [
     { config: { services: { web: { command: "echo ${HOME}" } } } },
-    ["config", "services", "web", "command"],
-    "`${HOME}` is shell syntax Lando does not expand.",
+    {
+      path: ["config", "services", "web", "command"],
+      message: "`${HOME}` is shell syntax Lando does not expand.",
+      suggestion:
+        "Write $${HOME} to pass it to the service's shell, or {{ env.HOME }} for your host's value.",
+    },
   ],
   [
     { config: { "x-value": "{{ which('php') }}" } },
-    ["config", "x-value"],
-    'Expression helper "which" does not run at this field.',
+    { path: ["config", "x-value"], message: 'Expression helper "which" does not run at this field.' },
   ],
   [
     { config: { services: { web: { command: "run ${secret:TOKEN}" } } } },
-    ["config", "services", "web", "command"],
-    "Secret references are not supported at services.web.command.",
+    {
+      path: ["config", "services", "web", "command"],
+      message: "Secret references are not supported at services.web.command.",
+    },
   ],
   [
     { variants: [{ when: "optons.flavor", config: {} }] },
-    ["variants", 0, "when"],
-    'Expression references unknown scope "optons".',
+    { path: ["variants", 0, "when"], message: 'Expression references unknown scope "optons".' },
   ],
-])("reports the authored path and message for a rejected declaration %#", (extra, path, message) => {
+])("reports the authored path and diagnostic for a rejected declaration %#", (extra, issue) => {
   expect(compileRecipeSource({ ...base, ...extra }, context)).toMatchObject({
     _tag: "Failure",
-    failure: { issues: [{ path, message }] },
+    failure: { issues: [issue] },
   });
 });
 

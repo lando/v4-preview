@@ -192,7 +192,7 @@ describe("Standard Schema views", () => {
     { endpoints: ["http:80"], ok: true },
     { endpoints: ["{{ env.EP }}"], ok: true },
     { endpoints: ["http:{{ env.PORT }}"], ok: true },
-    { endpoints: ["${EP}"], ok: true },
+    { endpoints: ["${EP}"], ok: false },
     { endpoints: [{ kind: "internal", protocol: "http", port: 8080 }], ok: true },
     { endpoints: [{ _tag: "internal", protocol: "http", port: 8080 }], ok: false },
     { endpoints: ["http:0"], ok: false },
