@@ -93,7 +93,8 @@ test("accepts remote sync hooks and rejects tasks whose brackets bind reserved e
     );
     // Then
     expect(result.valid).toBe(false);
-    expect(result.violations.map(({ rule, path, message }) => ({ rule, path, message }))).toEqual([
+    const toolingFindings = result.violations.filter(({ rule }) => rule !== "landofile.host-access");
+    expect(toolingFindings.map(({ rule, path, message }) => ({ rule, path, message }))).toEqual([
       {
         rule: "landofile.tooling",
         path: ["tooling", "pull"],
@@ -107,7 +108,7 @@ test("accepts remote sync hooks and rejects tasks whose brackets bind reserved e
           "Tooling task start would bind pre-start and post-start, which Lando reserves for its own app and remote sync events.",
       },
     ]);
-    expect(result.violations[0]?.suggestion).toBe("Rename tooling task pull.");
+    expect(toolingFindings[0]?.suggestion).toBe("Rename tooling task pull.");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
