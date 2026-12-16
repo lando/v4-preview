@@ -1,7 +1,7 @@
 # @lando/provider-lando — Lando-managed RuntimeProvider.
 
 name: "@lando/provider-lando"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Reference Lando-managed RuntimeProvider implementation."
 enabled: true

@@ -1,7 +1,7 @@
 # @lando/proxy-traefik — Traefik-backed RouterService.
 
 name: "@lando/proxy-traefik"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Traefik-backed RouterService implementation contributing routerServices."
 enabled: true

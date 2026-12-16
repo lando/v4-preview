@@ -2,6 +2,7 @@ import { definePlugin } from "@lando/sdk/plugins";
 import type { InteractivePromptDriver, RendererContribution } from "@lando/sdk/renderer";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import packageJson from "../package.json";
 
 import { landoRendererContribution } from "./renderer-runtime.ts";
 
@@ -24,7 +25,7 @@ export const loadInteractivePromptDriver = async (options?: {
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Bundled default Lando Renderer plugin.",

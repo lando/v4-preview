@@ -675,7 +675,7 @@ jobs:
         run: |
           mkdir -p dist/bundle
           bun install --frozen-lockfile --os="*" --cpu="*"
-          VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
+          VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "4.0.0-dev")
           for entry in \
             bun-darwin-arm64:./dist/bundle/lando-darwin-arm64 \
             bun-darwin-x64:./dist/bundle/lando-darwin-x64 \

@@ -1,5 +1,5 @@
 name: "@lando/github-actions"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 requires:
   "@lando/core": "^4.0.0"

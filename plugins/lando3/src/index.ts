@@ -27,6 +27,7 @@ import { PluginManifest } from "@lando/sdk/schema";
  * hosts can pass a lazy ports provider at their composition root.
  */
 import { Effect, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { LANDO3_TRANSLATOR_ID, type Lando3TranslatorPorts } from "./contract.ts";
 
@@ -57,7 +58,7 @@ export const lando3ShadowCheck: PluginDoctorCheckContribution = {
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Source-preserving Lando 3 Landofile document-set frontend for Lando v4.",

@@ -227,7 +227,7 @@ Markdown and YAML stay outside Biome's scope. Edit workflow YAML directly in
 ## Keep development and release artifacts distinct
 
 The checked-in `@lando/core` and `@lando/sdk` packages are private at version
-`0.0.0`. Package preparation rewrites versions and workspace dependency ranges
+`4.0.0-dev`. Package preparation rewrites versions and workspace dependency ranges
 for publication. Do not treat those working-tree versions as published versions.
 See [`scripts/prepare-npm-dev-packages.ts`](../../scripts/prepare-npm-dev-packages.ts)
 and the [release runbook](./release.md).

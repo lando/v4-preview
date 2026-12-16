@@ -3,6 +3,7 @@ import { PluginManifest } from "@lando/sdk/schema";
 import { CertificateAuthority, Downloader, PathsService, ProcessRunner } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { CA_ID, makeMkcertCertificateAuthority } from "./ca.ts";
 import { makeLocalCaHostMaintainer } from "./uninstall-trust.ts";
@@ -30,7 +31,7 @@ export const layer = Layer.effect(
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "mkcert-backed CertificateAuthority implementation.",

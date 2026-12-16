@@ -1,7 +1,7 @@
 {
   "name": "@lando/redaction",
   "description": "Private canonical redaction service implementation for Lando runtimes.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",

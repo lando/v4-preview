@@ -158,8 +158,8 @@ const main = async (): Promise<void> => {
         (await aliasRunsBuiltIn("version", "meta:version")));
 
     if (coldPathAllowed && versionRequest) {
-      const { CORE_VERSION } = await import("@lando/engine/version");
-      await writeLine("stdout", CORE_VERSION);
+      const { displayVersion } = await import("@lando/engine/version");
+      await writeLine("stdout", displayVersion());
       return;
     }
 

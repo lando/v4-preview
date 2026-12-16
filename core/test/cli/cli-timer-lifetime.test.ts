@@ -3,8 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { displayVersion } from "@lando/engine/version";
+
 import { capturePty } from "../../../scripts/pty-capture.ts";
-import corePackage from "../../package.json";
 
 const probe = join(import.meta.dir, "fixtures/cli-timer-probe.ts");
 let root: string;
@@ -51,7 +52,7 @@ for (const tty of [false, true]) {
   const mode = tty ? "pty" : "pipe";
   const appName = `timer-probe-${mode}`;
   for (const [args, marker] of [
-    [["version", "--renderer=lando"], corePackage.version],
+    [["version", "--renderer=lando"], displayVersion()],
     [["recipes", "list", "--renderer=plain"], "node-postgres"],
     [["init", "--recipe", "lamp", `--name=${appName}`, "--yes"], "Render recipe files"],
   ] as const) {
