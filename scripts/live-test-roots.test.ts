@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { TEST_ROOT_ENV_KEYS } from "@lando/engine/testing/temp-root-retirement";
+import { resolveLandoRoots } from "@lando/paths";
 import { MissingLiveTestBinaryError, runWithLiveTestRoots } from "./live-test-roots.ts";
 
 const socketEnv = {
@@ -71,6 +72,53 @@ test.each([
     },
   );
   expect(exit).toBe(7);
+});
+
+test.each([
+  { name: "takes ownership when the data root names its platform default", sibling: false, owned: true },
+  { name: "leaves a non-default data root to the caller", sibling: true, owned: false },
+])("$name", async ({ sibling, owned }) => {
+  const home = await mkdtemp(join(tmpdir(), "lando-live-home-"));
+  try {
+    const fakeHome = {
+      HOME: home,
+      USERPROFILE: home,
+      XDG_CONFIG_HOME: join(home, "config"),
+      XDG_CACHE_HOME: join(home, "cache"),
+      XDG_DATA_HOME: join(home, "data"),
+      APPDATA: join(home, "roaming"),
+      LOCALAPPDATA: join(home, "local"),
+    };
+    const { userDataRoot } = resolveLandoRoots({
+      env: { ...process.env, ...fakeHome },
+      sources: { user: false, env: false },
+    });
+    const supplied = sibling ? `${userDataRoot}-other` : userDataRoot;
+    const env = { ...socketEnv, ...fakeHome, LANDO_USER_DATA_ROOT: supplied };
+    const steps: string[] = [];
+    const exit = await runWithLiveTestRoots(
+      { live: true, cwd: import.meta.dir, env },
+      async (childEnv) => {
+        steps.push("run");
+        expect(childEnv.LANDO_USER_DATA_ROOT === supplied).toBe(!owned);
+        return 0;
+      },
+      async ({ directory }) => {
+        steps.push("retire");
+        await rm(directory, { recursive: true, force: true });
+        return { removed: [], retained: [], failed: [] };
+      },
+      async ({ env: ownedEnv, directory }) => {
+        steps.push("prepare");
+        expect(dirname(ownedEnv.LANDO_USER_DATA_ROOT ?? "")).toBe(directory);
+        return 0;
+      },
+    );
+    expect(exit).toBe(0);
+    expect(steps).toEqual(owned ? ["prepare", "run", "retire"] : ["run"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("retires once and preserves the child error when launching or collecting tests throws", async () => {

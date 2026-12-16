@@ -267,6 +267,30 @@ describe("compiled binary OpenTUI native pruning", () => {
     ).rejects.toBeInstanceOf(CompiledBinaryVersionError);
   });
 
+  test("build refuses stale generated decoders without running the build", async () => {
+    // Given a generated decoder module built from different schemas.
+    let buildCalls = 0;
+    const runner: CompiledBinaryBuildRunner = async () => {
+      buildCalls += 1;
+      return { success: true, logs: [], outputs: [] };
+    };
+
+    // When the compiled-binary build starts.
+    const build = buildCompiledBinary(
+      { target: "linux-x64", outfile: "./dist/lando-linux-x64" },
+      {
+        build: runner,
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        compiledDecoderFingerprint: "different-schema-fingerprint",
+      },
+    );
+
+    // Then it refuses with the codegen remediation and never invokes Bun.build.
+    await expect(build).rejects.toThrow("Run `bun run codegen`, then retry.");
+    expect(buildCalls).toBe(0);
+  });
+
   test("CLI reports a placeholder version as a clean failure", async () => {
     const proc = Bun.spawn({
       cmd: [
