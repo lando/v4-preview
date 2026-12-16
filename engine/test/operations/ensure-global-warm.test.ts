@@ -58,6 +58,7 @@ import {
 import { globalDisable } from "../../src/operations/global-policy.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
 const metadata = { runtime: 4 as const, resolvedAt: DateTime.makeUnsafe(0), source: "warm-test" };
 
@@ -599,8 +600,11 @@ test("TypeScript layers conservatively retain the normal startup path", async ()
       join(f.root, ".lando.local.ts"),
       "export default { services: { app: { image: 'app:v2' } } };\n",
     );
-    await f.ensure();
-    await f.ensure();
+    const ensure = ensureGlobalServicesRunning({ services: ["app"] }).pipe(
+      Effect.provide(Layer.merge(f.layer, approvedTypeScriptFixture(f.root))),
+    );
+    await Effect.runPromise(ensure);
+    await Effect.runPromise(ensure);
     expect(f.calls.apply).toBe(2);
     expect(globalEnsureRecord(f.registry, f.root)).toBeUndefined();
   });
