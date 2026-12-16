@@ -6,18 +6,19 @@
  * app root), and bounds module evaluation with a configurable timeout.
  */
 import { randomUUID } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { normalizeHostPlatform } from "@lando/paths";
 import {
+  HostApprovalRequiredError,
   LandofileParseError,
   LandofileSandboxError,
   LandofileTimeoutError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { Clock, Duration, Effect, Predicate } from "effect";
+import { Duration, Effect, Predicate } from "effect";
 import { assertContainedImports, layerHasVerifiedEdges } from "./author-edge-replay.ts";
 import { authorImportViolation, literalRequireCalls } from "./author-import-policy.ts";
-import { authorTranspiler, isRelativeAuthorImport } from "./author-imports.ts";
+import { authorTranspiler } from "./author-imports.ts";
 import { importAuthorModule, missingPackageRemediation } from "./author-modules.ts";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import { assertUnderRoot } from "./include-guard.ts";
@@ -185,18 +186,13 @@ const evaluateImport = Effect.fnUntraced(function* (
     filePath,
     contained,
     approvedSnapshot,
-  }: Pick<LoadLandofileTsOptions, "filePath" | "contained" | "approvedSnapshot">,
+  }: Pick<LoadLandofileTsOptions, "filePath" | "contained"> & { readonly approvedSnapshot: string },
   env: Readonly<Record<string, string | undefined>>,
 ) {
-  const importTime = yield* Clock.currentTimeMillis;
   return yield* Effect.tryPromise({
     try: async () => {
-      const module =
-        approvedSnapshot === undefined
-          ? await importAuthorModule(`${filePath}?t=${importTime}`)
-          : await importAuthorModule(
-              `data:text/javascript;base64,${Buffer.from(`${approvedSnapshot}\n// ${randomUUID()}\n`).toString("base64")}`,
-            );
+      const bytes = Buffer.from(`${approvedSnapshot}\n// ${randomUUID()}\n`);
+      const module = await importAuthorModule(`data:text/javascript;base64,${bytes.toString("base64")}`);
       return await unwrapDefault(filePath, module, env);
     },
     catch: (cause) => {
@@ -240,44 +236,12 @@ export interface LoadLandofileTsOptions {
 // report CommonJS loads, so `require` counts too.
 const AMBIENT_ENVIRONMENT_REFERENCE =
   /\bprocess\b|\bBun\b|\bimport\s*\.\s*meta\b|\bglobalThis\b|\bimport\s*\(|\brequire\b/u;
-// Modules Lando supplies to author code; they do not read the environment while a Landofile loads.
-const HOST_SUPPLIED_MODULE = /^(?:@lando\/sdk|effect)(?:\/|$)/u;
-const LOCAL_MODULE_SUFFIXES = ["", ".ts", ".tsx", ".mts", ".js", ".mjs", "/index.ts", "/index.js"] as const;
-
-const localModuleSource = async (
-  specifier: string,
-): Promise<{ path: string; content: string } | undefined> => {
-  for (const suffix of LOCAL_MODULE_SUFFIXES) {
-    const file = Bun.file(specifier + suffix);
-    if (await file.exists()) return { path: specifier + suffix, content: await file.text() };
-  }
-  return undefined;
-};
-
-/**
- * Whether the Landofile or a local module it imports can read the environment outside ctx.env.
- * Package imports other than the host-supplied modules count as reading it: Lando cannot inspect them.
- */
-const readsAmbientEnvironment = async (
-  filePath: string,
-  content: string,
-  seen: Set<string> = new Set(),
-): Promise<boolean> => {
-  if (seen.has(filePath)) return false;
-  seen.add(filePath);
-  if (AMBIENT_ENVIRONMENT_REFERENCE.test(content)) return true;
-  for (const entry of scanImports(filePath, content)) {
-    if (HOST_SUPPLIED_MODULE.test(entry.path)) continue;
-    if (!isRelativeAuthorImport(entry.path)) return true;
-    const local = await localModuleSource(resolve(dirname(filePath), entry.path));
-    if (local === undefined || (await readsAmbientEnvironment(local.path, local.content, seen))) return true;
-  }
-  return false;
-};
-
 export const loadLandofileTs = Effect.fnUntraced(function* (
   options: LoadLandofileTsOptions,
-): Effect.fn.Return<unknown, LandofileSandboxError | LandofileTimeoutError | LandofileParseError> {
+): Effect.fn.Return<
+  unknown,
+  HostApprovalRequiredError | LandofileSandboxError | LandofileTimeoutError | LandofileParseError
+> {
   const physical = options.contained
     ? yield* Effect.tryPromise({
         try: () => assertUnderRoot(options.appRoot, options.filePath, options.filePath),
@@ -301,21 +265,22 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
     });
   // Reads that bypass ctx.env cannot be recorded, so the load depends on the whole environment.
   // A module graph Lando cannot analyze counts as reading the environment.
-  if (
-    options.environmentRecorder !== undefined &&
-    (options.approvedSnapshot !== undefined ||
-      (yield* Effect.tryPromise(() => readsAmbientEnvironment(physical, options.content)).pipe(
-        Effect.orElseSucceed(() => true),
-      )))
-  )
-    options.environmentRecorder.recordComplete();
+  const approvedSnapshot = options.approvedSnapshot;
+  if (approvedSnapshot === undefined)
+    return yield* new HostApprovalRequiredError({
+      appRoot: options.appRoot,
+      items: [{ kind: "typescript", file: options.filePath, path: [] }],
+      message: "Lando cannot verify an approved TypeScript evaluation snapshot.",
+      remediation: "Use a runtime with project host approval configured.",
+    });
+  if (AMBIENT_ENVIRONMENT_REFERENCE.test(approvedSnapshot)) options.environmentRecorder?.recordComplete();
   const timeoutMs = options.timeoutMs ?? resolveTimeoutMs(options.env);
   const env =
     options.environmentRecorder?.view ??
     Object.freeze({
       ...(options.env !== undefined ? hostExpressionEnvironment(options.env) : hostExpressionEnvironment()),
     });
-  return yield* Effect.timeoutOrElse(evaluateImport(options, env), {
+  return yield* Effect.timeoutOrElse(evaluateImport({ ...options, approvedSnapshot }, env), {
     duration: Duration.millis(timeoutMs),
     orElse: () =>
       Effect.fail(

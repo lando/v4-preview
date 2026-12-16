@@ -122,6 +122,38 @@ export type TemplateConsentDecision = { readonly trustReasons: readonly Template
     }
 );
 
+const verifiedConsent = new WeakMap<TemplateConsentDecision, TemplateConsentBinding>();
+
+const acceptedConsent = (
+  decision: Extract<TemplateConsentDecision, { readonly kind: "allow" }>,
+  binding: TemplateConsentBinding,
+): TemplateConsentDecision => {
+  verifiedConsent.set(decision, structuredClone(binding));
+  return decision;
+};
+
+/** Only a live affirmative decision from this policy can transfer scoped host exposure. */
+export function templateConsentCovers(
+  decision: TemplateConsentDecision,
+  scope: TemplateConsentScope,
+): boolean {
+  const verified = verifiedConsent.get(decision);
+  if (verified === undefined) return false;
+  const expected = snapshotConsentScope(scope);
+  return (
+    expected.authority.kind === "resolved" &&
+    Bun.deepEquals(
+      verified,
+      {
+        source: expected.source,
+        target: expected.target,
+        actionFingerprint: expected.authority.fingerprint,
+      },
+      true,
+    )
+  );
+}
+
 function templateTrustReasons({ target, actions }: TemplateConsentScope): TemplateTrustReason[] {
   const reasons: TemplateTrustReason[] = [];
   if (target.mode === "add" || target.occupancy === "populated") reasons.push("existing-project");
@@ -168,7 +200,7 @@ export function decideTemplateConsent(
     if (!Bun.deepEquals(request.binding, binding, true))
       return { kind: "deny", reason: "review-changed", trustReasons };
     if (!request.accepted) return { kind: "deny", reason: "declined", trustReasons };
-    return { kind: "allow", via: "review", grant: binding, trustReasons };
+    return acceptedConsent({ kind: "allow", via: "review", grant: binding, trustReasons }, binding);
   }
 
   // Source exemptions cover the template itself. Authored host exposure still needs explicit consent.
@@ -181,9 +213,10 @@ export function decideTemplateConsent(
     return { kind: "allow", via: "exempt", trustReasons };
   }
   if (stored.some((grant) => Bun.deepEquals(grant, binding, true))) {
-    return { kind: "allow", via: "stored", trustReasons };
+    return acceptedConsent({ kind: "allow", via: "stored", trustReasons }, binding);
   }
-  if (request?.kind === "trust") return { kind: "allow", via: "trust", grant: binding, trustReasons };
+  if (request?.kind === "trust")
+    return acceptedConsent({ kind: "allow", via: "trust", grant: binding, trustReasons }, binding);
   if (request?.kind === "yes" && trustReasons.length === 0)
     return { kind: "allow", via: "yes", trustReasons };
   if (canPrompt)

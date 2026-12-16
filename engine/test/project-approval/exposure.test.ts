@@ -3,21 +3,30 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
-import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, StateStore } from "@lando/sdk/services";
+import { makeLandoPaths } from "@lando/paths";
+import { sha256Hex } from "@lando/sdk/digest";
+import { AbsolutePath, AppId, PortablePath } from "@lando/sdk/schema";
+import { EnvironmentValueResolver, PathsService, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import {
   admitProjectExposures,
+  enrollTemplateProjectExposures,
+  prepareTemplateProjectExposures,
   projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
+  rememberScratchInfrastructureMounts,
   requireProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { pinScratchForkRoot } from "../../src/scratch-app/fork-source.ts";
+import { type TemplateConsentScope, decideTemplateConsent } from "../../src/templates/consent-policy.ts";
 import { session, unusedResolver } from "../lifecycle/activation-apply-support.ts";
 import { withHarness } from "../lifecycle/service-certificates-support.ts";
 
@@ -222,5 +231,174 @@ test("retained activation requires a live exposure receipt before mounting or jo
     });
   } finally {
     await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("template enrollment requires an exact affirmative decision and durable declarative bytes under the root lock", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-template-exposure-")));
+  try {
+    const root = join(temp, "project");
+    const file = join(root, ".lando.yml");
+    const yaml = "name: reviewed-exposure\nservices:\n  web:\n    type: lando\n    privileged: true\n";
+    await mkdir(root);
+    await Bun.write(file, yaml);
+    const landofile = await Effect.runPromise(loadLandofileFile(file));
+    const service = makeServicePlanFixture({ extensions: { compose: { privileged: true } } });
+    const plan = makeAppPlanFixture({ root: AbsolutePath.make(root), services: { [service.name]: service } });
+    rememberProjectExposure(plan, { landofile });
+    const store = makeTestStateStore().service;
+    const review = await Effect.runPromise(
+      prepareTemplateProjectExposures({
+        projectRoot: root,
+        projectedLandofile: landofile,
+        actionFingerprint: "normalized-template-actions",
+        expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
+      }),
+    );
+    const scope: TemplateConsentScope = {
+      source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },
+      target: { canonicalDestination: root, mode: "new", occupancy: "missing-or-empty" },
+      authority: { kind: "resolved", fingerprint: review.fingerprint },
+      actions: { steps: [{ kind: "lando" }], environments: [], hostExposures: ["container-security"] },
+    };
+    const prompt = decideTemplateConsent(scope, { canPrompt: true });
+    if (prompt.kind !== "prompt") throw new Error("Expected a scope-bound template consent prompt");
+    const affirmative = decideTemplateConsent(scope, {
+      request: { kind: "review", binding: prompt.binding, accepted: true },
+    });
+    const paths = makeLandoPaths({ userDataRoot: join(temp, "private") });
+    const enroll = (consent = affirmative) =>
+      enrollTemplateProjectExposures({
+        review,
+        consent,
+        scope,
+        committedLandofile: landofile,
+      }).pipe(Effect.provideService(StateStore, store));
+    const receive = recheckProjectExposure(plan, "lookup-only").pipe(
+      Effect.provideService(StateStore, store),
+    );
+    const underLock = <A, E>(effect: Effect.Effect<A, E>) =>
+      withAppMutationLock({ id: "template-run", kind: "user", root }, effect).pipe(
+        Effect.provideService(PathsService, paths),
+        Effect.provide(PrivateFileAccessService.layer),
+      );
+
+    expect((await Effect.runPromise(Effect.flip(enroll())))._tag).toBe("HostApprovalRequiredError");
+    expect((await Effect.runPromise(Effect.flip(underLock(enroll({ ...affirmative })))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
+    await Bun.write(file, `# changed after approval\n${yaml}`);
+    expect((await Effect.runPromise(Effect.flip(underLock(enroll()))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
+    expect((await Effect.runPromise(Effect.flip(receive)))._tag).toBe("HostApprovalRequiredError");
+    await Bun.write(file, yaml);
+    await Effect.runPromise(underLock(enroll()));
+    await Effect.runPromise(receive);
+    await withHarness(async (harness) => {
+      const { certificates } = await Effect.runPromise(harness.run(plan));
+      const calls: string[] = [];
+      const mark = (stage: string) => Effect.sync(() => void calls.push(stage));
+      const provider = await Effect.runPromise(
+        prepareProvider({
+          ...TestRuntimeProvider,
+          apply: () => mark("apply").pipe(Effect.as({ changed: true })),
+        }),
+      );
+      await Effect.runPromise(
+        underLock(
+          receive.pipe(
+            Effect.andThen(
+              applyActivation({
+                plan,
+                certificates,
+                provider,
+                reconcile: false,
+                environment: session,
+                applyJournal: { recordIntent: mark("intent"), complete: mark("complete") },
+              }).pipe(
+                Effect.provide(
+                  projectExposureApprovalLayer(undefined, () => Effect.die("Unexpected second consent")),
+                ),
+                Effect.provideService(StateStore, store),
+                Effect.provideService(EnvironmentValueResolver, unusedResolver),
+                Effect.provideService(HostMountPoints, { prepare: () => mark("mount") }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(calls).toEqual(["mount", "intent", "apply", "complete"]);
+    });
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});
+
+test("scratch retains only exact engine-owned pinned infrastructure binds", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-infrastructure-")));
+  try {
+    const root = join(temp, "scratch");
+    const destination = join(temp, "destination");
+    const template = join(temp, "template");
+    await Promise.all([root, destination, template].map((directory) => mkdir(directory)));
+    const file = join(root, ".lando.yml");
+    await Bun.write(file, "name: scratch-fixture\n");
+    const landofile = await Effect.runPromise(loadLandofileFile(file));
+    const mount = {
+      type: "bind",
+      origin: "authored",
+      createHostPath: false,
+      realization: "passthrough",
+      source: destination,
+      target: PortablePath.make("/workspace"),
+      readOnly: false,
+    } as const;
+    const templateMount = {
+      ...mount,
+      source: template,
+      target: PortablePath.make("/template"),
+      readOnly: true,
+    } as const;
+    const service = makeServicePlanFixture({ mounts: [mount, templateMount] });
+    const plan = makeAppPlanFixture({
+      id: AppId.make("scratch-fixture-123abc"),
+      root: AbsolutePath.make(root),
+      extensions: { "@lando/core/scratch": {} },
+      services: { [service.name]: service },
+    });
+    rememberProjectExposure(plan, { landofile });
+    const store = makeTestStateStore().service;
+    const receive = (candidate = plan) =>
+      recheckProjectExposure(candidate, "lookup-only").pipe(Effect.provideService(StateStore, store));
+    expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const managedRoot = yield* pinScratchForkRoot(root);
+        const sourcePin = yield* pinScratchForkRoot(template);
+        const destinationPin = yield* pinScratchForkRoot(destination);
+        yield* rememberScratchInfrastructureMounts(plan, {
+          managedRoot,
+          mounts: [
+            { role: "template-source", service: service.name, mount: templateMount, sourcePin },
+            { role: "destination-workspace", service: service.name, mount, sourcePin: destinationPin },
+          ],
+        });
+      }),
+    );
+    await Effect.runPromise(receive());
+    const extraMount = { ...mount, target: PortablePath.make("/authored") };
+    const extra = {
+      ...plan,
+      services: {
+        [service.name]: { ...service, mounts: [...service.mounts, extraMount] },
+      },
+    };
+    expect((await Effect.runPromise(Effect.flip(receive(extra))))._tag).toBe("HostApprovalRequiredError");
+    await rm(template, { recursive: true });
+    await symlink(destination, template, "junction");
+    expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
+  } finally {
+    await rm(temp, { force: true, recursive: true });
   }
 });

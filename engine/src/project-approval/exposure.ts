@@ -1,49 +1,30 @@
-import { lstat, realpath } from "node:fs/promises";
-import { dirname, join, posix, relative, resolve } from "node:path";
-import { inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
-import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
-import { isPathWithin } from "@lando/paths";
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from "@lando/sdk/errors";
-import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
-import type {
-  AppPlanBase,
-  BindMountPlan,
-  ConfigLintViolation,
-  GlobalConfig,
-  LoadScopedLandofile,
-  ValidationIssuePath,
-} from "@lando/sdk/schema";
+import type { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
+import type { AppPlanBase, ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { ConfigService, GlobalAppService, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
-import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
-import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
-import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
-import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
-import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
-import { PendingProjectApprovals, coveredContentDigest, makeHostApprovalStore } from "./store.ts";
+import {
+  type Exposure,
+  type ExposureInput,
+  collectBindExposures,
+  collectConfigurationExposures,
+  effectiveComposeSecurity,
+  exposureGrant,
+  projectInventory,
+  refused,
+} from "./exposure-facts.ts";
+import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
-interface Exposure {
-  readonly kind: string;
-  readonly file: string;
-  readonly path: ValidationIssuePath;
-  readonly scope: string;
-  readonly content: unknown;
-  readonly unresolved?: true;
-  readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
-}
-interface ExposureInput {
-  readonly landofile: LoadScopedLandofile;
-  readonly plan?: AppPlanBase;
-  readonly globalConfig?: GlobalConfig;
-  readonly explicit?: true;
-  readonly agent?: "ssh" | "gpg";
-}
+export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
+export { enrollTemplateProjectExposures, prepareTemplateProjectExposures } from "./template-exposure.ts";
 
 type PlanExposureApproval = (
   input: ExposureInput,
@@ -53,252 +34,6 @@ export const requireProjectExposure = Context.Reference<PlanExposureApproval | u
   "@lando/engine/requireProjectExposure",
   { defaultValue: () => undefined },
 );
-
-const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredError["items"]) => {
-  const location = ({ kind, file, path }: HostApprovalRequiredError["items"][number]) => ({
-    kind,
-    file,
-    path,
-  });
-  return new HostApprovalRequiredError({
-    appRoot,
-    items: [location(first), ...rest.map(location)],
-    message: "Lando could not verify project approval for the listed host access.",
-    remediation:
-      "Review the listed settings and any link targets, then approve the current project configuration.",
-  });
-};
-
-/** Preserve normal missing in-project bind sources while refusing ambiguous dangling links. */
-const physicalBind = async (source: string): Promise<string> => {
-  let candidate = source;
-  while (true) {
-    try {
-      const observed = await lstat(candidate);
-      if (candidate !== source && !observed.isDirectory() && !observed.isSymbolicLink())
-        throw new Error("The nearest bind ancestor is not a directory.");
-      return resolve(await realpath(candidate), relative(candidate, source));
-    } catch (error) {
-      if (!isErrnoCode(error, "ENOENT")) throw error;
-      // An existing symlink whose target is absent cannot prove containment.
-      const dangling = await lstat(candidate).catch((cause: unknown) => {
-        if (!isErrnoCode(cause, "ENOENT")) throw cause;
-        return undefined;
-      });
-      if (dangling !== undefined) throw error;
-      const parent = dirname(candidate);
-      if (parent === candidate) throw error;
-      candidate = parent;
-    }
-  }
-};
-
-const bindExposure = Effect.fnUntraced(function* (
-  root: string,
-  file: string,
-  service: string,
-  mount: { readonly source: string; readonly target: string; readonly readOnly: boolean },
-  path: ValidationIssuePath,
-) {
-  const item = { kind: "bind-mount", file, path };
-  const failure = () => refused(root, [item]);
-  const physical = Effect.tryPromise({ try: () => physicalBind(mount.source), catch: failure });
-  const source = yield* physical;
-  if (isPathWithin(root, source)) return undefined;
-  return {
-    ...item,
-    scope: `bind:${service}:${mount.target}`,
-    content: [mount.target, source, mount.readOnly],
-    verifyUnchanged: Effect.flatMap(physical, (current) =>
-      current === source ? Effect.void : Effect.fail(failure()),
-    ),
-  } satisfies Exposure;
-});
-
-const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
-  path.reduce<unknown>(
-    (value, part) => (typeof value === "object" && value !== null ? Reflect.get(value, part) : undefined),
-    document,
-  );
-
-const effectiveComposeSecurity = (plan: AppPlanBase, file: string): readonly Exposure[] => {
-  const compose = Object.fromEntries(
-    Object.entries(plan.services).flatMap(([name, service]) =>
-      isPlainRecord(service.extensions.compose) ? [[name, service.extensions.compose]] : [],
-    ),
-  );
-  if (Object.keys(compose).length === 0) return [];
-  const document = { services: compose };
-  const identity = crypto.randomUUID();
-  return inventoryProjectHostAccess({
-    identity,
-    document: {
-      value: document,
-      provenance: emptyProvenance(
-        withValueOrigins(document, (path) => ({ file, layer: "canonical" as const, path })).origins,
-      ),
-    },
-    layers: [],
-    scripts: [],
-    unavailable: [],
-    evidence: { identity, acquisition: "complete", validation: "complete" },
-  }).items.flatMap(({ kind, path, status }) =>
-    kind === "container-security"
-      ? [
-          {
-            kind,
-            path,
-            file,
-            scope: `effective-compose-security:${JSON.stringify(path)}`,
-            content: [atPath(document, path)],
-            ...(status === "unresolved" ? { unresolved: true as const } : {}),
-          },
-        ]
-      : [],
-  );
-};
-
-const projectInventory = (input: ExposureInput, file: string) => {
-  const document = input.landofile.document;
-  const provenance =
-    provenanceOf(input.landofile) ??
-    emptyProvenance(
-      withValueOrigins(document, (path) => ({ file, path, layer: "canonical" as const })).origins,
-    );
-  const snapshots = new Map<string, "host" | "service">();
-  for (const [service, plan] of Object.entries(input.plan?.services ?? {})) {
-    snapshots.set(service, plan.readiness?.executionTarget ?? "service");
-  }
-  const ssh = resolveSshAgentIntent({ landofile: document, globalConfig: input.globalConfig });
-  const gpg = resolveGpgAgentIntent({ landofile: document, globalConfig: input.globalConfig });
-  const identity = crypto.randomUUID();
-  const inventory = inventoryProjectHostAccess({
-    identity,
-    document: { value: document, provenance },
-    layers: [],
-    scripts: [],
-    unavailable: [],
-    evidence: {
-      identity,
-      acquisition: "complete",
-      validation: "complete",
-      readinessTargets: snapshots,
-      agentForwarding: {
-        ssh:
-          ssh.mode === "host" && (input.plan === undefined || sshAgentEligibleServices(input.plan).length > 0)
-            ? "effective"
-            : "inactive",
-        gpg:
-          gpg.forward && (input.plan === undefined || gpgAgentEligibleServices(input.plan).length > 0)
-            ? "effective"
-            : "inactive",
-      },
-    },
-  });
-  return { items: inventory.items, provenance, document, ssh, gpg };
-};
-
-const collectConfigurationExposures = (input: ExposureInput, file: string): readonly Exposure[] => {
-  const { items, document, ssh, gpg } = projectInventory(input, file);
-  const authored = items.flatMap((item) => {
-    const { kind, status, path, source, related } = item;
-    if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
-      return [];
-    if (
-      kind !== "container-security" &&
-      kind !== "router-bind" &&
-      kind !== "agent-forwarding" &&
-      kind !== "readiness-command"
-    )
-      return [];
-    // Bind selection is verified separately on the actual mount list. Disabled or
-    // unselected grants do not become active merely because they have a declaration.
-    if (status === "declared" && kind !== "router-bind") return [];
-    if (status === "unresolved" && input.plan === undefined) return [];
-    return [
-      {
-        kind,
-        file: "file" in source ? (source.file ?? file) : file,
-        path: source.path,
-        scope: `${kind}:${JSON.stringify(path)}`,
-        ...(status === "unresolved" ? { unresolved: true as const } : {}),
-        content: [
-          atPath(document, path),
-          ...(related ?? []).map((location) => atPath(document, location.path)),
-          ...(kind === "agent-forwarding" ? [path[0] === "sshAgent" ? ssh : gpg] : []),
-        ],
-      },
-    ];
-  });
-  if (input.plan === undefined || input.agent !== undefined) return authored;
-  const materialized = effectiveComposeSecurity(input.plan, file).filter((exposure) => {
-    const authoredScope = `container-security:${JSON.stringify(exposure.path)}`;
-    const covered = authored.find(({ scope }) => scope === authoredScope);
-    return (
-      covered === undefined ||
-      coveredContentDigest("compose-value", covered.content) !==
-        coveredContentDigest("compose-value", exposure.content)
-    );
-  });
-  return [...authored, ...materialized];
-};
-
-const collectBindExposures = Effect.fnUntraced(function* (
-  input: { readonly plan: AppPlanBase } | ExposureInput,
-  root: string,
-  file: string,
-) {
-  const bindings: Exposure[] = [];
-  const add = Effect.fnUntraced(function* (name: string, mount: BindMountPlan) {
-    const path = ["services", name, "mounts"];
-    if (mount.origin === "authored") {
-      const exposure = yield* bindExposure(root, file, name, mount, path);
-      if (exposure !== undefined) bindings.push(exposure);
-    }
-    if (mount.origin !== "authored" && mount.role !== "app") return;
-    for (const [index, include] of (mount.includes ?? []).entries()) {
-      const exposure = yield* bindExposure(
-        root,
-        file,
-        name,
-        {
-          source: resolve(mount.source, include),
-          target: posix.resolve(mount.target, include),
-          readOnly: mount.readOnly,
-        },
-        [...path, "includes", index],
-      );
-      if (exposure !== undefined) bindings.push(exposure);
-    }
-  });
-  const containers = input.plan?.services;
-  if (containers !== undefined) {
-    for (const [name, service] of Object.entries(containers)) {
-      for (const mount of service.mounts) {
-        if (mount.type === "bind") yield* add(name, mount);
-      }
-    }
-  } else if ("landofile" in input) {
-    const document = input.landofile.document;
-    for (const [name, service] of Object.entries(document.services ?? {})) {
-      const mounts = compileAuthoredMounts(
-        {
-          appRoot: root,
-          appSlug: document.name ?? "project",
-          serviceName: name,
-          ...(document.configs === undefined ? {} : { configs: document.configs }),
-        },
-        service,
-        service.storage,
-      );
-      if (mounts instanceof LandofileValidationError) return yield* mounts;
-      for (const mount of mounts.mounts) {
-        if (mount.type === "bind") yield* add(name, mount);
-      }
-    }
-  }
-  return bindings;
-});
 
 const approvePlan = Effect.fnUntraced(function* (
   stateStore: StateStoreShape | undefined,
@@ -312,24 +47,32 @@ const approvePlan = Effect.fnUntraced(function* (
     try: () => realpath(appRoot),
     catch: () => refused(appRoot, [{ kind: "project-root", file, path: [] }]),
   });
+  const planRoot = input.plan?.root;
   const verifyRoot = Effect.tryPromise({
     try: async () => {
       if (
         (await realpath(appRoot)) !== root ||
-        (input.plan !== undefined && (await realpath(input.plan.root)) !== root)
+        (planRoot !== undefined && (await realpath(planRoot)) !== root)
       ) {
         throw new Error("Project root changed");
       }
     },
     catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
   });
-  yield* verifyRoot;
+  const bindRoot =
+    planRoot === undefined
+      ? root
+      : yield* Effect.tryPromise({
+          try: () => realpath(planRoot),
+          catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
+        });
   const items = [
     ...collectConfigurationExposures(input, file),
-    ...(input.agent === undefined ? yield* collectBindExposures(input, root, file) : []),
+    ...(input.agent === undefined ? yield* collectBindExposures(input, bindRoot, file) : []),
   ];
   const [first, ...remaining] = items;
   if (first === undefined) return [];
+  yield* verifyRoot;
   const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
   const locations = [location(first), ...remaining.map(location)] as const;
   if (stateStore === undefined || items.some(({ unresolved }) => unresolved === true))
@@ -337,11 +80,7 @@ const approvePlan = Effect.fnUntraced(function* (
   const store = yield* makeHostApprovalStore(stateStore).pipe(
     mapFailures(() => refused(root, [{ kind: "approval-store", file, path: [] }])),
   );
-  const exposureRecord = ({ scope, content }: Exposure) => ({
-    canonicalRoot: root,
-    scope,
-    digest: coveredContentDigest("exposure", content),
-  });
+  const exposureRecord = (item: Exposure) => exposureGrant(root, input, item);
   const [firstUnapproved, ...otherUnapproved] = yield* Effect.filter(items, (item) =>
     store.has(exposureRecord(item)).pipe(
       Effect.map((approved) => !approved),

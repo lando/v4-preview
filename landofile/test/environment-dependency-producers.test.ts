@@ -208,10 +208,12 @@ describe("typescript producer records ctx.env reads", () => {
       const filePath = ${JSON.stringify(filePath)};
       const captured = { APP_NAME: "from-env", OTHER: "ignored" };
       const recorder = recordEnvironment(captured);
+      const fixture = await Bun.build({ entrypoints: [filePath], target: "bun", format: "esm" });
       const value = await Effect.runPromise(loadLandofileTs({
         filePath,
         appRoot: ${JSON.stringify(dir)},
         content: await Bun.file(filePath).text(),
+        approvedSnapshot: await fixture.outputs[0].text(),
         env: captured,
         environmentRecorder: recorder,
       }));
@@ -250,11 +252,19 @@ test.skipIf(process.platform === "win32")(
       await Bun.write(join(physical, "helper.ts"), "export default (env) => env.APP_NAME;");
       await symlink(join("config", "landofile.ts"), filePath);
       const recorder = recordEnvironment({ APP_NAME: "recorded-name", EXTRA: "ignored" });
+      const fixture = await Bun.build({
+        entrypoints: [join(physical, "landofile.ts")],
+        target: "bun",
+        format: "esm",
+      });
+      const [snapshot] = fixture.outputs;
+      if (snapshot === undefined) throw new Error("Expected a compiled synthetic fixture");
       const value = await Effect.runPromise(
         loadLandofileTs({
           filePath,
           appRoot: root,
           content,
+          approvedSnapshot: await snapshot.text(),
           contained: true,
           environmentRecorder: recorder,
         }),

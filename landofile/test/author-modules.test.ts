@@ -4,9 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as sdk from "@lando/sdk";
-import { LandofileParseError } from "@lando/sdk/errors";
 import { Effect, Predicate } from "effect";
-import { importAuthorModule } from "../src/author-modules.ts";
+import { importAuthorModule, missingPackageRemediation } from "../src/author-modules.ts";
 import { hostModules } from "../src/host-module-table.ts";
 import { loadLandofileTs } from "../src/ts-loader.ts";
 
@@ -26,13 +25,16 @@ test.each(["missing", "unexported"] as const)("guides users on a %s import", asy
     const content = `import value from "${specifier}"; export default value;`;
     await Bun.write(filePath, content);
 
-    const result = await Effect.runPromise(Effect.flip(loadLandofileTs({ appRoot, filePath, content })));
-
-    expect(result).toBeInstanceOf(LandofileParseError);
-    expect(result).toMatchObject({ filePath });
-    expect(result.remediation).toContain(pkg);
-    expect(result.remediation).toMatch(/install/iu);
-    expect(result.remediation).toMatch(/expos|export/iu);
+    const refused = await Effect.runPromise(Effect.flip(loadLandofileTs({ appRoot, filePath, content })));
+    expect(refused._tag).toBe("HostApprovalRequiredError");
+    const failure = await importAuthorModule(filePath).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : undefined),
+    );
+    const remediation = failure === undefined ? undefined : missingPackageRemediation(failure);
+    expect(remediation).toContain(pkg);
+    expect(remediation).toMatch(/install/iu);
+    expect(remediation).toMatch(/expos|export/iu);
   } finally {
     await rm(appRoot, { recursive: true, force: true });
   }
