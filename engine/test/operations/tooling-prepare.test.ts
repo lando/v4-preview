@@ -31,6 +31,7 @@ const run = (
   task: ToolingTaskShape,
   input: ToolingInvocationInput = { _tag: "RawArgv", argv: [] },
   currentPlan = plan,
+  shell?: typeof ShellRunner.Service,
 ) => {
   const runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer)));
   const layer = Layer.mergeAll(
@@ -39,13 +40,14 @@ const run = (
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(
       ShellRunner,
-      makeShellRunnerService(
-        () => {
-          throw new Error("unused REPL");
-        },
-        ownerOnlyFileAccess,
-        runner,
-      ),
+      shell ??
+        makeShellRunnerService(
+          () => {
+            throw new Error("unused REPL");
+          },
+          ownerOnlyFileAccess,
+          runner,
+        ),
     ),
     Layer.succeed(ToolingEngine, ToolingEngine.of({ id: "unused", run: () => Effect.die("host only") })),
     Layer.succeed(
@@ -329,4 +331,28 @@ test("missing invocation values name the input and remediation before dynamic co
       remediation: expect.stringContaining("default()"),
     },
   });
+});
+
+test("a host variable preserves its approval refusal before any shell call", async () => {
+  let shellCalls = 0;
+  const sentry = () =>
+    Effect.sync(() => {
+      shellCalls += 1;
+      throw new Error("unexpected shell call");
+    });
+  const result = await run({ service: ":host", cmd: ":", vars: { FIXTURE: { sh: ":" } } }, undefined, plan, {
+    exec: sentry,
+    run: sentry,
+    runScript: sentry,
+    interactive: sentry,
+  });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "HostApprovalRequiredError",
+    },
+  });
+  if (result._tag === "Failure" && result.failure._tag === "HostApprovalRequiredError")
+    expect(result.failure.items).toContainEqual(expect.objectContaining({ kind: "tooling-var" }));
+  expect(shellCalls).toBe(0);
 });

@@ -49,7 +49,6 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       };
     },
   };
-  yield* authorize(approval);
   const redactionTokens: string[] = [];
   const redaction = yield* Effect.serviceOption(RedactionService);
   const register = Effect.fnUntraced(function* (name: string, value: unknown) {

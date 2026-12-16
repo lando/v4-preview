@@ -121,8 +121,9 @@ export const makeDynamicToolingVarResolver = (input: {
           }
         }),
       }),
-      mapFailures((error) =>
-        error._tag === "ToolingCompileError"
+      mapFailures((error) => {
+        if (error._tag === "HostApprovalRequiredError") return error;
+        return error._tag === "ToolingCompileError"
           ? new ToolingCompileError({
               issues: error.issues,
               omittedIssueCount: error.omittedIssueCount,
@@ -144,8 +145,8 @@ export const makeDynamicToolingVarResolver = (input: {
               ...(error instanceof ToolingExecError && error.exitCode !== undefined
                 ? { exitCode: error.exitCode }
                 : {}),
-            }),
-      ),
+            });
+      }),
       Effect.raceFirst(Deferred.await(overflow).pipe(Effect.andThen(Effect.fail(overflowError())))),
     );
     const decode = (parts: readonly Uint8Array[]) => {
