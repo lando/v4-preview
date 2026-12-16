@@ -19,7 +19,11 @@ import { Context, Effect, Layer, Option } from "effect";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
-import { confirmProjectHostApproval, requireProjectApproval } from "./authorize.ts";
+import {
+  type DecideProjectApproval,
+  confirmProjectHostApproval,
+  requireProjectApproval,
+} from "./authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 interface Exposure {
@@ -235,6 +239,7 @@ const approvePlan = Effect.fnUntraced(function* (
   stateStore: StateStoreShape,
   input: ExposureInput,
   explicitRoot?: string,
+  decide = confirmProjectHostApproval,
 ) {
   const appRoot = input.landofile.context.appRoot;
   const file = provenanceOf(input.landofile)?.landofilePath ?? join(appRoot, ".lando.yml");
@@ -255,9 +260,7 @@ const approvePlan = Effect.fnUntraced(function* (
   const decision =
     explicitRoot === root || input.explicit === true
       ? Effect.succeed(true)
-      : yield* Effect.cached(
-          confirmProjectHostApproval({ appRoot: root, items: [location(first), ...remaining.map(location)] }),
-        );
+      : yield* Effect.cached(decide({ appRoot: root, items: [location(first), ...remaining.map(location)] }));
   for (const { kind, file: sourceFile, path, scope, content, verifyUnchanged, unresolved } of items) {
     if (unresolved) return yield* refused(root, [{ kind, file: sourceFile, path }]);
     yield* requireProjectApproval(
@@ -281,12 +284,13 @@ const approvePlan = Effect.fnUntraced(function* (
   return [...new Set(items.map((item) => item.file))];
 });
 
-export const projectExposureApprovalLayer = (explicitRoot?: string) =>
+export const projectExposureApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(
     requireProjectExposure,
     Effect.map(
       StateStore,
-      (store) => (input: ExposureInput) => approvePlan(store, input, explicitRoot).pipe(Effect.asVoid),
+      (store) => (input: ExposureInput) =>
+        approvePlan(store, input, explicitRoot, decide).pipe(Effect.asVoid),
     ),
   );
 
@@ -320,17 +324,25 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
     return;
   }
   const file = plan.metadata.source;
-  const root = yield* Effect.tryPromise({
-    try: () => realpath(plan.root),
-    catch: () => refused(plan.root, [{ kind: "project-root", file, path: [] }]),
-  });
   for (const [name, service] of Object.entries(plan.services)) {
     if (service.readiness?.executionTarget === "host" && service.readinessSource !== "contributed") {
-      return yield* refused(root, [
+      return yield* refused(plan.root, [
         { kind: "readiness-command", file, path: ["services", name, "readiness"] },
       ]);
     }
   }
+  const hasReviewedMounts = Object.values(plan.services).some((service) =>
+    service.mounts.some(
+      (mount) =>
+        mount.type === "bind" &&
+        (mount.origin === "authored" || (mount.role === "app" && (mount.includes?.length ?? 0) > 0)),
+    ),
+  );
+  if (!hasReviewedMounts) return;
+  const root = yield* Effect.tryPromise({
+    try: () => realpath(plan.root),
+    catch: () => refused(plan.root, [{ kind: "project-root", file, path: [] }]),
+  });
   const [first, ...rest] = yield* collectBindExposures({ plan }, root, file).pipe(
     Effect.catchTag("LandofileValidationError", () =>
       Effect.fail(refused(root, [{ kind: "plan-exposure", file, path: [] }])),

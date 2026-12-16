@@ -8,7 +8,11 @@ import { valueOriginAt } from "@lando/sdk/landofile";
 import type { LoadScopedLandofile, ToolingTaskShape, ValidationIssuePath } from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
-import { confirmProjectHostApproval, requireProjectApproval } from "./authorize.ts";
+import {
+  type DecideProjectApproval,
+  confirmProjectHostApproval,
+  requireProjectApproval,
+} from "./authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type ToolingLocation = { readonly file: string; readonly path: ValidationIssuePath };
@@ -50,7 +54,12 @@ const coveredSites = ({ task, name, locate }: ProjectToolingRequest, force: bool
 const requireCoveredTooling = Effect.fnUntraced(function* (
   stateStore: StateStoreShape,
   input: ProjectToolingRequest,
-  options: { readonly explicit?: true; readonly explicitRoot?: string; readonly force?: boolean },
+  options: {
+    readonly explicit?: true;
+    readonly explicitRoot?: string;
+    readonly decide?: DecideProjectApproval;
+    readonly force?: boolean;
+  },
 ) {
   const [first, ...rest] = coveredSites(input, options.force === true);
   if (first === undefined) return;
@@ -78,7 +87,7 @@ const requireCoveredTooling = Effect.fnUntraced(function* (
       },
       options.explicit === true || options.explicitRoot === canonicalRoot
         ? () => Effect.succeed(true)
-        : confirmProjectHostApproval,
+        : (options.decide ?? confirmProjectHostApproval),
     );
   }).pipe(
     mapFailures((error) =>
@@ -94,7 +103,7 @@ const requireCoveredTooling = Effect.fnUntraced(function* (
   );
 });
 
-export const projectToolingApprovalLayer = (explicitRoot?: string) =>
+export const projectToolingApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(
     requireProjectTooling,
     Effect.gen(function* () {
@@ -102,6 +111,7 @@ export const projectToolingApprovalLayer = (explicitRoot?: string) =>
       return (input) =>
         requireCoveredTooling(stateStore, input, {
           ...(explicitRoot === undefined ? {} : { explicitRoot }),
+          ...(decide === undefined ? {} : { decide }),
           ...(input.force === undefined ? {} : { force: input.force }),
         });
     }),

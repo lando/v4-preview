@@ -173,7 +173,9 @@ export const prepareRuntime = (
       pluginManifests: pluginPolicy.manifests,
       externalImports: pluginPolicy.externalImports,
       cwd: capturedCwd,
-      projectTypeScriptApproval: decoded.success.projectTypeScriptApproval ?? (() => false),
+      ...(decoded.success.projectHostApproval === undefined
+        ? {}
+        : { projectHostApproval: decoded.success.projectHostApproval }),
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),

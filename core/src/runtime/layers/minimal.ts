@@ -107,22 +107,22 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     httpClientLayer,
     VerifiedDownloader.layer.pipe(Layer.provide(Layer.mergeAll(httpClientLayer, eventServiceLayer))),
   );
-  const decide = inputs.projectTypeScriptApproval;
-  const approvedTypeScript = projectTypeScriptApprovalLayer(
-    decide === undefined
+  const callback = inputs.projectHostApproval;
+  const decide: Parameters<typeof projectTypeScriptApprovalLayer>[0] =
+    callback === undefined
       ? undefined
       : (request) =>
-          Effect.tryPromise(async () => (await decide(request)) === true).pipe(
+          Effect.tryPromise(async () => (await callback(request)) === true).pipe(
             Effect.orElseSucceed(() => false),
-          ),
-  );
+          );
+  const explicitRoot = inputs.explicitlyTrustedProjectRoot;
   const reviewedRuntimeLayer = Layer.mergeAll(
-    approvedTypeScript,
-    projectScriptApprovalLayer,
-    projectEventApprovalLayer(inputs.explicitlyTrustedProjectRoot),
-    projectGitApprovalLayer(inputs.explicitlyTrustedProjectRoot),
-    projectExposureApprovalLayer(inputs.explicitlyTrustedProjectRoot),
-    projectToolingApprovalLayer(inputs.explicitlyTrustedProjectRoot),
+    projectTypeScriptApprovalLayer(decide),
+    projectScriptApprovalLayer(decide),
+    projectEventApprovalLayer(explicitRoot, decide),
+    projectGitApprovalLayer(explicitRoot, decide),
+    projectExposureApprovalLayer(explicitRoot, decide),
+    projectToolingApprovalLayer(explicitRoot, decide),
   ).pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),

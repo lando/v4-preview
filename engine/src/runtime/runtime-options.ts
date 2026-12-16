@@ -129,8 +129,8 @@ export const LandoRuntimeOptions = Schema.Struct({
   telemetry: Schema.optionalKey(Schema.Boolean),
   /** Default prompt interactivity. Library mode defaults to `non-interactive`. */
   interaction: Schema.optionalKey(Schema.Literals(["auto", "interactive", "non-interactive"])),
-  /** Optional decision callback for the project TypeScript approval boundary. */
-  projectTypeScriptApproval: Schema.optionalKey(HostProjectApproval),
+  /** Optional decision callback for project host access. */
+  projectHostApproval: Schema.optionalKey(HostProjectApproval),
   /** Cache root override. Defaults to `<userCacheRoot>/lando`. */
   cacheRoot: Schema.optionalKey(Schema.String),
   /** Signal handling: the host owns SIGINT/SIGTERM by default. Set true to install the same handler the CLI uses. */

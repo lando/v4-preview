@@ -4,11 +4,15 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
-import { confirmProjectHostApproval, requireProjectApproval } from "./authorize.ts";
+import {
+  type DecideProjectApproval,
+  confirmProjectHostApproval,
+  requireProjectApproval,
+} from "./authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 /** Preserve anonymous access while requiring a grant for the repository's host credentials. */
-export const projectGitApprovalLayer = (explicitRoot?: string) =>
+export const projectGitApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(
     AuthorizeProjectGitHostAccess,
     Effect.gen(function* () {
@@ -43,6 +47,7 @@ export const projectGitApprovalLayer = (explicitRoot?: string) =>
             },
             (request) => {
               if (explicitRoot === canonicalRoot) return Effect.succeed(true);
+              if (decide !== undefined) return decide(request);
               if (Option.isNone(interaction) || (Option.isSome(renderer) && renderer.value.id === "json"))
                 return Effect.succeed(false);
               return confirmProjectHostApproval(request).pipe(

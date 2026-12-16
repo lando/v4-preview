@@ -67,21 +67,24 @@ export const readApprovedProjectScript = Context.Reference<ReadApprovedProjectSc
   { defaultValue: () => undefined },
 );
 
-export const projectScriptApprovalLayer = Layer.effect(
-  readApprovedProjectScript,
-  Effect.gen(function* () {
-    const stateStore = yield* StateStore;
-    return (appRoot, file, relativePath, decide) =>
-      Effect.gen(function* () {
-        const review = yield* reviewScript(appRoot, file, relativePath);
-        const store = yield* makeHostApprovalStore(stateStore);
-        yield* requireProjectApproval(store, review, decide);
-        return review.content;
-      }).pipe(
-        mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file))),
-      );
-  }),
-);
+export const projectScriptApprovalLayer = (defaultDecision?: DecideProjectApproval) =>
+  Layer.effect(
+    readApprovedProjectScript,
+    Effect.gen(function* () {
+      const stateStore = yield* StateStore;
+      return (appRoot, file, relativePath, decide) =>
+        Effect.gen(function* () {
+          const review = yield* reviewScript(appRoot, file, relativePath);
+          const store = yield* makeHostApprovalStore(stateStore);
+          yield* requireProjectApproval(store, review, defaultDecision ?? decide);
+          return review.content;
+        }).pipe(
+          mapFailures((error) =>
+            error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file),
+          ),
+        );
+    }),
+  );
 
 /** Run the reviewed bytes from a private path while retaining the original invocation cwd. */
 export const stageApprovedProjectScript = Effect.fnUntraced(function* (

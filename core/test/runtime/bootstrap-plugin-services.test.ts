@@ -11,7 +11,7 @@ import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lan
 import { FileSyncEngine, ServiceReadiness, ToolingEngine } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
-import { makeLandoRuntime } from "../../src/runtime/layer.ts";
+import { type LandoRuntimeOptions, makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 describe("bootstrap plugin services", () => {
   test("app bootstrap provides planned readiness that rejects an absent service", async () => {
@@ -117,7 +117,7 @@ describe("bootstrap plugin services", () => {
     expect(Option.isSome(Context.getOption(context, EventCommandExecutor))).toBe(true);
   });
 
-  test("scratch bootstrap executes a host post-stop step", async () => {
+  test("scratch bootstrap asks the embedding host before a project post-stop step", async () => {
     // Given: a plan whose post-stop event writes a host marker.
     const root = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-event-")));
     const marker = join(root, "hook-ran");
@@ -141,11 +141,26 @@ describe("bootstrap plugin services", () => {
     });
 
     try {
+      const run = (projectHostApproval?: LandoRuntimeOptions["projectHostApproval"]) =>
+        runAppEvent(plan, "post-stop").pipe(
+          Effect.provide(
+            makeLandoRuntime({
+              bootstrap: "scratch",
+              plugins: { policy: "bundled-only" },
+              ...(projectHostApproval === undefined ? {} : { projectHostApproval }),
+            }),
+          ),
+        );
+      const refusal = await Effect.runPromise(Effect.flip(run()));
+      expect(refusal._tag).toBe("HostApprovalRequiredError");
+      expect(await Bun.file(marker).exists()).toBe(false);
       // When: the scratch tier runs the same event poweroff runs after a user-app stop.
       await Effect.runPromise(
-        runAppEvent(plan, "post-stop").pipe(
-          Effect.provide(makeLandoRuntime({ bootstrap: "scratch", plugins: { policy: "bundled-only" } })),
-        ),
+        run(({ appRoot, items }) => {
+          expect(appRoot).toBe(root);
+          expect(items[0]).toMatchObject({ kind: "event-command", path: ["events", "post-stop", 0] });
+          return true;
+        }),
       );
       // Then: the step ran instead of degrading to an unavailable-tooling warning.
       expect(await Bun.file(marker).exists()).toBe(true);

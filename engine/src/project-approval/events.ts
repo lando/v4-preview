@@ -7,7 +7,11 @@ import { valueOriginAt } from "@lando/sdk/landofile";
 import type { EventStep, LoadScopedLandofile } from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
-import { confirmProjectHostApproval, requireProjectApproval } from "./authorize.ts";
+import {
+  type DecideProjectApproval,
+  confirmProjectHostApproval,
+  requireProjectApproval,
+} from "./authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 interface ProjectEvent {
@@ -28,7 +32,11 @@ export const requireProjectEvent = Context.Reference<ProjectEventApproval | unde
 const requireCoveredEvent = Effect.fnUntraced(function* (
   stateStore: StateStoreShape,
   input: ProjectEvent,
-  options: { readonly explicit?: true; readonly explicitRoot?: string },
+  options: {
+    readonly explicit?: true;
+    readonly explicitRoot?: string;
+    readonly decide?: DecideProjectApproval;
+  },
 ) {
   const { appRoot, file, event, index, step } = input;
   const items = [{ kind: "event-command", file, path: ["events", event, index] }] as const;
@@ -56,18 +64,21 @@ const requireCoveredEvent = Effect.fnUntraced(function* (
       },
       options.explicit === true || options.explicitRoot === canonicalRoot
         ? () => Effect.succeed(true)
-        : confirmProjectHostApproval,
+        : (options.decide ?? confirmProjectHostApproval),
     );
   }).pipe(mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : failure())));
 });
 
-export const projectEventApprovalLayer = (explicitRoot?: string) =>
+export const projectEventApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(
     requireProjectEvent,
     Effect.gen(function* () {
       const stateStore = yield* StateStore;
       return (input) =>
-        requireCoveredEvent(stateStore, input, explicitRoot === undefined ? {} : { explicitRoot });
+        requireCoveredEvent(stateStore, input, {
+          ...(explicitRoot === undefined ? {} : { explicitRoot }),
+          ...(decide === undefined ? {} : { decide }),
+        });
     }),
   );
 
