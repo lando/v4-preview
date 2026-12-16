@@ -14,8 +14,15 @@ type ProcessOutput = (
   env: Readonly<Record<string, string | undefined>>,
 ) => FixtureProcessOutput;
 
-const mockProcess = (output: ProcessOutput) =>
-  spyOn(Bun, "spawn").mockImplementation((argv, options) => {
+type FixtureSpawnOptions = { readonly env?: Readonly<Record<string, string | undefined>> };
+
+const mockProcess = (output: ProcessOutput) => {
+  const spawn = (
+    input: string[] | (FixtureSpawnOptions & { readonly cmd: string[] }),
+    options?: FixtureSpawnOptions,
+  ) => {
+    const argv = Array.isArray(input) ? input : input.cmd;
+    const env = (Array.isArray(input) ? options : input)?.env ?? {};
     const pipe = (text: string | ReadableStream<Uint8Array>) =>
       typeof text === "string"
         ? new ReadableStream<Uint8Array>({
@@ -25,7 +32,7 @@ const mockProcess = (output: ProcessOutput) =>
             },
           })
         : text;
-    const result = output(argv, options?.env ?? {});
+    const result = output(argv, env);
     let exitCode = result.finished === undefined ? (result.exitCode ?? 0) : null;
     const exited =
       result.finished?.then((code) => {
@@ -46,8 +53,11 @@ const mockProcess = (output: ProcessOutput) =>
         (() => {
           throw new Error("Unexpected cancellation of process fixture");
         }),
-    } as ReturnType<typeof Bun.spawn>;
-  });
+    };
+  };
+  // The fixture only models the piped child fields consumed by ProcessRunner.
+  return spyOn(Bun, "spawn").mockImplementation(spawn as typeof Bun.spawn);
+};
 
 export const withFixtureProcess = <A, E, R>(effect: Effect.Effect<A, E, R>, output: ProcessOutput) =>
   Effect.acquireUseRelease(

@@ -47,8 +47,8 @@ import {
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
-  makeAppPlanFixture,
   makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -360,7 +360,7 @@ describe("stopAppAtRoot", () => {
           metadata: { ...base.metadata, source: file },
           services: { [web.name]: web },
         };
-        const plan = withProjectEvents(makeAppPlanFixture(config), landofile.document.events ?? {});
+        const plan = withProjectEvents(makeExecutableAppPlanFixture(config), landofile.document.events ?? {});
         const harness = makeHarness({ appliedPlan: makeAppliedAppPlanFixture(config) });
         const store = makeTestStateStore().service;
         const invocation = await pinProjectApprovalRoot(invocationRoot);
