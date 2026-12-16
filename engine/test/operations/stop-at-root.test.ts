@@ -57,6 +57,12 @@ import {
 import { HeldAppLockKeys, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { stopAppAtRoot } from "../../src/operations/stop.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
+import {
+  ProjectApprovalRootPin,
+  ReserveProjectApprovalPrompt,
+  pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
+} from "../../src/project-approval/authorize.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -332,6 +338,37 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 };
 
 describe("stopAppAtRoot", () => {
+  test("poweroff pins the recorded project before reading its Landofile", async () => {
+    await withTempRoot(async (invocationRoot) => {
+      await withTempRoot(async (root) => {
+        const base = planAt(root);
+        const harness = makeHarness({
+          appliedPlan: makeAppliedAppPlanFixture({ ...base, services: { [web.name]: web } }),
+        });
+        const invocation = await pinProjectApprovalRoot(invocationRoot);
+        const reads: Array<{ readonly root: string; readonly mayPrompt: boolean | undefined }> = [];
+        const discover = Effect.gen(function* () {
+          const pin = yield* ProjectApprovalRootPin;
+          if (pin === undefined) return yield* Effect.die("Missing recorded project pin");
+          const selected = yield* Effect.promise(() => verifyNativeProjectRootPin(pin));
+          const reserve = yield* ReserveProjectApprovalPrompt;
+          reads.push({ root: selected.root, mayPrompt: reserve?.() });
+          return yield* Effect.fail(invalidLandofile);
+        });
+        await Effect.runPromise(
+          stopAppAtRoot(root, { providerId }, "poweroff").pipe(
+            Effect.provideService(LandofileService, LandofileService.of({ discover })),
+            Effect.provideService(ProjectApprovalRootPin, invocation),
+            Effect.provideService(ReserveProjectApprovalPrompt, () => true),
+            Effect.provide(harness.layer),
+          ),
+        );
+        expect(reads).toEqual([{ root, mayPrompt: false }]);
+        expect((await verifyNativeProjectRootPin(invocation)).root).toBe(invocationRoot);
+      });
+    });
+  });
+
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
       const base = planAt(root);
