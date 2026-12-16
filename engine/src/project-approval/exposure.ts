@@ -18,7 +18,9 @@ import { ConfigService, StateStore, type StateStoreShape } from "@lando/sdk/serv
 import { Context, Effect, Layer, Option } from "effect";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
+import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
+import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
@@ -40,6 +42,7 @@ interface ExposureInput {
   readonly plan?: AppPlanBase;
   readonly globalConfig?: GlobalConfig;
   readonly explicit?: true;
+  readonly agent?: "ssh" | "gpg";
 }
 
 type PlanExposureApproval = (
@@ -138,8 +141,14 @@ const projectInventory = (input: ExposureInput, file: string) => {
       validation: "complete",
       readinessTargets: snapshots,
       agentForwarding: {
-        ssh: ssh.mode === "host" ? "effective" : "inactive",
-        gpg: gpg.forward ? "effective" : "inactive",
+        ssh:
+          ssh.mode === "host" && (input.plan === undefined || sshAgentEligibleServices(input.plan).length > 0)
+            ? "effective"
+            : "inactive",
+        gpg:
+          gpg.forward && (input.plan === undefined || gpgAgentEligibleServices(input.plan).length > 0)
+            ? "effective"
+            : "inactive",
       },
     },
   });
@@ -150,6 +159,8 @@ const collectConfigurationExposures = (input: ExposureInput, file: string): read
   const { items, document, ssh, gpg } = projectInventory(input, file);
   return items.flatMap((item) => {
     const { kind, status, path, source, related } = item;
+    if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
+      return [];
     if (
       kind !== "container-security" &&
       kind !== "router-bind" &&
@@ -249,7 +260,7 @@ const approvePlan = Effect.fnUntraced(function* (
   });
   const items = [
     ...collectConfigurationExposures(input, file),
-    ...(yield* collectBindExposures(input, root, file)),
+    ...(input.agent === undefined ? yield* collectBindExposures(input, root, file) : []),
   ];
   const [first, ...remaining] = items;
   if (first === undefined) return [];

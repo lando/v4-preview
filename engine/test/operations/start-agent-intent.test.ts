@@ -2,16 +2,19 @@ import { expect, test } from "bun:test";
 import {
   ConfigError,
   GpgAgentTransportError,
+  HostApprovalRequiredError,
   LandofileParseError,
   SshAgentTransportError,
 } from "@lando/sdk/errors";
 import { AbsolutePath, GlobalConfig } from "@lando/sdk/schema";
-import { ConfigService, LandofileService } from "@lando/sdk/services";
+import { ConfigService, LandofileService, StateStore } from "@lando/sdk/services";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Result, Schema } from "effect";
 import { type ResolvedAppTarget, userAppRef } from "../../src/landofile/app-resolution.ts";
 import { resolveStartAgentIntent } from "../../src/operations/start-agent-intent.ts";
 import { resolveStartGpgAgentIntent } from "../../src/operations/start-gpg-agent-intent.ts";
 import { resolveStartSshAgentIntent } from "../../src/operations/start-ssh-agent-intent.ts";
+import { projectExposureApprovalLayer } from "../../src/project-approval/exposure.ts";
 import { gpgAgentPlanExtension, resolveGpgAgentIntent } from "../../src/subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../../src/subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent, sshAgentPlanExtension } from "../../src/subsystems/ssh/intent.ts";
@@ -21,6 +24,8 @@ import { plan } from "../subsystems/gpg-agent/fixture.ts";
 
 const ssh = resolveStartAgentIntent({
   label: "SSH",
+  agent: "ssh",
+  usesHost: (intent) => intent.mode === "host",
   error: SshAgentTransportError,
   eligibleServices: sshAgentEligibleServices,
   planExtension: sshAgentPlanExtension,
@@ -29,6 +34,8 @@ const ssh = resolveStartAgentIntent({
 });
 const gpg = resolveStartAgentIntent({
   label: "GPG",
+  agent: "gpg",
+  usesHost: (intent) => intent.forward,
   error: GpgAgentTransportError,
   eligibleServices: gpgAgentEligibleServices,
   planExtension: gpgAgentPlanExtension,
@@ -38,7 +45,7 @@ const gpg = resolveStartAgentIntent({
 type Intent = Effect.Success<ReturnType<typeof ssh>> | Effect.Success<ReturnType<typeof gpg>>;
 type ResolveIntent = (
   target: ResolvedAppTarget,
-) => Effect.Effect<Intent, SshAgentTransportError | GpgAgentTransportError>;
+) => Effect.Effect<Intent, SshAgentTransportError | GpgAgentTransportError | HostApprovalRequiredError>;
 const cases: readonly {
   readonly label: "SSH" | "GPG";
   readonly resolve: ResolveIntent;
@@ -101,6 +108,30 @@ const loadFailure = new LandofileParseError({
 });
 
 for (const agent of cases) {
+  test(`${agent.label} checks the selected host socket at start and exempts managed defaults`, async () => {
+    const store = makeTestStateStore().service;
+    const field = agent.label === "SSH" ? "sshAgent" : "gpgAgent";
+    const resolve = (context: typeof landofile, decide?: () => Effect.Effect<boolean>) =>
+      agent
+        .existing({ ...target, landofile: context })
+        .pipe(
+          Effect.provide(projectExposureApprovalLayer(undefined, decide)),
+          Effect.provideService(StateStore, store),
+        );
+    const denied = await Effect.runPromise(Effect.flip(resolve(landofile)));
+    expect(denied).toBeInstanceOf(HostApprovalRequiredError);
+    if (denied._tag === "HostApprovalRequiredError")
+      expect(denied.items[0]).toMatchObject({ kind: "agent-forwarding", path: [field, expect.any(String)] });
+    expect(await Effect.runPromise(resolve(landofile, () => Effect.succeed(true)))).toEqual(agent.configured);
+    const modified = literalTestLandofile({
+      ...landofile.document,
+      [field]: { ...landofile.document[field], socket: "/app/other-inert-agent" },
+    });
+    expect(await Effect.runPromise(Effect.flip(resolve(modified)))).toBeInstanceOf(HostApprovalRequiredError);
+    const defaults = literalTestLandofile({ name: "managed-agent-defaults", services: {} });
+    expect(await Effect.runPromise(resolve(defaults))).toEqual(agent.defaults);
+  });
+
   test(`${agent.label} reloads an absent target Landofile before resolving intent`, async () => {
     // Given
     const calls: string[] = [];
