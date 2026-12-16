@@ -111,14 +111,20 @@ describe("makeLandoRuntime", () => {
     try {
       const file = join(cwd, ".lando.ts");
       await Bun.write(file, 'export default { name: "approved-project", services: {} };');
-      const discover = (
-        projectTypeScriptApproval: NonNullable<LandoRuntimeOptions["projectTypeScriptApproval"]>,
-      ) =>
+      const discover = (projectTypeScriptApproval?: LandoRuntimeOptions["projectTypeScriptApproval"]) =>
         withDiscoveryCwd(
           cwd,
           Effect.flatMap(LandofileService, (service) => service.discover),
-        ).pipe(Effect.provide(makeLandoRuntime({ bootstrap: "tooling", cwd, projectTypeScriptApproval })));
-      const error = await Effect.runPromise(Effect.flip(discover(() => false)));
+        ).pipe(
+          Effect.provide(
+            makeLandoRuntime({
+              bootstrap: "tooling",
+              cwd,
+              ...(projectTypeScriptApproval === undefined ? {} : { projectTypeScriptApproval }),
+            }),
+          ),
+        );
+      const error = await Effect.runPromise(Effect.flip(discover()));
       expect(error).toBeInstanceOf(HostApprovalRequiredError);
       const requested: string[] = [];
       const config = await Effect.runPromise(

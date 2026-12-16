@@ -173,9 +173,7 @@ export const prepareRuntime = (
       pluginManifests: pluginPolicy.manifests,
       externalImports: pluginPolicy.externalImports,
       cwd: capturedCwd,
-      ...(decoded.success.projectTypeScriptApproval === undefined
-        ? {}
-        : { projectTypeScriptApproval: decoded.success.projectTypeScriptApproval }),
+      projectTypeScriptApproval: decoded.success.projectTypeScriptApproval ?? (() => false),
       configInputs:
         snapshot === undefined
           ? requested
