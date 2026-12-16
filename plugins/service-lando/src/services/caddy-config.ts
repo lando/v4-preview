@@ -5,9 +5,8 @@ import { caddyHiddenPathConfigLines } from "./http-hidden-paths.ts";
 /**
  * Where a generated `static:caddy` service reads its Caddyfile.
  *
- * The file is image content, baked by the same root build step that installs
- * the shared error pages, so the planned user writes nothing at start. The path
- * is not under a mounted app root and is read-only at runtime.
+ * The file is a read-only inline mount, so the planned user writes nothing at
+ * start. The path is not under a mounted app root.
  */
 export const CADDY_CONFIG_PATH = "/usr/share/lando/caddy/Caddyfile" as const;
 

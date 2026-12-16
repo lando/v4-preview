@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { LandofileShape, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
 import { Schema } from "effect";
 
 import { serviceTypes } from "../src/index.ts";
 import { phpImageFor } from "../src/services/default-images.ts";
-import { LANDO_ERROR_PAGES_BUILD_STEP_ID } from "../src/services/http-errors.ts";
+import { landoErrorPageBytes } from "../src/services/http-errors.ts";
 import {
   PHP_FEATURE_ID,
   SUPPORTED_PHP_VERSIONS,
@@ -16,6 +16,7 @@ import {
 } from "../src/services/php.ts";
 import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { expectSharedErrorPagesInlineMounts, inlineFileFrom } from "./support/error-pages.ts";
 
 const metadata = {
   resolvedAt: "2026-07-24T00:00:00Z",
@@ -31,19 +32,6 @@ const decodeService = (raw: unknown): ServiceConfig => {
   const service = landofile.services?.[ServiceName.make("web")];
   if (service === undefined) throw new Error("web service missing");
   return service;
-};
-
-interface PlannedBuildStep {
-  readonly id?: string;
-  readonly user?: string;
-  readonly command: string | ReadonlyArray<string>;
-}
-
-const buildStepsFor = (plan: ServicePlan): ReadonlyArray<PlannedBuildStep> => {
-  const features = plan.extensions["@lando/core/service-features"] as
-    | { readonly buildSteps?: ReadonlyArray<PlannedBuildStep> }
-    | undefined;
-  return features?.buildSteps ?? [];
 };
 
 const compose = (serviceType: ServiceType, raw: unknown) =>
@@ -106,11 +94,10 @@ describe("PHP Wave D planning", () => {
     expect(directives).toContain("ErrorDocument 404 /_lando/errors/404.html");
     expect(directives.join("\n")).not.toContain("/app/.lando");
 
-    // The pages are image content now, so no launcher creates them at start.
-    const pageStep = buildStepsFor(plan).find((step) => step.id === LANDO_ERROR_PAGES_BUILD_STEP_ID);
-    expect(pageStep?.user).toBe("root");
-    expect(JSON.stringify(pageStep?.command)).toContain("/usr/share/lando/errors/403.html");
-    expect(JSON.stringify(pageStep?.command)).toContain("/usr/share/lando/errors/404.html");
+    // The pages are read-only inline mounts now, so no launcher creates them at start.
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(inlineFileFrom(plan, "/usr/share/lando/errors/403.html")).toBe(landoErrorPageBytes(403));
+    expect(inlineFileFrom(plan, "/usr/share/lando/errors/404.html")).toBe(landoErrorPageBytes(404));
   });
 
   test.each([

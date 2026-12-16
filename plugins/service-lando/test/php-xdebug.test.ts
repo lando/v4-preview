@@ -246,7 +246,6 @@ describe("PHP xdebug option", () => {
       "service-lando.php:prerequisites",
       "service-lando.php:xdebug",
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
   });
 

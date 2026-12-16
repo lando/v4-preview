@@ -167,7 +167,6 @@ describe("stock PHP prerequisite plan", () => {
       PHP_PREREQUISITES_STEP_ID,
       "service-lando.php:composer",
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
     expect(steps[1]?.buildKeyInputs).toEqual({
       aptPackages: PHP_APT_PACKAGE_PINS,
@@ -204,7 +203,6 @@ describe("stock PHP prerequisite plan", () => {
       "service-lando.php:baseline",
       PHP_PREREQUISITES_STEP_ID,
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
   });
 
@@ -270,7 +268,6 @@ describe("PHP Composer compatibility", () => {
       "service-lando.php:baseline",
       PHP_PREREQUISITES_STEP_ID,
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
   });
 

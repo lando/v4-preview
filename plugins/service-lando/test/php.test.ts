@@ -6,7 +6,7 @@ import { Schema } from "effect";
 
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { APACHE_LISTEN_BUILD_STEP_ID } from "../src/services/apache.ts";
-import { LANDO_ERROR_PAGES_BUILD_STEP_ID, apacheErrorPageDirectives } from "../src/services/http-errors.ts";
+import { LANDO_ERROR_PAGE_DIR, apacheErrorPageDirectives } from "../src/services/http-errors.ts";
 import { apacheHiddenPathDirectives } from "../src/services/http-hidden-paths.ts";
 import {
   PHP_FEATURE_ID,
@@ -21,6 +21,7 @@ import { resolvePhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
 import { APACHE_DEFAULT_SITE_BUILD_STEP_ID } from "../src/services/php-via.ts";
 import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { inlineMountFrom } from "./support/error-pages.ts";
 
 const metadata = {
   resolvedAt: "2026-05-17T22:00:00Z",
@@ -181,10 +182,10 @@ describe("php:8.2 ServiceType", () => {
     expect(serviceAppMount(plan)?.readOnly).toBe(false);
 
     expect(
-      plan.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([]);
+      plan.mounts
+        .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+        .map((mount) => String(mount.target)),
+    ).toEqual([`${LANDO_ERROR_PAGE_DIR}/403.html`, `${LANDO_ERROR_PAGE_DIR}/404.html`]);
 
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
@@ -450,8 +451,9 @@ describe("php serving modes (via:)", () => {
     expect(plan.command).toEqual(["apache2-foreground"]);
     const ids = buildStepsFor(plan).map((step) => step.id);
     expect(ids).not.toContain(APACHE_DEFAULT_SITE_BUILD_STEP_ID);
-    expect(ids).not.toContain(LANDO_ERROR_PAGES_BUILD_STEP_ID);
     expect(ids).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
   });
 
   test("authored entrypoint keeps the image default site", async () => {
@@ -465,8 +467,9 @@ describe("php serving modes (via:)", () => {
     expect(plan.entrypoint).toEqual(["/custom-start"]);
     const ids = buildStepsFor(plan).map((step) => step.id);
     expect(ids).not.toContain(APACHE_DEFAULT_SITE_BUILD_STEP_ID);
-    expect(ids).not.toContain(LANDO_ERROR_PAGES_BUILD_STEP_ID);
     expect(ids).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
   });
 
   test("via apache derives its virtual host and listener from an authored port", async () => {
@@ -641,8 +644,9 @@ describe("php serving modes (via:)", () => {
     expect(script).toContain("listen = 9000");
     expect(script).not.toContain("/usr/local/etc/php-fpm.d");
     expect([...script.matchAll(/>\s*(\S+)/gu)].map((match) => match[1])).toEqual(["/tmp/lando-php-fpm.conf"]);
-    // FPM serves no HTML, so it installs none of the shared error pages.
-    expect(buildStepsFor(plan).map((step) => step.id)).not.toContain(LANDO_ERROR_PAGES_BUILD_STEP_ID);
+    // FPM serves no HTML, so it mounts none of the shared error pages.
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
   });
 
   test.each(["apache", "fpm"] as const)(
