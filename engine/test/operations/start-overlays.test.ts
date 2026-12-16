@@ -8,6 +8,7 @@ import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import * as Gpg from "../../src/operations/start-gpg-agent.ts";
 import * as Ssh from "../../src/operations/start-ssh-agent.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -63,12 +64,15 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
         plan: desired,
         root: desired.root,
         app: { kind: "user" as const, id: desired.id, root: desired.root },
-        landofile: literalTestLandofile({
-          name: desired.name,
-          services: {},
-          sshAgent: { sidecar: false },
-          gpgAgent: { forward: gpg },
-        }),
+        landofile: literalTestLandofile(
+          {
+            name: desired.name,
+            services: {},
+            sshAgent: { sidecar: false },
+            gpgAgent: { forward: gpg },
+          },
+          desired.root,
+        ),
       };
       const harness = makeHarness({
         plannedApp: desired,
@@ -137,6 +141,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
                   }),
               }),
             ),
+            Effect.provide(approvedAgentFixture(desired.root)),
             Effect.provide(harness.layer),
             Effect.result,
           ),
