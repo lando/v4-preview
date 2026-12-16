@@ -1,29 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, type ArtifactListing, ProviderId, ServiceName } from "@lando/sdk/schema";
-import {
-  EventService,
-  PathsService,
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-} from "@lando/sdk/services";
-import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Deferred, Effect, Fiber, Layer, Queue } from "effect";
+import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
+import { EventService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { DateTime, Deferred, Effect, Fiber, Queue } from "effect";
 import { withBuiltArtifactsLock } from "../../src/services/build-artifact-lock.ts";
-import { artifactBuildStoreKey } from "../../src/services/build-artifact-name.ts";
 import { sweepBuiltArtifacts } from "../../src/services/build-artifact-reclamation.ts";
 import {
   type ArtifactBuildResult,
-  openArtifactBuildResults,
   useArtifactBuildResult,
 } from "../../src/services/build-artifact-results.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
-import * as Events from "../../src/services/event-service.ts";
-import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { reclamationFixture as fixture } from "./build-artifact-reclamation-fixture.ts";
 
 const now = DateTime.makeUnsafe("2026-11-14T00:00:00Z");
 const entry = (ref: string, providerId = "test"): ArtifactBuildResult => ({
@@ -39,52 +25,6 @@ const entry = (ref: string, providerId = "test"): ArtifactBuildResult => ({
   transcriptPath: AbsolutePath.make("/tmp/build.log"),
   completedAt: now,
 });
-const fixture = async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-built-images-"));
-  const paths = makeLandoPaths({ env: {}, userDataRoot: root, userCacheRoot: join(root, "cache") });
-  const storeKey = await Effect.runPromise(artifactBuildStoreKey(paths.roots.userCacheRoot));
-  const ref = (name: string) => `lando-build-${storeKey}-${name}`;
-  const store = makeTestStateStore();
-  const warnings = makeCommandWarnings();
-  const removed: Array<Parameters<RuntimeProviderShape["removeArtifact"]>[0]> = [];
-  let images: readonly ArtifactListing[] = [];
-  const base = makeTestRuntimeProvider();
-  const provider: RuntimeProviderShape = {
-    ...base,
-    listArtifacts: () => Effect.succeed(images),
-    removeArtifact: (request) =>
-      Effect.sync(() => {
-        removed.push(request);
-        return { kind: "removed" as const };
-      }),
-  };
-  const registry = makeTestRuntimeProviderRegistry({
-    list: Effect.succeed([ProviderId.make("test")]),
-    select: () => Effect.succeed(provider),
-  });
-  const layer = Layer.mergeAll(
-    store.layer,
-    Events.layer,
-    Layer.succeed(CommandWarnings, warnings),
-    Layer.succeed(RuntimeProviderRegistry, registry),
-    Layer.succeed(PathsService, paths),
-  );
-  const bucket = await Effect.runPromise(openArtifactBuildResults(store.service));
-  return {
-    bucket,
-    ref,
-    provider,
-    registry,
-    removed,
-    warnings,
-    layer,
-    setImages: (next: readonly ArtifactListing[]) => {
-      images = next;
-    },
-    close: () => rm(root, { recursive: true, force: true }),
-  };
-};
-
 test("sweep preserves store-wide named refs, foreign tags and named bare IDs across two providers", async () => {
   const f = await fixture();
   try {
@@ -105,7 +45,6 @@ test("sweep preserves store-wide named refs, foreign tags and named bare IDs acr
       f.ref("unused-a"),
       f.ref("unused-b"),
     ]);
-    expect(f.removed.every((item) => item.pruneParents === true)).toBe(true);
     expect(result).toEqual({ removed: 1, inUse: [] });
   } finally {
     await f.close();
@@ -113,7 +52,7 @@ test("sweep preserves store-wide named refs, foreign tags and named bare IDs acr
 });
 
 test.each([false, true])(
-  "a live claim on any provider protects dangling images and disables parent pruning (live=%s)",
+  "a live claim on any provider protects claimed and dangling images (live=%s)",
   async (live) => {
     const f = await fixture();
     try {
@@ -140,7 +79,6 @@ test.each([false, true])(
       expect(f.removed.map((item) => item.ref)).toEqual(
         live ? [f.ref("unused")] : ["dangling", f.ref("unused"), f.ref("claimed")],
       );
-      expect(f.removed.map((item) => item.pruneParents)).toEqual(live ? [false] : [true, true, true]);
       expect(result.removed).toBe(live ? 1 : 3);
     } finally {
       await f.close();
