@@ -44,17 +44,22 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
           }),
         ).pipe(
           Effect.provideService(StateStore, stateStore),
-          mapFailures((error) =>
-            error._tag === "HostApprovalRequiredError"
-              ? error
-              : new HostApprovalRequiredError({
-                  appRoot,
-                  items: [{ kind: "typescript", file: source.filePath, path: [] }],
-                  message: "Lando could not verify the reviewed TypeScript configuration.",
-                  remediation:
-                    "Check that the selected Landofile, its dependencies, and the approval store are readable. Review and approve the current configuration before retrying.",
-                }),
-          ),
+          mapFailures((error) => {
+            if (error._tag === "HostApprovalRequiredError") return error;
+            const diagnostic =
+              error._tag === "AuthorClosureError" &&
+              (error.reason === "sandbox" || error.reason === "missing" || error.reason === "parse")
+                ? error
+                : undefined;
+            return new HostApprovalRequiredError({
+              appRoot,
+              items: [{ kind: "typescript", file: source.filePath, path: [] }],
+              message: diagnostic?.message ?? "Lando could not verify the reviewed TypeScript configuration.",
+              remediation:
+                diagnostic?.remediation ??
+                "Check that the selected Landofile, its dependencies, and the approval store are readable. Review and approve the current configuration before retrying.",
+            });
+          }),
         );
     }),
   );

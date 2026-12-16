@@ -172,7 +172,7 @@ test("global activation exempts exact generated defaults and refuses authored ho
         );
       };
 
-      expect((await planGlobal())._tag).toBe("Success");
+      expect(await planGlobal()).toMatchObject({ _tag: "Success" });
       expect((await activate())._tag).toBe("Success");
       expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
 

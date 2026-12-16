@@ -8,6 +8,7 @@ import { Effect, References, Schema } from "effect";
 import type { LandofileRuntimeInputs } from "../../src/ports.ts";
 import { loadLandofileLayers } from "../../src/service.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "../support.ts";
+import { approvedTypeScriptFixture } from "../typescript-approval-fixture.ts";
 import { Golden, goldenPath } from "./golden-corpus-expectation.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -48,6 +49,7 @@ test("every guide app retains its encoded Landofile digest or tagged load failur
             Effect.succeed({ invalid: { status: "invalid" as const, tag: error._tag } }),
           ),
           Effect.provideService(References.TracerEnabled, false),
+          Effect.provide(approvedTypeScriptFixture(appRoot)),
         ),
       );
       fixtures.push({ fixture, ...result });
