@@ -12,6 +12,7 @@ import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import {
   type PreparedDebuggerOverlay,
@@ -84,6 +85,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     ...plan,
     services: Object.fromEntries(apply.services.map((service) => [service.name, service])),
   };
+  yield* recheckProjectExposure(selectedPlan);
   // Once before the group fan-out, so a failing group build still reports them.
   yield* publishStartWarnings(selectedPlan);
   const session = yield* (yield* EnvironmentValueResolver).openSession();

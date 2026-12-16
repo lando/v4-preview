@@ -9,10 +9,11 @@ import {
   type LoadScopedLandofile,
   effectiveReadiness,
 } from "@lando/sdk/schema";
-import { ConfigService, GlobalAppService, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { ConfigService, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
 import {
   type DecideProjectApproval,
+  ProjectApprovalRootPin,
   confirmProjectHostApproval,
   requireProjectApproval,
   verifyNativeProjectRootPin,
@@ -27,6 +28,7 @@ import {
   projectInventory,
   refused,
 } from "./exposure-facts.ts";
+import { managedGlobalRootPin } from "./global-defaults.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
@@ -54,6 +56,7 @@ const approvePlan = Effect.fnUntraced(function* (
     catch: () => refused(appRoot, [{ kind: "project-root", file, path: [] }]),
   });
   const planRoot = input.plan?.root;
+  const globalPin = managedGlobalRootPin(input.landofile);
   const scratchOwner = input.scratchOwner?.id === input.plan?.id ? input.scratchOwner : undefined;
   const bindRoot = yield* Effect.tryPromise({
     try: async () => {
@@ -68,6 +71,7 @@ const approvePlan = Effect.fnUntraced(function* (
   const verifyRoot = Effect.tryPromise({
     try: async () => {
       if ((await realpath(appRoot)) !== root) throw new Error("Project root changed");
+      if (globalPin !== undefined) await verifyNativeProjectRootPin(globalPin, appRoot);
       if (planRoot === undefined) return;
       if (scratchOwner !== undefined) {
         await verifyNativeProjectRootPin(scratchOwner.owner, planRoot);
@@ -78,6 +82,7 @@ const approvePlan = Effect.fnUntraced(function* (
     },
     catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
   });
+  if (globalPin !== undefined) yield* verifyRoot;
   const items = [
     ...collectConfigurationExposures(input, file),
     ...(input.agent === undefined ? yield* collectBindExposures(input, bindRoot, file) : []),
@@ -114,7 +119,7 @@ const approvePlan = Effect.fnUntraced(function* (
           });
   for (const item of items) {
     const { kind, file: sourceFile, path, verifyUnchanged } = item;
-    yield* requireProjectApproval(
+    const approval = requireProjectApproval(
       store,
       {
         ...exposureRecord(item),
@@ -122,6 +127,11 @@ const approvePlan = Effect.fnUntraced(function* (
         verifyUnchanged: verifyRoot.pipe(Effect.andThen(verifyUnchanged ?? Effect.void)),
       },
       decision,
+    );
+    yield* (
+      globalPin === undefined
+        ? approval
+        : approval.pipe(Effect.provideService(ProjectApprovalRootPin, globalPin))
     ).pipe(
       mapFailures((error) =>
         error._tag === "HostApprovalRequiredError"
@@ -162,18 +172,6 @@ export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput)
 
 export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlanBase, mode?: "lookup-only") {
   const authorize = yield* requireProjectExposure;
-  if (mode !== "lookup-only" && plan.id === "global") {
-    const installation = yield* Effect.serviceOption(GlobalAppService);
-    if (Option.isSome(installation)) {
-      const insideInstallation = yield* installation.value.root.pipe(
-        Effect.flatMap((root) =>
-          Effect.tryPromise(async () => (await realpath(root)) === (await realpath(plan.root))),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
-      if (insideInstallation) return;
-    }
-  }
   const input = reviewedPlans.get(plan.metadata);
   const file = plan.metadata.source;
   if (input !== undefined) {

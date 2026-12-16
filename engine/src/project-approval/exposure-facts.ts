@@ -20,6 +20,7 @@ import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
 import type { RootPin } from "./authorize.ts";
+import { generatedGlobalService } from "./global-defaults.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
@@ -217,7 +218,11 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
       },
     ];
   });
-  if (input.plan === undefined || input.agent !== undefined) return authored;
+  const requiresApproval = authored.filter(({ kind, file, path }) => {
+    if (kind !== "container-security" || path[0] !== "services" || typeof path[1] !== "string") return true;
+    return generatedGlobalService(input.landofile, path[1])?.file !== file;
+  });
+  if (input.plan === undefined || input.agent !== undefined) return requiresApproval;
   const materialized = effectiveComposeSecurity(input.plan, file).filter((exposure) => {
     const authoredScope = `container-security:${JSON.stringify(exposure.path)}`;
     const covered = authored.find(({ scope }) => scope === authoredScope);
@@ -249,7 +254,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
       },
     ];
   });
-  return [...authored, ...materialized, ...hostReadiness];
+  return [...requiresApproval, ...materialized, ...hostReadiness];
 };
 
 export const collectBindExposures = Effect.fnUntraced(function* (
@@ -287,8 +292,19 @@ export const collectBindExposures = Effect.fnUntraced(function* (
   const containers = input.plan?.services;
   if (containers !== undefined) {
     for (const [name, service] of Object.entries(containers)) {
+      const generated = "landofile" in input ? generatedGlobalService(input.landofile, name) : undefined;
+      const defaults =
+        generated === undefined
+          ? undefined
+          : compileAuthoredMounts(
+              { appRoot: root, appSlug: input.plan?.slug ?? "global", serviceName: name },
+              generated.config,
+              generated.config.storage,
+            );
+      if (defaults instanceof LandofileValidationError) return yield* defaults;
       for (const mount of service.mounts) {
-        if (mount.type === "bind") yield* add(name, mount);
+        if (mount.type === "bind" && !defaults?.mounts.some((entry) => Bun.deepEquals(entry, mount, true)))
+          yield* add(name, mount);
       }
     }
   } else if ("landofile" in input) {

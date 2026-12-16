@@ -5,16 +5,33 @@ import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AbsolutePath, AppId, PortablePath } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, InteractionService, PathsService, StateStore } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { AbsolutePath, AppId, PortablePath, ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import {
+  EnvironmentValueResolver,
+  FileSystem,
+  GlobalAppService,
+  InteractionService,
+  PathsService,
+  StateStore,
+} from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect } from "effect";
+import { Effect, Layer, Schema } from "effect";
+import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
+import { makeGlobalAppServiceForRoot } from "../../src/global-app/service.ts";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import { compileAuthoredMounts } from "../../src/planner/authored-mounts.ts";
+import * as Registry from "../../src/plugins/registry.ts";
 import {
+  ProjectApprovalRootPin,
   ProjectApprovalWrites,
   ReserveProjectApprovalPrompt,
   type RootPin,
@@ -31,11 +48,194 @@ import {
   rememberScratchInfrastructureMounts,
   requireProjectExposure,
 } from "../../src/project-approval/exposure.ts";
+import { rememberGeneratedGlobalDefaults } from "../../src/project-approval/global-defaults.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { pinScratchForkRoot } from "../../src/scratch-app/fork-source.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
+import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
+import * as Planner from "../../src/services/planner.ts";
 import { type TemplateConsentScope, decideTemplateConsent } from "../../src/templates/consent-policy.ts";
 import { session, unusedResolver } from "../lifecycle/activation-apply-support.ts";
 import { withHarness } from "../lifecycle/service-certificates-support.ts";
+
+test("global activation exempts exact generated defaults and refuses authored host access", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-global-exposure-")));
+  try {
+    const root = join(temp, "global");
+    const outside = join(temp, "outside");
+    await mkdir(root);
+    await mkdir(outside);
+    const dist = join(root, ".lando.dist.yml");
+    const authored = join(root, ".lando.yml");
+    const web = ServiceName.make("web");
+    const config = Schema.decodeUnknownSync(ServiceConfig)({
+      type: "compose",
+      image: "alpine",
+      cap_add: ["NET_BIND_SERVICE"],
+      mounts: [{ type: "bind", source: outside, target: "/generated", readOnly: true }],
+    });
+    const defaults = { [web]: config };
+    await Bun.write(dist, renderGlobalDist(defaults));
+    const fs = Effect.runSync(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
+    const global = makeGlobalAppServiceForRoot(Effect.succeed(AbsolutePath.make(root)), fs);
+    const pin = await pinProjectApprovalRoot(root);
+    const ambientPin = await pinProjectApprovalRoot(outside);
+
+    await withHarness(async (harness) => {
+      const calls: string[] = [];
+      const mark = (stage: string) => Effect.sync(() => void calls.push(stage));
+      const provider = await Effect.runPromise(
+        prepareProvider({
+          ...TestRuntimeProvider,
+          apply: () => mark("apply").pipe(Effect.as({ changed: true })),
+        }),
+      );
+      const store = makeTestStateStore().service;
+      const load = loadLandofileLayers(root, authored).pipe(
+        Effect.tap((landofile) =>
+          Effect.sync(() => rememberGeneratedGlobalDefaults(landofile, dist, defaults, pin)),
+        ),
+        Effect.provideService(StateStore, store),
+      );
+      const planGlobal = () =>
+        Effect.runPromise(
+          Effect.result(
+            load.pipe(
+              Effect.flatMap((landofile) =>
+                planWithCapabilities(
+                  landofile,
+                  {
+                    ...TestRuntimeProvider.capabilities,
+                    privilegedServices: true,
+                    composeKnobs: { supported: ["cap_add", "privileged"] },
+                  },
+                  { kind: "global" },
+                ),
+              ),
+              Effect.provide(
+                Planner.layer.pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      BunFileSystem.layer,
+                      Registry.layer,
+                      Layer.succeed(PathsService, makeLandoPaths()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      const activate = async (writable = false) => {
+        const landofile = await Effect.runPromise(load);
+        const service = landofile.document.services?.[web];
+        if (service === undefined) throw new Error("Missing global fixture service");
+        const mounts = compileAuthoredMounts(
+          { appRoot: root, appSlug: "global", serviceName: web },
+          service,
+          service.storage,
+        );
+        if (mounts instanceof Error) throw mounts;
+        const plan = makeAppPlanFixture({
+          id: AppId.make("global"),
+          root: AbsolutePath.make(root),
+          services: {
+            [web]: makeServicePlanFixture({
+              name: web,
+              mounts: mounts.mounts.map((mount) =>
+                writable && mount.type === "bind" ? { ...mount, readOnly: false } : mount,
+              ),
+              extensions: { compose: { cap_add: service.cap_add, privileged: service.privileged } },
+            }),
+          },
+        });
+        rememberProjectExposure(plan, { landofile });
+        const { certificates } = await Effect.runPromise(harness.run(plan));
+        return Effect.runPromise(
+          Effect.result(
+            applyActivation({
+              plan,
+              certificates,
+              provider,
+              reconcile: false,
+              environment: session,
+              applyJournal: { recordIntent: mark("journal"), complete: mark("complete") },
+            }).pipe(
+              Effect.provide(projectExposureApprovalLayer()),
+              Effect.provideService(StateStore, store),
+              Effect.provideService(GlobalAppService, global),
+              Effect.provideService(ProjectApprovalRootPin, ambientPin),
+              Effect.provideService(EnvironmentValueResolver, unusedResolver),
+              Effect.provideService(HostMountPoints, { prepare: () => mark("mount") }),
+            ),
+          ),
+        );
+      };
+
+      expect((await planGlobal())._tag).toBe("Success");
+      expect((await activate())._tag).toBe("Success");
+      expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
+
+      expect(await activate(true)).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "HostApprovalRequiredError",
+          items: [expect.objectContaining({ kind: "bind-mount" })],
+        },
+      });
+      expect(calls).toEqual([]);
+
+      await Bun.write(authored, "services:\n  web:\n    privileged: true\n");
+      expect(await planGlobal()).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "HostApprovalRequiredError" },
+      });
+      expect(await activate()).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "HostApprovalRequiredError",
+          items: expect.arrayContaining([
+            expect.objectContaining({ file: authored, path: ["services", web, "privileged"] }),
+          ]),
+        },
+      });
+      expect(calls).toEqual([]);
+
+      await Effect.runPromise(
+        load.pipe(Effect.flatMap(admitProjectExposures), Effect.provideService(StateStore, store)),
+      );
+      expect((await activate())._tag).toBe("Success");
+      expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
+
+      await rm(authored);
+      await Bun.write(dist, renderGlobalDist({ [web]: { ...config, privileged: true } }));
+      expect(await activate()).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "HostApprovalRequiredError",
+          items: expect.arrayContaining([
+            expect.objectContaining({ file: dist, path: ["services", web, "privileged"] }),
+          ]),
+        },
+      });
+      expect(calls).toEqual([]);
+
+      await rename(root, join(temp, "previous-root"));
+      await mkdir(root);
+      await Bun.write(dist, renderGlobalDist(defaults));
+      expect(await activate()).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "HostApprovalRequiredError",
+          items: [expect.objectContaining({ kind: "project-root" })],
+        },
+      });
+      expect(calls).toEqual([]);
+    });
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
 
 test("review distinguishes ordinary bind mounts from external sources and privilege", async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-approval-exposure-")));

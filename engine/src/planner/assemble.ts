@@ -34,8 +34,13 @@ import {
 } from "../plugins/certificate-authority-resolver.ts";
 import { PluginContributionGraph, loadedPluginImplementations } from "../plugins/contribution-graph.ts";
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
-import { rememberProjectExposure, requireProjectExposure } from "../project-approval/exposure.ts";
+import {
+  recheckProjectExposure,
+  rememberProjectExposure,
+  requireProjectExposure,
+} from "../project-approval/exposure.ts";
 import type { ExposureInput } from "../project-approval/exposure-facts.ts";
+import { retainGeneratedGlobalDefaults } from "../project-approval/global-defaults.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
@@ -387,19 +392,22 @@ function* assemblePlan(
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
-  const exposure =
-    purpose === "create" && mode !== "validate" && kind !== "global"
-      ? yield* requireProjectExposure
-      : undefined;
+  const exposure = purpose === "create" && mode !== "validate" ? yield* requireProjectExposure : undefined;
   const authorizeExposure = Effect.fnUntraced(function* (plan: CurrentExecutableAppPlan) {
     const inputs = {
-      landofile: { ...authoredLandofile, document: landofile, provenance: landofileProvenance },
+      landofile: retainGeneratedGlobalDefaults(authoredLandofile, {
+        ...authoredLandofile,
+        document: landofile,
+        provenance: landofileProvenance,
+      }),
       plan,
       ...(input.scratchOwner === undefined ? {} : { scratchOwner: input.scratchOwner }),
       ...(globalConfig === undefined ? {} : { globalConfig }),
     };
     if (exposure !== undefined) yield* exposure(inputs);
-    if (mode !== "validate" && kind !== "global") rememberProjectExposure(plan, inputs);
+    if (mode !== "validate") rememberProjectExposure(plan, inputs);
+    if (exposure === undefined && purpose === "create" && mode !== "validate" && kind === "global")
+      yield* recheckProjectExposure(plan);
   });
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
