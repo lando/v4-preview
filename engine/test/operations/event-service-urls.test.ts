@@ -141,7 +141,7 @@ const runEvent = async (
       ? run
       : withScriptOutput(run, (env) => {
           record(env);
-          return { exitCode: 0 };
+          return { stdout: "" };
         }).pipe(Effect.provide(approvedScriptFixture(String(target.root)))),
   );
   return { result, commands: invocations.flatMap((invocation) => invocation.commands) };
