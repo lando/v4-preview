@@ -10,7 +10,9 @@ import {
   verifyAuthorClosure,
   withVerifiedAuthorEdges,
 } from "../src/author-dependency-closure.ts";
+import { readSourceFile } from "../src/source-file.ts";
 import { loadLandofileTs } from "../src/ts-loader.ts";
+import { prepareTypeScriptApprovalContent } from "../src/typescript-approval-content.ts";
 
 const runner: typeof ProcessRunner.Service = {
   run: (options) =>
@@ -261,4 +263,34 @@ test("rejects oversized inputs before scanning their bytes", async () => {
   const error = await Effect.runPromise(Effect.flip(discover(root)));
 
   expect(error).toMatchObject({ reason: "limit", metric: "bytes per input", limit, path: file });
+});
+
+test("TypeScript approval preparation identifies imports without evaluating either source", async () => {
+  const root = await fixture({
+    ".lando.ts": 'import "./settings.ts"; throw new Error("the evaluator must remain idle");',
+    "settings.ts": 'export const version = "first";',
+  });
+  const filePath = join(root, ".lando.ts");
+  const { digest } = await readSourceFile(filePath);
+  const prepare = prepareTypeScriptApprovalContent(root, [{ filePath, digest }], runner);
+  const before = await Effect.runPromise(prepare);
+  expect(before.canonicalRoot).toBe(root);
+  expect((await Effect.runPromise(prepare)).digest).toBe(before.digest);
+  await Bun.write(join(root, "settings.ts"), 'export const version = "second";');
+  expect((await Effect.runPromise(Effect.flip(before.verifyUnchanged))).reason).toBe("changed");
+  expect((await Effect.runPromise(prepare)).digest).not.toBe(before.digest);
+});
+
+test("a refusal stops the actual TypeScript loader before the author module runs", async () => {
+  const content = 'throw new Error("evaluation sentinel");';
+  const appRoot = await fixture({ ".lando.ts": content });
+  const filePath = join(appRoot, ".lando.ts");
+  const refused = await Effect.runPromise(
+    Effect.flip(loadLandofileTs({ appRoot, filePath, content, authorize: Effect.fail("approval refused") })),
+  );
+  expect(refused).toBe("approval refused");
+  const evaluated = await Effect.runPromise(
+    Effect.flip(loadLandofileTs({ appRoot, filePath, content, authorize: Effect.void })),
+  );
+  expect(evaluated.message).toContain("evaluation sentinel");
 });

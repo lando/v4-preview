@@ -30,6 +30,11 @@ import {
 } from "../../engine/src/operations/accelerated-start-record.ts";
 import { AppDataIdentityRecord, appDataIdentityTransitions } from "../../engine/src/planner/data-identity.ts";
 import {
+  HOST_APPROVAL_VERSION,
+  HostApprovals,
+  hostApprovalTransitions,
+} from "../../engine/src/project-approval/store.ts";
+import {
   SCRATCH_REGISTRY_VERSION,
   ScratchRegistryEntriesSchema,
   scratchRegistryTransitions,
@@ -138,6 +143,13 @@ interface InternalPersistedStore {
 // Traefik acquisition state is a plain file that re-derives on decode failure,
 // not a versioned StateStore bucket, so it does not belong in this registry.
 export const INTERNAL_PERSISTED_STORES = [
+  {
+    id: "host-approvals",
+    schema: HostApprovals,
+    version: HOST_APPROVAL_VERSION,
+    source: { file: "engine/src/project-approval/store.ts", schema: "HostApprovals" },
+    lifecycle: { presence: hostApprovalTransitions },
+  },
   {
     id: "template-run",
     schema: TemplateRunJournal,
