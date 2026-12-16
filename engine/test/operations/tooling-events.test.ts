@@ -25,7 +25,6 @@ import {
   LandofileService,
   RuntimeProviderRegistry,
   ShellRunner,
-  StateStore,
   StreamFrameSink,
   type StreamFrameSinkFrame,
   ToolingEngine,
@@ -37,7 +36,6 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -49,12 +47,11 @@ import {
   resolveEffectiveTooling,
 } from "../../src/planner/effective-tooling.ts";
 import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
-import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
@@ -85,11 +82,6 @@ const harness = (input: {
 }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const decide = ({ appRoot }: { readonly appRoot: string }) => Effect.succeed(appRoot === root);
-  const approval = Layer.merge(
-    projectToolingApprovalLayer(undefined, decide),
-    projectEventApprovalLayer(undefined, decide),
-  ).pipe(Layer.provide(Layer.succeed(StateStore, makeTestStateStore().service)));
   const executed: string[] = [];
   const targets: string[] = [];
   const frames: StreamFrameSinkFrame[] = [];
@@ -146,7 +138,7 @@ const harness = (input: {
     BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
-    approval,
+    approvedToolingFixture(root),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ToolingEngine,
