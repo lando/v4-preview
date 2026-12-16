@@ -33,7 +33,7 @@ import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
-import { scriptHostLayer } from "./tooling-bun-script-support.ts";
+import { approvedScriptFixture, scriptHostLayer, withScriptOutput } from "./tooling-bun-script-support.ts";
 
 const route: RoutePlan = {
   hostname: "applied.test",
@@ -72,6 +72,7 @@ const runEvent = async (
     readonly applied?: AppPlan | undefined;
     readonly appliedFailure?: AppliedStateVersionError;
     readonly hostEvents?: HostEvents;
+    readonly recordScriptEnvironment?: (env: Readonly<Record<string, string | undefined>>) => void;
     readonly canonicalFailure?: AppliedStateVersionError | ConfigExpressionError;
   } = {},
 ) => {
@@ -129,12 +130,19 @@ const runEvent = async (
             Effect.provide(layer),
           ),
   });
+  const run = runAppEvent(target, event).pipe(
+    Effect.provideService(EventCommandExecutor, executor),
+    Effect.provide(layer),
+    Effect.result,
+  );
+  const record = options.recordScriptEnvironment;
   const result = await Effect.runPromise(
-    runAppEvent(target, event).pipe(
-      Effect.provideService(EventCommandExecutor, executor),
-      Effect.provide(layer),
-      Effect.result,
-    ),
+    record === undefined
+      ? run
+      : withScriptOutput(run, (env) => {
+          record(env);
+          return { exitCode: 0 };
+        }).pipe(Effect.provide(approvedScriptFixture(String(target.root)))),
   );
   return { result, commands: invocations.flatMap((invocation) => invocation.commands) };
 };
@@ -348,25 +356,24 @@ describe("event step service URLs", () => {
   test("a task: script step resolves the applied route in a post-start step", async () => {
     // Given
     const scripts = join(String(plan.root), ".lando/scripts");
-    const marker = join(String(plan.root), "script-url");
+    const sites: Array<string | undefined> = [];
     await mkdir(scripts, { recursive: true });
     await writeFile(
       join(scripts, "smoke.bun.sh"),
-      [
-        "# ---",
-        "# env:",
-        '#   SITE: "{{ services.web.url }}"',
-        "# ---",
-        `printf "%s" "$SITE" > ${marker}`,
-        "",
-      ].join("\n"),
+      ["# ---", "# env:", '#   SITE: "{{ services.web.url }}"', "# ---", "true", ""].join("\n"),
     );
     try {
       // When
-      const { result } = await runEvent("post-start", { "post-start": [{ task: "smoke" }] });
+      const { result } = await runEvent(
+        "post-start",
+        { "post-start": [{ task: "smoke" }] },
+        {
+          recordScriptEnvironment: (env) => sites.push(env.SITE),
+        },
+      );
       // Then
       expect(result._tag).toBe("Success");
-      expect(await Bun.file(marker).text()).toBe(URL);
+      expect(sites).toEqual([URL]);
     } finally {
       await rm(join(String(plan.root), ".lando"), { recursive: true, force: true });
     }
