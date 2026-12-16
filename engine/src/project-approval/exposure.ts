@@ -253,28 +253,43 @@ const approvePlan = Effect.fnUntraced(function* (
   ];
   const [first, ...remaining] = items;
   if (first === undefined) return [];
+  const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
+  const locations = [location(first), ...remaining.map(location)] as const;
+  if (items.some(({ unresolved }) => unresolved === true)) return yield* refused(root, locations);
   const store = yield* makeHostApprovalStore(stateStore).pipe(
     mapFailures(() => refused(root, [{ kind: "approval-store", file, path: [] }])),
   );
-  const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
+  const exposureRecord = ({ scope, content }: Exposure) => ({
+    canonicalRoot: root,
+    scope,
+    digest: coveredContentDigest("exposure", content),
+  });
+  const [firstUnapproved, ...otherUnapproved] = yield* Effect.filter(items, (item) =>
+    store.has(exposureRecord(item)).pipe(
+      Effect.map((approved) => !approved),
+      mapFailures(() => refused(root, locations)),
+    ),
+  );
+  const reviewLocations =
+    firstUnapproved === undefined
+      ? locations
+      : ([location(firstUnapproved), ...otherUnapproved.map(location)] as const);
   let answer: boolean | undefined;
   const decision: DecideProjectApproval =
     explicitRoot === root || input.explicit === true
       ? () => Effect.succeed(true)
       : () =>
           Effect.gen(function* () {
-            answer ??= yield* decide({ appRoot: root, items: [location(first), ...remaining.map(location)] });
+            answer ??= yield* decide({ appRoot: root, items: reviewLocations });
             return answer;
           });
-  for (const { kind, file: sourceFile, path, scope, content, verifyUnchanged, unresolved } of items) {
-    if (unresolved) return yield* refused(root, [{ kind, file: sourceFile, path }]);
+  for (const item of items) {
+    const { kind, file: sourceFile, path, verifyUnchanged } = item;
     yield* requireProjectApproval(
       store,
       {
-        canonicalRoot: root,
-        scope,
-        digest: coveredContentDigest("exposure", content),
-        items: [{ kind, file: sourceFile, path }],
+        ...exposureRecord(item),
+        items: reviewLocations,
         verifyUnchanged: verifyUnchanged ?? Effect.void,
       },
       decision,

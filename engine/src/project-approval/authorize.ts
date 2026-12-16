@@ -28,8 +28,8 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
     const message = [
       `Allow host access for ${escapeDiagnosticText(appRoot)}?`,
       ...items.map(
-        ({ file, path }) =>
-          `  ${escapeDiagnosticText(file)}${path.length === 0 ? "" : `#${escapeDiagnosticText(path.join("."))}`}`,
+        ({ kind, file, path }) =>
+          `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(file)}${path.length === 0 ? "" : `#${escapeDiagnosticText(path.join("."))}`}`,
       ),
     ].join("\n");
     return yield* interaction.value
