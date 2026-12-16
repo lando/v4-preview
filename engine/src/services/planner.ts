@@ -81,6 +81,7 @@ export const layer = Layer.effect(
                 catch: () =>
                   new LandofileValidationError({
                     message: "Cannot verify the managed scratch owner for project approval.",
+                    remediation: "Ensure both the project and managed scratch directories remain accessible.",
                     file: ownerRoot,
                     issues: [],
                   }),
