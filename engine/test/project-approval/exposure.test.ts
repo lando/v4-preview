@@ -510,3 +510,49 @@ test("scratch retains only exact engine-owned pinned infrastructure binds", asyn
     await rm(temp, { force: true, recursive: true });
   }
 });
+
+test("scratch exposure receipts require continuity of both the project and managed owner", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-exposure-owner-")));
+  try {
+    const project = join(temp, "project");
+    const owner = join(temp, "owner");
+    await Promise.all([mkdir(project), mkdir(owner)]);
+    const file = join(project, ".lando.yml");
+    await Bun.write(
+      file,
+      "name: scratch-exposure\nservices:\n  web:\n    type: lando\n    privileged: true\n",
+    );
+    const landofile = await Effect.runPromise(loadLandofileFile(file));
+    const service = makeServicePlanFixture({ extensions: { compose: { privileged: true } } });
+    const plan = makeAppPlanFixture({
+      id: AppId.make("scratch-exposure-123abc"),
+      root: AbsolutePath.make(owner),
+      extensions: { "@lando/core/scratch": {} },
+      services: { [service.name]: service },
+    });
+    const store = makeTestStateStore().service;
+    const recheck = recheckProjectExposure(plan, "lookup-only").pipe(
+      Effect.provideService(StateStore, store),
+    );
+    await Effect.runPromise(admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)));
+
+    rememberProjectExposure(plan, { landofile });
+    expect((await Effect.runPromise(Effect.flip(recheck))).items[0]?.kind).toBe("project-root");
+
+    rememberProjectExposure(plan, {
+      landofile,
+      scratchOwner: {
+        id: plan.id,
+        owner: await pinProjectApprovalRoot(owner),
+        project: await pinProjectApprovalRoot(project),
+      },
+    });
+    await Effect.runPromise(recheck);
+
+    await rename(owner, join(temp, "previous-owner"));
+    await mkdir(owner);
+    expect((await Effect.runPromise(Effect.flip(recheck))).items[0]?.kind).toBe("project-root");
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});

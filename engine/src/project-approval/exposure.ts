@@ -49,26 +49,30 @@ const approvePlan = Effect.fnUntraced(function* (
     catch: () => refused(appRoot, [{ kind: "project-root", file, path: [] }]),
   });
   const planRoot = input.plan?.root;
+  const scratchOwner = input.scratchOwner?.id === input.plan?.id ? input.scratchOwner : undefined;
+  const bindRoot = yield* Effect.tryPromise({
+    try: async () => {
+      if (planRoot === undefined) return root;
+      if (scratchOwner === undefined) return realpath(planRoot);
+      const project = await verifyNativeProjectRootPin(scratchOwner.project, appRoot);
+      if (project.root !== root) throw new Error("Project root changed");
+      return (await verifyNativeProjectRootPin(scratchOwner.owner, planRoot)).root;
+    },
+    catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
+  });
   const verifyRoot = Effect.tryPromise({
     try: async () => {
       if ((await realpath(appRoot)) !== root) throw new Error("Project root changed");
-      if (planRoot === undefined || input.plan === undefined) return;
-      if (input.scratchOwner !== undefined && input.scratchOwner.id === input.plan.id) {
-        await verifyNativeProjectRootPin(input.scratchOwner.owner, planRoot);
-        await verifyNativeProjectRootPin(input.scratchOwner.project, appRoot);
+      if (planRoot === undefined) return;
+      if (scratchOwner !== undefined) {
+        await verifyNativeProjectRootPin(scratchOwner.owner, planRoot);
+        await verifyNativeProjectRootPin(scratchOwner.project, appRoot);
       } else if ((await realpath(planRoot)) !== root) {
         throw new Error("Plan root does not match the project");
       }
     },
     catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
   });
-  const bindRoot =
-    planRoot === undefined
-      ? root
-      : yield* Effect.tryPromise({
-          try: () => realpath(planRoot),
-          catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
-        });
   const items = [
     ...collectConfigurationExposures(input, file),
     ...(input.agent === undefined ? yield* collectBindExposures(input, bindRoot, file) : []),
