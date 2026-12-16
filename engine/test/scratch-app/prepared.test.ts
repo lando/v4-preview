@@ -701,7 +701,8 @@ test.each([
               ...noMountAuthority,
               sourceRoots: [AbsolutePath.make(f.root)],
               allowAbsoluteMounts:
-                at === "independent mount and project grants" || at === "mount grant without project approval",
+                at === "independent mount and project grants" ||
+                at === "mount grant without project approval",
               mountRoots: at === "source only" || at === "built plan swap" ? [] : [f.sourceRoot],
             },
           );
