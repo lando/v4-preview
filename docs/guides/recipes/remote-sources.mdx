@@ -256,6 +256,101 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
     </Step>
   </Scenario>
 
+  <Scenario id="recipe-secret-in-command" render={false} reason="Regression for #3207: a recipe writes a secret reference wherever the generated Landofile admits it, and the generated task substitutes it.">
+    <Step name="init-and-run-secret-command">
+      <Run runtime="library" displayCode="lando meta recipes validate ./deployer --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const recipe = (id: string, config: readonly string[]) =>
+  Effect.promise(async () => {
+    const dir = join(context.testDir, id);
+    await fs.mkdir(dir, { recursive: true });
+    await Bun.write(join(dir, "recipe.yml"), [
+      "id: " + id,
+      "title: Secret recipe",
+      "description: Reads a secret in a command.",
+      "version: 1.0.0",
+      "config:",
+      "  runtime: 4",
+      ...config,
+      "",
+    ].join("\n"));
+  });
+const ref = "$" + "{secret:DEPLOY_TOKEN}";
+yield* recipe("deployer", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo deploy-" + ref + "-done\""]);
+const validate = yield* context.runCli("lando meta recipes validate ./deployer --format=json");
+expect(validate.exitCode, validate.stdout).toBe(0);
+expect(JSON.parse(validate.stdout).result.readiness).toBe("ready");
+const init = yield* context.runCli("lando init . --recipe=./deployer --name=deployer-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text());
+expect(landofile).toContain("echo deploy-" + ref + "-done");
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const run = yield* context.runCli("lando deploy", { env: { LANDO_SECRET_DEPLOY_TOKEN: "token-value" } });
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+expect(run.stdout).toContain("deploy-");
+expect(run.stdout).toContain("-done");
+expect(run.stdout).not.toContain("token-value");
+yield* recipe("dotenv-secret", ["  services:", "    web:", "      type: nginx", "      dotenv:", "        values:", "          TOKEN: \"" + ref + "\""]);
+const dotenv = yield* context.runCli("lando meta recipes validate ./dotenv-secret --format=json");
+expect(dotenv.exitCode).toBe(1);
+expect(dotenv.stdout).toContain("Secret references are not available at this field.");
+yield* recipe("comment-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo ok # " + ref + "\""]);
+const comment = yield* context.runCli("lando meta recipes validate ./comment-secret --format=json");
+expect(comment.exitCode).toBe(1);
+expect(comment.stdout).toContain("Secret references are not supported in a shell comment.");
+expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe("Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.");
+yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
+const deferred = yield* context.runCli("lando meta recipes validate ./deferred-secret --format=json");
+expect(deferred.exitCode, deferred.stdout).toBe(0);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-list-entry-keys" render={false} reason="A recipe list entry keeps its authored KEY= text through init and reload; only the value is an expression site.">
+    <Step name="init-and-reload-list-entries">
+      <Run runtime="library" displayCode="lando init . --recipe=./list-entries --yes" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const dir = join(context.testDir, "list-entries");
+const escapedKey = "$" + "$" + "{KEY}={{ app.name }}";
+const secret = "TOKEN=$" + "{secret:A}";
+yield* Effect.promise(async () => {
+  await fs.mkdir(dir, { recursive: true });
+  await Bun.write(join(dir, "recipe.yml"), [
+    "id: list-entries",
+    "title: List entries",
+    "description: Writes KEY=value list entries.",
+    "version: 1.0.0",
+    "config:",
+    "  runtime: 4",
+    "  services:",
+    "    web:",
+    "      type: lando",
+    "      image: busybox:1.37",
+    "      command: sleep infinity",
+    "      labels:",
+    "        - " + JSON.stringify(escapedKey),
+    "        - \"PLAIN={{ app.name }}\"",
+    "      environment:",
+    "        - " + JSON.stringify(secret),
+    "",
+  ].join("\n"));
+});
+const init = yield* context.runCli("lando init . --recipe=./list-entries --name=list-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text());
+expect(landofile).toContain(escapedKey);
+expect(landofile).toContain("PLAIN={{ app.name }}");
+expect(landofile).toContain(secret);
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+const web = JSON.parse(config.stdout).result.landofile.services.web;
+expect(web.labels).toEqual({ ["$" + "$" + "{KEY}"]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
+expect(web.environment.TOKEN).toEqual({ _tag: "SecretRef", reference: "A" });
+}`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, each with its own reason.">
     <Step name="two-independent-mistakes">
       <UseFixture name="invalid-field-recipe" />
@@ -320,6 +415,25 @@ variants:
 ```
 
 Answer it on the command line with `--answer worker=true`, or let `--yes` take the default. Option types are `string`, `number`, `boolean`, `enum`, `array`, and `optional`; reference a chosen value inside `config` as `{{ recipe.<option> }}`.
+
+## Use a secret in a recipe command
+
+A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+
+```yaml
+id: deployer
+title: Deployer
+description: A host task that posts a deploy hook.
+version: 1.0.0
+config:
+  runtime: 4
+  tooling:
+    deploy:
+      service: ":host"
+      cmd: "curl -fsS -H 'Authorization: Bearer ${secret:DEPLOY_TOKEN}' https://deploy.example.com/hooks"
+```
+
+`lando meta recipes validate` accepts this recipe, and `lando init` writes the command exactly as shown. Validation refuses a reference where loading the generated Landofile would, before init writes a file. A reference in `dotenv.values` reports `Secret references are not available at this field.` In a command made only of text and references, one in a shell position Lando can't substitute, such as a comment, reports `Secret references are not supported in a shell comment.` Its suggestion is the one loading gives: set `tooling.deploy.env.DEPLOY_TOKEN` to the reference and write `$DEPLOY_TOKEN` in the command. A command that also holds a `{{ ... }}` expression gets that position check when it runs, as it does in a Landofile you write yourself.
 
 ## Fail fast before a clone
 

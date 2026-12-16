@@ -111,6 +111,49 @@ describe("Compose runtime knobs", () => {
     },
   );
 
+  test("Given clones that sort before their source, when an inherited knob is unsupported, then the source is reported", () => {
+    // Given
+    const source = servicePlan("z-api", { stop_signal: "SIGINT" });
+    const clone = (name: string, provenance: Record<string, unknown>): ServicePlan => ({
+      ...servicePlan(name, { stop_signal: "SIGINT" }),
+      provenance,
+    });
+    const services = {
+      "a-worker": clone("a-worker", { derivedFrom: "z-api" }),
+      "b-companion": clone("b-companion", { clonedBy: { feature: "test", from: "z-api" } }),
+      "z-api": source,
+    };
+
+    // When
+    const unsupported = findUnsupportedComposeKnob(
+      collectComposeKnobs(services),
+      capabilities("native", { supported: [] }),
+    );
+
+    // Then
+    expect(unsupported).toEqual({ service: "z-api", key: "stop_signal" });
+  });
+
+  test("Given a derived worker that changes an inherited knob, when uses are collected, then the worker owns its value", () => {
+    // Given
+    const services = {
+      "a-worker": {
+        ...servicePlan("a-worker", { restart: "always" }),
+        provenance: { derivedFrom: "z-api" },
+      },
+      "z-api": servicePlan("z-api", { restart: "unless-stopped" }),
+    };
+
+    // When
+    const uses = collectComposeKnobs(services);
+
+    // Then
+    expect(uses).toEqual([
+      { service: "a-worker", key: "restart" },
+      { service: "z-api", key: "restart" },
+    ]);
+  });
+
   test("Given shuffled unsupported knobs, when support is checked repeatedly, then the first failure is stable", () => {
     // Given
     const alphaForward = servicePlan("alpha", {

@@ -16,8 +16,10 @@ import { runDestroy, seedScratchPlan, withDestroyFixture } from "./destroy-fixtu
 
 const bracket = [
   "pre-scratch-destroy",
+  "pre-scratch-stop",
   "pre-stop",
   "post-stop",
+  "post-scratch-stop",
   "pre-destroy",
   "post-destroy",
   "post-scratch-destroy",
@@ -302,8 +304,19 @@ test.each([false, true])("GC retries failed destroy despite a live owner, detach
     );
     // Then pending cleanup is reaped regardless of lifetime policy.
     expect(result).toMatchObject({ reaped: [f.id], errors: [] });
-    expect(f.events.at(-1)).toMatchObject({ _tag: "post-scratch-destroy", reason: "gc" });
+    expect(f.events.at(-1)).toMatchObject({ _tag: "post-scratch-gc", reason: "gc" });
     expect(f.entries.size).toBe(0);
+  });
+});
+
+test("scratch GC inspection reports candidates without publishing a reap", async () => {
+  await withDestroyFixture({ orphan: true }, async (f) => {
+    const result = await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (s) => s.gc()).pipe(Effect.provide(f.layer)),
+    );
+    expect(result).toMatchObject({ candidates: [f.id], reaped: [], errors: [] });
+    expect(f.events).toEqual([]);
+    await access(f.instanceRoot);
   });
 });
 
@@ -317,6 +330,8 @@ test.each([false, true])("GC brackets scratch reaps without a task tree, orphan=
     // Then GC nests the same lifecycle, without foreground progress.
     expect(result.reaped).toEqual([f.id]);
     expect(f.calls.filter((tag) => bracket.includes(tag))).toEqual(bracket);
+    const gcBracket = ["pre-scratch-gc", ...bracket, "post-scratch-gc"];
+    expect(f.calls.filter((tag) => gcBracket.includes(tag))).toEqual(gcBracket);
     expect(f.calls.some((tag) => tag.startsWith("task."))).toBe(false);
     expect(f.events.at(-1)).toMatchObject({
       reason: "gc",

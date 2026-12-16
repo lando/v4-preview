@@ -1,9 +1,4 @@
-import {
-  eligibleBindingPath,
-  isLandofileOverride,
-  isLandofileReset,
-  isPlainRecord,
-} from "@lando/sdk/landofile";
+import { eligibleBindingPath, isPlainRecord } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
   isPublicDefaultCredential,
@@ -13,11 +8,11 @@ import {
 } from "@lando/sdk/secrets";
 import { Result } from "effect";
 import { authoredPublicCredentialValues } from "./authored-literal.ts";
+import { authoredNamedLiterals, isLocalAuthoredYaml, unwrapAuthoredValue } from "./lint-authored-literals.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { localFileGitWarning } from "./local-override-git.ts";
 import type { GitFileState } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
-import { detectTemplateDirective } from "./template-render.ts";
 
 const GUIDE = `${LANDO_DOCS_URL}guides/config/secret-stores/#keep-credentials-out-of-git`;
 const ROTATE =
@@ -41,43 +36,14 @@ export interface SecretLiteralFile {
   readonly literals: readonly Literal[];
 }
 
-const unwrap = (value: unknown): unknown => {
-  if (isLandofileReset(value)) return undefined;
-  return isLandofileOverride(value) ? unwrap(value.value) : value;
-};
-
-/** Map entries and `NAME=value` list entries at a `${secret:...}` binding site, as authored. */
-function* bindingSiteLiterals(
-  node: unknown,
-  path: ValidationIssuePath = [],
-): Generator<{ readonly path: ValidationIssuePath; readonly name: string; readonly value: string }> {
-  const value = unwrap(node);
-  const entries: [string | number, unknown][] = Array.isArray(value)
-    ? [...value.entries()]
-    : isPlainRecord(value)
-      ? Object.entries(value)
-      : [];
-  for (const [key, child] of entries) {
-    const childPath = [...path, key];
-    const leaf = unwrap(child);
-    if (!eligibleBindingPath(childPath)) yield* bindingSiteLiterals(child, childPath);
-    else if (typeof key === "string" && (typeof leaf === "string" || typeof leaf === "number"))
-      yield { path: childPath, name: key, value: String(leaf) };
-    else if (typeof key === "number" && typeof leaf === "string") {
-      const equals = leaf.indexOf("=");
-      if (equals > 0) yield { path: childPath, name: leaf.slice(0, equals), value: leaf.slice(equals + 1) };
-    }
-  }
-}
-
 /** Service names and network aliases of the app, plus local-only addresses. */
 const localHosts = (composed: unknown): ReadonlySet<string> => {
   const hosts = new Set(["localhost", "0.0.0.0", "[::1]"]);
-  const services = isPlainRecord(composed) ? unwrap(composed.services) : undefined;
+  const services = isPlainRecord(composed) ? unwrapAuthoredValue(composed.services) : undefined;
   for (const [name, service] of Object.entries(isPlainRecord(services) ? services : {})) {
     hosts.add(name.toLowerCase());
-    const config = unwrap(service);
-    const aliases = isPlainRecord(config) ? unwrap(config.hostnames) : undefined;
+    const config = unwrapAuthoredValue(service);
+    const aliases = isPlainRecord(config) ? unwrapAuthoredValue(config.hostnames) : undefined;
     for (const alias of Array.isArray(aliases) ? aliases : [])
       if (typeof alias === "string") hosts.add(alias.toLowerCase());
   }
@@ -163,23 +129,19 @@ export const secretLiteralFiles = (
   composed: unknown,
   hostsComplete: boolean,
 ): readonly SecretLiteralFile[] => {
-  const scanned = documents.filter(
-    (source) =>
-      source.form === "yaml" &&
-      (source.include === undefined ||
-        (source.include.location === "app" && source.include.kind !== "compose")) &&
-      detectTemplateDirective(source.content) === undefined,
-  );
+  const scanned = documents.filter(isLocalAuthoredYaml);
   const publicValues = new Set(authoredPublicCredentialValues(composed));
   for (const source of scanned) {
     for (const value of authoredPublicCredentialValues(source.document)) publicValues.add(value);
   }
   const context: Context = { publicValues, hosts: localHosts(composed), hostsComplete };
   return scanned.flatMap((source) => {
-    const literals = [...bindingSiteLiterals(source.document)].flatMap(({ path, name, value }) => {
-      const kind = literalKind(path, name, value, context);
-      return kind === undefined ? [] : [{ path, name, kind }];
-    });
+    const literals = [...authoredNamedLiterals(source.document, eligibleBindingPath)].flatMap(
+      ({ path, name, value }) => {
+        const kind = literalKind(path, name, value, context);
+        return kind === undefined ? [] : [{ path, name, kind }];
+      },
+    );
     return literals.length === 0 ? [] : [{ source, committed: COMMITTED_LAYERS.has(source.layer), literals }];
   });
 };

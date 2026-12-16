@@ -37,7 +37,7 @@ services:
       timeoutSeconds: 10
       retries: 90
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
     depends_on:
       database:
         condition: service_healthy
@@ -76,7 +76,7 @@ The Drizzle add-on defaults to PostgreSQL. Look for `drizzle-orm`, `drizzle-kit`
 
 ## Point Drizzle at Postgres
 
-Remove the generated `.env.local` if it contains only the example database URL. If you added other settings there, remove only the placeholder `DATABASE_URL` line. Lando already supplies `DATABASE_URL` in `web`: it fills in the Postgres service's credentials and connects to `database:5432`, not `localhost`.
+Remove the generated `.env.local` if it contains only the example database URL. If you added other settings there, remove only the placeholder `DATABASE_URL` line. Lando already supplies `DATABASE_URL` in `web`: it uses the Postgres service's credentials and planned port to connect to `database`, not `localhost`.
 
 Replace `drizzle.config.ts` with a config that reads the URL from the service environment:
 
@@ -246,7 +246,7 @@ If your editor can't save a scaffolded file, see [Who owns your app files](./fil
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{\\s*\"type\":\\s*\"postgres:18\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ services\\.database\\.creds\\.password \\}\\}@database:5432/" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ url\\.encodeComponent\\(services\\.database\\.creds\\.password\\) \\}\\}@database:\\{\\{ services\\.database\\.port \\}\\}/" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\"\\s*,\\s*\"dev\"\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />
@@ -369,5 +369,5 @@ Add `--volumes` only if you also want to delete the app's volumes, including eve
 
 - [Run TypeScript on a Node service](./node-typescript.mdx) for typecheck and unit-test tooling
 - [Add PostgreSQL](./postgres.mdx) for versions, credentials, and `psql`
-- [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for the expressions in `DATABASE_URL`
+- [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why `DATABASE_URL` encodes the password
 - [Make start wait for your app](./wait-for-your-app.mdx) for more readiness options

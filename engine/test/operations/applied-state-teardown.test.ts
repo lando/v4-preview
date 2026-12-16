@@ -526,6 +526,25 @@ const orphanGroup = (input: {
 });
 
 describe("applied-state teardown", () => {
+  test("Landofile-backed handle stop uses orphan container evidence", async () => {
+    await withTempRoot(async (root) => {
+      const desired = planAt(root);
+      const harness = makeLayer({
+        desiredPlan: desired,
+        orphans: [orphanGroup({ root, services: ["web"] })],
+      });
+      const result = await Effect.runPromise(
+        stopAppForTarget(undefined, {
+          ...targetFor(desired),
+          landofile: literalTestLandofile({ name: desired.name, services: {} }),
+        }).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+      expect(harness.removalAttempts).toEqual([{ service: "web", containerId: "container-web" }]);
+      expect(harness.destroyTargets).toEqual([]);
+    });
+  });
+
   test("Landofile-backed handle destroy preserves orphan evidence", async () => {
     await withTempRoot(async (root) => {
       const desired = planAt(root);
@@ -587,30 +606,36 @@ describe("applied-state teardown", () => {
     });
   });
 
-  test("explicit-target stop stops the app without reading other-provider inventory", async () => {
-    await withTempRoot(async (root) => {
-      // Given stop removes nothing, so another provider's ownership records cannot matter
-      const base = planAt(root);
-      const appliedPlan = makeAppliedAppPlanFixture({
-        ...appliedPlanRecord(base),
-        services: { [web.name]: web },
-        primaryService: base.primaryService,
+  test.each([false, true])(
+    "applied stop needs no other-provider inventory (Landofile attached: %s)",
+    async (attached) => {
+      await withTempRoot(async (root) => {
+        // Given stop removes nothing, so another provider's ownership records cannot matter
+        const base = planAt(root);
+        const appliedPlan = makeAppliedAppPlanFixture({
+          ...appliedPlanRecord(base),
+          services: { [web.name]: web },
+          primaryService: base.primaryService,
+        });
+        const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
+        // When
+        const result = await Effect.runPromise(
+          stopAppForTarget(undefined, {
+            phase: "applied",
+            ...(attached
+              ? { landofile: literalTestLandofile({ name: appliedPlan.name, services: {} }) }
+              : {}),
+            plan: appliedPlan,
+            root: appliedPlan.root,
+            app: { kind: "user", id: appliedPlan.id, root: appliedPlan.root },
+          }).pipe(Effect.provide(harness.layer)),
+        );
+        // Then
+        expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+        expect(harness.mutationOrder).toEqual(["destroy"]);
       });
-      const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
-      // When
-      const result = await Effect.runPromise(
-        stopAppForTarget(undefined, {
-          phase: "applied",
-          plan: appliedPlan,
-          root: appliedPlan.root,
-          app: { kind: "user", id: appliedPlan.id, root: appliedPlan.root },
-        }).pipe(Effect.provide(harness.layer)),
-      );
-      // Then
-      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
-      expect(harness.mutationOrder).toEqual(["destroy"]);
-    });
-  });
+    },
+  );
   test.each(["cwd", "root"] as const)(
     "%s destroy removes only same-app, same-root stray containers before the plan",
     async (mode) => {

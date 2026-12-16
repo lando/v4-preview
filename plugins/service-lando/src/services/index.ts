@@ -2,6 +2,7 @@ export { assertConnectionProjections } from "./_connection-helpers.ts";
 export { adminer6ServiceType, adminerServiceType } from "./adminer.ts";
 export { apacheServiceType } from "./apache.ts";
 export { composeServiceType } from "./compose.ts";
+export { desktopServiceType } from "./desktop.ts";
 export { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./dotnet.ts";
 export { elasticsearch8ServiceType, elasticsearchServiceType } from "./elasticsearch.ts";
 export { go122ServiceType, go123ServiceType } from "./go.ts";

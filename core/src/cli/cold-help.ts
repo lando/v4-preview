@@ -194,7 +194,6 @@ export const COMMON_COMMAND_IDS = [
 const COMMON_ID_SET: ReadonlySet<string> = new Set(COMMON_COMMAND_IDS);
 
 const AUTHORING_ORDER = [
-  "meta:plugin:new",
   "meta:plugin:test",
   "meta:plugin:build",
   "meta:plugin:link",

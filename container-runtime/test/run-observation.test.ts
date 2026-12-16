@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  restartCountFromInspect,
   runObservationFromInspectState,
   runObservationFromListState,
   runStatusFromEngineState,
@@ -156,5 +157,29 @@ describe("runObservationFromListState", () => {
     expect(runObservationFromListState("running")).toEqual({ status: "running" });
     expect(runObservationFromListState("exited")).toEqual({ status: "exited" });
     expect(runObservationFromListState(undefined)).toEqual({ status: "unknown" });
+  });
+});
+
+describe("restartCountFromInspect", () => {
+  test.each([
+    [0, 0],
+    [3, 3],
+  ])("keeps RestartCount %j", (RestartCount, expected) => {
+    expect(restartCountFromInspect({ RestartCount })).toBe(expected);
+  });
+
+  test.each([
+    undefined,
+    null,
+    {},
+    { RestartCount: undefined },
+    { RestartCount: null },
+    { RestartCount: -1 },
+    { RestartCount: 1.5 },
+    { RestartCount: "2" },
+    { RestartCount: Number.NaN },
+    { RestartCount: Number.POSITIVE_INFINITY },
+  ])("omits malformed or absent RestartCount in %j", (body) => {
+    expect(restartCountFromInspect(body)).toBeUndefined();
   });
 });

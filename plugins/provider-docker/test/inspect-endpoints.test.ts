@@ -77,7 +77,7 @@ test("Docker list leaves planless TCP bindings as TCP rather than guessing HTTP"
     makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
   );
   // When
-  const result = await Effect.runPromise(provider.list({ app: plan.id }));
+  const result = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   // Then
   expect(result.map((runtime) => runtime.publications)).toEqual([
     {
@@ -118,7 +118,7 @@ test("Docker list keeps the reporting provider id and the raw provider label", a
     makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
   );
   // When
-  const result = await Effect.runPromise(provider.list({ app: plan.id }));
+  const result = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   // Then the reporting provider stays docker; the raw label survives for the ownership predicate.
   expect(result).toMatchObject([
     {
@@ -212,7 +212,7 @@ test.each([
       makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
     );
     // When
-    const result = await Effect.runPromise(provider.list({ app: plan.id }));
+    const result = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
     // Then
     expect(result.map((runtime) => runtime.publications)).toEqual([observation]);
     expect(result[0]?.status).toBe("paused");

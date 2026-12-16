@@ -863,14 +863,13 @@ describe("AppPlannerLayer.layer", () => {
           | undefined
       )?.buildSteps;
       expect(buildSteps?.map(({ id }) => id)).toEqual([
-        "lando.boot:scaffold",
         "service-lando.apache:ssl-module",
         "lando.security:local-ca-trust",
         "lando-log-redirect-mkdir:access",
         "lando-log-redirect:access",
         "lando-log-redirect:error",
       ]);
-      expect(buildSteps?.slice(3)).toEqual([
+      expect(buildSteps?.slice(2)).toEqual([
         {
           id: "lando-log-redirect-mkdir:access",
           phase: "build",
@@ -1294,7 +1293,6 @@ describe("AppPlannerLayer.layer", () => {
       const extension = web?.extensions["@lando/core/service-features"];
       expect(extension).toMatchObject({
         buildSteps: [
-          { id: "lando.boot:scaffold", phase: "build" },
           { id: "service-lando.node-package-cache:preload", phase: "build", user: "root" },
           // The service trusts the local root before the authored app steps run.
           { id: "lando.security:local-ca-trust", phase: "app", user: "root" },
@@ -1511,7 +1509,7 @@ describe("AppPlannerLayer.layer", () => {
             image: "node:22",
             command: "node server.js",
             environment: { NODE_ENV: "development" },
-            build: { prepare: ["npm ci", "npm run build"] },
+            build: { artifact: ["npm install -g serve"], prepare: ["npm ci", "npm run build"] },
           },
         },
       });
@@ -1718,7 +1716,6 @@ describe("AppPlannerLayer.layer", () => {
         appPlan.services[ServiceName.make("worker")]?.extensions["@lando/core/service-features"],
       ).toMatchObject({
         buildSteps: [
-          { id: "lando.boot:scaffold", phase: "build" },
           { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "echo ready"] } },
         ],
       });
@@ -1767,15 +1764,14 @@ describe("AppPlannerLayer.layer", () => {
           | { readonly buildSteps?: ReadonlyArray<{ readonly id: string }> }
           | undefined
       )?.buildSteps;
-      expect(buildSteps?.[0]?.id).toBe("lando.boot:scaffold");
-      expect(buildSteps?.slice(0, 4).map((step) => step.id)).toEqual([
-        "lando.boot:scaffold",
+      expect(buildSteps?.map(({ id }) => id)).toEqual([
         "service-lando.http-errors:pages",
         "service-lando.nginx:default-site",
         "lando.security:local-ca-trust",
+        "lando-log-redirect-mkdir:access",
+        "lando-log-redirect:access",
+        "lando-log-redirect:error",
       ]);
-      expect(buildSteps?.slice(4).every((step) => step.id.startsWith("lando-log-redirect"))).toBe(true);
-      expect((buildSteps?.length ?? 0) > 4).toBe(true);
     });
   });
 

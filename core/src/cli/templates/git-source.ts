@@ -14,7 +14,7 @@ import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Result, Schema } from "effect";
 import { readAuxiliaryScaffoldContent } from "../../recipes/init-pipeline/files";
 import { TemplateSourceError, policy } from "./files";
-import { checkDistinctOutputs, renderTemplateFile } from "./plan";
+import { checkDistinctOutputs, planFileOutput } from "./plan";
 
 const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
 export const GitTemplateQuestion = Schema.Struct({
@@ -201,12 +201,13 @@ export const prepareTemplateFiles = Effect.fn("Template.prepareFiles")(function*
     inventory,
     Effect.fnUntraced(function* ({ source, path, rendered }: TemplateFile) {
       const bytes = yield* readFile(root, source);
-      const content = rendered
-        ? yield* renderTemplateFile(landoTemplateEngine, { path, bytes }, vars).pipe(
-            mapFailures((error) => manifestError(error.issues.join(" "))),
-          )
-        : bytes;
-      return { path, content, action: rendered ? ("render" as const) : ("copy" as const) };
+      return yield* planFileOutput(
+        path,
+        { path, bytes },
+        vars,
+        rendered ? landoTemplateEngine : undefined,
+        (error) => manifestError(error.issues.join(" ")),
+      );
     }),
   );
 });

@@ -242,6 +242,16 @@ export const ServiceInfo = Schema.Struct({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
   }),
+  restartCount: Schema.optionalKey(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  ).annotate({
+    description:
+      "Restarts the container runtime performed under the container's restart policy for the current container, as the runtime reports it. Absent when the service has no observed container or the runtime did not report a valid count; a manual restart or stop and start is not a policy restart, though the runtime may reset the counter when it starts the container again.",
+  }),
+  startedAt: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "UTC ISO-8601 time (`YYYY-MM-DDTHH:mm:ss.sssZ`) the current container last started, from the same container inspection. Absent when the service has no observed container or the runtime did not report a valid time.",
+  }),
   createConfig: Schema.optionalKey(ServiceCreateConfig),
 }).annotate({
   description: "Observed and planned status, endpoints, mounts, and credentials for one service.",

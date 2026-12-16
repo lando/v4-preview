@@ -1,8 +1,22 @@
+import type { BatchPhase } from "@lando/managed-file/batch";
 import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
 import type { LandoEvent, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Context, type Layer } from "effect";
+
+export type AuthoringPhase = "kit-payload" | "kit-materialization" | "kit-readback" | BatchPhase;
+
+export type AuthoringEvidence =
+  | { readonly phase: AuthoringPhase; readonly kind: "start" }
+  | { readonly phase: AuthoringPhase; readonly kind: "elapsed"; readonly elapsedMs: number }
+  | {
+      readonly phase: "kit-payload";
+      readonly kind: "payload";
+      readonly payload: "files" | "archive";
+      readonly count: number;
+    }
+  | { readonly phase: "kit-readback"; readonly kind: "count"; readonly count: number };
 
 /** Host-owned resources for one CLI invocation. */
 export interface CliInvocationContext {
@@ -13,6 +27,7 @@ export interface CliInvocationContext {
   readonly setExitCode: (code: number) => void;
   readonly providerRegistry?: Layer.Layer<RuntimeProviderRegistry>;
   readonly serviceLayers?: ReadonlyArray<Layer.Layer<never, unknown>>;
+  readonly observeAuthoring?: (evidence: AuthoringEvidence) => void;
   readonly observeEvent?: (event: LandoEvent) => void;
 }
 

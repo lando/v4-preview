@@ -415,7 +415,7 @@ describe("Landofile authoring schemas", () => {
   ] as const;
 
   test.each(authoringDecoders)(
-    "accepts matching unresolved provenance identity in the %s",
+    "reads an expression-shaped provenance identity as literal text in the %s",
     (_name, decode) => {
       // Given
       const expression = "{{ env.RECIPE_ID }}";
@@ -432,7 +432,7 @@ describe("Landofile authoring schemas", () => {
       const result = decode(input);
 
       // Then
-      expect(result._tag).toBe("Success");
+      expect(result._tag).toBe("Failure");
     },
   );
 
@@ -454,6 +454,31 @@ describe("Landofile authoring schemas", () => {
 
       // Then
       expect(result._tag).toBe("Failure");
+    },
+  );
+
+  test.each(authoringDecoders)(
+    "rejects mismatched provenance identity beside expression-shaped recorded text in the %s",
+    (_name, decode) => {
+      // Given
+      const input = {
+        recipe: {
+          id: "demo",
+          version: "1.0.0",
+          producer: { ...producer, packageName: "{{ docs }}", recipeId: "other" },
+          options: { site: "{{ docs }}" },
+        },
+      };
+
+      // When
+      const result = decode(input);
+
+      // Then
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure")
+        expect(
+          Public.validationIssuesFromSchemaIssue(result.failure.issue).map((issue) => issue.path),
+        ).toContainEqual(["recipe", "producer", "recipeId"]);
     },
   );
 

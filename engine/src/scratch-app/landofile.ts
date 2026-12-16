@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { LandofileLayersOmittedError } from "@lando/landofile/layers";
 import { parseLandofile } from "@lando/landofile/parser";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -17,9 +17,14 @@ import {
   ScratchAppError,
   ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
-import type { LoadScopedLandofile } from "@lando/sdk/schema";
+import {
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+  LandofileAuthoringShapeWire,
+  type LoadScopedLandofile,
+} from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
-import { Context, Effect, Option, Result } from "effect";
+import { Context, Effect, Option, Result, Schema } from "effect";
 import { assertUserAppIdNotReserved } from "../landofile/app-resolution.ts";
 import { assertLandoVersionConstraint } from "../landofile/version-constraint.ts";
 import type { PluginContributionGraphShape } from "../plugins/contribution-graph.ts";
@@ -189,6 +194,45 @@ export const assertScratchForkLandofile = (landofile: LoadScopedLandofile) =>
       ),
     ),
   );
+
+export const decodeScratchConfig = (config: unknown) => {
+  const strict = { onExcessProperty: "error" } as const;
+  return Schema.decodeUnknownEffect(LandofileAuthoringShapeWire)(config, strict).pipe(
+    Effect.flatMap((wire) =>
+      Schema.decodeUnknownEffect(LandofileAuthoringFragment)(wire, strict).pipe(
+        Effect.flatMap((decoded) => Schema.encodeEffect(LandofileAuthoringFragmentNative)(decoded, strict)),
+        Effect.map((native) => ({ wire, native })),
+      ),
+    ),
+    mapFailures(
+      () =>
+        new ScratchAppError({
+          operation: "acquire",
+          message: "The supplied scratch configuration is invalid.",
+          remediation: "Supply a complete Lando Landofile authoring value.",
+        }),
+    ),
+  );
+};
+
+export const compileScratchConfig = (
+  value: Effect.Success<ReturnType<typeof decodeScratchConfig>>["native"],
+  appRoot: string,
+  inputs?: LandofileRuntimeInputs,
+) => {
+  const file = join(appRoot, ".lando.yml");
+  return loadAuthoredDocuments([{ file, value }], { file, appRoot }, inputs).pipe(
+    mapFailures(
+      (cause) =>
+        new ScratchAppError({
+          operation: "materialize",
+          message: "The supplied scratch configuration could not be compiled.",
+          remediation:
+            causeRemediation(cause) ?? "Check the supplied configuration and its workspace inputs.",
+        }),
+    ),
+  );
+};
 
 export const decodeScratchLandofile = (
   file: string,

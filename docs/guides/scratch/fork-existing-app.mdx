@@ -301,6 +301,7 @@ expect(yield* Effect.promise(() => readFile(join(app, "payload.txt"), "utf8"))).
       <UseFixture name="fork-source-workspace" />
       <Run command="lando scratch --fork --source site --detach --format=json" capture={{ name: "scratchId", json: "handle.id" }} />
       <Verify command="lando scratch:info {{capture:scratchId}} --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"scratch-fork-source-guide-[a-f0-9]{6}\"" } }} />
+      <Verify command="lando scratch:info {{capture:scratchId}} --format=json" expect={{ stdout: { regex: "\"source\"\\s*:\\s*\\{\\s*\"kind\"\\s*:\\s*\"fork\"\\s*\\}" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -410,7 +411,7 @@ yield* Effect.promise(async () => {
     };
     await Bun.write(join(app, ".lando.yml"),
       "name: fork-plugin-" + label + "\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: " +
-      type + "\n    image: alpine:3.22\n    home: false\n");
+      type + "\n    image: alpine:3.22\n");
     await Bun.write(join(path, "package.json"), JSON.stringify({ landoPlugin: manifest }));
     await Bun.write(join(path, "index.ts"),
       'import { appendFileSync, realpathSync } from "node:fs";\nimport { Effect, Schema } from "effect";\n' +
@@ -579,7 +580,7 @@ yield* Effect.promise(async () => {
     await Bun.write(join(app, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", exports: "./index.js" }));
     await Bun.write(join(app, "node_modules", name, "index.js"), "export default " + JSON.stringify(endpoint) + ";");
   }
-  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", home: false, endpoints: [endpoint] } } };\n");
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", endpoints: [endpoint] } } };\n");
 });
 const before = yield* snapshot();
 const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", "app", "--name", "carried", "--detach", "--format=json"]);
@@ -772,7 +773,7 @@ const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "typescript");
 const lexists = (path: string) => lstat(path).then(() => true, () => false);
 yield* Effect.promise(async () => {
-  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, primary: "web", services: { web: { type: "compose", image: "alpine", home: false } } };\n');
+  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, primary: "web", services: { web: { type: "compose", image: "alpine" } } };\n');
   await Bun.write(join(app, ".lando", "fork-ignore"), "generated/\n");
   await Bun.write(join(app, "generated", "big.txt"), "big");
   await Bun.write(join(app, "src", "kept.txt"), "kept");
@@ -894,7 +895,7 @@ yield* Effect.promise(async () => {
     await Bun.write(join(variant(name), "package.json"), JSON.stringify({ name: packageName, type: "module", exports: "./index.js" }));
     await Bun.write(join(variant(name), "index.js"), "export default " + JSON.stringify(endpoint) + ";");
   }
-  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", home: false, endpoints: [endpoint] } } };\n");
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", endpoints: [endpoint] } } };\n");
   await mkdir(join(app, "node_modules"), { recursive: true });
   await symlink(variant("a"), link, "junction");
 });

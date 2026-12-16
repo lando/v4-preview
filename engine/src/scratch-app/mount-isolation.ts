@@ -1,7 +1,15 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type PortablePath, orderMounts } from "@lando/sdk/schema";
+import type { ExecutionPolicy } from "@lando/sdk/execution";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type BindMountPlan,
+  type MountPlan,
+  type PortablePath,
+  orderMounts,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -50,6 +58,133 @@ export const addScratchCwdMount = <P extends AppPlanBase>(
       },
     },
   };
+};
+
+const workspacePlanDenied = () =>
+  new ScratchAppError({
+    operation: "acquire",
+    message:
+      "The config workspace must be the only writable external bind, at the primary working directory.",
+    remediation:
+      "Select a primary service with an unoccupied working directory and use read-only external overlays.",
+  });
+
+const containerPath = (path: string) => posix.normalize(path).replace(/\/$/u, "") || "/";
+
+export const placeScratchConfigWorkspace = (plan: AppPlan, workspace: string) => {
+  if (contains(plan.root, workspace) || contains(workspace, plan.root))
+    return Effect.fail(workspacePlanDenied());
+  const managedRoot = plan.root;
+  const primary = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  const managedAppBind = primary?.mounts.find(
+    (mount): mount is BindMountPlan =>
+      mount.type === "bind" &&
+      mount.role === "app" &&
+      mount.origin === "service" &&
+      mount.relativeTo === "app" &&
+      mount.source === plan.root &&
+      !mount.readOnly,
+  );
+  const target = primary?.workingDirectory;
+  if (
+    primary === undefined ||
+    target === undefined ||
+    !posix.isAbsolute(target) ||
+    containerPath(target) === "/" ||
+    containerPath(target) !== target
+  )
+    return Effect.fail(workspacePlanDenied());
+
+  const occupiesTarget = (mount: MountPlan) => containerPath(mount.target) === target;
+  if (primary.mounts.some((mount) => occupiesTarget(mount) && mount !== managedAppBind))
+    return Effect.fail(workspacePlanDenied());
+
+  // Do not give this external bind the app role: host preparation must not write into it.
+  const bind: BindMountPlan = {
+    type: "bind",
+    origin: "authored",
+    source: workspace,
+    target,
+    readOnly: false,
+    createHostPath: false,
+    realization: "passthrough",
+  };
+  const replaces = managedAppBind !== undefined && occupiesTarget(managedAppBind);
+  const name = primary.name;
+  return Effect.succeed({
+    plan: {
+      ...plan,
+      fileSync: !replaces
+        ? plan.fileSync
+        : plan.fileSync.filter(
+            ({ session }) => session.service !== name || session.mountKey !== managedAppBind.mountKey,
+          ),
+      services: Object.fromEntries(
+        Object.entries(plan.services).map(([key, service]) => {
+          const mounts = service.mounts.map((mount) =>
+            mount.type === "bind" && mount.relativeTo !== "app" && mount.readOnly
+              ? { ...mount, createHostPath: false }
+              : mount,
+          );
+          return [
+            key,
+            {
+              ...service,
+              mounts:
+                key === name
+                  ? orderMounts([...mounts.filter((mount) => !occupiesTarget(mount)), bind])
+                  : mounts,
+            },
+          ];
+        }),
+      ),
+    },
+    admit: Effect.fnUntraced(function* (candidate: AppPlanBase) {
+      const service = candidate.services[name];
+      if (
+        candidate.primaryService !== name ||
+        service === undefined ||
+        service.name !== name ||
+        service.workingDirectory !== target
+      )
+        return yield* workspacePlanDenied();
+      let count = 0;
+      for (const [key, current] of Object.entries(candidate.services)) {
+        for (const mount of current.mounts) {
+          if (key === name && occupiesTarget(mount)) {
+            if (
+              mount.type !== "bind" ||
+              mount.target !== target ||
+              mount.source !== workspace ||
+              mount.readOnly !== false ||
+              mount.createHostPath !== false ||
+              mount.realization !== "passthrough" ||
+              mount.origin !== "authored" ||
+              mount.relativeTo !== undefined ||
+              mount.mountKey !== undefined ||
+              mount.role !== undefined
+            )
+              return yield* workspacePlanDenied();
+            count++;
+          } else if (mount.type === "bind") {
+            if (
+              mount.relativeTo !== "app" &&
+              (!mount.readOnly || mount.createHostPath !== false || mount.realization !== "passthrough")
+            )
+              return yield* workspacePlanDenied();
+            // Host preparation treats a passthrough app bind as writable, independent of readOnly.
+            if (
+              mount.role === "app" &&
+              mount.realization === "passthrough" &&
+              (mount.readOnly || mount.relativeTo !== "app" || !contains(managedRoot, mount.source))
+            )
+              return yield* workspacePlanDenied();
+          }
+        }
+      }
+      if (count !== 1) return yield* workspacePlanDenied();
+    }),
+  });
 };
 
 export const rebindScratchAppMounts = <P extends AppPlanBase>(
@@ -106,6 +241,39 @@ const sourceContained = async (root: string, source: string): Promise<boolean> =
     }
   }
 };
+
+const configMountDenied = () =>
+  new ScratchAppError({
+    operation: "acquire",
+    message: "A config-backed scratch mount is outside its permitted root.",
+    remediation: "Use a path inside the managed workspace or explicitly authorize the absolute mount root.",
+  });
+
+export const assertScratchConfigBindSource = Effect.fnUntraced(function* (
+  source: string,
+  roots: readonly string[],
+) {
+  for (const root of roots) {
+    const path = rootPathApi(root);
+    if (!path.isAbsolute(root) || !path.isAbsolute(source)) continue;
+    if (yield* Effect.tryPromise({ try: () => sourceContained(root, source), catch: configMountDenied }))
+      return;
+  }
+  return yield* configMountDenied();
+});
+
+export const assertScratchConfigMounts = Effect.fnUntraced(function* (
+  managedRoot: string,
+  policy: Pick<ExecutionPolicy, "allowAbsoluteMounts" | "mountRoots">,
+  mounts: readonly MountPlan[],
+) {
+  for (const mount of mounts) {
+    if (mount.type !== "bind") continue;
+    const roots =
+      mount.relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
+    yield* assertScratchConfigBindSource(mount.source, roots);
+  }
+});
 
 export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <
   P extends AppPlanBase,

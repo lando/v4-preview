@@ -8,6 +8,13 @@ import { LandofileShape } from "../schema/landofile.ts";
 import { ValidationIssuePath } from "../schema/validation-issue.ts";
 import { childAsts } from "./directive-paths.ts";
 
+export {
+  loweredSecretRefusal,
+  loweredSecretText,
+  secretInsertionAt,
+} from "./lowered-secret.ts";
+export { nextShellSegment, shellContext } from "./shell-context.ts";
+
 export const ExecutionSiteMatch = Schema.Struct({
   site: ExecutionSite.annotate({
     description: "Execution semantics of the matched string.",
@@ -62,6 +69,44 @@ export const executionSiteAt = (path: ReadonlyArray<string | number>): Execution
     return undefined;
   return { site: match.site, relativePath: path.slice(match.index + 1) };
 };
+
+type ScalarKind = "string" | "number" | "boolean";
+
+const scalarKinds = (node: AST.AST): ReadonlyArray<ScalarKind> => {
+  const ast = AST.toEncoded(node);
+  switch (ast._tag) {
+    case "Union":
+      return ast.types.flatMap(scalarKinds);
+    case "Suspend":
+      return scalarKinds(ast.thunk());
+    case "Declaration":
+      return ast.typeParameters.flatMap(scalarKinds);
+    case "String":
+    case "TemplateLiteral":
+      return ["string"];
+    case "Number":
+      return ["number"];
+    case "Boolean":
+      return ["boolean"];
+    case "Literal": {
+      const kind = typeof ast.literal;
+      return kind === "string" || kind === "number" || kind === "boolean" ? [kind] : [];
+    }
+    default:
+      return [];
+  }
+};
+
+/** The scalar kinds the canonical Landofile accepts at `path`. */
+export const scalarKindsAt = (path: ReadonlyArray<string | number>): ReadonlySet<ScalarKind> =>
+  new Set(
+    path
+      .reduce<ReadonlyArray<AST.AST>>(
+        (candidates, key) => candidates.flatMap((candidate) => childAsts(candidate, key)),
+        [LandofileShape.ast],
+      )
+      .flatMap(scalarKinds),
+  );
 
 /** Scopes an executable tooling or event position reads when the task or step runs, never at load. */
 export const INVOCATION_SCOPES = ["event", "vars", "item", "key", "flags", "args", "raw", "task"] as const;

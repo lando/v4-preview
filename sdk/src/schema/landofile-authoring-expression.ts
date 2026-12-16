@@ -4,7 +4,7 @@ import { admitExpression, landofileFragmentPolicy } from "../expressions/admissi
 import { type ExpressionAnalysis, ExpressionValueKind } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
-import { containsExpressionOpener, parseExpressionEither } from "../expressions/parser.ts";
+import { containsExpressionOpener, parseLandofileValueEither } from "../expressions/parser.ts";
 import {
   EXPRESSION_CAUSE,
   EXPRESSION_CAUSE_SUGGESTION,
@@ -57,7 +57,8 @@ export type AuthoringExpression = typeof AuthoringExpression.Type;
 // ==== Classification depends on parsed segments, including literal escapes.
 export type AuthoringSourceClass = "plain" | "expression" | "invalid";
 
-const parseAuthoringSource = (source: string) => parseExpressionEither(source, { filePath: "<authoring>" });
+const parseAuthoringSource = (source: string) =>
+  parseLandofileValueEither(source, { filePath: "<authoring>" });
 
 const hasExpression = (template: ExpressionTemplate): boolean =>
   template.segments.some((segment) => {
@@ -74,8 +75,7 @@ const hasExpression = (template: ExpressionTemplate): boolean =>
     }
   });
 
-// Bare `$NAME` stays an expression segment, but parsing fails exactly where the loader's
-// preserve-mode parse does, so a malformed `${...}` is invalid here too.
+// The loader's parse: bare `$NAME` is literal text, and a malformed `${...}` is invalid.
 export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
   Result.match(parseAuthoringSource(source), {
     onFailure: () => (containsExpressionOpener(source) ? "invalid" : "plain"),
@@ -101,7 +101,7 @@ const slots = new Map<AuthoringExpressionExpectedType, Schema.Codec<AuthoringExp
 // JSON Schema approximates syntax only; parsed scope/type checks remain authoritative.
 export const wholeTemplatePattern = /^\{\{(?!#)-?(?:(?!\{\{|\}\})[\s\S])+?-?\}\}(?![\s\S])/;
 const compositeTemplatePattern =
-  /^(?:\{\{\{\{|\$\$\{|\{\{#(?:(?!#\}\})[\s\S])*#\}\}|(?!\{\{|\$\$\{|\$\{|\$[A-Za-z_])[\s\S])*(?:\{\{(?!#)(?:(?!\{\{|\}\})[\s\S])+\}\}|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{(?:secret:[^}]+|[A-Za-z_][A-Za-z0-9_]*(?:(?::-|-|:\?|:\+)[^}]*)?)\}))/;
+  /^(?:\{\{\{\{|\$\$\{|\{\{#(?:(?!#\}\})[\s\S])*#\}\}|(?!\{\{|\$\$\{|\$\{)[\s\S])*(?:\{\{(?!#)(?:(?!\{\{|\}\})[\s\S])+\}\}|\$\{(?:secret:[^}]+|[A-Za-z_][A-Za-z0-9_]*(?:(?::-|-|:\?|:\+)[^}]*)?)\})/;
 
 export const authoringExpressionSlot = (
   expectedType: AuthoringExpressionExpectedType,

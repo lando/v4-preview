@@ -13,6 +13,7 @@ import {
 } from "./landofile-authoring-expression.ts";
 import { authoringJsonContainer } from "./landofile-authoring-wire.ts";
 import { directiveMember } from "./landofile-directive-codec.ts";
+import { isInertLandofileValue } from "./landofile-inert-fields.ts";
 
 export interface DeriveAuthoringOptions {
   readonly partial: boolean;
@@ -21,6 +22,10 @@ export interface DeriveAuthoringOptions {
   readonly nativeDirectives?: boolean;
   readonly directives?: boolean;
 }
+
+/** `expression` sites admit a slot, `plain` sites only plain text, `inert` values are data as written. */
+type ValueMode = "expression" | "plain" | "inert";
+const childMode = (mode: ValueMode): ValueMode => (mode === "inert" ? "inert" : "expression");
 
 const caches = new WeakMap<DeriveAuthoringOptions["slotFor"], Map<string, WeakMap<AST.AST, AST.AST>>>();
 
@@ -74,30 +79,35 @@ const leafKind = (ast: AST.AST): "string" | "number" | "boolean" | undefined => 
 };
 
 export const deriveAuthoringAst = (ast: AST.AST, options: DeriveAuthoringOptions): AST.AST =>
-  deriveTree(ast, options, true);
+  deriveTree(ast, options, true, (options.rootExpression ?? true) ? "expression" : "plain");
 
-const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boolean): AST.AST => {
+const deriveTree = (
+  ast: AST.AST,
+  options: DeriveAuthoringOptions,
+  semantic: boolean,
+  rootMode: ValueMode,
+): AST.AST => {
   let variants = caches.get(options.slotFor);
   if (variants === undefined) {
     variants = new Map();
     caches.set(options.slotFor, variants);
   }
-  const complete = (source: AST.AST): AST.AST =>
-    deriveTree(
-      source,
-      {
-        partial: false,
-        slotFor: options.slotFor,
-        rootExpression: false,
-      },
-      false,
-    );
-  const site = (source: AST.AST, annotations: Schema.Annotations.Annotations | undefined) =>
-    authoringSemanticSite(source, options.partial ? complete : undefined, annotations);
-  const derive = (node: AST.AST, allowExpression: boolean): AST.AST => {
+  // The completeness probe keeps the site's mode: beneath an inert field it must read data as data.
+  const complete =
+    (mode: ValueMode) =>
+    (source: AST.AST): AST.AST =>
+      deriveTree(
+        source,
+        { partial: false, slotFor: options.slotFor },
+        false,
+        mode === "inert" ? "inert" : "plain",
+      );
+  const site = (source: AST.AST, annotations: Schema.Annotations.Annotations | undefined, mode: ValueMode) =>
+    authoringSemanticSite(source, options.partial ? complete(mode) : undefined, annotations);
+  const derive = (node: AST.AST, mode: ValueMode): AST.AST => {
     const executionSource = executionSiteSources.get(node);
-    if (executionSource !== undefined) return derive(executionSource, allowExpression);
-    const key = `${options.partial}:${allowExpression}:${options.directives === true}:${options.nativeDirectives === true}:${semantic}`;
+    if (executionSource !== undefined) return derive(executionSource, mode);
+    const key = `${options.partial}:${mode}:${options.directives === true}:${options.nativeDirectives === true}:${semantic}`;
     let memo = variants.get(key);
     if (memo === undefined) {
       memo = new WeakMap();
@@ -105,7 +115,7 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
     }
     const cached = memo.get(node);
     if (cached !== undefined) return cached;
-    const walked = walk(node, allowExpression);
+    const walked = walk(node, mode);
     const contextual = Schema.make<Schema.Codec<unknown>>(walked).annotateKey(
       node.context?.annotations ?? {},
     );
@@ -116,8 +126,8 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
     memo.set(node, result);
     return result;
   };
-  const member = (node: AST.AST, partialKey = true): AST.AST => {
-    const derived = derive(node, true);
+  const member = (node: AST.AST, mode: ValueMode, partialKey = true): AST.AST => {
+    const derived = derive(node, isInertLandofileValue(node) ? "inert" : childMode(mode));
     if (!options.directives) {
       if (!options.partial) return derived;
       const partial = Schema.optionalKey(Schema.make<Schema.Codec<unknown>>(derived)).ast;
@@ -137,24 +147,29 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
     recordExpressionSlot(ast);
     return ast;
   };
-  const walk = (node: AST.AST, allowExpression: boolean): AST.AST => {
+  const walk = (node: AST.AST, mode: ValueMode): AST.AST => {
     if (node.encoding !== undefined) {
-      const authored = derive(Arr.lastNonEmpty(node.encoding).to, allowExpression);
+      const authored = derive(Arr.lastNonEmpty(node.encoding).to, mode);
       if (!semantic) return authored;
       // check() copies the AST, keeping the site's ownership separate from the memoized authored node.
       return Schema.make<Schema.Codec<unknown>>(
         AST.isSuspend(authored) ? new AST.Union([authored]) : authored,
       ).check(
-        site(node, {
-          identifier: AST.resolveIdentifier(authored),
-          title: AST.resolveTitle(authored),
-          description: AST.resolveDescription(authored),
-        }),
+        site(
+          node,
+          {
+            identifier: AST.resolveIdentifier(authored),
+            title: AST.resolveTitle(authored),
+            description: AST.resolveDescription(authored),
+          },
+          mode,
+        ),
       ).ast;
     }
     const kind = leafKind(node);
     if (kind) {
-      if (kind !== "string") return allowExpression ? union([node, slot(kind)]) : node;
+      if (mode === "inert") return node;
+      if (kind !== "string") return mode === "expression" ? union([node, slot(kind)]) : node;
       const plainText = Schema.makeFilter(isPlainAuthoringString, {
         identifier: AST.resolveIdentifier(node),
         title: AST.resolveTitle(node),
@@ -162,7 +177,7 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
         message: "Expected plain authoring text",
       });
       const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
-      if (!allowExpression) return leaf;
+      if (mode === "plain") return leaf;
       recordPlainTextAlternative(plainText);
       return union([leaf, slot(kind)]);
     }
@@ -172,7 +187,7 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
         const project = node.annotations.toCodecJson;
         const projection: unknown = typeof project === "function" ? project(node.typeParameters) : undefined;
         if (!(projection instanceof AST.Link)) return node;
-        const derived = derive(projection.to, allowExpression);
+        const derived = derive(projection.to, mode);
         // The projection's last check owns its resolved annotations; keep the field's own description.
         const description = AST.resolveDescription(node);
         return description === undefined || AST.resolveDescription(derived) !== undefined
@@ -187,51 +202,51 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
             const type =
               options.nativeDirectives && options.partial
                 ? Schema.optionalKey(
-                    Schema.suspend(() => Schema.make<Schema.Codec<unknown>>(member(property.type))),
+                    Schema.suspend(() => Schema.make<Schema.Codec<unknown>>(member(property.type, mode))),
                   ).ast
-                : member(property.type);
+                : member(property.type, mode);
             return new AST.PropertySignature(property.name, type);
           }),
           node.indexSignatures.map(
             (index) =>
               new AST.IndexSignature(
                 index.parameter,
-                options.directives ? member(index.type, false) : derive(index.type, true),
+                options.directives ? member(index.type, mode, false) : derive(index.type, childMode(mode)),
               ),
           ),
           annotations,
-          semantic && node.checks ? [site(node, undefined)] : undefined,
+          semantic && node.checks ? [site(node, undefined, mode)] : undefined,
           undefined,
           node.context,
         );
         const container = authoringJsonContainer(node, object) ?? object;
         recordAuthoringSource(object, node);
         recordAuthoringSource(container, node);
-        return allowExpression ? union([container, slot("object")]) : container;
+        return mode === "expression" ? union([container, slot("object")]) : container;
       }
       case "Arrays": {
         const tuple = new AST.Arrays(
           node.isMutable,
-          node.elements.map((element) => derive(element, true)),
-          node.rest.map((rest) => derive(rest, true)),
+          node.elements.map((element) => derive(element, childMode(mode))),
+          node.rest.map((rest) => derive(rest, childMode(mode))),
           node.annotations,
-          semantic && node.checks ? [site(node, undefined)] : undefined,
+          semantic && node.checks ? [site(node, undefined, mode)] : undefined,
           undefined,
           node.context,
         );
         const container = authoringJsonContainer(node, tuple) ?? tuple;
         recordAuthoringSource(tuple, node);
         recordAuthoringSource(container, node);
-        return allowExpression ? union([container, slot("array")]) : container;
+        return mode === "expression" ? union([container, slot("array")]) : container;
       }
       case "Union":
         return union(
-          node.types.map((member) => derive(member, allowExpression)),
+          node.types.map((member) => derive(member, mode)),
           authoringAnnotations(node, options.partial),
         );
       case "Suspend":
         return new AST.Suspend(
-          () => derive(node.thunk(), allowExpression),
+          () => derive(node.thunk(), mode),
           node.annotations,
           undefined,
           undefined,
@@ -241,5 +256,5 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
         return node;
     }
   };
-  return derive(ast, options.rootExpression ?? true);
+  return derive(ast, rootMode);
 };

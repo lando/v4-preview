@@ -253,10 +253,14 @@ export type PlannedServiceDraft = {
   readonly authoredStorage: ServiceConfig["storage"];
   /**
    * The author's Landofile `command:` after type normalization and launcher
-   * lowering, recorded only when the Landofile sets one. Supervision compares
-   * the planned command against it.
+   * lowering, recorded only when the Landofile sets one, and the planned field
+   * that runs it: a derived service runs it as its entrypoint. Supervision
+   * compares that planned field against it.
    */
-  readonly authoredCommand?: ServicePlan["command"];
+  readonly authoredCommand?: {
+    readonly runsAs: "command" | "entrypoint";
+    readonly argv: ServicePlan["command"];
+  };
   readonly hostnames: ReadonlyArray<string>;
   readonly authoredArtifact: ServicePlan["artifact"];
   readonly pullPolicy: ServicePlan["pullPolicy"];

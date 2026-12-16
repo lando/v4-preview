@@ -978,5 +978,12 @@ export const parseExpressionEither = (
   }
 };
 
+/** Parse an authored Landofile value, where a bare `$NAME` is always literal text. */
+export const parseLandofileValueEither = (
+  source: string,
+  options: Omit<ParseExpressionOptions, "bareShellParameters">,
+): Result.Result<ExpressionTemplate, LandofileExpressionParseError> =>
+  parseExpressionEither(source, { ...options, bareShellParameters: "preserve" });
+
 /** Whether Landofile value text can hold an expression: a `{{` or `${` opener, escaped or not. */
 export const containsExpressionOpener = (text: string): boolean => text.includes("{{") || text.includes("${");

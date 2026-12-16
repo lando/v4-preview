@@ -56,7 +56,16 @@ test("container startup writes literal diagnostic assets before replacing the sh
     expect(await readFile(join(directory, "nginx.conf"), "utf8")).toBe(
       renderTraefikDiagnosticNginxConfig().replaceAll(TRAEFIK_DIAGNOSTICS_CONTAINER_DIR, directory),
     );
-    expect(await readFile(join(directory, "404.html"), "utf8")).toBe(renderTraefikDiagnosticHtml());
+    const html = await readFile(join(directory, "404.html"), "utf8");
+    expect(html).toBe(renderTraefikDiagnosticHtml());
+    const logo = await readFile(
+      new URL("../../../../docs/src/assets/lando-logo.svg", import.meta.url),
+      "utf8",
+    );
+    const planet = logo.match(/\bd="[^"]+"/u)?.[0];
+    if (planet === undefined) throw new Error("Missing Lando logo path");
+    expect(html).toContain(planet);
+    expect(html).not.toMatch(/<script\b|\b(?:src|href)\s*=|@import\b|url\s*\(/iu);
     expect(await readFile(join(root, "args"), "utf8")).toBe(`-c\n${directory}/nginx.conf\n-g\ndaemon off;\n`);
   } finally {
     await rm(root, { recursive: true, force: true });

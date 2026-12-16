@@ -35,6 +35,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/primary-service.ts"],
   },
   {
+    feature: "build-artifact-dispatch",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/services/build-artifact-service.ts"],
+  },
+  {
     feature: "build-image-key",
     guide: "docs/guides/services/build-steps.mdx",
     sources: ["engine/src/services/build-key.ts"],
@@ -65,6 +70,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/app-config-lint.ts",
       "core/src/cli/commands/doctor-app-config.ts",
+      "landofile/src/lint-literal-shell-parameter.ts",
       "landofile/src/local-override-git.ts",
     ],
   },
@@ -136,6 +142,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/podman/seed-service-environment.ts",
       "container-runtime/src/service-environment-snapshot.ts",
       "core/src/cli/service-login-shell.ts",
+    ],
+  },
+  {
+    feature: "cli-web-status",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "core/src/cli/command-specs/app-lifecycle-input.ts",
+      "core/src/cli/commands/web-status.ts",
+      "core/src/cli/web-report.ts",
+      "core/src/cli/web-reporting.ts",
     ],
   },
   {
@@ -499,9 +515,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/plugin-build-package.ts",
       "core/src/cli/commands/plugin-build.ts",
-      "core/src/cli/commands/plugin-new-publish.ts",
-      "core/src/cli/commands/plugin-new-scaffold.ts",
-      "core/src/cli/commands/plugin-new.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
@@ -688,9 +701,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/features/security.ts"],
   },
   {
+    feature: "service-certs",
+    guide: "docs/guides/subsystems/certificates-mkcert.mdx",
+    sources: ["plugins/service-lando/src/features/certs.ts"],
+  },
+  {
     feature: "service-compose",
     guide: "docs/guides/services/compose-passthrough.mdx",
     sources: ["plugins/service-lando/src/services/compose.ts"],
+  },
+  {
+    feature: "service-desktop",
+    guide: "docs/guides/services/desktop.mdx",
+    sources: ["plugins/service-lando/src/services/desktop.ts", "sdk/src/schema/services/desktop.ts"],
   },
   {
     feature: "service-dotenv",
@@ -933,6 +956,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-hugo",
+    guide: "templates/hugo/README.mdx",
+    sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
+  },
+  {
+    feature: "template-plugin",
+    guide: "templates/plugin/README.mdx",
+    sources: [
+      "templates/plugin/template.yml",
+      "templates/plugin/files/**",
+      "core/src/cli/templates/plugin.ts",
+    ],
   },
   {
     feature: "unindexed-alias-routing",

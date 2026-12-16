@@ -3,7 +3,7 @@ import {
   type ExpressionContext,
   ExpressionTemplate,
   evaluateTemplateEither,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileSourceValue, ParsedPendingSite } from "@lando/sdk/schema";
@@ -74,7 +74,7 @@ export const authoredInvocationSites = (
   const prefix = options.pathPrefix ?? [];
   const visit = (entry: unknown, path: readonly (string | number)[]): void => {
     if (typeof entry === "string") {
-      const template = parseExpressionEither(entry, { filePath: file, bareShellParameters: "preserve" });
+      const template = parseLandofileValueEither(entry, { filePath: file });
       if (Result.isFailure(template)) throw template.failure;
       {
         const source = { file, layer, path };

@@ -132,7 +132,7 @@ export const readGlobalExcludesConfig = Effect.fnUntraced(function* (
   if (Result.isFailure(result) || result.success.stderr !== "") return { status: "unsafe" } as const;
   const { exitCode, stdout } = result.success;
   if (exitCode === 1 && stdout === "") return { status: "absent" } as const;
-  const [, origin, file] = /^global\0file:([^\0]+)\0([^\0]+)\0$/u.exec(stdout) ?? [];
+  const [, origin, file] = /^global\0file:([^\0]+)\0([^\0]*)\0$/u.exec(stdout) ?? [];
   if (exitCode !== 0 || origin === undefined || file === undefined) return { status: "unsafe" } as const;
   return { status: "configured", origin, file } as const;
 });

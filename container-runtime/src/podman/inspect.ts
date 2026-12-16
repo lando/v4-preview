@@ -22,6 +22,7 @@ import {
   type EngineContainerState,
   containerStartedAt,
   parkedRunObservation,
+  restartCountFromInspect,
   runObservationFromInspectState,
 } from "../run-observation.ts";
 import { inspectContainerLabels } from "./bring-up-recreate.ts";
@@ -166,6 +167,7 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
   const run = parkedRunObservation(runObservationFromInspectState(decoded.State), labels);
   const startedAt = containerStartedAt(decoded.State);
   const stop = stopObservationFromInspect(decoded);
+  const restartCount = restartCountFromInspect(decoded);
   return {
     app: plan.id,
     appRoot: plan.root,
@@ -179,6 +181,7 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
     publications: publicationObservationFromInspect(decoded),
     mounts: mountObservationFromInspect(decoded),
     ...(stop === undefined ? {} : { stop }),
+    ...(restartCount === undefined ? {} : { restartCount }),
     ...(startedAt === undefined ? {} : { lastStartedAt: DateTime.toDate(startedAt) }),
     labels,
   };

@@ -34,11 +34,12 @@ lists the shipped runtime matrix and pinned artifacts directly from ServiceType 
 | `mssql`    | n/a                                  | Runs SQL Server Developer Edition with persistent database storage and `sqlcmd` tooling. |
 | `phpmyadmin` | n/a                                | Serves phpMyAdmin and wires it to app-local MySQL or MariaDB services unless `hosts:` is set. |
 | `adminer` | n/a | Serves Adminer and wires it to app-local PostgreSQL, MySQL, MariaDB, and declared SQLite files. |
+| `desktop` | n/a | Runs an X display at `:0` for other services to draw on and serves a passwordless noVNC viewer on its HTTP endpoint. |
 
 The data-store, search-engine, base, and webserver `ServiceType`s (`mariadb`,
 `mysql`, `mssql`, `postgres`, `mongodb`, `redis`, `valkey`, `memcached`, `rabbitmq`,
 `minio`, `localstack`, `mailpit`, `mailhog`, `solr`, `elasticsearch`, `opensearch`, `meilisearch`,
-`phpmyadmin`, `adminer`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `lando`, `compose`) do not define framework presets and reject `framework:`.
+`phpmyadmin`, `adminer`, `desktop`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `lando`, `compose`) do not define framework presets and reject `framework:`.
 
 ## Authored web settings
 

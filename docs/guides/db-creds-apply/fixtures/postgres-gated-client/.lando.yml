@@ -9,7 +9,6 @@ services:
     type: compose
     image: docker.io/library/postgres:16
     appMount: false
-    home: false
     depends_on:
       db:
         condition: service_healthy

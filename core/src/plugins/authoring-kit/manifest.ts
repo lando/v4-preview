@@ -111,7 +111,7 @@ export const sdkPinMismatch = (pluginRoot: string, expected: string, actual: str
   });
 
 /**
- * Every direct dependency `meta:plugin:new` writes must still name what this Lando
+ * Every direct dependency `lando create plugin` writes must still name what this Lando
  * installs. Anything else is an author decision Lando cannot honour without silently
  * changing the project, and an ordinary package-manager install must reproduce this tree.
  */
@@ -129,7 +129,7 @@ export const validateDeclaredPins = (
         packageName: name,
         expected: wanted,
         message: `package.json in ${pluginRoot} does not declare ${name}.`,
-        remediation: `Add "${name}": "${wanted}" to devDependencies in ${pluginRoot}/package.json, or scaffold with \`lando meta:plugin:new\`.`,
+        remediation: `Add "${name}": "${wanted}" to devDependencies in ${pluginRoot}/package.json, or scaffold with \`lando create plugin\`.`,
       });
     if (declared !== wanted)
       return authoringError({
@@ -154,7 +154,7 @@ export const validateDeclaredPins = (
           declared === undefined
             ? `package.json in ${pluginRoot} does not scope ${name} under overrides["${owner}"].`
             : `${pluginRoot}/package.json overrides ${owner}'s ${name} to ${declared}, but this Lando installs ${wanted}.`,
-        remediation: `Set overrides["${owner}"]["${name}"] to "${wanted}" in ${pluginRoot}/package.json, or scaffold with \`lando meta:plugin:new\`; Lando never rewrites the pin.`,
+        remediation: `Set overrides["${owner}"]["${name}"] to "${wanted}" in ${pluginRoot}/package.json, or scaffold with \`lando create plugin\`; Lando never rewrites the pin.`,
       });
     }
   }

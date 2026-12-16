@@ -2,12 +2,19 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { CORE_VERSION } from "@lando/engine/version";
+import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
-import { TemplateChecks, validateTemplateChecks } from "@lando/scaffold/template";
+import {
+  TemplateChecks,
+  TemplateRequires,
+  incompatibleLandoVersion,
+  validateTemplateChecks,
+} from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { PromptAnswer } from "@lando/sdk/schema";
+import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -17,18 +24,22 @@ import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
+  TemplateConflictError,
   TemplateTargetError,
-  checkDestination,
+  checkOutputPath,
+  conflict,
   inspectDestination,
   loadTemplate,
   publish,
+  templateBatches,
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
+import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
 import {
   DescribedQuestion,
-  describeQuestions,
+  describeTemplateQuestions,
   projectName,
-  resolvePrompts,
+  resolveTemplatePrompts,
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
@@ -47,7 +58,16 @@ const Description = Schema.Struct({
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
   checks: TemplateChecks,
-  steps: Schema.Array(Schema.Unknown),
+  requires: TemplateRequires,
+  landoCompatibility: Schema.optionalKey(
+    Schema.Struct({
+      runningVersion: Schema.String.annotate({ description: "Installed Lando core version." }),
+      satisfied: Schema.Boolean.annotate({ description: "Whether this Lando satisfies the required range." }),
+    }).annotate({ description: "Compatibility with the declared Lando version requirement." }),
+  ),
+  steps: TemplateSource.fields.steps.schema.annotate({
+    description: "Ordered template steps including implicit files steps and default directories.",
+  }),
 });
 const CreateResult = Schema.Struct({
   ...identity,
@@ -68,7 +88,7 @@ const CreateResult = Schema.Struct({
   steps: Schema.Array(
     Schema.Struct({
       id: Schema.String,
-      kind: Schema.String,
+      kind: Schema.Literals(["files", "message", "template"]),
       status: Schema.Literals(["planned", "completed", "skipped"]),
     }),
   ),
@@ -138,17 +158,41 @@ const pickTemplate = Effect.fnUntraced(function* () {
   });
 });
 
+type OccupiedDestinationPolicy = "conflict" | "report-pending-update" | "bundled-plugin-retry";
+
 const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,
   suppliedPath: string | undefined,
-  picking: boolean,
+  { picking, onOccupied }: { readonly picking: boolean; readonly onOccupied: OccupiedDestinationPolicy },
 ) {
-  if (suppliedPath !== undefined || !picking) {
-    const requested = resolve(cwd, suppliedPath ?? ".");
-    yield* checkDestination(requested);
+  const inspect = Effect.fnUntraced(function* (requested: string) {
+    const status = yield* inspectDestination(requested);
     const destination = yield* canonicalMissingAppRoot(requested);
-    if (requested !== destination) yield* checkDestination(destination);
-    return destination;
+    const canonicalStatus = requested === destination ? status : yield* inspectDestination(destination);
+    const occupied =
+      status === "occupied" ? requested : canonicalStatus === "occupied" ? destination : undefined;
+    const recovering =
+      occupied !== undefined &&
+      onOccupied === "bundled-plugin-retry" &&
+      (yield* hasPendingPluginPublication(destination));
+    return { destination, conflictPath: recovering ? undefined : occupied, recovering };
+  });
+  if (suppliedPath !== undefined || !picking) {
+    const result = yield* inspect(resolve(cwd, suppliedPath ?? "."));
+    if (result.conflictPath === undefined) return result;
+    if (onOccupied === "report-pending-update") {
+      const batches = yield* templateBatches();
+      // Unreadable private state leaves the ordinary occupancy diagnostic in place.
+      const journal = yield* batches.readJournal(result.destination).pipe(Effect.orElseSucceed(() => null));
+      if (journal?.state === "committing" && journal.root === result.destination)
+        return yield* new TemplateConflictError({
+          path: result.conflictPath,
+          message: "Lando recorded a pending file update for this path. The update may have written files.",
+          remediation:
+            "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
+        });
+    }
+    return yield* conflict(result.conflictPath);
   }
 
   const interaction = yield* InteractionService;
@@ -165,11 +209,8 @@ const resolveDestination = Effect.fnUntraced(function* (
         message: "A destination is required.",
         remediation: "Enter a path to a missing or empty directory.",
       });
-    const requested = resolve(cwd, answer);
-    const status = yield* inspectDestination(requested);
-    const destination = yield* canonicalMissingAppRoot(requested);
-    const canonicalStatus = requested === destination ? status : yield* inspectDestination(destination);
-    if (status !== "occupied" && canonicalStatus !== "occupied") return destination;
+    const result = yield* inspect(resolve(cwd, answer));
+    if (result.conflictPath === undefined) return result;
     message = "That folder is not empty. Enter a new or empty folder.";
   }
 });
@@ -190,10 +231,26 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const selected = ref ?? (yield* pickTemplate());
   const template = yield* loadTemplate(selected, cwd, homedir());
   const { source } = template;
-  const { id, title, description, version, target, values } = source;
-  const { questions, known } = yield* describeQuestions(source.questions);
+  const { id, title, description, version, target, values, requires } = source;
+  const describing = operation === "describe" || flags.describe === true;
+  const requirement =
+    requires === undefined
+      ? undefined
+      : {
+          requires,
+          landoCompatibility: {
+            runningVersion: CORE_VERSION,
+            satisfied: satisfiesRange(CORE_VERSION, requires.lando),
+          },
+        };
+  if (!describing && requirement?.landoCompatibility.satisfied === false)
+    return yield* incompatibleLandoVersion(
+      requirement.requires.lando,
+      requirement.landoCompatibility.runningVersion,
+    );
+  const { questions, known, mapped } = yield* describeTemplateQuestions(template);
   const identity = { id, version, source: template.kind };
-  if (operation === "describe" || flags.describe === true)
+  if (describing)
     return {
       ...identity,
       title,
@@ -204,14 +261,32 @@ const runTemplate = Effect.fn("Template.create")(function* (
       values,
       steps: source.steps,
       ...(source.checks === undefined ? {} : { checks: source.checks }),
+      ...requirement,
     };
   if (target === "existing") return yield* Effect.fail(targetError());
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
-  for (const answer of Object.keys(options.explicit))
-    if (!questions.some((question) => question.name === answer))
+  for (const answer of Object.keys(options.explicit)) {
+    const step = mapped.get(answer);
+    if (step !== undefined)
+      return yield* templateUsageError(
+        operation,
+        `Question ${answer} is mapped by template step ${step} and cannot be overridden.`,
+        `Supply the parent questions used by the mapping, or change the answers mapping on step ${step}.`,
+      );
+    if (!questions.some((question) => question.address === answer))
       return yield* templateUsageError(operation, `Unknown question ${answer}.`);
+  }
   const name = yield* projectName(flags);
-  const destination = yield* resolveDestination(cwd, options.destination ?? name, picking);
+  const dryRun = operation === "validate" || flags["dry-run"] === true;
+  const bundledPlugin = template.kind === "bundled" && id === "plugin";
+  let onOccupied: OccupiedDestinationPolicy = "conflict";
+  if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
+  else if (operation === "create" && !picking && template.kind === "local")
+    onOccupied = "report-pending-update";
+  const { destination, recovering } = yield* resolveDestination(cwd, options.destination ?? name, {
+    picking,
+    onOccupied,
+  });
   const mode = "new" as const;
   const instance = name ?? basename(destination);
   if (!instance || /[\r\n]/u.test(instance))
@@ -222,8 +297,8 @@ const runTemplate = Effect.fn("Template.create")(function* (
       }),
     );
   yield* assertNoTemplateRun(destination);
-  const scopes = yield* resolvePrompts(
-    source,
+  const { root, children, answers } = yield* resolveTemplatePrompts(
+    template,
     {
       template: { id, version },
       mode,
@@ -234,11 +309,29 @@ const runTemplate = Effect.fn("Template.create")(function* (
     },
     options,
   );
-  const { outputs, steps, messages } = yield* planFiles(template, scopes);
+  const verifyOutput = recovering ? checkOutputPath : undefined;
+  const ordinary = yield* planFiles(root, children, verifyOutput);
+  const plugin = bundledPlugin
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
+    : undefined;
+  const { steps } = ordinary;
+  const messages =
+    plugin === undefined
+      ? ordinary.messages
+      : [
+          ...ordinary.messages,
+          dryRun
+            ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
+            : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
+        ];
+  const outputs = plugin?.outputs ?? ordinary.outputs;
   if (operation === "validate" || flags["dry-run"] !== true)
-    yield* validateTemplateChecks(source, scopes.answers);
-  const dryRun = operation === "validate" || flags["dry-run"] === true;
-  const backups = dryRun ? [] : yield* publish(destination, outputs);
+    yield* validateTemplateChecks(root.template.source, root.scopes.answers);
+  const backups = dryRun
+    ? []
+    : plugin === undefined
+      ? yield* publish(destination, outputs)
+      : yield* publishPluginFiles(destination, plugin);
   return {
     ...identity,
     mode,
@@ -246,7 +339,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     destination,
     dryRun,
     valid: true as const,
-    answers: scopes.answers,
+    answers,
     files: outputs.map(({ path, content, action, replaced }) => ({
       path,
       action,
@@ -271,6 +364,12 @@ function render(result: typeof ResultSchema.Type) {
           `${result.title} (${result.id} ${result.version})`,
           result.description,
           ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
+          ...(result.requires === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
+          ...(result.landoCompatibility === undefined
+            ? []
+            : [
+                `Running Lando: ${result.landoCompatibility.runningVersion} (${result.landoCompatibility.satisfied ? "compatible" : "incompatible"})`,
+              ]),
           ...result.questions.map(
             (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
           ),

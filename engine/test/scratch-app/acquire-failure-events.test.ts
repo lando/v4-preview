@@ -17,6 +17,8 @@ test("fork copy failure keeps the instance until the bracket's standard destroy 
     ).rejects.toThrow("Unable to copy the source app root");
     // Then filesystem cleanup happens after the standard stop/destroy events.
     expect(f.rootObservations).toEqual([
+      { tag: "pre-scratch-acquire", exists: false },
+      { tag: "pre-scratch-materialize", exists: false },
       { tag: "pre-scratch-destroy", exists: true },
       { tag: "pre-stop", exists: true },
       { tag: "post-stop", exists: true },
@@ -42,7 +44,7 @@ test("fork copy failure retains the instance without a destroy bracket when keep
       ),
     ).rejects.toThrow("Unable to copy the source app root");
     // Then no teardown occurs and the registered instance remains available.
-    expect(f.events).toEqual([]);
+    expect(f.events.map((event) => event._tag)).toEqual(["pre-scratch-acquire", "pre-scratch-materialize"]);
     expect(f.entries.size).toBe(1);
     for (const entry of f.entries.values()) expect(existsSync(entry.rootPath)).toBe(true);
   });

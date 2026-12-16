@@ -26,10 +26,10 @@ const planTomcat = (definition: unknown, serviceType: ServiceType = tomcatServic
   });
 
 const BuildSteps = Schema.Struct({
-  buildSteps: Schema.Array(Schema.Struct({ id: Schema.String, command: Schema.Unknown })),
+  buildSteps: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, command: Schema.Unknown }))),
 });
 const listenerStep = (plan: Awaited<ReturnType<typeof planTomcat>>) =>
-  Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps.find(
+  Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps?.find(
     ({ id }) => id === "service-lando.tomcat:server-config",
   );
 

@@ -24,13 +24,15 @@ const metadata = {
 
 const featureOverrides = new Map([[TOMCAT_FEATURE_ID, tomcatServiceFeature]]);
 const BuildSteps = Schema.Struct({
-  buildSteps: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      phase: Schema.String,
-      user: Schema.optionalKey(Schema.String),
-      command: Schema.Unknown,
-    }),
+  buildSteps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        phase: Schema.String,
+        user: Schema.optionalKey(Schema.String),
+        command: Schema.Unknown,
+      }),
+    ),
   ),
 });
 
@@ -198,7 +200,7 @@ describe("tomcat ServiceType", () => {
     const plan = await planTomcatService(tomcatServiceType, { type: "tomcat", ...definition });
     // Then: the build configures ROOT without replacing the server configuration or command.
     const features = Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]);
-    const step = features.buildSteps.find(({ id }) => id === "service-lando.tomcat:root-context");
+    const step = (features.buildSteps ?? []).find(({ id }) => id === "service-lando.tomcat:root-context");
     const command = Schema.decodeUnknownSync(Schema.Array(Schema.String))(step?.command).join(" ");
     expect(step).toMatchObject({ phase: "build", user: "root" });
     expect(command).toContain(`<Context docBase="${docBase}"/>`);
@@ -238,7 +240,9 @@ describe("tomcat ServiceType", () => {
       // Then: Lando neither exports a webroot nor writes Tomcat configuration into the image.
       expect(plan.environment.LANDO_WEBROOT).toBeUndefined();
       const features = Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]);
-      expect(features.buildSteps.filter(({ id }) => id.startsWith("service-lando.tomcat:"))).toEqual([]);
+      expect((features.buildSteps ?? []).filter(({ id }) => id.startsWith("service-lando.tomcat:"))).toEqual(
+        [],
+      );
     },
   );
 

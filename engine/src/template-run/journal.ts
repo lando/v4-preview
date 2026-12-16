@@ -14,6 +14,7 @@ import {
 import { captureLockedTemplateCheckpoint, readLockedTemplateCheckpoint } from "./checkpoint.ts";
 import {
   type Change,
+  type Checkpoint,
   type EffectAction,
   type EffectReceipt,
   type RunRequest,
@@ -179,6 +180,12 @@ interface ReceiptToken extends RunVersion {
 
 type Review = Exclude<ReturnType<typeof planNext>, TemplateRunStateError>["action"];
 type NextAction = Exclude<Review, EffectAction> | (EffectAction & { readonly token: ReceiptToken });
+type ResumeRequest = Extract<RunRequest, { readonly kind: "resume" }>;
+type LockedRequest =
+  | Exclude<RunRequest, ResumeRequest>
+  | (Omit<ResumeRequest, "checkpoint"> & {
+      readonly checkpoint?: symbol;
+    });
 
 type Session =
   | { readonly kind: "open" }
@@ -194,7 +201,16 @@ const needsReceipt = (action: Review): action is EffectAction =>
 /** A claimed action is scoped to this handle and can be settled once. */
 class LockedTemplateRun {
   private observation:
-    | { readonly action: "checkpoint" | "restore-step" | "restore-run"; readonly version: RunVersion }
+    | {
+        readonly action: "checkpoint";
+        readonly version: RunVersion;
+        readonly step: string;
+        readonly capture?: {
+          readonly ticket: symbol;
+          readonly value: Checkpoint;
+        };
+      }
+    | { readonly action: "restore-step" | "restore-run"; readonly version: RunVersion }
     | undefined;
 
   private constructor(
@@ -267,7 +283,7 @@ class LockedTemplateRun {
   }
 
   /** A recovery refusal is a read. A claimed effect is returned only after its intent is durable. */
-  next(request: RunRequest) {
+  next(request: LockedRequest) {
     return SynchronizedRef.modifyEffect<Session, NextAction, StateStoreError | TemplateRunStateError, never>(
       this.session,
       (session) =>
@@ -276,27 +292,44 @@ class LockedTemplateRun {
             return yield* Effect.fail(
               runError(this.destination, "The journal cannot issue another action in this session."),
             );
-          const checkpoint = request.kind === "resume" ? request.checkpoint : undefined;
-          if (
-            checkpoint !== undefined &&
-            (this.observation?.action !== "checkpoint" || this.observation.version !== checkpoint.observed)
-          )
+          const ticket = request.kind === "resume" ? request.checkpoint : undefined;
+          const observation = this.observation;
+          const checkpoint =
+            observation?.action === "checkpoint" &&
+            observation.capture !== undefined &&
+            observation.capture.ticket === ticket
+              ? { observed: observation.version, step: observation.step, value: observation.capture.value }
+              : undefined;
+          if (ticket !== undefined && checkpoint === undefined)
             return yield* Effect.fail(
               runError(this.destination, "This checkpoint was captured outside the current journal session."),
             );
           const current = yield* this.read;
-          const { evidence, ...unverified } = request;
-          const reviewed =
-            evidence !== undefined &&
-            this.observation?.action === evidence.action &&
-            this.observation.version === evidence.observed;
-          const decision = planNext(current, reviewed ? request : unverified);
+          // Locked checkpoint inspection always reports unverified recovery until
+          // Lando can establish path ownership. Leave the planner's evidence absent.
+          const decision = planNext(
+            current,
+            request.kind === "abort"
+              ? request
+              : {
+                  kind: "resume",
+                  inputs: request.inputs,
+                  ...(request.keepFailed === undefined ? {} : { keepFailed: request.keepFailed }),
+                  ...(checkpoint === undefined ? {} : { checkpoint }),
+                },
+          );
           if (decision instanceof TemplateRunStateError) return yield* Effect.fail(decision);
           const { action, change } = decision;
           if (!needsReceipt(action)) {
-            if (action.kind === "checkpoint" || action.kind === "recovery-blocked") {
+            if (action.kind === "checkpoint") {
               this.observation = {
-                action: action.kind === "checkpoint" ? "checkpoint" : action.recovery.kind,
+                action: action.kind,
+                version: Object.freeze(action.observed),
+                step: action.step.id,
+              };
+            } else if (action.kind === "recovery-blocked") {
+              this.observation = {
+                action: action.recovery.kind,
                 version: Object.freeze(action.observed),
               };
             } else this.observation = undefined;
@@ -324,21 +357,29 @@ class LockedTemplateRun {
   captureCheckpoint(observed: RunVersion, managedPaths: readonly string[]) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>
       Effect.gen({ self: this }, function* () {
+        const observation = this.observation;
         if (
           session.kind !== "open" ||
-          this.observation?.action !== "checkpoint" ||
-          this.observation.version !== observed
+          observation?.action !== "checkpoint" ||
+          observation.version !== observed
         )
           return yield* Effect.fail(runError(this.destination, "A current checkpoint request is required."));
         const current = yield* this.read;
         if (current === null || !sameVersion(current, observed))
           return yield* Effect.fail(runError(this.destination, "This checkpoint request is stale."));
+        const preview = { action: "checkpoint", version: observed, step: observation.step } as const;
+        this.observation = preview;
         const captured = yield* captureLockedTemplateCheckpoint(
           this.destination,
           this.bucket.path,
           managedPaths,
         );
-        return [captured, session] as const;
+        const ticket: symbol = Symbol("template checkpoint");
+        this.observation = {
+          ...preview,
+          capture: { ticket, value: captured.checkpoint },
+        };
+        return [{ ticket, excluded: captured.excluded }, session] as const;
       }),
     );
   }
@@ -383,13 +424,13 @@ class LockedTemplateRun {
           return yield* Effect.fail(
             inspectionError("The run has no retained checkpoint for this recovery request."),
           );
-        const entries = yield* readLockedTemplateCheckpoint(
+        const inspection = yield* readLockedTemplateCheckpoint(
           this.destination,
           this.bucket.path,
           target.checkpoint,
         );
         return [
-          { kind: "verified-checkpoint-manifest", ref: target.checkpoint.ref, entries },
+          { kind: "verified-checkpoint-manifest", ref: target.checkpoint.ref, ...inspection },
           session,
         ] as const;
       }),

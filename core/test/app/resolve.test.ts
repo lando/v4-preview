@@ -403,12 +403,21 @@ describe("resolveApp", () => {
   test("a runtime constructed with cwd and scratch acquires the scratch app from the captured cwd", async () => {
     await withTempUserCache(async () => {
       await withTwoTempApps(async (left, right) => {
+        let acquired = 0;
+        let released = 0;
+        const hostResource = Layer.effectDiscard(
+          Effect.acquireRelease(
+            Effect.sync(() => void ++acquired),
+            () => Effect.sync(() => void ++released),
+          ),
+        );
         const id = await Effect.runPromise(
           Effect.scoped(
             openLandoRuntime({
+              bootstrap: "scratch",
               cwd: right,
               scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
-              plugins: { policy: "bundled-only", layers: testProviderLayers() },
+              plugins: { policy: "bundled-only", layers: [...testProviderLayers(), hostResource] },
             }).pipe(
               Effect.flatMap((runtime) => runtime.app()),
               Effect.map((app) => app.id),
@@ -417,6 +426,7 @@ describe("resolveApp", () => {
         );
 
         expect(id).toStartWith("scratch-other-app-");
+        expect({ acquired, released }).toEqual({ acquired: 1, released: 1 });
       });
     });
   }, 60_000);

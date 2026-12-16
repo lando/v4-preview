@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { InteractionService, type SelectSpec } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { createSpec } from "../../src/cli/command-specs/templates.ts";
+import * as templateFiles from "../../src/cli/templates/files.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -182,6 +183,45 @@ test.each([
   },
 );
 
+test("keeps the ordinary occupancy conflict when a pending journal names another root", async () => {
+  await using site = await fixture();
+  const starter = join(site.cwd, "starter");
+  await mkdir(join(starter, "files"), { recursive: true });
+  await writeFile(
+    join(starter, "template.yml"),
+    "id: starter\ntitle: Starter\ndescription: A local template\nversion: 1.0.0\n",
+  );
+
+  const differentRoot = join(site.cwd, "other");
+  const readJournal = mock((_destination: string) =>
+    Effect.succeed({
+      id: "other-transaction",
+      root: differentRoot,
+      state: "committing" as const,
+      stagingDir: join(differentRoot, "staging"),
+      readConditions: [],
+      directoryPolicy: [],
+      entries: [],
+    }),
+  );
+  const batches = templateFiles.templateBatches;
+  using batchesSpy = spyOn(templateFiles, "templateBatches");
+  batchesSpy.mockImplementation((...args) =>
+    batches(...args).pipe(Effect.map((coordinator) => ({ ...coordinator, readJournal }))),
+  );
+
+  const { result } = await site.run(["./starter", ".", "--dry-run"]);
+  expect(readJournal.mock.calls).toEqual([[site.cwd]]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "TemplateConflictError",
+      path: site.cwd,
+      message: `Template output conflicts with ${site.cwd}.`,
+    },
+  });
+});
+
 test.each([
   { flags: ["--format=json"], tty: true },
   { flags: ["--format=yaml"], tty: true },
@@ -214,4 +254,31 @@ test("refuses --add before showing the picker", async () => {
   expect(run.result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateTargetError" } });
   expect(run.selections).toEqual([]);
   expect(await site.contents()).toEqual(before);
+});
+
+test("picks the bundled plugin and collects its ordinary questions interactively", async () => {
+  await using site = await fixture();
+  const preview = await site.run(
+    ["--dry-run"],
+    ["plugin", "my-plugin", "@acme/lando-plugin-example", "provider", "interactive", "Interactive plugin"],
+  );
+  expect(preview.result).toMatchObject({
+    _tag: "Success",
+    success: {
+      id: "plugin",
+      source: "bundled",
+      dryRun: true,
+      destination: join(site.cwd, "my-plugin"),
+      answers: {
+        package: "@acme/lando-plugin-example",
+        variant: "provider",
+        cspace: "interactive",
+        description: "Interactive plugin",
+      },
+    },
+  });
+  expect(preview.selections[0]).toMatchObject({
+    choices: expect.arrayContaining([{ value: "plugin", label: "Lando plugin (plugin)" }]),
+  });
+  expect(await site.contents()).not.toContain("my-plugin");
 });

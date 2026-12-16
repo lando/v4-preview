@@ -26,6 +26,8 @@ import {
   ScratchListResultSchema,
   renderScratchInfoResult,
   renderScratchListResult,
+  scratchInfo,
+  scratchList,
 } from "../../src/cli/commands/scratch.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { withService } from "../../src/testing/test-runtime.ts";
@@ -118,6 +120,28 @@ describe("scratch list/info JSON renderer snapshots", () => {
   test("info result schema encoding matches the named fixture", async () => {
     const expected = await Bun.file(join(fixtureDir, "scratch-info.json")).json();
     expect(Schema.encodeSync(ScratchInfoResultSchema)(infoFixtureInput)).toEqual(expected);
+  });
+
+  test("list and info publish the config source kind without private provenance", () => {
+    const source = {
+      kind: "config" as const,
+      sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+      configDigest: `sha256:${"b".repeat(64)}`,
+      config: { command: "raw-private-command" },
+      sourceRoots: ["/private/source-grant"],
+      mountRoots: ["/private/mount-grant"],
+    };
+    const info = { ...infoFixtureInput, source };
+    const list = [{ ...infoFixtureInput, source }];
+    const expected = { kind: "config" } as const;
+    expect(Schema.encodeSync(ScratchListResultSchema)(list)[0]?.source).toEqual(expected);
+    expect(Schema.encodeSync(ScratchInfoResultSchema)(info).source).toEqual(expected);
+    expect(renderScratchListResult(list, "table")).toContain("\tconfig\t");
+    expect(renderScratchInfoResult(info, "table")).toContain("source: config");
+    for (const text of [renderScratchListResult(list, "table"), renderScratchInfoResult(info, "table")]) {
+      expect(text).not.toContain("raw-private-command");
+      expect(text).not.toContain("/private/");
+    }
   });
 
   test("list table renderer surfaces id / source / mode / created / status", () => {
@@ -256,6 +280,26 @@ describe("ScratchAppService list/info backed by the registry", () => {
       expect(byId.get("scratch-detached-000002")?.source).toEqual({ kind: "fork" });
       expect(byId.get("scratch-detached-000002")?.mode).toBe("full");
       expect(byId.get("scratch-attached-000001")?.created).toBe("2026-05-31T18:00:00.000Z");
+    });
+  });
+
+  test("list and info project config provenance from the retained registry", async () => {
+    await withTempRoots(async ({ dataRoot }) => {
+      const id = "scratch-config-000010";
+      const source = {
+        kind: "config" as const,
+        sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+        configDigest: `sha256:${"b".repeat(64)}`,
+      };
+      await Effect.runPromise(seedRegistry(seedEntry(dataRoot, { id, source })));
+
+      const retained = await runScratch(Effect.flatMap(ScratchAppService, (service) => service.info(id)));
+      const listed = await runScratch(scratchList());
+      const info = await runScratch(scratchInfo(id));
+
+      expect(retained.source).toEqual(source);
+      expect(listed.find((entry) => entry.id === id)?.source).toEqual({ kind: "config" });
+      expect(info.source).toEqual({ kind: "config" });
     });
   });
 

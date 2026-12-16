@@ -212,3 +212,66 @@ test.each([
   expect(compiled.failure.issues.map(({ path }) => path)).toEqual([["config", ...row.refusedAt]]);
   expect(rendered.failure.message).toBe(compiled.failure.issues[0].message);
 });
+
+test.each([
+  [
+    { deploy: { cmd: "echo ok # ${secret:A}" } },
+    ["tooling", "deploy", "cmd"],
+    "Set tooling.deploy.env.A to the ${secret:...} reference and write $A in the command.",
+  ],
+  [
+    { deploy: { cmd: "echo", vars: { T: { sh: "echo ok # ${secret:A}" } } } },
+    ["tooling", "deploy", "vars", "T", "sh"],
+    "Set tooling.deploy.vars.T.env.A to the ${secret:...} reference and write $A in the var command.",
+  ],
+  [
+    { deploy: { cmds: [{ cmd: "echo ok # ${secret:A}" }] } },
+    ["tooling", "deploy", "cmds", 0, "cmd"],
+    "Set tooling.deploy.cmds[0].env.A to the ${secret:...} reference and write $A in the command. The shell reads it when the step runs.",
+  ],
+] as const)("names the binding that reaches a refused lowered command at %j", (tooling, path, binding) => {
+  // When
+  const result = compileRecipeSource({ ...base, config: { tooling } }, context);
+  // Then
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { issues: [{ path: ["config", ...path], suggestion: expect.stringContaining(binding) }] },
+  });
+});
+
+test("names the event step env for a refused event command", () => {
+  // When
+  const result = compileRecipeSource(
+    { ...base, config: { events: { "post-start": ["echo ok # ${secret:A}"] } } },
+    context,
+  );
+  // Then
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      issues: [
+        {
+          suggestion:
+            "Use the object form: set events.post-start[0].cmd to this command with $A in place of the reference, and events.post-start[0].env.A to the ${secret:...} reference. The shell reads it when the step runs.",
+        },
+      ],
+    },
+  });
+});
+
+test("keeps a list entry's literal key and renders only its value part as an expression site", () => {
+  // Given
+  const environment = ["TOKEN=${secret:A}", "NAME=prefix-{{ app.name }}", "PLAIN=$${HOME}"];
+  const config = { services: { app: { type: "nginx", environment } } };
+  // When
+  const manifest = Result.getOrThrow(compileRecipeSource({ ...base, config }, context));
+  const compiled = Result.getOrThrow(renderCompiledRecipeSnapshot(manifest.snapshot, {}, renderContext));
+  // Then
+  expect(compiled.document).toEqual({
+    services: { app: { type: "nginx", environment: [...environment.slice(0, 2), "PLAIN=${HOME}"] } },
+  });
+  expect(compiled.pendingSites.map((site) => site.path)).toEqual([
+    ["services", "app", "environment", 0],
+    ["services", "app", "environment", 1],
+  ]);
+});

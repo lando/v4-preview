@@ -167,23 +167,36 @@ describe("resolveLandofileEventPlan", () => {
     ]);
   });
 
-  test("an applied target runs the steps of the Landofile at its root", async () => {
-    // Given the applied plan lost its events in provider state while the Landofile still has them
-    writeFileSync(join(root, ".lando.yml"), "name: hooked\n");
-    const target = appliedTarget(withProjectEvents(plan(), { "pre-stop": ["echo from-applied-state"] }));
-    expect(target.plan.events).toBeUndefined();
-    const published: LandoEvent[] = [];
+  test.each([false, true])(
+    "an applied target replans hooks at its root (Landofile attached: %s)",
+    async (attached) => {
+      // Given the applied plan lost its events in provider state while the Landofile still has them
+      writeFileSync(join(root, ".lando.yml"), "name: hooked\n");
+      const target = {
+        ...appliedTarget(withProjectEvents(plan(), { "pre-stop": ["echo from-applied-state"] })),
+        ...(attached
+          ? {
+              landofile: literalTestLandofile(
+                { name: "hooked", services: {}, events: { "pre-stop": ["echo incidental"] } },
+                root,
+              ),
+            }
+          : {}),
+      };
+      expect(target.plan.events).toBeUndefined();
+      const published: LandoEvent[] = [];
 
-    // When
-    const resolved = await Effect.runPromise(
-      resolveLandofileEventPlan(target).pipe(Effect.provide(runtime({ published }))),
-    );
+      // When
+      const resolved = await Effect.runPromise(
+        resolveLandofileEventPlan(target).pipe(Effect.provide(runtime({ published }))),
+      );
 
-    // Then
-    expect(resolved.plan.events?.["pre-stop"]?.map((step) => step.step)).toEqual(["echo from-landofile"]);
-    expect(resolved.outcome).toEqual({ status: "ran" });
-    expect(published).toEqual([]);
-  });
+      // Then
+      expect(resolved.plan.events?.["pre-stop"]?.map((step) => step.step)).toEqual(["echo from-landofile"]);
+      expect(resolved.outcome).toEqual({ status: "ran" });
+      expect(published).toEqual([]);
+    },
+  );
 
   test("no Landofile at the applied root skips with an info notice", async () => {
     // Given

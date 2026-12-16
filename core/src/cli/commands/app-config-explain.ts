@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
-import { parseExpressionEither } from "@lando/sdk/expressions";
+import { parseLandofileValueEither } from "@lando/sdk/expressions";
 import {
   isBareRecipeReference,
   renderRecipeSnapshot,
@@ -176,7 +176,7 @@ const compareAgainstSnapshot = (
     const path = applyServiceMap(site.path, serviceMap);
     const current = getAtPath(document, path);
     if (typeof current === "string") {
-      const parsed = parseExpressionEither(current, { filePath });
+      const parsed = parseLandofileValueEither(current, { filePath });
       if (Result.isSuccess(parsed) && isDeepStrictEqual(parsed.success, site.template)) continue;
     }
     for (const option of site.options) {

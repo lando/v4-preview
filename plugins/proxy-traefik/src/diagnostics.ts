@@ -1,3 +1,4 @@
+import { renderHttpStatusPage } from "@lando/container-runtime/http-status-page";
 import { ROUTE_PRIORITY_DIAGNOSTIC } from "@lando/sdk/schema";
 
 export const TRAEFIK_DIAGNOSTICS_ID = "traefik-diagnostics" as const;
@@ -15,38 +16,7 @@ const RANGE_UNIT = String.raw`(?:[^,"]|${QUOTED_STRING})`;
 // positive weight: no `;q=0` (optionally `0.000`) terminates that range.
 const HTML_ACCEPT_PATTERN = String.raw`^(?:GET|HEAD):(?:${RANGE_UNIT}+,)*\s*text/html(?=[\s;,]|$)(?!${RANGE_UNIT}*;\s*q\s*=\s*0(?:\.0*)?\s*(?:;|,|$))${RANGE_UNIT}*(?:,|$)`;
 
-export const renderTraefikDiagnosticHtml = (): string => `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex">
-    <title>Route not found | Lando</title>
-    <style>
-      :root { color-scheme: light dark; font-family: ui-sans-serif, system-ui, sans-serif; }
-      body { box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem; display: grid; place-items: center; background: Canvas; color: CanvasText; }
-      main { width: min(42rem, 100%); }
-      p, li { line-height: 1.6; }
-      .status { font: 700 0.875rem/1 ui-monospace, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
-      h1 { max-width: 18ch; margin: 1rem 0; font-size: clamp(2rem, 7vw, 4rem); line-height: 1; letter-spacing: -0.04em; }
-      ol { margin: 2rem 0 0; padding-left: 1.5rem; }
-      code { padding: 0.15rem 0.35rem; border: 1px solid ButtonBorder; border-radius: 0.25rem; font-family: ui-monospace, monospace; background: ButtonFace; color: ButtonText; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <p class="status">404 · Lando proxy</p>
-      <h1>This address does not match a running Lando route.</h1>
-      <p>The Lando proxy received the request, but no application route matched it.</p>
-      <ol>
-        <li>Start the application with <code>lando start</code>.</li>
-        <li>Check its published addresses with <code>lando info</code>.</li>
-        <li>Run <code>lando doctor</code> if the expected route is still unavailable.</li>
-      </ol>
-    </main>
-  </body>
-</html>
-`;
+export const renderTraefikDiagnosticHtml = (): string => renderHttpStatusPage("proxy-404");
 
 export const renderTraefikDiagnosticNginxConfig = (): string =>
   [

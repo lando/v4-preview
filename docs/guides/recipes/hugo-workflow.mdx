@@ -17,6 +17,8 @@ lando start
 
 `--yes` skips prompts. Hugo declares no recipe options, so the only prompt is the app name. The first start builds the `builder` image with a pinned official Hugo extended binary and brings up `hugo server`. The starter site is ready for the development server without installing packages or editing `.lando.yml` first.
 
+If you already [created a Hugo site with `lando create`](../../../templates/hugo/README.mdx), run `lando init . --recipe hugo --yes` from that site's directory. Init adds `.lando.yml` and keeps your Hugo files. Run `lando start` from the same directory once your provider is configured.
+
 ## Check the toolchain
 
 ```sh
@@ -38,7 +40,7 @@ The app hostname URL (the **web** entry, for example `https://hugo-demo.lndo.sit
 
 ## See what the recipe writes
 
-Init writes `.lando.yml` and a small starter site: a Hugo config, a content archetype, and layouts that render the home page plus any content you add. That's enough for `hugo server` to have something to serve on the first start.
+Init writes `.lando.yml` and a small starter site: a Hugo config, a content archetype, and layouts that render the home page plus any content you add. Edit `content/_index.md` to change the welcome page's title and text. The home page uses `layouts/home.html` and links to published posts.
 
 | Piece | What you get |
 | --- | --- |

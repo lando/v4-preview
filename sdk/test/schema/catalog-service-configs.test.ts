@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceConfig, ServiceCreds, ServiceCredsConfig } from "@lando/sdk/schema";
 import { AdminerServiceConfig } from "@lando/sdk/schema/services/adminer";
+import { DesktopServiceConfig } from "@lando/sdk/schema/services/desktop";
 import { DotnetServiceConfig } from "@lando/sdk/schema/services/dotnet";
 import { LocalStackServiceConfig } from "@lando/sdk/schema/services/localstack";
 import { MAILHOG_DEPRECATION_NOTICE, MailhogServiceConfig } from "@lando/sdk/schema/services/mailhog";
@@ -161,6 +162,21 @@ describe("catalog service config schemas", () => {
     },
   );
 
+  test("Given Desktop shared service fields, when decoding, then it succeeds", () => {
+    // Given
+    const input = {
+      type: "desktop",
+      image: "debian:13-slim",
+      port: 6080,
+    };
+
+    // When
+    const result = strictDecode(DesktopServiceConfig, input);
+
+    // Then
+    expect(result._tag).toBe("Success");
+  });
+
   test.each(["adminer", "adminer:6"] as const)(
     "Given Adminer type %s, when decoding shared service fields, then it succeeds",
     (type) => {
@@ -238,6 +254,7 @@ describe("catalog service config schemas", () => {
     ["MysqlServiceConfig", MysqlServiceConfig, { type: "mssql" }],
     ["PhpMyAdminServiceConfig", PhpMyAdminServiceConfig, { type: "php" }],
     ["AdminerServiceConfig", AdminerServiceConfig, { type: "phpmyadmin" }],
+    ["DesktopServiceConfig", DesktopServiceConfig, { type: "adminer" }],
   ] as const)("Given %s with another catalog type, when decoding, then it fails", (_name, schema, input) => {
     // Given / When
     const result = strictDecode(schema, input);

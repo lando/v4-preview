@@ -25,6 +25,7 @@ import * as renderer from "@lando/sdk/renderer";
 import * as schema from "@lando/sdk/schema";
 import * as servicesSchema from "@lando/sdk/schema/services";
 import * as adminer from "@lando/sdk/schema/services/adminer";
+import * as desktop from "@lando/sdk/schema/services/desktop";
 import * as dotnet from "@lando/sdk/schema/services/dotnet";
 import * as localstack from "@lando/sdk/schema/services/localstack";
 import * as mailhog from "@lando/sdk/schema/services/mailhog";
@@ -99,6 +100,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/schema/services/mysql": mysql,
   "@lando/sdk/schema/services/php": php,
   "@lando/sdk/schema/services/adminer": adminer,
+  "@lando/sdk/schema/services/desktop": desktop,
   "@lando/sdk/schema/services/phpmyadmin": phpmyadmin,
   "@lando/sdk/schema/services/rabbitmq": rabbitmq,
   "@lando/sdk/schema/services/tomcat": tomcat,

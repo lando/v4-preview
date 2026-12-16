@@ -54,6 +54,8 @@ export const findExcludesFile = Effect.fnUntraced(function* ({ env }: GitIgnoreH
     default:
       return discovery satisfies never;
   }
+  // null means explicitly disabled; a missing discoveredPath means discovery failed.
+  if (file === "") return { status: "unsafe", discoveredPath: null } as const;
   if (!knownAbsolutePath(file)) return { status: "unsafe" } as const;
   // Preserve the raw path for purge: resolving ".." lexically can cross a symlink.
   if (!safePath(file)) return { status: "unsafe", discoveredPath: file } as const;

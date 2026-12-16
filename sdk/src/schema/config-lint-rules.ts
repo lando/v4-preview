@@ -135,7 +135,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["load"],
     severities: ["error"],
     summary:
-      "Layer parse errors, failed load or recipe and env expressions, `${secret:...}` references outside a binding site, invalid include conditions, include and tooling include failures, lock mismatches, and invalid `lando:` ranges. `reason` names the cause: a nested rule such as `unsupported-expression`, or the load failure's tag.",
+      "Layer parse errors, failed load or recipe and env expressions, `${secret:...}` references where Lando takes none, invalid include conditions, include and tooling include failures, lock mismatches, and invalid `lando:` ranges. `reason` names the cause: a nested rule such as `unsupported-expression`, or the load failure's tag.",
     examplePaths: ["includes[1].when", "toolingIncludes.docs", "lando"],
   },
   "landofile.expression": {
@@ -415,6 +415,18 @@ export const CONFIG_LINT_RULES = {
     summary: "`lando doctor --app` found no Landofile, or conflicting Landofile forms, for the app.",
     examplePaths: ["(root)"],
   },
+  "landofile.literal-shell-parameter": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A bare `$NAME` copied from Compose, which Lando reads as literal text: an environment, label, tooling, event, or build-argument value that is exactly `$NAME`, or a `$NAME` in a service field that holds a name or path, such as `image`, `volumes`, or `user`.",
+    examplePaths: [
+      "services.web.environment.DB_HOST",
+      "services.web.environment[0]",
+      "services.web.image",
+      "services.web.volumes[0]",
+    ],
+  },
   "landofile.local-override-git": {
     stages: ["fragment"],
     severities: ["warning"],
@@ -535,7 +547,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["load"],
     severities: ["error"],
     summary:
-      "A `${secret:...}` reference outside a site that binds secrets. Landofile loads report it as the `reason` of `landofile.load`.",
+      "A `${secret:...}` reference outside every secret binding site and the command text of a tooling task, tooling var, or event step. Landofile loads report it as the `reason` of `landofile.load`.",
     examplePaths: ["services.web.command"],
   },
 } as const satisfies Readonly<Record<string, ConfigLintRuleDescriptor>>;

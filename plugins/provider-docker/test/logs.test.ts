@@ -184,8 +184,9 @@ describe("provider-docker logs", () => {
 
     expect(logs.map((chunk) => chunk.line)).toEqual(["discovered"]);
     expect(fake.calls.some((call) => call.path.startsWith("/containers/json?"))).toBe(true);
+    // The discovered container is addressed by its id, never by a name another container may reuse.
     expect(fake.calls.find((call) => call.path.includes("/logs?"))?.path).toContain(
-      "/containers/lando-myapp--web/logs?",
+      "/containers/lando-myapp--web-id/logs?",
     );
     expect(fake.calls.find((call) => call.path.includes("/logs?"))?.path).toContain("tail=20");
   });
@@ -204,8 +205,8 @@ describe("provider-docker logs", () => {
     if (Exit.isFailure(exit)) {
       const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
       expect(error).toBeInstanceOf(ProviderUnavailableError);
+      expect(error).toMatchObject({ providerId: "docker", operation: "logs" });
       expect(error?.message).not.toContain("does not implement");
-      expect(error?.message).toContain("Container for app");
     }
   });
 });
