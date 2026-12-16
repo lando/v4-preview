@@ -117,7 +117,7 @@ export const NARROW_TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
 
 const promptRequest = (type: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   prompt: { name: "answer", type, message: "Choose a flavor", ...extra },
-  mode: type === "confirm" ? "confirm" : "normal",
+  mode: "normal",
   ...(type === "select"
     ? {
         choices: [
@@ -146,15 +146,40 @@ interface PromptFixture {
   readonly request: Record<string, unknown>;
 }
 
-/** Prompt-chrome fixtures for rendered controls; secrets and confirmations use the line reader. */
+/** Prompt-chrome fixtures for rendered controls; secrets stay on the line reader. */
 export const PROMPT_FIXTURES: ReadonlyArray<PromptFixture> = [
   { id: "prompt.text", request: promptRequest("text", { default: "myapp" }) },
   { id: "prompt.number", request: promptRequest("number", { default: 8080 }) },
   { id: "prompt.path", request: promptRequest("path") },
   { id: "prompt.editor", request: promptRequest("editor") },
   { id: "prompt.select", request: promptRequest("select") },
+  { id: "prompt.confirm", request: promptRequest("confirm", { default: false }) },
   { id: "prompt.multiselect", request: multiselectRequest() },
   { id: "prompt.multiselect-checked", request: multiselectRequest("1,3") },
+  {
+    id: "prompt.wizard-confirm",
+    request: {
+      prompt: {
+        name: "testing",
+        type: "confirm",
+        message: "Add PHPUnit and browser testing?",
+        default: false,
+      },
+      mode: "normal",
+      defaultRaw: "false",
+      step: {
+        index: 7,
+        total: 8,
+        canGoBack: true,
+        header: "Drupal CMS",
+        summary: [
+          { label: "App name", value: "my-site" },
+          { label: "PHP version", value: "8.4" },
+          { label: "Web server", value: "nginx" },
+        ],
+      },
+    },
+  },
 ];
 
 /** Narrow (40-column) prompt fixtures: ASCII title and a Korean+emoji title that must stay visible and within width. */

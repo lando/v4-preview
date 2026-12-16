@@ -105,6 +105,10 @@ export interface InteractionServiceDeps {
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly chrome?: CollectPromptsOptions["chrome"];
+  readonly header?: CollectPromptsOptions["header"];
+  readonly context?: CollectPromptsOptions["context"];
+  /** Mark standalone confirmations as contextual so drivers that cannot paint inline decline them. */
+  readonly contextualConfirm?: boolean;
 };
 
 const isTtyStdin = (stdin: NodeJS.ReadableStream): boolean =>
@@ -253,6 +257,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
           const rawModeBefore = readRawMode(stdin);
           const io = buildIo(rendererOption, host, signal);
           const driver = collect.interactiveDriver;
+          const openSession = driver?.openSession;
           const activeCollect: Omit<CollectPromptsOptions, "io"> =
             driver === undefined
               ? collect
@@ -261,6 +266,8 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
                   interactiveDriver: {
                     readRaw: (request) => driver.readRaw(request, signal),
                     ...(driver.declines === undefined ? {} : { declines: driver.declines }),
+                    ...(driver.supportsOmission === true ? { supportsOmission: true } : {}),
+                    ...(openSession === undefined ? {} : { openSession: () => openSession(signal) }),
                   },
                 };
           let settled = false;
@@ -332,6 +339,9 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       options?.answersFile === undefined ? undefined : resolve(cwd, options.answersFile);
     const internal = options as InternalPromptBatchOptions | undefined;
     const chrome = internal?.chrome;
+    const header = internal?.header;
+    const context = internal?.context;
+    const contextualConfirm = internal?.contextualConfirm === true;
     const fromFile =
       answersFilePath === undefined
         ? {}
@@ -359,6 +369,9 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       nonInteractive: gate.nonInteractive,
       cwd,
       ...(chrome === undefined ? {} : { chrome }),
+      ...(header === undefined ? {} : { header }),
+      ...(context === undefined ? {} : { context }),
+      ...(contextualConfirm ? { contextualConfirm: true } : {}),
       ...(driver === undefined ? {} : { interactiveDriver: driver }),
     };
     const engine = runEngine(collect, rendererOption, host);
@@ -376,7 +389,10 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
 
   const prompt = Effect.fn("InteractionService.prompt")(
     (spec: PromptSpec): Effect.Effect<SdkPromptAnswer, InteractionError> =>
-      runBatch([spec], undefined).pipe(Effect.map((answers) => answers[spec.name] as SdkPromptAnswer)),
+      runBatch(
+        [spec],
+        spec.type === "confirm" ? ({ contextualConfirm: true } as InternalPromptBatchOptions) : undefined,
+      ).pipe(Effect.map((answers) => answers[spec.name] as SdkPromptAnswer)),
   );
 
   const confirm = Effect.fn("InteractionService.confirm")(
@@ -388,7 +404,9 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
         message: spec.message,
         ...(spec.default === undefined ? {} : { default: spec.default }),
       };
-      return runBatch([promptSpec], spec).pipe(Effect.map((answers) => answers[name] === true));
+      return runBatch([promptSpec], { ...spec, contextualConfirm: true } as InternalPromptBatchOptions).pipe(
+        Effect.map((answers) => answers[name] === true),
+      );
     },
   );
 

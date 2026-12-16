@@ -156,13 +156,24 @@ export interface RendererIO extends RendererNarrationIO {
   readonly stdoutColumns?: number | undefined;
 }
 
+export interface InteractivePromptSession {
+  readonly readRaw: (request: unknown, signal?: AbortSignal) => Promise<string>;
+  readonly close: () => Promise<void>;
+}
+
 export interface InteractivePromptDriver {
   readonly readRaw: (request: unknown, signal?: AbortSignal) => Promise<string>;
   /**
-   * Prompt types the driver never renders. A batch holding one of them is asked through line
-   * input as a whole, so the driver and line input never read stdin in the same batch.
+   * Prompt types (or prompt type + rendering mode pairs, such as contextual
+   * `"confirm"` mode) the driver never renders. A batch holding one of them is
+   * asked through line input as a whole, so the driver and line input never
+   * read stdin in the same batch.
    */
-  readonly declines?: (promptType: string) => boolean;
+  readonly declines?: (promptType: string, mode?: string) => boolean;
+  /** True when the driver can represent omitted optional answers for select and confirm prompts. */
+  readonly supportsOmission?: boolean;
+  /** Open one renderer session shared across all prompts in a batch so transitions do not flicker. */
+  readonly openSession?: (signal?: AbortSignal) => Promise<InteractivePromptSession>;
 }
 
 /**
