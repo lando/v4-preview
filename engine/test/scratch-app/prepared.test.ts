@@ -41,6 +41,7 @@ import { execApp } from "../../src/operations/exec.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
+import { projectExposureApprovalLayer } from "../../src/project-approval/exposure.ts";
 import { admitScratchConfigSource, pinScratchConfigWorkspace } from "../../src/scratch-app/config-source.ts";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { scratchRuntime } from "../../src/scratch-app/service.ts";
@@ -646,99 +647,114 @@ test.each(["invalid wire", "denied source", "shared storage"] as const)(
   },
 );
 
-test.each(["source only", "mount roots only", "independent mount grant", "built plan swap"] as const)(
-  "config mounts require independent admission (%s)",
-  async (at) => {
-    await withStartupFixture(
-      { inspect: running },
-      async (f) => {
-        const runtime = configMover(f);
-        const external = join(f.sourceRoot, "keep.txt");
-        const exit = await Effect.runPromiseExit(
-          Effect.gen(function* () {
-            const mover = Context.get(yield* Layer.build(runtime), DataMover);
-            const scratch = scratchRuntime.pipe(Effect.provideService(DataMover, mover));
-            const { acquireConfig } = yield* at === "built plan swap"
-              ? scratch.pipe(
-                  Effect.provideService(BuildOrchestrator, {
-                    buildApp: () => Effect.die("Unexpected buildApp"),
-                    build: (plan) =>
-                      Effect.succeed({
-                        ...plan,
-                        services: Object.fromEntries(
-                          Object.entries(plan.services).map(([key, service]) => [
-                            key,
-                            {
-                              ...service,
-                              mounts: service.mounts.map((mount) =>
-                                mount.type === "bind" ? { ...mount, source: external } : mount,
-                              ),
-                            },
-                          ]),
-                        ),
-                      }),
-                  }),
-                )
-              : scratch;
-            const { handle } = yield* acquireConfig(
-              {
-                name: "prepared",
-                config:
-                  at === "built plan swap"
-                    ? configWire
-                    : {
-                        ...configWire,
-                        services: { web: { ...configWire.services.web, mounts: [`${external}:/external`] } },
-                      },
-                sourceRoot: f.sourceRoot,
-              },
-              {
-                ...noMountAuthority,
-                sourceRoots: [AbsolutePath.make(f.root)],
-                allowAbsoluteMounts: at === "independent mount grant",
-                mountRoots: at === "source only" || at === "built plan swap" ? [] : [f.sourceRoot],
-              },
-            );
-            return handle;
-          }).pipe(
-            Effect.provideService(HostExecutionDefaults, { cwd: f.sourceRoot, env: {}, platform: "linux" }),
-            Effect.scoped,
-            Effect.provide(invocation),
-            Effect.provide(f.dependencies),
-          ),
-        );
-        if (at === "independent mount grant") {
-          expect(exit._tag).toBe("Success");
-          expect(f.applied).toHaveLength(1);
-          expect(f.applied[0]?.services[ServiceName.make("web")]?.mounts).toContainEqual(
-            expect.objectContaining({
-              type: "bind",
-              source: external,
-              target: "/external",
-            }),
+test.each([
+  "source only",
+  "mount roots only",
+  "mount grant without project approval",
+  "independent mount and project grants",
+  "built plan swap",
+] as const)("config mounts require independent admission (%s)", async (at) => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      const runtime = configMover(f);
+      const external = join(f.sourceRoot, "keep.txt");
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(runtime), DataMover);
+          const scratch = scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+          const { acquireConfig } = yield* at === "built plan swap"
+            ? scratch.pipe(
+                Effect.provideService(BuildOrchestrator, {
+                  buildApp: () => Effect.die("Unexpected buildApp"),
+                  build: (plan) =>
+                    Effect.succeed({
+                      ...plan,
+                      services: Object.fromEntries(
+                        Object.entries(plan.services).map(([key, service]) => [
+                          key,
+                          {
+                            ...service,
+                            mounts: service.mounts.map((mount) =>
+                              mount.type === "bind" ? { ...mount, source: external } : mount,
+                            ),
+                          },
+                        ]),
+                      ),
+                    }),
+                }),
+              )
+            : scratch;
+          const { handle } = yield* acquireConfig(
+            {
+              name: "prepared",
+              config:
+                at === "built plan swap"
+                  ? configWire
+                  : {
+                      ...configWire,
+                      services: { web: { ...configWire.services.web, mounts: [`${external}:/external`] } },
+                    },
+              sourceRoot: f.sourceRoot,
+            },
+            {
+              ...noMountAuthority,
+              sourceRoots: [AbsolutePath.make(f.root)],
+              allowAbsoluteMounts:
+                at === "independent mount and project grants" || at === "mount grant without project approval",
+              mountRoots: at === "source only" || at === "built plan swap" ? [] : [f.sourceRoot],
+            },
           );
-          expect(f.destroyed).toHaveLength(1);
-        } else {
-          expect(failureOf(exit)).toMatchObject({
-            _tag: "ScratchAppError",
-            operation: "acquire",
-            message: expect.stringContaining("mount"),
-          });
-          expect(f.applied).toHaveLength(0);
-          expect(f.destroyed).toHaveLength(at === "built plan swap" ? 1 : 0);
-        }
-        expect(f.entries.size).toBe(0);
-        const scratchDir = join(f.root, "scratch");
-        // The lifecycle lock may keep its own directory, but no instance directory survives.
-        expect((await readdir(scratchDir)).filter((name) => name.startsWith("scratch-prepared-"))).toEqual(
-          [],
+          return handle;
+        }).pipe(
+          Effect.provideService(HostExecutionDefaults, { cwd: f.sourceRoot, env: {}, platform: "linux" }),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(
+            at === "independent mount and project grants"
+              ? projectExposureApprovalLayer(undefined, ({ items }) =>
+                  Effect.succeed(items.every(({ kind }) => kind === "bind-mount")),
+                )
+              : Layer.empty,
+          ),
+          Effect.provide(f.dependencies),
+        ),
+      );
+      if (at === "independent mount and project grants") {
+        expect(exit._tag).toBe("Success");
+        expect(f.applied).toHaveLength(1);
+        expect(f.applied[0]?.services[ServiceName.make("web")]?.mounts).toContainEqual(
+          expect.objectContaining({
+            type: "bind",
+            source: external,
+            target: "/external",
+          }),
         );
-        expect(await readFile(external, "utf8")).toBe("source survives");
-      },
-      { planner },
-    );
-  },
-);
+        expect(f.destroyed).toHaveLength(1);
+      } else if (at === "mount grant without project approval") {
+        expect(failureOf(exit)).toMatchObject({
+          _tag: "ScratchAppError",
+          cause: { _tag: "HostApprovalRequiredError" },
+        });
+        expect(f.applied).toHaveLength(0);
+      } else {
+        expect(failureOf(exit)).toMatchObject({
+          _tag: "ScratchAppError",
+          operation: "acquire",
+          message: expect.stringContaining("mount"),
+        });
+        expect(f.applied).toHaveLength(0);
+        expect(f.destroyed).toHaveLength(at === "built plan swap" ? 1 : 0);
+      }
+      expect(f.entries.size).toBe(0);
+      const scratchDir = join(f.root, "scratch");
+      // The lifecycle lock may keep its own directory, but no instance directory survives.
+      expect((await readdir(scratchDir)).filter((name) => name.startsWith("scratch-prepared-"))).toEqual([]);
+      expect(await readFile(external, "utf8")).toBe("source survives");
+    },
+    { planner },
+  );
+});
 
 test.each([
   "admitted",
@@ -920,6 +936,13 @@ test.each([
           Effect.provideService(RuntimeCwd, AbsolutePath.make(cwd)),
           Effect.scoped,
           Effect.provide(invocation),
+          Effect.provide(
+            admitted || mode === "prepare replaces destination"
+              ? projectExposureApprovalLayer(undefined, ({ items }) =>
+                  Effect.succeed(items.every(({ kind }) => kind === "bind-mount")),
+                )
+              : Layer.empty,
+          ),
           Effect.provide(f.dependencies),
         ),
       );
