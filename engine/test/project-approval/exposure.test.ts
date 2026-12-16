@@ -259,19 +259,25 @@ test("template enrollment requires an exact affirmative decision and durable dec
       source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },
       target: { canonicalDestination: root, mode: "new", occupancy: "missing-or-empty" },
       authority: { kind: "resolved", fingerprint: review.fingerprint },
-      actions: { steps: [{ kind: "lando" }], environments: [], hostExposures: ["container-security"] },
+      actions: { steps: [{ kind: "lando" }], environments: [], hostExposures: review.hostExposures },
     };
     const prompt = decideTemplateConsent(scope, { canPrompt: true });
     if (prompt.kind !== "prompt") throw new Error("Expected a scope-bound template consent prompt");
     const affirmative = decideTemplateConsent(scope, {
       request: { kind: "review", binding: prompt.binding, accepted: true },
     });
+    const incomplete = { ...scope, actions: { ...scope.actions, hostExposures: ["another exposure"] } };
+    expect(
+      decideTemplateConsent(incomplete, {
+        request: { kind: "review", binding: prompt.binding, accepted: true },
+      }),
+    ).toMatchObject({ kind: "deny", reason: "review-changed" });
     const paths = makeLandoPaths({ userDataRoot: join(temp, "private") });
-    const enroll = (consent = affirmative) =>
+    const enroll = (consent = affirmative, currentScope = scope) =>
       enrollTemplateProjectExposures({
         review,
         consent,
-        scope,
+        scope: currentScope,
         committedLandofile: landofile,
       }).pipe(Effect.provideService(StateStore, store));
     const receive = recheckProjectExposure(plan, "lookup-only").pipe(
@@ -284,6 +290,10 @@ test("template enrollment requires an exact affirmative decision and durable dec
       );
 
     expect((await Effect.runPromise(Effect.flip(enroll())))._tag).toBe("HostApprovalRequiredError");
+    const wrongDisplay = decideTemplateConsent(incomplete, { request: { kind: "trust" } });
+    expect((await Effect.runPromise(Effect.flip(underLock(enroll(wrongDisplay, incomplete)))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
     expect((await Effect.runPromise(Effect.flip(underLock(enroll({ ...affirmative })))))._tag).toBe(
       "HostApprovalRequiredError",
     );

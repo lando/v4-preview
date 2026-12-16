@@ -51,6 +51,7 @@ export const rememberScratchInfrastructureMounts = Effect.fnUntraced(function* (
     !isCanonicalScratchId(plan.id) ||
     managedRoot.root !== plan.root ||
     mounts.length === 0 ||
+    new Set(mounts.map(({ sourcePin }) => sourcePin.root)).size !== mounts.length ||
     new Set(mounts.map(({ role }) => role)).size !== mounts.length
   )
     return yield* failure;
@@ -61,6 +62,7 @@ export const rememberScratchInfrastructureMounts = Effect.fnUntraced(function* (
       mount.readOnly !== (role === "template-source") ||
       mount.createHostPath !== false ||
       mount.realization !== "passthrough" ||
+      mount.origin !== "authored" ||
       mount.role !== undefined ||
       (mount.includes?.length ?? 0) !== 0 ||
       !exactMount(plan, service, mount)

@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
-import { extname } from "node:path";
+import { mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -72,77 +73,93 @@ const bundleReviewedSource = (
   closure: AuthorClosure,
   files: ReadonlyMap<string, Buffer>,
 ) =>
-  Effect.tryPromise({
-    try: async () => {
-      const physical = new Map(closure.observations.map(({ path, physical }) => [path, physical]));
-      const targets = new Map(
-        closure.edges.map(({ importer, mode, specifier, target }) => [
-          JSON.stringify([physical.get(importer) ?? importer, mode, specifier]),
-          physical.get(target) ?? target,
-        ]),
-      );
-      const result = await Bun.build({
-        root,
-        entrypoints: [entry],
-        format: "esm",
-        target: "bun",
-        plugins: [
-          {
-            name: "lando-reviewed-project-modules",
-            setup(build) {
-              build.onResolve({ filter: /.*/u }, ({ importer, kind, path }) => {
-                if (importer === "" && path === entry) return { path: entry, namespace: "reviewed" };
-                if (Object.hasOwn(hostModules, path)) return { path, external: true };
-                const mode = kind === "require-call" || kind === "require-resolve" ? "require" : "import";
-                const target = targets.get(JSON.stringify([importer, mode, path]));
-                if (target === undefined || !files.has(target))
-                  throw new Error("The requested module is outside the reviewed graph");
-                return { path: target, namespace: "reviewed" };
-              });
-              build.onLoad({ filter: /.*/u, namespace: "reviewed" }, ({ path }) => {
-                const contents = files.get(path)?.toString("utf8");
-                const ext = extname(path);
-                const loader =
-                  ext === ".json" || ext === ".jsx" || ext === ".tsx"
-                    ? ext.slice(1)
-                    : /\.[cm]?ts$/u.test(ext)
-                      ? "ts"
-                      : /\.[cm]?js$/u.test(ext)
-                        ? "js"
-                        : undefined;
-                if (
-                  contents === undefined ||
-                  loader === undefined ||
-                  /\bmacro\b|\bimport\s*\.\s*meta\b/u.test(contents)
-                )
-                  throw new Error("The reviewed module cannot be loaded from an in-memory snapshot");
-                return { contents, loader: loader as "json" | "jsx" | "tsx" | "ts" | "js" };
-              });
-            },
-          },
-        ],
-      });
-      const [output, ...others] = result.outputs;
-      if (!result.success || output === undefined || others.length !== 0)
-        throw new Error("Invalid snapshot build");
-      const content = await output.text();
-      const imports = new Bun.Transpiler({ loader: "js" }).scanImports(content);
-      if (
-        /\b(?:import|require)\s*(?:\/\*|\/\/|\()/u.test(content) ||
-        imports.some(({ path, kind }) => kind === "require-call" || !Object.hasOwn(hostModules, path))
-      )
-        throw new Error("The snapshot still requires unverified module resolution");
-      return content;
-    },
-    catch: () =>
-      discoveryFailure(
-        new DiscoveryRefusal({
-          reason: "unsupported",
-          path: entry,
-          rule: "module graph cannot be evaluated from the reviewed snapshot",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const compilerRoot = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () => mkdtemp(join(tmpdir(), "lando-snapshot-compiler-")),
+          catch: discoveryFailure,
         }),
-      ),
-  });
+        (directory) =>
+          Effect.promise(() => rm(directory, { recursive: true, force: true }).catch(() => undefined)),
+      );
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const tsconfig = join(compilerRoot, "tsconfig.json");
+          await Bun.write(tsconfig, "{}");
+          const physical = new Map(closure.observations.map(({ path, physical }) => [path, physical]));
+          const targets = new Map(
+            closure.edges.map(({ importer, mode, specifier, target }) => [
+              JSON.stringify([physical.get(importer) ?? importer, mode, specifier]),
+              physical.get(target) ?? target,
+            ]),
+          );
+          const result = await Bun.build({
+            root,
+            entrypoints: [entry],
+            format: "esm",
+            target: "bun",
+            env: "disable",
+            tsconfig,
+            plugins: [
+              {
+                name: "lando-reviewed-project-modules",
+                setup(build) {
+                  build.onResolve({ filter: /.*/u }, ({ importer, kind, path }) => {
+                    if (importer === "" && path === entry) return { path: entry, namespace: "reviewed" };
+                    if (Object.hasOwn(hostModules, path)) return { path, external: true };
+                    const mode = kind === "require-call" || kind === "require-resolve" ? "require" : "import";
+                    const target = targets.get(JSON.stringify([importer, mode, path]));
+                    if (target === undefined || !files.has(target))
+                      throw new Error("The requested module is outside the reviewed graph");
+                    return { path: target, namespace: "reviewed" };
+                  });
+                  build.onLoad({ filter: /.*/u, namespace: "reviewed" }, ({ path }) => {
+                    const contents = files.get(path)?.toString("utf8");
+                    const ext = extname(path);
+                    const loader =
+                      ext === ".json" || ext === ".jsx" || ext === ".tsx"
+                        ? ext.slice(1)
+                        : /\.[cm]?ts$/u.test(ext)
+                          ? "ts"
+                          : /\.[cm]?js$/u.test(ext)
+                            ? "js"
+                            : undefined;
+                    if (
+                      contents === undefined ||
+                      loader === undefined ||
+                      /\bmacro\b|\bimport\s*\.\s*meta\b/u.test(contents)
+                    )
+                      throw new Error("The reviewed module cannot be loaded from an in-memory snapshot");
+                    return { contents, loader: loader as "json" | "jsx" | "tsx" | "ts" | "js" };
+                  });
+                },
+              },
+            ],
+          });
+          const [output, ...others] = result.outputs;
+          if (!result.success || output === undefined || others.length !== 0)
+            throw new Error("Invalid snapshot build");
+          const content = await output.text();
+          const imports = new Bun.Transpiler({ loader: "js" }).scanImports(content);
+          if (
+            /\b(?:import|require)\s*(?:\/\*|\/\/|\()/u.test(content) ||
+            imports.some(({ path, kind }) => kind === "require-call" || !Object.hasOwn(hostModules, path))
+          )
+            throw new Error("The snapshot still requires unverified module resolution");
+          return content;
+        },
+        catch: () =>
+          discoveryFailure(
+            new DiscoveryRefusal({
+              reason: "unsupported",
+              path: entry,
+              rule: "module graph cannot be evaluated from the reviewed snapshot",
+            }),
+          ),
+      });
+    }),
+  );
 
 /** Collect literal source and resolution inputs without invoking the author module loader. */
 export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
@@ -152,7 +169,13 @@ export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
 ) {
   const canonicalRoot = yield* Effect.tryPromise({ try: () => realpath(appRoot), catch: discoveryFailure });
   const closure = yield* discoverAuthorClosure(
-    { appRoot, tsLayers: selected.map(({ filePath }) => filePath), explicitExcludes: [], omittedLayers: [] },
+    {
+      appRoot,
+      tsLayers: selected.map(({ filePath }) => filePath),
+      explicitExcludes: [],
+      omittedLayers: [],
+      scanOnly: true,
+    },
     runner,
   );
   const files = yield* readCoveredFiles(closure);
@@ -169,7 +192,7 @@ export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
     }),
   );
   const digest = sha256Hex(
-    canonicalJson(["lando-typescript-approval", 2, sources, hashes, closure.edges, closure.links]),
+    canonicalJson(["lando-typescript-approval", 3, sources, hashes, closure.edges, closure.links]),
   );
   const verifyUnchanged = Effect.gen(function* () {
     yield* Effect.tryPromise({

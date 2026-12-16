@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,6 +10,7 @@ import {
   verifyAuthorClosure,
   withVerifiedAuthorEdges,
 } from "../src/author-dependency-closure.ts";
+import { scanAuthorImports } from "../src/author-imports.ts";
 import { prepareLandofileSource } from "../src/source.ts";
 import { readSourceFile } from "../src/source-file.ts";
 import { loadLandofileTs } from "../src/ts-loader.ts";
@@ -17,6 +18,19 @@ import {
   AuthorizeProjectTypeScript,
   prepareTypeScriptApprovalContent,
 } from "../src/typescript-approval-content.ts";
+
+test("pre-approval JSX discovery scans without transforming the source", () => {
+  const transform = spyOn(Bun.Transpiler.prototype, "transformSync").mockImplementation(() => {
+    throw new Error("Pre-approval discovery invoked the transformer");
+  });
+  try {
+    const imports = scanAuthorImports("fixture.tsx", 'import "./inert.ts"; export default <div />;', true);
+    expect(imports).toContainEqual({ specifier: "./inert.ts", mode: "import" });
+    expect(transform).not.toHaveBeenCalled();
+  } finally {
+    transform.mockRestore();
+  }
+});
 
 const runner: typeof ProcessRunner.Service = {
   run: (options) =>

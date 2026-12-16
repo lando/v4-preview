@@ -25,12 +25,17 @@ export const authorTranspiler = (filePath: string): Bun.Transpiler => {
   return new Bun.Transpiler({ loader });
 };
 
-export const scanAuthorImports = (file: string, content: string): readonly AuthorImport[] => {
+export const scanAuthorImports = (
+  file: string,
+  content: string,
+  scanOnly = false,
+): readonly AuthorImport[] => {
   const transpiler = authorTranspiler(file);
   // Bun's fast JSX scan reports synthetic React requires even for a local classic factory.
-  const imports = /\.[jt]sx$/iu.test(file)
-    ? new Bun.Transpiler({ loader: "js" }).scanImports(transpiler.transformSync(content))
-    : transpiler.scanImports(content);
+  const imports =
+    !scanOnly && /\.[jt]sx$/iu.test(file)
+      ? new Bun.Transpiler({ loader: "js" }).scanImports(transpiler.transformSync(content))
+      : transpiler.scanImports(content);
   return imports.map(({ path, kind }) => ({
     specifier: path,
     mode: kind === "require-call" || kind === "require-resolve" ? "require" : "import",

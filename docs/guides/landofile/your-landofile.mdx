@@ -809,7 +809,8 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
     <Hidden reason="Read-only entry points must refuse before evaluating an unapproved TypeScript layer">
       <Step name="refuse-unapproved-typescript">
         <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
-        <Verify command="lando help --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+        <Verify command="lando help --format=json" expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+        <Verify command="lando help unknown-approval-fixture --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
         <Verify command="lando unknown-approval-fixture --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
       </Step>
     </Hidden>

@@ -89,6 +89,7 @@ export type TemplateTrustReason =
 
 type TemplateConsentBinding = Pick<TemplateConsentScope, "source" | "target"> & {
   readonly actionFingerprint: string;
+  readonly hostExposures: readonly string[];
 };
 
 type TemplateConsentRequest =
@@ -148,6 +149,7 @@ export function templateConsentCovers(
         source: expected.source,
         target: expected.target,
         actionFingerprint: expected.authority.fingerprint,
+        hostExposures: expected.actions.hostExposures,
       },
       true,
     )
@@ -195,6 +197,7 @@ export function decideTemplateConsent(
     source: scope.source,
     target: scope.target,
     actionFingerprint: scope.authority.fingerprint,
+    hostExposures: scope.actions.hostExposures,
   };
   if (request?.kind === "review") {
     if (!Bun.deepEquals(request.binding, binding, true))

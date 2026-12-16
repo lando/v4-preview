@@ -6,6 +6,7 @@ import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -38,6 +39,7 @@ type TemplateFinalFile = {
 interface PreparedTemplateExposure {
   readonly fingerprint: string;
   readonly locations: readonly Pick<Exposure, "kind" | "file" | "path">[];
+  readonly hostExposures: readonly string[];
 }
 
 const templateExposureReviews = new WeakMap<
@@ -160,7 +162,10 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
     finalFiles,
     grants,
   ]);
-  const review = Object.freeze({ fingerprint, locations });
+  const hostExposures = Object.freeze(
+    locations.map(({ kind, file, path }) => escapeDiagnosticText(`${kind}: ${file}#${JSON.stringify(path)}`)),
+  );
+  const review = Object.freeze({ fingerprint, locations, hostExposures });
   templateExposureReviews.set(review, {
     canonicalRoot: root,
     baseFingerprint: input.actionFingerprint,
@@ -184,7 +189,8 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
     pending.canonicalRoot !== root ||
     input.scope.authority.kind !== "resolved" ||
     input.scope.authority.fingerprint !== input.review.fingerprint ||
-    input.scope.actions.hostExposures.length === 0 ||
+    input.review.hostExposures.length === 0 ||
+    !Bun.deepEquals(input.review.hostExposures, input.scope.actions.hostExposures, true) ||
     !templateConsentCovers(input.consent, input.scope)
   )
     return yield* refusal;
