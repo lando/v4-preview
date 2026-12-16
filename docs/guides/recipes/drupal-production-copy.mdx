@@ -222,6 +222,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --yes
     <Hidden reason="Stand in for the pull-prod task: the documented steps with the ssh pipe replaced by the production dump stand-in">
       <Step name="pull-prod-task">
         <Run command={`lando app:config:set tooling.pull-prod '{"service":":host","description":"Copy the production database and scrub it","cmds":["lando exec appserver -- cat /tmp/prod.sql.gz | lando db:import - --yes","lando drush config:set system.mail interface.default php_mail --yes","lando drush config:set automated_cron.settings interval 0 --yes","lando drush sql:sanitize --yes","lando drush sql:query \\"TRUNCATE app_leads\\"","lando drush updatedb --yes","lando drush cache:rebuild"]}' --type json`} />
+        <Run command="lando app:trust --format=json" />
       </Step>
     </Hidden>
     <Step name="pull-again">
