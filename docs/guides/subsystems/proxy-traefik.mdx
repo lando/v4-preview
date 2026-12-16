@@ -177,7 +177,7 @@ lando restart
 lando info
 ```
 
-Use a plain DNS domain like `lndo.test`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. The last label cannot be a number: browsers read `web.lndo.123` as an IPv4 address and reject or rewrite it, so `lndo.123` is refused. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Preview validation without writing with `--dry-run`:
+Use a plain DNS domain like `lndo.test` or `localhost`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. The last label cannot be a number: browsers read `web.lndo.123` as an IPv4 address and reject or rewrite it, so `lndo.123` is refused. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Single-label domains such as `localhost` work for HTTPS: Lando issues the router's default certificate for `localhost` and `traefik.localhost` without a wildcard SAN, and each app gets certificates for its exact routes (such as `app.localhost` or `web.myapp.localhost`) and multi-label wildcards (such as `*.myapp.localhost`). Single-label wildcards such as `*.localhost` remain HTTP-only. Preview validation without writing with `--dry-run`:
 
 ```sh
 lando config set proxy.defaultDomain lndo.site:8080 --dry-run --format=json
@@ -287,6 +287,13 @@ Lando starts the proxy. Do not launch Traefik yourself.
     <Step name="validate-domain-without-writing">
       <Run command="lando config set proxy.defaultDomain lndo.site:8080 --dry-run --format=json" expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "\\[\\W*proxy\\W+defaultDomain\\W*\\]" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="accept-localhost-default-domain" render={false} reason="Verify single-label proxy.defaultDomain such as localhost validates cleanly">
+    <Step name="validate-localhost-without-writing">
+      <Run command="lando config set proxy.defaultDomain localhost --dry-run --format=json" />
+      <Verify command="lando config set proxy.defaultDomain localhost --dry-run --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
   </Scenario>
 

@@ -243,7 +243,7 @@ test("plans and lowers self and peer route facts beside the container port", () 
 
 test.each([
   { kind: "user", enabled: true, reason: /no route/ },
-  { kind: "user", hostname: "*.test", enabled: true, reason: /wildcard/ },
+  { kind: "user", hostname: "*.demo.test", enabled: true, reason: /wildcard/ },
   { kind: "user", hostname: "web.test", enabled: false, reason: /disabled/ },
   { kind: "global", hostname: "web.test", enabled: true, reason: /global/ },
 ] as const)("locates unavailable public URL bindings ($reason)", (row) =>

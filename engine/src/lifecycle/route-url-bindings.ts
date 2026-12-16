@@ -18,6 +18,7 @@ import {
   routeUrlScheme,
 } from "../operations/connection-url.ts";
 import { routeUrlConsumers } from "../planner/route-url-validation.ts";
+import { partitionServableRetainedRoutes } from "./route-withdrawal.ts";
 
 const preparedRouteUrls = Symbol("PreparedRouteUrls");
 export interface PreparedRouteUrls {
@@ -84,7 +85,11 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
   if (first === undefined) return undefined;
   const { router } = input;
   if (router?.routeAuthorities === undefined) return yield* unsupported(first);
-  const available = yield* router.routeAuthorities(input.routes);
+  const { servable: routes } = partitionServableRetainedRoutes(
+    input.routes,
+    new Set(Object.keys(input.plan.services)),
+  );
+  const available = yield* router.routeAuthorities(routes);
   const known = new Set([
     ...Object.keys(input.appliedPlan?.services ?? {}),
     ...Object.keys(input.plan.services),
@@ -92,7 +97,7 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
   const authorities = new Map<string, ProxyAuthority>();
   const facts = new Map<string, RouteFacts>();
   for (const service of targets) {
-    const route = known.has(service) ? primaryConcreteRoute(input.routes, service) : undefined;
+    const route = known.has(service) ? primaryConcreteRoute(routes, service) : undefined;
     if (route === undefined) {
       if (input.retainedTargets?.has(service)) continue;
       return yield* noRoute(service);
@@ -105,7 +110,7 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
     authorities.set(service, authorized.authority);
     facts.set(service, authorized.facts);
   }
-  return { [preparedRouteUrls]: true, routes: input.routes, authorities, facts } satisfies PreparedRouteUrls;
+  return { [preparedRouteUrls]: true, routes, authorities, facts } satisfies PreparedRouteUrls;
 });
 
 export const lowerRouteUrls = <P extends AppPlanBase>(
