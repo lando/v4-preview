@@ -78,6 +78,7 @@ import {
 import { matchLandoFlag } from "./lando-flags";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
+import { projectApprovalPromptEligible } from "./project-approval-interaction";
 import { runBuiltInCommand } from "./run-built-in-command";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
@@ -174,18 +175,17 @@ const runCompiledCli = async (
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
-  let { context } = invocation;
-  if (context.reserveProjectApprovalPrompt === undefined) {
-    let asked = false;
-    context = {
-      ...context,
-      reserveProjectApprovalPrompt: () => {
-        if (asked) return false;
-        asked = true;
-        return true;
-      },
-    };
-  }
+  const reserve = invocation.context.reserveProjectApprovalPrompt;
+  let promptEligible = true;
+  let asked = false;
+  let context = {
+    ...invocation.context,
+    reserveProjectApprovalPrompt: () => {
+      if (!promptEligible || asked || reserve?.() === false) return false;
+      asked = true;
+      return true;
+    },
+  };
   if (signal?.aborted) return;
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
@@ -366,6 +366,7 @@ const runCompiledCli = async (
   const selections: CliOutputSelection = suppressProtocolLogs
     ? { ...resolvedSelections, logLevel: "none" }
     : resolvedSelections;
+  promptEligible = projectApprovalPromptEligible(selections, tokens.argv);
   state.selections = selections;
 
   await withCliOutputSelections(

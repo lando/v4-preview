@@ -6,7 +6,7 @@ import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, AppId, PortablePath } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, PathsService, StateStore } from "@lando/sdk/services";
+import { EnvironmentValueResolver, InteractionService, PathsService, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -14,7 +14,13 @@ import { Effect } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
-import { type RootPin, pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
+import {
+  ProjectApprovalWrites,
+  ReserveProjectApprovalPrompt,
+  type RootPin,
+  pinProjectApprovalRoot,
+} from "../../src/project-approval/authorize.ts";
+import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import {
   admitProjectExposures,
   enrollTemplateProjectExposures,
@@ -84,6 +90,73 @@ test("review distinguishes ordinary bind mounts from external sources and privil
     if (changed._tag === "HostApprovalRequiredError") expect(changed.items[0]?.kind).toBe("bind-mount");
   } finally {
     await rm(temp, { force: true, recursive: true });
+  }
+});
+
+test("unattended event and container security reviews deny without prompting or recording approval", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-unattended-exposures-")));
+  const file = join(root, ".lando.yml");
+  let prompts = 0;
+  let writes = 0;
+  try {
+    await Bun.write(file, "name: unattended-exposure\nservices:\n  web:\n    type: lando\n");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const authorizeEvent = yield* requireProjectEvent;
+        if (authorizeEvent === undefined) return yield* Effect.die("missing event approval policy");
+        const eventRefusal = yield* Effect.flip(
+          authorizeEvent({
+            appRoot: root,
+            file,
+            event: "pre-start",
+            index: 0,
+            step: { cmd: ":", service: ":host" },
+          }),
+        );
+        expect(eventRefusal.items[0]?.kind).toBe("event-command");
+
+        for (const [key, value] of [
+          ["privileged", true],
+          ["cap_add", ["NET_BIND_SERVICE"]],
+          ["devices", ["/dev/inert-fixture:/dev/inert-fixture"]],
+        ] as const) {
+          const plan = makeAppPlanFixture({
+            root: AbsolutePath.make(root),
+            services: {
+              web: makeServicePlanFixture({ extensions: { compose: { [key]: value } } }),
+            },
+          });
+          const refusal = yield* Effect.flip(recheckProjectExposure(plan));
+          expect(refusal.items[0]).toMatchObject({
+            kind: "container-security",
+            path: ["services", "web", key],
+          });
+        }
+      }).pipe(
+        Effect.provide(projectEventApprovalLayer()),
+        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provideService(StateStore, makeTestStateStore().service),
+        Effect.provideService(ReserveProjectApprovalPrompt, () => false),
+        Effect.provideService(ProjectApprovalWrites, () => writes++),
+        Effect.provideService(InteractionService, {
+          id: "test",
+          isInteractive: Effect.succeed(true),
+          prompt: () => Effect.die("unexpected prompt"),
+          promptAll: () => Effect.die("unexpected prompt"),
+          select: () => Effect.die("unexpected selection"),
+          secret: () => Effect.die("unexpected secret prompt"),
+          confirm: () =>
+            Effect.sync(() => {
+              prompts++;
+              return false;
+            }),
+        }),
+      ),
+    );
+    expect(prompts).toBe(0);
+    expect(writes).toBe(0);
+  } finally {
+    await rm(root, { force: true, recursive: true });
   }
 });
 

@@ -81,7 +81,7 @@ export const appTrustSpec = {
   render: ({ appRoot, action, files }) => {
     const root = escapeDiagnosticText(appRoot);
     if (action === "revoked") return `Revoked project host approvals for ${root}.`;
-    if (files.length === 0) return `No project host code to approve in ${root}.`;
-    return [`Approved project host code for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n");
+    if (files.length === 0) return `No project host access to approve in ${root}.`;
+    return [`Approved project host access for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n");
   },
 } satisfies LandoCommandSpec<typeof AppTrustResult.Type>;

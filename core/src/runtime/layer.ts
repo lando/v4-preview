@@ -32,6 +32,7 @@ import {
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../interaction/service";
+import { getInteractionServiceOverride } from "../interaction/testing-override";
 import {
   makeGenerationAppBootstrapLayer,
   makeGenerationHostBootstrapLayer,
@@ -225,10 +226,11 @@ export const prepareRuntime = (
 export const interactionServiceFor = (options: LandoRuntimeOptions) =>
   Layer.succeed(
     InteractionServiceTag,
-    makeInteractionService({
-      defaultMode: options.interaction ?? "non-interactive",
-      resolveDriver: makeDefaultResolveInteractionDriver(),
-    }),
+    getInteractionServiceOverride() ??
+      makeInteractionService({
+        defaultMode: options.interaction ?? "non-interactive",
+        resolveDriver: makeDefaultResolveInteractionDriver(),
+      }),
   );
 
 const signalHandlersLayer = Layer.effectDiscard(

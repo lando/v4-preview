@@ -23,6 +23,7 @@ import { getInteractionServiceOverride } from "../interaction/testing-override.t
 import type { CliInvocationContext } from "../runtime/invocation-context.ts";
 import { preCommandOutputMode, staticDispatcherSplit } from "./failure-output.ts";
 import type { InvocationHead } from "./invocation-parse.ts";
+import { projectApprovalPromptEligible } from "./project-approval-interaction.ts";
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
 export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function* (input: {
@@ -60,10 +61,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     env: context.env,
     configRenderer: input.configRenderer,
   });
-  const nonInteractive =
-    output.rendererMode === "json" ||
-    output.resultFormat !== "text" ||
-    split?.command.argv.includes("--no-interactive") === true;
+  const nonInteractive = !projectApprovalPromptEligible(output, split?.command.argv ?? []);
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });

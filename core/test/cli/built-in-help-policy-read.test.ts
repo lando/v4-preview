@@ -86,6 +86,67 @@ test.each(["explicit", "interactive"])(
   30_000,
 );
 
+test.each([
+  ["--format=json", 0],
+  ["--no-interactive", 0],
+  ["--format=text", 1],
+] as const)(
+  "native dispatch suppresses authored tooling approval prompts for %s",
+  async (flag, expectedPrompts) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-unattended-host-approval-"));
+    try {
+      const app = join(root, "app");
+      await Bun.write(
+        join(app, ".lando.yml"),
+        [
+          "name: unattended-approval",
+          "tooling:",
+          "  probe:",
+          "    service: ':host'",
+          "    cmd: ':'",
+          "    vars:",
+          "      INERT:",
+          "        sh: ':'",
+          "",
+        ].join("\n"),
+      );
+      const env = {
+        ...process.env,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+      };
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      let prompts = 0;
+      const interaction = {
+        ...makeTestInteractionService().service,
+        isInteractive: Effect.succeed(true),
+        confirm: () =>
+          Effect.sync(() => {
+            prompts++;
+            return false;
+          }),
+      };
+      await withInteractionServiceOverride(interaction, () =>
+        runCli({
+          argv: ["probe", "--renderer=plain", flag],
+          rootUrl: "",
+          context: { cwd: app, env, io, setExitCode: (code) => statuses.push(code) },
+        }),
+      );
+      expect(statuses.at(-1)).toBe(1);
+      expect(io.stdout() + io.stderr()).toContain("HostApprovalRequiredError");
+      expect(prompts).toBe(expectedPrompts);
+      expect(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).exists()).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
 test("inert native commands and leading flag failures never evaluate project TypeScript", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-inert-project-help-"));
   try {
