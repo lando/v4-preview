@@ -20,7 +20,12 @@
 import { activeColorMode } from "@lando/engine/runtime/cli-options";
 import { envColorMode } from "@lando/renderer/color";
 import type { InteractivePromptDriver, RendererContribution } from "@lando/sdk/renderer";
-import { PromptCancelledError, type PromptDriver } from "../recipes/prompts/driver";
+import {
+  PromptCancelledError,
+  type PromptDriver,
+  type PromptDriverSession,
+  PromptGoBackError,
+} from "../recipes/prompts/driver";
 
 interface RendererPluginModule {
   readonly loadInteractivePromptDriver?: RendererContribution["loadInteractivePromptDriver"];
@@ -47,6 +52,8 @@ export const isCi = (env: NodeJS.ProcessEnv): boolean => {
 const isCancellation = (cause: unknown): boolean =>
   cause instanceof Error && cause.name === "PromptCancelledError";
 
+const isGoBack = (cause: unknown): boolean => cause instanceof Error && cause.name === "PromptGoBackError";
+
 const isUnavailable = (cause: unknown): boolean =>
   cause instanceof Error && cause.name === UNAVAILABLE_ERROR_NAME;
 
@@ -62,21 +69,48 @@ const degradeOpenTuiPrompts = async (gate: InteractiveDriverGate, cause: unknown
   await gate.debug?.(DEGRADATION_NOTICE, { cause });
 };
 
-const adaptDriver = (raw: InteractivePromptDriver, gate: InteractiveDriverGate): PromptDriver => ({
-  declines: (type) => !openTuiPromptDriverAvailable || raw.declines?.(type) === true,
-  readRaw: async (request, signal) => {
-    if (!openTuiPromptDriverAvailable) throw unavailableError();
-    try {
-      return await raw.readRaw(request, signal);
-    } catch (cause) {
-      if (isCancellation(cause)) {
-        throw new PromptCancelledError(cause instanceof Error ? cause.message : undefined);
-      }
-      if (isUnavailable(cause)) await degradeOpenTuiPrompts(gate, cause);
-      throw cause;
+const runAdapted = async <T>(gate: InteractiveDriverGate, run: () => Promise<T>): Promise<T> => {
+  if (!openTuiPromptDriverAvailable) throw unavailableError();
+  try {
+    return await run();
+  } catch (cause) {
+    if (isCancellation(cause)) {
+      throw new PromptCancelledError(cause instanceof Error ? cause.message : undefined);
     }
-  },
-});
+    if (isGoBack(cause)) {
+      throw new PromptGoBackError(cause instanceof Error ? cause.message : undefined);
+    }
+    if (isUnavailable(cause)) await degradeOpenTuiPrompts(gate, cause);
+    throw cause;
+  }
+};
+
+const adaptDriver = (raw: InteractivePromptDriver, gate: InteractiveDriverGate): PromptDriver => {
+  const openRawSession = raw.openSession?.bind(raw);
+  return {
+    declines: (type, mode) => !openTuiPromptDriverAvailable || raw.declines?.(type, mode) === true,
+    ...(raw.supportsOmission === true ? { supportsOmission: true } : {}),
+    readRaw: (request, signal) => runAdapted(gate, () => raw.readRaw(request, signal)),
+    ...(openRawSession === undefined
+      ? {}
+      : {
+          openSession: async (signal): Promise<PromptDriverSession> => {
+            const session = await runAdapted(gate, () => openRawSession(signal));
+            return {
+              readRaw: (request, readSignal) => runAdapted(gate, () => session.readRaw(request, readSignal)),
+              close: async () => {
+                try {
+                  await session.close();
+                } catch (cause) {
+                  if (isUnavailable(cause)) await degradeOpenTuiPrompts(gate, cause);
+                  throw cause;
+                }
+              },
+            };
+          },
+        }),
+  };
+};
 
 export const resolveInteractivePromptDriver = async (
   gate: InteractiveDriverGate,

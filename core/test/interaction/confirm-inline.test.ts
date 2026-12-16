@@ -182,4 +182,66 @@ describe("rich-driver confirmations use the shared inline reader", () => {
       h.stderr.destroy();
     }
   });
+
+  test("questionnaire batches with boolean confirm options use the rich driver while standalone confirm stays inline", async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const writes: string[] = [];
+    const stderr = Object.assign(
+      new Writable({
+        write(chunk, _encoding, callback) {
+          writes.push(String(chunk));
+          callback();
+        },
+      }),
+      { isTTY: true },
+    );
+    const driverAsked: string[] = [];
+    const realDriver = await loadInteractivePromptDriver({ noColor: true });
+    const service = makeInteractionService({
+      stdin,
+      stderr,
+      resolveDriver: async () => ({
+        ...(realDriver.declines === undefined ? {} : { declines: realDriver.declines }),
+        ...(realDriver.supportsOmission === true ? { supportsOmission: true } : {}),
+        readRaw: async (request) => {
+          driverAsked.push(request.prompt.name);
+          if (request.prompt.type === "confirm") return "y";
+          if (request.prompt.type === "select") return "1";
+          return "my-drupal-cms";
+        },
+      }),
+    });
+    const prompter = makePromiseInteractionPrompter(service);
+    stdin.end("n\n");
+    try {
+      // Questionnaire batch (matching Drupal CMS's text + select + confirm mix) uses the rich driver
+      const answers = await prompter.promptAll(
+        [
+          { name: "name", type: "text", message: "App name" },
+          { name: "webserver", type: "select", message: "Web server", choices: ["apache", "nginx"] },
+          { name: "testing", type: "confirm", message: "Add PHPUnit and browser testing?", default: false },
+          { name: "cron", type: "confirm", message: "Run Drupal cron every hour?", default: false },
+        ],
+        { mode: "interactive" },
+      );
+      expect(answers).toEqual({ name: "my-drupal-cms", webserver: "apache", testing: true, cron: true });
+      expect(driverAsked).toEqual(["name", "webserver", "testing", "cron"]);
+      expect(writes).toEqual([]);
+
+      // Standalone decision confirmation immediately afterward stays inline on stderr
+      stderr.write("REVIEW_SUMMARY\n");
+      const proceed = await prompter.confirm({
+        name: "decision",
+        message: "Create only the Landofile?",
+        default: false,
+        mode: "interactive",
+      });
+      expect(proceed).toBe(false);
+      expect(driverAsked).toEqual(["name", "webserver", "testing", "cron"]);
+      expect(writes.join("")).toContain("REVIEW_SUMMARY\nCreate only the Landofile?");
+    } finally {
+      stdin.destroy();
+      stderr.destroy();
+    }
+  });
 });

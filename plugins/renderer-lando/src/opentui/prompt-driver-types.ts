@@ -12,20 +12,38 @@ export interface PromptFooterLineLike {
   readonly render: (raw: string) => string;
 }
 
+export interface PromptStepSummaryItemLike {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface PromptStepContextLike {
+  readonly index: number;
+  readonly total: number;
+  readonly canGoBack: boolean;
+  readonly header?: string;
+  readonly summary: ReadonlyArray<PromptStepSummaryItemLike>;
+}
+
 export interface PromptDriverRequestLike {
   prompt: PromptSpecLike;
   mode: "normal" | "manual-choice" | "confirm";
   defaultRaw?: string;
+  initialRaw?: string;
   issue?: string;
   choices?: ReadonlyArray<unknown>;
   help?: string;
   footer?: ReadonlyArray<PromptFooterLineLike>;
+  omittable?: boolean;
+  step?: PromptStepContextLike;
 }
 
 export interface KeyEventLike {
   name?: string;
   sequence?: string;
   ctrl?: boolean;
+  shift?: boolean;
+  meta?: boolean;
   /** Kitty keyboard protocol: the code point of the same physical key on the US layout. */
   baseCode?: number;
   defaultPrevented?: boolean;
@@ -50,8 +68,11 @@ export interface RenderableLike extends EventEmitterLike {
   add?(child: unknown, index?: number): unknown;
   remove?(child: unknown): unknown;
   focus?(): unknown;
+  blur?(): unknown;
   destroy?(): unknown;
+  destroyRecursively?(): unknown;
   content?: string | { readonly chunks?: ReadonlyArray<unknown> };
+  title?: string | undefined;
   width?: number | string;
   height?: number | string;
   gap?: number | `${number}%` | null | undefined;
@@ -78,6 +99,7 @@ export interface SelectRenderableLike extends RenderableLike {
   options: SelectOptionLike[];
   getSelectedIndex(): number;
   setSelectedIndex?(index: number): unknown;
+  setTabWidth?(tabWidth: number): unknown;
 }
 
 export interface RendererLike {
@@ -124,8 +146,10 @@ export interface OpenTuiModuleLike<R extends RendererLike = RendererLike> {
   InputRenderable: ConstructorLike<R, InputRenderableLike>;
   TextareaRenderable: ConstructorLike<R, TextareaRenderableLike>;
   SelectRenderable: ConstructorLike<R, SelectRenderableLike>;
+  TabSelectRenderable: ConstructorLike<R, SelectRenderableLike>;
   InputRenderableEvents: { ENTER: string; INPUT: string; CHANGE: string };
   SelectRenderableEvents: { ITEM_SELECTED: string; SELECTION_CHANGED: string };
+  TabSelectRenderableEvents: { ITEM_SELECTED: string; SELECTION_CHANGED?: string };
 }
 
 export interface OpenTuiPromptDriverDeps<R extends RendererLike = RendererLike> {

@@ -27,9 +27,11 @@ Your own tooling tasks can ask too. A flag or argument that declares `prompt` as
 
 ## How prompts look
 
-Free-text prompts (recipe name, description, path) render as a focused single-line input. Longer answers use a textarea. Choice prompts with more than a few options render as a vertical select list with arrow-key navigation and an explicit indicator on the highlighted row. Multi-choice uses the same list: Space toggles the focused row while the highlighted-row cursor stays independent, and Enter submits every checked choice. Confirmations and two-to-four-option choices render as a horizontal tab-select.
+Free-text prompts (recipe name, description, path) render as a focused single-line input. Longer answers use a textarea. Choice prompts render as a filterable vertical select list with arrow-key navigation and an explicit indicator on the highlighted row. Multi-choice uses the same list: Space toggles the focused row while the highlighted-row cursor stays independent, and Enter submits every checked choice. Boolean options in recipe, template, and tooling questionnaires render as a horizontal Yes/No tab-select where arrow keys or Tab switch the choice, `y` and `n` submit immediately, and Enter confirms the highlighted tab. Optional select and boolean prompts that declare no default (such as optional recipe or template options) include a Skip option so you can leave them unset; tooling boolean flags without a default answer `false` instead.
 
-The prompt message lives on the panel's border title. Secret prompts decline the graphical surface and keep the line-based reader, so secret values are never echoed, logged, or captured in a transcript.
+Multi-step questionnaires such as `lando init` reuse one terminal surface across questions, show step progress and a summary of earlier answers above the panel, and accept Shift+Tab to step back and revise a previous answer.
+
+The prompt message lives on the panel's border title. Standalone decision confirmations (such as `lando destroy`, plugin trust prompts, or init's reduced-scaffold review) stay inline as plain text so the summary printed above them remains visible. Secret prompts decline the graphical surface and keep the line-based reader, so secret values are never echoed, logged, or captured in a transcript.
 
 ## Validation and cancellation
 

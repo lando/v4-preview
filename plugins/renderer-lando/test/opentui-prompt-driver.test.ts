@@ -63,13 +63,11 @@ describe("OpenTUI prompt driver", () => {
   });
 
   test.each([
-    { type: "confirm", mode: "normal", defaultRaw: "false" },
-    { type: "confirm", mode: "normal", defaultRaw: "true" },
-    { type: "text", mode: "confirm", defaultRaw: "no" },
-    { type: "confirm", mode: "confirm" },
     { type: "secret", mode: "normal" },
-  ])("declines %j before native loading or renderer creation", async (request) => {
-    // Given a loader that must not be needed by the canonical line-input types.
+    { type: "confirm", mode: "confirm" },
+    { type: "text", mode: "confirm", defaultRaw: "no" },
+  ] as const)("declines %j before native loading or renderer creation", async (request) => {
+    // Given a loader that must not be needed by declined secret or contextual-confirm modes.
     let loads = 0;
     let creates = 0;
     const driver = createOpenTuiPromptDriver({
@@ -83,13 +81,185 @@ describe("OpenTUI prompt driver", () => {
       },
     });
 
-    // When the rich driver is offered a line-input capability.
+    // When the rich driver is offered a declined prompt/mode.
     await expect(
       driver.readRaw({ ...request, prompt: { ...basePrompt, type: request.type } }),
     ).rejects.toBeInstanceOf(Error);
 
     // Then neither native loading nor terminal ownership is acquired.
     expect({ loads, creates }).toEqual({ loads: 0, creates: 0 });
+  });
+
+  test("confirm pre-selects its default and toggles with arrows, Tab, and y/n hotkeys", async () => {
+    // Default false -> Enter submits "n"
+    const setupFalse = await makeSetup();
+    const driverFalse = await makeDriver(setupFalse);
+    const defaultNo = driverFalse.readRaw({
+      prompt: { ...basePrompt, type: "confirm", default: false },
+      mode: "normal",
+      defaultRaw: "false",
+    });
+    await waitForBuild(setupFalse);
+    expect(setupFalse.captureCharFrame()).toContain("Yes");
+    expect(setupFalse.captureCharFrame()).toContain("No");
+    expect(setupFalse.captureCharFrame()).toContain("▬");
+    setupFalse.mockInput.pressEnter();
+    await flushInput(setupFalse);
+    await expect(defaultNo).resolves.toBe("n");
+
+    // Default true -> Left/Right toggles to No, then Enter submits "n"
+    const setupToggle = await makeSetup();
+    const driverToggle = await makeDriver(setupToggle);
+    const toggled = driverToggle.readRaw({
+      prompt: { ...basePrompt, type: "confirm", default: true },
+      mode: "normal",
+      defaultRaw: "true",
+    });
+    await waitForBuild(setupToggle);
+    setupToggle.mockInput.pressArrow("right");
+    await flushInput(setupToggle);
+    setupToggle.mockInput.pressEnter();
+    await flushInput(setupToggle);
+    await expect(toggled).resolves.toBe("n");
+
+    // Hotkey "y" submits immediately
+    const setupHotkey = await makeSetup();
+    const driverHotkey = await makeDriver(setupHotkey);
+    const hotkeyYes = driverHotkey.readRaw({
+      prompt: { ...basePrompt, type: "confirm", default: false },
+      mode: "normal",
+      defaultRaw: "false",
+    });
+    await waitForBuild(setupHotkey);
+    await setupHotkey.mockInput.typeText("y");
+    await flushInput(setupHotkey);
+    await expect(hotkeyYes).resolves.toBe("y");
+
+    // Tab cycles selection on confirm
+    const setupTab = await makeSetup();
+    const driverTab = await makeDriver(setupTab);
+    const tabbed = driverTab.readRaw({
+      prompt: { ...basePrompt, type: "confirm", default: false },
+      mode: "normal",
+      defaultRaw: "false",
+    });
+    await waitForBuild(setupTab);
+    setupTab.mockInput.pressTab();
+    await flushInput(setupTab);
+    setupTab.mockInput.pressEnter();
+    await flushInput(setupTab);
+    await expect(tabbed).resolves.toBe("y");
+  });
+
+  test("omittable confirm and select offer Skip and submit empty string", async () => {
+    const confirmSetup = await makeSetup();
+    const confirmDriver = await makeDriver(confirmSetup);
+    const skippedConfirm = confirmDriver.readRaw({
+      prompt: { ...basePrompt, type: "confirm" },
+      mode: "normal",
+      omittable: true,
+    });
+    await waitForBuild(confirmSetup);
+    expect(confirmSetup.captureCharFrame()).toContain("Skip");
+    confirmSetup.mockInput.pressEnter();
+    await flushInput(confirmSetup);
+    await expect(skippedConfirm).resolves.toBe("");
+
+    const selectSetup = await makeSetup();
+    const selectDriver = await makeDriver(selectSetup);
+    const skippedSelect = selectDriver.readRaw({
+      prompt: { ...basePrompt, type: "select" },
+      mode: "normal",
+      omittable: true,
+      choices: [
+        { value: "vanilla", label: "Vanilla" },
+        { value: "chocolate", label: "Chocolate" },
+      ],
+    });
+    await waitForBuild(selectSetup);
+    expect(selectSetup.captureCharFrame()).toContain("Skip (leave unset)");
+    selectSetup.mockInput.pressEnter();
+    await flushInput(selectSetup);
+    await expect(skippedSelect).resolves.toBe("");
+  });
+
+  test("openSession reuses one renderer across steps and supports Shift+Tab back navigation", async () => {
+    const testSetup = await makeSetup(80, 20);
+    let created = 0;
+    const driver = createOpenTuiPromptDriver<CliRenderer>({
+      loadModule: async () => openTui,
+      createRenderer: async () => {
+        created += 1;
+        return testSetup.renderer;
+      },
+      startRenderer: () => {},
+    });
+
+    const session = await driver.openSession();
+    try {
+      const first = session.readRaw({
+        prompt: { name: "name", type: "text", message: "App name" },
+        mode: "normal",
+        defaultRaw: "my-site",
+        step: { index: 1, total: 2, canGoBack: false, header: "Drupal CMS", summary: [] },
+      });
+      await waitForBuild(testSetup);
+      expect(testSetup.captureCharFrame()).toContain("Drupal CMS · Step 1 of 2");
+      // Shift+Tab on step 1 (canGoBack: false) does not navigate back
+      testSetup.mockInput.pressTab({ shift: true });
+      await flushInput(testSetup);
+      testSetup.mockInput.pressEnter();
+      await flushInput(testSetup);
+      await expect(first).resolves.toBe("my-site");
+
+      // Step 2 reuses the exact same renderer and handles Shift+Tab back
+      const secondBack = session
+        .readRaw({
+          prompt: { name: "testing", type: "confirm", message: "Add PHPUnit and browser testing?" },
+          mode: "normal",
+          defaultRaw: "false",
+          step: {
+            index: 2,
+            total: 2,
+            canGoBack: true,
+            header: "Drupal CMS",
+            summary: [{ label: "App name", value: "my-site" }],
+          },
+        })
+        .then(
+          (value) => ({ ok: true as const, value }),
+          (cause: unknown) => ({ ok: false as const, cause }),
+        );
+      await waitForBuild(testSetup);
+      const secondFrame = testSetup.captureCharFrame();
+      expect(secondFrame).toContain("Drupal CMS · Step 2 of 2");
+      expect(secondFrame).toContain("App name: my-site");
+      expect(secondFrame).toContain("Shift+Tab back");
+      testSetup.mockInput.pressTab({ shift: true });
+      await flushInput(testSetup);
+      expect(await secondBack).toMatchObject({ ok: false, cause: { name: "PromptGoBackError" } });
+
+      // Step 2 again submits cleanly on the same renderer
+      const secondYes = session.readRaw({
+        prompt: { name: "testing", type: "confirm", message: "Add PHPUnit and browser testing?" },
+        mode: "normal",
+        defaultRaw: "false",
+        step: {
+          index: 2,
+          total: 2,
+          canGoBack: true,
+          header: "Drupal CMS",
+          summary: [{ label: "App name", value: "my-site" }],
+        },
+      });
+      await waitForBuild(testSetup);
+      await testSetup.mockInput.typeText("y");
+      await flushInput(testSetup);
+      await expect(secondYes).resolves.toBe("y");
+    } finally {
+      await session.close();
+    }
+    expect(created).toBe(1);
   });
 
   test("input accepts default on enter and typed values", async () => {
@@ -176,6 +346,47 @@ describe("OpenTUI prompt driver", () => {
 
     await expect(answer).resolves.toBe("resized");
   });
+
+  test.each(["readRaw", "openSession"] as const)(
+    "%s creates a main-screen renderer with OpenTUI's console, Ctrl+C exit, and signal handlers off",
+    async (entry) => {
+      // Given a module whose renderer factory records the config the driver passes it.
+      const testSetup = await makeSetup();
+      const configs: object[] = [];
+      const driver = createOpenTuiPromptDriver<CliRenderer>({
+        loadModule: async () => ({
+          ...openTui,
+          createCliRenderer: async (config: object) => {
+            configs.push(config);
+            return testSetup.renderer;
+          },
+        }),
+        startRenderer: () => {},
+      });
+      const request = { prompt: basePrompt, mode: "normal", defaultRaw: "mint" };
+
+      // When one prompt is answered through that entry point.
+      const session = entry === "openSession" ? await driver.openSession() : undefined;
+      const answer = session === undefined ? driver.readRaw(request) : session.readRaw(request);
+      await waitForBuild(testSetup);
+      testSetup.mockInput.pressEnter();
+      await flushInput(testSetup);
+      await expect(answer).resolves.toBe("mint");
+      await session?.close();
+
+      // Then the renderer config keeps OpenTUI from owning signals or opening its debug console.
+      expect(configs).toEqual([
+        expect.objectContaining({
+          screenMode: "main-screen",
+          consoleMode: "disabled",
+          openConsoleOnError: false,
+          exitOnCtrlC: false,
+          exitSignals: [],
+          useMouse: false,
+        }),
+      ]);
+    },
+  );
 
   test("declines secret before creating a renderer", async () => {
     let created = false;

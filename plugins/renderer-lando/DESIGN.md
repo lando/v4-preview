@@ -49,7 +49,7 @@ Rules:
 - Never introduce a color outside this table.
 - Never communicate state by color alone. Glyph or compact word first.
 - Every invocation resolves one color mode, `auto`, `always`, or `never`: the first of `--color`, `LANDO_COLOR`, and global `color:` that is present decides, and `auto` or no setting defers to the host conventions. There, a non-empty `NO_COLOR` (including `0`) or `TERM=dumb` gives `never`; otherwise `FORCE_COLOR`, or its older alias `CLICOLOR_FORCE`, set to any non-empty value other than `0` or `false` gives `always`; anything else gives `auto`.
-- `never` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under `never`, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- `never` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under `never`, retain the `▶` selection indicator and `▬` tab underline, and preserve the terminal's cursor color. Standalone decision confirmations render inline as plain text. Preview, search, wizard header, breadcrumbs, and validation text follow the same per-driver theme.
 - `always` styles a non-TTY stream: chromatic SGR, boxed information, warning, and lock-wait notices on stderr, decorated result summaries on stdout, and dimmed failure details, laid out at `COLUMNS` when it is a positive integer and at 80 columns otherwise. Narration stays one line per event. `always` never enables a live region, raw-mode input, prompts, OSC 99 notifications, OSC 8 hyperlinks, or QR codes.
 - The CLI resolves the mode once as `RendererNarrationIO.colorMode`, and `streamStyle(isTTY, mode)` from `@lando/sdk/renderer` derives `styled` (TTY or `always`) and `color` (`styled` and not `never`) per stream. Renderer code never reads the environment.
 - Title text is bold default, not pink. Footer copy is dim default, not pink.
@@ -130,6 +130,12 @@ current highlight and preview page. The status row fits within the existing
 chrome budget so it does not displace the minimum list or preview.
 When validation leaves too few rows, remove the panel's blank gaps before
 reducing the space for choices. Count wrapped validation lines at the current width.
+
+### Questionnaire boolean prompts and multi-step wizards
+
+Boolean questionnaire options (`confirm` prompts inside a prompt batch, such as recipe options or tooling switches) render as a horizontal `Yes` / `No` tab-select with a `▬` underline under the active tab so selection remains legible under `NO_COLOR`. Left/Right, Up/Down, and Tab toggle; `y` and `n` submit immediately; Enter submits the highlighted tab. Optional boolean and select prompts prepend a `Skip` choice (`s` hotkey on confirm) that omits the answer instead of downgrading the batch to line input. Standalone decision confirmations (`InteractionService.confirm`) stay inline beside their preceding terminal context.
+
+Multi-step interactive batches share one OpenTUI renderer session across questions to eliminate flicker. When terminal height permits, a bold step header (`<Title> · Step N of M`) in primary prompt text (`PROMPT_THEME.text` in color mode, terminal default foreground under `NO_COLOR`) and a muted single-line trail of answered nonsecret steps appear above the prompt panel, preferring the most recent answers behind `… · ` when narrow, and a muted key-hint row appears at the bottom of the panel. `Shift+Tab` steps back to the previous question with its earlier answer prefilled. On short terminals, optional wizard header, breadcrumb, and hint rows hide before reducing list or input space.
 
 ### Task tree
 
