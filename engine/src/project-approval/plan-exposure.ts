@@ -1,9 +1,5 @@
-import type {
-  AppPlanPurpose,
-  AppRef,
-  CurrentExecutableAppPlan,
-  LoadScopedLandofile,
-} from "@lando/sdk/schema";
+import type { AppRef, CurrentExecutableAppPlan, LoadScopedLandofile } from "@lando/sdk/schema";
+import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { recheckProjectExposure, rememberProjectExposure, requireProjectExposure } from "./exposure.ts";

@@ -1,7 +1,7 @@
 import { type AuthoredOrigin, provenanceOf } from "@lando/landofile/provenance";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { type ValueOrigins, valueOriginAt } from "@lando/sdk/landofile";
-import type { LoadScopedLandofile, ServiceConfig } from "@lando/sdk/schema";
+import { type LoadScopedLandofile, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { renderGlobalDist } from "../global-app/dist-content.ts";
 import { type RootPin, missingProjectApproval, pinProjectApprovalRoot } from "./authorize.ts";
@@ -68,7 +68,7 @@ export const generatedGlobalService = (landofile: LoadScopedLandofile, name: str
   if (defaults === undefined || provenance === undefined) return undefined;
   const config = defaults.services[name];
   return config !== undefined &&
-    Bun.deepEquals(landofile.document.services?.[name], config, true) &&
+    Bun.deepEquals(landofile.document.services?.[ServiceName.make(name)], config, true) &&
     fromGeneratedFile(valueOriginAt(provenance.origins, ["services", name]), defaults.file)
     ? { config, file: defaults.file }
     : undefined;
