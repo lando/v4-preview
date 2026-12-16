@@ -1,4 +1,8 @@
 import { realpath } from "node:fs/promises";
+import {
+  ReserveProjectApprovalPrompt,
+  confirmProjectHostApproval,
+} from "@lando/engine/project-approval/authorize";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
@@ -6,14 +10,13 @@ import { CORE_VERSION } from "@lando/engine/version";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { currentDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeLandoPaths } from "@lando/paths";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { InteractionService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store/service";
 import { Effect, Layer, Result } from "effect";
 import { makeInteractionService } from "../interaction/service.ts";
 import type { CliInvocationContext } from "../runtime/invocation-context.ts";
 import { preCommandOutputMode, staticDispatcherSplit } from "./failure-output.ts";
 import type { InvocationHead } from "./invocation-parse.ts";
-import { confirmThroughInteraction } from "./require-confirmation.ts";
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
 export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function* (input: {
@@ -48,16 +51,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     split?.command.argv.includes("--no-interactive") === true;
   const interaction = makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
   const paths = makeLandoPaths(context);
-  const typeScript = admitProjectTypeScript(found.directory, files, ({ items }) =>
+  const typeScript = admitProjectTypeScript(found.directory, files, (request) =>
     explicit
       ? Effect.succeed(true)
-      : confirmThroughInteraction(
-          interaction,
-          [
-            "Allow this project's TypeScript configuration to run on the host?",
-            ...items.map(({ file }) => `  ${escapeDiagnosticText(file)}`),
-          ].join("\n"),
-        ).pipe(Effect.map((answer) => answer === "accepted")),
+      : confirmProjectHostApproval(request).pipe(
+          Effect.provideService(InteractionService, interaction),
+          Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
+        ),
   );
   yield* Effect.gen(function* () {
     yield* typeScript;

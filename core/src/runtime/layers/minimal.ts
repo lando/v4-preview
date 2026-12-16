@@ -5,6 +5,7 @@ import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
+import { ReserveProjectApprovalPrompt } from "@lando/engine/project-approval/authorize";
 import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
 import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
@@ -66,6 +67,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   }).pipe(Layer.provide(Layer.mergeAll(configLayer, eventServiceLayer)));
 
   const minimalRuntimeLayer = Layer.mergeAll(
+    Layer.succeed(ReserveProjectApprovalPrompt, inputs.reserveProjectApprovalPrompt),
     noneRuntimeLayer,
     LandoLogger.layer({
       mode: inputs.loggerMode,

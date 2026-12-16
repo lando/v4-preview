@@ -134,7 +134,7 @@ test("the Compose settings selected by the service planner are reviewed with the
     );
     const landofile = await Effect.runPromise(loadLandofileFile(file));
     const service = makeServicePlanFixture({ extensions: { compose: { privileged: true } } });
-    const plan = makeAppPlanFixture({ root: AbsolutePath.make(root), services: { web: service } });
+    const plan = makeAppPlanFixture({ root: AbsolutePath.make(root), services: { [service.name]: service } });
     const store = makeTestStateStore().service;
     rememberProjectExposure(plan, { landofile });
     const verify = (decision?: () => Effect.Effect<boolean>) =>

@@ -1,7 +1,7 @@
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Context, Effect, Option } from "effect";
 import type { makeHostApprovalStore } from "./store.ts";
 
 type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
@@ -18,6 +18,12 @@ export type DecideProjectApproval = (
   request: Pick<HostApprovalRequiredError, "items" | "appRoot">,
 ) => Effect.Effect<boolean>;
 
+/** One interactive approval attempt per native invocation, shared across bootstrap phases. */
+export const ReserveProjectApprovalPrompt = Context.Reference<(() => boolean) | undefined>(
+  "@lando/engine/ReserveProjectApprovalPrompt",
+  { defaultValue: () => undefined },
+);
+
 /** No terminal or a cancelled prompt leaves the current content unapproved. */
 export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, items }) =>
   Effect.gen(function* () {
@@ -25,6 +31,8 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
     const interaction = yield* Effect.serviceOption(InteractionService);
     if (Option.isNone(interaction) || (Option.isSome(renderer) && renderer.value.id === "json")) return false;
     if (!(yield* interaction.value.isInteractive)) return false;
+    const reserve = yield* ReserveProjectApprovalPrompt;
+    if (reserve?.() === false) return false;
     const message = [
       `Allow host access for ${escapeDiagnosticText(appRoot)}?`,
       ...items.map(

@@ -6,6 +6,7 @@ import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
 import {
   type DecideProjectApproval,
+  ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
@@ -19,6 +20,7 @@ export const projectGitApprovalLayer = (explicitRoot?: string, decide?: DecidePr
       const stateStore = yield* StateStore;
       const interaction = yield* Effect.serviceOption(InteractionService);
       const renderer = yield* Effect.serviceOption(Renderer);
+      const reserve = yield* ReserveProjectApprovalPrompt;
       return ({ appRoot, origin, url, authentication }) => {
         const items = [{ kind: "git-credentials", file: origin.file, path: origin.path }] as const;
         const root = Effect.tryPromise(() => realpath(appRoot));
@@ -52,6 +54,7 @@ export const projectGitApprovalLayer = (explicitRoot?: string, decide?: DecidePr
                 return Effect.succeed(false);
               return confirmProjectHostApproval(request).pipe(
                 Effect.provideService(InteractionService, interaction.value),
+                Effect.provideService(ReserveProjectApprovalPrompt, reserve),
               );
             },
           );

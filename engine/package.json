@@ -206,6 +206,7 @@
     "./plugins/selection": "./src/plugins/selection.ts",
     "./plugins/setup-flags": "./src/plugins/setup-flags.ts",
     "./plugins/trust-store": "./src/plugins/trust-store.ts",
+    "./project-approval/authorize": "./src/project-approval/authorize.ts",
     "./project-approval/events": "./src/project-approval/events.ts",
     "./project-approval/exposure": "./src/project-approval/exposure.ts",
     "./project-approval/git": "./src/project-approval/git.ts",

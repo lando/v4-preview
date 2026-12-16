@@ -176,6 +176,9 @@ export const prepareRuntime = (
       ...(decoded.success.projectHostApproval === undefined
         ? {}
         : { projectHostApproval: decoded.success.projectHostApproval }),
+      ...(invocation.reserveProjectApprovalPrompt === undefined
+        ? {}
+        : { reserveProjectApprovalPrompt: invocation.reserveProjectApprovalPrompt }),
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),

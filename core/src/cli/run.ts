@@ -174,6 +174,17 @@ const runCompiledCli = async (
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
   let { context } = invocation;
+  if (context.reserveProjectApprovalPrompt === undefined) {
+    let asked = false;
+    context = {
+      ...context,
+      reserveProjectApprovalPrompt: () => {
+        if (asked) return false;
+        asked = true;
+        return true;
+      },
+    };
+  }
   if (signal?.aborted) return;
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))

@@ -8,17 +8,16 @@ import {
   ToolingCompileError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type {
   AppPlanBase,
   Environment,
   ToolingInputRevision,
   ToolingInvocationInput,
 } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, EventService, InteractionService, ShellRunner } from "@lando/sdk/services";
+import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
-import type { DecideProjectApproval } from "../project-approval/authorize.ts";
+import { confirmProjectHostApproval } from "../project-approval/authorize.ts";
 import { readApprovedProjectScript, stageApprovedProjectScript } from "../project-approval/scripts.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
@@ -83,23 +82,7 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
 ) {
   const { script } = prepared;
   const authorize = yield* readApprovedProjectScript;
-  const interaction =
-    options.hostIo === "terminal" ? yield* Effect.serviceOption(InteractionService) : Option.none();
-  const decide: DecideProjectApproval | undefined = Option.isSome(interaction)
-    ? ({ items }) =>
-        interaction.value
-          .confirm({
-            message: [
-              "Allow this project script to run on your host?",
-              ...items.map(({ file }) => escapeDiagnosticText(file)),
-            ].join("\n"),
-            default: false,
-          })
-          .pipe(
-            Effect.scoped,
-            Effect.orElseSucceed(() => false),
-          )
-    : undefined;
+  const decide = options.hostIo === "terminal" ? confirmProjectHostApproval : undefined;
   const staged =
     authorize === undefined
       ? undefined
