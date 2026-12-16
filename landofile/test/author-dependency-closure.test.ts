@@ -51,6 +51,14 @@ test("the low-level loader refuses unminted and mismatched snapshots before eval
     expect(calls).toBe(0);
     await Effect.runPromise(loadLandofileTs({ ...input, approvedSnapshot: real }));
     expect(calls).toBe(1);
+    let rootIsCurrent = true;
+    const stale = await mintTypeScriptEvaluation(input, code, async () => rootIsCurrent);
+    rootIsCurrent = false;
+    const changedRoot = await Effect.runPromise(
+      Effect.flip(loadLandofileTs({ ...input, approvedSnapshot: stale })),
+    );
+    expect(changedRoot._tag).toBe("HostApprovalRequiredError");
+    expect(calls).toBe(1);
   } finally {
     Reflect.deleteProperty(globalThis, symbol);
   }
