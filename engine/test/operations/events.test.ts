@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -80,6 +80,7 @@ import * as relayWorker from "../../src/subsystems/ssh-agent/detached-worker.ts"
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
 import { stubContainerHelper } from "../../src/testing/container-helper.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
@@ -626,9 +627,14 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const hostCommands: Array<{ readonly command: string; readonly argv?: ReadonlyArray<string> }> = [];
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ cmd: "printf host", service: ":host" }],
-    });
+    const root = await mkdtemp(join(tmpdir(), "lando-host-event-routing-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const plan = withProjectEvents(
+      { ...eventPlan(), root: AbsolutePath.make(root) },
+      {
+        "pre-start": [{ cmd: "printf host", service: ":host" }],
+      },
+    );
     const shell = {
       exec: (command: string, options) =>
         Effect.sync(() => {
@@ -643,7 +649,7 @@ describe("runAppEvent tooling-step kernel", () => {
     // When
     await Effect.runPromise(
       runAppEvent(plan, "pre-start").pipe(
-        Effect.provide(eventRuntime(invocations)),
+        Effect.provide(Layer.merge(eventRuntime(invocations), approvedToolingFixture(root))),
         Effect.provideService(ShellRunner, shell),
       ),
     );
