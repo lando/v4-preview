@@ -7,11 +7,14 @@ import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import { discoveryFailure } from "./author-closure-error.ts";
+import { isAuthorImportTerminal } from "./author-imports.ts";
 import { authorVersion } from "./author-closure-observations.ts";
 import { type AuthorClosure, DiscoveryRefusal, checkAuthorLimit } from "./author-closure-protocol.ts";
 import { discoverAuthorClosure, verifyAuthorClosure } from "./author-dependency-closure.ts";
 import { hostModules } from "./host-module-table.ts";
 import type { LandofileSourceDigest } from "./source-file.ts";
+
+const snapshotModules = new Set(Object.keys(hostModules));
 
 interface SelectedTypeScriptSource {
   readonly filePath: string;
@@ -107,7 +110,7 @@ const bundleReviewedSource = (
                 setup(build) {
                   build.onResolve({ filter: /.*/u }, ({ importer, kind, path }) => {
                     if (importer === "" && path === entry) return { path: entry, namespace: "reviewed" };
-                    if (Object.hasOwn(hostModules, path)) return { path, external: true };
+                    if (isAuthorImportTerminal(path, snapshotModules)) return { path, external: true };
                     const mode = kind === "require-call" || kind === "require-resolve" ? "require" : "import";
                     const target = targets.get(JSON.stringify([importer, mode, path]));
                     if (target === undefined || !files.has(target))
@@ -144,7 +147,7 @@ const bundleReviewedSource = (
           const imports = new Bun.Transpiler({ loader: "js" }).scanImports(content);
           if (
             /\b(?:import|require)\s*(?:\/\*|\/\/|\()/u.test(content) ||
-            imports.some(({ path, kind }) => kind === "require-call" || !Object.hasOwn(hostModules, path))
+            imports.some(({ path, kind }) => kind === "require-call" || !isAuthorImportTerminal(path, snapshotModules))
           )
             throw new Error("The snapshot still requires unverified module resolution");
           return content;
