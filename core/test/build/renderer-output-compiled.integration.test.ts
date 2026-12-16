@@ -87,6 +87,8 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
         2,
       ),
     );
+    const consent = await runCaptured([binary, "app:trust", "--format=json"], app, env);
+    expect(consent.exitCode, consent.stderr + consent.stdout).toBe(0);
     const refresh = await runCaptured([binary, "app:cache:refresh", "--format=json"], app, env);
     expect(refresh.exitCode, refresh.stderr + refresh.stdout).toBe(0);
   }, 40_000);

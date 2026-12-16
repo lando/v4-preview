@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, relative } from "node:path";
+import { dirname, extname, join, relative } from "node:path";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -129,12 +129,21 @@ const bundleReviewedSource = (
                           : /\.[cm]?js$/u.test(ext)
                             ? "js"
                             : undefined;
-                    if (
-                      contents === undefined ||
-                      loader === undefined ||
-                      /\bmacro\b|\bimport\s*\.\s*meta\b/u.test(contents)
-                    )
+                    if (contents === undefined || loader === undefined || /\bmacro\b/u.test(contents))
                       throw new Error("The reviewed module cannot be loaded from an in-memory snapshot");
+                    if (loader !== "json" && /\bimport\s*\.\s*meta\b/u.test(contents)) {
+                      if (loader !== "js" && loader !== "ts")
+                        throw new Error("The reviewed module uses unsupported module metadata");
+                      // The snapshot is bundled at a synthetic location. Static directory metadata
+                      // must refer to the verified module on disk, including in a managed copy.
+                      const projected = new Bun.Transpiler({
+                        loader,
+                        define: { "import.meta.dir": JSON.stringify(dirname(path)) },
+                      }).transformSync(contents);
+                      if (/\bimport\s*\.\s*meta\b/u.test(projected))
+                        throw new Error("The reviewed module uses unsupported module metadata");
+                      return { contents: projected, loader: "js" };
+                    }
                     return { contents, loader: loader as "json" | "jsx" | "tsx" | "ts" | "js" };
                   });
                 },
@@ -147,7 +156,7 @@ const bundleReviewedSource = (
           const content = await output.text();
           const imports = new Bun.Transpiler({ loader: "js" }).scanImports(content);
           if (
-            /\b(?:import|require)\s*(?:\/\*|\/\/|\()/u.test(content) ||
+            /\b(?:import|require)\s*(?:\/\*|\/\/|\()|\bimport\s*\.\s*meta\b/u.test(content) ||
             imports.some(
               ({ path, kind }) => kind === "require-call" || !isAuthorImportTerminal(path, snapshotModules),
             )

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
@@ -78,6 +78,7 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
   });
 
   test("loads a TypeScript Landofile without applying ambient dotenv or preloads", async () => {
+    await runCli("author", ["app:trust", "--format=json"]);
     const output = await runCli("author", ["app:config", "--format=json"]);
     expect(readAppConfig(output).result.app).toBe("typescript-isolation");
   }, 60_000);
@@ -100,10 +101,15 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
       join(app, ".lando.ts"),
       `import marker from "fork-linked-export";
       export default (ctx) => {
+        if (ctx.cwd === ${JSON.stringify(await realpath(app))}) {
+          if (marker.root !== ${JSON.stringify(await realpath(linked))}) throw new Error("Unexpected source package");
+          return { name: "fork-export" };
+        }
         if (!marker.root.startsWith(ctx.cwd)) throw new Error("Package escaped the copied root");
         return { name: "fork-export", lando: marker.constraint };
       };`,
     );
+    await runCli("fork-export", ["app:trust", "--format=json"]);
     const result = await runCaptured(
       [binary, "scratch", "--fork", "--name", "fork-export", "--detach", "--format=json"],
       app,
@@ -156,6 +162,15 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
           BUN_INSTALL_CACHE_DIR: join(root, `${mode}-empty-bun-cache`),
           NPM_CONFIG_REGISTRY: registry.url.href,
         };
+        const trust = await runCaptured([...cli, "app:trust", "--format=json"], app, isolated);
+        expect(trust.exitCode, trust.stderr + trust.stdout).toBe(1);
+        expect(JSON.parse(trust.stdout)).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "HostApprovalRequiredError",
+            message: "Lando could not prepare a verified TypeScript snapshot.",
+          },
+        });
         const ordinary = await runCaptured([...cli, ...args], app, isolated);
         expect(ordinary.exitCode, ordinary.stderr + ordinary.stdout).toBe(1);
         expect(JSON.parse(ordinary.stdout)).toMatchObject({
@@ -163,8 +178,7 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
           error: {
             _tag: "ScratchAppError",
             operation: "materialize",
-            cause: { _tag: "LandofileParseError", message: expect.stringContaining(missing) },
-            remediation: expect.stringContaining("literal import"),
+            cause: { _tag: "HostApprovalRequiredError", items: [{ kind: "typescript", path: [] }] },
           },
         });
         const excluded = await runCaptured([...cli, ...args, "--exclude=node_modules/"], app, isolated);

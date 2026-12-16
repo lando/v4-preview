@@ -426,11 +426,14 @@ const ignore = join(context.testDir, ".gitignore");
 yield* Effect.promise(() => Bun.write(ignore, ".lando.local.ts\n"));
 const index = Bun.file(join(context.testDir, ".git", "index"));
 const before = yield* Effect.promise(() => index.bytes());
+const approval = yield* context.runCli("lando app:trust --format=json", { env });
+expect(approval.exitCode, approval.stdout).toBe(0);
 const lint = yield* context.runCli("lando app:config:lint --format=json", { env });
 expect(lint.exitCode).toBe(0);
 expect(JSON.parse(lint.stdout).result.violations).toEqual([
   expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-tracked", source: { file: local, layer: "local", path: [] }, suggestion: expect.stringContaining("git rm --cached .lando.local.ts") }),
   expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-not-ignored", source: { file: user, layer: "user", path: [] }, suggestion: expect.stringContaining(".gitignore") }),
+  expect.objectContaining({ rule: "landofile.host-access", reason: "typescript", severity: "info", source: { file: local, layer: "local", path: [] } }),
 ]);
 const doctor = yield* context.runCli("lando doctor --app --section app-config --format=json", { env });
 expect(doctor.exitCode).toBe(0);
@@ -438,6 +441,7 @@ const checks = JSON.parse(doctor.stdout).result.checks.filter((check: { section:
 expect(checks).toEqual([
   expect.objectContaining({ status: "warn", subject: local + "#(root)", context: expect.objectContaining({ file: local, reason: "local-file-tracked" }) }),
   expect.objectContaining({ status: "warn", subject: user + "#(root)", context: expect.objectContaining({ file: user, reason: "local-file-not-ignored" }) }),
+  expect.objectContaining({ subject: local + "#(root)", context: expect.objectContaining({ reason: "typescript" }) }),
 ]);
 expect(yield* Effect.promise(() => index.bytes())).toEqual(before);
 expect(yield* Effect.promise(() => Bun.file(ignore).text())).toBe(".lando.local.ts\n");
@@ -804,9 +808,10 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"default-outside-choices\"[^}]*\"suggestion\":\\s*\"Choose a default from the declared choices" } }} />
     </Step>
     <Step name="lint-attributes-include-and-skips-disabled">
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"ops:sync\"[^{]*\\{[^}]*ops.{1,2}\\.lando\\.tasks\\.yml", not: { regex: "\"tooling\",\\s*\"retired\"" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"ops:sync\"[^{]*\\{[^}]*ops.{1,2}\\.lando\\.tasks\\.yml", not: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^{}]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"retired\"" } } }} />
     </Step>
     <Step name="refresh-keeps-healthy-tasks">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*LANDO_TOOLING_INVALID" } }} />
       <Verify command="lando ok --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"ok\\\\n\"" } }} />
@@ -843,6 +848,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"reason\":\\s*\"built-in-alias\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"version\"\\],\\s*\"message\":\\s*\"[^\"]*meta:version[^{}]*\"line\":\\s*6,\\s*\"column\":\\s*3" } }} />
     </Step>
     <Step name="refresh-warns-for-shadowed-tasks">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"logs\",\\s*\"command\":\\s*\"app:logs\",\\s*\"reason\":\\s*\"built-in-command-id\"\\s*\\}" } }} />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"version\",\\s*\"command\":\\s*\"meta:version\",\\s*\"reason\":\\s*\"built-in-alias\"\\s*\\}" } }} />
@@ -860,7 +866,8 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
     </Hidden>
     <Step name="rename-and-remap">
       <UseFixture name="config-lint-shadowed-tooling-fixed" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\]" } }} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"app-logs\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"version\",\"cmd\"]}]\n" }} />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
       <Verify command="lando meta:version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
@@ -869,6 +876,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
   <Scenario id="shadowed-tooling-alias-policy" render={false} reason="Disabled aliases clear only alias shadows, and start's refresh warns too">
     <Step name="lint-with-disabled-aliases">
       <UseFixture name="config-lint-shadowed-tooling-disabled" />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"built-in-command-id\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"logs\"\\]", not: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"version\"\\]" } } }} />
     </Step>
@@ -899,6 +907,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"custom-alias\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"hello\"\\]" } }} />
     </Step>
     <Step name="refresh-reports-each-reason">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"global\",\\s*\"command\":\\s*\"global\",\\s*\"reason\":\\s*\"namespace-head\"" } }} />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"db:export\",\\s*\"command\":\\s*\"db:export\",\\s*\"reason\":\\s*\"plugin-command-id\"" } }} />

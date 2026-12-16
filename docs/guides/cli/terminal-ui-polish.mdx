@@ -114,6 +114,7 @@ Only the outer invocation (`parentInvocationId` absent) may publish one success 
   <Scenario id="tree-start-declares-child-labels" render={false} reason="A task tree declares each child label before the child starts">
     <Step name="declare-labelled-children">
       <UseFixture name="task-tree-labels" />
+      <Run command="lando app:trust --format=json" />
       <Verify command="lando gen --renderer=verbose" expect={{ stdout: "done\n", stderr: { regex: ".id.:.tooling:app:gen:exec.,.label.:.executing." } }} />
     </Step>
     <Step name="cleanup-labelled-children">
