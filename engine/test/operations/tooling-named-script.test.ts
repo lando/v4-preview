@@ -7,7 +7,13 @@ import { EnvironmentValueResolver, EventService, type LandoEvent } from "@lando/
 import { Effect, Layer, Result } from "effect";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
-import { recordingScriptEvents, scriptHostLayer, withBunScript } from "./tooling-bun-script-support.ts";
+import {
+  approvedScriptFixture,
+  recordingScriptEvents,
+  scriptHostLayer,
+  withBunScript,
+  withScriptOutput,
+} from "./tooling-bun-script-support.ts";
 
 const declaration =
   "# ---\n# flags:\n#   loud:\n#     boolean: true\n#     default: true\n#   empty:\n# args:\n#   first:\n#   second:\n# ---\n";
@@ -19,13 +25,28 @@ test("sparse named scripts preserve false, empty and omission without synthesize
     async (root) => {
       // When
       const result = await Effect.runPromise(
-        runBunShellTooling(
-          {
-            name: "probe",
-            input: { _tag: "NamedMaps", flags: { loud: false, empty: "" }, args: { second: "later" } },
-          },
-          root,
-        ).pipe(Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer))),
+        withScriptOutput(
+          runBunShellTooling(
+            {
+              name: "probe",
+              input: { _tag: "NamedMaps", flags: { loud: false, empty: "" }, args: { second: "later" } },
+            },
+            root,
+          ),
+          (env, args) => ({
+            stdout: `${env.LANDO_INPUT}\n${[
+              env.LANDO_FLAG_LOUD,
+              env.LANDO_FLAG_EMPTY,
+              env.LANDO_ARG_FIRST,
+              env.LANDO_ARG_SECOND,
+              args[0],
+              args[1],
+            ].join("|")}\n`,
+          }),
+        ).pipe(
+          Effect.provide(approvedScriptFixture(root)),
+          Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
+        ),
       );
       // Then
       const [values, env] = result?.stdout?.trimEnd().split("\n") ?? [];
