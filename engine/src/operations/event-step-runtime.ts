@@ -1,7 +1,7 @@
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  type HostApprovalRequiredError,
+  HostApprovalRequiredError,
   LandofileEventStepFailedError,
   ToolingCompileError,
   type ToolingInputError,
@@ -127,8 +127,9 @@ const stepFailure = (
   options: EventRuntimeOptions,
   leaf: ToolingStepLeaf | ResolvedToolingStepLeaf,
   error: unknown,
-): LandofileEventStepFailedError =>
-  eventStepFailure(
+): LandofileEventStepFailedError | HostApprovalRequiredError => {
+  if (error instanceof HostApprovalRequiredError) return error;
+  return eventStepFailure(
     {
       event: options.event,
       label: eventStepLabel(options.event, leaf.source, leaf.authoredIndex),
@@ -144,6 +145,7 @@ const stepFailure = (
     error,
     options.redactor,
   );
+};
 
 const nonzeroFailure = (
   options: EventRuntimeOptions,

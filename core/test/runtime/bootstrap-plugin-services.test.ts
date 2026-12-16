@@ -8,7 +8,7 @@ import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance"
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { ServiceNotReadyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { FileSyncEngine, ServiceReadiness, ToolingEngine } from "@lando/sdk/services";
+import { FileSyncEngine, ServiceReadiness, ShellRunner, ToolingEngine } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { type LandoRuntimeOptions, makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -118,9 +118,18 @@ describe("bootstrap plugin services", () => {
   });
 
   test("scratch bootstrap asks the embedding host before a project post-stop step", async () => {
-    // Given: a plan whose post-stop event writes a host marker.
     const root = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-event-")));
-    const marker = join(root, "hook-ran");
+    const executions: string[] = [];
+    const shell = Layer.succeed(ShellRunner, {
+      exec: (command) =>
+        Effect.sync(() => {
+          executions.push(command);
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }),
+      run: () => Effect.die("Unexpected shell execution mode"),
+      interactive: () => Effect.die("Unexpected interactive shell"),
+      runScript: () => Effect.die("Unexpected script execution"),
+    });
     const plan: AppPlan = makeAppPlanFixture({
       id: AppId.make("scratch-event"),
       name: "scratch-event",
@@ -131,7 +140,7 @@ describe("bootstrap plugin services", () => {
       events: {
         "post-stop": [
           {
-            step: { cmd: `echo stopped > ${Bun.$.escape(marker)}`, service: ":host" },
+            step: { cmd: "true", service: ":host", ignoreError: true },
             source: "project",
             sourceIndex: 0,
             status: "active",
@@ -146,14 +155,14 @@ describe("bootstrap plugin services", () => {
           Effect.provide(
             makeLandoRuntime({
               bootstrap: "scratch",
-              plugins: { policy: "bundled-only" },
+              plugins: { policy: "bundled-only", layers: [shell] },
               ...(projectHostApproval === undefined ? {} : { projectHostApproval }),
             }),
           ),
         );
       const refusal = await Effect.runPromise(Effect.flip(run()));
       expect(refusal._tag).toBe("HostApprovalRequiredError");
-      expect(await Bun.file(marker).exists()).toBe(false);
+      expect(executions).toEqual([]);
       // When: the scratch tier runs the same event poweroff runs after a user-app stop.
       await Effect.runPromise(
         run(({ appRoot, items }) => {
@@ -163,14 +172,13 @@ describe("bootstrap plugin services", () => {
         }),
       );
       // Then: the step ran instead of degrading to an unavailable-tooling warning.
-      expect(await Bun.file(marker).exists()).toBe(true);
-      const hostMarker = join(root, "installation-hook-ran");
+      expect(executions).toEqual(["true"]);
       const installationPlan = {
         ...plan,
         events: {
           "post-stop": [
             {
-              step: { cmd: `echo stopped > ${Bun.$.escape(hostMarker)}`, service: ":host" },
+              step: { cmd: "true installation-hook", service: ":host" },
               source: "host",
               sourceIndex: 0,
               status: "active",
@@ -183,7 +191,7 @@ describe("bootstrap plugin services", () => {
           throw new Error("installation-owned events should not ask for project approval");
         }, installationPlan),
       );
-      expect(await Bun.file(hostMarker).exists()).toBe(true);
+      expect(executions).toEqual(["true", "true installation-hook"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
