@@ -140,7 +140,7 @@
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
-      "build:<P extends AppPlanBase>(plan:P,options?:BuildOptions) => Effect.Effect<P,BuildError>",
+      "build:<P extends AppPlanBase>(plan:P,options?:BuildOptions) => Effect.Effect<BuiltPlan<P>,BuildError>",
       "buildApp:<P extends AppPlanBase>(plan:P,options?:BuildAppOptions) => Effect.Effect<void,BuildAppError>"
     ],
     "CacheService": [

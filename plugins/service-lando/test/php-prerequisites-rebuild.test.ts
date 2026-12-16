@@ -241,7 +241,7 @@ describe("PHP prerequisites rebuild: moved base tag", () => {
         Effect.provide(layer),
       ),
     );
-    const firstRef = first.services[serviceName]?.artifact;
+    const firstRef = first.plan.services[serviceName]?.artifact;
     expect(firstRef?.kind).toBe("ref");
     if (firstRef?.kind !== "ref") return;
     expect(engine.runningBase(firstRef.ref)?.digest).toBe(firstBase.digest);
@@ -253,7 +253,7 @@ describe("PHP prerequisites rebuild: moved base tag", () => {
         Effect.provide(layer),
       ),
     );
-    const rebuiltRef = rebuilt.services[serviceName]?.artifact;
+    const rebuiltRef = rebuilt.plan.services[serviceName]?.artifact;
     expect(rebuiltRef?.kind).toBe("ref");
     if (rebuiltRef?.kind !== "ref") return;
     expect(engine.runningBase(rebuiltRef.ref)?.digest).toBe(secondBase.digest);

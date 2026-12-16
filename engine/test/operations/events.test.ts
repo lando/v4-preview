@@ -1844,13 +1844,16 @@ describe("ephemeral event steps", () => {
             Effect.sync(() => {
               built.push(Object.keys(plan.services));
               return {
-                ...plan,
-                services: Object.fromEntries(
-                  Object.values(plan.services).map((service) => [
-                    service.name,
-                    { ...service, artifact: { kind: "ref" as const, ref: `built/${service.name}` } },
-                  ]),
-                ),
+                plan: {
+                  ...plan,
+                  services: Object.fromEntries(
+                    Object.values(plan.services).map((service) => [
+                      service.name,
+                      { ...service, artifact: { kind: "ref" as const, ref: `built/${service.name}` } },
+                    ]),
+                  ),
+                },
+                artifacts: new Map(),
               };
             }),
           buildApp: () => Effect.void,
@@ -2164,7 +2167,7 @@ describe("ephemeral event steps with the app runtime", () => {
               Layer.succeed(
                 BuildOrchestrator,
                 BuildOrchestrator.of({
-                  build: (built) => Effect.succeed(built),
+                  build: (built) => Effect.succeed({ plan: built, artifacts: new Map() }),
                   buildApp: () => Effect.void,
                 }),
               ),

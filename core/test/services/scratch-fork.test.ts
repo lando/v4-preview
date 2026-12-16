@@ -499,7 +499,7 @@ const makeScratchForkLayer = (
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (plan) => Effect.succeed(plan),
+        build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),
