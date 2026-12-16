@@ -76,6 +76,13 @@ test("pre-approval JSX discovery scans without transforming the source", () => {
   try {
     const imports = scanAuthorImports("fixture.tsx", 'import "./inert.ts"; export default <div />;', true);
     expect(imports).toContainEqual({ specifier: "./inert.ts", mode: "import" });
+
+    const classic = "/** @jsxRuntime classic */\n/** @jsx make */\nexport default <div />;";
+    expect(scanAuthorImports("fixture.tsx", classic, true)).toEqual([]);
+    expect(scanAuthorImports("fixture.tsx", `${classic}\nrequire("react");`, true)).toContainEqual({
+      specifier: "react",
+      mode: "require",
+    });
     expect(transform).not.toHaveBeenCalled();
   } finally {
     transform.mockRestore();
