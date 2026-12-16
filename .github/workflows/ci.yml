@@ -1211,6 +1211,7 @@ jobs:
       - name: Run startup and hot-path benchmarks
         run: |
           bun run bench:opentui-startup -- --binary dist/lando
+          (cd scripts/fixtures/tooling-hot-path && ../../../dist/lando app:trust --format=json)
           bun run bench:tooling-hot-path -- --binary dist/lando
           bun run bench:command-alias-routing -- --binary dist/lando
       - name: Report job timing

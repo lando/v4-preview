@@ -173,6 +173,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --yes
     <Hidden reason="A dump cut short in the pipe fails the import and leaves the local database as it was">
       <Step name="truncated-stream">
         <Run command={`lando app:config:set tooling.broken-pull '{"service":":host","cmd":"lando exec appserver -- head -c 3000 /tmp/prod.sql.gz | lando db:import - --yes"}' --type json`} />
+        <Run command="lando app:trust --format=json" />
         <Verify command="lando broken-pull" expectExit={1} expect={{ stderr: { regex: "SqlDump(Compression|Incomplete)Error" } }} />
         <Verify command={`lando drush sql:query "SELECT CONCAT('editors=', COUNT(*)) FROM users_field_data WHERE name='editor'"`} expect={{ stdout: { regex: "editors=0" } }} />
       </Step>

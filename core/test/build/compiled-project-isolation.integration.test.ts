@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFile, mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import * as Schema from "effect/Schema";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
@@ -15,6 +15,22 @@ const readAppConfig = Schema.decodeUnknownSync(
     }),
   ),
 );
+
+function isFixtureDescendant(relativePath: string, separator: string, absolute: boolean): boolean {
+  return !absolute && relativePath !== "" && relativePath.split(separator)[0] !== "..";
+}
+
+test("linked export fixture rejects Windows sibling paths and different drives", () => {
+  const root = "C:\\Users\\Runner\\fork-export";
+  const contains = (path: string) => {
+    const relativePath = win32.relative(root, path);
+    return isFixtureDescendant(relativePath, win32.sep, win32.isAbsolute(relativePath));
+  };
+  expect(contains("c:/users/runner/fork-export/node_modules/package")).toBe(true);
+  expect(contains("C:/Users/Runner/fork-export-other/node_modules/package")).toBe(false);
+  expect(contains("D:/Users/Runner/fork-export/node_modules/package")).toBe(false);
+  expect(contains(root)).toBe(false);
+});
 
 describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", () => {
   let root = "";
@@ -99,17 +115,33 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
     await symlink(linked, join(app, "node_modules", "fork-linked-export"), "junction");
     await writeFile(
       join(app, ".lando.ts"),
-      `import marker from "fork-linked-export";
+      `import { isAbsolute, relative, sep } from "node:path";
+      import marker from "fork-linked-export";
+      ${isFixtureDescendant.toString()}
       export default (ctx) => {
-        if (ctx.cwd === ${JSON.stringify(await realpath(app))}) {
-          if (marker.root !== ${JSON.stringify(await realpath(linked))}) throw new Error("Unexpected source package");
+        const entryRoot = import.meta.dir;
+        const sourceRoot = ${JSON.stringify(await realpath(app))};
+        if (ctx.env.FORK_EXPORT_FIXTURE_PHASE === "source") {
+          if (relative(sourceRoot, entryRoot) !== "") throw new Error("Unexpected source Landofile directory");
+          if (relative(${JSON.stringify(await realpath(linked))}, marker.root) !== "") {
+            throw new Error("Unexpected source package");
+          }
           return { name: "fork-export" };
         }
-        if (!marker.root.startsWith(ctx.cwd)) throw new Error("Package escaped the copied root");
+        const copyPath = relative(${JSON.stringify(join(await realpath(root), "data", "scratch"))}, entryRoot);
+        if (!isFixtureDescendant(copyPath, sep, isAbsolute(copyPath))) throw new Error("Unexpected managed copy");
+        const packagePath = relative(entryRoot, marker.root);
+        if (!isFixtureDescendant(packagePath, sep, isAbsolute(packagePath))) {
+          throw new Error("Package escaped the copied root");
+        }
         return { name: "fork-export", lando: marker.constraint };
       };`,
     );
-    await runCli("fork-export", ["app:trust", "--format=json"]);
+    const trust = await runCaptured([binary, "app:trust", "--format=json"], app, {
+      ...env,
+      FORK_EXPORT_FIXTURE_PHASE: "source",
+    });
+    expect(trust.exitCode, trust.stderr + trust.stdout).toBe(0);
     const result = await runCaptured(
       [binary, "scratch", "--fork", "--name", "fork-export", "--detach", "--format=json"],
       app,

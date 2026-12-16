@@ -166,6 +166,7 @@ If `lando start` says host port `2201` is already in use, another app or program
     <Hidden reason="Stand in for the reader's own key: generate a throwaway key in the app directory and never touch the host ~/.ssh">
       <Step name="test-key">
         <Run command={`lando app:config:set tooling.test-key '{"service":":host","cmds":["mkdir -p .lando/ssh","ssh-keygen -q -t ed25519 -N \\"\\" -C lando-guide-test -f test-key","ssh-keygen -q -t ed25519 -N \\"\\" -C lando-guide-other -f other-key","cp test-key.pub .lando/ssh/authorized_keys"]}' --type json`} />
+        <Run command="lando app:trust --format=json" />
         <Run command="lando test-key" />
       </Step>
     </Hidden>
@@ -184,6 +185,7 @@ If `lando start` says host port `2201` is already in use, another app or program
         <Run command={`lando app:config:set tooling.ssh-sftp '{"service":":host","cmds":["sftp -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo:deploy-test/release.txt release-copy.txt","cat release-copy.txt"]}' --type json`} />
         <Run command={`lando app:config:set tooling.ssh-other-key '{"service":":host","cmd":"ssh -F ssh_config -i other-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo true"}' --type json`} />
         <Run command={`lando app:config:set tooling.ssh-password '{"service":":host","cmd":"ssh -F ssh_config -o PubkeyAuthentication=no -o BatchMode=yes ssh-demo true"}' --type json`} />
+        <Run command="lando app:trust --format=json" />
       </Step>
     </Hidden>
     <Step name="login">
