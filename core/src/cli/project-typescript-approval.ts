@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   ProjectApprovalRootPin,
   ProjectApprovalWrites,
@@ -32,15 +33,20 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   readonly context: CliInvocationContext;
   readonly configRenderer: string | undefined;
   readonly dispatcherGlobals?: readonly string[];
+  readonly targetGlobalLandofile?: true;
 }) {
   const { argv, head, context } = input;
-  const discovery = currentDiscoveryOperation();
-  if (discovery === undefined) return;
-  const found = yield* Effect.promise(() => discovery.resolver.resolve(context.cwd));
-  if (found.kind !== "found") return;
+  const paths = makeLandoPaths(context);
+  const found = input.targetGlobalLandofile
+    ? { kind: "found" as const, directory: paths.globalAppRoot }
+    : yield* Effect.promise(async () => currentDiscoveryOperation()?.resolver.resolve(context.cwd));
+  if (found?.kind !== "found") return;
+  if (input.targetGlobalLandofile && !existsSync(found.directory)) return;
   const { pin, root } = yield* Effect.tryPromise({
     try: async () => {
-      const pin = context.projectApprovalRootPin ?? (await pinProjectApprovalRoot(found.directory));
+      const pin =
+        (!input.targetGlobalLandofile && context.projectApprovalRootPin) ||
+        (await pinProjectApprovalRoot(found.directory));
       const { root } = await verifyNativeProjectRootPin(pin, found.directory);
       return { pin, root };
     },
@@ -65,7 +71,6 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
-  const paths = makeLandoPaths(context);
   const typeScript = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
@@ -77,7 +82,8 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
       yield* typeScript;
-      if (explicit) yield* admitProjectScripts(root, () => Effect.succeed(true));
+      if (explicit && !input.targetGlobalLandofile)
+        yield* admitProjectScripts(root, () => Effect.succeed(true));
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),

@@ -228,7 +228,7 @@ const runCompiledCli = async (
   const configGlobals =
     invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   const head = resolveInvocationHead(rawArgv);
-  const reviewProject = async (dispatcherGlobals?: readonly string[]) => {
+  const reviewProject = async (dispatcherGlobals?: readonly string[], targetGlobalLandofile?: true) => {
     if (hostProxy !== undefined) return;
     const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
     const reviewed = await Effect.runPromiseExit(
@@ -238,6 +238,7 @@ const runCompiledCli = async (
         context,
         configRenderer: configGlobals.renderer,
         ...(dispatcherGlobals === undefined ? {} : { dispatcherGlobals }),
+        ...(targetGlobalLandofile === undefined ? {} : { targetGlobalLandofile }),
       }),
       signal === undefined ? undefined : { signal },
     );
@@ -564,6 +565,12 @@ const runCompiledCli = async (
           if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
             await reviewProject(split.globals);
         }
+        if (
+          split.globals.includes("--trust-project") &&
+          (entry.id === "meta:global:config" ||
+            (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
+        )
+          await reviewProject(split.globals, true);
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,

@@ -286,3 +286,67 @@ test.each([
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("the managed global Landofile needs explicit approval at its own root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-managed-global-approval-"));
+  try {
+    const data = join(root, "data");
+    const global = join(data, "global");
+    const marker = join(root, "global-evaluations");
+    await Bun.write(join(global, ".lando.yml"), "name: global\nruntime: 4\n");
+    await Bun.write(join(global, ".lando.local.ts"), countingLandofile(marker));
+    const env = {
+      ...process.env,
+      LANDO_USER_CACHE_ROOT: join(root, "cache"),
+      LANDO_USER_DATA_ROOT: data,
+      LANDO_USER_CONF_ROOT: join(root, "conf"),
+      LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+    };
+    const invoke = async (cwd: string, ...argv: string[]) => {
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      await runCli({
+        argv: [...argv, "--format=json"],
+        rootUrl: "",
+        context: { cwd, env, io, setExitCode: (code) => statuses.push(code) },
+      });
+      return { output: JSON.parse(io.stdout()), code: statuses.at(-1) ?? 0 };
+    };
+    const validate = "meta:global:config:validate";
+    expect(await invoke(root, validate)).toMatchObject({
+      code: 1,
+      output: { error: { _tag: "HostApprovalRequiredError", appRoot: global } },
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+    expect(await invoke(root, "app:trust")).toMatchObject({
+      code: 1,
+      output: { error: { _tag: "LandofileNotFoundError" } },
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+
+    const sibling = join(root, "sibling");
+    const siblingMarker = join(root, "sibling-evaluations");
+    await Bun.write(join(sibling, ".lando.ts"), countingLandofile(siblingMarker));
+    expect(await invoke(sibling, validate, "--trust-project")).toMatchObject({
+      code: 0,
+      output: { result: { valid: true } },
+    });
+    expect(await invoke(sibling, "app:config")).toMatchObject({
+      code: 1,
+      output: { error: { _tag: "HostApprovalRequiredError", appRoot: sibling } },
+    });
+    expect(await Bun.file(siblingMarker).exists()).toBe(false);
+    expect(await invoke(global, "app:trust", "--revoke")).toMatchObject({ code: 0 });
+    await rm(marker);
+    expect(await invoke(root, validate)).toMatchObject({
+      code: 1,
+      output: { error: { _tag: "HostApprovalRequiredError" } },
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+    expect(await invoke(global, "app:trust")).toMatchObject({ code: 0 });
+    expect(await invoke(root, validate)).toMatchObject({ code: 0, output: { result: { valid: true } } });
+    expect(await Bun.file(marker).text()).toBe("read\nread\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
