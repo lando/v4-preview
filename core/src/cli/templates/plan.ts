@@ -153,11 +153,13 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       return;
     }
     const directory = step.files.directory;
-    const parent = template.kind === "local" ? template.parent : undefined;
-    const inherited = parent !== undefined && index < parent.source.steps.length;
     // Inheritance changes the asset and rule owner, not the expression scope.
-    const assetOwner = inherited ? parent : template;
-    const stepRules = parent !== undefined && !inherited ? [] : rules;
+    const parent = template.kind === "local" ? template.parent : undefined;
+    const assetOwner =
+      template.kind === "local" && template.inheritedStepIndices.has(index)
+        ? (template.parent ?? template)
+        : template;
+    const stepRules = parent !== undefined && assetOwner === template ? [] : rules;
     const merges = template.source.merges.filter(
       (_, mergeIndex) => template.source.assignments[mergeIndex] === index,
     );

@@ -8,6 +8,7 @@ rules:
   - match: layouts/*.html
     render: false
 steps:
-  - files: {}
+  - id: site-files
+    files: {}
   - message: 'With Hugo Extended 0.167.0 installed on your host, run hugo server from the site directory.'
   - message: 'Otherwise, run lando init . --recipe hugo --yes in the site directory, then run lando start with a configured provider.'
