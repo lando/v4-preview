@@ -93,6 +93,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",
+      "core/src/cli/templates/project.ts",
       "core/src/cli/templates/merges.ts",
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",
@@ -569,6 +570,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "rails-database-env",
     guide: "docs/guides/recipes/rails-testing.mdx",
     sources: ["engine/src/operations/rails-database-env.ts"],
+  },
+  {
+    feature: "recipe-candidate-lint",
+    guide: "docs/guides/recipes/extending-recipes.mdx",
+    sources: [
+      "core/src/recipes/candidate-lint.ts",
+      "engine/src/operations/candidate-file-system.ts",
+      "landofile/src/candidate-root.ts",
+    ],
   },
   {
     feature: "recipe-compiled-serialization",

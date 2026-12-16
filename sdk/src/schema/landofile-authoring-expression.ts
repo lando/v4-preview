@@ -1,7 +1,7 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
 import { admitExpression, landofileFragmentPolicy } from "../expressions/admission.ts";
-import { type ExpressionAnalysis, ExpressionValueKind } from "../expressions/analysis.ts";
+import { ExpressionValueKind } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { containsExpressionOpener, parseLandofileValueEither } from "../expressions/parser.ts";
@@ -10,6 +10,7 @@ import {
   EXPRESSION_CAUSE_SUGGESTION,
   PLAIN_TEXT_SLOT_REJECTION,
 } from "./authoring-issue-metadata.ts";
+import { compositeTemplatePattern, wholeTagPattern } from "./authoring-text-pattern.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 // The published name for the expression value kinds, as an authoring site requires them.
@@ -85,23 +86,11 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
-/** Scope heads the template reads, counting shell parameters as env and secret references as secrets. */
-const templateScopes = (analysis: ExpressionAnalysis): readonly string[] =>
-  [
-    ...new Set([
-      ...analysis.scopes,
-      ...(analysis.shellParameters.length > 0 ? ["env"] : []),
-      ...(analysis.secretReferences.length > 0 ? ["secrets"] : []),
-    ]),
-  ].sort();
-
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
 const slots = new Map<AuthoringExpressionExpectedType, Schema.Codec<AuthoringExpression, string>>();
 
 // JSON Schema approximates syntax only; parsed scope/type checks remain authoritative.
-export const wholeTemplatePattern = /^\{\{(?!#)-?(?:(?!\{\{|\}\})[\s\S])+?-?\}\}(?![\s\S])/;
-const compositeTemplatePattern =
-  /^(?:\{\{\{\{|\$\$\{|\{\{#(?:(?!#\}\})[\s\S])*#\}\}|(?!\{\{|\$\$\{|\$\{)[\s\S])*(?:\{\{(?!#)(?:(?!\{\{|\}\})[\s\S])+\}\}|\$\{(?:secret:[^}]+|[A-Za-z_][A-Za-z0-9_]*(?:(?::-|-|:\?|:\+)[^}]*)?)\})/;
+export const wholeTemplatePattern = wholeTagPattern;
 
 export const authoringExpressionSlot = (
   expectedType: AuthoringExpressionExpectedType,
@@ -134,15 +123,20 @@ export const authoringExpressionSlot = (
             return fail(message, {
               [EXPRESSION_CAUSE]: JSON.stringify(cause),
               [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
+              // Lint uses the shared reason to attach site-specific advice.
+              ...(cause._tag === "ShellParameter" ? { "lando/issue-reason": "unsupported-expression" } : {}),
             });
           }
+          const { scopes, secretReferences } = admission.analysis;
+          const scopeHeads = new Set(scopes);
+          if (secretReferences.length > 0) scopeHeads.add("secrets");
           return Effect.succeed({
             _tag: "AuthoringExpression" as const,
             form: template.whole ? "whole" : "composite",
             expectedType,
             source,
             template,
-            scopes: templateScopes(admission.analysis),
+            scopes: [...scopeHeads].sort(),
           });
         },
         encode: (expression) => Effect.succeed(expression.source),

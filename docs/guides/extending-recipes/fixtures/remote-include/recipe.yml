@@ -1,0 +1,12 @@
+id: remote-include
+title: Remote include
+description: Includes a remote fragment.
+version: 0.1.0
+config:
+  includes:
+    - github:acme/lando-shared/fragments/php.yml@v1.2.0
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity

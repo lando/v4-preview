@@ -58,7 +58,7 @@ In your host terminal, run this from the parent directory of `tool-runner-ts`.
 lando meta:recipes:validate ./tool-runner-ts --trust --format=json
 ```
 
-`readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview.
+`readiness` is `ready`, `lint.status` is `checked` because the generated Landofile lints clean, and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview.
 
 `historyEligible` means the resolved sources can produce inert declarative history without evaluating recipe code. It is `false` when the recipe itself or any ancestor evaluated `recipe.ts`, including a YAML child of a TypeScript parent. It is `true` only when every resolved source is declarative; it does not promise external published versions or installed migration edges. Lando never re-evaluates recipe code to reconstruct history.
 
@@ -93,6 +93,7 @@ When Lando doesn't evaluate the file, the command fails with `RecipeTrustRequire
       <Run command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" />
       <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
       <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*false" } }} />
+      <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"lint\":\\s*\\{\\s*\"status\":\\s*\"checked\"" } }} />
     </Step>
     <Step name="init-from-directory">
       <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes --trust" />

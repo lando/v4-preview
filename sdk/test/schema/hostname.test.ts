@@ -185,8 +185,11 @@ test.each(["bad host", "*.x.test", "x.test:80", "x.test.", "-x.test"])("rejects 
 
 test.each([
   "web",
+  "localhost",
   "my_db.app.internal",
   "*.app.lndo.site",
+  "*.localhost",
+  "*.site",
   "127.0.0.1",
   "::1",
   "xn--bcher-kva.example",
@@ -215,10 +218,20 @@ test.each([
 });
 
 test.each([
+  ["localhost", "localhost"],
+  ["app.localhost", "app.localhost"],
   ["app.lndo.site", "app.lndo.site"],
   ["*.app.lndo.site", "*.app.lndo.site"],
   ["*-app.lndo.site", "*.lndo.site"],
   ["api*.app.lndo.site", "*.app.lndo.site"],
+  ["*.localhost", undefined],
+  ["foo-*.localhost", undefined],
+  ["api-*.localhost", undefined],
+  ["a.*.localhost", undefined],
+  ["*.*.localhost", undefined],
+  ["*.site", undefined],
+  ["*.demo.localhost", "*.demo.localhost"],
+  ["api-*.demo.localhost", "*.demo.localhost"],
   ["wild.*.app.lndo.site", undefined],
   ["*.*.lndo.site", undefined],
   ["bad !*.app.lndo.site", undefined],

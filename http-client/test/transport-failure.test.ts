@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HttpTrustError, type HttpTrustErrorKind } from "@lando/sdk/errors";
+import { HttpTrustError, type HttpTrustErrorKind, RedirectError } from "@lando/sdk/errors";
 import { transportFailure, transportReason, trustRemediation } from "../src/transport-failure.ts";
 
 const errno = (code: string): Error => Object.assign(new Error(`connect ${code}`), { code });
@@ -45,6 +45,19 @@ test.each([
   const cause = trust(kind);
   // When / Then it stays a trust failure instead of a generic transport one.
   expect(transportFailure(cause)).toEqual({ reason: "trust", trustKind: kind });
+});
+
+test("classifies a RedirectError cause as the redirect reason", () => {
+  // Given a structured redirect refusal from the HTTP client.
+  const cause = new RedirectError({
+    message: "remote redirect to private address forbidden",
+    urlOrigin: "https://origin.test",
+    reason: "private",
+    targetHost: "mirror.internal",
+    remediation: "Set network.redirects.allowPrivateHosts.",
+  });
+  // When / Then it keeps its own category instead of becoming an unclassified transport failure.
+  expect(transportFailure(cause)).toEqual({ reason: "redirect" });
 });
 
 test("classifies an uncoded cause as an unclassified transport failure", () => {

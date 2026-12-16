@@ -1,4 +1,9 @@
-import { type DownloadFetchError, HttpTrustError, type HttpTrustErrorKind } from "@lando/sdk/errors";
+import {
+  type DownloadFetchError,
+  HttpTrustError,
+  type HttpTrustErrorKind,
+  RedirectError,
+} from "@lando/sdk/errors";
 import { Schema } from "effect";
 
 /** Transport categories a caller can act on; `http-status` is a response, not a transport failure. */
@@ -14,7 +19,7 @@ export interface TransportFailure {
 export const transportReason = (
   cause: unknown,
 ): {
-  readonly reason: Exclude<TransportFailureReason, "trust">;
+  readonly reason: Exclude<TransportFailureReason, "trust" | "redirect">;
   readonly transportCode: string | undefined;
 } => {
   const code =
@@ -46,9 +51,10 @@ export const transportReason = (
   }
 };
 
-/** Classify a transport cause, keeping a trust failure's kind instead of flattening it. */
+/** Classify a transport cause, keeping a trust failure's kind during flattening. */
 export const transportFailure = (cause: unknown): TransportFailure => {
   if (Schema.is(HttpTrustError)(cause)) return { reason: "trust", trustKind: cause.kind };
+  if (Schema.is(RedirectError)(cause)) return { reason: "redirect" };
   const { reason, transportCode } = transportReason(cause);
   return {
     reason,

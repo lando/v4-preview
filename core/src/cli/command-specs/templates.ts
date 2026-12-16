@@ -28,13 +28,15 @@ import {
   TemplateTargetError,
   checkOutputPath,
   conflict,
-  inspectDestination,
   loadTemplate,
+  observeDestination,
   publish,
+  sameDestination,
   templateBatches,
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
 import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
+import { templateProjectContext } from "../templates/project";
 import {
   DescribedQuestion,
   describeTemplateQuestions,
@@ -166,16 +168,27 @@ const resolveDestination = Effect.fnUntraced(function* (
   { picking, onOccupied }: { readonly picking: boolean; readonly onOccupied: OccupiedDestinationPolicy },
 ) {
   const inspect = Effect.fnUntraced(function* (requested: string) {
-    const status = yield* inspectDestination(requested);
+    const original = yield* observeDestination(requested);
     const destination = yield* canonicalMissingAppRoot(requested);
-    const canonicalStatus = requested === destination ? status : yield* inspectDestination(destination);
+    const canonical = requested === destination ? original : yield* observeDestination(destination);
+    if (
+      original.identity === undefined
+        ? canonical.identity !== undefined
+        : canonical.identity === undefined || !sameDestination(original.identity, canonical.identity)
+    )
+      return yield* conflict(requested);
     const occupied =
-      status === "occupied" ? requested : canonicalStatus === "occupied" ? destination : undefined;
+      original.status === "occupied" ? requested : canonical.status === "occupied" ? destination : undefined;
     const recovering =
       occupied !== undefined &&
       onOccupied === "bundled-plugin-retry" &&
       (yield* hasPendingPluginPublication(destination));
-    return { destination, conflictPath: recovering ? undefined : occupied, recovering };
+    return {
+      destination,
+      identity: recovering ? undefined : canonical.identity,
+      conflictPath: recovering ? undefined : occupied,
+      recovering,
+    };
   });
   if (suppliedPath !== undefined || !picking) {
     const result = yield* inspect(resolve(cwd, suppliedPath ?? "."));
@@ -283,7 +296,11 @@ const runTemplate = Effect.fn("Template.create")(function* (
   if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
   else if (operation === "create" && !picking && template.kind === "local")
     onOccupied = "report-pending-update";
-  const { destination, recovering } = yield* resolveDestination(cwd, options.destination ?? name, {
+  const {
+    destination,
+    recovering,
+    identity: destinationIdentity,
+  } = yield* resolveDestination(cwd, options.destination ?? name, {
     picking,
     onOccupied,
   });
@@ -297,6 +314,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
       }),
     );
   yield* assertNoTemplateRun(destination);
+  const project = yield* templateProjectContext(destination, destinationIdentity);
   const { root, children, answers } = yield* resolveTemplatePrompts(
     template,
     {
@@ -305,9 +323,12 @@ const runTemplate = Effect.fn("Template.create")(function* (
       instance,
       destination: { path: destination, name: basename(destination) },
       host: { os: process.platform, arch: process.arch },
-      project: {},
+      ...project,
     },
-    options,
+    {
+      ...options,
+      ...(dryRun || flags["no-interactive"] === true || !nativePrompt ? {} : { editorCwd: cwd }),
+    },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
   const ordinary = yield* planFiles(root, children, verifyOutput);
@@ -326,7 +347,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
         ];
   const outputs = plugin?.outputs ?? ordinary.outputs;
   if (operation === "validate" || flags["dry-run"] !== true)
-    yield* validateTemplateChecks(root.template.source, root.scopes.answers);
+    yield* validateTemplateChecks(root.template.source, root.scopes);
   const backups = dryRun
     ? []
     : plugin === undefined

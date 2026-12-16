@@ -73,7 +73,7 @@ From the parent directory:
 lando meta recipes validate ./tool-runner --format=json
 ```
 
-`readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. `preview.outputs` lists every prepared file's destination, mode, byte count, and digest. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview. Validation is read-only: it creates no directories and contacts no provider. `lando meta recipes describe ./tool-runner` reports the same fields with the recipe metadata.
+`readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. `preview.outputs` lists every prepared file's destination, mode, byte count, and digest. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview. Validation is read-only: it creates no directories and contacts no provider. It also lints the Landofile the default answers generate, and `lint.status` is `checked` here; [Lint the Landofile a recipe generates](./extending-recipes.mdx#lint-the-landofile-a-recipe-generates) covers what that check reports. `lando meta recipes describe ./tool-runner` reports the same preparation fields with the recipe metadata, without the lint.
 
 `historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
 
@@ -100,6 +100,7 @@ Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal 
       <Run command="lando meta recipes validate ./tool-runner --format=json" />
       <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
       <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*true" } }} />
+      <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"lint\":\\s*\\{\\s*\"status\":\\s*\"checked\"" } }} />
     </Step>
     <Hidden reason="A remote subdirectory flag on a local recipe must leave the destination free">
       <Step name="reject-orphan-path">
@@ -294,11 +295,11 @@ expect(run.stdout).not.toContain("token-value");
 yield* recipe("dotenv-secret", ["  services:", "    web:", "      type: nginx", "      dotenv:", "        values:", "          TOKEN: \"" + ref + "\""]);
 const dotenv = yield* context.runCli("lando meta recipes validate ./dotenv-secret --format=json");
 expect(dotenv.exitCode).toBe(1);
-expect(dotenv.stdout).toContain("Secret references are not available at this field.");
+expect(dotenv.stdout).toContain("Secret references are not supported at services.web.dotenv.values.TOKEN.");
 yield* recipe("comment-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo ok # " + ref + "\""]);
 const comment = yield* context.runCli("lando meta recipes validate ./comment-secret --format=json");
 expect(comment.exitCode).toBe(1);
-expect(comment.stdout).toContain("Secret references are not supported in a shell comment.");
+expect(comment.stdout).toContain("Secret references are not supported at tooling.deploy.cmd in a shell comment.");
 expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe("Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.");
 yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
 const deferred = yield* context.runCli("lando meta recipes validate ./deferred-secret --format=json");
@@ -347,6 +348,51 @@ expect(config.exitCode, config.stdout).toBe(0);
 const web = JSON.parse(config.stdout).result.landofile.services.web;
 expect(web.labels).toEqual({ ["$" + "$" + "{KEY}"]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
 expect(web.environment.TOKEN).toEqual({ _tag: "SecretRef", reference: "A" });
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-value-site-parity" render={false} reason="Recipe validation refuses a value where loading the generated Landofile would, with the loader's message, and admitted extra_hosts entries reload unchanged.">
+    <Step name="validate-and-init-site-checked-values">
+      <Run runtime="library" displayCode="lando meta recipes validate ./route-dir --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const recipe = (id: string, config: readonly string[]) =>
+  Effect.promise(async () => {
+    const dir = join(context.testDir, id);
+    await fs.mkdir(dir, { recursive: true });
+    await Bun.write(join(dir, "recipe.yml"), [
+      "id: " + id,
+      "title: Site checks",
+      "description: Writes values the generated Landofile checks by site.",
+      "version: 1.0.0",
+      "config:",
+      "  runtime: 4",
+      "  services:",
+      "    web:",
+      "      type: lando",
+      "      image: busybox:1.37",
+      "      command: sleep infinity",
+      ...config,
+      "",
+    ].join("\n"));
+  });
+yield* recipe("route-dir", ["  tooling:", "    open:", "      service: web", "      dir: \"/srv/{{ services.web.hostname }}\"", "      cmd: ls"]);
+const route = yield* context.runCli("lando meta recipes validate ./route-dir --format=json");
+expect(route.exitCode).toBe(1);
+expect(route.stdout).toContain("services.web.hostname is not supported at tooling.open.dir.");
+yield* recipe("plan-time-host", ["      extra_hosts:", "        - \"{{ app.name }}.test=192.0.2.1\""]);
+const host = yield* context.runCli("lando meta recipes validate ./plan-time-host --format=json");
+expect(host.exitCode).toBe(1);
+expect(host.stdout).toContain("Key expressions are not supported at services.web.extra_hosts.0.");
+yield* recipe("hosts", ["      extra_hosts:", "        - \"peer.test={{ app.name }}.internal\"", "        - \"{{ default(env.PEER_HOST, 'alias.test') }}=192.0.2.9\""]);
+const init = yield* context.runCli("lando init . --recipe=./hosts --name=hosts-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const config = yield* context.runCli("lando app:config --format=json", { env: { PEER_HOST: "pinned.test" } });
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEqual({
+  "peer.test": "{{ app.name }}.internal",
+  "pinned.test": "192.0.2.9",
+});
 }`} />
     </Step>
   </Scenario>
@@ -433,7 +479,7 @@ config:
       cmd: "curl -fsS -H 'Authorization: Bearer ${secret:DEPLOY_TOKEN}' https://deploy.example.com/hooks"
 ```
 
-`lando meta recipes validate` accepts this recipe, and `lando init` writes the command exactly as shown. Validation refuses a reference where loading the generated Landofile would, before init writes a file. A reference in `dotenv.values` reports `Secret references are not available at this field.` In a command made only of text and references, one in a shell position Lando can't substitute, such as a comment, reports `Secret references are not supported in a shell comment.` Its suggestion is the one loading gives: set `tooling.deploy.env.DEPLOY_TOKEN` to the reference and write `$DEPLOY_TOKEN` in the command. A command that also holds a `{{ ... }}` expression gets that position check when it runs, as it does in a Landofile you write yourself.
+`lando meta recipes validate` accepts this recipe, and `lando init` writes the command exactly as shown. Validation refuses a reference where loading the generated Landofile would, before init writes a file, and with the same message. A reference in `dotenv.values` reports `Secret references are not supported at services.web.dotenv.values.TOKEN.` and points you to the service `environment`. In a command made only of text and references, one in a shell position Lando can't substitute, such as a comment, reports `Secret references are not supported at tooling.deploy.cmd in a shell comment.` Its suggestion is the one loading gives: set `tooling.deploy.env.DEPLOY_TOKEN` to the reference and write `$DEPLOY_TOKEN` in the command. A command that also holds a `{{ ... }}` expression gets that position check when it runs, as it does in a Landofile you write yourself.
 
 ## Fail fast before a clone
 

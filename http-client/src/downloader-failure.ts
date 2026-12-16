@@ -1,5 +1,7 @@
 import { DownloadFetchError } from "@lando/sdk/errors";
 
+import { isTransientHttpStatus } from "./downloader-transient.ts";
+
 export interface DownloadSource {
   readonly origin: string;
   readonly filename: string | undefined;
@@ -26,6 +28,8 @@ export const failureObservation = (
       return `TLS negotiation failed${code}`;
     case "trust":
       return `TLS trust verification failed${code}`;
+    case "redirect":
+      return "the redirect was refused";
     case "http-status":
       return `the origin returned HTTP ${error.status}`;
     case "transport":
@@ -51,13 +55,15 @@ const failureRemediation = (
     case "http-status":
       if (error.status === 407)
         return "The proxy requires authentication; check HTTPS_PROXY or network.proxy credentials.";
+      if (error.status === 511)
+        return "The network requires authentication (HTTP 511); sign in through your network's captive portal or check proxy settings.";
       if (error.status === 404 || error.status === 410)
         return "The file isn't at that URL; check the source URL, update Lando, or report the missing file.";
       if (error.status === 401 || error.status === 403)
         return "The origin refused the download; check proxy or registry credentials.";
-      if (error.status === 408 || error.status === 429 || (error.status !== undefined && error.status >= 500))
-        return "The origin is having trouble; wait a moment.";
+      if (isTransientHttpStatus(error.status)) return "The origin is having trouble; wait a moment.";
       return `Inspect HTTP status ${error.status} from ${source.origin}; fix the origin response or request.`;
+    case "redirect":
     case "trust":
     case "transport":
       return `Inspect the transport failure for ${source.origin} (DNS, TLS, proxy, or connectivity).`;

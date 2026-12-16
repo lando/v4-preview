@@ -527,9 +527,10 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/proxy-traefik",
   },
   LANDO_ROUTES_NOT_REPUBLISHED: {
-    summary: "No router was available to update the remaining routes after selected services stopped.",
-    remediation: "Restore the router and update the remaining routes.",
-    context: { owner: "Route owner ID.", stopped: "Comma-separated stopped services." },
+    summary:
+      "Some or all retained routes were not republished, either because no router was available or because legacy HTTPS routes could not be covered by a certificate.",
+    remediation: "Restore the router or update any uncoverable legacy HTTPS route hostnames, then retry.",
+    context: { owner: "Route owner ID.", stopped: "Comma-separated services selected for the operation." },
     owner: "@lando/engine",
   },
   LANDO_ROUTES_NOT_WITHDRAWN: {

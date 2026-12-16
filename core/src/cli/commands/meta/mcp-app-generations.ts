@@ -8,6 +8,7 @@ import { CliInvocation } from "../../../runtime/invocation-context";
 import type {
   AppGenerationServices,
   GenerationHostServices,
+  HostPluginsServices,
   LandoGenerationRuntime,
 } from "../../../runtime/layer";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
@@ -21,6 +22,7 @@ export interface McpAppGenerations extends McpAppGenerationsShape {
   readonly acquire: (
     cwd: string,
   ) => Effect.Effect<McpAppGenerationRecord, McpAppGenerationFailure, Scope.Scope | OperationDiscovery>;
+  readonly appNeutral: McpAppGenerations["acquire"];
 }
 
 export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
@@ -29,13 +31,14 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
 }) {
   const redaction = Context.get(input.host, RedactionService);
   const sourceEnv = { ...(yield* CliInvocation).env };
-  return yield* makeAppGenerations<
+  const policy = input.runtime.pluginPolicy;
+  const generations = yield* makeAppGenerations<
     GenerationHostServices,
     AppGenerationServices,
     McpAppGenerationRecord,
     McpAppGenerationFailure
   >({
-    policy: input.runtime.pluginPolicy,
+    policy,
     host: input.host,
     build: input.runtime.generation,
     project: Effect.fnUntraced(function* ({ key, context }) {
@@ -71,4 +74,25 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
           };
     }),
   });
+  // Host-keyed calls still receive their own RuntimeCwd at dispatch.
+  const appNeutral = yield* makeAppGenerations<
+    GenerationHostServices,
+    HostPluginsServices,
+    McpAppGenerationRecord,
+    McpAppGenerationFailure
+  >({
+    policy: { ...policy, discovery: { ...policy.discovery, app: false } },
+    keying: "host",
+    host: input.host,
+    build: ({ host }) => input.runtime.hostPlugins({ host }),
+    project: ({ key, context }) =>
+      Effect.succeed({
+        key,
+        context: Context.makeUnsafe<unknown>(context.mapUnsafe),
+        commands: new Map(),
+        diagnostics: [],
+      }),
+    refresh: Effect.succeed,
+  });
+  return { acquire: generations.acquire, appNeutral: appNeutral.acquire } satisfies McpAppGenerations;
 });

@@ -17,7 +17,10 @@ describe("standalone template author source", () => {
       tags: ["demo"],
       target: "either",
       requires: { lando: ">=4.0.0-rc.1 <5" },
-      questions: [{ name: "name", type: "text", message: "Name", default: "{{ destination.name }}" }],
+      questions: [
+        { name: "name", type: "text", message: "Name", default: "{{ destination.name }}" },
+        { name: "body", type: "editor", message: "Body" },
+      ],
       checks: [
         { assert: '{{ ne(answers.name, "") }}', message: "Give the site a name." },
         { assert: "{{ true }}", message: "Second check." },
@@ -149,7 +152,6 @@ describe("standalone template author source", () => {
     { steps: [{ id: "base", drop: true }] },
     { steps: [{ run: "echo hello" }] },
     { questions: [{ name: "password", type: "secret", message: "Password" }] },
-    { questions: [{ name: "body", type: "editor", message: "Body" }] },
     { questions: [{ name: "path", type: "path", message: "Path", validate: { exists: true } }] },
     { questions: [{ name: "name", type: "text", message: "Name", choicesFrom: { source: "plugin" } }] },
     { rules: [{ match: "*", secret: true }] },

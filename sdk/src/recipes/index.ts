@@ -12,6 +12,7 @@ export {
   RecipeSourceCompileError,
   compileRecipeSource,
 } from "../schema/recipe-source-compiler.ts";
+export { selectedRecipeConfig } from "../schema/recipe-source-layers.ts";
 export * from "./content-digest.ts";
 export {
   canonicalJson,

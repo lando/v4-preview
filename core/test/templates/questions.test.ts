@@ -51,7 +51,7 @@ description: Independent questions
 version: 1.0.0
 questions:
   - name: project
-    type: text
+    type: editor
     message: Machine name
   - name: count
     type: number
@@ -78,12 +78,12 @@ questions:
     when: '{{ answers.enabled }}'
     default: '{{ values.label }}'
   - name: ignored
-    type: text
+    type: editor
     message: Inactive child question
     when: '{{ false }}'
     default: fallback
   - name: required
-    type: text
+    type: editor
     message: Required child answer
 values:
   label: '{{ template.id }}-{{ instance }}-{{ answers.project }}'
@@ -97,6 +97,7 @@ values:
     root: join(tmpdir(), "starter"),
     source,
     parent: undefined,
+    inheritedStepIndices: new Set(),
     children: new Map([
       [step.id, { step, template: { kind: "bundled", source: child, directories: new Map() } }],
     ]),
@@ -126,6 +127,7 @@ values:
       ).pipe(
         Effect.provideService(InteractionService, {
           ...interaction,
+          confirm: () => Effect.die("Unexpected editor launch confirmation"),
           promptAll: (specs, options) => {
             prompts.push(...specs);
             return interaction.promptAll(specs, options);
@@ -152,7 +154,7 @@ test("mapped answers are validated in the child's lexical scope; only unmapped q
   const { result, prompts } = await resolve({
     project: "News Site",
     count: "2",
-    "module.required": "Choice",
+    "module.required": "Choice\nSecond line",
   });
   const resolved = Result.getOrThrow(result);
   const parentAnswers = { project: "News Site", count: 2 };
@@ -165,7 +167,7 @@ test("mapped answers are validated in the child's lexical scope; only unmapped q
     directory: join(tmpdir(), "site", "nested"),
     gated: "component-sidebar-news_site",
     ignored: "fallback",
-    required: "Choice",
+    required: "Choice\nSecond line",
   };
   expect(resolved.root.scopes.answers).toEqual(parentAnswers);
   expect(resolved.children.get("module")?.scopes).toMatchObject({
@@ -178,6 +180,7 @@ test("mapped answers are validated in the child's lexical scope; only unmapped q
     ...Object.fromEntries(Object.entries(childAnswers).map(([name, answer]) => [`module.${name}`, answer])),
   });
   expect(prompts.find(({ name }) => name === "module.required")?.message).toContain("module.required");
+  expect(prompts.some(({ type }) => type === "editor")).toBe(false);
 });
 
 test("failure remediation distinguishes missing child input from invalid mapped input", async () => {

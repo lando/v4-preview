@@ -140,6 +140,8 @@ test.each([
   "steps:\n  - message: ignored\n",
   "steps:\n  - id: module\n    template: drupal-module\n",
   "extends: drupal-module\n",
+  "extends: hugo\nsteps:\n  - files: {}\n    before: site-files\n",
+  "steps:\n  - files: {}\n    after: site-files\n",
   "lando:\n  recipe: lamp\n",
   'requires:\n  lando: "^4"\n',
   "checks: []\n",
@@ -177,7 +179,12 @@ test("rejects aliases that compete for the same template flag", async () => {
   });
 });
 
-test.each([encode("{{ env.HOME }}"), encode("{{ unknown }}"), new Uint8Array([0xff])])(
+test.each([
+  encode("{{ env.HOME }}"),
+  encode('{{ fs.exists("input.txt") }}'),
+  encode("{{ unknown }}"),
+  new Uint8Array([0xff]),
+])(
   "does not interpolate host data, invent missing values, or silently repair invalid UTF-8 (%#)",
   async (input) => {
     const { root, files } = await fixture();

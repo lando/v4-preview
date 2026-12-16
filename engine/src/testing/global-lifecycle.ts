@@ -9,6 +9,7 @@ import {
   GlobalConfig,
   type PluginManifest,
   ProviderId,
+  type RoutePlan,
   ServiceName,
   type ServiceRunObservation,
   appliedPlanRecord,
@@ -50,6 +51,7 @@ export const makeGlobalLifecycleFixture = (
   const removed: string[] = [];
   const stopped: string[] = [];
   const published: string[][] = [];
+  const publishedRoutes: Array<ReadonlyArray<RoutePlan>> = [];
   const planned: Array<Parameters<AppPlanner["Service"]["plan"]>[0]> = [];
   let applied: AppliedAppPlan | undefined;
   let consumers: ReadonlyArray<AppliedAppPlan> = [];
@@ -185,6 +187,7 @@ export const makeGlobalLifecycleFixture = (
               }),
             );
           published.push(routes.map((route) => String(route.service)));
+          publishedRoutes.push(routes);
           return Effect.succeed({ app: owner.id, appliedRoutes: routes, authorities: [] });
         }),
     }),
@@ -217,6 +220,7 @@ export const makeGlobalLifecycleFixture = (
     removed,
     stopped,
     published,
+    publishedRoutes,
     planned,
     planFor,
     inventory,

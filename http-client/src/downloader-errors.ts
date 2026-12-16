@@ -9,6 +9,7 @@ import {
   DownloadSizeMismatchError,
   type DownloadSourceForbiddenError,
   HttpTrustError,
+  RedirectError,
 } from "@lando/sdk/errors";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { VerifiedStreamError } from "@lando/sdk/verified-stream";
@@ -45,12 +46,15 @@ export const mapHttpClientError = (
       ? undefined
       : responseStatus;
   const trust = Schema.is(HttpTrustError)(cause) ? cause : undefined;
+  const redirect = Schema.is(RedirectError)(cause) ? cause : undefined;
   const classified =
     trust !== undefined
       ? { reason: "trust" as const }
-      : status !== undefined
-        ? { reason: "http-status" as const }
-        : transportReason(cause);
+      : redirect !== undefined
+        ? { reason: "redirect" as const }
+        : status !== undefined
+          ? { reason: "http-status" as const }
+          : transportReason(cause);
   const remediation =
     cause !== null &&
     typeof cause === "object" &&
@@ -58,15 +62,30 @@ export const mapHttpClientError = (
     typeof cause.remediation === "string"
       ? cause.remediation
       : undefined;
+  const redactedCause =
+    redirect !== undefined
+      ? new RedirectError({
+          reason: redirect.reason,
+          urlOrigin: redactor.redactString(redirect.urlOrigin),
+          ...(redirect.targetHost === undefined
+            ? {}
+            : { targetHost: redactor.redactString(redirect.targetHost) }),
+          message: redactor.redactString(redirect.message),
+          remediation: redactor.redactString(redirect.remediation),
+        })
+      : cause === undefined
+        ? undefined
+        : redactor.redactValue(cause);
   const mapped = fetchFailure(source, {
     ...classified,
     ...(remediation === undefined ? {} : { remediation }),
     ...(status === undefined ? {} : { status }),
     ...(trust === undefined ? {} : { trustCause: trust.kind, remediation: trust.remediation }),
+    ...(redirect === undefined ? {} : { detail: redirect.message, remediation: redirect.remediation }),
     ...(classified.reason === "transport"
       ? { detail: withoutFetchVerboseHint(cause instanceof Error ? cause.message : error.message) }
       : {}),
-    ...(cause === undefined ? {} : { cause: redactor.redactValue(cause) }),
+    ...(redactedCause === undefined ? {} : { cause: redactedCause }),
   });
   return new DownloadFetchError({
     ...mapped,

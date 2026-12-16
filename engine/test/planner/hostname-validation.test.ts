@@ -145,6 +145,37 @@ test.each([
 });
 
 test.each([
+  { route: "*.localhost", tail: [] },
+  { route: "api-*.localhost", tail: [] },
+  { route: { hostname: "*.localhost", scheme: "both" }, tail: ["hostname"] },
+  { route: { hostname: "a.*.localhost", scheme: "https" }, tail: ["hostname"] },
+])("lint and planning reject HTTPS wildcards over a single-label domain (%j)", async ({ route, tail }) => {
+  await withApp({ type: "nginx", routes: [route] }, async (root) => {
+    const [lint, planned] = await lintAndPlan(root);
+    const issue = { rule: "landofile.route", path: ["services", "web", "routes", 0, ...tail] };
+    expect(lint.violations).toMatchObject([{ ...issue, severity: "error" }]);
+    expect(lint.violations[0]?.suggestion).toContain("app.localhost");
+    expect(lint.violations[0]?.suggestion).toContain("*.app.localhost");
+    expect(lint.violations[0]?.suggestion).not.toContain('Use "*.localhost"');
+    if (Result.isSuccess(planned) || !(planned.failure instanceof LandofileValidationError))
+      throw new Error("Expected a LandofileValidationError for HTTPS certificate coverage");
+    expect(planned.failure.issues).toMatchObject([issue]);
+    expect(planned.failure.issues[0]?.suggestion).toContain("app.localhost");
+  });
+});
+
+test.each(["app.localhost", { hostname: "*.localhost", scheme: "http" }])(
+  "lint and planning accept HTTP single-label wildcards and exact single-label HTTPS hostnames (%j)",
+  async (route) => {
+    await withApp({ type: "nginx", routes: [route] }, async (root) => {
+      const [lint, planned] = await lintAndPlan(root);
+      expect(lint.violations).toEqual([]);
+      expect(Result.isSuccess(planned)).toBe(true);
+    });
+  },
+);
+
+test.each([
   { route: "web.123", tail: [] },
   { route: { hostname: "web.123" }, tail: ["hostname"] },
 ])("lint and planning refuse a route hostname a URL reads as a number (%j)", async ({ route, tail }) => {

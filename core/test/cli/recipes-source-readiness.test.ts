@@ -8,7 +8,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 const entry = resolve(import.meta.dirname, "../../bin/lando.ts");
-const run = async (args: readonly string[], cwd: string) => {
+const run = async (args: readonly string[], cwd: string, extraEnv: Readonly<Record<string, string>> = {}) => {
   const child = Bun.spawn([process.execPath, entry, ...args, "--format=json"], {
     cwd,
     stdout: "pipe",
@@ -18,6 +18,7 @@ const run = async (args: readonly string[], cwd: string) => {
       LANDO_USER_DATA_ROOT: join(cwd, "data"),
       LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
       LANDO_PROVIDER: "recipe-qa-must-not-contact",
+      ...extraEnv,
     },
   });
   const [code, text, stderr] = await Promise.all([
@@ -183,3 +184,38 @@ test("a small YAML source and child initialize typed false and inherited binary 
     expect(new Uint8Array(await Bun.file(join(appRoot, "assets/copied.bin")).arrayBuffer())).toEqual(bytes);
   }
 }, 30_000);
+
+test.each([
+  ["", ""],
+  [" even when notify.commands lists it", "notify:\n  commands:\n    - meta:recipes:validate\n"],
+])(
+  "validate never loads a plugin the app in the current directory registers%s",
+  async (_name, config) => {
+    // Given an app whose local plugin records every import of its module.
+    const f = await fixture();
+    const conf = join(f.root, "conf");
+    await Bun.write(join(conf, "config.yml"), config);
+    const plugin = join(f.root, ".lando", "plugins", "local-plugin");
+    const marker = join(f.root, "imported");
+    const manifest = { name: "@example/local-plugin", version: "1.0.0", api: 4, entry: "index.ts" };
+    await Bun.write(join(f.root, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(
+      join(plugin, "index.ts"),
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "imported");\nexport default {};\n`,
+    );
+    await Bun.write(
+      join(f.root, ".lando", "plugins", "registry.json"),
+      JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path: plugin } }),
+    );
+    // When
+    const validation = await run(["meta", "recipes", "validate", f.source], f.root, {
+      LANDO_USER_CONF_ROOT: conf,
+    });
+    // Then
+    expect(validation.code, validation.stderr).toBe(0);
+    expect(validation.envelope.result).toMatchObject({ readiness: "conflict", valid: true });
+    expect(await Bun.file(marker).exists()).toBe(false);
+  },
+  30_000,
+);

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as sdkErrors from "@lando/sdk/errors";
-import type { ServiceName } from "@lando/sdk/schema";
+import { ProviderId, type ServiceName } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
 import { makeTestCertificateAuthority, makeTestPrivilegeService } from "@lando/sdk/test";
 import { Cause, Effect, type Exit } from "effect";
@@ -16,9 +19,10 @@ import {
 import { stillOwnPersisted } from "../src/port-acquisition-helpers.ts";
 import { persistPortAcquisition } from "../src/port-acquisition-state.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "../src/ports.ts";
+import type { ProcWalk } from "../src/proc-walk.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
 import { acquisitionStateFile, routingStateFile } from "../src/proxy-paths.ts";
-import type { TraefikProxyDependencies } from "../src/proxy-types.ts";
+import type { PublishPortHolderReadInput, TraefikProxyDependencies } from "../src/proxy-types.ts";
 import { resolvePublishedRouterBindAddress } from "../src/router-bind-address.ts";
 import {
   LANDO_SOCKET_PROXY_HOLDER_LABEL,
@@ -198,6 +202,8 @@ const overrideFor = (fields: {
   readonly httpsFirstFree: number;
   readonly httpHolder?: string;
   readonly httpsHolder?: string;
+  readonly httpHolderPid?: number;
+  readonly httpsHolderPid?: number;
   readonly httpUnit?: string;
   readonly httpsUnit?: string;
   readonly httpForward?: ForwardOutcome;
@@ -210,12 +216,14 @@ const overrideFor = (fields: {
       bind: httpBinds[80] ?? bind("EADDRINUSE"),
       forward: fields.httpForward ?? forward("failure"),
       ...(fields.httpHolder === undefined ? {} : { holder: fields.httpHolder }),
+      ...(fields.httpHolderPid === undefined ? {} : { holderPid: fields.httpHolderPid }),
       ...(fields.httpUnit === undefined ? {} : { holderSystemdUnit: fields.httpUnit }),
     },
     https: {
       bind: httpsBinds[443] ?? bind("EADDRINUSE"),
       forward: fields.httpsForward ?? forward("failure"),
       ...(fields.httpsHolder === undefined ? {} : { holder: fields.httpsHolder }),
+      ...(fields.httpsHolderPid === undefined ? {} : { holderPid: fields.httpsHolderPid }),
       ...(fields.httpsUnit === undefined ? {} : { holderSystemdUnit: fields.httpsUnit }),
     },
     httpBinds,
@@ -854,6 +862,286 @@ describe("fallback notice", () => {
         remediation: expect.stringContaining("lando info"),
       },
     ]);
+  });
+});
+
+describe("fallback occupied peer attribution", () => {
+  test("attributes an occupied fallback to a running Lando container and passes the publish engine", async () => {
+    const store = memoryFiles();
+    const calls: PublishPortHolderReadInput[] = [];
+    const deps = makeDeps(
+      store,
+      overrideFor({
+        httpFirstFree: 8080,
+        httpsFirstFree: 443,
+        httpHolder: "rootlessport",
+        httpHolderPid: 4242,
+      }),
+      {
+        readPublishPortHolders: (input: PublishPortHolderReadInput) => {
+          calls.push(input);
+          return Effect.succeed([
+            {
+              port: 80,
+              containerName: "lando-global-peer--traefik",
+              dataRoot: "/roots/peer",
+              dataRootState: "present" as const,
+            },
+          ]);
+        },
+      },
+    );
+    const engine = { providerId: ProviderId.make("lando"), rootless: true };
+
+    const decision = await Effect.runPromise(persistPortAcquisition(deps, { engine }));
+
+    expect(calls).toEqual([{ engine, ports: [80], bindAddress: LOOPBACK }]);
+    expect(decision.notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringContaining(
+          "Port 80 is in use by Lando container lando-global-peer--traefik (data root /roots/peer, present); using 8080.",
+        ),
+      },
+    ]);
+  });
+
+  test("keeps a peer Lando container when the engine refuses the preferred port as occupied", async () => {
+    const store = memoryFiles();
+    const deps = makeDeps(store, overrideFor({ httpFirstFree: 8080, httpsFirstFree: 443 }), {
+      readPublishPortHolders: () =>
+        Effect.succeed([
+          {
+            port: 80,
+            containerName: "lando-global-peer--traefik",
+            dataRoot: "/roots/peer",
+            dataRootState: "present" as const,
+          },
+        ]),
+    });
+
+    const decision = await Effect.runPromise(
+      persistPortAcquisition(deps, { verdicts: new Map([[80, "occupied"]]) }),
+    );
+
+    expect(decision.refusedBy?.http).toBe("engine");
+    expect(decision.fallbackReasons?.http).toBe("occupied");
+    expect(decision.notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringContaining(
+          "Port 80 is in use by Lando container lando-global-peer--traefik (data root /roots/peer, present); using 8080.",
+        ),
+      },
+    ]);
+  });
+
+  test("attributes a peer managed rootlessport via /proc exe and redacts its data root", async () => {
+    const outer = await mkdtemp(join(tmpdir(), "lando-fallback-peer-"));
+    try {
+      const dataRoot = join(outer, "peer-secret-root");
+      await mkdir(dataRoot, { recursive: true });
+      const store = memoryFiles();
+      const deps = makeDeps(
+        store,
+        overrideFor({
+          httpFirstFree: 8080,
+          httpsFirstFree: 443,
+          httpHolder: "rootlessport",
+          httpHolderPid: 4242,
+        }),
+        {
+          paths: { platform: "linux", globalAppRoot: "/lando/global", userDataRoot: "/lando/current" },
+          procWalk: {
+            names: async () => undefined,
+            text: async () => undefined,
+            link: async (path: string) =>
+              path === "/proc/4242/exe" ? join(dataRoot, "runtime", "bin", "rootlessport") : undefined,
+          },
+          redactDiagnostic: (text: string) => text.replaceAll("peer-secret-root", "[redacted-root]"),
+        },
+      );
+
+      const decision = await Effect.runPromise(persistPortAcquisition(deps));
+      const message = decision.notices[0]?.message ?? "";
+
+      expect(message).toContain("Port 80 is in use by another Lando install's runtime (data root ");
+      expect(message).toContain("/[redacted-root], present); using 8080.");
+      expect(message).not.toContain("peer-secret-root");
+    } finally {
+      await rm(outer, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps the plain process label when rootlessport runs from this data root's runtime", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-fallback-own-"));
+    try {
+      const store = memoryFiles();
+      const deps = makeDeps(
+        store,
+        overrideFor({
+          httpFirstFree: 8080,
+          httpsFirstFree: 443,
+          httpHolder: "rootlessport",
+          httpHolderPid: 4242,
+        }),
+        {
+          paths: { platform: "linux", globalAppRoot: "/lando/global", userDataRoot: root },
+          procWalk: {
+            names: async () => undefined,
+            text: async () => undefined,
+            link: async (path: string) =>
+              path === "/proc/4242/exe" ? join(root, "runtime", "bin", "rootlessport") : undefined,
+          },
+        },
+      );
+
+      const decision = await Effect.runPromise(persistPortAcquisition(deps));
+      const message = decision.notices[0]?.message ?? "";
+
+      expect(message).toContain('Port 80 is in use by process "rootlessport" (pid 4242); using 8080.');
+      expect(message).not.toContain("another Lando install's runtime");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("does not mislabel this data root's symlinked runtime as a peer Lando install", async () => {
+    const outer = await mkdtemp(join(tmpdir(), "lando-fallback-symlink-"));
+    try {
+      const realRoot = join(outer, "real-data-root");
+      await mkdir(join(realRoot, "runtime", "bin"), { recursive: true });
+      const aliasRoot = join(outer, "alias-data-root");
+      await symlink(realRoot, aliasRoot, "dir");
+      const store = memoryFiles();
+      const deps = makeDeps(
+        store,
+        overrideFor({
+          httpFirstFree: 8080,
+          httpsFirstFree: 443,
+          httpHolder: "rootlessport",
+          httpHolderPid: 4242,
+        }),
+        {
+          paths: { platform: "linux", globalAppRoot: "/lando/global", userDataRoot: aliasRoot },
+          procWalk: {
+            names: async () => undefined,
+            text: async () => undefined,
+            link: async (path: string) =>
+              path === "/proc/4242/exe" ? join(realRoot, "runtime", "bin", "rootlessport") : undefined,
+          },
+        },
+      );
+
+      const decision = await Effect.runPromise(persistPortAcquisition(deps));
+      const message = decision.notices[0]?.message ?? "";
+
+      expect(message).toContain('Port 80 is in use by process "rootlessport" (pid 4242); using 8080.');
+      expect(message).not.toContain("another Lando install's runtime");
+    } finally {
+      await rm(outer, { recursive: true, force: true });
+    }
+  });
+
+  test("does no peer lookup for direct ports, permission-denied fallbacks, or reused pairs", async () => {
+    const readerCalls: PublishPortHolderReadInput[] = [];
+    const exeReads: string[] = [];
+    const procWalk: ProcWalk = {
+      names: async () => undefined,
+      text: async () => undefined,
+      link: async (path) => {
+        if (path.endsWith("/exe")) exeReads.push(path);
+        return undefined;
+      },
+    };
+    const readPublishPortHolders = (input: PublishPortHolderReadInput) => {
+      readerCalls.push(input);
+      return Effect.succeed([]);
+    };
+
+    const direct = await Effect.runPromise(
+      persistPortAcquisition(
+        makeDeps(memoryFiles(), overrideFor({ httpFirstFree: 80, httpsFirstFree: 443 }), {
+          procWalk,
+          readPublishPortHolders,
+        }),
+      ),
+    );
+    expect(direct.mode).toBe("direct");
+
+    const deniedStore = memoryFiles();
+    const deniedOverride: ClassifyOverride = {
+      http: { bind: bind("EACCES"), forward: forward("failure"), holder: "rootlessport", holderPid: 4242 },
+      https: { bind: bind("EACCES"), forward: forward("failure") },
+      httpBinds: { 80: bind("EACCES"), 8080: bind("success") },
+      httpsBinds: { 443: bind("EACCES"), 8443: bind("success") },
+    };
+    const denied = await Effect.runPromise(
+      persistPortAcquisition(makeDeps(deniedStore, deniedOverride, { procWalk, readPublishPortHolders })),
+    );
+    expect(denied.fallbackReasons).toEqual({ http: "permission-denied", https: "permission-denied" });
+
+    expect(readerCalls).toEqual([]);
+    expect(exeReads).toEqual([]);
+  });
+
+  test("reuses an owned fallback pair without reading /proc/<pid>/exe", async () => {
+    const store = memoryFiles();
+    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443, mode: "fallback" });
+    const exeReads: string[] = [];
+    const proc: ProcWalk = {
+      names: async (path) => {
+        if (path === "/proc") return ["4242"];
+        if (path === "/proc/4242/fd") return ["3", "4"];
+        return undefined;
+      },
+      text: async (path) => {
+        if (path === "/proc/net/tcp") {
+          return [
+            "  sl  local_address",
+            "   0: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 808080",
+            "   1: 00000000:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 443443",
+          ].join("\n");
+        }
+        if (path === "/proc/4242/comm") return "rootlessport\n";
+        return undefined;
+      },
+      link: async (path) => {
+        if (path === "/proc/4242/fd/3") return "socket:[808080]";
+        if (path === "/proc/4242/fd/4") return "socket:[443443]";
+        if (path === "/proc/4242/exe") {
+          exeReads.push(path);
+          return "/other/runtime/bin/rootlessport";
+        }
+        return undefined;
+      },
+    };
+    const readerCalls: PublishPortHolderReadInput[] = [];
+    const base = makeDeps(store, own8080Override(), {
+      globalApp: {
+        ensureRunning: () => Effect.succeed([{ name: "traefik", state: "running", endpoints: [] }]),
+        ownedPublishPorts: ownedPublishPorts([8080, 8443]),
+      },
+      procWalk: proc,
+      readPublishPortHolders: (input: PublishPortHolderReadInput) => {
+        readerCalls.push(input);
+        return Effect.succeed([]);
+      },
+    });
+    const { socketProxy: _socketProxy, ...deps } = base;
+    const probing: TraefikProxyDependencies = {
+      ...deps,
+      probeBind: (_host, port) =>
+        Effect.succeed([80, 443, 8080, 8443].includes(port) ? bind("EADDRINUSE") : bind("success")),
+      probeForward: () => Effect.succeed({ kind: "success" as const }),
+    };
+
+    const reused = await Effect.runPromise(persistPortAcquisition(probing));
+
+    expect(reused.httpPort).toBe(8080);
+    expect(reused.httpsPort).toBe(8443);
+    expect(readerCalls).toEqual([]);
+    expect(exeReads).toEqual([]);
   });
 });
 

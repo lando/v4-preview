@@ -121,13 +121,21 @@ const authoredValueAt =
       : valueAtPath(document.document, source.path);
   };
 
+interface ValidationErrorOptions {
+  readonly provenance?: LandofileProvenance | undefined;
+  /** Keeps only the issues at these paths; headline, count, and primary file follow the survivors. */
+  readonly keep?: (path: ValidationIssuePath) => boolean;
+}
+
 export const validationErrorFromCause = (
   file: string,
   parsed: unknown,
   cause: unknown,
-  provenance?: LandofileProvenance,
+  { provenance, keep = () => true }: ValidationErrorOptions = {},
 ) => {
-  const leaves = Schema.isSchemaError(cause) ? schemaIssueLeaves(cause.issue, [], { input: parsed }) : [];
+  const leaves = (
+    Schema.isSchemaError(cause) ? schemaIssueLeaves(cause.issue, [], { input: parsed }) : []
+  ).filter((leaf) => keep(leaf.path.map((part) => (typeof part === "number" ? part : String(part)))));
   const unknown = leaves.filter((issue) => issue._tag === "Unexpected");
   const origins = provenance === undefined ? undefined : provenance.origins;
   const issues = (
@@ -136,10 +144,12 @@ export const validationErrorFromCause = (
           ...(provenance === undefined ? {} : { authoredValueAt: authoredValueAt(provenance) }),
         })
       : validationIssuesFromCause(cause, { fallback: "Invalid Landofile." })
-  ).map((issue) => ({
-    ...issue,
-    ...(origins === undefined ? {} : { source: valueOriginAt(origins, issue.path).source }),
-  }));
+  )
+    .filter((issue) => keep(issue.path))
+    .map((issue) => ({
+      ...issue,
+      ...(origins === undefined ? {} : { source: valueOriginAt(origins, issue.path).source }),
+    }));
   const hasValues = leaves.length === 0 || leaves.some((issue) => issue._tag !== "Unexpected");
   const compose = unknown.filter(
     (issue) =>
@@ -188,5 +198,5 @@ export const validateLandofile = (
   return Schema.decodeUnknownEffect(LandofileShape)(parsed, {
     onExcessProperty: "error",
     errors: "all",
-  }).pipe(mapFailures((cause) => validationErrorFromCause(file, parsed, cause, provenance)));
+  }).pipe(mapFailures((cause) => validationErrorFromCause(file, parsed, cause, { provenance })));
 };

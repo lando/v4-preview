@@ -1,4 +1,4 @@
-import { type ExecutionSiteMatch, executionSiteAt } from "./execution-sites.ts";
+import { type ExecutionSiteMatch, executionSiteAt } from "./execution-site-paths.ts";
 
 type ConfigPath = readonly (string | number)[];
 
@@ -101,7 +101,7 @@ export const SECRET_LOWERED_COMMAND_SITES: ReadonlyArray<{
 ];
 
 /** Where to bind a secret for the command at a lowered command site. */
-export interface SecretCommandBinding {
+interface SecretCommandBinding {
   readonly env: ConfigPath;
   readonly objectForm: boolean;
 }

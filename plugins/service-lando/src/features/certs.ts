@@ -7,16 +7,13 @@
  * into an empty directory inside the container.
  */
 
+import { serviceLeafCertificatePaths } from "@lando/sdk/certificates";
 import { CertificateName, PortablePath } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 const LANDO_CERTS_FEATURE_ID = "lando.certs" as const;
 const LANDO_CERTS_FEATURE_PRIORITY = 1000;
-
-const LEAF_CERT_DIRECTORY = "/etc/lando/certs/leaf" as const;
-
-const leafFileName = (serviceName: string): string => encodeURIComponent(serviceName).replaceAll(".", "%2E");
 
 const LandoCertsFeatureConfigSchema = Schema.Struct({
   certPath: Schema.optionalKey(Schema.String),
@@ -40,11 +37,13 @@ export const landoCertsFeature: ServiceFeatureDefinition = {
   apply: (ctx) =>
     Effect.sync(() => {
       const config = ctx.config as LandoCertsFeatureConfig;
-      const serviceFileName = leafFileName(ctx.serviceName);
+      const { certPath: targetCertPath, keyPath: targetKeyPath } = serviceLeafCertificatePaths(
+        ctx.serviceName,
+      );
       const generated = config.cn !== undefined && config.caId !== undefined;
 
       if (config.certPath !== undefined) {
-        const target = `${LEAF_CERT_DIRECTORY}/${serviceFileName}.crt`;
+        const target = targetCertPath;
         ctx.addMount({
           type: "bind",
           source: config.certPath,
@@ -56,7 +55,7 @@ export const landoCertsFeature: ServiceFeatureDefinition = {
       }
 
       if (config.keyPath !== undefined) {
-        const target = `${LEAF_CERT_DIRECTORY}/${serviceFileName}.key`;
+        const target = targetKeyPath;
         ctx.addMount({
           type: "bind",
           source: config.keyPath,

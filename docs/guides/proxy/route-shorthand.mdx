@@ -58,12 +58,13 @@ lando app:config:lint
 | `:port` | Numeric, 1 through 65535. Becomes the route's `endpoint` | `app.lndo.site:8080` |
 | `/path` | Starts with `/`. Becomes the route's `pathPrefix` | `app.lndo.site/admin` |
 
-Routing accepts a `*` anywhere inside a label. HTTPS (the default scheme) is stricter: every wildcard character on an HTTPS or `both` route must sit in the **leftmost** label, so Lando can issue a certificate for it. A wildcard in any lower label is a deep wildcard. Deep wildcards are HTTP-only; write them as object routes with `scheme: http`.
+Routing accepts a `*` anywhere inside a label. HTTPS (the default scheme) is stricter: every wildcard character on an HTTPS or `both` route must sit in the **leftmost** label, and at least two domain labels must follow `*.`, so Lando can issue a certificate that TLS clients accept. A wildcard in any lower label is a deep wildcard, and a pattern like `*.localhost` or `api-*.localhost` has only one domain label after the wildcard. Both are HTTP-only; write them as object routes with `scheme: http`.
 
 | Pattern | Matches | HTTPS? |
 | --- | --- | --- |
 | `*.app.lndo.site` | Any single subdomain of `app.lndo.site` | Yes. The leaf SAN is `*.app.lndo.site`. |
 | `*-app.lndo.site` | `foo-app.lndo.site`, `bar-app.lndo.site` | Yes. The leaf SAN is the broader `*.lndo.site` (see trust note below). |
+| `*.localhost` | Any single subdomain of `localhost` | No. TLS wildcards require at least two domain labels; use an exact name such as `app.localhost`, a multi-label wildcard such as `*.app.localhost`, or `scheme: http`. |
 | `wild.*.app.lndo.site` | A wildcard in a middle label | No. Use an object route with `scheme: http`. |
 | `lets.combine.*.lndo.site` with port and path | Wildcard host, endpoint 8080, path prefix `/everything/for-real` | No. Same object form with `scheme: http`. |
 

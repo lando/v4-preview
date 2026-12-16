@@ -225,6 +225,10 @@
       "digest": "fe62d6a2c901d9efeb7dc23a3e3457a91b0094f38f28f917d9f49b218a7054f8"
     },
     {
+      "fixture": "docs/guides/certificates-mkcert/fixtures/single-label-wildcard-route",
+      "digest": "1f53ee6027425c02b211aff5d7ef254cb430832c1507eba081e74c9d1848bf4f"
+    },
+    {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
       "digest": "03e4fba35ce2917f464fef9ea8936d62f5c96f889ea6fcbcb9f27336375c552d"
     },
@@ -928,6 +932,13 @@
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling",
       "digest": "819a9ac75f075092a3bb1a75d315dc6f5ec202a543b7d220183d4b0cbc172f03"
+    },
+    {
+      "fixture": "docs/guides/extending-recipes/fixtures/existing-app",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
     },
     {
       "fixture": "docs/guides/external-access/fixtures/external-access-demo",

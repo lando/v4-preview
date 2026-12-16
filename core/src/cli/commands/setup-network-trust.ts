@@ -8,7 +8,7 @@ import {
   resolveNetworkTrustPlan,
 } from "@lando/http-client/network-trust";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HttpTrustError, HttpTrustErrorKind } from "@lando/sdk/errors";
+import { HttpTrustError, HttpTrustErrorKind, RedirectError } from "@lando/sdk/errors";
 import type { GlobalConfig, NetworkConfig } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -86,6 +86,9 @@ export const networkTrustFromResolved = (network: ResolvedSetupNetworkTrust): Re
     proxy,
     caPems: network.ca.loadedCerts.map((cert) => cert.pem),
     trustHost: network.ca.trustHost,
+    ...(network.redirects === undefined || network.redirects.allowPrivateHosts.length === 0
+      ? {}
+      : { redirects: network.redirects }),
   };
 };
 
@@ -152,6 +155,13 @@ const classifyTrustError = (trust: HttpTrustError, cause: unknown): SetupNetwork
 export const classifySetupNetworkFailure = (cause: unknown): SetupNetworkTrustError => {
   const unwrapped = unwrapTransportCause(cause);
   if (Schema.is(HttpTrustError)(unwrapped)) return classifyTrustError(unwrapped, cause);
+  if (Schema.is(RedirectError)(unwrapped))
+    return new SetupNetworkTrustError({
+      kind: "blocked-endpoint",
+      message: `Setup download access check refused a redirect: ${unwrapped.message}.`,
+      remediation: unwrapped.remediation,
+      cause,
+    });
   const status = HttpClientError.isHttpClientError(cause) ? cause.response?.status : undefined;
   if (status === 407) return proxyAuthError(cause);
   return blockedEndpointError({ cause, ...(status === undefined ? {} : { status }) });
@@ -206,6 +216,9 @@ export const resolveSetupNetworkTrust = Effect.fnUntraced(function* (
       loadedCerts,
       injectIntoServices: config.network?.ca?.injectIntoServices ?? true,
     },
+    ...(plan.redirects !== undefined && plan.redirects.allowPrivateHosts.length > 0
+      ? { redirects: plan.redirects }
+      : {}),
   };
 });
 

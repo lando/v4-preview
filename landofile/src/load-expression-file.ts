@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { type Stats, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
@@ -8,6 +8,7 @@ import {
 } from "@lando/sdk/errors";
 import type { FileRef, ImportRefValue, LandofileLayer } from "@lando/sdk/schema";
 
+import { isMountedCandidate, mountedEntry, mountedFileBytes, mountedMissing } from "./candidate-root.ts";
 import type { LandofileReferencedFile } from "./provenance.ts";
 import { landofileSourceDigest } from "./source-file.ts";
 
@@ -49,6 +50,13 @@ export class LandofileFileSession {
   constructor(
     readonly source: LandofileLoadSource,
     readonly policy: LandofileLoadPolicy,
+    private readonly observe?: (authoredPath: string) => {
+      readonly path: string;
+      readonly stat: Pick<Stats, "size" | "mtimeMs">;
+      readonly read: () => Uint8Array;
+    },
+    /** Told about each path outside a candidate this session refuses to read. */
+    private readonly refuseRead?: (path: string) => void,
   ) {}
 
   beginExpression(): void {
@@ -63,10 +71,18 @@ export class LandofileFileSession {
         remediation: "Move load/import expressions to the consuming app Landofile.",
       });
     }
-    const candidate = resolve(this.source.sourceRoot, authoredPath);
+    const observed = this.observe?.(authoredPath);
+    // A candidate is the whole filesystem: a path outside it is never resolved against the host.
+    const inCandidate = isMountedCandidate(this.source.appRoot);
     let absolutePath: string;
     try {
-      absolutePath = realpathSync(candidate);
+      if (observed !== undefined) absolutePath = observed.path;
+      else {
+        const candidate = resolve(this.source.sourceRoot, authoredPath);
+        const mounted = mountedEntry(candidate);
+        if (mounted?.kind === "missing") throw mountedMissing(candidate);
+        absolutePath = mounted === undefined && !inCandidate ? realpathSync(candidate) : candidate;
+      }
     } catch (cause) {
       throw new LandofileExpressionEvalError({
         message: `Landofile load could not read ${authoredPath}.`,
@@ -87,6 +103,18 @@ export class LandofileFileSession {
         remediation: "Move the file under the app root or enable allowLoadOutsideRoot in global config.",
       });
     }
+    if (inCandidate && mountedEntry(absolutePath) === undefined) {
+      // The host's policy permits the read; the candidate does not hold the file.
+      this.refuseRead?.(absolutePath);
+      throw new LandofileLoadOutsideRootError({
+        message: `Landofile load path ${authoredPath} is outside the candidate and was not read.`,
+        sourcePath: this.source.sourcePath,
+        authoredPath,
+        resolvedPath: absolutePath,
+        appRoot: this.source.appRoot,
+        remediation: "Lint the app after init to check files outside the generated app.",
+      });
+    }
     this.#expressionPaths.add(absolutePath);
     if (this.#expressionPaths.size > this.policy.maxFilesPerExpression) {
       throw new LandofileLoadLimitError({
@@ -104,7 +132,10 @@ export class LandofileFileSession {
       if (outside) this.relaxedReads.push({ authoredPath, absolutePath });
       return cached.ref;
     }
-    const stat = statSync(absolutePath);
+    const mounted = observed === undefined ? mountedFileBytes(absolutePath) : undefined;
+    const stat =
+      observed?.stat ??
+      (mounted === undefined ? statSync(absolutePath) : { size: mounted.byteLength, mtimeMs: 0 });
     if (stat.size > this.policy.maxFileBytes) {
       throw new LandofileLoadLimitError({
         message: `Landofile load file ${authoredPath} exceeds the byte limit.`,
@@ -116,7 +147,7 @@ export class LandofileFileSession {
         remediation: "Raise loadMaxFileBytes or use a smaller local file.",
       });
     }
-    const bytes = readFileSync(absolutePath);
+    const bytes = observed?.read() ?? mounted ?? readFileSync(absolutePath);
     const checksum = landofileSourceDigest(bytes);
     let encoding: FileRef["encoding"] = "ascii";
     if (!bytes.every((byte) => byte < 128)) {

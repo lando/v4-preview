@@ -78,6 +78,19 @@ An additive merge into the same output keeps its mode. Files without a matching 
 
 If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
 
+### Ask for a multiline answer
+
+Use `type: editor` in a local or bundled template when an answer is easier to write across several lines:
+
+```yaml
+questions:
+  - name: notes
+    type: editor
+    message: What should the README say?
+```
+
+When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
+
 ## Check the answers and create the files
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
@@ -277,7 +290,25 @@ lando create ./team-module site-news --project=site_news --yes --dry-run
 lando create ./team-module site-news --project=site_news --yes
 ```
 
-The preview lists both `site_news.info.yml` and `CONTRIBUTING.md` without writing either file. The final command creates both under `site-news/`. The bundled template still owns the questions, including `--project`. Your local template can append files and messages, but it can't replace a bundled file. This works with local templates only, not templates fetched from Git.
+The preview lists both `site_news.info.yml` and `CONTRIBUTING.md` without writing either file. The final command creates both under `site-news/`. The bundled template still owns the questions, including `--project`. Your local template can add files and messages, but it can't replace a bundled file. This works with local templates only, not templates fetched from Git.
+
+### Run a local step before or after a bundled step
+
+Local templates that use `extends` can place a files or message step next to an explicitly named parent step. For example, Hugo names its bundled files step `site-files`. Save this as `team-hugo/template.yml`:
+
+```yaml
+id: team-hugo
+title: Team Hugo site
+description: A Hugo site with the team's publishing note
+version: 1.0.0
+extends: hugo
+steps:
+  - id: team-note
+    message: Check the team publishing guide before deploying.
+    after: site-files
+```
+
+Run `lando templates:describe ./team-hugo` to see the order, or `lando create ./team-hugo team-site --yes --dry-run` to preview it without writing files. Use one of `before` or `after` on a step. Steps without placement still go at the end. If several local steps use the same anchor and side, they keep their order in your template. Generated step IDs aren't anchors, and placing a files step earlier doesn't let it overwrite a bundled file.
 
 ## Require a combination of answers
 
@@ -444,6 +475,12 @@ requires:
 ```
 
 Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. Git templates and templates that use `extends` don't accept a `requires` block.
+
+## Read the destination, not the template directory
+
+For a local or bundled template, project expressions refer to the destination you pass to `lando create`. When that directory doesn't exist, `project.landofile` has no value, `fs.exists("input.txt")` is false, and `glob("**/*.txt")` is empty. Guard file reads with an existence check. Lando doesn't fall back to files beside `template.yml` or in the directory you ran the command from.
+
+Both `--dry-run` and `lando templates:validate` leave the destination unchanged. Project expressions don't enable `--add` or change what a Git template can read.
 
 ## Preview a Git template
 

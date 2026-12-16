@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AppPlan } from "@lando/sdk/schema";
+import { AppPlan, BUILD_PREPARE_JOB_EXTENSION_KEY, CLONED_SERVICE_PROVENANCE_KEY } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import {
   classifyLoweredEnvRedaction,
@@ -8,33 +8,33 @@ import {
   sensitivePlanCandidates,
 } from "../src/plan-values.ts";
 
-const planWith = (
-  environment: Readonly<Record<string, unknown>>,
-  dotenv?: { readonly file: string; readonly values: Readonly<Record<string, string>> },
-) =>
+const planWithServices = (services: Readonly<Record<string, Readonly<Record<string, unknown>>>>) =>
   Schema.decodeUnknownSync(AppPlan)({
     id: "proof",
     name: "proof",
     slug: "proof",
     root: "/tmp/proof",
     provider: "test",
-    primaryService: "db",
-    services: {
-      db: {
-        name: "db",
-        type: "test",
-        provider: "test",
-        environment,
-        ...(dotenv === undefined ? {} : { dotenv }),
-        mounts: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
-        extensions: {},
-      },
-    },
+    primaryService: Object.keys(services)[0],
+    services: Object.fromEntries(
+      Object.entries(services).map(([name, overrides]) => [
+        name,
+        {
+          name,
+          type: "test",
+          provider: "test",
+          environment: {},
+          mounts: [],
+          endpoints: [],
+          routes: [],
+          dependsOn: [],
+          hostAliases: [],
+          metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
+          extensions: {},
+          ...overrides,
+        },
+      ]),
+    ),
     routes: [],
     stores: [],
     fileSync: [],
@@ -42,6 +42,17 @@ const planWith = (
     metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
     extensions: {},
   });
+
+const planWithService = (
+  name: string,
+  environment: Readonly<Record<string, unknown>>,
+  overrides: Readonly<Record<string, unknown>> = {},
+) => planWithServices({ [name]: { environment, ...overrides } });
+
+const planWith = (
+  environment: Readonly<Record<string, unknown>>,
+  dotenv?: { readonly file: string; readonly values: Readonly<Record<string, string>> },
+) => planWithService("db", environment, dotenv === undefined ? {} : { dotenv });
 
 test("requires a matching current digest before classifying whole-token values", () => {
   const plan = {
@@ -185,4 +196,200 @@ test("omits public proxy userinfo", () => {
   );
 
   expect(values.substring).toEqual(["proxypass"]);
+});
+
+const cacheKeyPath = "/etc/lando/certs/leaf/cache.key";
+const generatedCerts = {
+  cn: "cache.proof.internal",
+  sans: ["cache", "cache.proof.internal"],
+  caId: "mkcert",
+};
+const readOnlyKeyBind = (target = cacheKeyPath) => ({
+  type: "bind",
+  source: "/host/certs/cache.key",
+  target,
+  readOnly: true,
+  realization: "passthrough",
+});
+
+test("omits the planned LANDO_SERVICE_KEY leaf path for a generated certificate", () => {
+  const plan = planWithService(
+    "cache",
+    { LANDO_SERVICE_KEY: cacheKeyPath },
+    { certs: generatedCerts, mounts: [readOnlyKeyBind()] },
+  );
+
+  const values = planRedactionValues(plan);
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).not.toContainEqual([
+    "services",
+    "cache",
+    "environment",
+    "LANDO_SERVICE_KEY",
+  ]);
+  expect(values.substring).not.toContain(cacheKeyPath);
+  expect(values.wholeToken).not.toContain(cacheKeyPath);
+  expect(values.publicValues.has(cacheKeyPath)).toBe(false);
+});
+
+test("omits the planned LANDO_SERVICE_KEY leaf path for a custom certificate", () => {
+  const plan = planWithService(
+    "cache",
+    { LANDO_SERVICE_KEY: cacheKeyPath },
+    {
+      mounts: [readOnlyKeyBind()],
+      extensions: { "@lando/core/certs": "custom" },
+    },
+  );
+
+  const values = planRedactionValues(plan);
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).not.toContainEqual([
+    "services",
+    "cache",
+    "environment",
+    "LANDO_SERVICE_KEY",
+  ]);
+  expect(values.substring).not.toContain(cacheKeyPath);
+  expect(values.publicValues.has(cacheKeyPath)).toBe(false);
+});
+
+test.each([
+  {
+    name: "a user secret",
+    environment: { LANDO_SERVICE_KEY: "my-real-secret" },
+    overrides: {},
+  },
+  {
+    name: "no certificate intent",
+    environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+    overrides: { mounts: [readOnlyKeyBind()] },
+  },
+  {
+    name: "a non-canonical value",
+    environment: { LANDO_SERVICE_KEY: "my-real-secret" },
+    overrides: { certs: generatedCerts, mounts: [readOnlyKeyBind()] },
+  },
+  {
+    name: "no read-only bind at the target",
+    environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+    overrides: { certs: generatedCerts },
+  },
+  {
+    name: "a writable bind at the target",
+    environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+    overrides: { certs: generatedCerts, mounts: [{ ...readOnlyKeyBind(), readOnly: false }] },
+  },
+  {
+    name: "a volume at the target",
+    environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+    overrides: {
+      certs: generatedCerts,
+      mounts: [{ type: "volume", store: "certs", target: cacheKeyPath, readOnly: true }],
+    },
+  },
+])("still collects LANDO_SERVICE_KEY when the service has $name", ({ environment, overrides }) => {
+  const plan = planWithService("cache", environment, overrides);
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).toContainEqual([
+    "services",
+    "cache",
+    "environment",
+    "LANDO_SERVICE_KEY",
+  ]);
+  expect(planRedactionValues(plan).substring).toContain(environment.LANDO_SERVICE_KEY);
+});
+
+test("collects another secret env var that holds the planned leaf key path", () => {
+  const plan = planWithService(
+    "cache",
+    { LANDO_SERVICE_KEY: cacheKeyPath, API_KEY: cacheKeyPath },
+    { certs: generatedCerts, mounts: [readOnlyKeyBind()] },
+  );
+
+  const values = planRedactionValues(plan);
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).toEqual([
+    ["services", "cache", "environment", "API_KEY"],
+  ]);
+  expect(values.substring).toContain(cacheKeyPath);
+  expect(values.publicValues.has(cacheKeyPath)).toBe(false);
+});
+
+const prepareJobPlan = (
+  prepare: Readonly<Record<string, unknown>> = {},
+  parent: Readonly<Record<string, unknown>> = {
+    environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+    certs: generatedCerts,
+    mounts: [readOnlyKeyBind()],
+  },
+) =>
+  planWithServices({
+    cache: parent,
+    "cache-prepare": {
+      environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+      mounts: [readOnlyKeyBind()],
+      provenance: {
+        [CLONED_SERVICE_PROVENANCE_KEY]: {
+          feature: BUILD_PREPARE_JOB_EXTENSION_KEY,
+          from: "cache",
+        },
+      },
+      extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: "cache", digest: "digest" } },
+      ...prepare,
+    },
+  });
+
+test("omits the inherited LANDO_SERVICE_KEY leaf path on a cloned build.prepare job", () => {
+  const plan = prepareJobPlan();
+
+  const values = planRedactionValues(plan);
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).toEqual([]);
+  expect(values.substring).not.toContain(cacheKeyPath);
+  expect(values.wholeToken).not.toContain(cacheKeyPath);
+  expect(values.publicValues.has(cacheKeyPath)).toBe(false);
+});
+
+test.each([
+  {
+    name: "overrides the inherited key with a user secret",
+    prepare: { environment: { LANDO_SERVICE_KEY: "my-real-secret" } },
+    collected: "my-real-secret",
+  },
+  {
+    name: "drops the inherited read-only key bind",
+    prepare: { mounts: [] },
+    collected: cacheKeyPath,
+  },
+])("still collects the prepare job's LANDO_SERVICE_KEY when it $name", ({ prepare, collected }) => {
+  const plan = prepareJobPlan(prepare);
+
+  const values = planRedactionValues(plan);
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).toContainEqual([
+    "services",
+    "cache-prepare",
+    "environment",
+    "LANDO_SERVICE_KEY",
+  ]);
+  expect(values.substring).toContain(collected);
+  expect(values.publicValues.has(cacheKeyPath)).toBe(false);
+});
+
+test("still collects an inherited LANDO_SERVICE_KEY when its cloned parent has no certificate intent", () => {
+  const plan = prepareJobPlan(
+    {},
+    {
+      environment: { LANDO_SERVICE_KEY: cacheKeyPath },
+      mounts: [readOnlyKeyBind()],
+    },
+  );
+
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).toContainEqual([
+    "services",
+    "cache-prepare",
+    "environment",
+    "LANDO_SERVICE_KEY",
+  ]);
 });

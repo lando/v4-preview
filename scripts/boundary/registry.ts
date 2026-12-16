@@ -72,7 +72,7 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
   {
     rule: networkRule,
     seamJustification:
-      "The @lando/http-client seam owns the only direct-fetch site, deleting the former live.ts file carve-out; the rule is now owner-excluding and retains only the consumer-side direct-fetch ban a package edge cannot express.",
+      "The @lando/http-client seam owns the only global-fetch site, deleting the former live.ts file carve-out; the rule is now owner-excluding and retains only the consumer-side global-fetch ban a package edge cannot express.",
   },
   {
     rule: packageDagRule,

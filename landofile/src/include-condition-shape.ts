@@ -1,9 +1,5 @@
 import { isLandofileOverride, isLandofileReset, isPlainRecord, override } from "@lando/sdk/landofile";
-
-export const includeEntryPath = (path: readonly (string | number)[]): boolean =>
-  path.length === 2 &&
-  ((path[0] === "includes" && typeof path[1] === "number") ||
-    (path[0] === "toolingIncludes" && typeof path[1] === "string"));
+import { includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 
 export const includeConditionPath = (path: readonly (string | number)[]): boolean =>
   path.at(-1) === "when" && includeEntryPath(path.slice(0, -1));

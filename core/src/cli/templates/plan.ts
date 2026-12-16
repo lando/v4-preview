@@ -4,6 +4,7 @@ import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
 import {
   type CompiledTemplateSource,
   type TemplateManifestError,
+  TemplateProjectReadError,
   type TemplateScopes,
   evaluate,
   invalidManifest,
@@ -12,8 +13,8 @@ import {
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
-import type { TemplateEngine } from "@lando/sdk/template";
-import { Effect } from "effect";
+import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
+import { Effect, Predicate } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
 import { type Output, checkOutput, conflict, inventory, policy, readBytes } from "./files";
 import { mergeContent } from "./merges";
@@ -29,14 +30,29 @@ const renderTemplateFile = Effect.fnUntraced(function* (
   engine: TemplateEngine,
   file: { readonly path: string; readonly bytes: Uint8Array },
   vars: NonNullable<TemplateRenderContext["vars"]>,
+  projectHelpers?: TemplateScopes["projectHelpers"],
 ) {
   const { path, bytes } = file;
-  const compiled = yield* engine
-    .compile({ id: path, source: yield* utf8(bytes) })
-    .pipe(mapFailures(() => invalidManifest(`Cannot compile ${path}.`)));
+  const input = { id: path, source: yield* utf8(bytes) };
+  const compiled = yield* (
+    engine === landoTemplateEngine && projectHelpers !== undefined
+      ? landoTemplateEngine.compile(input, projectHelpers)
+      : engine.compile(input)
+  ).pipe(mapFailures(() => invalidManifest(`Cannot compile ${path}.`)));
   const rendered = yield* engine
     .render(compiled, { scope: "template", bootstrapLevel: "plugins", env: {}, vars })
-    .pipe(mapFailures(() => invalidManifest(`Cannot render ${path}. Check referenced names.`)));
+    .pipe(
+      mapFailures(({ cause }) => {
+        const reason =
+          engine === landoTemplateEngine &&
+          projectHelpers !== undefined &&
+          Predicate.hasProperty(cause, "original") &&
+          cause.original instanceof TemplateProjectReadError
+            ? cause.original.message
+            : "Check referenced names.";
+        return invalidManifest(`Cannot render ${path}. ${reason}`);
+      }),
+    );
   return new TextEncoder().encode(rendered);
 });
 
@@ -47,12 +63,15 @@ export const planFileOutput = Effect.fnUntraced(function* (
   vars: NonNullable<TemplateRenderContext["vars"]>,
   engine: TemplateEngine | undefined,
   onRenderError: (error: TemplateManifestError) => TemplateManifestError,
+  projectHelpers?: TemplateScopes["projectHelpers"],
 ) {
   return engine === undefined
     ? { path, content: asset.bytes, action: "copy" as const }
     : {
         path,
-        content: yield* renderTemplateFile(engine, asset, vars).pipe(mapFailures(onRenderError)),
+        content: yield* renderTemplateFile(engine, asset, vars, projectHelpers).pipe(
+          mapFailures(onRenderError),
+        ),
         action: "render" as const,
       };
 });
@@ -134,11 +153,13 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       return;
     }
     const directory = step.files.directory;
-    const parent = template.kind === "local" ? template.parent : undefined;
-    const inherited = parent !== undefined && index < parent.source.steps.length;
     // Inheritance changes the asset and rule owner, not the expression scope.
-    const assetOwner = inherited ? parent : template;
-    const stepRules = parent !== undefined && !inherited ? [] : rules;
+    const parent = template.kind === "local" ? template.parent : undefined;
+    const assetOwner =
+      template.kind === "local" && template.inheritedStepIndices.has(index)
+        ? (template.parent ?? template)
+        : template;
+    const stepRules = parent !== undefined && assetOwner === template ? [] : rules;
     const merges = template.source.merges.filter(
       (_, mergeIndex) => template.source.assignments[mergeIndex] === index,
     );
@@ -184,8 +205,15 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         if (stored === undefined) return yield* Effect.fail(policy(file));
         bytes = Buffer.from(stored, "base64");
       }
-      const output = yield* planFileOutput(path, { path: file, bytes }, { ...scopes }, engine, (error) =>
-        manifestAt(location, error),
+      const { project, projectHelpers, ...vars } = scopes;
+      const rendersWithProject = engine === landoTemplateEngine;
+      const output = yield* planFileOutput(
+        path,
+        { path: file, bytes },
+        { ...vars, project: rendersWithProject ? project : {} },
+        engine,
+        (error) => manifestAt(location, error),
+        rendersWithProject ? projectHelpers : undefined,
       );
       outputs.set(path, {
         ...output,

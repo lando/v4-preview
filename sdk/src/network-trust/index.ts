@@ -16,6 +16,8 @@
 import type { NetworkConfig } from "../schema/config.ts";
 import { matchesIpPattern } from "./ip-match.ts";
 
+export { type IpAddressClass, classifyIpLiteral, isLexicalLoopbackHost } from "./ip-match.ts";
+
 /** Already-resolved, already-loaded outbound network trust applied to a fetch. */
 export interface ResolvedNetworkTrust {
   readonly proxy: {
@@ -32,6 +34,10 @@ export interface ResolvedNetworkTrust {
    * CAs apply (an empty list fails closed and trusts nothing).
    */
   readonly trustHost: boolean;
+  /** Redirect target policy; absent means no private-network redirect hosts are allowed. */
+  readonly redirects?: {
+    readonly allowPrivateHosts: ReadonlyArray<string>;
+  };
 }
 
 /**
@@ -49,6 +55,10 @@ export interface NetworkTrustPlan {
   readonly caCertPaths: ReadonlyArray<string>;
   /** Whether the host trust store should also be trusted (`network.ca.trustHost`). */
   readonly trustHost: boolean;
+  /** Redirect target policy (`network.redirects`). */
+  readonly redirects?: {
+    readonly allowPrivateHosts: ReadonlyArray<string>;
+  };
 }
 
 /** Subset of global config the resolver reads. */
@@ -211,5 +221,6 @@ export const resolveNetworkTrustPlan = (
     },
     caCertPaths,
     trustHost: network?.ca?.trustHost ?? true,
+    redirects: { allowPrivateHosts: network?.redirects?.allowPrivateHosts ?? [] },
   };
 };

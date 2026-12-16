@@ -88,7 +88,7 @@ export const RoutePlan = Schema.Struct({
   /** Host header pattern (`*.lndo.site`, `app.example.test`, …). */
   hostname: RouteHostname.annotateKey({
     description:
-      "Host header pattern. Planning requires an https or both route's wildcards to sit only in the leftmost label, with at least one label after it, so a certificate can cover the route.",
+      "Host header pattern. Planning requires an https or both route's wildcards to sit only in the leftmost label, with at least two domain labels after it, so a certificate can cover the route.",
   }),
   /** TLS scheme (`http`, `https`, `both`). */
   scheme: Schema.Literals(["http", "https", "both"]),

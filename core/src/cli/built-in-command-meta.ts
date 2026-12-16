@@ -65,6 +65,7 @@ export interface BuiltInCommandMeta {
   readonly mcpAllowed?: boolean;
   readonly hostProxyAllowed?: boolean;
   readonly onlineAcquisition?: true;
+  readonly appIndependent?: true;
   readonly topLevelAlias?: LandoTopLevelAlias;
   readonly aliases?: ReadonlyArray<LandoAliasSpec>;
   readonly examples?: ReadonlyArray<string>;
@@ -1897,8 +1898,9 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:recipes:validate",
     namespace: "meta",
-    summary: "Validate a recipe against the published schema.",
-    bootstrap: "minimal",
+    summary: "Validate a recipe and lint the Landofile its default answers generate.",
+    bootstrap: "plugins",
+    appIndependent: true,
     topLevelAlias: "recipes:validate",
     aliases: ["recipes:validate"],
     mcpAllowed: true,

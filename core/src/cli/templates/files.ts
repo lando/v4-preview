@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import { lstat, mkdir, readFile, readdir, rmdir } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
@@ -76,21 +77,37 @@ const reservedFiles = new Set(
 const reservedDirectory = (parts: readonly string[]) =>
   parts.includes(".git") || parts.some((part, i) => part === ".lando" && parts[i + 1] === "scripts");
 
-export const inspectDestination = Effect.fnUntraced(function* (directory: string) {
+export type TemplateDirectoryIdentity = Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">;
+
+export const sameDestination = (left: TemplateDirectoryIdentity, right: TemplateDirectoryIdentity) =>
+  left.dev === right.dev && left.ino === right.ino && left.birthtimeNs === right.birthtimeNs;
+
+export const observeDestination = Effect.fnUntraced(function* (directory: string) {
   if (reservedDirectory(directory.toLowerCase().split(sep))) return yield* Effect.fail(policy(directory));
   const info = yield* Effect.tryPromise({
-    try: () => statIfPresent(directory),
+    try: () =>
+      lstat(directory, { bigint: true }).catch((error: unknown) => {
+        if (isErrnoCode(error, "ENOENT")) return undefined;
+        throw error;
+      }),
     catch: () => conflict(directory),
   });
-  if (!info) return "missing" as const;
+  if (!info) return { status: "missing" as const, identity: undefined };
   if (info.isSymbolicLink()) return yield* Effect.fail(policy(directory));
   if (!info.isDirectory()) return yield* Effect.fail(conflict(directory));
   const names = yield* Effect.tryPromise({
     try: () => readdir(directory),
     catch: () => conflict(directory),
   });
-  return names.length > 0 ? ("occupied" as const) : ("empty" as const);
+  const { dev, ino, birthtimeNs } = info;
+  return {
+    status: names.length > 0 ? ("occupied" as const) : ("empty" as const),
+    identity: { dev, ino, birthtimeNs },
+  };
 });
+
+export const inspectDestination = (directory: string) =>
+  observeDestination(directory).pipe(Effect.map(({ status }) => status));
 
 /** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
 export const checkDestination = Effect.fnUntraced(function* (directory: string) {
@@ -160,7 +177,7 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
   const content = yield* io(() => readFile(manifest, "utf8"));
   const files = yield* stat(join(root, "files"));
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
-  const parsed = parseTemplateSource(content);
+  const parsed = parseTemplateSource(content, "local");
   if (Result.isFailure(parsed)) return yield* Effect.fail(parsed.failure);
   const declaration = parsed.success;
   const parentId = declaration.extends;
@@ -177,10 +194,14 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
     );
   const compiled = parent
     ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
-    : compileTemplateDeclarations(declaration, files !== undefined);
+    : Result.map(compileTemplateDeclarations(declaration, files !== undefined), (source) => ({
+        source,
+        inheritedStepIndices: new Set<number>(),
+      }));
   if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
+  const { source, inheritedStepIndices } = compiled.success;
   const children = new Map<string, NestedTemplate>();
-  for (const step of compiled.success.steps) {
+  for (const step of source.steps) {
     if (!("template" in step)) continue;
     if (step.template === "plugin")
       return yield* invalidManifest(
@@ -196,13 +217,13 @@ export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, c
     children.set(step.id, { step, template });
   }
   if (children.size > 0) {
-    const ids = compiled.success.steps.map((step, index) => templateStepId(step, index));
+    const ids = source.steps.map((step, index) => templateStepId(step, index));
     for (const [id, { template }] of children)
       ids.push(...template.source.steps.map((step, index) => templateStepId(step, index, id)));
     const unique = validateStepIds(ids);
     if (Result.isFailure(unique)) return yield* unique.failure;
   }
-  return { kind: "local" as const, root, source: compiled.success, parent, children };
+  return { kind: "local" as const, root, source, parent, children, inheritedStepIndices };
 });
 
 export type LoadedTemplate = Effect.Success<ReturnType<typeof loadTemplate>>;

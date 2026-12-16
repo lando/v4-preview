@@ -71,7 +71,12 @@ export const makeGenerationBuilder = <Host, Services, Record, Failure>(
     };
   });
 
-  return Effect.fnUntraced(function* (key: string, selection: PluginSelection, scope: Scope.Scope) {
+  return Effect.fnUntraced(function* (
+    key: string,
+    appRoot: string | undefined,
+    selection: PluginSelection,
+    scope: Scope.Scope,
+  ) {
     const first = yield* build(key, selection, scope);
     if (first.stable) return { record: first.record, selection };
     yield* Scope.close(first.attemptScope, Exit.void);
@@ -79,7 +84,7 @@ export const makeGenerationBuilder = <Host, Services, Record, Failure>(
       policy: input.policy,
       roots: Context.get(input.host, PathsService),
       modules: bundledPluginModules(),
-      appRoot: key,
+      appRoot,
     });
     const second = yield* build(key, refreshed, scope);
     if (second.stable) return { record: second.record, selection: refreshed };

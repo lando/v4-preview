@@ -1,6 +1,7 @@
 import { isPlainRecord } from "@lando/sdk/landofile";
+import { extraHostListPath } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite, ValidationIssuePath } from "@lando/sdk/schema";
-import { type PreparedExtraHosts, extraHostDestination, extraHostListPath } from "./extra-host-sites.ts";
+import { type PreparedExtraHosts, extraHostDestination } from "./extra-host-sites.ts";
 
 const child = (value: unknown, key: string | number): unknown =>
   Array.isArray(value) && typeof key === "number"

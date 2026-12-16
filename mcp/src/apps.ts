@@ -53,6 +53,12 @@ export interface McpAppGenerationsShape {
   readonly acquire: (
     cwd: string,
   ) => Effect.Effect<McpAppGeneration, McpAppGenerationFailure, Scope.Scope | OperationDiscovery>;
+  /**
+   * What an app-independent command runs in: one generation per session that selects no app
+   * plugins and publishes no tools, whatever directory the call names. Absent when no generation
+   * selects app plugins.
+   */
+  readonly appNeutral?: McpAppGenerationsShape["acquire"];
 }
 
 /** Opens a session's generations; resources it acquires live until the session scope closes. */

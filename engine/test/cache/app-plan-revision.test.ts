@@ -111,7 +111,7 @@ test("reads a current cache containing the retired networks field", async () => 
   expect(read).not.toHaveProperty("networks");
 });
 
-test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77, 78, 79, 80, 81])(
+test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77, 78, 79, 80, 81, 85])(
   "ignores desired-plan revision %i without deleting it",
   async (revision) => {
     // Given

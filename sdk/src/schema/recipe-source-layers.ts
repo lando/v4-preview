@@ -4,10 +4,16 @@ import { LANDOFILE_EXPRESSION_SCOPES, admitExpression } from "../expressions/adm
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
+import { evaluateExpressionEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { mergeValuesWithOrigins } from "../landofile/overlay-merge.ts";
-import { type ValueWithOrigins, valueOriginAt, withValueOrigins } from "../landofile/overlay-origins.ts";
+import {
+  type ValueOrigins,
+  type ValueWithOrigins,
+  valueOriginAt,
+  withValueOrigins,
+} from "../landofile/overlay-origins.ts";
 import { SNAPSHOT_RENDER_BUDGET, collectSnapshotTemplateViolations } from "../recipes/snapshot-template.ts";
 import { LandofileShape } from "./landofile.ts";
 import { LandofileAuthoringFragmentWire } from "./landofile-authoring.ts";
@@ -22,7 +28,11 @@ import {
   recipeOptionSuggestion,
   recipeSchemaIssues,
 } from "./recipe-source-error.ts";
-import { lowerSourceConfig, validateSourceConfig } from "./recipe-source-literals.ts";
+import {
+  lowerSourceConfig,
+  validateReadIncludePayloads,
+  validateSourceConfig,
+} from "./recipe-source-literals.ts";
 
 export const RECIPE_SOURCE_VARIANT_BUDGET = 256;
 
@@ -222,17 +232,21 @@ export const compileSourceLayers = (
     const layer = prepared[index];
     if (layer === undefined) {
       const json = Schema.decodeUnknownResult(LandofileSourceValue)(merged.value, { errors: "all" });
-      return Result.isFailure(json)
-        ? Result.fail(
-            recipeSchemaIssues(
-              "config-invalid",
-              json.failure.issue,
-              merged.value,
-              (path) => valueOriginAt(merged.origins, path).source,
-              "Composed configuration is not a valid source value.",
-            ),
-          )
-        : Result.mapError(lowerSourceConfig(json.success), (issue): RecipeCompileIssues => [issue]);
+      const origin = (path: Path) => valueOriginAt(merged.origins, path).source;
+      if (Result.isFailure(json))
+        return Result.fail(
+          recipeSchemaIssues(
+            "config-invalid",
+            json.failure.issue,
+            merged.value,
+            origin,
+            "Composed configuration is not a valid source value.",
+          ),
+        );
+      // Whether an include payload is read depends on the `when` this branch composes.
+      const reads = collectedIssues([...validateReadIncludePayloads(source, json.success, origin)]);
+      if (reads !== undefined) return Result.fail(reads);
+      return Result.mapError(lowerSourceConfig(json.success), (issue): RecipeCompileIssues => [issue]);
     }
     const higher = mergeValuesWithOrigins(LandofileShape, merged, layer.value);
     if (layer.condition === undefined) return visit(index + 1, higher);
@@ -246,4 +260,37 @@ export const compileSourceLayers = (
     0,
     withValueOrigins({}, () => []),
   );
+};
+
+/**
+ * Select a single branch with authored paths intact. The compiled snapshot loses those paths
+ * when it lowers and factors branches. `undecided` holds the layers whose condition cannot be
+ * evaluated here: the compiler drops a condition whose branches agree, so the render never asks
+ * it, and a value such a layer sets has no trusted origin. An invalid layer returns undefined.
+ */
+export const selectedRecipeConfig = (
+  source: RecipeSource,
+  layers: readonly RecipeConfigLayer[],
+  options: Readonly<Record<string, unknown>>,
+): (ValueWithOrigins<Path> & { readonly undecided: readonly ValueOrigins<Path>[] }) | undefined => {
+  let selected = withValueOrigins({}, (): Path => []);
+  const undecided: ValueOrigins<Path>[] = [];
+  for (const [index, layer] of layers.entries()) {
+    const prefix: Path = ["configLayers", index];
+    const value = prepareLayer(source, layer.config, [...prefix, "config"]);
+    if (Result.isFailure(value)) return undefined;
+    if (layer.when !== undefined) {
+      const condition = compileSourceCondition(source, layer.when, [...prefix, "when"]);
+      const test = Result.isFailure(condition)
+        ? undefined
+        : evaluateExpressionEither(condition.success, { options }, { budget: SNAPSHOT_RENDER_BUDGET });
+      if (test === undefined || Result.isFailure(test)) {
+        undecided.push(value.success.origins);
+        continue;
+      }
+      if (!test.success) continue;
+    }
+    selected = mergeValuesWithOrigins(LandofileShape, selected, value.success);
+  }
+  return { ...selected, undecided };
 };
