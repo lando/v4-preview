@@ -26,7 +26,7 @@ const { exists: _, ...validationFields } = PromptValidate.fields;
 
 export const TemplateQuestion = Schema.Struct({
   name: identifier.annotate({ description: "Unique answer name." }),
-  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path"]).annotate({
+  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path", "editor"]).annotate({
     description: "Supported nonsecret prompt control.",
   }),
   message: text.annotate({ description: "Human-facing question." }),

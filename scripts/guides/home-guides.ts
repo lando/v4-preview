@@ -70,7 +70,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/app-config-lint.ts",
       "core/src/cli/commands/doctor-app-config.ts",
-      "landofile/src/lint-env-shell-parameter.ts",
+      "landofile/src/lint-literal-shell-parameter.ts",
       "landofile/src/local-override-git.ts",
     ],
   },
@@ -93,6 +93,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",
+      "core/src/cli/templates/project.ts",
       "core/src/cli/templates/merges.ts",
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",

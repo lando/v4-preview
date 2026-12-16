@@ -49,6 +49,34 @@ test.each([1, 2, 3])("migrates v%d names without changing other persisted fields
   expect(JSON.stringify(legacy)).toBe(before);
 });
 
+test.each([1, 2, 3])(
+  "v%d migration keeps historical single-label wildcard certificate names that new routes cannot map",
+  (version) => {
+    const historical = {
+      ...legacy,
+      services: {
+        web: {
+          ...legacy.services.web,
+          certs: {
+            cn: "*.localhost",
+            sans: ["api-*.localhost", "*.localhost", "localhost", "traefik.localhost"],
+            caId: "historical",
+          },
+        },
+      },
+    };
+
+    const result = migrateAppliedPlan(historical, version);
+
+    if (result === null) throw new Error("Historical single-label names did not migrate");
+    expect(Schema.encodeSync(AppliedAppPlan)(result).services[ServiceName.make("web")]?.certs).toEqual({
+      cn: "*.localhost",
+      sans: ["*.localhost", "localhost", "traefik.localhost"],
+      caId: "historical",
+    });
+  },
+);
+
 test.each([
   { certs: { cn: "wild.*.x.lndo.site", sans: [], caId: "historical" } },
   { certs: { cn: "valid.test", sans: [7], caId: "historical" } },

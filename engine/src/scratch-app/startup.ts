@@ -32,6 +32,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     readonly landofileRouter?: RouterConfig;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
     readonly admitRuntimePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
+    readonly admitWorkspacePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
     /** The recorded scratch plan on a restart; a new scratch has none. */
     readonly volumeBaseline?: AppPlanBase;
   },
@@ -71,6 +72,9 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
       reconcile: false,
       ...(request.volumeBaseline === undefined ? {} : { volumeBaseline: request.volumeBaseline }),
       beforeApply: verifyGlobalConsumerAdmission,
+      ...(request.admitWorkspacePlan === undefined
+        ? {}
+        : { verifyWorkspaceMounts: request.admitWorkspacePlan }),
     }).pipe(
       Effect.provideService(EnvironmentValueResolver, services.environmentResolver),
       Effect.provideService(StateStore, services.stateStore),

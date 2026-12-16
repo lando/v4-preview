@@ -91,6 +91,47 @@ test("plans a generated leaf certificate with the documented SAN coverage withou
   }
 });
 
+test("plans distinct leaf binds for services whose former file stems collided (#3075)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-certs-collision-"));
+  const appRoot = join(root, "app");
+  const cacheRoot = join(root, "cache");
+
+  try {
+    await mkdir(appRoot, { recursive: true });
+    const first = `${"a".repeat(48)}.7pcc8`;
+    const second = `${"a".repeat(48)}.agu5u`;
+    const appPlan = await planAppPlannerCerts({
+      appRoot,
+      cacheRoot,
+      landofile: Schema.decodeUnknownSync(LandofileShape)({
+        name: "certs-collision",
+        runtime: 4,
+        services: {
+          [first]: { type: "node:22", certs: true },
+          [second]: { type: "node:22", certs: true },
+        },
+      }),
+    });
+
+    const { certsDir } = appPlannerCertsPaths({ appRoot, cacheRoot });
+    const ownerKey = routeOwnerFromPlan(appPlan).ownerKey;
+    const firstLeaf = serviceCertificatePaths(certsDir, ownerKey, first);
+    const secondLeaf = serviceCertificatePaths(certsDir, ownerKey, second);
+    const leafSources = (name: string) =>
+      (appPlan.services[ServiceName.make(name)]?.mounts ?? []).flatMap((mount) =>
+        mount.type === "bind" && mount.target.startsWith("/etc/lando/certs/leaf/") ? [mount.source] : [],
+      );
+
+    expect(firstLeaf.certPath).not.toBe(secondLeaf.certPath);
+    expect(firstLeaf.keyPath).not.toBe(secondLeaf.keyPath);
+    expect(leafSources(first)).toEqual(expect.arrayContaining([firstLeaf.certPath, firstLeaf.keyPath]));
+    expect(leafSources(second)).toEqual(expect.arrayContaining([secondLeaf.certPath, secondLeaf.keyPath]));
+    expect(new Set([...leafSources(first), ...leafSources(second)]).size).toBe(4);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("covers the generated default proxy hostname", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-planner-certs-default-route-"));
   const appRoot = join(root, "app");

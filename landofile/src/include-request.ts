@@ -7,7 +7,7 @@ import type { FragmentResult, ResolveContext } from "./include-context.ts";
 import { parseFragment } from "./include-fragment.ts";
 import { hasIncludeCycle } from "./include-graph.ts";
 import { attributeIncludeError, includeError } from "./include-guard.ts";
-import { fetchLocal, fetchUser } from "./include-local.ts";
+import { fetchLocal, fetchProjectLocal, fetchUser } from "./include-local.ts";
 import { stageFragmentLock } from "./include-lockfile.ts";
 import { fetchGit, fetchNpm } from "./include-remote.ts";
 import { fetchRemoteRelative } from "./include-remote-relative.ts";
@@ -21,9 +21,19 @@ export const acquireIncludeRequest = Effect.fnUntraced(
   ) {
     const entry = normalizeInclude(request.entry);
     const kind = classify(entry.source);
+    if (ctx.projectFiles !== undefined && kind !== "local")
+      return yield* includeError({
+        message: "Template project context only reads includes within the destination.",
+        source: entry.source,
+        kind: "outside-root",
+      });
     if (ctx.lockAvailable === false && (kind === "git" || kind === "npm")) return;
+    const acquisitionFailure = (cause: unknown) =>
+      cause instanceof LandofileIncludeError || cause instanceof LandofileLockMismatchError
+        ? cause
+        : includeError({ message: causeMessage(cause), source: entry.source, kind: "fetch-failed" });
     // Join the aborted acquisition so its staging cleanup finishes before the walk's lease closes.
-    const fragment = yield* tryPromiseSettled({
+    const acquire = tryPromiseSettled({
       try: async (signal): Promise<FragmentResult | undefined> => {
         if (ctx.userOwned && (kind === "git" || kind === "npm"))
           throw includeError({
@@ -49,11 +59,15 @@ export const acquireIncludeRequest = Effect.fnUntraced(
           }
         }
       },
-      catch: (cause) =>
-        cause instanceof LandofileIncludeError || cause instanceof LandofileLockMismatchError
-          ? cause
-          : includeError({ message: causeMessage(cause), source: entry.source, kind: "fetch-failed" }),
+      catch: acquisitionFailure,
     });
+    const projectFiles = ctx.projectFiles;
+    const fragment = yield* projectFiles === undefined
+      ? acquire
+      : Effect.try({
+          try: () => fetchProjectLocal(entry.source, ctx, projectFiles),
+          catch: acquisitionFailure,
+        });
     if (fragment === undefined) return;
     yield* stageFragmentLock(fragment, ctx);
     if (hasIncludeCycle(ctx.ancestors ?? [], fragment.sourceId))

@@ -78,6 +78,19 @@ An additive merge into the same output keeps its mode. Files without a matching 
 
 If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
 
+### Ask for a multiline answer
+
+Use `type: editor` in a local or bundled template when an answer is easier to write across several lines:
+
+```yaml
+questions:
+  - name: notes
+    type: editor
+    message: What should the README say?
+```
+
+When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
+
 ## Check the answers and create the files
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
@@ -444,6 +457,12 @@ requires:
 ```
 
 Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. Git templates and templates that use `extends` don't accept a `requires` block.
+
+## Read the destination, not the template directory
+
+For a local or bundled template, project expressions refer to the destination you pass to `lando create`. When that directory doesn't exist, `project.landofile` has no value, `fs.exists("input.txt")` is false, and `glob("**/*.txt")` is empty. Guard file reads with an existence check. Lando doesn't fall back to files beside `template.yml` or in the directory you ran the command from.
+
+Both `--dry-run` and `lando templates:validate` leave the destination unchanged. Project expressions don't enable `--add` or change what a Git template can read.
 
 ## Preview a Git template
 

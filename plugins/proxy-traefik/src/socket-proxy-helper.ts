@@ -53,6 +53,12 @@ const parseSocketProxyOwnerStamp = (content: string): SocketProxyStampParse => {
   }
 };
 
+/** Whether a systemd unit file carries Lando's exact socket-helper ownership marker line. */
+export const isMarkedSocketProxyUnit = (content: string): boolean =>
+  content
+    .split("\n")
+    .some((line) => line === `# ${SOCKET_PROXY_MARKER}` || line === `// ${SOCKET_PROXY_MARKER}`);
+
 /** Owner root when the stamp is well-formed and absolute; otherwise undefined. */
 export const socketProxyOwnerRoot = (content: string): string | undefined => {
   const parsed = parseSocketProxyOwnerStamp(content);
@@ -84,11 +90,7 @@ export const classifySocketProxyArtifacts = (
   if (present.length === 0) return { kind: "absent" };
   if (present.some((content) => content === undefined)) return { kind: "foreign", reason: "mixed" };
   const readable = present.filter((content): content is string => content !== undefined);
-  const marked = readable.filter((content) =>
-    content
-      .split("\n")
-      .some((line) => line === `# ${SOCKET_PROXY_MARKER}` || line === `// ${SOCKET_PROXY_MARKER}`),
-  );
+  const marked = readable.filter(isMarkedSocketProxyUnit);
   if (marked.length === 0) return { kind: "unmarked" };
   if (marked.length !== present.length) return { kind: "foreign", reason: "mixed" };
   const stamps = marked.map(parseSocketProxyOwnerStamp);

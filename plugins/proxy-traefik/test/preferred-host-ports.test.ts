@@ -230,6 +230,129 @@ describe("makePreferredHostPortsCheck", () => {
     }
   });
 
+  test("reports another data root's live router without stale-process remediation", async () => {
+    // Given: 80 is held by rootlessport from another data root's runtime bin.
+    const acquisition = withAcquisitionFile(FALLBACK);
+    const ownerRuntimeBinDir = "/other/lando/runtime/bin";
+    const readers = readersFor({
+      [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
+        listening: true,
+        comm: "rootlessport",
+        pid: 4242,
+        exe: `${ownerRuntimeBinDir}/rootlessport`,
+        ownerRuntimeBinDir,
+        kind: "other-data-root-router",
+      }),
+      [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
+    });
+
+    try {
+      // When: the doctor contribution runs.
+      const reports = await runCheck(readers, "linux", acquisition.userDataRoot);
+
+      // Then: it reports the peer live router and never prescribes killing a stale process.
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatchObject({
+        name: "preferred-host-ports",
+        status: "warn",
+        severity: "warn",
+        runtimeStatus: "other-data-root-router",
+        runtime: { running: true },
+        context: {
+          host: LOOPBACK_HOST,
+          ports: [String(DESIRED_HTTP_PORT)],
+          holder: "lando-router",
+          comm: "rootlessport",
+          pid: "4242",
+          ownerRuntimeBinDir,
+          ownerDataRoot: "/other/lando",
+        },
+      });
+      const remediation = joinedSolutions(reports[0]?.solutions ?? []);
+      expect(remediation).toContain("Another Lando install's live router");
+      expect(remediation).toContain("/other/lando");
+      expect(remediation).toContain("LANDO_USER_DATA_ROOT");
+      expect(remediation).toContain("global:stop");
+      expect(remediation).toContain("fallback ports");
+      expect(remediation).not.toMatch(/kill|terminate|leftover|stale/i);
+    } finally {
+      acquisition.cleanup();
+    }
+  });
+
+  test("keeps skipping this data root's leftover rootlessport", async () => {
+    // Given: 80 is held by a rootlessport treated as this root's leftover.
+    const acquisition = withAcquisitionFile(FALLBACK);
+    const readers = readersFor({
+      [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
+        listening: true,
+        comm: "rootlessport",
+        pid: 4242,
+        exe: "/this/lando/runtime/bin/rootlessport",
+        kind: "leftover-rootlessport",
+      }),
+      [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
+    });
+
+    try {
+      // When: the doctor contribution runs.
+      const reports = await runCheck(readers, "linux", acquisition.userDataRoot);
+
+      // Then: the leftover check owns that condition, not preferred-host-ports.
+      expect(reports).toEqual([]);
+    } finally {
+      acquisition.cleanup();
+    }
+  });
+
+  test("reports a peer Lando router and another holder on separate preferred ports accurately", async () => {
+    // Given: nginx holds 80 and another data root's rootlessport holds 443.
+    const acquisition = withAcquisitionFile(FALLBACK);
+    const ownerRuntimeBinDir = "/other/lando/runtime/bin";
+    const readers = readersFor({
+      [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "nginx" }),
+      [DESIRED_HTTPS_PORT]: snapshot(DESIRED_HTTPS_PORT, {
+        listening: true,
+        comm: "rootlessport",
+        pid: 4242,
+        exe: `${ownerRuntimeBinDir}/rootlessport`,
+        ownerRuntimeBinDir,
+        kind: "other-data-root-router",
+      }),
+    });
+
+    try {
+      // When: the doctor contribution runs.
+      const reports = await runCheck(readers, "linux", acquisition.userDataRoot);
+
+      // Then: each holder is attributed only to the port it holds, with its own solutions.
+      expect(reports).toHaveLength(2);
+      const hostReport = reports.find((report) => report.runtimeStatus === "preferred-port-occupied");
+      const peerReport = reports.find((report) => report.runtimeStatus === "other-data-root-router");
+      expect(hostReport).toMatchObject({
+        context: { ports: [String(DESIRED_HTTP_PORT)], holder: "nginx" },
+      });
+      expect(peerReport).toMatchObject({
+        context: {
+          ports: [String(DESIRED_HTTPS_PORT)],
+          holder: "lando-router",
+          comm: "rootlessport",
+          pid: "4242",
+          ownerRuntimeBinDir,
+          ownerDataRoot: "/other/lando",
+        },
+      });
+      const hostSolutions = joinedSolutions(hostReport?.solutions ?? []);
+      const peerSolutions = joinedSolutions(peerReport?.solutions ?? []);
+      expect(hostSolutions).toContain("nginx");
+      expect(hostSolutions).not.toContain("Another Lando install");
+      expect(peerSolutions).toContain("Another Lando install's live router");
+      expect(peerSolutions).not.toContain("nginx");
+    } finally {
+      acquisition.cleanup();
+    }
+  });
+
   test("collapses occupied HTTP and TLS into one report using HTTP holder", async () => {
     // Given: nginx on 80 and caddy on 443 with fallback acquisition.
     const acquisition = withAcquisitionFile(FALLBACK);

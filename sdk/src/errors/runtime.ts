@@ -33,6 +33,63 @@ export class ProxySetupError extends Schema.TaggedError<ProxySetupError>()("Prox
   cause: Schema.optional(Schema.Unknown),
 }) {}
 
+const RouterPortScheme = Schema.Literals(["http", "https"]);
+const RouterPortDataRootState = Schema.Literals(["present", "missing", "unknown"]);
+const RouterPortHostOutcome = Schema.Literals(["occupied", "permission-denied", "unknown"]);
+
+/** One identified holder of a host port on an exhausted router try list. */
+export const RouterPortHolder = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("lando-container"),
+    port: Schema.Number,
+    scheme: RouterPortScheme,
+    containerName: Schema.String,
+    containerId: Schema.optionalKey(Schema.String),
+    app: Schema.optionalKey(Schema.String),
+    service: Schema.optionalKey(Schema.String),
+    bindAddress: Schema.optionalKey(Schema.String),
+    dataRoot: Schema.optionalKey(Schema.String),
+    dataRootState: RouterPortDataRootState,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("lando-socket-proxy"),
+    port: Schema.Number,
+    scheme: RouterPortScheme,
+    systemdUnit: Schema.String,
+    dataRoot: Schema.optionalKey(Schema.String),
+    dataRootState: Schema.optionalKey(RouterPortDataRootState),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("lando-runtime"),
+    port: Schema.Number,
+    scheme: RouterPortScheme,
+    process: Schema.String,
+    pid: Schema.optionalKey(Schema.Number),
+    dataRoot: Schema.optionalKey(Schema.String),
+    dataRootState: RouterPortDataRootState,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("process"),
+    port: Schema.Number,
+    scheme: RouterPortScheme,
+    label: Schema.optionalKey(Schema.String),
+    process: Schema.optionalKey(Schema.String),
+    pid: Schema.optionalKey(Schema.Number),
+    systemdUnit: Schema.optionalKey(Schema.String),
+  }),
+]);
+export type RouterPortHolder = typeof RouterPortHolder.Type;
+
+/** Why one router candidate port failed, keeping host bind outcomes distinct from engine refusals. */
+export const RouterPortFailure = Schema.Struct({
+  port: Schema.Number,
+  scheme: RouterPortScheme,
+  reason: Schema.Literals(["occupied", "permission-denied", "engine-refused", "unknown"]),
+  hostBind: Schema.optionalKey(RouterPortHostOutcome),
+  engineVerdict: Schema.optionalKey(RouterPortHostOutcome),
+});
+export type RouterPortFailure = typeof RouterPortFailure.Type;
+
 export class RouterPortsExhausted extends Schema.TaggedError<RouterPortsExhausted>()("RouterPortsExhausted", {
   message: Schema.String,
   proxyId: Schema.String,
@@ -40,6 +97,8 @@ export class RouterPortsExhausted extends Schema.TaggedError<RouterPortsExhauste
   httpTried: Schema.Array(Schema.Number),
   httpsTried: Schema.Array(Schema.Number),
   exhausted: Schema.Literals(["http", "https", "both"]),
+  holders: Schema.optional(Schema.Array(RouterPortHolder).check(Schema.isMaxLength(32))),
+  portReasons: Schema.optional(Schema.Array(RouterPortFailure).check(Schema.isMaxLength(64))),
   remediation: Remediation,
 }) {}
 

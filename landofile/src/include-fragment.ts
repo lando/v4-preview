@@ -94,8 +94,14 @@ export const parseFragment = Effect.fnUntraced(function* (
   const composeRoots =
     fragment.kind === "compose" && fragment.remoteOrigin === undefined && !fragment.userOwned
       ? {
-          appRoot: yield* Effect.promise(() => realpathOrSelf(ctx.appRoot)),
-          sourceRoot: yield* Effect.promise(() => realpathOrSelf(fragment.root)),
+          appRoot:
+            ctx.projectFiles === undefined
+              ? yield* Effect.promise(() => realpathOrSelf(ctx.appRoot))
+              : ctx.appRoot,
+          sourceRoot:
+            ctx.projectFiles === undefined
+              ? yield* Effect.promise(() => realpathOrSelf(fragment.root))
+              : fragment.root,
         }
       : undefined;
   const document = fragment.kind === "compose" ? composeIncludeDefaults(value, composeRoots) : value;

@@ -45,16 +45,29 @@ test("generated route patterns exercise both coverable and uncoverable shapes", 
   expect(mapped.filter((name) => name?.startsWith("*.") === true).length).toBeGreaterThan(50);
 });
 
-test("a route gets a certificate exactly when its wildcards sit in the leftmost of two or more labels", () => {
+test("a route gets a certificate exactly when its wildcards sit in the leftmost label above two or more labels", () => {
   for (const pattern of routePatterns) {
     const labels = pattern.split(".");
     const coverable =
-      labels.slice(1).every((label) => !label.includes("*")) && (labels.length > 1 || !pattern.includes("*"));
+      labels.slice(1).every((label) => !label.includes("*")) &&
+      (!pattern.includes("*") || labels.length >= 3);
     expect({ pattern, coverable: certificateNameForHostname(pattern) !== undefined }).toEqual({
       pattern,
       coverable,
     });
   }
+});
+
+test.each([
+  ["localhost", "localhost"],
+  ["app.localhost", "app.localhost"],
+  ["*.localhost", undefined],
+  ["foo-*.localhost", undefined],
+  ["a.*.localhost", undefined],
+  ["*.demo.localhost", "*.demo.localhost"],
+  ["api-*.demo.localhost", "*.demo.localhost"],
+] as const)("maps route %s to certificate name %s", (pattern, expected) => {
+  expect([pattern, certificateNameForHostname(pattern)]).toEqual([pattern, expected]);
 });
 
 test("the certificate for a route is a valid name that covers every host the route matches", () => {

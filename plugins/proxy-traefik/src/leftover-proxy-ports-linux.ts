@@ -1,5 +1,7 @@
+import { realpath } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
-import { isPathWithin } from "@lando/paths";
+import { isPathWithin, runtimeLayoutPaths } from "@lando/paths";
+import type { HostPlatform } from "@lando/sdk/schema";
 
 import {
   COMM_SCAN_BUDGET_MS,
@@ -32,6 +34,20 @@ export const normalizeProcExe = (raw: string): string => {
 
 const normalizeLexical = (path: string): string => path.replaceAll("\\", "/").replace(/\/+$/u, "");
 
+/** Resolves this data root's runtime bin directory through symlinks when it exists. */
+export const resolveRuntimeBinDir = async (
+  userDataRoot: string | undefined,
+  platform: HostPlatform,
+): Promise<string | undefined> => {
+  if (userDataRoot === undefined) return undefined;
+  const bin = runtimeLayoutPaths(userDataRoot, platform).runtimeBinDir;
+  try {
+    return await realpath(bin);
+  } catch {
+    return bin;
+  }
+};
+
 export const runtimeBinDirOfExe = (exe: string): string | undefined => {
   const normalized = normalizeLexical(normalizeProcExe(exe));
   if (normalized.length === 0) return undefined;
@@ -45,6 +61,20 @@ const underDir = (dir: string, candidate: string): boolean => {
   const root = normalizeLexical(resolvePath(dir));
   const path = normalizeLexical(resolvePath(candidate));
   return isPathWithin(root, path);
+};
+
+export const runtimeDataRootOf = (
+  ownerBin: string,
+  thisBin: string | undefined,
+  currentRoot: string | undefined,
+): string | undefined => {
+  const normalized = normalizeLexical(ownerBin);
+  const normalizedThis = thisBin === undefined ? undefined : normalizeLexical(thisBin);
+  if (normalizedThis !== undefined && normalized === normalizedThis) return currentRoot;
+  const suffix = "/runtime/bin";
+  if (!normalized.endsWith(suffix)) return undefined;
+  const root = normalized.slice(0, -suffix.length);
+  return root.length === 0 ? undefined : root;
 };
 
 export const classifyRootlessportOrigin = (

@@ -6,6 +6,10 @@ import type { ScratchSource } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { pinScratchForkRoot } from "./fork-source.ts";
 
+const qualifiedWorkspace: unique symbol = Symbol("qualifiedScratchConfigWorkspace");
+
+const admittedWorkspace: unique symbol = Symbol("admittedScratchConfigWorkspace");
+
 const qualifiedSource: unique symbol = Symbol("qualifiedScratchConfigSource");
 
 export interface AdmittedScratchConfigSource {
@@ -37,6 +41,44 @@ export const admitScratchConfigSource = Effect.fnUntraced(function* (
     return { [qualifiedSource]: true, root: source.root, verify } satisfies AdmittedScratchConfigSource;
   }
   return yield* sourceOutsidePolicy();
+});
+
+const workspaceDenied = () =>
+  new ScratchAppError({
+    operation: "acquire",
+    message: "The requested scratch workspace is not the authorized destination.",
+    remediation: "Authorize the exact absolute destination directory before acquiring the workspace.",
+  });
+
+/** Pin the trusted destination independently of authored configuration and generic mount roots. */
+export const pinScratchConfigWorkspace = Effect.fnUntraced(function* (destination: string) {
+  if (!isAbsolute(destination)) return yield* workspaceDenied();
+  const selected = yield* pinScratchForkRoot(destination);
+  const canonical = yield* pinScratchForkRoot(selected.root);
+  const verify = selected.verify.pipe(Effect.andThen(canonical.verify));
+  yield* verify;
+  return { [qualifiedWorkspace]: true as const, root: selected.root, verify };
+});
+
+export type ScratchConfigWorkspace = Effect.Success<ReturnType<typeof pinScratchConfigWorkspace>>;
+
+export const admitScratchConfigWorkspace = Effect.fnUntraced(function* (
+  requested: string,
+  grant: ScratchConfigWorkspace | undefined,
+  allowAbsoluteMounts: boolean,
+) {
+  if (
+    grant === undefined ||
+    grant[qualifiedWorkspace] !== true ||
+    !allowAbsoluteMounts ||
+    !isAbsolute(requested)
+  )
+    return yield* workspaceDenied();
+  const selected = yield* pinScratchForkRoot(requested);
+  if (selected.root !== grant.root) return yield* workspaceDenied();
+  const verify = selected.verify.pipe(Effect.andThen(grant.verify));
+  yield* verify;
+  return { [admittedWorkspace]: true as const, root: grant.root, verify };
 });
 
 /** The digest is provenance to display and persist, not a grant or a way to reload the source. */
