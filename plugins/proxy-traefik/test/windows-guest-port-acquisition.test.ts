@@ -289,10 +289,23 @@ describe("Windows guest publication occupancy", () => {
         _tag?: string;
         httpTried?: number[];
         httpsTried?: number[];
+        portReasons?: ReadonlyArray<{
+          readonly port: number;
+          readonly scheme: string;
+          readonly reason: string;
+          readonly hostBind?: string;
+          readonly engineVerdict?: string;
+        }>;
       };
       expect(failure._tag).toBe("RouterPortsExhausted");
       expect(failure.httpTried).toContain(58082);
       expect(failure.httpsTried).toContain(58445);
+      expect(failure.portReasons).toContainEqual({
+        port: 80,
+        scheme: "http",
+        reason: "engine-refused",
+        engineVerdict: "occupied",
+      });
     }
     expect(fixture.files.has(acquisitionStateFile(paths))).toBe(false);
   });

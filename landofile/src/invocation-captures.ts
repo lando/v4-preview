@@ -6,15 +6,15 @@ import type {
   PathSegment,
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import { LandofileSourceValue, type ParsedPendingSite, SecretRef } from "@lando/sdk/schema";
-import { Schema } from "effect";
-import { templateSource } from "./expression-source.ts";
 import {
   flattenedServicesPath,
   isPublicRouteFact,
   serviceUrlReadPath,
   staticServicePathName,
-} from "./service-url-reads.ts";
+} from "@lando/sdk/landofile/execution-sites";
+import { LandofileSourceValue, type ParsedPendingSite, SecretRef } from "@lando/sdk/schema";
+import { Schema } from "effect";
+import { templateSource } from "./expression-source.ts";
 
 const STATIC_SCOPES = new Set([
   "env",

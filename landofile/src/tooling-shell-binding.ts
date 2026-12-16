@@ -6,20 +6,18 @@ import {
   nextShellSegment,
   secretInsertionAt,
   shellContext,
+  unsupportedSecretReference,
 } from "@lando/sdk/landofile/execution-sites";
 import {
   type Environment,
-  LandofileLayer,
   PUBLIC_ROUTE_FACTS,
   SecretRef,
-  type ValidationIssueSource,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
 import { type InvocationSite, evaluateInvocationSite } from "./invocation-sites.ts";
 import { readsToolingData } from "./tooling-provenance.ts";
-import { unsupportedSecretReference } from "./unsupported-secret-reference.ts";
 
 /** Namespace for the execution-scoped bindings Lando generates for lowered secret references. */
 export const BOUND_SECRET_PREFIX = "LANDO_BOUND_SECRET_";
@@ -37,15 +35,9 @@ export const shellBindingError = (site: InvocationSite) =>
     remediation: `Move the interpolation at ${site.source.path.join(".")} to an ordinary argument outside backticks, heredocs, arithmetic, parameter expansions, and dollar-prefixed quotes. Place raw alone in an unquoted argument, never as the executable or a redirection operand.`,
   });
 
-const sourceForAdvice = (source: ValidationIssueSource) => ({
-  file: "file" in source ? source.file : "<landofile>",
-  layer: Schema.is(LandofileLayer)(source.layer) ? source.layer : "base",
-  path: source.path,
-});
-
 const secretBindingError = (site: InvocationSite, context: string, references: readonly string[]) => {
   const advice = unsupportedSecretReference({
-    source: sourceForAdvice(site.source),
+    path: site.source.path,
     references,
     value: site.expression,
   }).suggestion;

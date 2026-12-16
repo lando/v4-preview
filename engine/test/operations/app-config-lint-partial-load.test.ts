@@ -431,3 +431,58 @@ test("cannot prove an unsupported type if contribution enumeration fails", async
   expect(findings(result)).toEqual([["landofile.load", ["includes", 0]]]);
   expect(result.skipped).toMatchObject([{ stage: "effective", reason: "load-failure" }]);
 });
+
+/** Ordinary lint's skips, with the app directory written as `<app>`. */
+const ordinarySkips = async (yaml: string) => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-lint-skips-"));
+  try {
+    await writeFile(join(cwd, ".lando.yml"), yaml);
+    const result = await Effect.runPromise(
+      appConfigLint({
+        cwd,
+        templates: { modules: [], context: { env: {}, scope: "test", bootstrapLevel: "minimal" } },
+      }).pipe(Effect.provide(Plugins.layer), Effect.provide(makeTestStateStore().layer)),
+    );
+    return JSON.parse(JSON.stringify(result.skipped ?? []).replaceAll(cwd, "<app>"));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+};
+const forbiddenLoad = (name: string) =>
+  `  ${name}:\n    type: lando\n    image: busybox:1.37\n    environment:\n      NOTE: "{{ load('/etc/hostname') }}"\n`;
+
+test("a failed load reports that resolve and final planning did not run", async () => {
+  expect(await ordinarySkips("name: demo\nbogusKey: nope\n")).toEqual([
+    {
+      stage: "resolve",
+      reason: "earlier-errors",
+      source: { file: "<app>/.lando.yml", layer: "canonical", path: ["bogusKey"] },
+      message: "Resolve checks and final planning did not run because no effective Landofile was available.",
+    },
+    {
+      stage: "planning",
+      reason: "earlier-errors",
+      message: "Final planning did not run because earlier checks reported errors.",
+    },
+  ]);
+});
+
+test("each entry a forbidden load blocks is its own omission, on a diagnostic Landofile", async () => {
+  const entry = (name: string) => ({
+    stage: "resolve",
+    reason: "unavailable",
+    path: ["services", name],
+    source: { file: "<app>/.lando.yml", layer: "canonical", path: ["services", name, "environment", "NOTE"] },
+    message: "Effective or resolve checks that depend on this entry could not run.",
+  });
+
+  expect(await ordinarySkips(`name: demo\nservices:\n${forbiddenLoad("a")}${forbiddenLoad("b")}`)).toEqual([
+    entry("a"),
+    entry("b"),
+    {
+      stage: "planning",
+      reason: "diagnostic-document",
+      message: "Final planning did not run on a diagnostic Landofile.",
+    },
+  ]);
+});

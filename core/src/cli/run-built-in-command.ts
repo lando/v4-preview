@@ -133,6 +133,8 @@ export const runBuiltInCommand = (
               renderer: selections.rendererMode,
               plugins: {
                 policy: "discovery",
+                // An app-independent command never discovers the app in its directory.
+                ...(spec.appIndependent === true ? { discovery: { app: false } } : {}),
                 ...(prepared?.layers === undefined ? {} : { layers: prepared.layers }),
               },
             },

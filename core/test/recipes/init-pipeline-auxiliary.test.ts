@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { Effect, Result } from "effect";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
@@ -70,6 +71,19 @@ test("preserves the BOM and literal app name when the pipeline renders template 
   expect(await Bun.file(result.auxiliaryFiles[0] ?? "").bytes()).toEqual(
     new TextEncoder().encode("\uFEFF${PORT}-$&\r\n"),
   );
+});
+
+test("writes a literal app name that reloads as exactly that name", async () => {
+  // Given an app name that holds Landofile expression and shell syntax.
+  const f = await fixture(new TextEncoder().encode("prepared"), { appName: "${PORT}-{{ app }}-$&" });
+  const prepared = await ready(f.request);
+  // When
+  await Effect.runPromise(runRecipeInitPipeline({ ...f.publication, prepared }));
+  const landofile = await Effect.runPromise(
+    loadLandofileLayers(f.request.appRoot, join(f.request.appRoot, ".lando.yml")),
+  );
+  // Then
+  expect(landofile.document.name).toBe("${PORT}-{{ app }}-$&");
 });
 
 test("stops static publication when an authorized destination appears during commit", async () => {

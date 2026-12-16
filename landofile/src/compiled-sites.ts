@@ -8,8 +8,10 @@ import {
 } from "@lando/sdk/expressions";
 import { type ValueOrigins, eligibleBindingPath, isPlainRecord } from "@lando/sdk/landofile";
 import {
+  ROUTE_URL_SITE_REMEDIATION,
   isServiceDotenvValuePath,
   isServiceEnvironmentValuePath,
+  readsServiceUrl,
 } from "@lando/sdk/landofile/execution-sites";
 import {
   EnvironmentValue,
@@ -24,12 +26,9 @@ import { numberText } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
 import { type InvocationProgram, evaluateInvocationSite, siteExpression } from "./invocation-sites.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
-import { ROUTE_URL_SITE_REMEDIATION } from "./route-url-expression.ts";
-import { readsServiceUrl } from "./service-url-reads.ts";
 
 export * from "./invocation-sites.ts";
 export { routeUrlSiteError } from "./route-url-expression.ts";
-export { isPublicRouteFact, isServiceUrlInvocationPath, serviceUrlReads } from "./service-url-reads.ts";
 export {
   dynamicToolingReferenceIssues,
   serviceUrlPlacementIssues,

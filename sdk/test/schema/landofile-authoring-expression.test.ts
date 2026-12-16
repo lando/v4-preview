@@ -136,15 +136,17 @@ describe("authoring expression slots", () => {
     // Then
     expect(Result.isSuccess(result)).toBe(true);
   });
-  test("accepts a composite when shell parameter syntax occupies a string site", () => {
+
+  test("refuses a braced shell parameter under the reason loading refuses it with", () => {
     // Given
     const slot = authoring.authoringExpressionSlot("string");
     // When
-    const result = Schema.decodeUnknownResult(slot)("${VAR:-x}");
+    const result = Schema.decodeUnknownResult(slot)("{{ env.X }}-${VAR:-x}");
     // Then
-    expect(Result.isSuccess(result)).toBe(true);
-    if (Result.isSuccess(result)) {
-      expect(result.success).toMatchObject({ form: "composite", scopes: ["env"] });
-    }
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result))
+      expect(
+        authoring.validationIssuesFromSchemaIssue(result.failure.issue).map(({ reason }) => reason),
+      ).toEqual(["unsupported-expression"]);
   });
 });

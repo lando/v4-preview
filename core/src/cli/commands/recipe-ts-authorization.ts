@@ -1,6 +1,6 @@
+import { RuntimeCwd } from "@lando/sdk/services";
 import { Effect, Predicate } from "effect";
 import { type RecipeTsAuthority, recipeTsConsent } from "../../recipes/ts-consent";
-import { CliInvocation } from "../../runtime/invocation-context";
 import { booleanFlag, specFlagsOf } from "../spec/input-coercion";
 
 /**
@@ -21,7 +21,7 @@ export const withRecipeTsAuthority = (input: unknown): { readonly recipeTsConsen
 };
 
 export const recipeInspectionOptions = Effect.fnUntraced(function* (input: unknown) {
-  const { cwd } = yield* CliInvocation;
+  const cwd = yield* RuntimeCwd;
   const consent = yield* recipeTsConsent.forAuthority(cliRecipeTsAuthority(input), {
     nonInteractive: booleanFlag(specFlagsOf(input), "no-interactive") === true,
   });

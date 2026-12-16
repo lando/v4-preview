@@ -5,7 +5,7 @@ import { Clock, Effect } from "effect";
 import type { LiveRouteObservation } from "./live-route-snapshot.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { advertisedRouterBindAddress, routerProbeHost } from "./router-bind-address.ts";
-import type { PreparedRouterTls } from "./tls.ts";
+import { type PreparedRouterTls, defaultProofHostnames } from "./tls.ts";
 
 export type ServedTlsProof = {
   readonly domain: string;
@@ -24,9 +24,7 @@ export const proveServedTls = Effect.fn("TraefikRouter.proveServedTls")(function
   const appNames = routes
     .filter((route) => route.scheme !== "http")
     .map((route) => route.hostname.toLowerCase().replace(/^[^.]+/, (label) => label.replaceAll("*", "x")));
-  const names = [
-    ...new Set([...appNames, preparation.domain, `traefik.${preparation.domain}`, `x.${preparation.domain}`]),
-  ];
+  const names = [...new Set([...appNames, ...defaultProofHostnames(preparation.domain)])];
   const roots = [...new Set([preparation.tls.app.pair.root, preparation.tls.defaults.pair.root])];
   const results = yield* Effect.forEach(
     names,

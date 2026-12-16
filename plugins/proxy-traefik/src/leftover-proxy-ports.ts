@@ -1,6 +1,6 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
-import { globalAppRootPath, runtimeLayoutPaths } from "@lando/paths";
+import { globalAppRootPath } from "@lando/paths";
 import type { PluginDoctorCheckContribution, PluginDoctorReport } from "@lando/sdk/plugins";
 import type { HostPlatform, RouterPortPair } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
@@ -9,6 +9,7 @@ import { type TraefikPublishState, resolveTraefikPublishPorts } from "./global-s
 import {
   classifyRootlessportOrigin,
   identifyLoopbackHolder,
+  resolveRuntimeBinDir as resolveRuntimeBinDirForRoot,
   runtimeBinDirOfExe,
 } from "./leftover-proxy-ports-linux.ts";
 import { probeHttp, probeTcp } from "./loopback-probe.ts";
@@ -144,11 +145,8 @@ const pairFromPublish = (state: TraefikPublishState | undefined): LeftoverProxyP
 const resolveRuntimeBinDir = (input: {
   readonly userDataRoot: string | undefined;
   readonly platform: HostPlatform;
-}): Effect.Effect<string | undefined> => {
-  if (input.userDataRoot === undefined) return Effect.succeed(undefined);
-  const bin = runtimeLayoutPaths(input.userDataRoot, input.platform).runtimeBinDir;
-  return Effect.tryPromise(() => realpath(bin)).pipe(Effect.catch(() => Effect.succeed(bin)));
-};
+}): Effect.Effect<string | undefined> =>
+  Effect.promise(() => resolveRuntimeBinDirForRoot(input.userDataRoot, input.platform));
 
 const resolveProbedPair = (
   input: { readonly userDataRoot: string | undefined; readonly platform: HostPlatform },

@@ -61,6 +61,24 @@ test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", me
   },
 );
 
+test("placement diagnostics bound the number and length of available anchors", () => {
+  const names = [`long-${"a".repeat(120)}`, ...Array.from({ length: 10 }, (_, i) => `anchor-${i}`)];
+  const parent = Result.getOrThrow(
+    compileTemplateSource(
+      `${base}\nsteps:\n${names.map((id) => `  - id: ${id}\n    message: Ready`).join("\n")}`,
+      false,
+    ),
+  );
+  const author = `${base.replace("id: demo", "id: child")}\nextends: demo\nsteps:\n  - before: missing\n    message: Ready`;
+  expect(Result.isFailure(parseTemplateSource(author))).toBe(true);
+  const child = Result.getOrThrow(parseTemplateSource(author, "local"));
+  const error = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, false)));
+  expect(error.message).toContain('Available parent anchors: "long-');
+  expect(error.message).toContain("(and 3 more)");
+  expect(error.message).not.toContain(names[0] ?? "missing fixture");
+  expect(error.message).not.toContain('"anchor-9"');
+});
+
 test("keeps nested templates in order without assigning file merges to them", () => {
   const result = compileTemplateSource(
     `${base}
@@ -351,7 +369,7 @@ rules:
 `;
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.issues).toEqual([
-    'questions[0].type: Expected "text" | "select" | "multiselect" | "confirm" | "number" | "path"',
+    'questions[0].type: Expected "text" | "select" | "multiselect" | "confirm" | "number" | "path" | "editor"',
     'rules[0].rennder: Expected no excess property. Did you mean "render"?',
   ]);
   expect(JSON.stringify(failure)).not.toContain("private-manifest-value");
@@ -393,11 +411,11 @@ test.each([
   "{{ answers[answers.index] }}",
   "{{ answers.choices[answers.index] }}",
   '{{ split("a,b", ",")[answers.index] }}',
-  "{{ project.name }}",
+  "{{ secrets.project }}",
   "{{ host.os }}",
   "{{ destination.path }}",
   "{{ values.enabled }}",
-  '{{ fs.exists("sample.txt") }}',
+  '{{ fs.size("sample.txt") }}',
   "${HOME}",
   "${secret:sample}",
 ])("rejects disallowed check expressions at their declared index: %s", (expression) => {

@@ -61,9 +61,10 @@ HTTPS and `both` routes must be certificate-coverable. Lando maps each route hos
 | `*.app.lndo.site` | `*.app.lndo.site` |
 | `*-app.lndo.site` | `*.lndo.site` |
 | `api*.app.lndo.site` | `*.app.lndo.site` |
+| `*.localhost` | none (wildcards need at least two domain labels) |
 | `wild.*.app.lndo.site` | none (not certificate-coverable) |
 
-A partial leftmost wildcard expands to `*.` plus the rest of the hostname after that label. That SAN is broader than the route: the certificate for `*-app.lndo.site` is `*.lndo.site`, so a client that trusts the leaf will also accept `other.lndo.site` even though the route only matches names ending in `-app.lndo.site`. Prefer an exact hostname or a full leftmost `*.rest` when you want the SAN and the route to line up. Deep wildcards (a `*` outside the leftmost label) cannot be covered; write those routes with `scheme: http`, or move the wildcard left. Lint and start report `landofile.route` for an HTTPS or `both` route that cannot map. See [Write routes as shorthand strings and add filters](../proxy/route-shorthand.mdx).
+A partial leftmost wildcard expands to `*.` plus the rest of the hostname after that label. That SAN is broader than the route: the certificate for `*-app.lndo.site` is `*.lndo.site`, so a client that trusts the leaf will also accept `other.lndo.site` even though the route only matches names ending in `-app.lndo.site`. Prefer an exact hostname or a full leftmost `*.rest` when you want the SAN and the route to line up. Deep wildcards (a `*` outside the leftmost label) and wildcards over a single-label domain (such as `*.localhost` or `api-*.localhost`) cannot be covered by a TLS certificate, because TLS clients require at least two domain labels after `*.`. Write those routes with `scheme: http`, use an exact hostname such as `app.localhost`, or add a second label such as `*.app.localhost`. Lint and start report `landofile.route` for an HTTPS or `both` route that cannot map. See [Write routes as shorthand strings and add filters](../proxy/route-shorthand.mdx).
 
 The proxy issues one app certificate whose SANs are the mapped HTTPS route hostnames for that app. Service leaves from `certs: true` use the same mapping for their route-derived names.
 
@@ -86,6 +87,15 @@ Check the route names before starting the app:
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" expectExit={1} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "landofile.route" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="reject-single-label-https-wildcard" render={false} reason="Reject single-label wildcard HTTPS routes such as *.localhost at lint time">
+    <Step name="configure">
+      <UseFixture name="single-label-wildcard-route" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "landofile\\.route" } }} />
     </Step>
   </Scenario>
   <Scenario id="local-ca-trust-planned" render={false} reason="Every service of an app with an HTTPS route gets the local CA file and LANDO_LOCAL_CA_CERT, a lando service also NODE_EXTRA_CA_CERTS, and planning it needs no CA">
@@ -112,7 +122,7 @@ Check the route names before starting the app:
     <Step name="read-leaf">
       <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
       <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_CERT"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]crt\\n$" } }} />
-      <Verify command={`lando exec cache -- sh -c 'test "$LANDO_SERVICE_KEY" = /etc/lando/certs/leaf/cache.key && test -s "$LANDO_SERVICE_KEY"'`} />
+      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_KEY" && test -s "$LANDO_SERVICE_KEY"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]key\\n$" } }} />
       <Verify command="lando exec --user redis cache -- head -n 1 /etc/lando/certs/leaf/cache.crt" expect={{ stdout: { regex: "^-----BEGIN CERTIFICATE-----\\n$" } }} />
     </Step>
     <Step name="cleanup-leaf">

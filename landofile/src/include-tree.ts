@@ -96,7 +96,8 @@ export const resolveTree: (
       });
     const acquisition = yield* Effect.try({
       try: () => includeAcquisitionView(sourced.value),
-      catch: (cause) => validationErrorFromCause(source, sourced.value, cause, sourced.provenance),
+      catch: (cause) =>
+        validationErrorFromCause(source, sourced.value, cause, { provenance: sourced.provenance }),
     });
     if (ctx.recorder !== undefined && ctx.recorder.failures.length > 0) ctx.walk.complete = false;
     const incompatible = assertCompatibleIncludeFields(acquisition);

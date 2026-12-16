@@ -26,6 +26,12 @@ export interface LoadFailureRecorder {
   readonly deferRefusal: (error: NotImplementedError, source: ValidationIssueSource) => void;
   /** Skips later load work under `source` without recording another failure. */
   readonly block: (source: ValidationIssueSource) => void;
+  /**
+   * What this load refused because it lies outside the candidate it reads: resolved paths of
+   * `load()` reads the host's policy permits, and normalized `user:` include targets. A failure
+   * for one of these is unchecked, not wrong.
+   */
+  readonly refusedReads: Set<string>;
 }
 
 type LoadFailureSite =
@@ -59,6 +65,7 @@ export const createLoadFailureRecorder = (): LoadFailureRecorder => {
     failures,
     blocked,
     prerequisites: new Set(),
+    refusedReads: new Set(),
     recipeAvailable: true,
     deferRefusal: (error, source) => {
       deferredRefusals.push({ error, source });

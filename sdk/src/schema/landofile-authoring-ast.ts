@@ -6,6 +6,7 @@ import {
   recordPlainTextAlternative,
 } from "./authoring-issue-metadata.ts";
 import { authoringSemanticSite } from "./authoring-semantic-site.ts";
+import { shellFreeTextPattern } from "./authoring-text-pattern.ts";
 import { executionSiteSources } from "./execution-site-source.ts";
 import {
   type AuthoringExpressionExpectedType,
@@ -19,6 +20,8 @@ export interface DeriveAuthoringOptions {
   readonly partial: boolean;
   readonly slotFor: (kind: AuthoringExpressionExpectedType) => AST.AST;
   readonly rootExpression?: boolean;
+  /** Read every value as data: each field keeps its own schema, with no expression arm or plain-text check. */
+  readonly inert?: boolean;
   readonly nativeDirectives?: boolean;
   readonly directives?: boolean;
 }
@@ -79,7 +82,12 @@ const leafKind = (ast: AST.AST): "string" | "number" | "boolean" | undefined => 
 };
 
 export const deriveAuthoringAst = (ast: AST.AST, options: DeriveAuthoringOptions): AST.AST =>
-  deriveTree(ast, options, true, (options.rootExpression ?? true) ? "expression" : "plain");
+  deriveTree(
+    ast,
+    options,
+    true,
+    options.inert === true ? "inert" : (options.rootExpression ?? true) ? "expression" : "plain",
+  );
 
 const deriveTree = (
   ast: AST.AST,
@@ -175,6 +183,10 @@ const deriveTree = (
         title: AST.resolveTitle(node),
         description: AST.resolveDescription(node),
         message: "Expected plain authoring text",
+        // A literal's own spelling already excludes a braced shell parameter.
+        ...(node._tag === "Literal"
+          ? {}
+          : { toJsonSchema: () => ({ pattern: shellFreeTextPattern.source }) }),
       });
       const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
       if (mode === "plain") return leaf;

@@ -28,3 +28,32 @@ export class HttpTrustError extends Schema.TaggedError<HttpTrustError>()("HttpTr
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   cause: Schema.optional(Schema.Unknown),
 }) {}
+
+/**
+ * Why the HTTP client refused a redirect hop. `loopback`, `link-local`, and
+ * `private` come from network-locality checks; the rest come from redirect
+ * policy and URL validation.
+ */
+export const RedirectErrorReason = Schema.Literals([
+  "loopback",
+  "link-local",
+  "private",
+  "downgrade",
+  "credentials",
+  "malformed",
+  "policy",
+  "too-many",
+]);
+export type RedirectErrorReason = typeof RedirectErrorReason.Type;
+
+/**
+ * Redirect refusal used as an Effect HTTP transport cause. `targetHost` is the
+ * redirect target's hostname only, never its path, query, or userinfo.
+ */
+export class RedirectError extends Schema.TaggedError<RedirectError>()("RedirectError", {
+  message: Schema.String,
+  urlOrigin: Schema.String,
+  reason: RedirectErrorReason,
+  targetHost: Schema.optional(Schema.String),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+}) {}

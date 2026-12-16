@@ -276,6 +276,28 @@ test("explicit local create reports a pending file update and preserves the inte
 }, 60_000);
 
 describe.skipIf(suppliedBinary === undefined)("local template creation in the compiled CLI", () => {
+  test("does not read caller files as project context for a missing destination", async () => {
+    await using site = await fixture();
+    await site.manifest("");
+    await writeFile(join(site.root, "input.txt"), "caller");
+    await writeFile(join(site.root, "starter", "input.txt"), "template");
+    await site.file(
+      "README.md.tmpl",
+      '{{ if fs.exists("input.txt") }}{{ text(load("input.txt")) }}{{ else }}' +
+        '{{ default(project.landofile.name, "new") }}:{{ length(glob("**/*.txt")) }}{{ end }}\n',
+    );
+    const preview = await site.run(0, "create", "site-news", "--dry-run", "--yes");
+    const validation = await site.run(0, "templates:validate", "site-news", "--yes");
+    expect(validation.result).toEqual(preview.result);
+    expect(preview.result.files).toEqual([
+      expect.objectContaining({ path: "README.md", action: "render", digest: sha256Hex("new:0\n") }),
+    ]);
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("new:0\n");
+  }, 60_000);
+
   test("rejects conflicting preview modes before resolving any template source", async () => {
     await using site = await fixture();
     for (const template of ["./missing-starter", "drupal-module", "https://example.invalid/starter.git"]) {
@@ -420,13 +442,122 @@ steps:
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("# site_news\n");
   }, 60_000);
 
+  test("places local files around a named bundled step without changing asset owners", async () => {
+    await using site = await fixture();
+    await site.manifest(`extends: hugo
+steps:
+  - id: local-files
+    files: {}
+    before: site-files
+  - id: first-message
+    message: Preparing local additions.
+    before: site-files
+  - id: local-message
+    message: Local additions are ready.
+    after: site-files
+  - id: last-message
+    message: Continuing with Hugo.
+    after: site-files
+`);
+    await site.file("local.txt.tmpl", "Local {{ destination.name }}\n");
+    const described = await site.run(0, "templates:describe");
+    expect(described.result.steps.slice(0, 5)).toEqual([
+      { id: "local-files", files: { directory: "files" } },
+      { id: "first-message", message: "Preparing local additions." },
+      { id: "site-files", files: { directory: "files" } },
+      { id: "local-message", message: "Local additions are ready." },
+      { id: "last-message", message: "Continuing with Hugo." },
+    ]);
+    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes");
+    const order = (result: { steps: readonly { id: string; kind: string }[] }) =>
+      result.steps.map(({ id, kind }) => [id, kind]);
+    expect(order(applied.result)).toEqual([
+      ["local-files", "files"],
+      ["first-message", "message"],
+      ["site-files", "files"],
+      ["local-message", "message"],
+      ["last-message", "message"],
+      ["6", "message"],
+      ["7", "message"],
+    ]);
+    expect(order(preview.result)).toEqual(order(applied.result));
+    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files[0]).toMatchObject({ path: "local.txt", action: "render" });
+    expect(applied.result.messages.slice(0, 3)).toEqual([
+      "Preparing local additions.",
+      "Local additions are ready.",
+      "Continuing with Hugo.",
+    ]);
+    expect(await readFile(join(site.destination, "local.txt"), "utf8")).toBe("Local site-news\n");
+    const standalone = await site.runFor(0, "create", "hugo", "plain/site-news", "--yes");
+    for (const { path } of standalone.result.files as { path: string }[]) {
+      expect(await readFile(join(site.destination, path))).toEqual(
+        await readFile(join(standalone.result.destination, path)),
+      );
+    }
+  }, 60_000);
+
+  test.each([
+    ["before: site-files\n    after: site-files", "not both"],
+    ["before: missing", 'Available parent anchors: "site-files".'],
+    ["after: '2'", "explicitly named parent step"],
+    ["before: site-files\n    id: site-files", "must be unique"],
+    ["before: site-files\n    id: '3'", "must be unique"],
+  ])(
+    "rejects local placement %j without creating the destination",
+    async (placement, message) => {
+      await using site = await fixture();
+      await site.manifest(`extends: hugo\nsteps:\n  - files: {}\n    ${placement}`);
+      await site.file("README.md", "local only");
+      const result = await site.run(1, "create", "site-news", "--yes");
+      expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+      expect(result.error.message).toContain(message);
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    60_000,
+  );
+
+  test("refuses a standalone local placement without writing", async () => {
+    await using site = await fixture();
+    await site.manifest("steps:\n  - files: {}\n    before: site-files");
+    await site.file("README.md", "local only");
+    const result = await site.run(1, "create", "site-news", "--yes");
+    expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
+    expect(result.error.message).toContain("before:");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+
+  test.each(["before", "after"])(
+    "refuses placed child output conflicts (%s) without writing",
+    async (position) => {
+      await using site = await fixture();
+      await site.manifest(`extends: hugo\nsteps:\n  - files: {}\n    ${position}: site-files`);
+      await site.file("hugo.toml", "not the parent");
+      const args = ["create", "site-news", "--yes"] as const;
+      const missing = await site.run(1, ...args);
+      expect(missing.error).toMatchObject({ _tag: "TemplateConflictError" });
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      await mkdir(site.destination);
+      const empty = await site.run(1, ...args);
+      expect(empty.error).toMatchObject({ _tag: "TemplateConflictError" });
+      expect(await readdir(site.destination)).toEqual([]);
+    },
+    60_000,
+  );
+
   test.each([
     ["plugin child", "steps:\n  - id: add-plugin\n    template: plugin", "must be created directly"],
     ["missing parent", "extends: no-such-bundled-template", "No bundled parent template is named"],
     ["local parent", "extends: ./other", "Expected one bundled template ID"],
     ["multiple parents", "extends: [drupal-module, another]", "extends:"],
     ["omitted file step", "extends: drupal-module\nsteps:\n  - message: Ready", "explicit files step"],
-    ["placement", "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold", "before:"],
+    [
+      "placement",
+      "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold",
+      "The bundled parent has no explicitly named steps.",
+    ],
     ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
     ["checks", "extends: drupal-module\nchecks: []\nsteps:\n  - files: {}", "Remove child checks"],
     [
@@ -1146,3 +1277,94 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }, 30_000);
 });
+
+test
+  .skipIf(process.platform === "win32")
+  .each(["accept", "editor failure", "default no", "no with --yes", "yaml", "json"] as const)(
+  "local editor questions require consent and clean up their buffer (%s)",
+  async (mode) => {
+    const failed = mode === "editor failure";
+    const machine = mode === "yaml" || mode === "json";
+    const decline = mode === "default no" || mode === "no with --yes";
+    await using site = await fixture();
+    await site.manifest(`questions:
+  - name: notes
+    type: editor
+    message: Release notes
+    default: machine-default
+`);
+    await site.file("README.md.tmpl", "{{ answers.notes }}");
+    const editor = join(site.root, "test-editor");
+    const receipt = join(site.root, "editor-buffer-path");
+    await writeFile(
+      editor,
+      '#!/bin/sh\nset -eu\ntest "$PWD" = "$EXPECTED_CWD"\ntest ! -e site-news\n' +
+        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
+    );
+    await chmod(editor, 0o700);
+    const env = {
+      ...site.env,
+      LANDO_NO_OPENTUI_PROMPTS: "1",
+      VISUAL: editor,
+      EDITOR_RECEIPT: receipt,
+      EXPECTED_CWD: site.root,
+      EDITOR_FAIL: failed ? "1" : "0",
+    };
+    const args = ["create", "./starter", "site-news"];
+    const preview = await runCaptured(
+      [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
+      site.root,
+      env,
+    );
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    let output = "";
+    let confirmed = false;
+    let fellBack = false;
+    const outputFlags = mode === "yaml" ? ["--format=yaml"] : mode === "json" ? ["--format=json"] : [];
+    const proc = Bun.spawn({
+      cmd: [...cli, ...args, ...(machine || mode === "no with --yes" ? ["--yes"] : []), ...outputFlags],
+      cwd: site.root,
+      env,
+      terminal: {
+        cols: 100,
+        rows: 30,
+        data(terminal, data) {
+          output += new TextDecoder().decode(data);
+          if (!confirmed && output.includes("Open your configured editor")) {
+            confirmed = true;
+            terminal.write(mode === "default no" ? "\n" : decline || machine ? "n\n" : "y\n");
+          }
+          if (
+            !fellBack &&
+            ((failed && output.includes("Falling back to text input")) ||
+              (decline && output.match(/Release notes/g)?.length === 2))
+          ) {
+            fellBack = true;
+            terminal.write("fallback\n");
+          }
+        },
+      },
+    });
+    const deadline = setTimeout(() => proc.kill(), 15_000);
+    try {
+      expect(await proc.exited, output).toBe(0);
+    } finally {
+      clearTimeout(deadline);
+      proc.terminal?.close();
+    }
+    expect(confirmed, output).toBe(!machine);
+    expect(await Bun.file(join(site.destination, "README.md")).exists(), output).toBe(true);
+    expect(fellBack).toBe(failed || decline);
+    if (decline || machine) await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    else {
+      const buffer = await readFile(receipt, "utf8");
+      await expect(lstat(buffer)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe(
+      machine ? "machine-default" : failed || decline ? "fallback" : "first line\nsecond line\n",
+    );
+  },
+  30_000,
+);

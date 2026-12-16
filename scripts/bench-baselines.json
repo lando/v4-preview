@@ -22,7 +22,8 @@
       "one-layer": { "medianMs": 1.393825, "p95Ms": 2.774572 },
       "three-layers": { "medianMs": 1.914836, "p95Ms": 4.357594 },
       "six-layers": { "medianMs": 2.031858, "p95Ms": 3.590605 },
-      "fragment-heavy": { "medianMs": 4.635316, "p95Ms": 6.835827 }
+      "fragment-heavy": { "medianMs": 4.635316, "p95Ms": 6.835827 },
+      "expression-heavy": { "medianMs": 6.5, "p95Ms": 11.5 }
     }
   },
   "toolingHotPath": {

@@ -40,6 +40,8 @@ export interface PreparedRecipeInit {
   readonly destinationAnchor: { readonly path: string; readonly dev: number; readonly ino: number };
   readonly answers: Readonly<Record<string, RecipeOptionValue>>;
   readonly outputs: readonly PreparedRecipeOutput[];
+  /** Every output for an empty destination: `outputs` before existing files skip the scaffold. */
+  readonly candidateOutputs: readonly PreparedRecipeOutput[];
   readonly messages: readonly string[];
   readonly skippedScaffold: readonly string[];
   readonly conflicts: readonly string[];

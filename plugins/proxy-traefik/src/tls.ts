@@ -38,11 +38,22 @@ export const httpsHostnames = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<
 export const normalizeDefaultDomain = (defaultDomain: string): string =>
   defaultDomain.trim().toLowerCase().replace(/\.+$/, "");
 
-export const defaultCertificateHostnames = (domain: string): ReadonlyArray<string> => [
-  `*.${domain}`,
-  domain,
-  `traefik.${domain}`,
-];
+// A wildcard needs at least two labels after `*.`, so a single-label default domain such as
+// `localhost` gets an exact certificate and concrete proof hostnames instead.
+const defaultDomainSupportsWildcard = (domain: string): boolean => domain.includes(".");
+
+const defaultCertificateCommonName = (domain: string): string =>
+  defaultDomainSupportsWildcard(domain) ? `*.${domain}` : domain;
+
+export const defaultCertificateHostnames = (domain: string): ReadonlyArray<string> =>
+  defaultDomainSupportsWildcard(domain)
+    ? [`*.${domain}`, domain, `traefik.${domain}`]
+    : [domain, `traefik.${domain}`];
+
+export const defaultProofHostnames = (domain: string): ReadonlyArray<string> =>
+  defaultDomainSupportsWildcard(domain)
+    ? [domain, `traefik.${domain}`, `x.${domain}`]
+    : [domain, `traefik.${domain}`];
 
 export const removeAppCertificates = (dependencies: TraefikProxyDependencies, owner: AppRouteOwner) => {
   const files = appCertificateFiles(dependencies.paths, owner);
@@ -73,7 +84,7 @@ export const prepareTlsFiles = Effect.fn("TraefikRouter.prepareTlsFiles")(functi
       : { existing: { certificate, privateKey: Redacted.make(privateKey) } };
   const defaultPair = yield* prepareCertificatePair(dependencies.certificateAuthority, {
     spec: {
-      cn: `*.${input.defaultDomain}`,
+      cn: defaultCertificateCommonName(input.defaultDomain),
       sans: defaultCertificateHostnames(input.defaultDomain),
     },
     root: input.root,

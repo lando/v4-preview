@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, resolve } from "node:path";
 import { isHomeRelativeSource } from "@lando/scaffold/local-source-locator";
 import { mapFailures } from "@lando/sdk/command-result";
-import type { PromptChoice, RecipeManifest } from "@lando/sdk/schema";
+import { ConfigLintResult, type PromptChoice, type RecipeManifest } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect, Option, Schema } from "effect";
@@ -14,6 +14,8 @@ import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { resolveRecipeRef } from "../../recipes/source";
 import { mapSourceAcquisitionError } from "../../recipes/source-session";
 import type { RecipeTsConsent } from "../../recipes/ts-consent";
+import type { DiagnosticReport } from "../diagnostic-report";
+import { renderConfigLintResult } from "./app-config-lint";
 import { defaultAppNameFromCwd } from "./init-app-name";
 import { initOptionPrompts } from "./init-option-answers";
 import { loadRecipeEncoder } from "./init-preparation";
@@ -50,13 +52,30 @@ export const RecipesDescribeResultSchema = Schema.Struct({
   ...RecipeReadinessFields,
 });
 export type RecipesDescribeResult = typeof RecipesDescribeResultSchema.Type;
+const RecipeCandidateLintSchema = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("not-checked").annotate({
+      description: "An option has no default (see missingAnswers); nothing was linted.",
+    }),
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["checked", "partial"]).annotate({
+      description: "partial: result.skipped lists checks that could not run.",
+    }),
+    answers: Schema.Record(Schema.String, Schema.Unknown).annotate({
+      description: "Answers the candidate was prepared with; other variants are not checked.",
+    }),
+    result: ConfigLintResult,
+  }),
+]).annotate({ description: "Config lint of the files init would write with the default answers." });
 export const RecipesValidateResultSchema = Schema.Struct({
-  valid: Schema.Literal(true),
+  valid: Schema.Boolean.annotate({ description: "The source compiles and lint found no error." }),
   id: Schema.String,
   source: Schema.String,
   prompts: Schema.Number,
   files: Schema.Number,
   ...RecipeReadinessFields,
+  lint: RecipeCandidateLintSchema,
 });
 export type RecipesValidateResult = typeof RecipesValidateResultSchema.Type;
 
@@ -94,6 +113,7 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
     answers: {},
     encoder,
   });
+  const prepared = preparation.status === "ready" ? preparation : undefined;
   const readiness =
     preparation.status === "requires-input"
       ? {
@@ -109,7 +129,7 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
           historyEligible: compiled.historyEligible,
           preview: preparation.preview,
         };
-  return { manifest: compiled.manifest, source: resolved.source, readiness };
+  return { manifest: compiled.manifest, source: resolved.source, readiness, compiled, resolution, prepared };
 });
 
 const inspectRecipe = Effect.fn("Recipes.inspect")(function* (
@@ -160,14 +180,35 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
   path: string,
   options: InspectRecipeOptions,
 ) {
-  const { manifest, source, readiness } = yield* inspectRecipe(path, options, true);
+  const { manifest, source, readiness, compiled, resolution, prepared } = yield* inspectRecipe(
+    path,
+    options,
+    true,
+  );
+  const lint: RecipesValidateResult["lint"] =
+    prepared === undefined
+      ? { status: "not-checked" }
+      : yield* Effect.promise(() => import("../../recipes/candidate-lint")).pipe(
+          // Lazy: only validate pulls in the lint graph; describe and list stay on the cold path.
+          Effect.flatMap(({ hostPlugins, lintRecipeCandidate }) =>
+            Effect.flatMap(hostPlugins, (plugins) =>
+              lintRecipeCandidate({ prepared, compiled, resolution, plugins }),
+            ),
+          ),
+          Effect.map((result) => ({
+            status: (result.skipped?.length ?? 0) > 0 ? ("partial" as const) : ("checked" as const),
+            answers: prepared.answers,
+            result,
+          })),
+        );
   return {
-    valid: true,
+    valid: lint.status === "not-checked" || lint.result.valid,
     id: manifest.id,
     source,
     prompts: initOptionPrompts(manifest).length,
     files: manifest.files?.length ?? 0,
     ...readiness,
+    lint,
   } satisfies RecipesValidateResult;
 });
 export const renderRecipesDescribeResult = (result: RecipesDescribeResult): string =>
@@ -175,15 +216,37 @@ export const renderRecipesDescribeResult = (result: RecipesDescribeResult): stri
     `${result.id} ${result.version} - ${result.title}`,
     result.description,
     `source: ${result.source}`,
-    `readiness: ${result.readiness}`,
+    `readiness: ${result.readiness} (preparation only; the generated Landofile is not linted)`,
     `history eligible: ${result.historyEligible}`,
     ...(result.missingAnswers.length === 0 ? [] : [`missing answers: ${result.missingAnswers.join(", ")}`]),
     ...(result.tags.length === 0 ? [] : [`tags: ${result.tags.join(", ")}`]),
     ...result.prompts.map((prompt) => `  ${prompt.name} (${prompt.type}) - ${prompt.message}`),
     `files: ${result.files.join(", ")}`,
   ].join("\n");
-export const renderRecipesValidateResult = (result: RecipesValidateResult): string =>
-  `${result.source} is a valid recipe source (id: ${result.id}; readiness: ${result.readiness}; history eligible: ${result.historyEligible}).`;
+export const renderRecipesValidateResult = (result: RecipesValidateResult): DiagnosticReport => ({
+  _tag: "DiagnosticReport",
+  compose: (redact) => {
+    const summary = `${redact(result.source)} ${result.valid ? "is a valid recipe" : "is not a valid recipe"} (id: ${redact(result.id)}; readiness: ${result.readiness}; history eligible: ${result.historyEligible}).`;
+    const { lint } = result;
+    switch (lint.status) {
+      case "not-checked":
+        return [
+          summary,
+          `Generated Landofile not linted: no default answer for ${result.missingAnswers.map(redact).join(", ")}.`,
+        ].join("\n");
+      case "checked":
+      case "partial":
+        return [
+          summary,
+          "",
+          "Config lint of the Landofile the default answers generate:",
+          renderConfigLintResult(lint.result, redact),
+        ].join("\n");
+      default:
+        return lint satisfies never;
+    }
+  },
+});
 const argsFromInput = (input: unknown): Record<string, unknown> => {
   if (
     typeof input !== "object" ||

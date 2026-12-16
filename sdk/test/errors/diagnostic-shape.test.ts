@@ -6,9 +6,32 @@ import { Result, Schema, SchemaAST } from "effect";
 const diagnosticHelpers: Readonly<Record<string, readonly string[]>> = {
   CertificateAuthorityCandidate: ["id", "pluginName", "source"],
   PublishRefusal: ["hostPorts", "reason", "unprivilegedPortStart"],
+  RouterPortFailure: ["engineVerdict", "hostBind", "port", "reason", "scheme"],
 };
 
 describe("public diagnostic contracts", () => {
+  test("RedirectError carries a structured reason and optional hostname-only target", () => {
+    // Given the public redirect refusal contract and a private-target refusal.
+    const base = {
+      _tag: "RedirectError",
+      message: "remote redirect to private address forbidden",
+      urlOrigin: "https://origin.test",
+      reason: "private",
+      remediation: "Add the mirror host to network.redirects.allowPrivateHosts.",
+    };
+
+    // When decoding a refusal with and without a target host, plus an unknown reason.
+    const decoded = Schema.decodeUnknownSync(errors.RedirectError)({
+      ...base,
+      targetHost: "mirror.internal",
+    });
+
+    // Then the reason and hostname survive and unknown reasons cannot cross the boundary.
+    expect(decoded).toMatchObject({ reason: "private", targetHost: "mirror.internal" });
+    expect(Schema.decodeUnknownSync(errors.RedirectError)(base).targetHost).toBeUndefined();
+    expect(() => Schema.decodeUnknownSync(errors.RedirectError)({ ...base, reason: "unknown" })).toThrow();
+  });
+
   for (const [name, exported] of Object.entries(errors)) {
     if (typeof exported !== "function" || !("fields" in exported)) continue;
     const fields = exported.fields;

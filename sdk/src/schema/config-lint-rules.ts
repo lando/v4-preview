@@ -213,7 +213,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label, which no certificate can cover.",
+      "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover.",
     examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
   },
   "landofile.network": {

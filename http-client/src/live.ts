@@ -30,6 +30,7 @@ export interface ClientOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fetch?: typeof fetch;
   readonly direct?: DirectHttpTransport;
+  readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
   readonly systemCaPems?: SystemCaProvider;
 }
 
@@ -63,6 +64,8 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
       const transports = {
         fetch: options.fetch ?? session.fetch,
         direct: options.direct ?? directHttpRequest,
+        pinDirectRedirects: options.direct !== undefined || options.fetch === undefined,
+        ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
       };
       const layerContext = yield* Effect.context<never>();
       const layerEvents = yield* Effect.serviceOption(EventService);
@@ -185,6 +188,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                     transports,
                     trust,
                     systemCaPems: hostCaPems,
+                    env,
                     ...(localCa === undefined ? {} : { localCa }),
                   },
                   AbortSignal.any([signal, controller.signal]),

@@ -1,22 +1,33 @@
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileLoadFailure } from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
-import { LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import { LandofileLoadFailure, LandofileParseError } from "@lando/sdk/errors";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
+import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
+import {
+  LandofileAuthoringFragmentNative,
+  LandofileShape,
+  authoringExpressionSlot,
+  deriveAuthoringAst,
+} from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { captureCompilationContext } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { withoutIncludeConditions } from "./include-condition-shape.ts";
+import type { ProjectIncludeReader } from "./include-context.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
-import { type PresentLandofileLayer, presentLandofileLayers } from "./layers.ts";
+import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
+import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import { materializeLandofileLayer } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
-import { prepareLandofileSource, prepareLandofileValue } from "./source.ts";
+import type { LandofileReplacement } from "./replacement.ts";
+import { prepareLandofileContent, prepareLandofileSource, prepareLandofileValue } from "./source.ts";
+import { detectTemplateDirective } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
@@ -36,15 +47,34 @@ const sourceDocument = (
 const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
   inputs?: Pick<LandofileEvaluationInputs, "templates">,
-  selection?: { readonly layers: readonly PresentLandofileLayer[]; readonly contained: boolean },
+  selection?: {
+    readonly layers: readonly PresentLandofileLayer[];
+    readonly contained: boolean;
+    readonly replacement?: LandofileReplacement;
+  },
 ) {
   const context = yield* loadContext(appRoot, inputs?.templates.context?.env);
+  // A copied workspace never reads outside itself. A candidate keeps the host's load policy: its
+  // reader refuses any path outside the candidate, so the policy only decides what is a finding.
   const runtime = selection?.contained
-    ? { ...context, policy: { ...context.policy, allowOutsideRoot: false }, contained: true }
+    ? {
+        ...context,
+        policy:
+          selection.replacement === undefined
+            ? { ...context.policy, allowOutsideRoot: false }
+            : context.policy,
+        contained: true,
+      }
     : context;
   const layers = selection?.layers ?? (yield* presentLandofileLayers(appRoot));
   const results = yield* Effect.forEach(layers, (layer) =>
-    prepareLandofileSource(layer.filePath, { ...runtime, layer: layer.layer }, inputs).pipe(
+    prepareLandofileSource(
+      layer.filePath,
+      { ...runtime, layer: layer.layer },
+      selection?.replacement?.targetFile === layer.filePath
+        ? { templates: inputs?.templates ?? { modules: [] }, sourceReplacement: selection.replacement }
+        : inputs,
+    ).pipe(
       Effect.result,
       Effect.map((result) => ({ layer, result })),
     ),
@@ -84,6 +114,21 @@ export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(f
   if (acquired.runtime.recorder !== undefined)
     yield* finishLoadStage(join(appRoot, ".lando.yml"), acquired.runtime.recorder);
   return acquired;
+});
+
+/** Acquire only a candidate canonical Landofile from its replacement bytes; no other layer is read. */
+export const inspectLandofileCandidate = Effect.fn("Landofile.inspectCandidate")(function* (
+  candidate: LandofileReplacement,
+  inputs?: Pick<LandofileRuntimeInputs, "templates">,
+) {
+  const canonical = landofileLayerPaths(candidate.appRoot).find(({ layer }) => layer === "canonical");
+  if (canonical === undefined || canonical.yamlPath !== candidate.targetFile)
+    return yield* Effect.die("A Landofile candidate must replace the canonical YAML layer.");
+  return yield* acquireRootSources(candidate.appRoot, inputs, {
+    layers: [{ ...canonical, filePath: canonical.yamlPath }],
+    contained: true,
+    replacement: candidate,
+  });
 });
 
 export const inspectLandofileRootLayers = Effect.fn("Landofile.inspectLayers")(function* (
@@ -167,19 +212,76 @@ export const projectLandofileRootName = Effect.fnUntraced(function* (
   return typeof value.name === "string" ? value.name : undefined;
 }, Effect.scoped);
 
+// Every value as data: each field keeps its own schema, and no string is read as an expression.
+const LandofileLayerData = Schema.make<Schema.Codec<unknown>>(
+  deriveAuthoringAst(LandofileShape.ast, {
+    partial: true,
+    inert: true,
+    directives: true,
+    nativeDirectives: true,
+    slotFor: (kind) => authoringExpressionSlot(kind).ast,
+  }),
+);
+
+const decodeLayer = (schema: Schema.Codec<unknown>, file: string, value: unknown) =>
+  Schema.decodeUnknownEffect(schema)(value, { errors: "all", onExcessProperty: "error" }).pipe(
+    mapFailures((cause) => validationErrorFromCause(file, value, cause)),
+  );
+
+type ValuePath = readonly (string | number)[];
+
+const samePath = (left: ValuePath, right: ValuePath) =>
+  left.length === right.length && left.every((part, index) => part === right[index]);
+
+/**
+ * Authored expression text loading left in place for composition to resolve: a string the prepared
+ * value holds unchanged from the authored one. Every string loading produced differs from it.
+ */
+const deferredSites = (prepared: unknown, authored: unknown, at: ValuePath = []): ValuePath[] => {
+  if (typeof prepared === "string")
+    return prepared === authored && containsExpressionOpener(prepared) ? [at] : [];
+  const unwrap = (value: unknown) => (isLandofileOverride(value) ? value.value : value);
+  const [value, source] = [unwrap(prepared), unwrap(authored)];
+  if (Array.isArray(value) && Array.isArray(source))
+    return value.flatMap((item, index) => deferredSites(item, source[index], [...at, index]));
+  if (isPlainRecord(value) && isPlainRecord(source))
+    return Object.keys(value).flatMap((key) => deferredSites(value[key], source[key], [...at, key]));
+  return [];
+};
+
+/** Types of the prepared values, except at authored expression text the authored check admitted. */
+const decodeLayerData = (file: string, value: unknown, deferred: readonly ValuePath[]) =>
+  Schema.decodeUnknownEffect(LandofileLayerData)(value, { errors: "all", onExcessProperty: "error" }).pipe(
+    Effect.asVoid,
+    Effect.catch((cause) => {
+      const error = validationErrorFromCause(file, value, cause, {
+        keep: (path) => !deferred.some((site) => samePath(site, path)),
+      });
+      return error.issues.length === 0 ? Effect.void : Effect.fail(error);
+    }),
+  );
+
+/**
+ * Checks each root layer twice, by provenance: expressions only in the values as authored, where the
+ * parser decodes escapes once, and types in the prepared values, where loaded results are data.
+ */
 export const validatePreparedAuthoringLayers = Effect.fnUntraced(function* (
   root: Effect.Success<ReturnType<typeof prepareLandofileRootLayers>>,
   includeMode: "conditional" | "all" = "conditional",
 ) {
-  yield* Effect.forEach(root.prepared, ({ layer, landofile: authored }) => {
-    const value = includeMode === "all" ? withoutIncludeConditions(authored.value) : authored.value;
-    return rejectUnsupportedToolingFeatures(layer.filePath, value).pipe(
+  const forMode = (value: unknown) =>
+    includeMode === "all" && isPlainRecord(value) ? withoutIncludeConditions(value) : value;
+  const prepared = new Map(root.prepared.map(({ layer, landofile }) => [layer, landofile.value]));
+  yield* Effect.forEach(root.sources, ({ layer, source }) => {
+    const authored = forMode(source.value);
+    const loaded = prepared.has(layer) ? forMode(prepared.get(layer)) : undefined;
+    return rejectUnsupportedToolingFeatures(layer.filePath, authored).pipe(
       Effect.flatMap((candidate) => rejectComposeKeys(layer.filePath, candidate)),
+      Effect.flatMap(() => decodeLayer(LandofileAuthoringFragmentNative, layer.filePath, authored)),
       Effect.flatMap(() =>
-        Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(value, {
-          errors: "all",
-          onExcessProperty: "error",
-        }).pipe(mapFailures((cause) => validationErrorFromCause(layer.filePath, value, cause))),
+        prepared.has(layer)
+          ? decodeLayerData(layer.filePath, loaded, deferredSites(loaded, authored))
+          : Effect.void,
       ),
     );
   }).pipe(
@@ -229,4 +331,36 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
     yield* Effect.forEach(evaluated.runtime.recorder.effectiveChecks, (check) => check);
   }
   return evaluated;
+}, Effect.scoped);
+
+export const composeProjectLandofile = Effect.fnUntraced(function* (
+  appRoot: string,
+  layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
+  projectFiles: ProjectIncludeReader,
+) {
+  const context = {
+    appRoot,
+    compilationContext: captureCompilationContext(appRoot, {}),
+    pendingSites: [],
+    policy: { ...DEFAULT_LANDOFILE_LOAD_POLICY, allowFileAccess: false },
+  };
+  const prepared = yield* Effect.forEach(layers, ({ layer, content }) => {
+    const directive = detectTemplateDirective(content);
+    if (directive !== undefined && directive.engineId !== "none")
+      return Effect.fail(
+        new LandofileParseError({
+          message: "Project context requires a declarative YAML Landofile.",
+          filePath: layer.filePath,
+          line: directive.lineIndex + 1,
+          column: undefined,
+          remediation: "Use a Landofile without a template directive.",
+        }),
+      );
+    return prepareLandofileContent(layer.filePath, content, { ...context, layer: layer.layer }).pipe(
+      Effect.map(({ value }) => ({ layer, landofile: value })),
+    );
+  });
+  const session = yield* createIncludeResolutionSession({ appRoot, readOnly: true });
+  const { document } = yield* composePreparedLayers(prepared, context, { session, projectFiles });
+  return document.value;
 }, Effect.scoped);

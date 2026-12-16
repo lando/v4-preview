@@ -1,3 +1,4 @@
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
@@ -91,7 +92,8 @@ export const lowerApi4Service = (
     ] as const) {
       if (typeof image[key] === "string") {
         cursor.take(["image", key]);
-        build[target] = image[key];
+        // Dockerfile text and paths are data: `${NAME}` there is a build argument, kept exactly.
+        build[target] = encodeExpressionLiteral(image[key]);
         rewrite(["image", key]);
       }
     }

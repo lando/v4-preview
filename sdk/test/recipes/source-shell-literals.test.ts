@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ExpressionNode, evaluateTemplateEither } from "@lando/sdk/expressions";
+import { encodeLandofileSourceValue, reset } from "@lando/sdk/landofile";
 import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Result } from "effect";
@@ -183,6 +184,40 @@ test.each([
     config: { tooling: { deploy: { cmd: "deploy", description: "{{ args.from }}" } } },
     refusedAt: ["tooling", "deploy", "description"],
   },
+  {
+    site: "a disabled tooling include's payload, which loading never reads",
+    config: { toolingIncludes: { off: { when: false, file: "{{ services.web.hostname }}" } } },
+  },
+  {
+    site: "an enabled tooling include's payload",
+    config: { toolingIncludes: { on: { when: true, file: "{{ services.web.hostname }}" } } },
+    refusedAt: ["toolingIncludes", "on", "file"],
+  },
+  {
+    site: "a load() in an include whose when compilation cannot decide",
+    config: { includes: [{ when: "{{ true }}", source: "{{ load('fixture.txt') }}" }] },
+    refusedAt: ["includes", 0, "source"],
+  },
+  {
+    site: "an undeclared option in a disabled include's payload",
+    config: { toolingIncludes: { off: { when: false, file: "{{ recipe.missing }}.yml" } } },
+    refusedAt: ["toolingIncludes", "off", "file"],
+  },
+  {
+    site: "malformed text in a disabled include's payload",
+    config: { toolingIncludes: { off: { when: false, file: "{{" } } },
+    refusedAt: ["toolingIncludes", "off", "file"],
+  },
+  {
+    site: "a shell parameter in a disabled include's payload",
+    config: { toolingIncludes: { off: { when: false, file: "${HOME:-fallback}.yml" } } },
+    refusedAt: ["toolingIncludes", "off", "file"],
+  },
+  {
+    site: "an unconditional include's payload",
+    config: { includes: [{ source: "{{ services.web.hostname }}" }] },
+    refusedAt: ["includes", 0, "source"],
+  },
 ] as const)("compilation and snapshot rendering agree on $site", (row) => {
   // Given the same authored config compiled from source and rendered from a snapshot
   const compiled = compileRecipeSource({ ...base, config: row.config }, context);
@@ -211,6 +246,241 @@ test.each([
   if (Result.isSuccess(compiled) || Result.isSuccess(rendered)) throw new Error("Expected both to refuse");
   expect(compiled.failure.issues.map(({ path }) => path)).toEqual([["config", ...row.refusedAt]]);
   expect(rendered.failure.message).toBe(compiled.failure.issues[0].message);
+  expect<string | undefined>(rendered.failure.remediation).toBe(compiled.failure.issues[0].suggestion);
+});
+
+test.each([
+  { read: "a disabled", entry: { when: false }, value: "{{ service.port }}.yml" },
+  { read: "a disabled", entry: { when: false }, value: "{{ service.url }}.yml" },
+  {
+    read: "an enabled",
+    entry: { when: true },
+    value: "{{ service.port }}.yml",
+    message:
+      "service.port is available only in a service's command, entrypoint, extraArgs, map-form environment, or container healthcheck or readiness command.",
+  },
+  {
+    read: "an unconditional",
+    entry: {},
+    value: "{{ service.url }}.yml",
+    message: "service.url is not supported at toolingIncludes.on.file.",
+  },
+] as const)("compilation and snapshot rendering agree on $value in $read include's payload", (row) => {
+  // Given a self service read in a tooling include payload
+  const config = { toolingIncludes: { on: { ...row.entry, file: row.value } } };
+  // When
+  const compiled = compileRecipeSource({ ...base, config }, context);
+  const rendered = renderCompiledRecipeSnapshot(
+    {
+      identity: {
+        sourceKind: "local",
+        packageName: "example",
+        recipeId: "example",
+        manifestVersion: "1.0.0",
+        contentDigest: `sha256:${"a".repeat(64)}`,
+      },
+      defaults: {},
+      optionTypes: {},
+      assets: [],
+      template: { expression: authored(config) },
+    },
+    {},
+    renderContext,
+  );
+  // Then a payload loading never reads is accepted; one it reads gets the loader's refusal
+  if (!("message" in row)) {
+    expect([Result.isSuccess(compiled), Result.isSuccess(rendered)]).toEqual([true, true]);
+    return;
+  }
+  expect(compiled).toMatchObject({
+    _tag: "Failure",
+    failure: { issues: [{ path: ["config", "toolingIncludes", "on", "file"], message: row.message }] },
+  });
+  expect(rendered).toMatchObject({ _tag: "Failure", failure: { message: row.message } });
+});
+
+test.each([
+  {
+    value: "{{ services.web.hostname }}.yml",
+    message: "services.web.hostname is not supported at toolingIncludes.maybe.file.",
+  },
+  {
+    value: "{{ service.url }}.yml",
+    message: "service.url is not supported at toolingIncludes.maybe.file.",
+  },
+  {
+    value: "{{ service.port }}.yml",
+    message:
+      "service.port is available only in a service's command, entrypoint, extraArgs, map-form environment, or container healthcheck or readiness command.",
+  },
+])("refuses $value in an include whose when is an expression, as loading would once it is true", (row) => {
+  // Given an include enabled by an option only init knows
+  const config = { toolingIncludes: { maybe: { when: "{{ recipe.on }}", file: row.value } } };
+  // When
+  const compiled = compileRecipeSource(
+    { ...base, options: { on: { type: { kind: "boolean" }, default: false } }, config },
+    context,
+  );
+  const rendered = renderCompiledRecipeSnapshot(
+    {
+      identity: {
+        sourceKind: "local",
+        packageName: "example",
+        recipeId: "example",
+        manifestVersion: "1.0.0",
+        contentDigest: `sha256:${"a".repeat(64)}`,
+      },
+      defaults: { on: false },
+      optionTypes: { on: { kind: "boolean" } },
+      assets: [],
+      template: { expression: authored(config) },
+    },
+    {},
+    renderContext,
+  );
+  // Then both refuse with the loader's wording
+  expect(compiled).toMatchObject({
+    _tag: "Failure",
+    failure: { issues: [{ path: ["config", "toolingIncludes", "maybe", "file"], message: row.message }] },
+  });
+  expect(rendered).toMatchObject({ _tag: "Failure", failure: { message: row.message } });
+});
+
+const route = "{{ services.web.hostname }}.yml";
+
+test.each([
+  {
+    site: "a variant payload under an inherited when: false",
+    base: { toolingIncludes: { off: { when: false, file: "./unused.yml" } } },
+    variant: { toolingIncludes: { off: { file: route } } },
+    composed: { toolingIncludes: { off: { when: false, file: route } } },
+  },
+  {
+    site: "a variant payload under an inherited when: true",
+    base: { toolingIncludes: { on: { when: true, file: "./used.yml" } } },
+    variant: { toolingIncludes: { on: { file: route } } },
+    composed: { toolingIncludes: { on: { when: true, file: route } } },
+    refusedAt: ["variants", 0, "config", "toolingIncludes", "on", "file"],
+  },
+  {
+    site: "a variant that resets the inherited when",
+    base: { toolingIncludes: { off: { when: false, file: "./unused.yml" } } },
+    variant: encodeLandofileSourceValue({ toolingIncludes: { off: { when: reset(), file: route } } }),
+    composed: { toolingIncludes: { off: { file: route } } },
+    refusedAt: ["variants", 0, "config", "toolingIncludes", "off", "file"],
+  },
+] as const)("compilation and snapshot rendering agree on $site", (row) => {
+  // Given a variant composed over the base config, and a snapshot of that composed branch
+  const compiled = compileRecipeSource(
+    { ...base, config: row.base, variants: [{ when: "true", config: row.variant }] },
+    context,
+  );
+  const rendered = renderCompiledRecipeSnapshot(
+    {
+      identity: {
+        sourceKind: "local",
+        packageName: "example",
+        recipeId: "example",
+        manifestVersion: "1.0.0",
+        contentDigest: `sha256:${"a".repeat(64)}`,
+      },
+      defaults: {},
+      optionTypes: {},
+      assets: [],
+      template: { expression: authored(row.composed) },
+    },
+    {},
+    renderContext,
+  );
+  // Then whether the payload is read follows the composed when, in both
+  if (!("refusedAt" in row)) {
+    expect([Result.isSuccess(compiled), Result.isSuccess(rendered)]).toEqual([true, true]);
+    return;
+  }
+  if (Result.isSuccess(compiled) || Result.isSuccess(rendered)) throw new Error("Expected both to refuse");
+  expect(compiled.failure.issues.map(({ path }) => path)).toEqual([row.refusedAt]);
+  expect(rendered.failure.message).toBe(compiled.failure.issues[0].message);
+});
+
+test("keeps a disabled include's payload expression as authored intent", () => {
+  // Given
+  const config = { toolingIncludes: { off: { when: false, file: "{{ services.web.hostname }}.yml" } } };
+  // When
+  const manifest = Result.getOrThrow(compileRecipeSource({ ...base, config }, context));
+  const compiled = Result.getOrThrow(renderCompiledRecipeSnapshot(manifest.snapshot, {}, renderContext));
+  // Then
+  expect(compiled.document).toEqual(config);
+  expect(compiled.pendingSites.map((site) => site.path)).toEqual([["toolingIncludes", "off", "file"]]);
+});
+
+test.each([
+  {
+    row: "a derived service's command",
+    config: {
+      services: { web: { type: "nginx" }, worker: { from: "web", command: "run ${secret:TOKEN}" } },
+    },
+    advice: "Set environment.TOKEN on the parent service named by from to the ${secret:...} reference.",
+  },
+  {
+    row: "a host readiness probe",
+    config: {
+      services: { web: { type: "nginx", readiness: { target: "host", command: "check ${secret:TOKEN}" } } },
+    },
+    advice: "A host readiness probe runs on the host and receives no Lando secret binding.",
+  },
+] as const)("advises a refused secret in $row from the authored recipe config", ({ config, advice }) => {
+  // When the source compiles and a snapshot of the same config renders
+  const compiled = compileRecipeSource({ ...base, config }, context);
+  const rendered = renderCompiledRecipeSnapshot(
+    {
+      identity: {
+        sourceKind: "local",
+        packageName: "example",
+        recipeId: "example",
+        manifestVersion: "1.0.0",
+        contentDigest: `sha256:${"a".repeat(64)}`,
+      },
+      defaults: {},
+      optionTypes: {},
+      assets: [],
+      template: { expression: authored(config) },
+    },
+    {},
+    renderContext,
+  );
+  // Then both name the field the generated Landofile accepts
+  expect(compiled).toMatchObject({
+    _tag: "Failure",
+    failure: { issues: [{ suggestion: expect.stringContaining(advice) }] },
+  });
+  expect(rendered).toMatchObject({
+    _tag: "Failure",
+    failure: { remediation: expect.stringContaining(advice) },
+  });
+});
+
+test("makes service command advice conditional when the layer cannot tell whether the service is derived", () => {
+  // Given a variant that sets a command on a service whose from lives in the base config
+  const source = {
+    ...base,
+    config: { services: { web: { type: "nginx" }, worker: { from: "web", command: "run" } } },
+    variants: [{ when: "true", config: { services: { worker: { command: "run ${secret:TOKEN}" } } } }],
+  };
+  // When
+  const result = compileRecipeSource(source, context);
+  // Then
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      issues: [
+        {
+          suggestion: expect.stringContaining(
+            "If services.worker sets from, set environment.TOKEN on the parent service it names instead.",
+          ),
+        },
+      ],
+    },
+  });
 });
 
 test.each([

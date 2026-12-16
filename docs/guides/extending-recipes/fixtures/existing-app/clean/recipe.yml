@@ -1,0 +1,10 @@
+id: clean
+title: Clean
+description: Generates a Landofile that lints clean.
+version: 0.1.0
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity

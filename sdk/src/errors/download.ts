@@ -15,6 +15,7 @@ export class DownloadFetchError extends Schema.TaggedError<DownloadFetchError>()
       "network-unreachable",
       "tls-handshake",
       "trust",
+      "redirect",
       "http-status",
       "transport",
     ]).annotate({ description: "Observed download failure category; absent means transport." }),
