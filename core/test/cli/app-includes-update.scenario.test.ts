@@ -6,8 +6,8 @@ import type { IncludeUpdateReport } from "@lando/core/cli/operations";
 
 import { AppIncludesUpdateResultSchema, renderIncludesUpdateResult } from "@lando/core/cli/operations";
 import { LandofileFormConflictError } from "@lando/core/errors";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
-import { sha256Hex } from "@lando/sdk/digest";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
@@ -311,7 +311,7 @@ describe("lando app:includes:update (source dispatch)", () => {
                 expect({ root, ...source }).toEqual({
                   root: dir,
                   filePath: tsFile,
-                  digest: sha256Hex(tsSource),
+                  digest: landofileSourceDigest(new TextEncoder().encode(tsSource)),
                 });
                 return tsSource;
               }),
