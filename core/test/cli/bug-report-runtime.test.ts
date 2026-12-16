@@ -1,13 +1,31 @@
 import { expect, test } from "bun:test";
 import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
 import { ContainerTransportError, runtimeRemediation } from "@lando/container-runtime/transport";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   buildBugReport,
   formatBugReport,
   renderJsonBugReport,
   renderPlainBugReport,
 } from "../../src/cli/bug-report.ts";
+
+test("approval refusals retain location lists in plain and JSON diagnostics", () => {
+  const items = [
+    { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling", "sample", "cmd"] },
+  ] as const satisfies HostApprovalRequiredError["items"];
+  const report = buildBugReport({
+    error: new HostApprovalRequiredError({
+      appRoot: "/fixture",
+      items,
+      message: "Review project host access.",
+      remediation: "Run lando app:trust after review.",
+    }),
+    context: { commandId: "app:sample" },
+    sourceEnv: {},
+  });
+  expect(renderPlainBugReport(report)).toContain("tooling-command — /fixture/.lando.yml#tooling.sample.cmd");
+  expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
+});
 
 test("an unreachable runtime renders runtime guidance once without a bug-report instruction", () => {
   const error = new ProviderUnavailableError({
