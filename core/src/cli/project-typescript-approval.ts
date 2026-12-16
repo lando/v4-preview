@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { configRootFailure } from "@lando/engine/config/roots";
 import {
   ProjectApprovalRootPin,
   ProjectApprovalWrites,
@@ -36,10 +37,16 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   readonly targetGlobalLandofile?: true;
 }) {
   const { argv, head, context } = input;
-  const paths = makeLandoPaths(context);
-  const found = input.targetGlobalLandofile
-    ? { kind: "found" as const, directory: paths.globalAppRoot }
-    : yield* Effect.promise(async () => currentDiscoveryOperation()?.resolver.resolve(context.cwd));
+  const globalPaths = input.targetGlobalLandofile ? makeLandoPaths(context) : undefined;
+  const found = globalPaths
+    ? { kind: "found" as const, directory: globalPaths.globalAppRoot }
+    : yield* Effect.tryPromise({
+        try: async () => currentDiscoveryOperation()?.resolver.resolve(context.cwd),
+        catch: configRootFailure,
+      }).pipe(
+        // Routing and command execution already own invalid-root diagnostics.
+        Effect.catchTag("ConfigError", () => Effect.succeed(undefined)),
+      );
   if (found?.kind !== "found") return;
   if (input.targetGlobalLandofile && !existsSync(found.directory)) return;
   const { pin, root } = yield* Effect.tryPromise({
@@ -81,6 +88,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
           Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
         ),
   );
+  const roots = (globalPaths ?? makeLandoPaths(context)).roots;
   yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
       yield* typeScript;
@@ -90,7 +98,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
     Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
-    Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))),
+    Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );
   return { pin, root, explicit };
 });
