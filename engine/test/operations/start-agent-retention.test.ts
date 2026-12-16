@@ -20,6 +20,7 @@ import * as sshAgentModule from "../../src/operations/start-ssh-agent.ts";
 import { withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
 import * as EventServiceImplementation from "../../src/services/event-service.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { app, plan } from "../subsystems/gpg-agent/fixture.ts";
 import { makeHarness, plan as topologyPlan, web as topologyWeb } from "./start-progress-topology-support.ts";
@@ -263,11 +264,14 @@ test("a whole-app start keeps the GPG agent relay a needed service still uses", 
           root: plan.root,
           app: topologyApp,
           capabilities: "live",
-          landofile: literalTestLandofile({
-            name: plan.name,
-            services: {},
-            gpgAgent: { forward: true },
-          }),
+          landofile: literalTestLandofile(
+            {
+              name: plan.name,
+              services: {},
+              gpgAgent: { forward: true },
+            },
+            plan.root,
+          ),
         },
       ).pipe(
         Effect.provideService(
@@ -281,6 +285,7 @@ test("a whole-app start keeps the GPG agent relay a needed service still uses", 
               }),
           }),
         ),
+        Effect.provide(approvedAgentFixture(plan.root)),
         Effect.provide(harness.layer),
       ),
     );

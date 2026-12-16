@@ -407,11 +407,14 @@ for (const prepareExit of [0, 1]) {
               plan: selected,
               root: selected.root,
               app: { kind: "user", id: selected.id, root: selected.root },
-              landofile: literalTestLandofile({
-                name: selected.name,
-                services: {},
-                gpgAgent: { forward: true },
-              }),
+              landofile: literalTestLandofile(
+                {
+                  name: selected.name,
+                  services: {},
+                  gpgAgent: { forward: true },
+                },
+                selected.root,
+              ),
             },
           ),
         ).pipe(
@@ -431,6 +434,7 @@ for (const prepareExit of [0, 1]) {
                 }),
             }),
           ),
+          Effect.provide(approvedAgentFixture(selected.root)),
           Effect.provide(harness.layer),
         ),
       );
@@ -454,4 +458,5 @@ for (const prepareExit of [0, 1]) {
   });
 }
 
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
