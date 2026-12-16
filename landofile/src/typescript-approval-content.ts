@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
+import { extname } from "node:path";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -8,6 +9,7 @@ import { discoveryFailure } from "./author-closure-error.ts";
 import { authorVersion } from "./author-closure-observations.ts";
 import { type AuthorClosure, DiscoveryRefusal, checkAuthorLimit } from "./author-closure-protocol.ts";
 import { discoverAuthorClosure, verifyAuthorClosure } from "./author-dependency-closure.ts";
+import { hostModules } from "./host-module-table.ts";
 import type { LandofileSourceDigest } from "./source-file.ts";
 
 interface SelectedTypeScriptSource {
@@ -18,7 +20,7 @@ interface SelectedTypeScriptSource {
 type AuthorizeSelectedTypeScript = (
   appRoot: string,
   source: SelectedTypeScriptSource,
-) => Effect.Effect<void, HostApprovalRequiredError>;
+) => Effect.Effect<string, HostApprovalRequiredError>;
 
 /** Invocation-owned project approval, independent of plugin and recipe module loading. */
 export const AuthorizeProjectTypeScript = Context.Reference<AuthorizeSelectedTypeScript | undefined>(
@@ -29,10 +31,10 @@ export const AuthorizeProjectTypeScript = Context.Reference<AuthorizeSelectedTyp
 const readCoveredFiles = (closure: AuthorClosure) =>
   Effect.tryPromise({
     try: async () => {
-      const files: Record<string, string> = Object.create(null);
+      const files = new Map<string, Buffer>();
       let size = 0;
       for (const { path, physical, kind, version } of closure.observations) {
-        if (kind !== "file" || Object.hasOwn(files, physical)) continue;
+        if (kind !== "file" || files.has(physical)) continue;
         const file = await open(
           physical,
           constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0),
@@ -54,7 +56,7 @@ const readCoveredFiles = (closure: AuthorClosure) =>
           if (offset !== length || authorVersion(await file.stat({ bigint: true })) !== version) {
             throw new DiscoveryRefusal({ reason: "changed", path });
           }
-          files[physical] = sha256Hex(bytes);
+          files.set(physical, bytes);
         } finally {
           await file.close();
         }
@@ -62,6 +64,85 @@ const readCoveredFiles = (closure: AuthorClosure) =>
       return files;
     },
     catch: discoveryFailure,
+  });
+
+const bundleReviewedSource = (
+  root: string,
+  entry: string,
+  closure: AuthorClosure,
+  files: ReadonlyMap<string, Buffer>,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      const physical = new Map(closure.observations.map(({ path, physical }) => [path, physical]));
+      const targets = new Map(
+        closure.edges.map(({ importer, mode, specifier, target }) => [
+          JSON.stringify([physical.get(importer) ?? importer, mode, specifier]),
+          physical.get(target) ?? target,
+        ]),
+      );
+      const result = await Bun.build({
+        root,
+        entrypoints: [entry],
+        write: false,
+        format: "esm",
+        target: "bun",
+        plugins: [
+          {
+            name: "lando-reviewed-project-modules",
+            setup(build) {
+              build.onResolve({ filter: /.*/u }, ({ importer, kind, path }) => {
+                if (importer === "" && path === entry) return { path: entry, namespace: "reviewed" };
+                if (Object.hasOwn(hostModules, path)) return { path, external: true };
+                const mode = kind === "require-call" || kind === "require-resolve" ? "require" : "import";
+                const target = targets.get(JSON.stringify([importer, mode, path]));
+                if (target === undefined || !files.has(target))
+                  throw new Error("The requested module is outside the reviewed graph");
+                return { path: target, namespace: "reviewed" };
+              });
+              build.onLoad({ filter: /.*/u, namespace: "reviewed" }, ({ path }) => {
+                const contents = files.get(path)?.toString("utf8");
+                const ext = extname(path);
+                const loader =
+                  ext === ".json" || ext === ".jsx" || ext === ".tsx"
+                    ? ext.slice(1)
+                    : /\.[cm]?ts$/u.test(ext)
+                      ? "ts"
+                      : /\.[cm]?js$/u.test(ext)
+                        ? "js"
+                        : undefined;
+                if (
+                  contents === undefined ||
+                  loader === undefined ||
+                  /\bmacro\b|\bimport\s*\.\s*meta\b/u.test(contents)
+                )
+                  throw new Error("The reviewed module cannot be loaded from an in-memory snapshot");
+                return { contents, loader: loader as "json" | "jsx" | "tsx" | "ts" | "js" };
+              });
+            },
+          },
+        ],
+      });
+      const [output, ...others] = result.outputs;
+      if (!result.success || output === undefined || others.length !== 0)
+        throw new Error("Invalid snapshot build");
+      const content = await output.text();
+      const imports = new Bun.Transpiler({ loader: "js" }).scanImports(content);
+      if (
+        /\b(?:import|require)\s*(?:\/\*|\/\/|\()/u.test(content) ||
+        imports.some(({ path, kind }) => kind === "require-call" || !Object.hasOwn(hostModules, path))
+      )
+        throw new Error("The snapshot still requires unverified module resolution");
+      return content;
+    },
+    catch: () =>
+      discoveryFailure(
+        new DiscoveryRefusal({
+          reason: "unsupported",
+          path: entry,
+          rule: "module graph cannot be evaluated from the reviewed snapshot",
+        }),
+      ),
   });
 
 /** Collect literal source and resolution inputs without invoking the author module loader. */
@@ -76,19 +157,20 @@ export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
     runner,
   );
   const files = yield* readCoveredFiles(closure);
+  const hashes = Object.fromEntries([...files].map(([path, bytes]) => [path, sha256Hex(bytes)]));
   yield* verifyAuthorClosure(closure);
   const sources = yield* Effect.forEach(selected, ({ filePath, digest }) =>
     Effect.tryPromise({
       try: async () => {
         const physical = await realpath(filePath);
-        if (files[physical] !== digest) throw new DiscoveryRefusal({ reason: "changed", path: filePath });
+        if (hashes[physical] !== digest) throw new DiscoveryRefusal({ reason: "changed", path: filePath });
         return physical;
       },
       catch: discoveryFailure,
     }),
   );
   const digest = sha256Hex(
-    canonicalJson(["lando-typescript-approval", 1, sources, files, closure.edges, closure.links]),
+    canonicalJson(["lando-typescript-approval", 2, sources, hashes, closure.edges, closure.links]),
   );
   const verifyUnchanged = Effect.gen(function* () {
     yield* Effect.tryPromise({
@@ -106,5 +188,11 @@ export const prepareTypeScriptApprovalContent = Effect.fnUntraced(function* (
     });
     yield* verifyAuthorClosure(closure);
   });
-  return { canonicalRoot, digest, verifyUnchanged };
+  const [entry, ...remaining] = sources;
+  if (entry === undefined || remaining.length !== 0)
+    return yield* discoveryFailure(new DiscoveryRefusal({ reason: "unsupported", path: appRoot }));
+  const snapshot = bundleReviewedSource(canonicalRoot, entry, closure, files).pipe(
+    Effect.tap(() => verifyUnchanged),
+  );
+  return { canonicalRoot, digest, verifyUnchanged, snapshot };
 });

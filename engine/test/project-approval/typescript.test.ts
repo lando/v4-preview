@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareLandofileSource } from "@lando/landofile/source";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
 import { StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
@@ -37,16 +38,63 @@ test("runtime TypeScript authorization denies by default and trusts the same rev
         Effect.provide(projectTypeScriptApprovalLayer(approve ? () => Effect.succeed(true) : undefined)),
         Effect.provide(deps),
       );
+    expect((await Effect.runPromise(Effect.flip(prepareLandofileSource(file))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
     expect((await Effect.runPromise(Effect.flip(run())))._tag).toBe("HostApprovalRequiredError");
     expect((await Effect.runPromise(run(false, declarative))).value).toEqual({ name: "declarative-project" });
     expect(evaluations).toBe(0);
+    const originalGraph = await Effect.runPromise(
+      Effect.gen(function* () {
+        const authorize = yield* AuthorizeProjectTypeScript;
+        if (authorize === undefined) return yield* Effect.die("Test expected project approval service");
+        return yield* prepareLandofileSource(file).pipe(
+          Effect.provideService(AuthorizeProjectTypeScript, (appRoot, source) =>
+            authorize(appRoot, source).pipe(
+              Effect.tap(() =>
+                Effect.promise(() => Bun.write(dependency, 'export const name = "edited-dependency";')),
+              ),
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.provide(projectTypeScriptApprovalLayer(() => Effect.succeed(true))),
+        Effect.provide(deps),
+      ),
+    );
+    expect(originalGraph.value).toEqual({ name: "approved-project" });
+    expect((await Effect.runPromise(Effect.flip(run())))._tag).toBe("HostApprovalRequiredError");
+    expect(evaluations).toBe(1);
+    const source = `export default () => {
+      Reflect.get(globalThis, Symbol.for(${JSON.stringify(evaluator)}))();
+      return { name: "approved-project" };
+    };`;
+    await Bun.write(file, source);
+    expect((await Effect.runPromise(Effect.flip(prepareLandofileSource(file))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
+    expect((await Effect.runPromise(Effect.flip(run())))._tag).toBe("HostApprovalRequiredError");
+    expect(evaluations).toBe(1);
     expect((await Effect.runPromise(run(true))).value).toEqual({ name: "approved-project" });
     expect((await Effect.runPromise(run())).value).toEqual({ name: "approved-project" });
     expect(evaluations).toBeGreaterThan(0);
     const approvedEvaluations = evaluations;
-    await Bun.write(dependency, 'export const name = "changed-project";');
+    await Bun.write(file, 'export default { name: "changed-project" };');
     expect((await Effect.runPromise(Effect.flip(run())))._tag).toBe("HostApprovalRequiredError");
     expect(evaluations).toBe(approvedEvaluations);
+    await Bun.write(file, source);
+    const snapshot = await Effect.runPromise(
+      prepareLandofileSource(file).pipe(
+        Effect.provideService(AuthorizeProjectTypeScript, () =>
+          Effect.promise(async () => {
+            await Bun.write(file, 'export default { name: "changed-after-approval" };');
+            return source;
+          }),
+        ),
+      ),
+    );
+    expect(snapshot.value).toEqual({ name: "approved-project" });
+    expect(evaluations).toBe(approvedEvaluations + 1);
   } finally {
     Reflect.deleteProperty(globalThis, spy);
     await rm(root, { force: true, recursive: true });

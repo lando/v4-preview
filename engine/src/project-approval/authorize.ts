@@ -1,10 +1,72 @@
+import { realpath, stat } from "node:fs/promises";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { InteractionService, Renderer } from "@lando/sdk/services";
+import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
-import type { makeHostApprovalStore } from "./store.ts";
+import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
+
+const readProjectIdentity = async (directory: string) => {
+  const root = await realpath(directory);
+  const identity = await stat(root, { bigint: true });
+  if (!identity.isDirectory()) throw new Error("Project root is not a directory");
+  return { root, device: identity.dev, inode: identity.ino };
+};
+
+export const pinProjectApprovalRoot = async (directory: string, inspect = readProjectIdentity) => {
+  const selected = await inspect(directory);
+  return {
+    root: selected.root,
+    verify: async () => {
+      const current = await inspect(directory);
+      return (
+        current.root === selected.root &&
+        current.device === selected.device &&
+        current.inode === selected.inode
+      );
+    },
+  };
+};
+
+export const ProjectApprovalRootPin = Context.Reference<
+  Awaited<ReturnType<typeof pinProjectApprovalRoot>> | undefined
+>("@lando/engine/ProjectApprovalRootPin", { defaultValue: () => undefined });
+
+export const verifyProjectApprovalRoot = (canonicalRoot: string, items: HostApprovalRequiredError["items"]) =>
+  Effect.flatMap(ProjectApprovalRootPin, (pin) =>
+    pin === undefined
+      ? Effect.void
+      : Effect.tryPromise({
+          try: async () => {
+            if (canonicalRoot !== pin.root || !(await pin.verify()))
+              throw new Error("Project identity changed");
+          },
+          catch: () => missingProjectApproval(canonicalRoot, items),
+        }),
+  );
+
+/** Hold invocation-local receipts through discovery, then commit all verified grants in one mutation. */
+export const withProjectApprovalTransaction = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    if ((yield* PendingProjectApprovals) !== undefined) return yield* work;
+    const pending: NonNullable<typeof PendingProjectApprovals.Service> = { entries: [], checks: [] };
+    const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
+    if (pending.entries.length > 0) {
+      const store = yield* makeHostApprovalStore(yield* StateStore);
+      yield* Effect.forEach(pending.checks, (verify) => verify, { discard: true });
+      yield* store.commit(pending.entries);
+    }
+    return result;
+  });
+
+export const missingProjectApproval = (appRoot: string, items: HostApprovalRequiredError["items"]) =>
+  new HostApprovalRequiredError({
+    appRoot,
+    items,
+    message: "Lando cannot verify project approval for the listed host access.",
+    remediation: "Use a runtime with project host approval configured and review the current project.",
+  });
 
 interface ProjectApprovalRequest<E> {
   readonly canonicalRoot: string;
@@ -52,11 +114,13 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
   decide?: DecideProjectApproval,
 ) {
   const { canonicalRoot, scope, digest, items, verifyUnchanged } = request;
+  const verify = verifyProjectApprovalRoot(canonicalRoot, items).pipe(Effect.andThen(verifyUnchanged));
   const record = { canonicalRoot, scope, digest };
   if (yield* store.has(record)) {
-    yield* verifyUnchanged;
+    yield* verify;
     return;
   }
+  yield* verify;
   if (decide === undefined || !(yield* decide({ appRoot: canonicalRoot, items }))) {
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,
@@ -66,7 +130,9 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
         "Review the listed items, then run `lando app:trust` or explicitly pass `--trust-project`.",
     });
   }
-  yield* verifyUnchanged;
+  yield* verify;
   yield* store.approve(record);
-  yield* verifyUnchanged;
+  yield* verify;
+  const pending = yield* PendingProjectApprovals;
+  pending?.checks.push(verify.pipe(Effect.mapError(() => missingProjectApproval(canonicalRoot, items))));
 });

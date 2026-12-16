@@ -1,3 +1,4 @@
+import type { ProjectApprovalRootPin } from "@lando/engine/project-approval/authorize";
 import type { BatchPhase } from "@lando/managed-file/batch";
 import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
@@ -23,6 +24,7 @@ export interface CliInvocationContext {
   readonly coldConfig?: ColdConfigSnapshot;
   readonly cwd: string;
   readonly explicitlyTrustedProjectRoot?: string;
+  readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   readonly reserveProjectApprovalPrompt?: () => boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;

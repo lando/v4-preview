@@ -138,6 +138,7 @@ export interface ResolveInvocationOwnerInput {
   readonly signal?: AbortSignal;
   /** Runs the selection chain over leading Lando flags; true when it rendered a failure. */
   readonly precheckLeadingFlags: (globals: ReadonlyArray<string>) => Promise<boolean>;
+  readonly beforeToolingRoute?: () => Promise<void>;
 }
 
 const isLoadedRow = (row: ResolvedPluginRow | undefined): row is LoadedPluginRow =>
@@ -238,6 +239,7 @@ export const resolveInvocationOwner = async (
     reserved.kind === "reserved" && (reserved.reason === "flag" || reserved.reason === "namespace");
   let route: ToolingRoute | undefined;
   if (!dispatcherOwned) {
+    await input.beforeToolingRoute?.();
     const resolution = await resolveToolingRouteExit(token, input, registered);
     if (resolution._tag === "Failure") {
       // Version and config repair remain available even when app alias metadata cannot be read.

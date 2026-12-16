@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { StateStoreShape, StateWrite } from "@lando/sdk/services";
 import { defineTransitions, planTransition } from "@lando/sdk/transitions";
-import { Effect, Schema } from "effect";
+import { Context, Effect, Schema } from "effect";
 
 export const HOST_APPROVAL_VERSION = 1;
 
@@ -14,6 +14,13 @@ const Approval = Schema.Struct({
 
 export const HostApprovals = Schema.Array(Approval);
 type Approval = typeof Approval.Type;
+export const PendingProjectApprovals = Context.Reference<
+  | {
+      readonly entries: Approval[];
+      readonly checks: Effect.Effect<void, import("@lando/sdk/errors").HostApprovalRequiredError>[];
+    }
+  | undefined
+>("@lando/engine/PendingProjectApprovals", { defaultValue: () => undefined });
 
 export const hostApprovalTransitions = defineTransitions<"absent" | "current" | "present">()({
   approve: { from: ["absent", "present"], to: "current", settledIn: ["current"] },
@@ -67,18 +74,38 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
           return Effect.die(plan.verdict);
       }
     });
+  const same = (a: Approval, b: Approval) =>
+    a.canonicalRoot === b.canonicalRoot && a.scope === b.scope && a.digest === b.digest;
+  const commit = (approvals: readonly Approval[]) =>
+    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], void>> => {
+      if (approvals.length === 0) return Effect.succeed({ _tag: "Keep", result: undefined });
+      const entries = (previous ?? []).filter(
+        (entry) =>
+          !approvals.some(
+            (approval) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
+          ),
+      );
+      return Effect.succeed({ _tag: "Set", value: [...entries, ...approvals], result: undefined });
+    });
   return {
     has: ({ canonicalRoot, scope, digest }: Approval) =>
-      bucket.get.pipe(
-        Effect.map(
-          (entries) =>
-            entries?.some(
-              (entry) =>
-                entry.canonicalRoot === canonicalRoot && entry.scope === scope && entry.digest === digest,
-            ) ?? false,
-        ),
-      ),
-    approve: (approval: Approval) => change(approval.canonicalRoot, approval),
+      Effect.flatMap(PendingProjectApprovals, (pending) => {
+        const approval = { canonicalRoot, scope, digest };
+        if (pending?.entries.some((entry) => same(entry, approval))) return Effect.succeed(true);
+        return Effect.map(bucket.get, (entries) => entries?.some((entry) => same(entry, approval)) ?? false);
+      }),
+    approve: (approval: Approval) =>
+      Effect.flatMap(PendingProjectApprovals, (pending) => {
+        if (pending === undefined) return change(approval.canonicalRoot, approval);
+        return Effect.sync(() => {
+          const prior = pending.entries.findIndex(
+            (entry) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
+          );
+          if (prior < 0) pending.entries.push(approval);
+          else pending.entries[prior] = approval;
+        });
+      }),
+    commit,
     revoke: (canonicalRoot: string) => change(canonicalRoot, "revoke"),
   };
 });

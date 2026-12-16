@@ -184,6 +184,10 @@ test("retained activation requires a live exposure receipt before mounting or jo
         }),
       );
       rememberProjectExposure(plan, { landofile });
+      const receive = recheckProjectExposure(plan, "lookup-only").pipe(
+        Effect.provideService(requireProjectExposure, () => mark("ambient approval")),
+        Effect.provideService(StateStore, store),
+      );
       const activate = applyActivation({
         plan,
         certificates,
@@ -192,7 +196,6 @@ test("retained activation requires a live exposure receipt before mounting or jo
         environment: session,
         applyJournal: { recordIntent: mark("intent"), complete: mark("complete") },
       }).pipe(
-        Effect.provide(projectExposureApprovalLayer()),
         Effect.provideService(StateStore, store),
         Effect.provideService(EnvironmentValueResolver, unusedResolver),
         Effect.provideService(HostMountPoints, { prepare: () => mark("mount") }),
@@ -202,12 +205,19 @@ test("retained activation requires a live exposure receipt before mounting or jo
         _tag: "Failure",
         failure: { _tag: "HostApprovalRequiredError", items: [{ kind: "container-security", file }] },
       });
+      expect((await Effect.runPromise(Effect.flip(receive)))._tag).toBe("HostApprovalRequiredError");
       expect(calls).toEqual([]);
 
       await Effect.runPromise(
         admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)),
       );
-      await Effect.runPromise(activate);
+      await Effect.runPromise(receive);
+      await Effect.runPromise(
+        activate.pipe(
+          Effect.provide(projectExposureApprovalLayer()),
+          Effect.provideService(StateStore, store),
+        ),
+      );
       expect(calls).toEqual(["mount", "intent", "apply", "complete"]);
     });
   } finally {

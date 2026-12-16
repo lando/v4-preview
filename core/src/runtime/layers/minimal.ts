@@ -5,7 +5,10 @@ import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
-import { ReserveProjectApprovalPrompt } from "@lando/engine/project-approval/authorize";
+import {
+  ProjectApprovalRootPin,
+  ReserveProjectApprovalPrompt,
+} from "@lando/engine/project-approval/authorize";
 import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
 import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
@@ -119,6 +122,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
           );
   const explicitRoot = inputs.explicitlyTrustedProjectRoot;
   const reviewedRuntimeLayer = Layer.mergeAll(
+    Layer.succeed(ProjectApprovalRootPin, inputs.projectApprovalRootPin),
     projectTypeScriptApprovalLayer(decide),
     projectScriptApprovalLayer(decide),
     projectEventApprovalLayer(explicitRoot, decide),

@@ -35,6 +35,7 @@ export const acquireIncludeRequest = Effect.fnUntraced(
       });
     if (ctx.lockAvailable === false && (kind === "git" || kind === "npm")) return;
     const authorize = kind === "git" ? yield* AuthorizeProjectGitHostAccess : undefined;
+    const approvalContext = yield* Effect.context<never>();
     const acquisitionFailure = (cause: unknown) =>
       cause instanceof LandofileIncludeError ||
       cause instanceof LandofileLockMismatchError ||
@@ -59,17 +60,24 @@ export const acquireIncludeRequest = Effect.fnUntraced(
           case "user":
             return fetchUser(entry, ctx);
           case "git":
-            return fetchGit(
-              entry,
-              ctx,
-              signal,
-              authorize === undefined
-                ? undefined
-                : (credentials) =>
-                    Effect.runPromise(
-                      authorize({ ...credentials, appRoot: ctx.appRoot, origin: request.origin }),
-                      { signal },
+            return fetchGit(entry, ctx, signal, (credentials) =>
+              Effect.runPromise(
+                authorize === undefined
+                  ? Effect.fail(
+                      new HostApprovalRequiredError({
+                        appRoot: ctx.appRoot,
+                        items: [
+                          { kind: "git-credentials", file: request.origin.file, path: request.origin.path },
+                        ],
+                        message: "Lando cannot verify project approval for Git credentials.",
+                        remediation: "Use a runtime with project host approval configured.",
+                      }),
+                    )
+                  : authorize({ ...credentials, appRoot: ctx.appRoot, origin: request.origin }).pipe(
+                      Effect.provide(approvalContext),
                     ),
+                { signal },
+              ),
             );
           case "npm":
             return fetchNpm(entry, ctx, signal);

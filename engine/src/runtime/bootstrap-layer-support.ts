@@ -2,8 +2,8 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogLevel, ProviderCapabilities, type ResolvedPluginInput } from "@lando/sdk/schema";
 import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
-
 import type { LoggerMode } from "../logging/service.ts";
+import type { ProjectApprovalRootPin } from "../project-approval/authorize.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
 import type { HostProjectApproval } from "./runtime-options.ts";
@@ -38,6 +38,7 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly projectHostApproval?: HostProjectApproval;
   readonly reserveProjectApprovalPrompt?: () => boolean;
   readonly explicitlyTrustedProjectRoot?: string;
+  readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 

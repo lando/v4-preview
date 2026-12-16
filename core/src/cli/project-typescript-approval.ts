@@ -1,7 +1,10 @@
-import { realpath } from "node:fs/promises";
 import {
+  ProjectApprovalRootPin,
   ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
+  missingProjectApproval,
+  pinProjectApprovalRoot,
+  withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
@@ -31,7 +34,19 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   if (discovery === undefined) return;
   const found = yield* Effect.promise(() => discovery.resolver.resolve(context.cwd));
   if (found.kind !== "found") return;
-  const selection = yield* Effect.result(presentLandofileLayers(found.directory));
+  const pin = yield* Effect.tryPromise({
+    try: async () => {
+      const existing = context.projectApprovalRootPin;
+      if (existing === undefined) return pinProjectApprovalRoot(found.directory);
+      const observed = await pinProjectApprovalRoot(found.directory);
+      if (observed.root !== existing.root || !(await existing.verify()))
+        throw new Error("Project root changed");
+      return existing;
+    },
+    catch: () =>
+      missingProjectApproval(found.directory, [{ kind: "project-root", file: found.directory, path: [] }]),
+  });
+  const selection = yield* Effect.result(presentLandofileLayers(pin.root));
   // The layer reader handles conflicting forms before invoking any evaluator.
   if (Result.isFailure(selection)) return;
   const layers = selection.success;
@@ -39,7 +54,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? split?.globals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
-  if (files.length === 0 && !explicit) return;
+  if (files.length === 0 && !explicit) return { pin, explicit };
   const output = preCommandOutputMode({
     argv: globals,
     env: context.env,
@@ -51,7 +66,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     split?.command.argv.includes("--no-interactive") === true;
   const interaction = makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
   const paths = makeLandoPaths(context);
-  const typeScript = admitProjectTypeScript(found.directory, files, (request) =>
+  const typeScript = admitProjectTypeScript(pin.root, files, (request) =>
     explicit
       ? Effect.succeed(true)
       : confirmProjectHostApproval(request).pipe(
@@ -59,9 +74,14 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
           Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
         ),
   );
-  yield* Effect.gen(function* () {
-    yield* typeScript;
-    if (explicit) yield* admitProjectScripts(found.directory, () => Effect.succeed(true));
-  }).pipe(Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))));
-  return explicit ? yield* Effect.tryPromise(() => realpath(found.directory)) : undefined;
+  yield* withProjectApprovalTransaction(
+    Effect.gen(function* () {
+      yield* typeScript;
+      if (explicit) yield* admitProjectScripts(pin.root, () => Effect.succeed(true));
+    }),
+  ).pipe(
+    Effect.provideService(ProjectApprovalRootPin, pin),
+    Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))),
+  );
+  return { pin, explicit };
 });

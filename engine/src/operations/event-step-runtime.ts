@@ -26,6 +26,7 @@ import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { missingProjectApproval } from "../project-approval/authorize.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import type { ToolingStepLeaf } from "../tooling/step-program.ts";
@@ -203,6 +204,7 @@ const runInvocation = Effect.fnUntraced(function* (
     readonly user?: string;
     readonly redactionTokens?: ReadonlyArray<string>;
     readonly env?: import("@lando/sdk/schema").Environment;
+    readonly authorizeHost?: Effect.Effect<void, HostApprovalRequiredError>;
     /** Runs each invocation in a one-off container of its service instead of exec. */
     readonly ephemeral?: true;
   } = {},
@@ -255,6 +257,9 @@ const runInvocation = Effect.fnUntraced(function* (
     tool,
     invocations: compiled.invocations,
     requiresProvider: requiresProvider(compiled.normalized),
+    ...(invocationOptions.authorizeHost === undefined
+      ? {}
+      : { authorizeHost: invocationOptions.authorizeHost }),
     ...(options.prepareContainerStep === undefined
       ? {}
       : { prepareContainerStep: options.prepareContainerStep }),
@@ -271,8 +276,6 @@ const runInvocation = Effect.fnUntraced(function* (
 });
 
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
-  if (leaf.service === ":host" && leaf.source === "project" && options.approveHostEvent !== undefined)
-    yield* options.approveHostEvent(leaf.authoredIndex);
   const startedAt = yield* Clock.currentTimeMillis;
   const { redactor, redactionTokens, payloadValues } = yield* options.redactorFor({ env: [leaf.env] });
   const env = hostEventChildEnv(leaf.source, leaf.env, leaf.service);
@@ -282,6 +285,23 @@ const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: 
     ...(leaf.dir === undefined ? {} : { dir: leaf.dir }),
   };
   const result = yield* runInvocation(options, `${options.event}`, task, {
+    ...(leaf.service === ":host"
+      ? {
+          authorizeHost:
+            leaf.source === "host"
+              ? Effect.void
+              : (options.approveHostEvent?.(leaf.authoredIndex) ??
+                Effect.fail(
+                  missingProjectApproval(options.plan.root, [
+                    {
+                      kind: "event-command",
+                      file: options.plan.metadata.source,
+                      path: ["events", options.event, leaf.authoredIndex],
+                    },
+                  ]),
+                )),
+        }
+      : {}),
     ...(leaf.user === undefined ? {} : { user: leaf.user }),
     ...(leaf.ephemeral === true ? { ephemeral: true } : {}),
     redactionTokens,
@@ -378,9 +398,11 @@ const runTask = Effect.fnUntraced(function* (
     env: [leaf.vars, ...compiled.invocations.map((invocation) => invocation.env)],
     directTokens: compiled.redactionTokens,
   });
-  const result = yield* runInvocation(options, leaf.task, client.task, { redactionTokens, compiled }).pipe(
-    mapFailures((error) => stepFailure({ ...options, redactor }, leaf, error)),
-  );
+  const result = yield* runInvocation(options, leaf.task, client.task, {
+    redactionTokens,
+    compiled,
+    authorizeHost: compiled.authorizeHost,
+  }).pipe(mapFailures((error) => stepFailure({ ...options, redactor }, leaf, error)));
   return { leaf, result, startedAt, redactor, payloadValues };
 });
 

@@ -1,4 +1,9 @@
-import { realpath } from "node:fs/promises";
+import {
+  ProjectApprovalRootPin,
+  missingProjectApproval,
+  pinProjectApprovalRoot,
+  withProjectApprovalTransaction,
+} from "@lando/engine/project-approval/authorize";
 import { admitProjectEvents } from "@lando/engine/project-approval/events";
 import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
@@ -39,31 +44,30 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
     return { appRoot, action: "revoked" as const, files: [] };
   }
 
-  const layers = yield* presentLandofileLayers(appRoot);
-  const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
-  yield* admitProjectTypeScript(appRoot, files, () => Effect.succeed(true));
-  const scripts = yield* admitProjectScripts(appRoot, () => Effect.succeed(true));
-  const root = yield* Effect.tryPromise({
-    try: () => realpath(appRoot),
-    catch: () =>
-      new LandofileNotFoundError({
-        cwd,
-        message: "The project root is no longer available.",
-        remediation: "Check the project location and retry.",
-      }),
+  const pin = yield* Effect.tryPromise({
+    try: () => pinProjectApprovalRoot(appRoot),
+    catch: () => missingProjectApproval(appRoot, [{ kind: "project-root", file: appRoot, path: [] }]),
   });
-  const authored = yield* Effect.flatMap(LandofileService, (service) => service.discover).pipe(
-    Effect.provide(landofileLayer),
-    Effect.provide(projectGitApprovalLayer(root)),
-  );
-  const tooling = yield* admitProjectTooling(authored);
-  const events = yield* admitProjectEvents(authored);
-  const exposures = yield* admitProjectExposures(authored);
-  return {
-    appRoot,
-    action: "approved" as const,
-    files: [...new Set([...files, ...scripts, ...tooling, ...events, ...exposures])],
-  };
+  return yield* withProjectApprovalTransaction(
+    Effect.gen(function* () {
+      const layers = yield* presentLandofileLayers(pin.root);
+      const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
+      yield* admitProjectTypeScript(pin.root, files, () => Effect.succeed(true));
+      const scripts = yield* admitProjectScripts(pin.root, () => Effect.succeed(true));
+      const authored = yield* Effect.flatMap(LandofileService, (service) => service.discover).pipe(
+        Effect.provide(landofileLayer),
+        Effect.provide(projectGitApprovalLayer(pin.root)),
+      );
+      const tooling = yield* admitProjectTooling(authored);
+      const events = yield* admitProjectEvents(authored);
+      const exposures = yield* admitProjectExposures(authored);
+      return {
+        appRoot: pin.root,
+        action: "approved" as const,
+        files: [...new Set([...files, ...scripts, ...tooling, ...events, ...exposures])],
+      };
+    }),
+  ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));
 });
 
 export const appTrustSpec = {

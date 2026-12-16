@@ -35,6 +35,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option, type Result } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { missingProjectApproval } from "../project-approval/authorize.ts";
 import { requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -413,23 +414,20 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
       const authorize = yield* requireProjectEvent;
-      const approveHostEvent =
-        authorize === undefined
-          ? undefined
-          : (index: number) => {
-              const entry = runnable.find(
-                (candidate) => candidate.source === "project" && candidate.sourceIndex === index,
-              );
-              return entry === undefined
-                ? Effect.void
-                : authorize({
-                    appRoot: String(plan.root),
-                    file: eventStepFile(entry.source, plan.metadata.source),
-                    event,
-                    index,
-                    step: entry.step,
-                  });
-            };
+      const approveHostEvent = (index: number) => {
+        const entry = runnable.find(
+          (candidate) => candidate.source === "project" && candidate.sourceIndex === index,
+        );
+        const appRoot = String(plan.root);
+        const file = eventStepFile("project", plan.metadata.source);
+        return authorize === undefined || entry === undefined
+          ? Effect.fail(
+              missingProjectApproval(appRoot, [
+                { kind: "event-command", file, path: ["events", event, index] },
+              ]),
+            )
+          : authorize({ appRoot, file, event, index, step: entry.step });
+      };
 
       yield* runToolingStepProgram(
         program,
@@ -450,7 +448,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...(Option.isSome(shellRunner) ? { hostRunner: shellRunner.value } : {}),
           redactor,
           redactorFor,
-          ...(approveHostEvent === undefined ? {} : { approveHostEvent }),
+          approveHostEvent,
           runCanonical: (leaf, redactionTokens) => runCanonicalCommand(plan, leaf, redactionTokens, signal),
         }),
         // Event steps have no defaults expansion, so a site's authored path is its effective path.

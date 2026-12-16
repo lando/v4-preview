@@ -20,7 +20,7 @@ export const fetchGit = async (
   entry: NormalizedInclude,
   ctx: ResolveContext,
   signal: AbortSignal,
-  authorizeHostAccess?: GitHostAccessApproval,
+  authorizeHostAccess: GitHostAccessApproval,
 ): Promise<FragmentResult | undefined> => {
   const parsed = parseGitInclude(entry);
   // The lock parser preserves authored spellings. Only a credential-free repository may reach the store.
@@ -31,7 +31,7 @@ export const fetchGit = async (
       kind: "source-unresolved",
       remediation: "Use a Git URL without credentials or a github:owner/repo reference.",
     });
-  const authorization = authorizeHostAccess === undefined ? {} : { authorizeHostAccess };
+  const authorization = { authorizeHostAccess };
   const cache = await requiredSourceCache(ctx, signal);
   const fragment = await readPinnedFragment(entry, ctx, {
     sourceId: parsed.sourceId,
@@ -82,6 +82,7 @@ export const fetchGit = async (
           kind: "git",
           identity: parsed.sourceId.slice(0, -(parsed.path.length + 1)),
           acquisitionSource: parsed.cloneUrl,
+          authorizeHostAccess,
           resolved: fragment.resolved ?? "",
           snapshotRoot: fragment.snapshotRoot,
           key: fragment.key,

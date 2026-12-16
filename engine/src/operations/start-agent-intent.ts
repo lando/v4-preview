@@ -59,7 +59,7 @@ export const resolveStartAgentIntent = <Extension, Intent, Error>(
       globalConfig,
     });
     const authorize = yield* requireProjectExposure;
-    if (authorize === undefined || !eligible || !config.usesHost(intent)) return intent;
+    if (!eligible || !config.usesHost(intent)) return intent;
     const refused = () =>
       new HostApprovalRequiredError({
         appRoot: target.root,
@@ -67,14 +67,14 @@ export const resolveStartAgentIntent = <Extension, Intent, Error>(
         message: `Lando could not verify project approval for the ${config.label} host agent.`,
         remediation: "Review the project agent configuration and run `lando app:trust`.",
       });
-    if (agentLandofile !== undefined) {
+    if (authorize !== undefined && agentLandofile !== undefined) {
       yield* authorize({
         agent: config.agent,
         landofile: agentLandofile,
         plan,
         ...(globalConfig === undefined ? {} : { globalConfig }),
       }).pipe(Effect.catchTag("LandofileValidationError", () => Effect.fail(refused())));
-    } else if (extension !== undefined) {
+    } else if (agentLandofile !== undefined || extension !== undefined) {
       return yield* refused();
     }
     return intent;

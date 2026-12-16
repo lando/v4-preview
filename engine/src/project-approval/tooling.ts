@@ -11,6 +11,7 @@ import { Context, Effect, Layer } from "effect";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
+  missingProjectApproval,
   requireProjectApproval,
 } from "./authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
@@ -49,6 +50,13 @@ const coveredSites = ({ task, name, locate }: ProjectToolingRequest, force: bool
   }
   if (force && items.length === 0) items.push({ kind: "tooling-command", ...locate(root) });
   return items;
+};
+
+export const denyProjectTooling: ProjectToolingApproval = (input) => {
+  const [first, ...rest] = coveredSites(input, input.force === true);
+  return first === undefined
+    ? Effect.void
+    : Effect.fail(missingProjectApproval(input.appRoot, [first, ...rest]));
 };
 
 const requireCoveredTooling = Effect.fnUntraced(function* (

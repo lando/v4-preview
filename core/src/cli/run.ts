@@ -227,8 +227,8 @@ const runCompiledCli = async (
   const configGlobals =
     invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   const head = resolveInvocationHead(rawArgv);
-  // Trust manages permissions itself, and explain inspects programmatic layers as inert files.
-  if (hostProxy === undefined && head.commandId !== "app:trust" && head.commandId !== "app:config:explain") {
+  const reviewProject = async (dispatcherGlobals?: readonly string[]) => {
+    if (hostProxy !== undefined) return;
     const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
     const reviewed = await Effect.runPromiseExit(
       requireNativeProjectTypeScriptApproval({
@@ -236,6 +236,7 @@ const runCompiledCli = async (
         head,
         context,
         configRenderer: configGlobals.renderer,
+        ...(dispatcherGlobals === undefined ? {} : { dispatcherGlobals }),
       }),
       signal === undefined ? undefined : { signal },
     );
@@ -250,13 +251,22 @@ const runCompiledCli = async (
       }
       throw reviewed.cause;
     }
-    if (reviewed.value !== undefined) context = { ...context, explicitlyTrustedProjectRoot: reviewed.value };
-  }
+    if (reviewed.value !== undefined) {
+      const { pin, explicit } = reviewed.value;
+      context = {
+        ...context,
+        projectApprovalRootPin: pin,
+        ...(explicit ? { explicitlyTrustedProjectRoot: pin.root } : {}),
+      };
+    }
+  };
 
   // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
   const catalog = createPluginCommandCatalog({
     signal,
-    context,
+    get context() {
+      return context;
+    },
     globalAliasPolicy: configGlobals.commandAliases,
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
@@ -265,10 +275,13 @@ const runCompiledCli = async (
     head,
     rawArgv,
     catalog,
-    context,
+    get context() {
+      return context;
+    },
     hostProxy: hostProxy !== undefined,
     configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
+    beforeToolingRoute: () => reviewProject(),
     precheckLeadingFlags: async (globals) =>
       (await resolveInvocationSelections(globals, context, configGlobals, {
         protocolStdout: false,
@@ -300,19 +313,7 @@ const runCompiledCli = async (
     context.explicitlyTrustedProjectRoot === undefined &&
     split.globals.includes("--trust-project")
   ) {
-    const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
-    const reviewed = await Effect.runPromiseExit(
-      requireNativeProjectTypeScriptApproval({
-        argv: rawArgv,
-        head,
-        context,
-        configRenderer: configGlobals.renderer,
-        dispatcherGlobals: split.globals,
-      }),
-      signal === undefined ? undefined : { signal },
-    );
-    if (reviewed._tag === "Failure") throw reviewed.cause;
-    if (reviewed.value !== undefined) context = { ...context, explicitlyTrustedProjectRoot: reviewed.value };
+    await reviewProject(split.globals);
   }
 
   if (owner.kind === "tooling" && refusedTooling !== undefined) {
@@ -400,6 +401,8 @@ const runCompiledCli = async (
         if (await rejectUnknownHelpFlags([...tokens.argv, ...split.controls], selections, context)) return;
         const target = tokens.argv.find((arg) => !arg.startsWith("-"));
         if (target !== undefined && !tokens.argv.includes("--all")) {
+          if (resolveBuiltInCommand(target)?.id !== target && !isHelpTopic(target))
+            await reviewProject(split.globals);
           await dispatchHelpTarget(target, catalog, signal, undefined, selections);
           return;
         }
@@ -545,6 +548,10 @@ const runCompiledCli = async (
           return;
         }
 
+        if (entry.id === "app:config" || entry.meta.bootstrap === "app") {
+          if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
+            await reviewProject(split.globals);
+        }
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,

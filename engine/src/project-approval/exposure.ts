@@ -26,7 +26,7 @@ import {
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
-import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
+import { PendingProjectApprovals, coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 interface Exposure {
   readonly kind: string;
@@ -301,7 +301,7 @@ const collectBindExposures = Effect.fnUntraced(function* (
 });
 
 const approvePlan = Effect.fnUntraced(function* (
-  stateStore: StateStoreShape,
+  stateStore: StateStoreShape | undefined,
   input: ExposureInput,
   explicitRoot?: string,
   decide: DecideProjectApproval = confirmProjectHostApproval,
@@ -312,6 +312,18 @@ const approvePlan = Effect.fnUntraced(function* (
     try: () => realpath(appRoot),
     catch: () => refused(appRoot, [{ kind: "project-root", file, path: [] }]),
   });
+  const verifyRoot = Effect.tryPromise({
+    try: async () => {
+      if (
+        (await realpath(appRoot)) !== root ||
+        (input.plan !== undefined && (await realpath(input.plan.root)) !== root)
+      ) {
+        throw new Error("Project root changed");
+      }
+    },
+    catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
+  });
+  yield* verifyRoot;
   const items = [
     ...collectConfigurationExposures(input, file),
     ...(input.agent === undefined ? yield* collectBindExposures(input, root, file) : []),
@@ -320,7 +332,8 @@ const approvePlan = Effect.fnUntraced(function* (
   if (first === undefined) return [];
   const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
   const locations = [location(first), ...remaining.map(location)] as const;
-  if (items.some(({ unresolved }) => unresolved === true)) return yield* refused(root, locations);
+  if (stateStore === undefined || items.some(({ unresolved }) => unresolved === true))
+    return yield* refused(root, locations);
   const store = yield* makeHostApprovalStore(stateStore).pipe(
     mapFailures(() => refused(root, [{ kind: "approval-store", file, path: [] }])),
   );
@@ -355,7 +368,7 @@ const approvePlan = Effect.fnUntraced(function* (
       {
         ...exposureRecord(item),
         items: reviewLocations,
-        verifyUnchanged: verifyUnchanged ?? Effect.void,
+        verifyUnchanged: verifyRoot.pipe(Effect.andThen(verifyUnchanged ?? Effect.void)),
       },
       decision,
     ).pipe(
@@ -396,10 +409,9 @@ export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput)
   reviewedPlans.set(plan.metadata, input);
 };
 
-export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlanBase) {
+export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlanBase, mode?: "lookup-only") {
   const authorize = yield* requireProjectExposure;
-  if (authorize === undefined) return;
-  if (plan.id === "global") {
+  if (mode !== "lookup-only" && plan.id === "global") {
     const installation = yield* Effect.serviceOption(GlobalAppService);
     if (Option.isSome(installation)) {
       const insideInstallation = yield* installation.value.root.pipe(
@@ -412,15 +424,32 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
     }
   }
   const input = reviewedPlans.get(plan.metadata);
+  const file = plan.metadata.source;
   if (input !== undefined) {
-    yield* authorize({ ...input, plan }).pipe(
+    if (mode === "lookup-only" && provenanceOf(input.landofile) === undefined)
+      return yield* refused(plan.root, [{ kind: "plan-exposure", file, path: [] }]);
+    const store = yield* Effect.serviceOption(StateStore);
+    const scoped = { ...input, plan };
+    const check =
+      mode === "lookup-only"
+        ? Option.isNone(store)
+          ? Effect.fail(refused(plan.root, [{ kind: "approval-store", file, path: [] }]))
+          : approvePlan(store.value, scoped, undefined, () => Effect.succeed(false)).pipe(
+              Effect.provideService(PendingProjectApprovals, undefined),
+            )
+        : authorize === undefined
+          ? approvePlan(undefined, scoped)
+          : authorize(scoped);
+    yield* check.pipe(
       Effect.catchTag("LandofileValidationError", () =>
-        Effect.fail(refused(plan.root, [{ kind: "plan-exposure", file: plan.metadata.source, path: [] }])),
+        Effect.fail(refused(plan.root, [{ kind: "plan-exposure", file, path: [] }])),
       ),
     );
     return;
   }
-  const file = plan.metadata.source;
+  if (mode === "lookup-only") {
+    return yield* refused(plan.root, [{ kind: "plan-exposure", file, path: [] }]);
+  }
   const services = Object.entries(plan.services);
   const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);
   if (security !== undefined) return yield* refused(plan.root, [security, ...otherSecurity]);

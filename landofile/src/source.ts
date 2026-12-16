@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileParseError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, LandofileParseError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { captureCompilationContext, sourceCarrier } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
@@ -102,15 +102,25 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
       : { content: replacement, digest: landofileSourceDigest(new TextEncoder().encode(replacement)) };
   const form = filePath.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const);
   const templateContext = inputs?.templates.context;
-  if (form === "typescript") {
+  const approvedSnapshot = yield* Effect.gen(function* () {
+    if (form !== "typescript") return undefined;
     const authorize = yield* AuthorizeProjectTypeScript;
-    if (authorize !== undefined) yield* authorize(resolvedContext.appRoot, { filePath, digest });
-  }
+    if (authorize === undefined) {
+      return yield* new HostApprovalRequiredError({
+        appRoot: resolvedContext.appRoot,
+        items: [{ kind: "typescript", file: filePath, path: [] }],
+        message: "Lando cannot verify an approved TypeScript evaluation snapshot.",
+        remediation: "Use a runtime with project host approval configured.",
+      });
+    }
+    return yield* authorize(resolvedContext.appRoot, { filePath, digest });
+  });
   const parsed = yield* form === "typescript"
     ? loadLandofileTs({
         filePath,
         appRoot: resolvedContext.appRoot,
         content,
+        ...(approvedSnapshot === undefined ? {} : { approvedSnapshot }),
         env: capturedEnv,
         environmentRecorder,
         ...(resolvedContext.contained === true ? { contained: true } : {}),

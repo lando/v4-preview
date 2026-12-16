@@ -26,18 +26,20 @@ test("the project include returns a tagged refusal before dispatching host Git",
     });
     const file = join(root, ".lando.yml");
     const url = "git@example.test:team/assets.git";
+    const include = resolveLandofileIncludes({
+      appRoot: root,
+      sourcePath: file,
+      landofile: { includes: [{ source: url, path: "example.yml" }] },
+      stateStore,
+      ports: {
+        resolveUserCacheRoot: () => join(root, "cache"),
+        resolveUserIncludesDir: () => join(root, "conf", "includes"),
+        sources: { git: makeGitTransport(runner) },
+      },
+    });
+    expect((await Effect.runPromise(Effect.flip(include)))._tag).toBe("HostApprovalRequiredError");
     const rejected = await Effect.runPromise(
-      resolveLandofileIncludes({
-        appRoot: root,
-        sourcePath: file,
-        landofile: { includes: [{ source: url, path: "example.yml" }] },
-        stateStore,
-        ports: {
-          resolveUserCacheRoot: () => join(root, "cache"),
-          resolveUserIncludesDir: () => join(root, "conf", "includes"),
-          sources: { git: makeGitTransport(runner) },
-        },
-      }).pipe(
+      include.pipe(
         Effect.flip,
         Effect.provide(projectGitApprovalLayer()),
         Effect.provideService(StateStore, stateStore),

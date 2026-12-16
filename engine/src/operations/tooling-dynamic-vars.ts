@@ -79,7 +79,6 @@ export const makeDynamicToolingVarResolver = (input: {
           ? "in the primary service"
           : `in service ${invocation.service}`;
     const needsProvider = invocation.service !== ":host";
-    if (!needsProvider && input.authorizeHost !== undefined) yield* input.authorizeHost();
     if (needsProvider && provider === undefined)
       provider = yield* (yield* RuntimeProviderRegistry).select(input.plan);
     const chunks: Uint8Array[] = [];
@@ -104,6 +103,7 @@ export const makeDynamicToolingVarResolver = (input: {
       invocations: [invocation],
       requiresProvider: needsProvider,
       redactionTokens: input.admitted.redactionTokens,
+      ...(input.authorizeHost === undefined ? {} : { authorizeHost: input.authorizeHost() }),
       ...(provider === undefined ? {} : { provider }),
     }).pipe(
       Effect.provideService(StreamFrameSink, {

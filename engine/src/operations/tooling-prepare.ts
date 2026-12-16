@@ -8,7 +8,7 @@ import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
-import { requireProjectTooling } from "../project-approval/tooling.ts";
+import { denyProjectTooling, requireProjectTooling } from "../project-approval/tooling.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
@@ -35,7 +35,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       : input.options.source),
     task: input.options.lookupKey,
   };
-  const authorize = yield* requireProjectTooling;
+  const authorize = (yield* requireProjectTooling) ?? denyProjectTooling;
   const approval = {
     appRoot: String(input.plan.root),
     name: input.options.lookupKey,
@@ -49,7 +49,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       };
     },
   };
-  if (authorize !== undefined) yield* authorize(approval);
+  yield* authorize(approval);
   const redactionTokens: string[] = [];
   const redaction = yield* Effect.serviceOption(RedactionService);
   const register = Effect.fnUntraced(function* (name: string, value: unknown) {
@@ -108,7 +108,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
         plan: input.plan,
         options: input.options,
         admitted: preparedInput,
-        ...(authorize === undefined ? {} : { authorizeHost: () => authorize({ ...approval, force: true }) }),
+        authorizeHost: () => authorize({ ...approval, force: true }),
       }),
       register,
       validate: (task) => validateToolingTargets(task, admitted.values, input.options.lookupKey),
@@ -122,9 +122,9 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       },
       input.plan,
     );
-    if (authorize !== undefined && compiled.invocations.some((invocation) => invocation.service === ":host"))
+    if (compiled.invocations.some((invocation) => invocation.service === ":host"))
       yield* authorize({ ...approval, force: true });
-    return { ...compiled, admitted: preparedInput };
+    return { ...compiled, admitted: preparedInput, authorizeHost: authorize({ ...approval, force: true }) };
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.gen(function* () {

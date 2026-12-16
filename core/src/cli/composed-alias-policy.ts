@@ -1,5 +1,6 @@
 import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
+import { ProjectApprovalRootPin } from "@lando/engine/project-approval/authorize";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import * as EngineLandofileService from "@lando/engine/services/landofile-live";
@@ -56,6 +57,7 @@ export const readComposedAliasPolicy = Effect.fnUntraced(function* (
     Effect.provide(landofileService),
     Effect.provideService(PathsService, paths),
     Effect.provideService(CliInvocation, invocation),
+    Effect.provideService(ProjectApprovalRootPin, invocation.projectApprovalRootPin),
     Effect.provideService(HostEnvironment, invocation.env),
     Effect.provideService(HostExecutionDefaults, {
       cwd: invocation.cwd,

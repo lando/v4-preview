@@ -182,6 +182,9 @@ export const prepareRuntime = (
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      ...(invocation.projectApprovalRootPin === undefined
+        ? {}
+        : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
       configInputs:
         snapshot === undefined
           ? requested

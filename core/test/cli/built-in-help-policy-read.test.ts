@@ -16,6 +16,43 @@ const countingLandofile = (marker: string) =>
     "",
   ].join("\n");
 
+test("inert native commands and leading flag failures never evaluate project TypeScript", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-inert-project-help-"));
+  try {
+    const app = join(root, "app");
+    const marker = join(root, "evaluations");
+    await Bun.write(join(app, ".lando.ts"), countingLandofile(marker));
+    const env = {
+      ...process.env,
+      LANDO_USER_CACHE_ROOT: join(root, "cache"),
+      LANDO_USER_DATA_ROOT: join(root, "data"),
+      LANDO_USER_CONF_ROOT: join(root, "conf"),
+      LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+    };
+    for (const [argv, expected] of [
+      [["meta:version"], 0],
+      [["--version"], 0],
+      [["meta:config", "--help"], 0],
+      [["help", "meta:version"], 0],
+      [["--format=invalid", "ver"], 2],
+      [["help", "ver", "--format=json"], 1],
+    ] as const) {
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      await runCli({
+        argv,
+        rootUrl: "",
+        context: { cwd: app, env, io, setExitCode: (code) => statuses.push(code) },
+      });
+      expect({ argv, status: statuses.at(-1) ?? 0 }).toEqual({ argv, status: expected });
+      expect(await Bun.file(marker).exists()).toBe(false);
+      if (expected === 1) expect(io.stdout() + io.stderr()).toContain("HostApprovalRequiredError");
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test.each([
   { index: "stale", argv: ["version", "--help"] },
   { index: "stale", argv: ["help", "version"] },

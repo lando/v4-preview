@@ -5,6 +5,7 @@
  * imports (host shell-out, network fetch, host filesystem access outside the
  * app root), and bounds module evaluation with a configurable timeout.
  */
+import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { normalizeHostPlatform } from "@lando/paths";
 import {
@@ -180,13 +181,22 @@ export const resolveTsModuleResult = async (result: unknown): Promise<unknown> =
 };
 
 const evaluateImport = Effect.fnUntraced(function* (
-  { filePath, contained }: Pick<LoadLandofileTsOptions, "filePath" | "contained">,
+  {
+    filePath,
+    contained,
+    approvedSnapshot,
+  }: Pick<LoadLandofileTsOptions, "filePath" | "contained" | "approvedSnapshot">,
   env: Readonly<Record<string, string | undefined>>,
 ) {
   const importTime = yield* Clock.currentTimeMillis;
   return yield* Effect.tryPromise({
     try: async () => {
-      const module = await importAuthorModule(`${filePath}?t=${importTime}`);
+      const module =
+        approvedSnapshot === undefined
+          ? await importAuthorModule(`${filePath}?t=${importTime}`)
+          : await importAuthorModule(
+              `data:text/javascript;base64,${Buffer.from(`${approvedSnapshot}\n// ${randomUUID()}\n`).toString("base64")}`,
+            );
       return await unwrapDefault(filePath, module, env);
     },
     catch: (cause) => {
@@ -216,6 +226,7 @@ export interface LoadLandofileTsOptions {
   readonly content: string;
   readonly timeoutMs?: number;
   readonly contained?: boolean;
+  readonly approvedSnapshot?: string;
   /**
    * Captured host environment. When `environmentRecorder` is set, `ctx.env` is
    * its read-only view so factory reads are tracked; otherwise a frozen copy of
@@ -292,9 +303,10 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
   // A module graph Lando cannot analyze counts as reading the environment.
   if (
     options.environmentRecorder !== undefined &&
-    (yield* Effect.tryPromise(() => readsAmbientEnvironment(physical, options.content)).pipe(
-      Effect.orElseSucceed(() => true),
-    ))
+    (options.approvedSnapshot !== undefined ||
+      (yield* Effect.tryPromise(() => readsAmbientEnvironment(physical, options.content)).pipe(
+        Effect.orElseSucceed(() => true),
+      )))
   )
     options.environmentRecorder.recordComplete();
   const timeoutMs = options.timeoutMs ?? resolveTimeoutMs(options.env);

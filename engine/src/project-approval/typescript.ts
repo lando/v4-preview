@@ -9,7 +9,11 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError, LandofileNotFoundError } from "@lando/sdk/errors";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-import { type DecideProjectApproval, requireProjectApproval } from "./authorize.ts";
+import {
+  type DecideProjectApproval,
+  requireProjectApproval,
+  withProjectApprovalTransaction,
+} from "./authorize.ts";
 import { makeHostApprovalStore } from "./store.ts";
 
 /** Supply the source loader with an invocation's approval decision policy. */
@@ -20,20 +24,24 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
       const stateStore = yield* StateStore;
       const runner = yield* ProcessRunner;
       return (appRoot, source) =>
-        Effect.gen(function* () {
-          const items = [{ kind: "typescript", file: source.filePath, path: [] }] as const;
-          const review = yield* prepareTypeScriptApprovalContent(appRoot, [source], runner);
-          const store = yield* makeHostApprovalStore(stateStore);
-          yield* requireProjectApproval(
-            store,
-            {
-              ...review,
-              scope: `typescript:${relative(appRoot, source.filePath)}`,
-              items,
-            },
-            decide,
-          );
-        }).pipe(
+        withProjectApprovalTransaction(
+          Effect.gen(function* () {
+            const items = [{ kind: "typescript", file: source.filePath, path: [] }] as const;
+            const review = yield* prepareTypeScriptApprovalContent(appRoot, [source], runner);
+            const store = yield* makeHostApprovalStore(stateStore);
+            yield* requireProjectApproval(
+              store,
+              {
+                ...review,
+                scope: `typescript:${relative(appRoot, source.filePath)}`,
+                items,
+              },
+              decide,
+            );
+            return yield* review.snapshot;
+          }),
+        ).pipe(
+          Effect.provideService(StateStore, stateStore),
           mapFailures((error) =>
             error._tag === "HostApprovalRequiredError"
               ? error
@@ -64,7 +72,18 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
   const reviews = yield* Effect.forEach(files, (filePath) =>
     readFileContent(filePath).pipe(
       Effect.flatMap(({ digest }) =>
-        prepareTypeScriptApprovalContent(appRoot, [{ filePath, digest }], runner),
+        prepareTypeScriptApprovalContent(appRoot, [{ filePath, digest }], runner).pipe(
+          mapFailures(
+            (error) =>
+              new HostApprovalRequiredError({
+                appRoot,
+                items: [item(filePath)],
+                message: "Lando could not prepare a verified TypeScript snapshot.",
+                remediation:
+                  error.remediation ?? "Use literal imports that can be resolved from the project.",
+              }),
+          ),
+        ),
       ),
       Effect.map((review) => ({
         ...review,
@@ -82,7 +101,20 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
             decision ??= yield* decide(request);
             return decision;
           });
-  for (const review of reviews) yield* requireProjectApproval(store, review, once);
+  for (const review of reviews) {
+    yield* requireProjectApproval(store, review, once);
+    yield* review.snapshot.pipe(
+      mapFailures(
+        (error) =>
+          new HostApprovalRequiredError({
+            appRoot,
+            items: locations,
+            message: "Lando could not prepare a verified TypeScript snapshot.",
+            remediation: error.remediation ?? "Use literal imports that can be resolved from the project.",
+          }),
+      ),
+    );
+  }
 });
 
 /** Revoke every project scope without loading any source layer. */

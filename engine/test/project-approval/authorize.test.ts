@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import {
+  ProjectApprovalRootPin,
   ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
+  pinProjectApprovalRoot,
   requireProjectApproval,
+  withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "../../src/project-approval/store.ts";
 
@@ -29,6 +32,58 @@ test("a refusal lists locations and records no grant", async () => {
       if (error._tag === "HostApprovalRequiredError") expect(error.items).toEqual(first.items);
       expect(yield* store.has(first)).toBe(false);
     }),
+  );
+});
+
+test("a changed native identity refuses before the decision and leaves no grant", async () => {
+  let inode = 1n;
+  const pin = await pinProjectApprovalRoot("/logical", async () => ({
+    root: first.canonicalRoot,
+    device: 1n,
+    inode,
+  }));
+  inode++;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      let decisions = 0;
+      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+      const denied = yield* Effect.flip(
+        requireProjectApproval(store, { ...first, verifyUnchanged: Effect.void }, () =>
+          Effect.sync(() => {
+            decisions++;
+            return true;
+          }),
+        ),
+      );
+      expect(denied._tag).toBe("HostApprovalRequiredError");
+      expect(decisions).toBe(0);
+      expect(yield* store.has(first)).toBe(false);
+    }).pipe(Effect.provideService(ProjectApprovalRootPin, pin)),
+  );
+});
+
+test("a late refusal leaves earlier pending approval absent from durable state", async () => {
+  const state = makeTestStateStore().service;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(state);
+      const staged = requireProjectApproval(store, { ...first, verifyUnchanged: Effect.void }, () =>
+        Effect.succeed(true),
+      );
+      const result = yield* Effect.flip(
+        withProjectApprovalTransaction(
+          Effect.gen(function* () {
+            yield* staged;
+            expect(yield* store.has(first)).toBe(true);
+            return yield* Effect.fail("late discovery refusal");
+          }),
+        ),
+      );
+      expect(result).toBe("late discovery refusal");
+      expect(yield* store.has(first)).toBe(false);
+      yield* withProjectApprovalTransaction(staged);
+      expect(yield* store.has(first)).toBe(true);
+    }).pipe(Effect.provideService(StateStore, state)),
   );
 });
 
