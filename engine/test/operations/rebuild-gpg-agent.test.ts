@@ -1,6 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, PortablePath } from "@lando/sdk/schema";
@@ -11,8 +10,10 @@ import { rebuildApp } from "../../src/operations/rebuild.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
+import * as agentProbe from "../../src/subsystems/ssh-agent/agent-probe.ts";
 import * as worker from "../../src/subsystems/ssh-agent/detached-worker.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 for (const prepareExit of [0, 1]) {
@@ -37,10 +38,7 @@ for (const prepareExit of [0, 1]) {
     });
     const root = await mkdtemp(join(tmpdir(), "rebuild-gpg-agent-"));
     const socketPath = join(root, "ssh-upstream.sock");
-    const server = createServer((socket) =>
-      socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
-    );
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const probe = spyOn(agentProbe, "probeSshAgent").mockResolvedValue({ identities: 0 });
     const applied: AppPlan[] = [];
     const applyOptions: (ApplyOptions | undefined)[] = [];
     const calls: string[] = [];
@@ -108,12 +106,15 @@ for (const prepareExit of [0, 1]) {
                   plan: selected,
                   root: selected.root,
                   app: { kind: "user", id: selected.id, root: selected.root },
-                  landofile: literalTestLandofile({
-                    name: selected.name,
-                    services: {},
-                    sshAgent: { sidecar: true },
-                    gpgAgent: { forward: true },
-                  }),
+                  landofile: literalTestLandofile(
+                    {
+                      name: selected.name,
+                      services: {},
+                      sshAgent: { sidecar: true },
+                      gpgAgent: { forward: true },
+                    },
+                    selected.root,
+                  ),
                 },
                 { scope },
               );
@@ -149,6 +150,7 @@ for (const prepareExit of [0, 1]) {
             setup: () => Effect.void,
             getAgentSocket: (appId) => Effect.succeed({ appId, socketPath }),
           }),
+          Effect.provide(approvedAgentFixture(selected.root)),
           Effect.provide(harness.layer),
         ),
       );
@@ -186,7 +188,7 @@ for (const prepareExit of [0, 1]) {
     } finally {
       startWorker.mockRestore();
       gpgSession.mockRestore();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      probe.mockRestore();
       await rm(root, { recursive: true, force: true });
       await rm(harness.userDataRoot, { recursive: true, force: true });
     }

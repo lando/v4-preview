@@ -1,6 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
@@ -9,8 +8,11 @@ import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegi
 import { Effect, Exit, Scope } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
+import * as agentProbe from "../../src/subsystems/ssh-agent/agent-probe.ts";
 import * as worker from "../../src/subsystems/ssh-agent/detached-worker.ts";
+import * as agentDiscovery from "../../src/subsystems/ssh-agent/host-agent-discovery.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 test.each(["sidecar", "host"] as const)(
@@ -19,10 +21,10 @@ test.each(["sidecar", "host"] as const)(
     // Given
     const root = await mkdtemp(join(tmpdir(), "rebuild-agent-"));
     const socketPath = join(root, "upstream.sock");
-    const server = createServer((socket) =>
-      socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
+    const probe = spyOn(agentProbe, "probeSshAgent").mockResolvedValue({ identities: 0 });
+    const discover = spyOn(agentDiscovery, "discoverHostSshAgent").mockReturnValue(
+      Effect.succeed({ upstream: { _tag: "unix", path: socketPath, source: "explicit" }, identities: 0 }),
     );
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
     const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
@@ -77,11 +79,14 @@ test.each(["sidecar", "host"] as const)(
                 plan: selected,
                 root: selected.root,
                 app: { kind: "user", id: selected.id, root: selected.root },
-                landofile: literalTestLandofile({
-                  name: selected.name,
-                  services: {},
-                  sshAgent: { sidecar: mode === "sidecar", socket: socketPath },
-                }),
+                landofile: literalTestLandofile(
+                  {
+                    name: selected.name,
+                    services: {},
+                    sshAgent: { sidecar: mode === "sidecar", socket: socketPath },
+                  },
+                  selected.root,
+                ),
               },
               { scope },
             );
@@ -103,6 +108,7 @@ test.each(["sidecar", "host"] as const)(
             setup: () => Effect.void,
             getAgentSocket: (appId) => Effect.succeed({ appId, socketPath }),
           }),
+          Effect.provide(approvedAgentFixture(selected.root)),
           Effect.provide(harness.layer),
         ),
       );
@@ -128,7 +134,8 @@ test.each(["sidecar", "host"] as const)(
       expect(closed).toBe(1);
     } finally {
       startWorker.mockRestore();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      probe.mockRestore();
+      discover.mockRestore();
       await rm(root, { recursive: true, force: true });
       await rm(harness.userDataRoot, { recursive: true, force: true });
     }
@@ -166,13 +173,20 @@ test.each(["sidecar", "host"] as const)(
             plan: selected,
             root: selected.root,
             app: { kind: "user", id: selected.id, root: selected.root },
-            landofile: literalTestLandofile({
-              name: selected.name,
-              services: {},
-              sshAgent: { sidecar: mode === "sidecar" },
-            }),
+            landofile: literalTestLandofile(
+              {
+                name: selected.name,
+                services: {},
+                sshAgent: { sidecar: mode === "sidecar" },
+              },
+              selected.root,
+            ),
           },
-        ).pipe(Effect.result, Effect.provide(harness.layer)),
+        ).pipe(
+          Effect.result,
+          Effect.provide(approvedAgentFixture(selected.root)),
+          Effect.provide(harness.layer),
+        ),
       );
       // Then
       if (mode === "host") {
