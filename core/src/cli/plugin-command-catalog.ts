@@ -106,6 +106,7 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
   let freshRead: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }> | undefined;
   const appIndexRead = async (): Promise<AppCommandCacheReadResult | undefined> => {
     if (freshRead !== undefined) return freshRead;
+    const { context } = options;
     const env = context?.env ?? process.env;
     let roots: ReturnType<typeof resolveLandoRoots>;
     try {
