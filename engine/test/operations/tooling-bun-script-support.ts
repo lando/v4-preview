@@ -27,11 +27,16 @@ export const approvedScriptFixture = (root: string) => {
   );
 };
 
+interface FixtureScriptOutput {
+  readonly stdout: string | ReadableStream<Uint8Array>;
+  readonly stderr?: string | ReadableStream<Uint8Array>;
+  readonly exitCode?: number;
+  readonly finished?: Promise<number>;
+  readonly kill?: () => void;
+}
+
 const fakeScriptOutput = (
-  output: (
-    env: Readonly<Record<string, string | undefined>>,
-    args: readonly string[],
-  ) => { stdout: string; stderr?: string },
+  output: (env: Readonly<Record<string, string | undefined>>, args: readonly string[]) => FixtureScriptOutput,
 ) =>
   spyOn(Bun, "spawn").mockImplementation((argv, options) => {
     const scriptIndex = argv[1] === "--no-orphans" ? 2 : 1;
@@ -43,21 +48,36 @@ const fakeScriptOutput = (
       !basename(dirname(script)).startsWith("lando-approved-script-")
     )
       throw new Error("Unexpected spawn while recording fixture script output");
-    const pipe = (text: string) =>
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(text));
-          controller.close();
-        },
-      });
+    const pipe = (text: string | ReadableStream<Uint8Array>) =>
+      typeof text === "string"
+        ? new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(text));
+              controller.close();
+            },
+          })
+        : text;
     const result = output(options.env, argv.slice(scriptIndex + 1));
+    let exitCode = result.finished === undefined ? (result.exitCode ?? 0) : null;
+    const exited =
+      result.finished?.then((code) => {
+        exitCode = code;
+        return code;
+      }) ?? Promise.resolve(result.exitCode ?? 0);
     return {
       stdout: pipe(result.stdout),
       stderr: pipe(result.stderr ?? ""),
       stdin: undefined,
-      exitCode: 0,
+      get exitCode() {
+        return exitCode;
+      },
       signalCode: null,
-      exited: Promise.resolve(0),
+      exited,
+      kill:
+        result.kill ??
+        (() => {
+          throw new Error("Unexpected cancellation of script fixture");
+        }),
     } as ReturnType<typeof Bun.spawn>;
   });
 
