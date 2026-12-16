@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import type { ScratchAppError } from "@lando/sdk/errors";
 import type { AppPlanBase, BindMountPlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -69,7 +70,7 @@ export const rememberScratchInfrastructureMounts = Effect.fnUntraced(function* (
   const verify = managedRoot.verify.pipe(
     Effect.andThen(Effect.forEach(mounts, ({ sourcePin }) => sourcePin.verify, { discard: true })),
   );
-  yield* verify.pipe(Effect.mapError(() => failure));
+  yield* verify.pipe(mapFailures(() => failure));
   scratchInfrastructure.set(plan.metadata, {
     id: plan.id,
     root: plan.root,

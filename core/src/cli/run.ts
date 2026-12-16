@@ -548,7 +548,13 @@ const runCompiledCli = async (
           return;
         }
 
-        if (entry.id === "app:config" || entry.meta.bootstrap === "app") {
+        if (
+          entry.meta.bootstrap === "app" ||
+          entry.id === "app:config" ||
+          entry.id === "app:config:lint" ||
+          entry.id === "app:includes:update" ||
+          entry.id === "app:includes:verify"
+        ) {
           if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
             await reviewProject(split.globals);
         }

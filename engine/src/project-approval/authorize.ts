@@ -1,4 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
+import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
@@ -47,18 +48,19 @@ export const verifyProjectApprovalRoot = (canonicalRoot: string, items: HostAppr
   );
 
 /** Hold invocation-local receipts through discovery, then commit all verified grants in one mutation. */
-export const withProjectApprovalTransaction = <A, E, R>(work: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    if ((yield* PendingProjectApprovals) !== undefined) return yield* work;
-    const pending: NonNullable<typeof PendingProjectApprovals.Service> = { entries: [], checks: [] };
-    const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
-    if (pending.entries.length > 0) {
-      const store = yield* makeHostApprovalStore(yield* StateStore);
-      yield* Effect.forEach(pending.checks, (verify) => verify, { discard: true });
-      yield* store.commit(pending.entries);
-    }
-    return result;
-  });
+export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E, R>(
+  work: Effect.Effect<A, E, R>,
+) {
+  if ((yield* PendingProjectApprovals) !== undefined) return yield* work;
+  const pending: NonNullable<typeof PendingProjectApprovals.Service> = { entries: [], checks: [] };
+  const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
+  if (pending.entries.length > 0) {
+    const store = yield* makeHostApprovalStore(yield* StateStore);
+    yield* Effect.forEach(pending.checks, (verify) => verify, { discard: true });
+    yield* store.commit(pending.entries);
+  }
+  return result;
+});
 
 export const missingProjectApproval = (appRoot: string, items: HostApprovalRequiredError["items"]) =>
   new HostApprovalRequiredError({
@@ -134,5 +136,5 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
   yield* store.approve(record);
   yield* verify;
   const pending = yield* PendingProjectApprovals;
-  pending?.checks.push(verify.pipe(Effect.mapError(() => missingProjectApproval(canonicalRoot, items))));
+  pending?.checks.push(verify.pipe(mapFailures(() => missingProjectApproval(canonicalRoot, items))));
 });

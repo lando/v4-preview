@@ -6,6 +6,8 @@ import type { IncludeUpdateReport } from "@lando/core/cli/operations";
 
 import { AppIncludesUpdateResultSchema, renderIncludesUpdateResult } from "@lando/core/cli/operations";
 import { LandofileFormConflictError } from "@lando/core/errors";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
+import { sha256Hex } from "@lando/sdk/digest";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
@@ -283,15 +285,14 @@ describe("lando app:includes:update (source dispatch)", () => {
         join(dir, ".lando.base.yml"),
         "name: mixed-app\nincludes:\n  - source: github:acme/base\n    path: fragment.yml\n",
       );
-      await writeFile(
-        join(dir, ".lando.ts"),
-        [
-          "export default {",
-          '  includes: [{ source: "github:acme/canonical", path: "fragment.yml" }],',
-          "};",
-          "",
-        ].join("\n"),
-      );
+      const tsFile = join(dir, ".lando.ts");
+      const tsSource = [
+        "export default {",
+        '  includes: [{ source: "github:acme/canonical", path: "fragment.yml" }],',
+        "};",
+        "",
+      ].join("\n");
+      await writeFile(tsFile, tsSource);
       const cloneUrls: string[] = [];
       const git: GitTransport = {
         fetch: async ({ url, dest }) => {
@@ -303,7 +304,19 @@ describe("lando app:includes:update (source dispatch)", () => {
       };
       await withUserCacheRoot(join(dir, ".cache"), async () => {
         const report = await Effect.runPromise(
-          appIncludesUpdate({ cwd: dir, deps: { git } }).pipe(Effect.provide(testStateStoreLayer)),
+          appIncludesUpdate({ cwd: dir, deps: { git } }).pipe(
+            Effect.provide(testStateStoreLayer),
+            Effect.provideService(AuthorizeProjectTypeScript, (root, source) =>
+              Effect.sync(() => {
+                expect({ root, ...source }).toEqual({
+                  root: dir,
+                  filePath: tsFile,
+                  digest: sha256Hex(tsSource),
+                });
+                return tsSource;
+              }),
+            ),
+          ),
         );
 
         expect(report.entries.map((entry) => entry.source).sort()).toEqual([
