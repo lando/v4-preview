@@ -13,7 +13,12 @@ import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/error
 import { CommandStop, type CommandStopShape, HostEnvironment, RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
-import type { McpAppGeneration, McpAppGenerationsShape, McpGenerationCommand } from "./apps";
+import type {
+  McpAppGeneration,
+  McpAppGenerationFailure,
+  McpAppGenerationsShape,
+  McpGenerationCommand,
+} from "./apps";
 import {
   type McpAllowPolicy,
   type McpOwnershipFacts,
@@ -94,11 +99,28 @@ export const selectCallOwner = Effect.fnUntraced(function* (
       return knownOwner satisfies never;
   }
   if (!authorizable) return yield* Effect.fail(mcpToolNotAllowedError(toolId, session.deps));
-  const leased = yield* Effect.exit(
-    session.catalog.refresh(
-      Effect.map(Scope.provide(session.apps.acquire(call.cwd), call.scope), (generation) => ({ generation })),
-    ),
-  );
+  const appNeutral =
+    knownOwner?.kind === "command" &&
+    knownOwner.plugin === undefined &&
+    knownOwner.spec.appIndependent === true
+      ? session.apps.appNeutral
+      : undefined;
+  const lease: Effect.Effect<
+    { readonly generation: McpAppGeneration; readonly publication?: McpToolPublication },
+    McpAppGenerationFailure,
+    OperationDiscovery
+  > =
+    appNeutral === undefined
+      ? session.catalog.refresh(
+          Effect.map(Scope.provide(session.apps.acquire(call.cwd), call.scope), (generation) => ({
+            generation,
+          })),
+        )
+      : Effect.map(Scope.provide(appNeutral(call.cwd), call.scope), (generation) => ({
+          generation,
+        }));
+  const leased = yield* Effect.exit(lease);
+
   if (leased._tag === "Failure") {
     if (Cause.hasInterruptsOnly(leased.cause)) return yield* Effect.interrupt;
     return {
@@ -108,7 +130,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
     };
   }
   const { generation, publication } = leased.value;
-  call.published(generation.key, publication);
+  if (publication !== undefined) call.published(generation.key, publication);
   const ownership = session.catalog.ownership();
   const sessionOwner = selectMcpOwners<McpCommandEntry>(
     [session.sessionOwners.get(toolId), session.catalog.toolingOwner(toolId)],

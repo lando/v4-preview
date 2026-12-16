@@ -17,7 +17,9 @@ export const RecipeInitPreviewSchema = Schema.Struct({
 });
 export const RecipeReadinessFields = {
   initializable: Schema.Literal(true),
-  readiness: Schema.Literals(["requires-input", "ready", "conflict"]),
+  readiness: Schema.Literals(["requires-input", "ready", "conflict"]).annotate({
+    description: "Preparation only; the generated Landofile is not linted here.",
+  }),
   missingAnswers: Schema.Array(Schema.String),
   historyEligible: Schema.Boolean,
   preview: Schema.optionalKey(RecipeInitPreviewSchema),

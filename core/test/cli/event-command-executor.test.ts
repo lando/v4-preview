@@ -1,21 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { bundledPluginModules } from "@lando/engine/composition";
 import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
 import { withResolvedCwd } from "@lando/landofile/app-resolution";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { annotateFailureRole, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, PluginManifest, ProviderId } from "@lando/sdk/schema";
 import {
   CommandStop,
   EnvironmentValueResolver,
@@ -23,6 +26,7 @@ import {
   type EventServiceShape,
   InteractionService,
   type LandoEvent,
+  PathsService,
   ProcessRunner,
   type ProcessSpawnOptions,
   Renderer,
@@ -39,12 +43,14 @@ import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effe
 import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Args, Flags } from "../../src/cli/spec/metadata.ts";
+import { hostPlugins } from "../../src/recipes/candidate-lint.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
@@ -1748,3 +1754,242 @@ const yieldInvocation = (commandId: string, cwd: string) =>
       cwd,
     }),
   );
+
+test("an event step validates a recipe in its step directory, never with the parent app's plugins", async () => {
+  // Given a step directory holding an app whose local plugin records any import, and a parent
+  // runtime without a plugin registry, so the step cannot borrow one
+  const root = await mkdtemp(join(tmpdir(), "event-recipe-validate-"));
+  try {
+    const app = join(root, "app");
+    const plugin = join(app, ".lando", "plugins", "local-plugin");
+    const marker = join(root, "imported");
+    const manifest = { name: "@example/local-plugin", version: "1.0.0", api: 4, entry: "index.ts" };
+    await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(
+      join(plugin, "index.ts"),
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "imported");\nexport default {};\n`,
+    );
+    await Bun.write(
+      join(app, ".lando", "plugins", "registry.json"),
+      JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path: plugin } }),
+    );
+    await Bun.write(
+      join(root, "small", "recipe.yml"),
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n",
+    );
+    const harness = makeHarness();
+    const paths = makeLandoPaths({
+      userDataRoot: join(root, "data"),
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const executor = makeEventCommandExecutor(harness.context.pipe(Context.add(PathsService, paths)), [
+      builtInEntryForSpec(metaRecipesValidateSpec),
+    ]);
+
+    // When the step validates the recipe
+    const result = await Effect.runPromise(
+      executor.run({
+        command: "meta:recipes:validate",
+        flags: {},
+        args: { path: join(root, "small") },
+        argv: [],
+        cwd: app,
+      }),
+    );
+
+    // Then the step directory's Landofile is the destination and the app's plugin never loaded
+    const presented = harness.presentation.join("\n");
+    expect(result.exitCode).toBe(0);
+    expect(presented).toContain("readiness: conflict");
+    expect(presented).toContain(join(app, ".lando.yml"));
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("an event step inside an app generation validates with the host's plugins, not the app's", async () => {
+  // Given an app generation's context: a manifest resolution and plugin graph that select an
+  // app-local plugin contributing the service type the recipe uses
+  const root = await mkdtemp(join(tmpdir(), "event-recipe-generation-"));
+  try {
+    const app = join(root, "app");
+    const plugin = join(app, ".lando", "plugins", "local-plugin");
+    const marker = join(root, "imported");
+    const manifest = {
+      name: "@example/local-plugin",
+      version: "1.0.0",
+      api: 4,
+      entry: "index.ts",
+      contributes: { serviceTypes: ["app-thing"] },
+    };
+    await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(
+      join(plugin, "index.ts"),
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "imported");\nexport default {};\n`,
+    );
+    await Bun.write(
+      join(app, ".lando", "plugins", "registry.json"),
+      JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path: plugin } }),
+    );
+    await Bun.write(
+      join(root, "small", "recipe.yml"),
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: app-thing\n",
+    );
+    const resolution = await Effect.runPromise(
+      resolvePluginManifests({ bundled: [], directories: [], cwd: app }),
+    );
+    expect(resolution.plugins.map(({ manifest }) => String(manifest.name))).toContain(manifest.name);
+    const host = await Effect.runPromise(hostPlugins);
+    const appPlugin = {
+      source: "app" as const,
+      manifest: Schema.decodeUnknownSync(PluginManifest)(manifest),
+    };
+    const graph = PluginContributionGraph.of({
+      plugins: [...host.plugins, appPlugin],
+      globalPlugins: host.plugins,
+      certificateAuthorities: host.certificateAuthorities,
+      commands: [],
+      hostContext: Context.empty(),
+    });
+    const harness = makeHarness();
+    const paths = makeLandoPaths({
+      userDataRoot: join(root, "data"),
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const context = harness.context.pipe(
+      Context.add(PathsService, paths),
+      Context.add(PluginManifestResolution, resolution),
+      Context.add(PluginContributionGraph, graph),
+    );
+    const executor = makeEventCommandExecutor(context, [builtInEntryForSpec(metaRecipesValidateSpec)]);
+
+    // When an event step validates the recipe from the app directory
+    const result = await Effect.runPromise(
+      executor.run({
+        command: "meta:recipes:validate",
+        flags: {},
+        args: { path: join(root, "small") },
+        argv: [],
+        cwd: app,
+      }),
+    );
+
+    // Then the app's service type is unknown to the lint and its plugin never loaded
+    const presented = harness.presentation.join("\n");
+    expect(result.exitCode).toBe(1);
+    expect(presented).toContain("services.web.type");
+    expect(presented).toContain("app-thing");
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("an app that shadows a user plugin's certificate authority does not change an event step's verdict", async () => {
+  // Given a user plugin that contributes a default certificate authority, an app plugin of the same
+  // name that contributes none, and a recipe whose service asks for certificates
+  const root = await mkdtemp(join(tmpdir(), "event-recipe-ca-"));
+  try {
+    const data = join(root, "data");
+    const app = join(root, "app");
+    const plugin = async (directory: string, contributes: object) => {
+      const manifest = { name: "@example/ca", version: "1.0.0", api: 4, entry: "index.ts", contributes };
+      await Bun.write(join(directory, "ca", "package.json"), JSON.stringify({ landoPlugin: manifest }));
+      await Bun.write(join(directory, "ca", "index.ts"), "export default {};\n");
+      await Bun.write(
+        join(directory, "registry.json"),
+        JSON.stringify({
+          [manifest.name]: { name: manifest.name, version: "1.0.0", path: join(directory, "ca") },
+        }),
+      );
+    };
+    await plugin(join(data, "plugins"), {
+      certificateAuthorities: [
+        { id: "example-ca", module: "./ca.ts", defaultFor: { platform: ["darwin", "linux", "win32"] } },
+      ],
+    });
+    await plugin(join(app, ".lando", "plugins"), {});
+    await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(
+      join(root, "tls", "recipe.yml"),
+      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      certs: true\n",
+    );
+    const paths = makeLandoPaths({
+      userDataRoot: data,
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const graph = await Effect.runPromise(
+      Effect.scoped(
+        Layer.build(
+          PluginContributionGraph.layer<never>(
+            {
+              layers: [],
+              manifests: [],
+              discovery: { bundled: true, system: false, user: true, app: true, disable: [] },
+              externalImports: true,
+              cwd: app,
+            },
+            bundledPluginModules(),
+          ),
+        ),
+      ).pipe(
+        Effect.map((context) => Context.get(context, PluginContributionGraph)),
+        Effect.provideService(PathsService, paths),
+      ),
+    );
+    expect(graph.plugins.find(({ manifest }) => manifest.name === "@example/ca")?.source).toBe("app");
+    const harness = makeHarness();
+    const executor = makeEventCommandExecutor(
+      harness.context.pipe(Context.add(PathsService, paths), Context.add(PluginContributionGraph, graph)),
+      [builtInEntryForSpec(metaRecipesValidateSpec)],
+    );
+
+    // When an event step in the app and the CLI in the same directory validate the recipe
+    const step = await Effect.runPromise(
+      executor.run({
+        command: "meta:recipes:validate",
+        flags: {},
+        args: { path: join(root, "tls") },
+        argv: [],
+        cwd: app,
+      }),
+    );
+    const cli = Bun.spawn(
+      [
+        process.execPath,
+        resolve(import.meta.dirname, "../../bin/lando.ts"),
+        "meta",
+        "recipes",
+        "validate",
+        join(root, "tls"),
+      ],
+      {
+        cwd: app,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          LANDO_USER_DATA_ROOT: data,
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+        },
+      },
+    );
+    const [cliCode, cliText] = await Promise.all([cli.exited, new Response(cli.stdout).text()]);
+
+    // Then both see the user plugin's authority beside the bundled one: the same verdict
+    const presented = harness.presentation.join("\n");
+    expect(cliCode).toBe(1);
+    expect(cliText).toContain("Multiple certificate authorities declare defaultFor");
+    expect(step.exitCode).toBe(1);
+    expect(presented).toContain("Multiple certificate authorities declare defaultFor");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);

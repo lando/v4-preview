@@ -9,7 +9,7 @@ import { rejectComposeKeys } from "./compose/rejections.ts";
 import { withoutIncludeConditions } from "./include-condition-shape.ts";
 import type { ProjectIncludeReader } from "./include-context.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
-import { type PresentLandofileLayer, presentLandofileLayers } from "./layers.ts";
+import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
@@ -19,6 +19,7 @@ import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import { materializeLandofileLayer } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
+import type { LandofileReplacement } from "./replacement.ts";
 import { prepareLandofileContent, prepareLandofileSource, prepareLandofileValue } from "./source.ts";
 import { detectTemplateDirective } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
@@ -40,15 +41,34 @@ const sourceDocument = (
 const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
   inputs?: Pick<LandofileEvaluationInputs, "templates">,
-  selection?: { readonly layers: readonly PresentLandofileLayer[]; readonly contained: boolean },
+  selection?: {
+    readonly layers: readonly PresentLandofileLayer[];
+    readonly contained: boolean;
+    readonly replacement?: LandofileReplacement;
+  },
 ) {
   const context = yield* loadContext(appRoot, inputs?.templates.context?.env);
+  // A copied workspace never reads outside itself. A candidate keeps the host's load policy: its
+  // reader refuses any path outside the candidate, so the policy only decides what is a finding.
   const runtime = selection?.contained
-    ? { ...context, policy: { ...context.policy, allowOutsideRoot: false }, contained: true }
+    ? {
+        ...context,
+        policy:
+          selection.replacement === undefined
+            ? { ...context.policy, allowOutsideRoot: false }
+            : context.policy,
+        contained: true,
+      }
     : context;
   const layers = selection?.layers ?? (yield* presentLandofileLayers(appRoot));
   const results = yield* Effect.forEach(layers, (layer) =>
-    prepareLandofileSource(layer.filePath, { ...runtime, layer: layer.layer }, inputs).pipe(
+    prepareLandofileSource(
+      layer.filePath,
+      { ...runtime, layer: layer.layer },
+      selection?.replacement?.targetFile === layer.filePath
+        ? { templates: inputs?.templates ?? { modules: [] }, sourceReplacement: selection.replacement }
+        : inputs,
+    ).pipe(
       Effect.result,
       Effect.map((result) => ({ layer, result })),
     ),
@@ -88,6 +108,21 @@ export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(f
   if (acquired.runtime.recorder !== undefined)
     yield* finishLoadStage(join(appRoot, ".lando.yml"), acquired.runtime.recorder);
   return acquired;
+});
+
+/** Acquire only a candidate canonical Landofile from its replacement bytes; no other layer is read. */
+export const inspectLandofileCandidate = Effect.fn("Landofile.inspectCandidate")(function* (
+  candidate: LandofileReplacement,
+  inputs?: Pick<LandofileRuntimeInputs, "templates">,
+) {
+  const canonical = landofileLayerPaths(candidate.appRoot).find(({ layer }) => layer === "canonical");
+  if (canonical === undefined || canonical.yamlPath !== candidate.targetFile)
+    return yield* Effect.die("A Landofile candidate must replace the canonical YAML layer.");
+  return yield* acquireRootSources(candidate.appRoot, inputs, {
+    layers: [{ ...canonical, filePath: canonical.yamlPath }],
+    contained: true,
+    replacement: candidate,
+  });
 });
 
 export const inspectLandofileRootLayers = Effect.fn("Landofile.inspectLayers")(function* (

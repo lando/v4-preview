@@ -23,6 +23,8 @@ export interface McpCommandSpec {
   readonly summary: string;
   readonly description?: string;
   readonly mcpAllowed?: boolean;
+  /** Runs on host services, never in an app's generation: its result never depends on app plugins. */
+  readonly appIndependent?: true;
   readonly bindInput?: (input: McpRunInput) => Effect.Effect<McpRunInput, unknown>;
   readonly flags?: Readonly<Record<string, unknown>>;
   readonly args?: Readonly<Record<string, unknown>>;

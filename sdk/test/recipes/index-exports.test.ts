@@ -28,6 +28,7 @@ test("recipes exports every public helper", () => {
       "sameRecipeFamily",
       "sameRecipeVersion",
       "selectMigrationPath",
+      "selectedRecipeConfig",
       "validateLandofileRecipeProvenance",
       "validateMigrationChain",
       "validateOptionValues",

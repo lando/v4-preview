@@ -15,6 +15,7 @@ import type {
 import { bunShellFrontMatterCoordinates, inspectBunShellScriptFrontMatter } from "./bun-sh-frontmatter.ts";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { normalizeBunShellScript } from "./bun-sh-metadata.ts";
+import { mountedFileBytes } from "./candidate-root.ts";
 import { knownCoordinates } from "./source-coordinates.ts";
 
 /** Drop each invalid top-level key so the remaining fields can be normalized together. */
@@ -161,7 +162,10 @@ export const scriptServiceProblem = (
 
 export const readScriptContent = (path: string) =>
   Effect.tryPromise({
-    try: () => readFile(path, "utf-8"),
+    try: async () => {
+      const mounted = mountedFileBytes(path);
+      return mounted === undefined ? await readFile(path, "utf-8") : new TextDecoder().decode(mounted);
+    },
     catch: (cause) =>
       new BunShellScriptFrontMatterError({
         message: `Failed to read .bun.sh script at ${path}: ${causeMessage(cause)}`,

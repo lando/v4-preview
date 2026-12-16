@@ -7,6 +7,7 @@ import type { ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
+import { type PlanningInputUnavailableError, requireOfferedInput } from "./input-availability.ts";
 
 type EnvFileInput = {
   readonly appRoot: string;
@@ -24,7 +25,7 @@ type LoadedEnvFiles = {
 
 const loadEnvFiles = Effect.fnUntraced(function* (
   input: EnvFileInput,
-): Effect.fn.Return<LoadedEnvFiles, LandofileValidationError> {
+): Effect.fn.Return<LoadedEnvFiles, LandofileValidationError | PlanningInputUnavailableError> {
   if (input.envFiles.length === 0) return { environment: {}, inputs: [] };
   if (input.fileSystem === undefined) {
     return yield* Effect.fail(
@@ -46,6 +47,13 @@ const loadEnvFiles = Effect.fnUntraced(function* (
   const inputs: Array<{ readonly source: string; readonly hash: string }> = [];
   for (const [index, authoredPath] of input.envFiles.entries()) {
     const source = resolve(input.appRoot, authoredPath);
+    yield* requireOfferedInput({
+      what: "Env file",
+      declaredBy: input.readContext,
+      path: [...input.issuePath, index],
+      authoredPath,
+      resolvedPath: source,
+    });
     const content = yield* input.fileSystem.readText(source).pipe(
       mapFailures(
         (cause) =>
@@ -88,7 +96,7 @@ export const loadTopLevelEnvFiles = (input: {
   readonly appRoot: string;
   readonly envFiles: ReadonlyArray<string>;
   readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
-}): Effect.Effect<LoadedEnvFiles, LandofileValidationError> =>
+}): Effect.Effect<LoadedEnvFiles, LandofileValidationError | PlanningInputUnavailableError> =>
   loadEnvFiles({
     ...input,
     owner: "The Landofile",
@@ -106,7 +114,7 @@ export const loadServiceEnvFiles = (input: {
     readonly environment: import("@lando/sdk/schema").Environment | undefined;
     readonly inputs: LoadedEnvFiles["inputs"];
   },
-  LandofileValidationError
+  LandofileValidationError | PlanningInputUnavailableError
 > =>
   loadEnvFiles({
     appRoot: input.appRoot,

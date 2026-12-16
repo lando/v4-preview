@@ -70,7 +70,9 @@ export const resolveLandofileLoadExpressions = (
 ): Effect.Effect<ResolvedLandofileLoadExpressions, ResolveLandofileLoadExpressionError> =>
   Effect.try({
     try: () => {
-      const session = new LandofileFileSession(options.source, options.policy);
+      const session = new LandofileFileSession(options.source, options.policy, undefined, (path) =>
+        options.recorder?.refusedReads.add(path),
+      );
       const pendingSites: ParsedPendingSite[] = [];
       const valueContext = {
         filePath: options.source.sourcePath,

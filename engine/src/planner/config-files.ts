@@ -6,6 +6,7 @@ import { validationIssue } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Predicate } from "effect";
 import { bindSource } from "./authored-mount-entry.ts";
+import { type PlanningInputUnavailableError, requireOfferedInput } from "./input-availability.ts";
 
 type ComposeConfigFileInput = {
   readonly name: string;
@@ -38,7 +39,10 @@ export const loadComposeConfigFiles = Effect.fn("AppPlanner.loadComposeConfigs")
   readonly landofile: LandofileShape;
   readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly capabilities: ProviderCapabilities;
-}): Effect.fn.Return<ReadonlyArray<ComposeConfigFileInput>, LandofileValidationError> {
+}): Effect.fn.Return<
+  ReadonlyArray<ComposeConfigFileInput>,
+  LandofileValidationError | PlanningInputUnavailableError
+> {
   const definitions = input.landofile.configs ?? {};
   const grants = grantSources(input.landofile);
   if (Object.keys(definitions).length === 0 && grants.length === 0) return [];
@@ -118,6 +122,13 @@ export const loadComposeConfigFiles = Effect.fn("AppPlanner.loadComposeConfigs")
       );
     }
     const source = bindSource(definition.file, input.appRoot);
+    yield* requireOfferedInput({
+      what: "Compose config file",
+      declaredBy: `for configs.${name}`,
+      path: ["configs", name, "file"],
+      authoredPath: definition.file,
+      resolvedPath: source,
+    });
     const content = yield* input.fileSystem.readText(source).pipe(
       mapFailures(
         (cause) =>

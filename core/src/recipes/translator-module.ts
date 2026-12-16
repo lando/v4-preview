@@ -2,7 +2,7 @@
  * In-process plugin module for the bundled `recipe` config translator.
  *
  * Built by the private init pipeline and injected through
- * `ConfigTranslatorRegistryLayer.layerWith([module])`; not a separate workspace package.
+ * `ConfigTranslatorRegistryLayer.layerOf([module])`; not a separate workspace package.
  */
 
 import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";

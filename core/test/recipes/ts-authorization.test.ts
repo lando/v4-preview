@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, RuntimeCwd } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { recipeInspectionOptions } from "../../src/cli/commands/recipe-ts-authorization";
 import { makeTestInteractionService } from "../../src/testing/interaction";
@@ -32,6 +32,7 @@ test.each([
   const options = await Effect.runPromise(
     recipeInspectionOptions(input).pipe(
       Effect.provideService(InteractionService, { ...service, isInteractive: Effect.succeed(interactive) }),
+      Effect.provideService(RuntimeCwd, "/workspace"),
     ),
   );
   expect(options.recipeTsConsent).toMatchObject(expected);

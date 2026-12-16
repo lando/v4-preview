@@ -237,7 +237,7 @@ export class PluginContributionGraph extends Context.Service<
         const graph: PluginContributionGraphShape = {
           plugins: merged,
           globalPlugins,
-          certificateAuthorities: [...rawCandidates, ...manifestCandidates(merged)],
+          certificateAuthorities: [...rawCandidates, ...pluginCertificateAuthorities(merged)],
           commands: resolvedCommands.commands,
           diagnostics: [...diagnostics, ...resolvedCommands.diagnostics].slice(0, 100),
           hostContext: rawContext,
@@ -326,7 +326,18 @@ const validateResolvedPlugin = (
   }));
 };
 
-const manifestCandidates = (
+/**
+ * The authorities every app on the host shares: the host-injected ones, then those the global
+ * selection's plugins contribute, never the winners an app's own plugins displace.
+ */
+export const globalCertificateAuthorities = (
+  graph: Pick<PluginContributionGraphShape, "certificateAuthorities" | "globalPlugins">,
+): ReadonlyArray<GraphCertificateAuthorityCandidate> => [
+  ...graph.certificateAuthorities.filter(({ acquisition }) => acquisition.kind === "service"),
+  ...pluginCertificateAuthorities(graph.globalPlugins),
+];
+
+export const pluginCertificateAuthorities = (
   plugins: ReadonlyArray<LoadedPluginContribution>,
 ): ReadonlyArray<GraphCertificateAuthorityCandidate> =>
   plugins.flatMap((plugin) =>

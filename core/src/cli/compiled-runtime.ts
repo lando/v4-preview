@@ -165,7 +165,9 @@ export const runCompiledCommand = <A, E, R, RE>(
     options.preCommand === true ||
     options.customRuntime === true ||
     spec?.bootstrap === undefined ||
-    spec.skipBootstrapPromotion === true
+    spec.skipBootstrapPromotion === true ||
+    // Promotion builds the `commands` tier, which discovers the app in the directory.
+    spec.appIndependent === true
       ? runtime
       : resolveCompiledCommandRuntime(
           commandId,
