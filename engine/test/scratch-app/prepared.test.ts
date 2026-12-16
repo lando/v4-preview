@@ -838,7 +838,7 @@ test.each([
                           },
                         },
                       };
-                    }),
+                    }).pipe(Effect.map((built) => ({ plan: built, artifacts: new Map() }))),
                 }),
               )
             : runtime;

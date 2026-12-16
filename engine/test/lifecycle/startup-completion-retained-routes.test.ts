@@ -69,7 +69,7 @@ const completeSelected = (policy: "selected" | "selected-start", router: typeof 
     publish: (event: LandoEvent) => Effect.sync(() => void events.push(event)),
   };
   const builds = BuildOrchestrator.of({
-    build: (built) => Effect.succeed(built),
+    build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
     buildApp: () => Effect.void,
   });
   const provider: RuntimeProviderShape = {
