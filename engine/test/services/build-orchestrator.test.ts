@@ -2240,17 +2240,27 @@ describe("BuildOrchestratorLayer.layer", () => {
     });
   });
 
+  const outcomeBuiltService: ServicePlan = makeServicePlanFixture({
+    ...web,
+    artifact: { kind: "ref", ref: "node:22" },
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [{ id: "artifact:1", phase: "build", command: ["sh", "-c", "true"] }],
+      },
+    },
+  });
+  const outcomeProvider = {
+    ...TestRuntimeProvider,
+    capabilities: { ...TestRuntimeProvider.capabilities, artifactBuild: true, artifactPull: true },
+    pullArtifact: (spec: ArtifactPullSpec) =>
+      Effect.succeed({ providerId, ref: spec.ref, digest: "sha256:referenced" }),
+    buildArtifact: () =>
+      Effect.succeed({ providerId, ref: "example.local/built-web:1", digest: "sha256:built" }),
+  };
+
   test("reports built, reused, and referenced artifact outcomes with progress from the same outcome", async () => {
     await withTempUserRoots(async () => {
-      const builtService: ServicePlan = makeServicePlanFixture({
-        ...web,
-        artifact: { kind: "ref", ref: "node:22" },
-        extensions: {
-          "@lando/core/service-features": {
-            buildSteps: [{ id: "artifact:1", phase: "build", command: ["sh", "-c", "true"] }],
-          },
-        },
-      });
+      const builtService = outcomeBuiltService;
       const referencedService: ServicePlan = makeServicePlanFixture({
         ...db,
         artifact: { kind: "ref", ref: "redis:7" },
@@ -2263,18 +2273,6 @@ describe("BuildOrchestratorLayer.layer", () => {
         },
         primaryService: plan.primaryService,
       });
-      const provider = {
-        ...TestRuntimeProvider,
-        capabilities: {
-          ...TestRuntimeProvider.capabilities,
-          artifactBuild: true,
-          artifactPull: true,
-        },
-        pullArtifact: (spec: ArtifactPullSpec) =>
-          Effect.succeed({ providerId, ref: spec.ref, digest: "sha256:referenced" }),
-        buildArtifact: () =>
-          Effect.succeed({ providerId, ref: "example.local/built-web:1", digest: "sha256:built" }),
-      };
       const observed = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -2287,7 +2285,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             const secondEvents = [...(yield* Queue.clear(queue))];
             return { first, second, firstEvents, secondEvents };
           }),
-        ).pipe(Effect.provide(layer(provider))),
+        ).pipe(Effect.provide(layer(outcomeProvider))),
       );
       const summary = (
         events: ReadonlyArray<{ readonly _tag: string; readonly [key: string]: unknown }>,
@@ -2325,28 +2323,12 @@ describe("BuildOrchestratorLayer.layer", () => {
 
   test("keeps built when an earlier step of the same invocation built the image activation reuses", async () => {
     await withTempUserRoots(async () => {
-      const builtService: ServicePlan = makeServicePlanFixture({
-        ...web,
-        artifact: { kind: "ref", ref: "node:22" },
-        extensions: {
-          "@lando/core/service-features": {
-            buildSteps: [{ id: "artifact:1", phase: "build", command: ["sh", "-c", "true"] }],
-          },
-        },
-      });
+      const builtService = outcomeBuiltService;
       const desired: AppPlan = makeAppPlanFixture({
         ...plan,
         services: { [builtService.name]: builtService },
         primaryService: plan.primaryService,
       });
-      const provider = {
-        ...TestRuntimeProvider,
-        capabilities: { ...TestRuntimeProvider.capabilities, artifactBuild: true, artifactPull: true },
-        pullArtifact: (spec: ArtifactPullSpec) =>
-          Effect.succeed({ providerId, ref: spec.ref, digest: "sha256:referenced" }),
-        buildArtifact: () =>
-          Effect.succeed({ providerId, ref: "example.local/built-web:1", digest: "sha256:built" }),
-      };
       const result = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -2361,7 +2343,7 @@ describe("BuildOrchestratorLayer.layer", () => {
               }),
             );
           }),
-        ).pipe(Effect.provide(layer(provider))),
+        ).pipe(Effect.provide(layer(outcomeProvider))),
       );
 
       expect(result.early.artifacts.get(String(builtService.name))?.outcome).toBe("built");

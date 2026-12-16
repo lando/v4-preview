@@ -1608,7 +1608,7 @@ describe("Landofile events on applied-state teardown", () => {
           Layer.succeed(
             BuildOrchestrator,
             BuildOrchestrator.of({
-              build: (plan) => Effect.succeed({ plan: plan, artifacts: new Map() }),
+              build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
               buildApp: () => Effect.void,
             }),
           ),

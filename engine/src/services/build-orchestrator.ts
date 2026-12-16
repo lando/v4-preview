@@ -183,22 +183,17 @@ export const layer = Layer.effect(
             concurrency: 1,
           }).pipe(Effect.map((waves) => waves.flat()));
           const realized = new Map<string, ServicePlan>();
-          const targetOutcomes = new Map<string, StartedServiceArtifact>();
-          for (const { service, buildKey, artifact } of built) {
+          for (const { service, buildKey, outcome } of built) {
             realized.set(service.name, service);
-            targetOutcomes.set(String(service.name), artifact);
-            artifacts.set(String(service.name), artifact);
+            artifacts.set(service.name, outcome);
             operationKeys?.set(service.name, buildKey);
           }
           for (const service of Object.values(plan.services)) {
-            const name = String(service.name);
-            if (targetOutcomes.has(name)) continue;
+            if (realized.has(service.name)) continue;
             const source = buildPrepareJobConsumer(service) ?? derivedServiceSource(service);
-            const inherited =
-              source === undefined
-                ? undefined
-                : (targetOutcomes.get(source) ?? (realized.has(source) ? artifacts.get(source) : undefined));
-            if (inherited !== undefined) artifacts.set(name, inherited);
+            if (source === undefined || !realized.has(source)) continue;
+            const inherited = artifacts.get(source);
+            if (inherited !== undefined) artifacts.set(service.name, inherited);
           }
           const services = withSharedArtifacts(plan.services, realized);
           if (built.some((entry) => entry.dispatched))

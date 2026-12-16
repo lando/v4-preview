@@ -14,7 +14,6 @@ import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
-import { ArtifactOutcomesRef } from "../services/build-artifact-outcomes.ts";
 import {
   type PreparedDebuggerOverlay,
   prepareDebuggerOverlay,
@@ -91,7 +90,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const preparedOverlays = apply.preparedOverlays ?? (yield* prepareDebuggerOverlay(selectedPlan));
   let recordedPlan = apply.recordedPlan ?? plan;
-  const artifacts = (yield* ArtifactOutcomesRef) ?? new Map<string, StartedServiceArtifact>();
+  const artifacts = new Map<string, StartedServiceArtifact>();
   const changes = new Map<string, ServiceContainerChange>();
   const credentialUnready = new Set<ServiceName>();
   const credentials: NonNullable<

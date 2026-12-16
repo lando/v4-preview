@@ -166,7 +166,17 @@ services:
     type: redis
 ```
 
-On a fresh runtime, `lando start` reports `cache image ready` for Redis and `Built app` for Node. With `--format=json`, each service in `result.servicesStarted` carries an `artifact` object with the resolved `ref`, optional `digest`, and `outcome`: `built` when this start built the image, `reused` when it validated an image Lando built earlier, and `referenced` when the service runs its supplied image without an image build. Starting again reports `reused` for Node and `referenced` for Redis. To see which Redis image Lando used, run `lando logs --build --service cache` and look for `Using image`. If you add a `build.artifact` step to `cache`, Lando builds that image too.
+On a fresh runtime, `lando start` reports `cache image ready` for Redis and `Built app` for Node. To see which Redis image Lando used, run `lando logs --build --service cache` and look for `Using image`. If you add a `build.artifact` step to `cache`, Lando builds that image too.
+
+With `--format=json`, look for `artifact` on each entry in `result.servicesStarted`. When Lando resolves the image during this command, it reports the image reference (`ref`), the content digest if known (`digest`), and the `outcome`:
+
+| Outcome | What Lando did |
+| --- | --- |
+| `built` | Built the image during this command. |
+| `reused` | Checked that an image Lando built earlier was still available and used it again. |
+| `referenced` | Used the supplied or published image without building it, whether it pulled the image or found it locally. |
+
+If nothing changes and both images are still available, the next start reports `reused` for Node and `referenced` for Redis.
 
 ## When a step runs again
 

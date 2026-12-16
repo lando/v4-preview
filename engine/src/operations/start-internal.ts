@@ -561,8 +561,10 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
     reusePolicy: "exact",
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
-      const built = yield* withBuildProvider(builds.build(applyPlan, execution.buildOptions), provider);
-      const builtPlan = built.plan;
+      const { plan: builtPlan, artifacts } = yield* withBuildProvider(
+        builds.build(applyPlan, execution.buildOptions),
+        provider,
+      );
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       return yield* withGlobalConsumerAdmission(
         {
@@ -610,7 +612,7 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
               options,
               initial: launch.initial,
               applyOutcome: launch.applyOutcome,
-              artifacts: built.artifacts,
+              artifacts,
               ...(execution.forceAppBuild === undefined ? {} : { forceAppBuild: execution.forceAppBuild }),
             });
             return {

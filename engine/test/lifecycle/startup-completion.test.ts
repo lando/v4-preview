@@ -154,7 +154,7 @@ test.each([...policies, "forced-user-start" as const, "forced-selected" as const
         }),
     };
     const builds = BuildOrchestrator.of({
-      build: (plan) => Effect.succeed({ plan: plan, artifacts: new Map() }),
+      build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
       buildApp: (plan, options) =>
         Effect.sync(() => {
           expect(Object.keys(plan.services)).toEqual(

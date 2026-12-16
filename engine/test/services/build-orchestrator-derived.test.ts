@@ -82,11 +82,13 @@ test("a cold worker-only build records the source image without adding the sourc
       provenance: { derivedFrom: "web" },
       artifact: { kind: "ref", origin: "build", ref: requests[0]?.ref, digest: "sha256:build-1" },
     });
-    expect(built.artifacts.get(String(worker.name))).toMatchObject({
+    const builtRef = requests[0]?.ref;
+    if (builtRef === undefined) throw new TypeError("expected a build request");
+    expect(built.artifacts.get(String(worker.name))).toEqual({
+      ref: builtRef,
       digest: "sha256:build-1",
       outcome: "built",
     });
-    expect(built.artifacts.get(String(worker.name))?.ref).toBe(requests[0]?.ref);
   }));
 
 test("refresh builds the selected source once for every worker, even when listed last", () =>
