@@ -1,5 +1,5 @@
-import { serviceUrlReads } from "@lando/landofile/compiled-sites";
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
+import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import {
   type EndpointPlan,
   type ParsedPendingSite,

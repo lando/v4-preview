@@ -1,6 +1,7 @@
 import type { NormalizedBunShellScript } from "@lando/landofile/bun-sh-metadata";
-import { evaluateInvocationSite, serviceUrlReads } from "@lando/landofile/compiled-sites";
+import { evaluateInvocationSite } from "@lando/landofile/compiled-sites";
 import { ConfigExpressionError, ToolingCompileError } from "@lando/sdk/errors";
+import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import { AbsolutePath, type AppPlanBase, type ValidationIssue } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";

@@ -1,9 +1,9 @@
+import { DERIVED_SERVICE_FIELDS } from "@lando/sdk/landofile/execution-sites";
 import type { LandofileShape, ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { LandofileProvenance } from "./provenance.ts";
 import { getLandofileValueSource, landofileValidationError } from "./validation.ts";
 
-const derivedFields: ReadonlySet<string> = new Set(["from", "command", "restart", "api"]);
 const commandSuggestion =
   "Set command to a nonblank shell string or an argv list starting with an executable.";
 const parentSuggestion = "Set from to the name of an ordinary service in this app.";
@@ -23,7 +23,7 @@ export const validateDerivedServices = (
     if (from === undefined) continue;
     const path = ["services", name];
     for (const key of Object.keys(service)) {
-      if (derivedFields.has(key) || key.startsWith("x-")) continue;
+      if (DERIVED_SERVICE_FIELDS.has(key) || key.startsWith("x-")) continue;
       add([...path, key], {
         kind: "unexpected",
         reason: "derived-service.override",

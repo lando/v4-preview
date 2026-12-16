@@ -1,5 +1,5 @@
-import type { ExpressionNode, ExpressionTemplate, PathSegment } from "@lando/sdk/expressions";
-import { PUBLIC_ROUTE_FACTS, type PublicRouteFact } from "@lando/sdk/schema";
+import type { ExpressionNode, ExpressionTemplate, PathSegment } from "../expressions/ast.ts";
+import { PUBLIC_ROUTE_FACTS, type PublicRouteFact } from "../schema/environment-value.ts";
 
 /**
  * Why a `services` read at an invocation site cannot be classified as a literal route-fact read or

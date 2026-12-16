@@ -1,9 +1,9 @@
 import { BunShellScriptFrontMatterError, LandofileParseError } from "@lando/sdk/errors";
+import { readsServiceUrl } from "@lando/sdk/landofile/execution-sites";
 import type { ToolingInputDeclaration, ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import type { BunShellScriptDiscoveryError, DiscoveredBunShellScript } from "./bun-sh-discovery.ts";
 import { type BunShellScriptEnvEntry, inspectBunShellScriptEnv } from "./bun-sh-env.ts";
-import { readsServiceUrl } from "./service-url-reads.ts";
 import { inspectToolingInput } from "./tooling-input-normalize.ts";
 
 export interface NormalizedBunShellScript {

@@ -1,47 +1,11 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import {
-  type ExpressionSegment,
-  type ExpressionTemplate,
-  expressionInterpolationsTouchOnlyScopes,
-  expressionTouchesOnlyScopes,
-} from "@lando/sdk/expressions";
+import { type ExpressionTemplate, expressionInterpolationsTouchOnlyScopes } from "@lando/sdk/expressions";
+import type { ExtraHostEntry } from "@lando/sdk/landofile/execution-sites";
 import { HostAliasName, type ParsedPendingSite, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { consumeSites, replaceSiteValue } from "./compiled-sites.ts";
 import { type LoadFailureRecorder, loadPathBlocked } from "./load-failures.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
-
-export const extraHostListPath = (path: ValidationIssuePath): boolean =>
-  path.length === 4 && path[0] === "services" && path[2] === "extra_hosts" && typeof path[3] === "number";
-
-const templateOf = (segments: readonly ExpressionSegment[]): ExpressionTemplate => ({
-  whole: segments.length === 1 && segments[0]?.kind === "InterpolationSegment",
-  segments,
-});
-
-/** Split at the first literal separator, not at punctuation inside a template tag. */
-const extraHostTemplates = (template: ExpressionTemplate) => {
-  for (const [index, segment] of template.segments.entries()) {
-    if (segment.kind !== "LiteralSegment") continue;
-    const separator = segment.text.search(/[:=]/);
-    if (separator < 0) continue;
-    const left = segment.text.slice(0, separator);
-    const right = segment.text.slice(separator + 1);
-    return {
-      host: templateOf([...template.segments.slice(0, index), ...(left ? [{ ...segment, text: left }] : [])]),
-      address: templateOf([
-        ...(right ? [{ ...segment, text: right }] : []),
-        ...template.segments.slice(index + 1),
-      ]),
-    };
-  }
-  return undefined;
-};
-
-export const deferredExtraHostKey = (template: ExpressionTemplate): boolean => {
-  const host = extraHostTemplates(template)?.host;
-  return host !== undefined && !expressionTouchesOnlyScopes(host, ["recipe", "env"]);
-};
 
 const extraHostParts = Symbol("deferred extra_hosts parts");
 type ExtraHostTemplate = ExpressionTemplate & {
@@ -57,16 +21,16 @@ type ExtraHostTemplate = ExpressionTemplate & {
 export const compileExtraHostParts = (
   template: ExpressionTemplate,
   entry: string,
-  separator: number | undefined,
+  extraHost: ExtraHostEntry,
 ): ExtraHostTemplate => {
   if (expressionInterpolationsTouchOnlyScopes(template, ["recipe", "env"])) return template;
-  const split = extraHostTemplates(template);
+  const { parts, separator } = extraHost;
   return {
     ...template,
     [extraHostParts]:
-      split === undefined || separator === undefined
+      parts === undefined || separator === undefined
         ? "missing-separator"
-        : { ...split, addressText: entry.slice(separator + 1) },
+        : { ...parts, addressText: entry.slice(separator + 1) },
   };
 };
 

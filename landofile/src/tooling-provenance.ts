@@ -1,6 +1,6 @@
 import { type ExpressionNode, type ExpressionTemplate, expressionScopeMembers } from "@lando/sdk/expressions";
+import { readsServiceUrl } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite, ToolingTaskShape } from "@lando/sdk/schema";
-import { readsServiceUrl } from "./service-url-reads.ts";
 import { dynamicToolingNames, readsDynamicToolingVar } from "./tooling-dynamic-references.ts";
 
 const DATA_SCOPES = ["flags", "args", "raw", "task", "event", "item", "key"] as const;
