@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
@@ -14,7 +14,7 @@ import { Effect } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
-import { pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
+import { type RootPin, pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   enrollTemplateProjectExposures,
@@ -248,17 +248,29 @@ test("template enrollment requires an exact affirmative decision and durable dec
     const plan = makeAppPlanFixture({ root: AbsolutePath.make(root), services: { [service.name]: service } });
     rememberProjectExposure(plan, { landofile });
     const store = makeTestStateStore().service;
-    let inode = 41n;
-    const rootPin = await pinProjectApprovalRoot(root, async () => ({ root, device: 12n, inode }));
-    const review = await Effect.runPromise(
+    const rootPin = await pinProjectApprovalRoot(root);
+    const prepare = (pin: RootPin) =>
       prepareTemplateProjectExposures({
         projectRoot: root,
-        rootPin,
+        rootPin: pin,
         projectedLandofile: landofile,
         actionFingerprint: "normalized-template-actions",
         expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
-      }),
+      });
+    let fakeCalls = 0;
+    const lookalike = Object.freeze({
+      root,
+      verify: () => {
+        fakeCalls++;
+        return true;
+      },
+    }) as unknown as RootPin;
+    expect((await Effect.runPromise(Effect.flip(prepare(lookalike))))._tag).toBe("HostApprovalRequiredError");
+    expect(fakeCalls).toBe(0);
+    expect((await Effect.runPromise(Effect.flip(prepare(await pinProjectApprovalRoot(temp)))))._tag).toBe(
+      "HostApprovalRequiredError",
     );
+    const review = await Effect.runPromise(prepare(rootPin));
     const scope: TemplateConsentScope = {
       source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },
       target: { canonicalDestination: root, mode: "new", occupancy: "missing-or-empty" },
@@ -307,12 +319,16 @@ test("template enrollment requires an exact affirmative decision and durable dec
     );
     expect((await Effect.runPromise(Effect.flip(receive)))._tag).toBe("HostApprovalRequiredError");
     await Bun.write(file, yaml);
-    inode = 42n;
+    const original = join(temp, "original");
+    await rename(root, original);
+    await mkdir(root);
+    await Bun.write(file, yaml);
     expect((await Effect.runPromise(Effect.flip(underLock(enroll()))))._tag).toBe(
       "HostApprovalRequiredError",
     );
     expect((await Effect.runPromise(Effect.flip(receive)))._tag).toBe("HostApprovalRequiredError");
-    inode = 41n;
+    await rm(root, { recursive: true });
+    await rename(original, root);
     await Effect.runPromise(underLock(enroll()));
     await Effect.runPromise(receive);
     await withHarness(async (harness) => {

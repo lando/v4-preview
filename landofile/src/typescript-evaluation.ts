@@ -31,12 +31,21 @@ const directoryIdentity = async (requestedRoot: string) => {
   return { root, device: info.dev, inode: info.ino };
 };
 
+const rootPinBrand = Symbol("TypeScript evaluation root pin");
+type RootPin = { readonly [rootPinBrand]: true };
+const roots = new WeakMap<RootPin, { readonly requested: string; readonly verify: () => Promise<boolean> }>();
+
 export const pinTypeScriptEvaluationRoot = async (appRoot: string) => {
   const pin = await directoryIdentity(appRoot);
-  return async () => {
-    const observed = await directoryIdentity(appRoot);
-    return observed.root === pin.root && observed.device === pin.device && observed.inode === pin.inode;
-  };
+  const capability = Object.freeze({ [rootPinBrand]: true as const });
+  roots.set(capability, {
+    requested: appRoot,
+    verify: async () => {
+      const observed = await directoryIdentity(appRoot);
+      return observed.root === pin.root && observed.device === pin.device && observed.inode === pin.inode;
+    },
+  });
+  return capability;
 };
 
 const approvals = new WeakMap<
@@ -51,11 +60,13 @@ const approvals = new WeakMap<
 export const mintTypeScriptEvaluation = async (
   source: ReviewedSource,
   javascript: string,
-  verifyRoot: () => Promise<boolean>,
+  rootPin: RootPin,
 ): Promise<ApprovedTypeScriptEvaluation> => {
-  if (!(await verifyRoot())) throw new Error("The project root changed during TypeScript approval");
+  const root = roots.get(rootPin);
+  if (root?.requested !== source.appRoot || !(await root.verify()))
+    throw new Error("The project root changed during TypeScript approval");
   const capability = Object.freeze({ [approvalCapability]: true as const });
-  approvals.set(capability, { ...source, javascript, verifyRoot });
+  approvals.set(capability, { ...source, javascript, verifyRoot: root.verify });
   return capability;
 };
 

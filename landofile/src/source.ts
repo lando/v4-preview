@@ -113,13 +113,13 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
     const refusal = typeScriptApprovalRequired(source);
     const authorize = yield* AuthorizeProjectTypeScript;
     if (authorize === undefined) return yield* refusal;
-    const verifyRoot = yield* Effect.tryPromise({
+    const rootPin = yield* Effect.tryPromise({
       try: () => pinTypeScriptEvaluationRoot(source.appRoot),
       catch: () => refusal,
     });
     const javascript = yield* authorize(source.appRoot, { filePath, digest });
     return yield* Effect.tryPromise({
-      try: () => mintTypeScriptEvaluation(source, javascript, verifyRoot),
+      try: () => mintTypeScriptEvaluation(source, javascript, rootPin),
       catch: () => refusal,
     });
   });

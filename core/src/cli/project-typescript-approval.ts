@@ -5,6 +5,7 @@ import {
   confirmProjectHostApproval,
   missingProjectApproval,
   pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
@@ -18,6 +19,7 @@ import { InteractionService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store/service";
 import { Effect, Layer, Result } from "effect";
 import { makeInteractionService } from "../interaction/service.ts";
+import { getInteractionServiceOverride } from "../interaction/testing-override.ts";
 import type { CliInvocationContext } from "../runtime/invocation-context.ts";
 import { preCommandOutputMode, staticDispatcherSplit } from "./failure-output.ts";
 import type { InvocationHead } from "./invocation-parse.ts";
@@ -35,19 +37,16 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   if (discovery === undefined) return;
   const found = yield* Effect.promise(() => discovery.resolver.resolve(context.cwd));
   if (found.kind !== "found") return;
-  const pin = yield* Effect.tryPromise({
+  const { pin, root } = yield* Effect.tryPromise({
     try: async () => {
-      const existing = context.projectApprovalRootPin;
-      if (existing === undefined) return pinProjectApprovalRoot(found.directory);
-      const observed = await pinProjectApprovalRoot(found.directory);
-      if (observed.root !== existing.root || !(await existing.verify()))
-        throw new Error("Project root changed");
-      return existing;
+      const pin = context.projectApprovalRootPin ?? (await pinProjectApprovalRoot(found.directory));
+      const { root } = await verifyNativeProjectRootPin(pin, found.directory);
+      return { pin, root };
     },
     catch: () =>
       missingProjectApproval(found.directory, [{ kind: "project-root", file: found.directory, path: [] }]),
   });
-  const selection = yield* Effect.result(presentLandofileLayers(pin.root));
+  const selection = yield* Effect.result(presentLandofileLayers(root));
   // The layer reader handles conflicting forms before invoking any evaluator.
   if (Result.isFailure(selection)) return;
   const layers = selection.success;
@@ -55,7 +54,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? split?.globals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
-  if (files.length === 0 && !explicit) return { pin, explicit };
+  if (files.length === 0 && !explicit) return { pin, root, explicit };
   const output = preCommandOutputMode({
     argv: globals,
     env: context.env,
@@ -65,9 +64,11 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     output.rendererMode === "json" ||
     output.resultFormat !== "text" ||
     split?.command.argv.includes("--no-interactive") === true;
-  const interaction = makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
+  const interaction =
+    (!nonInteractive && getInteractionServiceOverride()) ||
+    makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
   const paths = makeLandoPaths(context);
-  const typeScript = admitProjectTypeScript(pin.root, files, (request) =>
+  const typeScript = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
       : confirmProjectHostApproval(request).pipe(
@@ -78,12 +79,12 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
       yield* typeScript;
-      if (explicit) yield* admitProjectScripts(pin.root, () => Effect.succeed(true));
+      if (explicit) yield* admitProjectScripts(root, () => Effect.succeed(true));
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
-    Effect.provideService(ProjectApprovalWrites, explicit ? context.observeProjectApprovalWrite : undefined),
+    Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(paths.roots, { writer: CORE_VERSION }))),
   );
-  return { pin, explicit };
+  return { pin, root, explicit };
 });

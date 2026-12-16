@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { InteractionService, StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
@@ -8,6 +11,7 @@ import {
   confirmProjectHostApproval,
   pinProjectApprovalRoot,
   requireProjectApproval,
+  verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "../../src/project-approval/store.ts";
@@ -36,30 +40,34 @@ test("a refusal lists locations and records no grant", async () => {
 });
 
 test("a changed native identity refuses before the decision and leaves no grant", async () => {
-  let inode = 1n;
-  const pin = await pinProjectApprovalRoot("/logical", async () => ({
-    root: first.canonicalRoot,
-    device: 1n,
-    inode,
-  }));
-  inode++;
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      let decisions = 0;
-      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-      const denied = yield* Effect.flip(
-        requireProjectApproval(store, { ...first, verifyUnchanged: Effect.void }, () =>
-          Effect.sync(() => {
-            decisions++;
-            return true;
-          }),
-        ),
-      );
-      expect(denied._tag).toBe("HostApprovalRequiredError");
-      expect(decisions).toBe(0);
-      expect(yield* store.has(first)).toBe(false);
-    }).pipe(Effect.provideService(ProjectApprovalRootPin, pin)),
-  );
+  const temp = await mkdtemp(join(tmpdir(), "lando-native-pin-"));
+  const root = join(temp, "app");
+  await mkdir(root);
+  const pin = await pinProjectApprovalRoot(root);
+  const canonicalRoot = (await verifyNativeProjectRootPin(pin)).root;
+  await rename(root, join(temp, "original"));
+  await mkdir(root);
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        let decisions = 0;
+        const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+        const denied = yield* Effect.flip(
+          requireProjectApproval(store, { ...first, canonicalRoot, verifyUnchanged: Effect.void }, () =>
+            Effect.sync(() => {
+              decisions++;
+              return true;
+            }),
+          ),
+        );
+        expect(denied._tag).toBe("HostApprovalRequiredError");
+        expect(decisions).toBe(0);
+        expect(yield* store.has({ ...first, canonicalRoot })).toBe(false);
+      }).pipe(Effect.provideService(ProjectApprovalRootPin, pin)),
+    );
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });
 
 test("a late refusal leaves earlier pending approval absent from durable state", async () => {

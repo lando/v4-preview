@@ -2,6 +2,7 @@ import {
   ProjectApprovalRootPin,
   missingProjectApproval,
   pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
 import { admitProjectEvents } from "@lando/engine/project-approval/events";
@@ -44,25 +45,28 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
     return { appRoot, action: "revoked" as const, files: [] };
   }
 
-  const pin = yield* Effect.tryPromise({
-    try: () => pinProjectApprovalRoot(appRoot),
+  const { pin, root } = yield* Effect.tryPromise({
+    try: async () => {
+      const pin = await pinProjectApprovalRoot(appRoot);
+      return { pin, root: (await verifyNativeProjectRootPin(pin)).root };
+    },
     catch: () => missingProjectApproval(appRoot, [{ kind: "project-root", file: appRoot, path: [] }]),
   });
   return yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
-      const layers = yield* presentLandofileLayers(pin.root);
+      const layers = yield* presentLandofileLayers(root);
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
-      yield* admitProjectTypeScript(pin.root, files, () => Effect.succeed(true));
-      const scripts = yield* admitProjectScripts(pin.root, () => Effect.succeed(true));
+      yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
+      const scripts = yield* admitProjectScripts(root, () => Effect.succeed(true));
       const authored = yield* Effect.flatMap(LandofileService, (service) => service.discover).pipe(
         Effect.provide(landofileLayer),
-        Effect.provide(projectGitApprovalLayer(pin.root)),
+        Effect.provide(projectGitApprovalLayer(root)),
       );
       const tooling = yield* admitProjectTooling(authored);
       const events = yield* admitProjectEvents(authored);
       const exposures = yield* admitProjectExposures(authored);
       return {
-        appRoot: pin.root,
+        appRoot: root,
         action: "approved" as const,
         files: [...new Set([...files, ...scripts, ...tooling, ...events, ...exposures])],
       };

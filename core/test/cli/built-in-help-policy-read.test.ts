@@ -6,6 +6,8 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 import { runCli } from "../../src/cli/run.ts";
+import { withInteractionServiceOverride } from "../../src/interaction/testing-override.ts";
+import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 
 /** A TypeScript Landofile that appends one line to `marker` each time Lando evaluates it. */
 const countingLandofile = (marker: string) =>
@@ -16,55 +18,73 @@ const countingLandofile = (marker: string) =>
     "",
   ].join("\n");
 
-test("explicit invocation trust reports only scopes saved before a later failure", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-progressive-host-approval-"));
-  try {
-    const app = join(root, "app");
-    const earlier = join(app, ".lando.ts");
-    const later = join(app, ".lando.local.yml");
-    await Bun.write(earlier, 'export default { name: "progressive-approval" };');
-    await Bun.write(later, "name: [\n");
-    await Bun.write(
-      join(app, ".lando/scripts/probe.bun.sh"),
-      "# ---\n# desc: Inert scope\n# ---\necho inert\n",
-    );
-    const env = {
-      ...process.env,
-      LANDO_USER_CACHE_ROOT: join(root, "cache"),
-      LANDO_USER_DATA_ROOT: join(root, "data"),
-      LANDO_USER_CONF_ROOT: join(root, "conf"),
-      LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
-    };
-    const invoke = async (argv: readonly string[]) => {
-      const io = createBufferedRendererIO();
-      const statuses: number[] = [];
-      await runCli({
-        argv,
-        rootUrl: "",
-        context: { cwd: app, env, io, setExitCode: (code) => statuses.push(code) },
-      });
-      return { io, status: statuses.at(-1) ?? 0 };
-    };
-    const failed = await invoke(["--trust-project", "app:config", "--format=json"]);
-    expect(failed.status).toBe(1);
-    expect(JSON.parse(failed.io.stdout())).toMatchObject({ ok: false });
-    const grants = JSON.parse(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text());
-    expect(JSON.stringify(grants)).toContain("typescript:.lando.ts");
-    expect(JSON.stringify(grants)).toContain("script:probe.bun.sh");
-    expect(failed.io.stderr()).toContain("typescript:.lando.ts");
-    expect(failed.io.stderr()).toContain("script:probe.bun.sh");
+test.each(["explicit", "interactive"])(
+  "%s invocation reports only scopes saved before a later failure",
+  async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-progressive-host-approval-"));
+    try {
+      const app = join(root, "app");
+      const earlier = join(app, ".lando.ts");
+      const later = join(app, ".lando.local.yml");
+      await Bun.write(earlier, 'export default { name: "progressive-approval" };');
+      await Bun.write(later, "name: [\n");
+      await Bun.write(
+        join(app, ".lando/scripts/probe.bun.sh"),
+        "# ---\n# desc: Inert scope\n# ---\necho inert\n",
+      );
+      const env = {
+        ...process.env,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+      };
+      const invoke = async (argv: readonly string[]) => {
+        const io = createBufferedRendererIO();
+        const statuses: number[] = [];
+        await runCli({
+          argv,
+          rootUrl: "",
+          context: { cwd: app, env, io, setExitCode: (code) => statuses.push(code) },
+        });
+        return { io, status: statuses.at(-1) ?? 0 };
+      };
+      const args = mode === "explicit" ? ["--trust-project", "app:config", "--format=json"] : ["app:config"];
+      let prompts = 0;
+      const interaction = {
+        ...makeTestInteractionService().service,
+        isInteractive: Effect.succeed(true),
+        confirm: () =>
+          Effect.sync(() => {
+            prompts++;
+            return true;
+          }),
+      };
+      const failed = await withInteractionServiceOverride(interaction, () => invoke(args));
+      expect(prompts).toBe(mode === "interactive" ? 1 : 0);
+      expect(failed.status).toBe(1);
+      if (mode === "explicit") expect(JSON.parse(failed.io.stdout())).toMatchObject({ ok: false });
+      const grants = JSON.parse(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text());
+      expect(JSON.stringify(grants)).toContain("typescript:.lando.ts");
+      expect(JSON.stringify(grants).includes("script:probe.bun.sh")).toBe(mode === "explicit");
+      expect(failed.io.stderr()).toContain("typescript:.lando.ts");
+      expect(failed.io.stderr().includes("script:probe.bun.sh")).toBe(mode === "explicit");
+      expect(failed.io.stderr()).toContain("Lando saved these approval scopes");
+      expect(failed.io.stderr()).not.toContain("--trust-project saved");
 
-    const alreadySaved = await invoke(["--trust-project", "app:config", "--format=json"]);
-    expect(alreadySaved.status).toBe(1);
-    expect(alreadySaved.io.stderr()).not.toContain("--trust-project saved these scopes");
-    await rm(later);
-    const reused = await invoke(["app:config", "--format=json"]);
-    expect(reused.status).toBe(0);
-    expect(reused.io.stdout()).toContain("progressive-approval");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}, 30_000);
+      const alreadySaved = await withInteractionServiceOverride(interaction, () => invoke(args));
+      expect(alreadySaved.status).toBe(1);
+      expect(alreadySaved.io.stderr()).not.toContain("Lando saved these approval scopes");
+      await rm(later);
+      const reused = await invoke(["app:config", "--format=json"]);
+      expect(reused.status).toBe(0);
+      expect(reused.io.stdout()).toContain("progressive-approval");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
 
 test("inert native commands and leading flag failures never evaluate project TypeScript", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-inert-project-help-"));

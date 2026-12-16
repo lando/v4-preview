@@ -51,9 +51,14 @@ test("the low-level loader refuses unminted and mismatched snapshots before eval
     expect(calls).toBe(0);
     await Effect.runPromise(loadLandofileTs({ ...input, approvedSnapshot: real }));
     expect(calls).toBe(1);
-    let rootIsCurrent = true;
-    const stale = await mintTypeScriptEvaluation(input, code, async () => rootIsCurrent);
-    rootIsCurrent = false;
+    const suppliedVerifier = (() => Promise.resolve(true)) as unknown as Awaited<
+      ReturnType<typeof pinTypeScriptEvaluationRoot>
+    >;
+    await expect(mintTypeScriptEvaluation(input, code, suppliedVerifier)).rejects.toThrow();
+    const stale = await mintTypeScriptEvaluation(input, code, await pinTypeScriptEvaluationRoot(root));
+    const displaced = await fixture({});
+    await rename(root, join(displaced, "original"));
+    await mkdir(root);
     const changedRoot = await Effect.runPromise(
       Effect.flip(loadLandofileTs({ ...input, approvedSnapshot: stale })),
     );

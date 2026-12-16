@@ -20,7 +20,7 @@ import {
   type TemplateConsentScope,
   templateConsentCovers,
 } from "../templates/consent-policy.ts";
-import type { pinProjectApprovalRoot } from "./authorize.ts";
+import { type RootPin, verifyNativeProjectRootPin } from "./authorize.ts";
 import {
   type Exposure,
   collectBindExposures,
@@ -36,8 +36,6 @@ type TemplateFinalFile = {
   readonly digest?: string;
 };
 
-type RootPin = Awaited<ReturnType<typeof pinProjectApprovalRoot>>;
-
 interface PreparedTemplateExposure {
   readonly fingerprint: string;
   readonly locations: readonly Pick<Exposure, "kind" | "file" | "path">[];
@@ -48,6 +46,7 @@ const templateExposureReviews = new WeakMap<
   PreparedTemplateExposure,
   {
     readonly rootPin: RootPin;
+    readonly rootIdentity: readonly [string, string, string];
     readonly baseFingerprint: string;
     readonly finalFiles: readonly TemplateFinalFile[];
   }
@@ -57,7 +56,9 @@ const templateProjectRefusal = (root: string) =>
   refused(root, [{ kind: "template-host-exposure", file: join(root, ".lando.yml"), path: [] }]);
 
 const verifyRootPin = async (root: string, pin: RootPin) => {
-  if (pin.root !== root || !(await pin.verify())) throw new Error("Project root changed");
+  const identity = await verifyNativeProjectRootPin(pin);
+  if (identity.root !== root) throw new Error("Project root changed");
+  return [identity.root, identity.device, identity.inode] as const;
 };
 
 const verifyFinalFile = async (root: string, { path, digest }: TemplateFinalFile) => {
@@ -143,7 +144,10 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
 }) {
   const refusal = templateProjectRefusal(input.projectRoot);
   const root = input.projectRoot;
-  yield* Effect.tryPromise({ try: () => verifyRootPin(root, input.rootPin), catch: () => refusal });
+  const rootIdentity = yield* Effect.tryPromise({
+    try: () => verifyRootPin(root, input.rootPin),
+    catch: () => refusal,
+  });
   const finalFiles = input.expectedFinalFiles
     .map(({ path, digest }) => (digest === undefined ? { path } : { path, digest }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -166,7 +170,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
   const { grants, locations } = yield* projectTemplateFacts(root, input.projectedLandofile, finalFiles);
   const fingerprint = coveredContentDigest("template-exposure", [
     input.actionFingerprint,
-    [root, input.rootPin.device, input.rootPin.inode],
+    rootIdentity,
     finalFiles,
     grants,
   ]);
@@ -176,6 +180,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
   const review = Object.freeze({ fingerprint, locations, hostExposures });
   templateExposureReviews.set(review, {
     rootPin: input.rootPin,
+    rootIdentity,
     baseFingerprint: input.actionFingerprint,
     finalFiles,
   });
@@ -194,7 +199,7 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
   const refusal = templateProjectRefusal(root);
   if (
     pending === undefined ||
-    pending.rootPin.root !== root ||
+    pending.rootIdentity[0] !== root ||
     input.scope.authority.kind !== "resolved" ||
     input.scope.authority.fingerprint !== input.review.fingerprint ||
     input.review.hostExposures.length === 0 ||
@@ -218,7 +223,7 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
   const facts = yield* projectTemplateFacts(root, input.committedLandofile, pending.finalFiles);
   const fingerprint = coveredContentDigest("template-exposure", [
     pending.baseFingerprint,
-    [root, pending.rootPin.device, pending.rootPin.inode],
+    pending.rootIdentity,
     pending.finalFiles,
     facts.grants,
   ]);
@@ -226,4 +231,5 @@ export const enrollTemplateProjectExposures = Effect.fnUntraced(function* (input
   yield* Effect.forEach(facts.checks, (check) => check, { discard: true });
   const store = yield* makeHostApprovalStore(yield* StateStore).pipe(mapFailures(() => refusal));
   yield* store.commit(facts.grants, verifyFinal).pipe(mapFailures(() => refusal));
+  return { verifyFinal };
 });

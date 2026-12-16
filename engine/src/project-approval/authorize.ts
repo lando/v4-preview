@@ -24,26 +24,42 @@ const readProjectIdentity = async (directory: string) => {
   return { root, device: identity.dev, inode: identity.ino };
 };
 
-export const pinProjectApprovalRoot = async (directory: string, inspect = readProjectIdentity) => {
-  const selected = await inspect(directory);
-  return Object.freeze({
-    root: selected.root,
-    device: selected.device.toString(),
-    inode: selected.inode.toString(),
-    verify: async () => {
-      const current = await inspect(directory);
-      return (
-        current.root === selected.root &&
-        current.device === selected.device &&
-        current.inode === selected.inode
-      );
-    },
-  });
+const nativeRootPinBrand = Symbol("native project root pin");
+export type RootPin = { readonly [nativeRootPinBrand]: true };
+const nativeRootPins = new WeakMap<
+  RootPin,
+  {
+    readonly directory: string;
+    readonly selected: Awaited<ReturnType<typeof readProjectIdentity>>;
+  }
+>();
+
+export const pinProjectApprovalRoot = async (directory: string): Promise<RootPin> => {
+  const selected = await readProjectIdentity(directory);
+  const pin = Object.freeze({ [nativeRootPinBrand]: true as const });
+  nativeRootPins.set(pin, { directory, selected });
+  return pin;
 };
 
-export const ProjectApprovalRootPin = Context.Reference<
-  Awaited<ReturnType<typeof pinProjectApprovalRoot>> | undefined
->("@lando/engine/ProjectApprovalRootPin", { defaultValue: () => undefined });
+export const verifyNativeProjectRootPin = async (pin: RootPin, requestedRoot?: string) => {
+  const record = nativeRootPins.get(pin);
+  if (record === undefined) throw new Error("Unrecognized project root pin");
+  const { selected, directory } = record;
+  const current = await readProjectIdentity(directory);
+  if (
+    current.root !== selected.root ||
+    current.device !== selected.device ||
+    current.inode !== selected.inode ||
+    (requestedRoot !== undefined && (await realpath(requestedRoot)) !== selected.root)
+  )
+    throw new Error("Project identity changed");
+  return { root: selected.root, device: selected.device.toString(), inode: selected.inode.toString() };
+};
+
+export const ProjectApprovalRootPin = Context.Reference<RootPin | undefined>(
+  "@lando/engine/ProjectApprovalRootPin",
+  { defaultValue: () => undefined },
+);
 
 export const verifyProjectApprovalRoot = (canonicalRoot: string, items: HostApprovalRequiredError["items"]) =>
   Effect.flatMap(ProjectApprovalRootPin, (pin) =>
@@ -51,8 +67,8 @@ export const verifyProjectApprovalRoot = (canonicalRoot: string, items: HostAppr
       ? Effect.void
       : Effect.tryPromise({
           try: async () => {
-            if (canonicalRoot !== pin.root || !(await pin.verify()))
-              throw new Error("Project identity changed");
+            const anchored = await verifyNativeProjectRootPin(pin);
+            if (anchored.root !== canonicalRoot) throw new Error("Project identity changed");
           },
           catch: () => missingProjectApproval(canonicalRoot, items),
         }),
@@ -67,8 +83,8 @@ export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E,
   const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
   if (pending.entries.length > 0) {
     const store = yield* makeHostApprovalStore(yield* StateStore);
-    yield* Effect.forEach(pending.checks, (verify) => verify, { discard: true });
-    const written = yield* store.commit(pending.entries);
+    const verify = Effect.forEach(pending.checks, (check) => check, { discard: true });
+    const written = yield* store.commit(pending.entries, verify);
     const report = yield* ProjectApprovalWrites;
     for (const approval of written) report?.(approval);
   }

@@ -253,11 +253,11 @@ const runCompiledCli = async (
       throw reviewed.cause;
     }
     if (reviewed.value !== undefined) {
-      const { pin, explicit } = reviewed.value;
+      const { pin, root, explicit } = reviewed.value;
       context = {
         ...context,
         projectApprovalRootPin: pin,
-        ...(explicit ? { explicitlyTrustedProjectRoot: pin.root } : {}),
+        ...(explicit ? { explicitlyTrustedProjectRoot: root } : {}),
       };
     }
   };
@@ -838,7 +838,7 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   } finally {
     if (exitCode !== 0 && writtenScopes.size > 0) {
       const scopes = [...writtenScopes].map((scope) => `  ${scope}`).join("\n");
-      context.io.writeStderr(`--trust-project saved these scopes before the command failed\n${scopes}\n`);
+      context.io.writeStderr(`Lando saved these approval scopes before the command failed\n${scopes}\n`);
     }
   }
 };

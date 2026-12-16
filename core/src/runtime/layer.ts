@@ -185,8 +185,7 @@ export const prepareRuntime = (
       ...(invocation.projectApprovalRootPin === undefined
         ? {}
         : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
-      ...(invocation.explicitlyTrustedProjectRoot === undefined ||
-      invocation.observeProjectApprovalWrite === undefined
+      ...(invocation.observeProjectApprovalWrite === undefined
         ? {}
         : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
       configInputs:
