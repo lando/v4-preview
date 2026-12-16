@@ -1,9 +1,19 @@
-import { expect, test } from "bun:test";
-import { ContainerUser, ServiceName } from "@lando/sdk/schema";
-import { ProcessRunner } from "@lando/sdk/services";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadLandofileFile } from "@lando/landofile/service";
+import { AbsolutePath, ContainerUser, ServiceName } from "@lando/sdk/schema";
+import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Stream } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
+import {
+  admitProjectExposures,
+  projectExposureApprovalLayer,
+  rememberProjectExposure,
+} from "../../src/project-approval/exposure.ts";
 import { planWith } from "../services/build-app-runner-test-support.ts";
 
 test.each(["host", "user"])("readiness dispatch honors %s execution", async (mode) => {
@@ -17,7 +27,25 @@ test.each(["host", "user"])("readiness dispatch honors %s execution", async (mod
     retries: 1,
     ...(mode === "host" ? { executionTarget: "host" as const } : { user: ContainerUser.make("1001:1002") }),
   } as const;
-  const plan = planWith({ web: [] }, { web: { readiness: check } });
+  const root = await mkdtemp(join(tmpdir(), "lando-readiness-approval-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, ".lando.yml");
+  await Bun.write(
+    file,
+    `name: readiness-approval
+services:
+  web:
+    type: compose
+    image: alpine
+    readiness:
+      target: host
+      command: [ready, "$HOME"]
+`,
+  );
+  const landofile = await Effect.runPromise(loadLandofileFile(file));
+  const plan = { ...planWith({ web: [] }, { web: { readiness: check } }), root: AbsolutePath.make(root) };
+  if (mode === "host") rememberProjectExposure(plan, { landofile });
+  const store = makeTestStateStore().service;
   const calls: unknown[] = [];
   const provider = {
     ...TestRuntimeProvider,
@@ -39,8 +67,10 @@ test.each(["host", "user"])("readiness dispatch honors %s execution", async (mod
     },
   };
   // When
-  const rows = await Effect.runPromise(
-    waitForServiceReadiness({ provider, plan, services: [web] }).pipe(
+  const wait = (target: typeof plan) =>
+    waitForServiceReadiness({ provider, plan: target, services: [web] }).pipe(
+      Effect.provide(projectExposureApprovalLayer()),
+      Effect.provideService(StateStore, store),
       Effect.provideService(
         ProcessRunner,
         ProcessRunner.of({
@@ -52,8 +82,39 @@ test.each(["host", "user"])("readiness dispatch honors %s execution", async (mod
           streamWithExit: () => Stream.empty,
         }),
       ),
-    ),
-  );
+    );
+
+  if (mode === "host") {
+    expect((await Effect.runPromise(Effect.flip(wait(plan))))._tag).toBe("HostApprovalRequiredError");
+    expect(calls).toEqual([]);
+    await Effect.runPromise(admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)));
+    const service = plan.services[web];
+    if (service === undefined) throw new Error("Missing readiness test service");
+    const changed = {
+      ...plan,
+      services: {
+        ...plan.services,
+        [web]: { ...service, readiness: { ...check, command: ["changed-fixture"] } },
+      },
+    };
+    expect(await Effect.runPromise(Effect.flip(wait(changed)))).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [expect.objectContaining({ kind: "readiness-command" })],
+    });
+    const { readiness, ...withoutReadiness } = service;
+    const fallback = {
+      ...plan,
+      services: { ...plan.services, [web]: { ...withoutReadiness, healthcheck: readiness ?? check } },
+    };
+    expect(await Effect.runPromise(Effect.flip(wait(fallback)))).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: expect.arrayContaining([
+        expect.objectContaining({ path: ["services", web, "healthcheck", "command"] }),
+      ]),
+    });
+    expect(calls).toEqual([]);
+  }
+  const rows = await Effect.runPromise(wait(plan));
   // Then
   expect(rows[0]?.state).toBe("ready");
   expect(calls).toEqual(

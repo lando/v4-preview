@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
-import type { AppPlanBase, ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ConfigLintViolation,
+  type LoadScopedLandofile,
+  effectiveReadiness,
+} from "@lando/sdk/schema";
 import { ConfigService, GlobalAppService, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
 import {
@@ -200,13 +205,18 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);
   if (security !== undefined) return yield* refused(plan.root, [security, ...otherSecurity]);
   for (const [name, service] of services) {
+    const probe = effectiveReadiness(service);
     if (
-      service.readiness?.kind === "command" &&
-      service.readiness.executionTarget === "host" &&
-      service.readinessSource !== "contributed"
+      probe?.kind === "command" &&
+      probe.executionTarget === "host" &&
+      (service.readiness === undefined || service.readinessSource !== "contributed")
     ) {
       return yield* refused(plan.root, [
-        { kind: "readiness-command", file, path: ["services", name, "readiness"] },
+        {
+          kind: "readiness-command",
+          file,
+          path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
+        },
       ]);
     }
   }

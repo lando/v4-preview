@@ -5,12 +5,13 @@ import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from "@lando/sdk/errors";
 import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
-import type {
-  AppPlanBase,
-  BindMountPlan,
-  GlobalConfig,
-  LoadScopedLandofile,
-  ValidationIssuePath,
+import {
+  type AppPlanBase,
+  type BindMountPlan,
+  type GlobalConfig,
+  type LoadScopedLandofile,
+  type ValidationIssuePath,
+  effectiveReadiness,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
@@ -226,7 +227,29 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
         coveredContentDigest("compose-value", exposure.content)
     );
   });
-  return [...authored, ...materialized];
+  const hostReadiness = Object.entries(input.plan.services).flatMap(([name, service]) => {
+    const probe = effectiveReadiness(service);
+    if (
+      probe?.kind !== "command" ||
+      probe.executionTarget !== "host" ||
+      (service.readiness !== undefined && service.readinessSource === "contributed")
+    )
+      return [];
+    const path = ["services", name, service.readiness === undefined ? "healthcheck" : "readiness", "command"];
+    if (service.readiness !== undefined && Bun.deepEquals(probe.command, atPath(document, path), true))
+      return [];
+    return [
+      {
+        kind: "readiness-command",
+        file,
+        path,
+        scope: `readiness-command-effective:${JSON.stringify(path)}`,
+        ...(service.readiness === undefined ? { unresolved: true as const } : {}),
+        content: [probe.executionTarget, probe.command],
+      },
+    ];
+  });
+  return [...authored, ...materialized, ...hostReadiness];
 };
 
 export const collectBindExposures = Effect.fnUntraced(function* (
