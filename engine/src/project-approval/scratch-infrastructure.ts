@@ -4,7 +4,12 @@ import type { AppPlanBase, BindMountPlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { planAppKind } from "../providers/app-placement.ts";
 import { isCanonicalScratchId } from "../scratch-app/identity.ts";
-import { missingProjectApproval, pinProjectApprovalRoot, verifyNativeProjectRootPin } from "./authorize.ts";
+import {
+  type RootPin,
+  missingProjectApproval,
+  pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
+} from "./authorize.ts";
 
 interface ScratchDirectoryPin {
   readonly root: string;
@@ -22,6 +27,7 @@ const scratchInfrastructure = new WeakMap<
   {
     readonly id: AppPlanBase["id"];
     readonly root: AppPlanBase["root"];
+    readonly primaryService?: NonNullable<AppPlanBase["primaryService"]>;
     readonly mounts: readonly Pick<ScratchInfrastructureMount, "service" | "mount">[];
     readonly verify: Effect.Effect<void, ScratchAppError | ReturnType<typeof missingProjectApproval>>;
   }
@@ -86,6 +92,7 @@ export const rememberExplicitScratchCwd = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   target: string,
   hostCwd: string,
+  sourcePin: RootPin,
 ) {
   const failure = missingProjectApproval(plan.root, [
     { kind: "scratch-infrastructure", file: plan.metadata.source, path: [] },
@@ -110,14 +117,14 @@ export const rememberExplicitScratchCwd = Effect.fnUntraced(function* (
     !exactMount(plan, service, mount)
   )
     return yield* failure;
-  const pins = yield* Effect.tryPromise({
-    try: () => Promise.all([pinProjectApprovalRoot(plan.root), pinProjectApprovalRoot(hostCwd)]),
+  const planPin = yield* Effect.tryPromise({
+    try: () => pinProjectApprovalRoot(plan.root),
     catch: () => failure,
   });
   const verify = Effect.tryPromise({
     try: async () => {
-      await verifyNativeProjectRootPin(pins[0], plan.root);
-      await verifyNativeProjectRootPin(pins[1], hostCwd);
+      await verifyNativeProjectRootPin(planPin, plan.root);
+      await verifyNativeProjectRootPin(sourcePin, hostCwd);
     },
     catch: () => failure,
   });
@@ -125,6 +132,7 @@ export const rememberExplicitScratchCwd = Effect.fnUntraced(function* (
   scratchInfrastructure.set(plan.metadata, {
     id: plan.id,
     root: plan.root,
+    primaryService: service,
     mounts: [{ service, mount: structuredClone(mount) }],
     verify,
   });
@@ -137,6 +145,7 @@ export const verifiedScratchInfrastructure = Effect.fnUntraced(function* (plan: 
     planAppKind(plan) === "scratch" &&
     proof.id === plan.id &&
     proof.root === plan.root &&
+    (proof.primaryService === undefined || proof.primaryService === plan.primaryService) &&
     proof.mounts.every(({ service, mount }) => exactMount(plan, service, mount)) &&
     (yield* Effect.result(proof.verify))._tag === "Success";
   if (!valid)

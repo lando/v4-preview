@@ -796,8 +796,14 @@ test("an explicit scratch cwd covers only the pinned bind requested by the calle
     const receive = (candidate = plan) =>
       recheckProjectExposure(candidate, "lookup-only").pipe(Effect.provideService(StateStore, store));
     expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
-    await Effect.runPromise(rememberExplicitScratchCwd(plan, mount.target, cwd));
+    const sourcePin = await pinProjectApprovalRoot(cwd);
+    const certify = rememberExplicitScratchCwd(plan, mount.target, cwd, sourcePin);
+    await Effect.runPromise(certify);
     await Effect.runPromise(receive());
+    const { primaryService: _primary, ...withoutPrimary } = plan;
+    expect((await Effect.runPromise(Effect.flip(receive(withoutPrimary))))._tag).toBe(
+      "HostApprovalRequiredError",
+    );
     const changed = {
       ...plan,
       services: {
@@ -807,6 +813,7 @@ test("an explicit scratch cwd covers only the pinned bind requested by the calle
     expect((await Effect.runPromise(Effect.flip(receive(changed))))._tag).toBe("HostApprovalRequiredError");
     await rename(cwd, join(temp, "old-caller"));
     await mkdir(cwd);
+    expect((await Effect.runPromise(Effect.flip(certify)))._tag).toBe("HostApprovalRequiredError");
     expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
   } finally {
     await rm(temp, { force: true, recursive: true });
