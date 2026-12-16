@@ -239,7 +239,7 @@ const approvePlan = Effect.fnUntraced(function* (
   stateStore: StateStoreShape,
   input: ExposureInput,
   explicitRoot?: string,
-  decide = confirmProjectHostApproval,
+  decide: DecideProjectApproval = confirmProjectHostApproval,
 ) {
   const appRoot = input.landofile.context.appRoot;
   const file = provenanceOf(input.landofile)?.landofilePath ?? join(appRoot, ".lando.yml");
@@ -257,10 +257,15 @@ const approvePlan = Effect.fnUntraced(function* (
     mapFailures(() => refused(root, [{ kind: "approval-store", file, path: [] }])),
   );
   const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
-  const decision =
+  let answer: boolean | undefined;
+  const decision: DecideProjectApproval =
     explicitRoot === root || input.explicit === true
-      ? Effect.succeed(true)
-      : yield* Effect.cached(decide({ appRoot: root, items: [location(first), ...remaining.map(location)] }));
+      ? () => Effect.succeed(true)
+      : () =>
+          Effect.gen(function* () {
+            answer ??= yield* decide({ appRoot: root, items: [location(first), ...remaining.map(location)] });
+            return answer;
+          });
   for (const { kind, file: sourceFile, path, scope, content, verifyUnchanged, unresolved } of items) {
     if (unresolved) return yield* refused(root, [{ kind, file: sourceFile, path }]);
     yield* requireProjectApproval(
@@ -272,7 +277,7 @@ const approvePlan = Effect.fnUntraced(function* (
         items: [{ kind, file: sourceFile, path }],
         verifyUnchanged: verifyUnchanged ?? Effect.void,
       },
-      () => decision,
+      decision,
     ).pipe(
       mapFailures((error) =>
         error._tag === "HostApprovalRequiredError"
@@ -325,7 +330,11 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   }
   const file = plan.metadata.source;
   for (const [name, service] of Object.entries(plan.services)) {
-    if (service.readiness?.executionTarget === "host" && service.readinessSource !== "contributed") {
+    if (
+      service.readiness?.kind === "command" &&
+      service.readiness.executionTarget === "host" &&
+      service.readinessSource !== "contributed"
+    ) {
       return yield* refused(plan.root, [
         { kind: "readiness-command", file, path: ["services", name, "readiness"] },
       ]);

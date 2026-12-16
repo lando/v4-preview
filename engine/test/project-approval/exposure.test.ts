@@ -3,12 +3,15 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
+import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import {
   admitProjectExposures,
   projectExposureApprovalLayer,
+  recheckProjectExposure,
   requireProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 
@@ -63,6 +66,47 @@ test("review distinguishes ordinary bind mounts from external sources and privil
     const changed = await Effect.runPromise(Effect.flip(verify));
     expect(changed._tag).toBe("HostApprovalRequiredError");
     if (changed._tag === "HostApprovalRequiredError") expect(changed.items[0]?.kind).toBe("bind-mount");
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});
+
+test("retained mount include and host command plans require live project evidence", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-retained-exposure-")));
+  const root = join(temp, "project");
+  const outside = join(temp, "synthetic-external");
+  const link = join(root, "selected-fixture");
+  try {
+    await mkdir(root);
+    await mkdir(outside);
+    await symlink(outside, link, "junction");
+    const verify = (service: ReturnType<typeof makeServicePlanFixture>) =>
+      recheckProjectExposure(
+        makeAppPlanFixture({ root: AbsolutePath.make(root), services: { [service.name]: service } }),
+      ).pipe(
+        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provideService(StateStore, makeTestStateStore().service),
+      );
+    const mount = {
+      type: "bind",
+      role: "app",
+      source: root,
+      target: PortablePath.make("/project"),
+      readOnly: true,
+      realization: "passthrough",
+    } as const;
+    await Effect.runPromise(verify(makeServicePlanFixture({ mounts: [mount] })));
+    const bindError = await Effect.runPromise(
+      Effect.flip(verify(makeServicePlanFixture({ mounts: [{ ...mount, includes: ["selected-fixture"] }] }))),
+    );
+    expect(bindError.items[0]).toMatchObject({ kind: "bind-mount" });
+
+    const readiness = { executionTarget: "host", intervalSeconds: 1, timeoutSeconds: 1, retries: 1 } as const;
+    await Effect.runPromise(verify(makeServicePlanFixture({ readiness: { ...readiness, kind: "tcp" } })));
+    const probeError = await Effect.runPromise(
+      Effect.flip(verify(makeServicePlanFixture({ readiness: { ...readiness, kind: "command" } }))),
+    );
+    expect(probeError.items[0]).toMatchObject({ kind: "readiness-command" });
   } finally {
     await rm(temp, { force: true, recursive: true });
   }
