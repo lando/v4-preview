@@ -174,7 +174,11 @@ const collectConfigurationExposures = (input: ExposureInput, file: string): read
   });
 };
 
-const collectBindExposures = Effect.fnUntraced(function* (input: ExposureInput, root: string, file: string) {
+const collectBindExposures = Effect.fnUntraced(function* (
+  input: { readonly plan: AppPlanBase } | ExposureInput,
+  root: string,
+  file: string,
+) {
   const bindings: Exposure[] = [];
   const add = Effect.fnUntraced(function* (name: string, mount: BindMountPlan) {
     const path = ["services", name, "mounts"];
@@ -205,7 +209,7 @@ const collectBindExposures = Effect.fnUntraced(function* (input: ExposureInput, 
         if (mount.type === "bind") yield* add(name, mount);
       }
     }
-  } else {
+  } else if ("landofile" in input) {
     const document = input.landofile.document;
     for (const [name, service] of Object.entries(document.services ?? {})) {
       const mounts = compileAuthoredMounts(
@@ -316,18 +320,23 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
     return;
   }
   const file = plan.metadata.source;
+  const root = yield* Effect.tryPromise({
+    try: () => realpath(plan.root),
+    catch: () => refused(plan.root, [{ kind: "project-root", file, path: [] }]),
+  });
   for (const [name, service] of Object.entries(plan.services)) {
-    for (const mount of service.mounts) {
-      if (mount.type !== "bind" || mount.origin !== "authored") continue;
-      const path = ["services", name, "mounts"];
-      const root = yield* Effect.tryPromise({
-        try: () => realpath(plan.root),
-        catch: () => refused(plan.root, [{ kind: "bind-mount", file, path }]),
-      });
-      const evidence = yield* bindExposure(root, file, name, mount, path);
-      if (evidence !== undefined) return yield* refused(root, [evidence]);
+    if (service.readiness?.executionTarget === "host" && service.readinessSource !== "contributed") {
+      return yield* refused(root, [
+        { kind: "readiness-command", file, path: ["services", name, "readiness"] },
+      ]);
     }
   }
+  const [first, ...rest] = yield* collectBindExposures({ plan }, root, file).pipe(
+    Effect.catchTag("LandofileValidationError", () =>
+      Effect.fail(refused(root, [{ kind: "plan-exposure", file, path: [] }])),
+    ),
+  );
+  if (first !== undefined) return yield* refused(root, [first, ...rest]);
 });
 
 /** Location-only diagnostics. Lint does not grant approval or run an authored command. */
