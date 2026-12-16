@@ -83,7 +83,7 @@ import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-o
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
 import { type BuiltInReach, toolingCanBeWrapper } from "./tooling-route";
-import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
+import { fixedBuiltInRoute, toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
@@ -402,7 +402,11 @@ const runCompiledCli = async (
         if (await rejectUnknownHelpFlags([...tokens.argv, ...split.controls], selections, context)) return;
         const target = tokens.argv.find((arg) => !arg.startsWith("-"));
         if (target !== undefined && !tokens.argv.includes("--all")) {
-          if (resolveBuiltInCommand(target)?.id !== target && !isHelpTopic(target))
+          if (
+            resolveBuiltInCommand(target)?.id !== target &&
+            !isHelpTopic(target) &&
+            fixedBuiltInRoute(target) === undefined
+          )
             await reviewProject(split.globals);
           await dispatchHelpTarget(target, catalog, signal, undefined, selections);
           return;

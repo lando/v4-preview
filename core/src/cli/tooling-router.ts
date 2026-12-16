@@ -142,7 +142,7 @@ export const lastKnownOwnership = (
 /** A reserved or fixed built-in alias has the same owner under every alias policy. */
 export const fixedBuiltInRoute = (
   token: string,
-  match: TokenOwnership,
+  match: TokenOwnership = builtInCommandNamespace().lookup(token),
 ): Extract<ToolingRoute, { readonly _tag: "built-in" }> | undefined => {
   if (match.kind !== "command" || (match.spelling !== "reserved" && match.spelling !== "fixed"))
     return undefined;
