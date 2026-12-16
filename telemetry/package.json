@@ -1,7 +1,7 @@
 {
   "name": "@lando/telemetry",
   "description": "Private telemetry inventory, redaction, and transport implementation for Lando runtimes.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",

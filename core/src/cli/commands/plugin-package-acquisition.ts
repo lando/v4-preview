@@ -21,7 +21,7 @@ export const ensurePluginsRoot = async (root: string): Promise<void> => {
   if (!existsSync(path))
     await writeFile(
       path,
-      `${JSON.stringify({ name: "lando-plugin-root", private: true, version: "0.0.0", description: "Managed by Lando." }, null, 2)}\n`,
+      `${JSON.stringify({ name: "lando-plugin-root", private: true, description: "Managed by Lando." }, null, 2)}\n`,
     );
 };
 export const packageDeclaresPostinstall = async (packageDir: string): Promise<boolean> => {

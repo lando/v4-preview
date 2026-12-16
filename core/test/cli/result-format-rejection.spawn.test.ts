@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CORE_VERSION } from "@lando/engine/version";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 
@@ -48,7 +49,7 @@ describe("a format the command does not implement", () => {
     expect(result.stderr).toContain("meta:version");
     expect(result.stderr).toContain("text, json, yaml");
     // The human render must not have run.
-    expect(result.stderr).not.toContain("@lando/core 0.0.0");
+    expect(result.stderr).not.toContain(`@lando/core ${CORE_VERSION}`);
   });
 
   test("a prose command that advertised table is refused instead of printing text", async () => {

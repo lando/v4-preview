@@ -120,6 +120,36 @@ describe("planUpdates", () => {
     expect(plan.hasFailures).toBe(true);
   });
 
+  test("accepts a source-build prerelease within the plugin's numeric core range", () => {
+    const plan = planUpdates({
+      currentCoreVersion: "4.0.0-dev",
+      targetCoreVersion: "4.0.0-dev",
+      selection: "all",
+      plugins: [
+        {
+          name: "compatible",
+          currentVersion: "1.0.0",
+          currentRequires: { "@lando/core": "^4.0.0" },
+          requestedSelector: "latest",
+          trusted: true,
+          metadata: {
+            distTags: { latest: "1.1.0" },
+            versions: {
+              "1.1.0": {
+                name: "compatible",
+                version: "1.1.0",
+                requires: { "@lando/core": "^4.0.0" },
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    expect(plan.rows[0]).toMatchObject({ kind: "core", status: "unchanged" });
+    expect(plan.rows[1]).toMatchObject({ name: "compatible", status: "update", targetVersion: "1.1.0" });
+  });
+
   test("rejects metadata identity mismatches, downgrades, major upgrades, and incompatible candidates", () => {
     const makePlugin = (
       name: string,

@@ -3,14 +3,12 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isPlaceholderCoreVersion } from "@lando/engine/version";
 import { UpdateManifestSchema } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { buildUpdateManifest, updateChannelForReleaseVersion } from "../../../scripts/build-update-manifest";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms";
-import {
-  isPlaceholderCoreVersion,
-  resolveCompiledBinaryVersion,
-} from "../../../scripts/compiled-binary-version.ts";
+import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-version.ts";
 import { releasePackageNames } from "../../../scripts/prepare-npm-dev-packages";
 import {
   RELEASE_STAGES,

@@ -1,7 +1,7 @@
 # @lando/lando3 — Lando 3 Landofile document-set frontend.
 
 name: "@lando/lando3"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Source-preserving Lando 3 Landofile document-set frontend for Lando v4."
 enabled: true

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { Effect } from "effect";
+import packageJson from "../package.json";
 import { makeRuntimeProvider, manifest, plugin } from "../src/index.ts";
 
 const contributionIds = (
@@ -31,6 +32,8 @@ describe("@lando/provider-docker plugin descriptor", () => {
     // Then
     expect(names).toEqual(["legacy"]);
     expect(paths).toEqual(["/volumes?filters=%7B%7D"]);
+    expect(provider.version).toBe(packageJson.version);
+    expect(await Effect.runPromise(provider.getVersions)).toEqual({ provider: packageJson.version });
   });
   test("plugin.name matches manifest.name", () => {
     // Given / When the additive descriptor is exported

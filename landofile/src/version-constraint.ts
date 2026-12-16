@@ -92,7 +92,11 @@ export const satisfiesRange = (version: string, range: string): boolean => {
   const releaseVersion = `${parsedVersion.major}.${parsedVersion.minor}.${parsedVersion.patch}`;
   return new Range(range, options).set.some((comparators) => {
     const hasExplicitPrerelease = comparators.some(
-      (comparator) => comparator.value !== "" && comparator.semver.prerelease.length > 0,
+      (comparator) =>
+        comparator.value !== "" &&
+        comparator.semver.prerelease.length > 0 &&
+        // includePrerelease widens bounds with a synthetic `-0` comparator.
+        !(comparator.semver.prerelease.length === 1 && comparator.semver.prerelease[0] === 0),
     );
     const comparatorSet = comparators.map((comparator) => comparator.value).join(" ");
     return satisfies(hasExplicitPrerelease ? parsedVersion.version : releaseVersion, comparatorSet, options);

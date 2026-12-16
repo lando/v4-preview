@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { displayVersion } from "@lando/engine/version";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -186,7 +187,7 @@ describe("host-safe debug machine output", () => {
     // Then stderr includes the verbose payload, leaving only the version on stdout.
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toContain('"_tag"');
-    expect(result.stdout).toBe("0.0.0\n");
+    expect(result.stdout).toBe(`${displayVersion()}\n`);
     expect(result.stdout).not.toContain("LANDO OPS");
     expect(result.stderr).not.toContain("LANDO OPS");
     expect(hasCursorUpOrErase(result.stdout)).toBe(false);
@@ -197,7 +198,7 @@ describe("host-safe debug machine output", () => {
     const result = await runSourceCli(["version", "--verbose"]);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toContain('"_tag"');
-    expect(result.stdout).toBe("0.0.0\n");
+    expect(result.stdout).toBe(`${displayVersion()}\n`);
     expect(hasCursorUpOrErase(result.stdout)).toBe(false);
     expect(hasCursorUpOrErase(result.stderr)).toBe(false);
   }, 60_000);

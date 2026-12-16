@@ -2,8 +2,8 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogLevel, ProviderCapabilities, type ResolvedPluginInput } from "@lando/sdk/schema";
 import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
-
 import type { LoggerMode } from "../logging/service.ts";
+import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
 
@@ -83,7 +83,7 @@ const unsupportedProviderOperation = (operation: string) =>
 export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvider> = RuntimeProvider.of({
   id: "stub",
   displayName: "Stub Runtime Provider",
-  version: "0.0.0",
+  version: CORE_VERSION,
   platform: "linux",
   capabilities: providerCapabilities,
   isAvailable: Effect.succeed(false),

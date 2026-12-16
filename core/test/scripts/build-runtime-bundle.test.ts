@@ -12,6 +12,7 @@ import {
   RUNTIME_BUNDLE_TARGETS,
   buildRuntimeBundleManifest,
   computeBundleEntry,
+  readRuntimeVersion,
   releaseBundleBaseUrl,
   releaseBundleUrl,
   resolveRuntimeBundleRepository,
@@ -116,6 +117,29 @@ describe("buildRuntimeBundleManifest (--local)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("readRuntimeVersion", () => {
+  test("fails clearly when the version file is unreadable or empty", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rb-read-version-"));
+    try {
+      const missing = join(dir, "missing-version");
+      await expect(readRuntimeVersion(undefined, missing)).rejects.toThrow(
+        `build-runtime-bundle: cannot read runtime version file ${missing}`,
+      );
+      const empty = join(dir, "runtime-bundle-version");
+      await writeFile(empty, "\n");
+      await expect(readRuntimeVersion(undefined, empty)).rejects.toThrow(
+        `build-runtime-bundle: runtime version file ${empty} is empty`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("prefers an explicit runtime version override", async () => {
+    await expect(readRuntimeVersion("1.2.3", "/does/not/exist")).resolves.toBe("1.2.3");
   });
 });
 
