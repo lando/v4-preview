@@ -238,7 +238,17 @@ const runCompiledCli = async (
       }),
       signal === undefined ? undefined : { signal },
     );
-    if (reviewed._tag === "Failure") throw reviewed.cause;
+    if (reviewed._tag === "Failure") {
+      const command = head.commandId;
+      if (command !== undefined && resolveBuiltInCommand(command)?.id === command) {
+        state.failureOutput = {
+          commandId: command,
+          globals: staticCommandTailGlobals(rawArgv, head),
+          configRenderer: configGlobals.renderer,
+        };
+      }
+      throw reviewed.cause;
+    }
     if (reviewed.value !== undefined) context = { ...context, explicitlyTrustedProjectRoot: reviewed.value };
   }
 

@@ -27,6 +27,7 @@ import {
 export { type FailureMode, preCommandOutputMode } from "./invocation-selections";
 
 export interface InvocationFailureOutput {
+  readonly commandId?: string;
   readonly globals: ReadonlyArray<string>;
   /** After-name refusal selections choose the output mode but cannot tune diagnostics. */
   readonly outputArgv?: ReadonlyArray<string>;
@@ -145,7 +146,7 @@ export const renderInvocationFailure = async (input: {
   await withCliOutputSelections(
     () =>
       runCompiledCommand(Effect.failCause(cause), Layer.empty, () => undefined, {
-        commandId: "cli:unknown",
+        commandId: failureOutput?.commandId ?? "cli:unknown",
         selections,
         context,
         preCommand: true,
