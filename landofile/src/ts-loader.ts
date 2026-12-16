@@ -45,7 +45,6 @@ interface ImportLike {
 const violationFor = (filePath: string, importPath: string, reason: string): LandofileSandboxError =>
   new LandofileSandboxError({
     message: `Programmatic Landofile at ${filePath} imports "${importPath}": ${reason}.`,
-    appRoot,
     filePath,
     violation: importPath,
     remediation: SANDBOX_REMEDIATION,
@@ -189,6 +188,7 @@ export const resolveTsModuleResult = async (result: unknown): Promise<unknown> =
 
 const evaluateImport = Effect.fnUntraced(function* (
   {
+    appRoot,
     filePath,
     contained,
     approvedSnapshot,
