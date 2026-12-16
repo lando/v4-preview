@@ -38,6 +38,11 @@ import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
 import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
+import {
+  bestEffortInspection,
+  containerPublishCandidates,
+  dataRootStateOf,
+} from "./port-acquisition-holders.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
 import {
   approvedPortHelperRemoval,
@@ -66,7 +71,14 @@ import {
   publishAcquisitionNotices,
   publishHelperWarning,
 } from "./proxy-setup.ts";
-import type { TraefikProxyDependencies, TraefikRouterLists, TraefikRouterPin } from "./proxy-types.ts";
+import type {
+  ContainerPortHolder,
+  DataRootState,
+  PublishPortHolderReadInput,
+  TraefikProxyDependencies,
+  TraefikRouterLists,
+  TraefikRouterPin,
+} from "./proxy-types.ts";
 import { isOwnerRouteFileName } from "./route-file-metadata.ts";
 import { requireOwnedRouteFile } from "./route-file-ownership.ts";
 import { invalidateAcknowledgement, routeReloadLockKey } from "./route-reload-state.ts";
@@ -603,7 +615,58 @@ export const layer = (stateStore: PluginStateStore) =>
                     resolveAppliedGlobalPlan(registry, { appRoot, dataRoot: paths.roots.userDataRoot }),
                   );
                   const traefik = ServiceName.make("traefik");
+                  const readPublishPortHolders = Effect.fn("TraefikRouter.readPublishPortHolders")(function* (
+                    input: PublishPortHolderReadInput,
+                  ): Effect.fn.Return<ReadonlyArray<ContainerPortHolder>, unknown> {
+                    if (input.ports.length === 0) return [];
+                    const providerId = input.engine?.providerId ?? (yield* globalApp.providerId);
+                    const provider = yield* registry.select(providerId);
+                    const requestedFingerprint = input.engine?.fingerprint;
+                    const providerFingerprint = provider.engineIdentity?.fingerprint;
+                    if (
+                      requestedFingerprint !== undefined &&
+                      providerFingerprint !== undefined &&
+                      requestedFingerprint !== providerFingerprint
+                    )
+                      return [];
+                    const rows = yield* provider.list({ includeUnplanned: true, includeScratch: true });
+                    const candidates = containerPublishCandidates({
+                      rows,
+                      ports: input.ports,
+                      bindAddress: input.bindAddress,
+                    });
+                    const endpoint = provider.engineIdentity?.endpoint;
+                    const localFilesystemEngine =
+                      endpoint !== undefined &&
+                      (endpoint.startsWith("/") ||
+                        endpoint.startsWith("unix:///") ||
+                        endpoint.startsWith("\\\\.\\pipe\\") ||
+                        /^npipe:\/\/\/{0,2}\.\/pipe\//u.test(endpoint));
+                    const states = new Map<string, DataRootState>();
+                    const holders: Array<ContainerPortHolder> = [];
+                    for (const candidate of candidates) {
+                      const dataRoot = candidate.dataRoot;
+                      let dataRootState: DataRootState = "unknown";
+                      if (dataRoot !== undefined && localFilesystemEngine) {
+                        const cached = states.get(dataRoot);
+                        if (cached !== undefined) {
+                          dataRootState = cached;
+                        } else {
+                          dataRootState = yield* dataRootStateOf(dataRoot, paths.platform);
+                          states.set(dataRoot, dataRootState);
+                        }
+                      }
+                      holders.push({ ...candidate, dataRootState });
+                    }
+                    return holders;
+                  });
                   return {
+                    readPublishPortHolders: (input: PublishPortHolderReadInput) =>
+                      readPublishPortHolders(input).pipe(
+                        Effect.timeout("5 seconds"),
+                        bestEffortInspection,
+                        Effect.map((holders): ReadonlyArray<ContainerPortHolder> => holders ?? []),
+                      ),
                     readTraefikState: Effect.fn("TraefikRouter.readTraefikState")(function* () {
                       const plan = yield* applied;
                       if (plan === undefined) return "stopped" as const;

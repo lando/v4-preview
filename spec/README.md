@@ -227,7 +227,7 @@ If you are looking for a public surface or policy:
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands | 10 | §9.10 |
 | Networking, same-provider routes, provider mismatch rejection, tunnels, and host ports | 11 | §10.1 + §10.2 |
-| Router fallback notices, port occupancy, unresolved helper warnings, and `RouterService.portSelection` (`refusedBy`) | 11 | §10.2 + §10.2.3 |
+| Router fallback notices, port occupancy, `RouterPortsExhausted` holder diagnostics (`RouterPortHolder`, `RouterPortFailure`), unresolved helper warnings, and `RouterService.portSelection` (`refusedBy`) | 11 | §10.2 + §10.2.3 |
 | macOS loopback forwarder, LaunchAgent ownership, setup consent, doctor, and uninstall | 08 + 11 | §8 + §10.2.3 + §10.8 |
 | `router.portHelper`: installation-only opt-out, owned helper removal, and doctor | 07 + 11 | §7.5 + §7.6 + §10.2.3 + §10.8 |
 | `RouterWatcherError` classification and plain-text detail | 11 | §10.2.1 |

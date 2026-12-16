@@ -962,6 +962,8 @@
       "RouteInputError",
       "RouteProviderMismatchError",
       "RouteUrlBindingError",
+      "RouterPortFailure",
+      "RouterPortHolder",
       "RouterPortPinMismatch",
       "RouterPortsExhausted",
       "RouterWatcherError",

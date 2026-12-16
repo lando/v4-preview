@@ -1,3 +1,4 @@
+import { classifyRootlessportOrigin, commLooksLikeRootlessport } from "./leftover-proxy-ports-linux.ts";
 import { systemdServiceFromCgroup } from "./occupied-port-warning.ts";
 import {
   COMM_SCAN_BUDGET_MS,
@@ -57,6 +58,19 @@ export const identifyAnyPortHolder = async (
 ): Promise<PortHolder | undefined> => {
   const inodes = await listenInodesFor(walk, target);
   return inodes.size === 0 ? undefined : holderForSocketInodes(inodes, walk, budgetMs);
+};
+
+export type PreferredHostPortHolderKind = "leftover-rootlessport" | "other-data-root-router";
+
+/** Classifies a rootlessport-shaped holder by whether its executable is this root's runtime bin. */
+export const classifyPreferredHostHolderKind = (
+  holder: { readonly comm: string; readonly exe?: string },
+  runtimeBinDir: string | undefined,
+): PreferredHostPortHolderKind | undefined => {
+  if (!commLooksLikeRootlessport(holder.comm)) return undefined;
+  return classifyRootlessportOrigin(holder.exe, runtimeBinDir) === "other-data-root"
+    ? "other-data-root-router"
+    : "leftover-rootlessport";
 };
 
 export const systemdUnitForPid = async (

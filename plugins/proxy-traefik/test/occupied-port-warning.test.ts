@@ -229,6 +229,25 @@ describe("Lando socket proxy holder labeling", () => {
     expect(body).toContain('process "systemd-socket-"');
     expect(body).not.toContain("another Lando install");
   });
+  test("keeps a marked Lando socket proxy label over a peer container row", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      systemdUnit: "lando-proxy-http",
+      socketProxyMarked: true,
+      identity: { comm: "systemd-socket-", pid: 9 },
+      peer: {
+        kind: "container",
+        containerName: "lando-global-peer--traefik",
+        dataRoot: "/roots/peer",
+        dataRootState: "present",
+      },
+    });
+    expect(body).toContain("another Lando install's socket proxy");
+    expect(body).not.toContain("Lando container");
+  });
+
   test("does not call an unmarked lando-proxy unit a Lando install", () => {
     const body = formatOccupiedPortWarning({
       preferred: 80,
@@ -240,6 +259,65 @@ describe("Lando socket proxy holder labeling", () => {
     });
     expect(body).toContain('process "user-proxy"');
     expect(body).not.toContain("another Lando install");
+  });
+});
+
+describe("occupied fallback peer attribution", () => {
+  test("names a peer Lando container with its data root state", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      identity: { comm: "rootlessport", pid: 42 },
+      peer: {
+        kind: "container",
+        containerName: "lando-global-peer--traefik",
+        dataRoot: "/roots/peer",
+        dataRootState: "present",
+      },
+    });
+    expect(body).toBe(
+      "Port 80 is in use by Lando container lando-global-peer--traefik (data root /roots/peer, present); using 8080. The alternate URL is available; run lando info to see it.",
+    );
+    expect(body).not.toContain("rootlessport");
+  });
+
+  test("names a peer Lando runtime with its data root state", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 443,
+      chosen: 8443,
+      kind: "unknown",
+      identity: { comm: "rootlessport", pid: 42 },
+      peer: { kind: "runtime", dataRoot: "/roots/peer", dataRootState: "missing" },
+    });
+    expect(body).toBe(
+      "Port 443 is in use by another Lando install's runtime (data root /roots/peer, missing); using 8443. The alternate URL is available; run lando info to see it.",
+    );
+  });
+
+  test("carries a peer holder through fallbackPortNotices", () => {
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: {
+        preferred: 80,
+        chosen: 8080,
+        reason: "occupied",
+        holder: {
+          holder: "rootlessport",
+          holderPid: 42,
+          peer: { kind: "runtime", dataRoot: "/roots/peer", dataRootState: "unknown" },
+        },
+      },
+      https: { preferred: 443, chosen: 443, reason: undefined, holder: {} },
+    });
+    expect(notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringContaining(
+          "Port 80 is in use by another Lando install's runtime (data root /roots/peer, unknown); using 8080.",
+        ),
+      },
+    ]);
   });
 });
 

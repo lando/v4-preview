@@ -6,6 +6,7 @@ import { Result, Schema, SchemaAST } from "effect";
 const diagnosticHelpers: Readonly<Record<string, readonly string[]>> = {
   CertificateAuthorityCandidate: ["id", "pluginName", "source"],
   PublishRefusal: ["hostPorts", "reason", "unprivilegedPortStart"],
+  RouterPortFailure: ["engineVerdict", "hostBind", "port", "reason", "scheme"],
 };
 
 describe("public diagnostic contracts", () => {
