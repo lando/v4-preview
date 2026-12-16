@@ -5,5 +5,6 @@ export {
   certificateIsCurrent,
   certificatePairIsCurrent,
 } from "./currency.ts";
+export { SERVICE_LEAF_CERTIFICATE_DIR, serviceLeafCertificatePaths } from "./leaf-paths.ts";
 export { prepareCertificatePair } from "./prepare.ts";
 export { CertificateMaterial, CertificatePairPreparation, PreparedCertificatePair } from "./schema.ts";

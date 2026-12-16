@@ -75,6 +75,31 @@ const readText = (path: string) =>
 const hasBindFrom = (service: ServicePlan, source: string): boolean =>
   service.mounts.some((mount) => mount.type === "bind" && mount.source === source);
 
+/** Fail closed before apply if two planned services would write the same leaf file. */
+const duplicateLeafPath = (
+  generated: ReadonlyArray<{
+    readonly name: string;
+    readonly certs: { readonly caId: string };
+    readonly paths: { readonly certPath: string; readonly keyPath: string };
+  }>,
+): CaError | undefined => {
+  const claimed = new Map<string, string>();
+  for (const { name, certs, paths } of generated) {
+    for (const path of [paths.certPath, paths.keyPath]) {
+      const previous = claimed.get(path);
+      if (previous !== undefined) {
+        return new CaError({
+          message: `Services ${previous} and ${name} were planned to share the certificate file ${path}.`,
+          caId: certs.caId,
+          remediation: "Rename one of the services and re-run the command so Lando plans the app again.",
+        });
+      }
+      claimed.set(path, name);
+    }
+  }
+  return undefined;
+};
+
 /**
  * The planner's binds of files apply writes from the local root: the root alone, or the root and the
  * CAs the service's image build installs. An authored mount at the same target is the author's.
@@ -224,6 +249,8 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
     ...entry,
     paths: serviceCertificatePaths(certsDir, ownerKey, entry.name),
   }));
+  const duplicate = duplicateLeafPath(generated);
+  if (duplicate !== undefined) return yield* Effect.fail(duplicate);
   // A plan made against another certificate directory (stale cache, other data root) mounts
   // different files; writing here would leave the container without the material.
   for (const { service, certs, name, paths } of generated) {

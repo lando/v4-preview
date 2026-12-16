@@ -1,5 +1,6 @@
+import { serviceLeafCertificatePaths } from "@lando/sdk/certificates";
 import { sha256Hex } from "@lando/sdk/digest";
-import { type AppPlan, EnvironmentValue, type ServicePlan } from "@lando/sdk/schema";
+import { type AppPlan, EnvironmentValue, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
 import {
   collectPublicCredentialValues,
   isPublicDefaultCredential,
@@ -31,10 +32,56 @@ export const collectProxyUrls = (
   return urls;
 };
 
+/** Mount fields the planned-key exemption reads; plugin plan views may use plain strings. */
+type RedactionMountPlan = {
+  readonly type: string;
+  readonly target: string;
+  readonly readOnly?: boolean;
+};
+
+type RedactionServicePlan = Partial<Pick<ServicePlan, "certs">> & {
+  readonly provenance?: Readonly<Record<string, unknown>> | undefined;
+  readonly mounts?: ReadonlyArray<RedactionMountPlan>;
+} & Pick<ServicePlan, "environment" | "extensions" | "connection" | "nonSqlCreds" | "dotenv">;
+
 export type RedactionPlan = Partial<Pick<AppPlan, "committedLiteralDigests" | "events" | "extensions">> & {
-  readonly services: Readonly<
-    Record<string, Pick<ServicePlan, "environment" | "extensions" | "connection" | "nonSqlCreds" | "dotenv">>
-  >;
+  readonly services: Readonly<Record<string, RedactionServicePlan>>;
+};
+
+const hasCertificateIntent = (service: RedactionServicePlan): boolean =>
+  service.certs !== undefined || service.extensions["@lando/core/certs"] === "custom";
+
+const hasReadOnlyBindAt = (service: RedactionServicePlan, target: string): boolean =>
+  service.mounts?.some(
+    (mount) => mount.type === "bind" && mount.readOnly === true && mount.target === target,
+  ) ?? false;
+
+/**
+ * A planned leaf key path is Lando-owned bind intent, not credential bytes. Exempt only the exact
+ * canonical path on a service that plans a certificate, or on a cloned service whose parent does,
+ * and still mounts that path read-only.
+ */
+const skipsPlannedCertificateKey = (
+  plan: RedactionPlan,
+  serviceName: string,
+  candidate: Candidate,
+): boolean => {
+  if (candidate.path.at(-1) !== "LANDO_SERVICE_KEY") return false;
+  if (typeof candidate.value !== "string") return false;
+  const service = plan.services[serviceName];
+  if (service === undefined) return false;
+  if (!hasReadOnlyBindAt(service, candidate.value)) return false;
+  if (hasCertificateIntent(service)) {
+    return candidate.value === serviceLeafCertificatePaths(serviceName).keyPath;
+  }
+  const parent = clonedServiceParent(service);
+  if (parent === undefined) return false;
+  const source = plan.services[parent];
+  return (
+    source !== undefined &&
+    hasCertificateIntent(source) &&
+    candidate.value === serviceLeafCertificatePaths(parent).keyPath
+  );
 };
 
 function* sensitiveMap(
@@ -54,7 +101,10 @@ function* sensitiveMap(
 export function* sensitivePlanCandidates(plan: RedactionPlan): Generator<Candidate> {
   for (const [name, service] of Object.entries(plan.services)) {
     const path = ["services", name];
-    yield* sensitiveMap(service.environment, [...path, "environment"]);
+    for (const candidate of sensitiveMap(service.environment, [...path, "environment"])) {
+      if (skipsPlannedCertificateKey(plan, name, candidate)) continue;
+      yield candidate;
+    }
     yield* sensitiveMap(service.dotenv?.values, [...path, "dotenv", "values"]);
     yield* sensitiveMap(Reflect.get(service, "labels"), [...path, "labels"]);
     const compose = service.extensions.compose;
