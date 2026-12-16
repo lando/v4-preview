@@ -52,7 +52,6 @@ const cases: readonly {
   readonly existing: ResolveIntent;
   readonly defaults: Intent;
   readonly configured: Intent;
-  readonly fallback: Intent;
 }[] = [
   {
     label: "SSH",
@@ -60,7 +59,6 @@ const cases: readonly {
     existing: resolveStartSshAgentIntent,
     defaults: { mode: "sidecar" },
     configured: { mode: "host", socket: "/app/agent" },
-    fallback: { mode: "host" },
   },
   {
     label: "GPG",
@@ -68,7 +66,6 @@ const cases: readonly {
     existing: resolveStartGpgAgentIntent,
     defaults: { forward: false },
     configured: { forward: true, socket: "/app/agent" },
-    fallback: { forward: true },
   },
 ];
 const landofile = literalTestLandofile({
@@ -106,6 +103,12 @@ const loadFailure = new LandofileParseError({
   column: undefined,
   remediation: "Correct the YAML syntax in .lando.yml.",
 });
+
+const withApprovedSyntheticAgent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provide(projectExposureApprovalLayer(undefined, () => Effect.succeed(true))),
+    Effect.provideService(StateStore, makeTestStateStore().service),
+  );
 
 for (const agent of cases) {
   test(`${agent.label} checks the selected host socket at start and exempts managed defaults`, async () => {
@@ -151,11 +154,15 @@ for (const agent of cases) {
       }),
     );
     // When
-    const actual = await Effect.runPromise(agent.resolve(target).pipe(Effect.provide(layer)));
+    const actual = await Effect.runPromise(
+      withApprovedSyntheticAgent(agent.resolve(target).pipe(Effect.provide(layer))),
+    );
     // Then
     expect(actual).toEqual(agent.configured);
     expect(calls).toEqual(["load", "config"]);
-    expect(actual).toEqual(await Effect.runPromise(agent.existing(target).pipe(Effect.provide(layer))));
+    expect(actual).toEqual(
+      await Effect.runPromise(withApprovedSyntheticAgent(agent.existing(target).pipe(Effect.provide(layer)))),
+    );
   });
 
   test(`${agent.label} maps reload failures to its broker error`, async () => {
@@ -180,7 +187,7 @@ for (const agent of cases) {
     const layer = Layer.succeed(LandofileService, { discover: Effect.die("Unexpected reload") });
     // When
     const actual = await Effect.runPromise(
-      agent.resolve({ ...target, landofile }).pipe(Effect.provide(layer)),
+      withApprovedSyntheticAgent(agent.resolve({ ...target, landofile }).pipe(Effect.provide(layer))),
     );
     // Then
     expect(actual).toEqual(agent.configured);
@@ -207,7 +214,7 @@ for (const agent of cases) {
       });
   });
 
-  test(`${agent.label} uses its plan extension when reload is unavailable`, async () => {
+  test(`${agent.label} refuses host forwarding from its plan extension when reload is unavailable`, async () => {
     // Given
     const extended = {
       ...target,
@@ -217,9 +224,9 @@ for (const agent of cases) {
       },
     };
     // When
-    const actual = await Effect.runPromise(agent.resolve(extended));
+    const refusal = await Effect.runPromise(Effect.flip(withApprovedSyntheticAgent(agent.resolve(extended))));
     // Then
-    expect(actual).toEqual(agent.fallback);
+    expect(refusal).toBeInstanceOf(HostApprovalRequiredError);
   });
 
   for (const kind of ["global", "ineligible"] as const) {
