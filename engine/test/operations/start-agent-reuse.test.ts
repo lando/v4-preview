@@ -1,6 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
 import { readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -10,9 +9,13 @@ import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegi
 import { Effect, Exit, Scope, Stream } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { startApp } from "../../src/operations/start.ts";
+import * as gpgDiscovery from "../../src/subsystems/gpg-agent/discovery.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
 import * as worker from "../../src/subsystems/ssh-agent/detached-worker.ts";
+import * as sshDiscovery from "../../src/subsystems/ssh-agent/host-agent-discovery.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 import { relayHarness } from "../subsystems/ssh-agent/reuse-harness.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -23,13 +26,12 @@ for (const failFirst of [false, true]) {
       // Given
       const relay = await relayHarness(kind, "bind-directory");
       const socketPath = join(relay.root, "upstream.sock");
-      const server = createServer((socket) => {
-        if (kind === "gpg") socket.write("OK ready\n");
-        socket.on("data", () =>
-          socket.write(kind === "gpg" ? "OK\n" : Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0])),
-        );
-      });
-      await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+      const sshSource = spyOn(sshDiscovery, "discoverHostSshAgent").mockReturnValue(
+        Effect.succeed({ upstream: { _tag: "unix", path: socketPath, source: "explicit" }, identities: 0 }),
+      );
+      const gpgSource = spyOn(gpgDiscovery, "discoverHostGpgAgent").mockReturnValue(
+        Effect.succeed({ _tag: "unix", path: socketPath, source: "explicit" }),
+      );
       const extension = kind === "ssh" ? SSH_AGENT_PLAN_EXTENSION_KEY : GPG_AGENT_PLAN_EXTENSION_KEY;
       const intent = kind === "ssh" ? { mode: "host" } : { forward: true };
       const selected: AppPlan = makeAppPlanFixture({
@@ -79,12 +81,15 @@ for (const failFirst of [false, true]) {
         plan: selected,
         root: selected.root,
         app: { kind: "user" as const, id: selected.id, root: selected.root },
-        landofile: literalTestLandofile({
-          name: selected.name,
-          services: {},
-          sshAgent: { sidecar: false, socket: socketPath },
-          gpgAgent: { forward: kind === "gpg", socket: socketPath },
-        }),
+        landofile: literalTestLandofile(
+          {
+            name: selected.name,
+            services: {},
+            sshAgent: { sidecar: false, socket: socketPath },
+            gpgAgent: { forward: kind === "gpg", socket: socketPath },
+          },
+          selected.root,
+        ),
       };
       const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
@@ -121,6 +126,7 @@ for (const failFirst of [false, true]) {
                 ),
               ),
           }),
+          Effect.provide(approvedAgentFixture(selected.root)),
           Effect.provide(harness.layer),
         );
       try {
@@ -181,12 +187,11 @@ for (const failFirst of [false, true]) {
       } finally {
         startWorker.mockRestore();
         await Effect.runPromise(Scope.close(scope, Exit.void));
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+        gpgSource.mockRestore();
+        sshSource.mockRestore();
         await relay.cleanup();
         await rm(harness.userDataRoot, { recursive: true, force: true });
       }
     },
   );
 }
-
-import { literalTestLandofile } from "../compiled-landofile.ts";
