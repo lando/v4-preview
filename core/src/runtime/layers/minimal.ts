@@ -5,8 +5,11 @@ import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
+import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
+import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
+import { projectToolingApprovalLayer } from "@lando/engine/project-approval/tooling";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import {
   type BootstrapLayerInputs,
@@ -116,7 +119,10 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   const reviewedRuntimeLayer = Layer.mergeAll(
     approvedTypeScript,
     projectScriptApprovalLayer,
+    projectEventApprovalLayer(inputs.explicitlyTrustedProjectRoot),
     projectGitApprovalLayer(inputs.explicitlyTrustedProjectRoot),
+    projectExposureApprovalLayer(inputs.explicitlyTrustedProjectRoot),
+    projectToolingApprovalLayer(inputs.explicitlyTrustedProjectRoot),
   ).pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),

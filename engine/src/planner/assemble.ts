@@ -34,6 +34,7 @@ import {
 } from "../plugins/certificate-authority-resolver.ts";
 import { PluginContributionGraph, loadedPluginImplementations } from "../plugins/contribution-graph.ts";
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
+import { rememberProjectExposure, requireProjectExposure } from "../project-approval/exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
@@ -379,6 +380,16 @@ function* assemblePlan(
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
+  const exposure = purpose === "create" && mode !== "validate" ? yield* requireProjectExposure : undefined;
+  const authorizeExposure = Effect.fnUntraced(function* (plan: CurrentExecutableAppPlan) {
+    const inputs = {
+      landofile: { ...authoredLandofile, document: landofile, provenance: landofileProvenance },
+      plan,
+      ...(globalConfig === undefined ? {} : { globalConfig }),
+    };
+    if (exposure !== undefined) yield* exposure(inputs);
+    if (mode !== "validate") rememberProjectExposure(plan, inputs);
+  });
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
       cacheRoot,
@@ -404,6 +415,7 @@ function* assemblePlan(
         activations: preparedApp.activations,
         routerEnabled,
       });
+      yield* authorizeExposure(cached);
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
       return attachProjectFileSnapshot(
         attachCompiledInvocationPlan(
@@ -541,6 +553,7 @@ function* assemblePlan(
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
   yield* validateServiceProbes(plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
+  yield* authorizeExposure(plan);
   if (
     planCache !== undefined &&
     input.readOnly !== true &&

@@ -530,6 +530,7 @@ tooling:
 ```
 
 ```sh
+lando app:trust
 lando greet
 lando stamp abc1234
 ```
@@ -854,6 +855,7 @@ lando stamp abc1234
   <Scenario id="host-task" render>
     <Step name="scaffold-host-task">
       <UseFixture name="host-task" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="run-host-task">
       <Run command="lando greet" />
@@ -869,6 +871,7 @@ lando stamp abc1234
   <Scenario id="host-shell-syntax" render={false} reason="Lint flags POSIX-only host forms, and a broken task neither runs nor blocks a valid one">
     <Step name="lint-host-shell-syntax">
       <UseFixture name="host-shell-syntax" />
+      <Run command="lando app:trust" />
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_HOST_SHELL_SYNTAX\"[\\s\\S]*\"path\":\\s*\"tooling.notify-posix.cmd\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"landofile.host-shell\"" } }} />

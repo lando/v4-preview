@@ -16,6 +16,7 @@ import type {
   GlobalServiceCollisionError,
   GlobalServiceMissingError,
   HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileParseError,
@@ -87,6 +88,7 @@ type ExpectedLoadGlobalPlanError =
   | ProviderUnavailableError;
 
 type LegacyPlanAppChannel =
+  | HostApprovalRequiredError
   | import("@lando/sdk/errors").AppDataIdentityError
   | HealthcheckTargetUnsupportedError
   | FileSyncSelectionError

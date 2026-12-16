@@ -3,7 +3,7 @@ import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { makeDiagnosticTail } from "@lando/redaction";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
+import { type HostApprovalRequiredError, ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
 import { type RuntimeProvider, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
@@ -16,6 +16,7 @@ export const makeDynamicToolingVarResolver = (input: {
   readonly plan: AppPlan;
   readonly options: Omit<CompileToolingInput, "admitted">;
   readonly admitted: AdmittedToolingInput;
+  readonly authorizeHost?: () => Effect.Effect<void, HostApprovalRequiredError>;
 }) => {
   let provider: RuntimeProvider["Service"] | undefined;
   return Effect.fnUntraced(function* (variable: Parameters<DynamicToolingVarResolver<never, never>>[0]) {
@@ -78,6 +79,7 @@ export const makeDynamicToolingVarResolver = (input: {
           ? "in the primary service"
           : `in service ${invocation.service}`;
     const needsProvider = invocation.service !== ":host";
+    if (!needsProvider && input.authorizeHost !== undefined) yield* input.authorizeHost();
     if (needsProvider && provider === undefined)
       provider = yield* (yield* RuntimeProviderRegistry).select(input.plan);
     const chunks: Uint8Array[] = [];

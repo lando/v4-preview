@@ -50,6 +50,7 @@ import { toolingDynamicIssues } from "../planner/tooling-dynamic-issues.ts";
 import { toolingAndEventIssues } from "../planner/tooling-event-issues.ts";
 import { toolingNameShadowIssues } from "../planner/tooling-name-shadows.ts";
 import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins/file-sync-policy.ts";
+import { lintProjectHostAccess } from "../project-approval/exposure.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
@@ -111,6 +112,10 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const diagnostic = snapshot.diagnostic;
   const landofile = snapshot.resolved ?? diagnostic?.landofile;
   const scriptFindings = yield* lintBunShellScripts(snapshot.landofilePath, landofile);
+  const approvalFindings =
+    snapshot.resolved === undefined
+      ? []
+      : yield* lintProjectHostAccess(snapshot.resolved, snapshot.landofilePath);
   const survivingTypeFindings: ConfigLintViolation[] = [];
   if (snapshot.survivingServiceTypes?.length) {
     const registry = yield* PluginRegistry;
@@ -139,6 +144,7 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const violations = mergeLintFindings([
     ...snapshot.result.violations,
     ...scriptFindings,
+    ...approvalFindings,
     ...survivingTypeFindings,
   ]);
   const result = {

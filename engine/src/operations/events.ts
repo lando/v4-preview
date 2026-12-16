@@ -35,6 +35,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option, type Result } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
@@ -411,6 +412,25 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
+      const authorize = yield* requireProjectEvent;
+      const approveHostEvent =
+        authorize === undefined
+          ? undefined
+          : (index: number) => {
+              const entry = runnable.find(
+                (candidate) => candidate.source === "project" && candidate.sourceIndex === index,
+              );
+              return entry === undefined
+                ? Effect.void
+                : authorize({
+                    appRoot: String(plan.root),
+                    file: eventStepFile(entry.source, plan.metadata.source),
+                    event,
+                    index,
+                    step: entry.step,
+                  });
+            };
+
       yield* runToolingStepProgram(
         program,
         context,
@@ -430,6 +450,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...(Option.isSome(shellRunner) ? { hostRunner: shellRunner.value } : {}),
           redactor,
           redactorFor,
+          ...(approveHostEvent === undefined ? {} : { approveHostEvent }),
           runCanonical: (leaf, redactionTokens) => runCanonicalCommand(plan, leaf, redactionTokens, signal),
         }),
         // Event steps have no defaults expansion, so a site's authored path is its effective path.
@@ -455,6 +476,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
   return yield* runAppEvent(plan, event, payload).pipe(
     Effect.catch((error) =>
       Effect.gen(function* () {
+        if (error._tag === "HostApprovalRequiredError") return yield* Effect.fail(error);
         const service = yield* Effect.serviceOption(RedactionService);
         const tokens = yield* registerPlanRedaction(plan);
         const options = {

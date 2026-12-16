@@ -9,6 +9,7 @@ import type {
   EventError,
   FileSyncSelectionError,
   HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
   LandofileValidationError,
   NotImplementedError,
   PublicationUnsupportedError,
@@ -24,6 +25,7 @@ import type {
 } from "./provider.ts";
 
 export type AppPlannerError =
+  | HostApprovalRequiredError
   | AppDataIdentityError
   | HealthcheckTargetUnsupportedError
   | FileSyncSelectionError

@@ -1,6 +1,7 @@
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
+  type HostApprovalRequiredError,
   LandofileEventStepFailedError,
   ToolingCompileError,
   type ToolingInputError,
@@ -93,6 +94,7 @@ interface EventRuntimeOptions {
   readonly redactor: Redactor;
   /** `env` maps hold env-style names; `input` holds command flags and args, named like config fields. */
   readonly redactorFor: (sources: EventRedactionSources) => Effect.Effect<EventRedactionScope>;
+  readonly approveHostEvent?: (index: number) => Effect.Effect<void, HostApprovalRequiredError>;
   readonly runCanonical: (
     leaf: ResolvedToolingCommandStepLeaf,
     redactionTokens: ReadonlyArray<string>,
@@ -269,6 +271,8 @@ const runInvocation = Effect.fnUntraced(function* (
 });
 
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
+  if (leaf.service === ":host" && leaf.source === "project" && options.approveHostEvent !== undefined)
+    yield* options.approveHostEvent(leaf.authoredIndex);
   const startedAt = yield* Clock.currentTimeMillis;
   const { redactor, redactionTokens, payloadValues } = yield* options.redactorFor({ env: [leaf.env] });
   const env = hostEventChildEnv(leaf.source, leaf.env, leaf.service);

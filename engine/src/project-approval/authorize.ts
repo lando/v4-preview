@@ -1,5 +1,7 @@
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { InteractionService, Renderer } from "@lando/sdk/services";
+import { Effect, Option } from "effect";
 import type { makeHostApprovalStore } from "./store.ts";
 
 type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
@@ -15,6 +17,25 @@ interface ProjectApprovalRequest<E> {
 export type DecideProjectApproval = (
   request: Pick<HostApprovalRequiredError, "items" | "appRoot">,
 ) => Effect.Effect<boolean>;
+
+/** No terminal or a cancelled prompt leaves the current content unapproved. */
+export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, items }) =>
+  Effect.gen(function* () {
+    const renderer = yield* Effect.serviceOption(Renderer);
+    const interaction = yield* Effect.serviceOption(InteractionService);
+    if (Option.isNone(interaction) || (Option.isSome(renderer) && renderer.value.id === "json")) return false;
+    if (!(yield* interaction.value.isInteractive)) return false;
+    const message = [
+      `Allow host access for ${escapeDiagnosticText(appRoot)}?`,
+      ...items.map(
+        ({ file, path }) =>
+          `  ${escapeDiagnosticText(file)}${path.length === 0 ? "" : `#${escapeDiagnosticText(path.join("."))}`}`,
+      ),
+    ].join("\n");
+    return yield* interaction.value
+      .confirm({ message, default: false })
+      .pipe(Effect.orElseSucceed(() => false));
+  }).pipe(Effect.scoped);
 
 /** Require consent for the exact covered snapshot before handing it to the next stage. */
 export const requireProjectApproval = Effect.fnUntraced(function* <E>(
