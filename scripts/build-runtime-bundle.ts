@@ -109,10 +109,27 @@ export const buildRuntimeBundleManifest = async (
   return { schemaVersion: 1, runtimeVersion: options.runtimeVersion, bundles };
 };
 
-const readRuntimeVersion = async (override?: string): Promise<string> => {
+export const readRuntimeVersion = async (
+  override?: string,
+  versionFile: string = VERSION_FILE,
+): Promise<string> => {
   if (override !== undefined && override.length > 0) return override;
-  const raw = await readFile(VERSION_FILE, "utf8").catch(() => "0.0.0\n");
-  return raw.trim();
+  let raw: string;
+  try {
+    raw = await readFile(versionFile, "utf8");
+  } catch (cause) {
+    throw new Error(
+      `build-runtime-bundle: cannot read runtime version file ${versionFile}: ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+      { cause },
+    );
+  }
+  const version = raw.trim();
+  if (version === "") {
+    throw new Error(`build-runtime-bundle: runtime version file ${versionFile} is empty`);
+  }
+  return version;
 };
 
 interface CliArgs {
