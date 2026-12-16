@@ -34,7 +34,12 @@ import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import type { HelpTokenResolution } from "./token-resolution";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import type { BuiltInReach } from "./tooling-route";
-import { type NormalizedToolingRoute, type ToolingRoute, resolveToolingRoute } from "./tooling-router";
+import {
+  type NormalizedToolingRoute,
+  type ToolingRoute,
+  fixedBuiltInRoute,
+  resolveToolingRoute,
+} from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 
 export type ToolingRefusal =
@@ -237,8 +242,8 @@ export const resolveInvocationOwner = async (
   // Flags and Lando's namespace heads never route as tooling.
   const dispatcherOwned =
     reserved.kind === "reserved" && (reserved.reason === "flag" || reserved.reason === "namespace");
-  let route: ToolingRoute | undefined;
-  if (!dispatcherOwned) {
+  let route: ToolingRoute | undefined = fixedBuiltInRoute(token, reserved);
+  if (!dispatcherOwned && route === undefined) {
     await input.beforeToolingRoute?.();
     const resolution = await resolveToolingRouteExit(token, input, registered);
     if (resolution._tag === "Failure") {

@@ -83,6 +83,8 @@ test("inert native commands and leading flag failures never evaluate project Typ
       [["meta:version"], 0],
       [["--version"], 0],
       [["meta:config", "--help"], 0],
+      [["create", "--help", "--format=json"], 0],
+      [["start", "--format=json"], 1],
       [["help", "meta:version"], 0],
       [["--format=invalid", "ver"], 2],
       [["help", "ver", "--format=json"], 1],
