@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import {
   AbsolutePath,
@@ -33,6 +36,7 @@ import { type RunToolingOptions, runTooling } from "../../src/operations/tooling
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 
 const fixture = (
   task: ToolingTaskShape,
@@ -40,6 +44,8 @@ const fixture = (
   database?: DatabaseConnection,
   output: { readonly stdout?: string; readonly stderr?: string } = {},
 ) => {
+  const root = mkdtempSync(join(tmpdir(), "lando-tooling-run-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const calls: {
     readonly service: string;
     readonly command: readonly string[];
@@ -48,7 +54,7 @@ const fixture = (
     readonly env?: Readonly<Record<string, string>>;
   }[] = [];
   const selections: number[] = [];
-  let discovery = compileTestLandofile({ name: "tooling-test", tooling: { custom: task } });
+  let discovery = compileTestLandofile({ name: "tooling-test", tooling: { custom: task } }, root);
   const service = makeServicePlanFixture({
     name: ServiceName.make("worker"),
     type: "node",
@@ -57,7 +63,7 @@ const fixture = (
     id: AppId.make("tooling-test"),
     name: "tooling-test",
     slug: "tooling-test",
-    root: AbsolutePath.make(process.cwd()),
+    root: AbsolutePath.make(root),
     provider: service.provider,
     primaryService: service.name,
     services: {
@@ -93,6 +99,7 @@ const fixture = (
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const layer = Layer.mergeAll(
     BunProcessRunner.layer,
+    approvedToolingFixture(root),
     testEnvironmentResolverLayer,
     PrivateFileAccessService.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
