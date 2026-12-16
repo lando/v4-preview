@@ -17,6 +17,7 @@ main {
   padding: clamp(1.25rem, 5vw, 4rem);
 }
 
-h1, h2 {
+h1,
+h2 {
   line-height: 1.2;
 }
