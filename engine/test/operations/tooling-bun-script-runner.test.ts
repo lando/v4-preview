@@ -1,16 +1,27 @@
 import { expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { ShellExecError } from "@lando/sdk/errors";
-import { ShellRunner } from "@lando/sdk/services";
-import { Cause, Effect, Exit } from "effect";
+import { ShellRunner, StateStore } from "@lando/sdk/services";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { Cause, Effect, Exit, Layer } from "effect";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
+import { projectScriptApprovalLayer } from "../../src/project-approval/scripts.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { withBunScript } from "./tooling-bun-script-support.ts";
+
+const approveScriptFixture = (root: string) => {
+  const canonical = realpathSync(root);
+  return projectScriptApprovalLayer(({ appRoot }) => Effect.succeed(appRoot === canonical)).pipe(
+    Layer.provide(Layer.succeed(StateStore, makeTestStateStore().service)),
+  );
+};
 
 test("script-backed tooling reports remediation when the selected ShellRunner is absent", async () => {
   await withBunScript("# ---\n# desc: Runner probe\n# ---\nprintf should-not-run\n", async (root) => {
     const result = await Effect.runPromise(
       runBunShellTooling({ name: "probe" }, root).pipe(
         Effect.provide(testEnvironmentResolverLayer),
+        Effect.provide(approveScriptFixture(root)),
         Effect.result,
       ),
     );
@@ -46,6 +57,7 @@ test.each(["observed", "typed failure", "mixed cause"] as const)(
       const exit = await Effect.runPromiseExit(
         runBunShellTooling({ name: "probe", signal: controller.signal }, root).pipe(
           Effect.provide(testEnvironmentResolverLayer),
+          Effect.provide(approveScriptFixture(root)),
           Effect.provideService(ShellRunner, {
             run: () => run,
             exec: () => run,
