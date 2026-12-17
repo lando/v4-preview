@@ -253,6 +253,7 @@ describe("paired Tomcat updater", () => {
     expect(report).toContain('connectionTimeout="20000"');
     expect(report).toContain('connectionTimeout="30000"');
     expect(report.indexOf("## Upstream changes")).toBeLessThan(report.indexOf("## Lando customization"));
+    expect(report).toContain("ROOT.xml is a separate read-only mount.");
     expect(report).toContain("active configuration or formatting changed");
   });
 

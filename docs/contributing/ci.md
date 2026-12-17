@@ -539,7 +539,7 @@ bun run test:selection tomcat-bump
 LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/test/tomcat-config.integration.test.ts
 ```
 
-Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test builds and starts each major at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
+Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test starts each major unbuilt at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
 
 Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, runs the same test selection, then dispatches `ci.yml` on the proposal branch. That CI run includes service-lando live integration tests. The workflow does not auto-merge.
 

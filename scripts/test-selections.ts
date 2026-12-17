@@ -476,6 +476,7 @@ export const TEST_SELECTIONS = [
     paths: [
       "plugins/service-lando/test/tomcat.test.ts",
       "plugins/service-lando/test/tomcat-port.test.ts",
+      "plugins/service-lando/test/tomcat-config-mounts.test.ts",
       "core/test/scripts/tomcat-update.test.ts",
       "core/test/scripts/tomcat-catalog.test.ts",
     ],
