@@ -2,6 +2,7 @@ import { Result, Schema, SchemaTransformation } from "effect";
 
 import { parseSecretReference } from "../secrets/reference.ts";
 import { layerMerge } from "./layer-merge.ts";
+import { admitsSecretReference } from "./secret-site-annotation.ts";
 
 // =============================================================================
 // Persistable environment descriptors. These schemas grant no authoring authority.
@@ -103,7 +104,12 @@ export const RouteText = Schema.Struct({
 });
 export type RouteText = typeof RouteText.Type;
 
-const EnvironmentValueDescriptor = Schema.Union([Schema.String, SecretRef, BoundText, RouteText])
+const EnvironmentValueDescriptor = Schema.Union([
+  admitsSecretReference(Schema.String, "binding"),
+  SecretRef,
+  BoundText,
+  RouteText,
+])
   .check(
     Schema.makeFilter((value) => new TextEncoder().encode(JSON.stringify(value)).length <= 1_048_576, {
       message: "Environment value exceeds the 1048576-byte expression output budget.",

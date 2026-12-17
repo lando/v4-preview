@@ -47,12 +47,26 @@ const decodeOpaque = (value: unknown): unknown => {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, decodeOpaque(entry)]));
 };
 
-const opaque = Schema.Union([LandofileLiteralWire, Schema.Unknown]).pipe(
-  Schema.decodeTo(
-    Schema.Unknown,
-    SchemaTransformation.transform({ decode: decodeOpaque, encode: encodeLandofileSourceValue }),
-  ),
-);
+export const SchemaExtensionValueAnnotationId = "lando/schema/ExtensionValue" as const;
+
+const isOpaqueExtensionValue = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "Unknown" ||
+  ast._tag === "Any" ||
+  ast.annotations?.[SchemaExtensionValueAnnotationId] === true;
+
+const opaqueFor = (value: Schema.Top): Schema.Top => {
+  const target = value.ast._tag === "Unknown" || value.ast._tag === "Any" ? Schema.Unknown : value;
+  const decodedTarget =
+    target === Schema.Unknown
+      ? Schema.Unknown
+      : Schema.Union([LandofileOverride(target), LandofileReset, target]);
+  return Schema.Union([LandofileLiteralWire, Schema.Unknown]).pipe(
+    Schema.decodeTo(
+      decodedTarget,
+      SchemaTransformation.transform({ decode: decodeOpaque, encode: encodeLandofileSourceValue }),
+    ),
+  );
+};
 
 const remove = LandofileResetWire.pipe(
   Schema.decodeTo(
@@ -82,7 +96,7 @@ const makeDirectiveMember = (value: Schema.Top, native: boolean): Schema.Top => 
     recordDirectiveUnion(member.ast, value.ast);
     return member;
   }
-  if (value.ast._tag === "Unknown" || value.ast._tag === "Any") return opaque;
+  if (isOpaqueExtensionValue(value.ast)) return opaqueFor(value);
   const replace = LandofileOverrideWire(value).pipe(
     Schema.decodeTo(
       LandofileOverride(Schema.toType(value)),

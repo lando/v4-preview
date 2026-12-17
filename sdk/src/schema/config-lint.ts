@@ -80,8 +80,16 @@ const ConfigLintSkipEntry = Schema.Struct({
 export const ConfigLintResult = Schema.Struct({
   /** The linted app name (the Landofile `name:`, "" when unset). */
   app: Schema.String,
-  /** Absolute path of the Landofile that was linted. */
-  file: Schema.String,
+  /** Primary file for this report: the first non-script error's file when errors exist, or the first non-script warning's file when valid, otherwise the discovered Landofile. */
+  file: Schema.String.annotate({
+    description:
+      "Absolute path of the primary file for this report: the first non-script error's file when errors exist, or the first non-script warning's file when valid, otherwise the discovered Landofile.",
+  }),
+  /** Absolute path of the app's discovered Landofile, separate from `file` so script paths and sourceless diagnostics stay app-rooted. */
+  landofile: Schema.String.annotate({
+    description:
+      "Absolute path of the app's discovered Landofile, independent of which included or layered file holds the primary finding.",
+  }),
   /** Whether the Landofile has no error-severity finding. */
   valid: Schema.Boolean,
   /** Ordered findings, including warnings that do not invalidate configuration. */

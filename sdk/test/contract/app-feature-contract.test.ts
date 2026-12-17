@@ -686,4 +686,41 @@ describe("runAppFeatureContract shared mutation ledger", () => {
       "app feature mutations are idempotent (no divergent writes)",
     );
   });
+
+  test("verifies rejectedCases fail with an attributed ServiceFeatureError (#3299)", async () => {
+    const { ServiceFeatureError } = await import("@lando/sdk/errors");
+    const unlocated: AppFeatureDefinition = {
+      id: "unlocated-rejection",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) => {
+        if (ctx.selected.some((s) => s.normalizedConfig.user === "bad")) {
+          return Effect.fail(
+            new ServiceFeatureError({
+              feature: "unlocated-rejection",
+              message: "Bad user",
+              remediation: "Pick a valid user.",
+            }),
+          );
+        }
+        ctx.forEachSelected((service) => service.addEnv("OK", "1"));
+        return Effect.void;
+      },
+    };
+
+    await expectAppFeatureFailure(
+      {
+        feature: unlocated,
+        services,
+        rejectedCases: [
+          {
+            label: "bad user",
+            services: [{ serviceName: "web", serviceType: "php", normalizedConfig: { user: "bad" } }],
+            expectedPath: ["services", "web", "user"],
+          },
+        ],
+      },
+      'rejected case "bad user" attributes its failure to an authored service or field',
+    );
+  });
 });

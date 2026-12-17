@@ -4,6 +4,7 @@ import { EventCommandInputValue, EventForSelector } from "./event-plan.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { layerMerge } from "./layer-merge.ts";
 import { PortablePath, ToolingVarLiteral } from "./primitives.ts";
+import { admitsSecretReference } from "./secret-site-annotation.ts";
 
 const REPLACE = { kind: "replace" } as const;
 const Forbidden = Schema.optionalKey(Schema.Never);
@@ -125,7 +126,7 @@ export const EventTaskStep = Schema.Struct({
 export type EventTaskStep = typeof EventTaskStep.Type;
 
 export const EventCmdStep = Schema.Struct({
-  cmd: executionSiteKey(Schema.String, "event-step").annotateKey({
+  cmd: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description: "Shell command to run in the target service or on the host.",
   }),
   task: Forbidden,
@@ -144,7 +145,7 @@ const EventDeferredCmdShorthand = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
   command: Forbidden,
-  defer: executionSiteKey(Schema.String, "event-step").annotateKey({
+  defer: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description:
       "Shell command registered for LIFO finalization after the rest of this event's steps finish.",
   }),
@@ -154,7 +155,7 @@ const EventDeferredCmdShorthand = Schema.Struct({
 });
 
 const EventDeferredCmdStep = Schema.Struct({
-  cmd: executionSiteKey(Schema.String, "event-step").annotateKey({
+  cmd: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description: "Shell command run during LIFO finalization for this deferred cmd step.",
   }),
   task: Forbidden,
@@ -207,7 +208,7 @@ export const EventDeferStep = Schema.Union([
 export type EventDeferStep = typeof EventDeferStep.Type;
 
 const EventForCmdStep = Schema.Struct({
-  cmd: executionSiteKey(Schema.String, "event-step").annotateKey({
+  cmd: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description: "Shell command repeated once per selected for-loop value.",
   }),
   task: Forbidden,
@@ -246,7 +247,7 @@ const EventForDeferredCmdStep = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
   command: Forbidden,
-  defer: executionSiteKey(Schema.String, "event-step").annotateKey({
+  defer: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description:
       "Shell command deferred for LIFO finalization and repeated once per selected for-loop value.",
   }),
@@ -267,7 +268,7 @@ export const EventForStep = Schema.Union([
 export type EventForStep = typeof EventForStep.Type;
 
 export const EventStep = Schema.Union([
-  executionSite(Schema.String, "event-step"),
+  executionSite(admitsSecretReference(Schema.String, "lowered-command"), "event-step"),
   EventCmdStep,
   EventTaskStep,
   EventCommandStep,

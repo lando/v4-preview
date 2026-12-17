@@ -7,6 +7,7 @@ import {
   attributeLintIssue,
   mergeLintFindings,
   overlapsUnavailable,
+  primaryLintFile,
   refusedPathKey,
   renderSkips,
   unavailableEntryFacts,
@@ -92,9 +93,6 @@ export interface AppConfigLintCandidate {
 export type AppConfigLintOptions = Omit<LintLandofileOptions, "candidate"> & {
   readonly candidate?: AppConfigLintCandidate;
 };
-
-const sourceFile = (source: ValidationIssue["source"]): string | undefined =>
-  source !== undefined && "file" in source ? source.file : undefined;
 
 const resolveSkipSource = (source: ValidationIssue["source"]): ConfigLintSkip["source"] =>
   source !== undefined && "file" in source && Schema.is(LandofileLayer)(source.layer)
@@ -240,6 +238,8 @@ const lintConfig = Effect.fnUntraced(function* (
   ]);
   const result = {
     ...snapshot.result,
+    file: primaryLintFile(violations, snapshot.landofilePath),
+    landofile: snapshot.landofilePath,
     violations,
     valid: !violations.some((issue) => issue.severity === "error"),
   };
@@ -363,9 +363,26 @@ const lintConfig = Effect.fnUntraced(function* (
     const { path, filePath } = error;
     const source = resolveSkipSource(error.source);
     const pathUnavailable = overlapsUnavailable(path, unavailable);
+    const abortedViolations = mergeLintFindings([
+      ...result.violations,
+      ...envFindings,
+      ...resolved.issues
+        .filter((issue) => !overlapsUnavailable(issue.path, unavailable))
+        .map((issue) => attributeEffectiveLintIssue(landofile, issue)),
+      ...(pathUnavailable
+        ? []
+        : [
+            {
+              ...expressionPlannerIssue(error),
+              severity: "error",
+              scopes: ["effective"],
+            } satisfies ConfigLintViolation,
+          ]),
+    ]);
     return {
       ...result,
-      file: pathUnavailable ? result.file : filePath,
+      file: primaryLintFile(abortedViolations, pathUnavailable ? snapshot.landofilePath : filePath),
+      landofile: snapshot.landofilePath,
       valid: false,
       skipped:
         renderWith([
@@ -379,22 +396,7 @@ const lintConfig = Effect.fnUntraced(function* (
           },
           ...planningSkips({ errors: true }),
         ]) ?? [],
-      violations: mergeLintFindings([
-        ...result.violations,
-        ...envFindings,
-        ...resolved.issues
-          .filter((issue) => !overlapsUnavailable(issue.path, unavailable))
-          .map((issue) => attributeEffectiveLintIssue(landofile, issue)),
-        ...(pathUnavailable
-          ? []
-          : [
-              {
-                ...expressionPlannerIssue(error),
-                severity: "error",
-                scopes: ["effective"],
-              } satisfies ConfigLintViolation,
-            ]),
-      ]),
+      violations: abortedViolations,
     };
   }
   const resolution = resolved.resolution;
@@ -511,8 +513,8 @@ const lintConfig = Effect.fnUntraced(function* (
   const skipped = renderWith([...snapshot.skipFacts.trailing, ...(skip === undefined ? [] : [skip])]);
   return {
     ...unskipped,
-    file:
-      sourceFile(finalViolations.find((issue) => issue.source?.layer !== "script")?.source) ?? result.file,
+    file: primaryLintFile(finalViolations, snapshot.landofilePath),
+    landofile: snapshot.landofilePath,
     valid: !finalViolations.some((issue) => issue.severity === "error"),
     violations: finalViolations,
     ...(skipped === undefined ? {} : { skipped }),

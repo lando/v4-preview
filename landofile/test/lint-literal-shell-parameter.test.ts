@@ -89,13 +89,6 @@ test.each([
 
 test.each([
   [
-    "image tag",
-    "    image: node:$NODE_VERSION",
-    ["image"],
-    '"node:{{ env.NODE_VERSION }}"',
-    "your host's value",
-  ],
-  [
     "working directory",
     "    image: alpine\n    working_dir: $APP_DIR",
     ["working_dir"],
@@ -182,21 +175,29 @@ test.each([
 });
 
 test("names every bare parameter in one value once", () => {
-  expect(shellWarnings(service('    image: "$REGISTRY/app:$TAG-$TAG"'))).toEqual([
+  expect(shellWarnings(service('    image: alpine\n    working_dir: "/$ROOT/app/$SUB/$SUB"'))).toEqual([
     expect.objectContaining({
-      message: "`$REGISTRY` and `$TAG` are literal text here. Lando does not expand them.",
+      message: "`$ROOT` and `$SUB` are literal text here. Lando does not expand them.",
     }),
   ]);
 });
 
 test.each([
+  ["image tag", "    image: node:$NODE_VERSION", ["image"], "$NODE_VERSION", '"node:{{ env.NODE_VERSION }}"'],
+  [
+    "multi-parameter image",
+    '    image: "$REGISTRY/app:$TAG-$TAG"',
+    ["image"],
+    "$REGISTRY and $TAG",
+    '"{{ env.REGISTRY }}/app:{{ env.TAG }}-{{ env.TAG }}"',
+  ],
   ["published port", '    ports:\n      - "$PORT:80"', ["ports", 0], "$PORT", '"{{ env.PORT }}:80"'],
   ["user", '    user: "$UID:$GID"', ["user"], "$UID and $GID", '"{{ env.UID }}:{{ env.GID }}"'],
 ] as const)(
   "leaves a %s the decode refuses to its own finding, with the host-value repair",
   (_label, body, field, names, rewrite) => {
     // Given
-    const source = service(`    image: alpine\n${body}`);
+    const source = service(field[0] === "image" ? body : `    image: alpine\n${body}`);
     const path = ["services", "web", ...field].join(".");
     // When
     const issues = fragmentIssues(source).filter((issue) => issue.path.join(".") === path);

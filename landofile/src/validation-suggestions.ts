@@ -232,6 +232,9 @@ const suggestionForLeaf = (
         issue.suggestion ??
         bareShellParameterSuggestion(literalSiteValue(parsed, path, authoredValueAt), path) ??
         planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??
+        (issue.reason === "image.invalid-reference"
+          ? 'Use a lowercase repository name with an optional :tag or @digest, such as "nginx:1.27" or "ghcr.io/org/app:latest".'
+          : undefined) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
           : undefined) ??

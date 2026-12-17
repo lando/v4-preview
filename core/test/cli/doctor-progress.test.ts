@@ -464,6 +464,7 @@ describe("restored doctor progress outcomes", () => {
     const lint = (violations: ConfigLintResult["violations"]) => ({
       app: "a",
       file: "f",
+      landofile: "f",
       valid: !violations.some((violation) => violation.severity === "error"),
       violations,
     });

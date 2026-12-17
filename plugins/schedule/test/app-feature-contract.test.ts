@@ -24,6 +24,32 @@ describe("schedule catalog × app-feature contract suite", () => {
           { serviceName: "db", serviceType: "mariadb" },
         ],
         onRecordedClones: (clones) => recorded.push(...clones),
+        rejectedCases: [
+          {
+            label: "invalid TZ reports services.web.environment.TZ",
+            services: [
+              {
+                serviceName: "web",
+                serviceType: "php",
+                normalizedConfig: { environment: { TZ: "Not/A_Zone" }, schedule: jobs },
+              },
+            ],
+            expectedPath: ["services", "web", "environment", "TZ"],
+          },
+          {
+            label: "unsupported schedule cadence reports services.web.schedule[0].every",
+            services: [
+              {
+                serviceName: "web",
+                serviceType: "php",
+                normalizedConfig: {
+                  schedule: [{ name: "tick", every: "* * * * * *", run: "true" }],
+                },
+              },
+            ],
+            expectedPath: ["services", "web", "schedule", 0, "every"],
+          },
+        ],
       }),
     );
 

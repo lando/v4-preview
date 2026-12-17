@@ -59,6 +59,27 @@ export { mergeLintFindings } from "./lint-merge.ts";
 export { attributeEffectiveLintIssue, attributeLintIssue } from "./lint-source.ts";
 export { checkLocalOverrideGit } from "./local-override-git.ts";
 
+const violationSourceFile = (violation: ConfigLintViolation): string | undefined => {
+  const { source } = violation;
+  if (source === undefined || source.layer === "script" || !("file" in source)) return undefined;
+  return source.file;
+};
+
+/**
+ * Primary file for a config lint report: the first non-script error's file when any error exists,
+ * or the first non-script warning's file when valid, otherwise the discovered Landofile.
+ */
+export const primaryLintFile = (violations: ReadonlyArray<ConfigLintViolation>, fallback: string): string => {
+  const errors = violations.filter((violation) => violation.severity === "error");
+  const warnings = violations.filter((violation) => violation.severity === "warning");
+  const candidates = errors.length > 0 ? errors : warnings;
+  for (const violation of candidates) {
+    const sourceFile = violationSourceFile(violation);
+    if (sourceFile !== undefined) return sourceFile;
+  }
+  return fallback;
+};
+
 export interface LintLandofileOptions {
   readonly cwd?: string;
   readonly templates?: TemplateEngineInputs;
@@ -327,8 +348,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   const app = Result.isSuccess(finalized)
     ? (finalized.success.document.name ?? "")
     : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");
-  const primarySource = unique[0]?.source;
-  const primary = primarySource !== undefined && "file" in primarySource ? primarySource.file : file;
+  const primary = primaryLintFile(unique, file);
   // An unavailable entry already says why a load stopped short; otherwise a failed load says it.
   const entries = [...includeSkips, ...unavailableEntryFacts(diagnostic?.unavailable ?? [], refusedReads)];
   const trailing = diagnostic?.unavailable.length ? [] : (skipped ?? []);
@@ -339,6 +359,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     result: {
       app,
       file: primary,
+      landofile: file,
       valid: !unique.some((issue) => issue.severity === "error"),
       violations: unique,
       ...(skipped === undefined ? {} : { skipped }),

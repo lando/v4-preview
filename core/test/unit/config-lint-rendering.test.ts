@@ -28,6 +28,7 @@ test("script findings use the script path relative to the Landofile directory", 
     {
       app: "demo",
       file: "/app/.lando.yml",
+      landofile: "/app/.lando.yml",
       valid: false,
       violations: [
         {
@@ -167,6 +168,7 @@ describe("config lint multiline suggestions", () => {
     const result = {
       app: "demo",
       file: "/app/.lando.yml",
+      landofile: "/app/.lando.yml",
       valid: false,
       violations: [excessKey({ suggestion: `Rewrite:\n${longLine}\n` })],
     };
@@ -242,6 +244,7 @@ describe("config lint text findings", () => {
       {
         app: "demo",
         file: "/app/.lando.local.yml",
+        landofile: "/app/.lando.yml",
         valid: false,
         violations: [effective],
       },
@@ -257,6 +260,33 @@ describe("config lint text findings", () => {
         '    fix: Did you mean "image"?',
       ].join("\n"),
     );
+  });
+
+  test("notes the distinct file count in the header when findings span multiple files", () => {
+    const text = renderConfigLintResult(
+      {
+        app: "demo",
+        file: "/app/config/services.yml",
+        landofile: "/app/.lando.yml",
+        valid: false,
+        violations: [
+          excessKey({
+            severity: "warning",
+            source: { file: "/app/.lando.yml", layer: "canonical", path: ["services", "web", "imagee"] },
+          }),
+          excessKey({
+            severity: "error",
+            source: {
+              file: "/app/config/services.yml",
+              layer: "local",
+              path: ["services", "web", "imagee"],
+            },
+          }),
+        ],
+      },
+      unredacted,
+    );
+    expect(text.split("\n")[0]).toBe("/app/config/services.yml: 2 config lint findings (across 2 files).");
   });
 
   test("findings with the same path and message from different files stay separate", () => {
@@ -380,6 +410,7 @@ describe("config lint text at secret-named paths (#3191)", () => {
   const result: ConfigLintResult = {
     app: "demo",
     file: "/app/.lando.yml",
+    landofile: "/app/.lando.yml",
     valid: false,
     violations: [
       excessKey({

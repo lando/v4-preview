@@ -22,12 +22,14 @@ import {
 } from "./scheduler-argv.ts";
 
 const planningError = (input: {
+  readonly service: string;
   readonly path: ReadonlyArray<string | number>;
   readonly message: string;
   readonly remediation: string;
 }) =>
   new ServiceFeatureError({
     feature: SCHEDULE_FEATURE_ID,
+    service: input.service,
     message: input.message,
     issues: [{ path: [...input.path], message: input.message }],
     remediation: input.remediation,
@@ -44,6 +46,7 @@ const schedulerJob = (service: string, jobs: ReadonlyArray<ScheduleJob>, job: Sc
   if (schedule === undefined)
     return Effect.fail(
       planningError({
+        service,
         path: ["schedule", index, "every"],
         message: `Scheduled job ${service}.${job.name} has a schedule Lando cannot run: ${job.every}.`,
         remediation: "Use a 5-field cron expression, a named schedule such as @hourly, or @every.",
@@ -55,6 +58,7 @@ const schedulerJob = (service: string, jobs: ReadonlyArray<ScheduleJob>, job: Sc
     ? Effect.succeed(entry)
     : Effect.fail(
         planningError({
+          service,
           path: ["schedule", index, "run"],
           message: `Scheduled job ${service}.${job.name} is ${bytes} bytes once encoded for the scheduler; the limit is ${SCHEDULE_JOB_JSON_MAX_BYTES}.`,
           remediation: "Move the job's commands into a script in the app and run that script.",
@@ -75,6 +79,7 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
       const zone = scheduleTimezone(service.normalizedConfig.environment);
       if (!isScheduleZoneName(zone))
         return yield* planningError({
+          service: service.serviceName,
           path: ["environment", "TZ"],
           message: `Scheduled jobs for service ${service.serviceName} use TZ=${zone}, which is not a time zone name Lando knows, spelled as the zone database spells it.`,
           remediation:
@@ -92,6 +97,7 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
         const bytes = argvBytes(command);
         if (bytes > SCHEDULE_ARGV_MAX_BYTES)
           return yield* planningError({
+            service: service.serviceName,
             path: ["schedule"],
             message: `The scheduled jobs that ${group.name} runs need ${bytes} bytes of process arguments; the limit is ${SCHEDULE_ARGV_MAX_BYTES}.`,
             remediation: "Move long job commands into scripts in the app and run those scripts.",

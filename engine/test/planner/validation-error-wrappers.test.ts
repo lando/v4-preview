@@ -4,6 +4,7 @@ import {
   AppFeatureMutationConflictError,
   LandofileValidationError,
   MailpitMsmtpBaseFamilyError,
+  ServiceFeatureError,
   ServiceTypeError,
 } from "@lando/sdk/errors";
 import { appFeatureError } from "../../src/planner/app-feature-error.ts";
@@ -56,6 +57,75 @@ test.each([
   expect(diagnostic.cause).toMatchObject({ _tag: cause._tag, message: cause.message });
   expect(JSON.stringify(diagnostic)).not.toContain("old-private-value");
   expect(JSON.stringify(diagnostic)).not.toContain("new-private-value");
+});
+
+test("appFeatureError prefixes ServiceFeatureError issues with services.<service> when service is set (#3299)", () => {
+  const cause = new ServiceFeatureError({
+    feature: "schedule.compile",
+    service: "appserver",
+    message: "Scheduled jobs for service appserver use TZ=EST5EDT,M3.2.0,M11.1.0, which is not valid.",
+    issues: [{ path: ["environment", "TZ"], message: "Invalid timezone." }],
+    remediation: "Set TZ to an IANA zone name such as America/Chicago or UTC.",
+  });
+  const result = appFeatureError("/app", cause);
+  expect(result.issues).toEqual([
+    {
+      path: ["services", "appserver", "environment", "TZ"],
+      message: "Invalid timezone.",
+      suggestion: cause.remediation,
+    },
+  ]);
+  expect(result.context).toMatchObject({
+    _tag: "ServiceFeatureError",
+    feature: "schedule.compile",
+    service: "appserver",
+  });
+});
+
+test("appFeatureError preserves absolute Landofile issue paths when service is omitted and falls back cleanly (#3299)", () => {
+  const absolute = new ServiceFeatureError({
+    feature: "synthetic.app",
+    message: "Bad route",
+    issues: [{ path: ["proxy", "web", 0], message: "Invalid route", suggestion: "Fix proxy.web[0]." }],
+    remediation: "Fix proxy.",
+  });
+  expect(appFeatureError("/app", absolute).issues).toEqual([
+    { path: ["proxy", "web", 0], message: "Invalid route", suggestion: "Fix proxy.web[0]." },
+  ]);
+
+  const alreadyQualified = new ServiceFeatureError({
+    feature: "synthetic.app",
+    service: "appserver",
+    message: "Bad schedule",
+    issues: [{ path: ["services", "appserver", "schedule", 0, "every"], message: "Bad cron." }],
+    remediation: "Fix schedule.",
+  });
+  expect(appFeatureError("/app", alreadyQualified).issues).toEqual([
+    {
+      path: ["services", "appserver", "schedule", 0, "every"],
+      message: "Bad cron.",
+      suggestion: "Fix schedule.",
+    },
+  ]);
+
+  const serviceOnly = new ServiceFeatureError({
+    feature: "synthetic.app",
+    service: "web",
+    message: "Service rejected",
+    remediation: "Fix web.",
+  });
+  expect(appFeatureError("/app", serviceOnly).issues).toEqual([
+    { path: ["services", "web"], message: "Service rejected", suggestion: "Fix web." },
+  ]);
+
+  const unlocated = new ServiceFeatureError({
+    feature: "synthetic.app",
+    message: "App rejected",
+    remediation: "Fix app.",
+  });
+  expect(appFeatureError("/app", unlocated).issues).toEqual([
+    { path: ["appFeatures"], message: "App rejected", suggestion: "Fix app." },
+  ]);
 });
 
 test("service type field issues are prefixed without losing their suggestions", () => {

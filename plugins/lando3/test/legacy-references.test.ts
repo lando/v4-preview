@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { parseLegacyLandofile } from "@lando/sdk/landofile";
 import { ConfigTranslateInput, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -74,7 +75,7 @@ test.each([
   ]);
   expect(result.diagnostics[0]?.sourceId).toBe(ConfigTranslateSourceId.make("source"));
   expect(result.diagnostics[0]?.span?.start.line).toBe(2);
-  expect(result.outputs[0]?.fragment).toEqual({ name: "demo", "x-script": script });
+  expect(result.outputs[0]?.fragment).toEqual({ name: "demo", "x-script": encodeExpressionLiteral(script) });
 });
 
 test("leaves the logs flags Lando 4 accepts to the PATH reminder alone", async () => {

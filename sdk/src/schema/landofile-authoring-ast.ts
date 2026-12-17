@@ -6,19 +6,20 @@ import {
   recordPlainTextAlternative,
 } from "./authoring-issue-metadata.ts";
 import { authoringSemanticSite } from "./authoring-semantic-site.ts";
-import { shellFreeTextPattern } from "./authoring-text-pattern.ts";
+import { secretShellFreeTextPattern, shellFreeTextPattern } from "./authoring-text-pattern.ts";
 import { executionSiteSources } from "./execution-site-source.ts";
 import {
   type AuthoringExpressionExpectedType,
   isPlainAuthoringString,
 } from "./landofile-authoring-expression.ts";
 import { authoringJsonContainer } from "./landofile-authoring-wire.ts";
-import { directiveMember } from "./landofile-directive-codec.ts";
+import { SchemaExtensionValueAnnotationId, directiveMember } from "./landofile-directive-codec.ts";
 import { isInertLandofileValue } from "./landofile-inert-fields.ts";
+import { isSecretReferenceSite } from "./secret-site-annotation.ts";
 
 export interface DeriveAuthoringOptions {
   readonly partial: boolean;
-  readonly slotFor: (kind: AuthoringExpressionExpectedType) => AST.AST;
+  readonly slotFor: (kind: AuthoringExpressionExpectedType, admitSecrets?: boolean) => AST.AST;
   readonly rootExpression?: boolean;
   /** Read every value as data: each field keeps its own schema, with no expression arm or plain-text check. */
   readonly inert?: boolean;
@@ -150,10 +151,41 @@ const deriveTree = (
       ? Schema.optionalKey(schema).ast
       : schema.ast;
   };
-  const slot = (kind: AuthoringExpressionExpectedType): AST.AST => {
-    const ast = options.slotFor(kind);
+  const slot = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST => {
+    const ast = options.slotFor(kind, admitSecrets);
     recordExpressionSlot(ast);
     return ast;
+  };
+  let unknownValue: AST.AST | undefined;
+  const authoringUnknown = (mode: ValueMode): AST.AST => {
+    if (mode === "inert") return Schema.Unknown.ast;
+    if (unknownValue !== undefined) return unknownValue;
+    const identifier = `LandofileExtensionValue${options.partial ? "AuthoringFragment" : "Authoring"}`;
+    const suspended: AST.AST = new AST.Suspend(() => body, {
+      identifier,
+      title: "Landofile extension value",
+      description:
+        "Arbitrary YAML or JSON extension value whose string leaves follow Landofile authoring expression rules.",
+      [SchemaExtensionValueAnnotationId]: true,
+    });
+    const stringLeaf = derive(Schema.String.ast, "expression");
+    // In fragment wire mode `directiveMember` decodes wire envelopes into native directives before
+    // checking this value tree; in native fragment mode directives arrive directly as branded values.
+    const nestedValue = options.directives
+      ? directiveMember(Schema.make<Schema.Codec<unknown>>(suspended), true).ast
+      : suspended;
+    const arrayMember = new AST.Arrays(false, [], [nestedValue]);
+    const objectMember = new AST.Objects([], [new AST.IndexSignature(Schema.String.ast, nestedValue)]);
+    const body = union([
+      Schema.Null.ast,
+      Schema.Boolean.ast,
+      Schema.Number.ast,
+      stringLeaf,
+      arrayMember,
+      objectMember,
+    ]);
+    unknownValue = suspended;
+    return suspended;
   };
   const walk = (node: AST.AST, mode: ValueMode): AST.AST => {
     if (node.encoding !== undefined) {
@@ -178,20 +210,25 @@ const deriveTree = (
     if (kind) {
       if (mode === "inert") return node;
       if (kind !== "string") return mode === "expression" ? union([node, slot(kind)]) : node;
+      const secretSite = isSecretReferenceSite(node);
       const plainText = Schema.makeFilter(isPlainAuthoringString, {
         identifier: AST.resolveIdentifier(node),
         title: AST.resolveTitle(node),
         description: AST.resolveDescription(node),
         message: "Expected plain authoring text",
-        // A literal's own spelling already excludes a braced shell parameter.
+        // A literal's own spelling already excludes a braced shell parameter or secret reference.
         ...(node._tag === "Literal"
           ? {}
-          : { toJsonSchema: () => ({ pattern: shellFreeTextPattern.source }) }),
+          : {
+              toJsonSchema: () => ({
+                pattern: (secretSite ? secretShellFreeTextPattern : shellFreeTextPattern).source,
+              }),
+            }),
       });
       const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
       if (mode === "plain") return leaf;
       recordPlainTextAlternative(plainText);
-      return union([leaf, slot(kind)]);
+      return union([leaf, slot(kind, secretSite)]);
     }
     switch (node._tag) {
       case "Declaration": {
@@ -264,6 +301,8 @@ const deriveTree = (
           undefined,
           node.context,
         );
+      case "Unknown":
+        return authoringUnknown(mode);
       default:
         return node;
     }

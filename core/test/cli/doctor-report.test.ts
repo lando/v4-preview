@@ -552,6 +552,7 @@ describe("meta:doctor combined report", () => {
     const findings = appConfigFindings({
       app: "demo",
       file: "/app/.lando.yml",
+      landofile: "/app/.lando.yml",
       valid: false,
       violations: [
         {
@@ -1230,6 +1231,7 @@ describe("meta:doctor combined report", () => {
     const result = {
       app: "env",
       file: "/app/.lando.yml",
+      landofile: "/app/.lando.yml",
       valid: !withError,
       violations: [
         {
@@ -1351,5 +1353,37 @@ describe("meta:doctor combined report", () => {
     expect(envelope.result).toEqual(Schema.encodeSync(DoctorReportSchema)(report));
     expect(io.stderr()).toBe("");
     expect(renderCalled).toBe(false);
+  });
+
+  test("doctor appConfigFindings keeps the discovered landofile for sourceless findings when result.file names an include (#3645)", () => {
+    const findings = appConfigFindings({
+      app: "demo",
+      file: "/app/config/services.yml",
+      landofile: "/app/.lando.yml",
+      valid: false,
+      violations: [
+        {
+          rule: "landofile.validation",
+          severity: "error",
+          path: ["services", "web", "init"],
+          message: "Expected boolean",
+          source: { file: "/app/config/services.yml", layer: "canonical", path: ["services", "web", "init"] },
+        },
+        {
+          rule: "landofile.capability",
+          severity: "warning",
+          path: [],
+          message: "Provider declares no offline capabilities.",
+        },
+      ],
+    });
+    expect(findings[0]).toMatchObject({
+      subject: "/app/config/services.yml#services.web.init",
+      context: expect.objectContaining({ file: "/app/config/services.yml" }),
+    });
+    expect(findings[1]).toMatchObject({
+      subject: "/app/.lando.yml#(root)",
+      context: expect.objectContaining({ file: "/app/.lando.yml" }),
+    });
   });
 });

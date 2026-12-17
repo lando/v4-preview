@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.load@services.app.build.args.TOKEN
+# lando-lint: expect-invalid secret reference outside a binding site
 name: secret-stores-build-args
 primary: app
 services:
