@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StateStoreError } from "@lando/sdk/errors";
-import { InteractionService, type SelectSpec, StateStore } from "@lando/sdk/services";
+import {
+  InteractionService,
+  type SelectSpec,
+  type StateBucketSpec,
+  StateStore,
+  type StateWrite,
+} from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -398,7 +404,7 @@ test("default reviewed index admits only pinned files and preserves source prece
           .pipe(
             Effect.updateService(StateStore, (store) => ({
               ...store,
-              open: (spec) =>
+              open: <A, I>(spec: StateBucketSpec<A, I>) =>
                 store.open(spec).pipe(
                   Effect.map((bucket) => {
                     if (spec.key !== "template-consents.json") return bucket;
@@ -416,7 +422,7 @@ test("default reviewed index admits only pinned files and preserves source prece
                       };
                     return {
                       ...bucket,
-                      mutate: (update) =>
+                      mutate: <B, E>(update: (current: A | null) => Effect.Effect<StateWrite<A, B>, E>) =>
                         bucket
                           .mutate(update)
                           .pipe(Effect.tap(() => Effect.promise(() => mkdir(join(root, destination))))),
