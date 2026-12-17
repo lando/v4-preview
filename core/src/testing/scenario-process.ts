@@ -18,6 +18,8 @@ const sourceEnvKeys = [
   "PATH",
   "PATHEXT",
   "SystemRoot",
+  "ProgramFiles",
+  "PROGRAMFILES",
   "ComSpec",
   "WINDIR",
   "TEMP",

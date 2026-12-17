@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { access, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -119,9 +119,42 @@ test("default reviewed index admits only pinned files and preserves source prece
     const catalog = await run(0, "templates");
     assert.deepEqual(Object.keys(catalog.result), ["templates"]);
     assert.equal(catalog.result.templates.filter(({ id }: { id: string }) => id === "static-site").length, 1);
+    const cacheFile = join(env.LANDO_USER_CACHE_ROOT, "source-index.json");
+    const firstCached = await readFile(cacheFile, "utf8");
+    await Bun.sleep(5);
+    await run(0, "templates");
+    assert.equal(await readFile(cacheFile, "utf8"), firstCached);
+    const blockedCachePath = join(root, "blocked-cache-file");
+    await writeFile(blockedCachePath, "not-a-directory", "utf8");
+    const blockedCacheDir = join(root, "blocked-cache-dir");
+    await mkdir(join(blockedCacheDir, "source-index.json"), { recursive: true });
+    for (const cacheRoot of [blockedCachePath, blockedCacheDir]) {
+      const blockedIo = createBufferedRendererIO({ stdin: "" });
+      let blockedExit = 0;
+      await runCli({
+        argv: ["templates", "--format=json"],
+        rootUrl: new URL("../../bin/lando.ts", import.meta.url).href,
+        context: {
+          cwd: root,
+          env: { ...env, LANDO_USER_CACHE_ROOT: cacheRoot },
+          io: blockedIo,
+          serviceLayers: [Layer.succeed(HttpClient.HttpClient, client)],
+          setExitCode: (value) => {
+            blockedExit = value;
+          },
+        },
+      });
+      assert.equal(blockedExit, 0, blockedIo.stdout() + blockedIo.stderr());
+      assert.equal(
+        JSON.parse(blockedIo.stdout()).result.templates.filter(
+          ({ id }: { id: string }) => id === "static-site",
+        ).length,
+        1,
+      );
+    }
     const bundled = await run(0, "create", "hugo", "--describe");
     assert.equal(bundled.result.id, "hugo");
-    assert.equal(indexRequests, 4);
+    assert.equal(indexRequests, 7);
     const denied = await run(1, "create", "index:static-site", "denied");
     assert.equal(denied.error._tag, "TemplateConsentRequiredError");
     await assert.rejects(access(join(root, "denied")), { code: "ENOENT" });
