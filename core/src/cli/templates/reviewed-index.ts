@@ -90,22 +90,28 @@ export const loadReviewedIndex = Effect.fn("Template.loadReviewedIndex")(functio
   const nullable = optionalDefault && override === undefined && configured === undefined;
   const store = yield* StateStore;
   const urlHash = sha256Hex(url);
-  const bucket = yield* store.open({
-    root: "userCache",
-    key: url === DEFAULT_SOURCE_INDEX_URL ? "source-index.json" : `source-index-${urlHash}.json`,
-    schema: IndexCache,
-    version: 1,
-    default: null,
-    lock: "advisory",
-    onCorrupt: "discard",
-  });
+  const bucket = yield* store
+    .open({
+      root: "userCache",
+      key: url === DEFAULT_SOURCE_INDEX_URL ? "source-index.json" : `source-index-${urlHash}.json`,
+      schema: IndexCache,
+      version: 1,
+      default: null,
+      lock: "advisory",
+      onCorrupt: "discard",
+    })
+    .pipe(Effect.catchTag("StateStoreError", () => Effect.succeed(undefined)));
+  const readCache =
+    bucket === undefined
+      ? Effect.succeed(null)
+      : bucket.get.pipe(Effect.catchTag("StateStoreError", () => Effect.succeed(null)));
   const result = yield* Effect.result(fetchIndex(url).pipe(Effect.timeout("15 seconds")));
   if (Result.isFailure(result)) {
     if (result.failure instanceof TemplateSourceError) {
       if (nullable && result.failure.kind === "index-unavailable") return undefined;
       return yield* result.failure;
     }
-    const cached = yield* bucket.get;
+    const cached = yield* readCache;
     if (cached?.urlHash === urlHash) return yield* decodeSourceIndex(cached.document);
     if (nullable) return undefined;
     return yield* indexFailure(
@@ -115,6 +121,13 @@ export const loadReviewedIndex = Effect.fn("Template.loadReviewedIndex")(functio
   }
 
   const index = yield* decodeSourceIndex(result.success);
-  yield* bucket.set({ urlHash, fetchedAt: yield* Clock.currentTimeMillis, document: result.success });
+  if (bucket !== undefined) {
+    const cached = yield* readCache;
+    if (cached?.urlHash !== urlHash || cached.document !== result.success) {
+      yield* bucket
+        .set({ urlHash, fetchedAt: yield* Clock.currentTimeMillis, document: result.success })
+        .pipe(Effect.catchTag("StateStoreError", () => Effect.void));
+    }
+  }
   return index;
 });

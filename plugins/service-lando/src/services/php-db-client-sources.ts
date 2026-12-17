@@ -39,20 +39,21 @@ type AptInstall = {
   readonly keyUrl: string;
   readonly keyFingerprint: string;
   readonly packageName: string;
+  readonly packageSpec?: string;
 };
 
 const aptCommand = (install: AptInstall): string =>
   [
     "set -eux",
     "export DEBIAN_FRONTEND=noninteractive",
-    "apt-get update",
-    "apt-get install -y --no-install-recommends ca-certificates gnupg",
+    "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+    "apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates gnupg",
     `php -r '$url = "${install.keyUrl}"; $target = "/tmp/lando-db-client.key"; if (copy($url, $target) !== true) { exit(1); }'`,
     `gpg --show-keys --with-colons /tmp/lando-db-client.key | grep -F "fpr:::::::::${install.keyFingerprint}:"`,
     `gpg --dearmor < /tmp/lando-db-client.key > /etc/apt/keyrings/${install.listName}.gpg`,
     `printf '%s\\n' "${install.sourceLine}" > /etc/apt/sources.list.d/${install.listName}.list`,
-    "apt-get update",
-    `apt-get install -y --no-install-recommends ${install.packageName}`,
+    "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+    `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${install.packageSpec ?? install.packageName}`,
     `rm -rf /var/lib/apt/lists/* /tmp/lando-db-client.key /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg`,
   ].join(" && ");
 
@@ -100,14 +101,15 @@ const mariadbSource = (version: string) => ({
   kind: "apt" as const,
   package: "mariadb-client",
   packageVersion: version,
-  repository: `https://dlm.mariadb.com/repo/mariadb-server/${version}/repo/debian bookworm main`,
+  repository: `https://deb.mariadb.org/${version}/debian bookworm main`,
   signingKeyFingerprint: MARIADB_KEY.fingerprint,
   command: aptCommand({
     listName: "mariadb",
-    sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://dlm.mariadb.com/repo/mariadb-server/${version}/repo/debian bookworm main`,
+    sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/${version}/debian bookworm main`,
     keyUrl: MARIADB_KEY.url,
     keyFingerprint: MARIADB_KEY.fingerprint,
     packageName: "mariadb-client",
+    packageSpec: `'mariadb-client=1:${version}.*'`,
   }),
 });
 

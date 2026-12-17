@@ -34,7 +34,9 @@ test.each(["8.0", "8.4", "9.7"])(
     expect(amd64).toContain(`bookworm mysql-${version}${version === "8.0" ? "" : "-lts"}`);
     expect(amd64).toContain("gpg --show-keys --with-colons");
     expect(amd64).toContain("BCA43417C3B485DD128EC6D4B7B3B788A8D3785C");
-    expect(amd64).toContain("apt-get install -y --no-install-recommends mysql-community-client");
+    expect(amd64).toContain(
+      "apt-get -o Acquire::Retries=3 install -y --no-install-recommends mysql-community-client",
+    );
     expect(amd64).not.toContain(".rpm");
   },
 );
