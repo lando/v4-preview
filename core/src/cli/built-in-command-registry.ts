@@ -122,6 +122,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "apps:create": () => loadTemplates().then((m) => m.createSpec),
   "meta:templates:list": () => loadTemplates().then((m) => m.listSpec),
   "meta:templates:describe": () => loadTemplates().then((m) => m.describeSpec),
+  "meta:templates:trust": () => import("./commands/template-trust").then((m) => m.templateTrustSpec),
   "meta:templates:validate": () => loadTemplates().then((m) => m.validateSpec),
   "apps:init": () => loadAppsInit().then((m) => m.initSpec),
   "apps:list": () => loadApps().then((m) => m.listSpec),

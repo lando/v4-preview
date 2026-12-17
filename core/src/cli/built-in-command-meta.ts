@@ -1884,6 +1884,17 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "meta:templates:trust",
+    namespace: "meta",
+    summary: "List or revoke saved template approvals.",
+    bootstrap: "minimal",
+    topLevelAlias: true,
+    aliases: ["templates:trust"],
+    flags: {
+      revoke: Flags.string({ description: "Revoke the approval with this receipt ID." }),
+    },
+  },
+  {
     id: "meta:templates:validate",
     namespace: "meta",
     summary: "Check a bundled or local template and its planned files.",

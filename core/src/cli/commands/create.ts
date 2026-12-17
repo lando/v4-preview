@@ -1,6 +1,11 @@
 import { basename, resolve } from "node:path";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { type TemplateConsentScope, decideTemplateConsent } from "@lando/engine/templates/consent-policy";
+import {
+  grantTemplateConsent,
+  listTemplateConsents,
+  templateConsentId,
+} from "@lando/engine/templates/consent-receipts";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError } from "@lando/sdk/errors";
@@ -102,7 +107,14 @@ const consentRequired = (reason: string, trustReasons: readonly string[] = []) =
 
 const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, options: ConsentOptions) {
   const interaction = yield* InteractionService;
+  const receipts = yield* listTemplateConsents();
   const decision = decideTemplateConsent(scope, {
+    hasStored: (binding) => {
+      const id = templateConsentId(binding);
+      return receipts.some(
+        (receipt) => receipt.id === id && receipt.runnableDigest === binding.source.runnableDigest,
+      );
+    },
     canPrompt: !options.nonInteractive && (yield* interaction.isInteractive),
     ...(options.trust
       ? { request: { kind: "trust" as const } }
@@ -112,6 +124,7 @@ const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, opti
   });
   switch (decision.kind) {
     case "allow":
+      if ("grant" in decision) yield* grantTemplateConsent(decision.grant);
       return decision.via;
     case "deny":
       return yield* consentRequired(decision.reason, decision.trustReasons);
@@ -124,6 +137,7 @@ const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, opti
         request: { kind: "review", binding: decision.binding, accepted: response === "accepted" },
       });
       if (review.kind !== "allow") return yield* consentRequired(response, review.trustReasons);
+      if ("grant" in review) yield* grantTemplateConsent(review.grant);
       return review.via;
     }
   }

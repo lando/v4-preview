@@ -87,7 +87,7 @@ export type TemplateTrustReason =
   | "privileged-command"
   | "host-exposure";
 
-type TemplateConsentBinding = Pick<TemplateConsentScope, "source" | "target"> & {
+export type TemplateConsentBinding = Pick<TemplateConsentScope, "source" | "target"> & {
   readonly actionFingerprint: string;
   readonly hostExposures: readonly string[];
 };
@@ -100,6 +100,7 @@ interface TemplateConsentOptions {
   readonly canPrompt?: boolean;
   readonly request?: TemplateConsentRequest;
   /** Previously granted user consent scopes supplied by a trusted caller. */
+  readonly hasStored?: (binding: TemplateConsentBinding) => boolean;
   readonly stored?: readonly TemplateConsentBinding[];
 }
 
@@ -183,7 +184,7 @@ function templateTrustReasons({ target, actions }: TemplateConsentScope): Templa
 /** Decide template consent only. Downstream command and project authorization are separate gates. */
 export function decideTemplateConsent(
   summary: TemplateConsentScope,
-  { canPrompt = false, request, stored = [] }: TemplateConsentOptions = {},
+  { canPrompt = false, request, stored = [], hasStored }: TemplateConsentOptions = {},
 ): TemplateConsentDecision {
   const scope = snapshotConsentScope(summary);
   const trustReasons = templateTrustReasons(scope);
@@ -214,6 +215,14 @@ export function decideTemplateConsent(
     scope.actions.hostExposures.length === 0
   ) {
     return { kind: "allow", via: "exempt", trustReasons };
+  }
+  if (
+    binding.hostExposures.length === 0 &&
+    scope.actions.environments.length === 0 &&
+    scope.actions.steps.every(({ kind }) => kind === "files") &&
+    hasStored?.(binding)
+  ) {
+    return { kind: "allow", via: "stored", trustReasons };
   }
   if (stored.some((grant) => Bun.deepEquals(grant, binding, true))) {
     return acceptedConsent({ kind: "allow", via: "stored", trustReasons }, binding);
