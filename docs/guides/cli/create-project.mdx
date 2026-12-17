@@ -13,7 +13,8 @@ tags: [docs, cli, template, git]
 Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
 A bare ID resolves a bundled template first, then an installed plugin contribution, then a reviewed Git template.
-Use `index:static-site` to select the reviewed static website starter explicitly.
+Use `index:static-site` to select the reviewed static website starter explicitly. The interactive picker uses the same reviewed route and asks for a destination before requesting approval. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
+The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs. Plugin template contributions are outside this files-only index release.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation to approve writing to a new or empty folder.
 The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),

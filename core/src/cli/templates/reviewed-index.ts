@@ -1,9 +1,12 @@
 import { SOURCE_INDEX_MAX_BYTES, decodeSourceIndex } from "@lando/engine/templates/source-index";
 import { RequestPolicy } from "@lando/http-client/live";
+import { acquireColdConfig } from "@lando/paths";
+import { coldSettings } from "@lando/paths/config-sources";
 import { sha256Hex } from "@lando/sdk/digest";
 import { StateStore } from "@lando/sdk/services";
 import { Clock, Effect, Result, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
+import { CliInvocation } from "../../runtime/invocation-context";
 import { TemplateSourceError } from "./files";
 
 const DEFAULT_SOURCE_INDEX_URL = "https://raw.githubusercontent.com/lando/v4-preview/main/source-index.json";
@@ -23,7 +26,7 @@ const fetchIndex = Effect.fnUntraced(function* (url: string) {
   const client = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response = yield* client
     .get(url, { headers: { accept: "application/json" } })
-    .pipe(Effect.provideService(RequestPolicy, { redirect: "error" }));
+    .pipe(Effect.provideService(RequestPolicy, { redirect: "manual" }));
   if (response.status !== 200)
     return yield* indexFailure(
       response.status === 404 ? "index-unavailable" : "index-response",
@@ -51,24 +54,60 @@ const fetchIndex = Effect.fnUntraced(function* (url: string) {
   return chunks.join("") + tail;
 }, Effect.scoped);
 
-export const loadReviewedIndex = Effect.fn("Template.loadReviewedIndex")(function* () {
-  const url = DEFAULT_SOURCE_INDEX_URL;
+export const loadReviewedIndex = Effect.fn("Template.loadReviewedIndex")(function* (
+  override: string | undefined,
+  { optionalDefault }: { readonly optionalDefault: boolean },
+) {
+  const invocation = yield* CliInvocation;
+  let configured: unknown;
+  if (override === undefined) {
+    const setting = yield* Effect.try({
+      try: () =>
+        coldSettings(
+          acquireColdConfig(invocation).layers.filter(
+            ({ layer }) => layer === "config-file" || layer === "config-drop-in",
+          ),
+        )(["sources", "indexUrl"]),
+      catch: () => indexFailure("index-config", "Could not read the global source index setting."),
+    });
+    if (setting._tag === "unreadable")
+      return yield* indexFailure("index-config", "Could not read the global source index setting.");
+    if (setting._tag === "known") configured = setting.value;
+  }
+  const requested = override ?? (configured === undefined ? DEFAULT_SOURCE_INDEX_URL : configured);
+  const parsed = typeof requested === "string" ? URL.parse(requested) : null;
+  if (
+    typeof requested !== "string" ||
+    !requested.startsWith("https://") ||
+    /[\s\p{Cc}\p{Cf}\\@?#]/u.test(requested) ||
+    parsed === null ||
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password
+  )
+    return yield* indexFailure("index-url", "The source index URL must use credential-free HTTPS.");
+  const url = parsed.href;
+  const nullable = optionalDefault && override === undefined && configured === undefined;
   const store = yield* StateStore;
+  const urlHash = sha256Hex(url);
   const bucket = yield* store.open({
     root: "userCache",
-    key: "source-index.json",
+    key: url === DEFAULT_SOURCE_INDEX_URL ? "source-index.json" : `source-index-${urlHash}.json`,
     schema: IndexCache,
     version: 1,
     default: null,
     lock: "advisory",
     onCorrupt: "discard",
   });
-  const urlHash = sha256Hex(url);
   const result = yield* Effect.result(fetchIndex(url).pipe(Effect.timeout("15 seconds")));
   if (Result.isFailure(result)) {
-    if (result.failure instanceof TemplateSourceError) return yield* result.failure;
+    if (result.failure instanceof TemplateSourceError) {
+      if (nullable && result.failure.kind === "index-unavailable") return undefined;
+      return yield* result.failure;
+    }
     const cached = yield* bucket.get;
     if (cached?.urlHash === urlHash) return yield* decodeSourceIndex(cached.document);
+    if (nullable) return undefined;
     return yield* indexFailure(
       "index-unavailable",
       "Could not contact the reviewed source index and no cached copy is available.",

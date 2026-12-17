@@ -36,7 +36,6 @@ import {
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
 import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
-import { listPluginTemplateMetadata } from "../templates/plugin-source";
 import { templateProjectContext } from "../templates/project";
 import {
   DescribedQuestion,
@@ -102,42 +101,45 @@ const CreateResult = Schema.Struct({
 });
 const ResultSchema = Schema.Union([Description, CreateResult]);
 const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult]);
-const templateCatalog = Effect.fnUntraced(function* () {
+const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
   const bundled = listBundledTemplates();
-  const plugins = yield* listPluginTemplateMetadata();
-  const indexed = yield* loadReviewedIndex().pipe(
-    Effect.catchTag("TemplateSourceError", (error) =>
-      error.kind === "index-unavailable" ? Effect.succeed(undefined) : Effect.fail(error),
-    ),
-  );
-  const claimed = new Set([...bundled.map(({ id }) => id), ...plugins.map(({ entry }) => entry.id)]);
-  return [
-    ...bundled,
-    ...plugins.map(({ plugin, entry }) => ({
-      id: `plugin:${plugin.manifest.name}/${entry.id}`,
-      title: entry.summary,
-    })),
-    ...(indexed?.entries ?? []).flatMap(({ kind, name, summary, locator }) =>
-      kind === "template" && locator.kind === "git" && !claimed.has(name)
-        ? [{ id: name, title: summary }]
-        : [],
-    ),
-  ];
+  const indexed = yield* loadReviewedIndex(indexUrl, { optionalDefault: true });
+  const claimed = new Set(bundled.map(({ id }) => id));
+  const templates = bundled.map(({ id, title }) => ({ id, title, locator: id }));
+  const shadowed: string[] = [];
+  for (const { kind, name, summary, locator } of indexed?.entries ?? []) {
+    if (kind !== "template" || locator.kind !== "git") continue;
+    if (claimed.has(name)) shadowed.push(name);
+    else templates.push({ id: name, title: summary, locator: `index:${name}` });
+  }
+  return { templates, shadowed };
 });
 
 const List = Schema.Struct({
   templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  shadowed: Schema.Array(Schema.String),
 });
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
-  run: () =>
-    templateCatalog().pipe(
-      Effect.map((templates) => ({ templates })),
+  run: (input) =>
+    templateCatalog(stringFlag(specFlagsOf(input), "index-url")).pipe(
+      Effect.map(({ templates, shadowed }) => ({
+        templates: templates.map(({ id, title }) => ({ id, title })),
+        shadowed,
+      })),
       Effect.scoped,
     ),
-  render: ({ templates }) => templates.map(({ id, title }) => `${id}  ${title}`).join("\n"),
+  render: ({ templates, shadowed }) =>
+    [
+      ...templates.map(({ id, title }) => `${id}  ${title}`),
+      ...shadowed.map(
+        (id) => `index:${id} is shadowed by bundled template ${id}. Use index:${id} to select it.`,
+      ),
+    ]
+      .map(escapeDiagnosticText)
+      .join("\n"),
 };
 const targetError = () =>
   new TemplateTargetError({
@@ -173,15 +175,18 @@ const missingTemplate = () =>
     remediation: "Run lando templates or pass a local directory such as ./starter.",
   });
 
-const pickTemplate = Effect.fnUntraced(function* () {
+const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const templates = yield* templateCatalog();
+  const { templates } = yield* templateCatalog(indexUrl);
   if (templates.length === 0) return yield* missingTemplate();
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",
-    choices: templates.map(({ id, title }) => ({ value: id, label: `${title} (${id})` })),
+    choices: templates.map(({ id, title, locator }) => ({
+      value: locator,
+      label: escapeDiagnosticText(`${title} (${id})`),
+    })),
   });
 });
 
@@ -254,20 +259,12 @@ const resolveDestination = Effect.fnUntraced(function* (
 });
 
 const runTemplate = Effect.fn("Template.create")(function* (
-  { ref, tokens, flags, nativePrompt }: ReturnType<typeof request>,
+  { ref, tokens, flags, nativePrompt }: ReturnType<typeof request> & { readonly ref: string },
   operation: "create" | "describe" | "validate",
+  picking: boolean,
 ) {
   const { cwd } = yield* CliInvocation;
-  if (flags.add === true) return yield* Effect.fail(targetError());
-  if (ref === "") return yield* missingTemplate();
-  const picking = ref === undefined;
-  if (
-    picking &&
-    (operation !== "create" || !nativePrompt || flags.yes === true || flags["no-interactive"] === true)
-  )
-    return yield* missingTemplate();
-  const selected = ref ?? (yield* pickTemplate());
-  const template = yield* loadTemplate(selected, cwd, homedir());
+  const template = yield* loadTemplate(ref, cwd, homedir());
   const { source } = template;
   const { id, title, description, version, target, values, requires } = source;
   const describing = operation === "describe" || flags.describe === true;
@@ -433,18 +430,29 @@ const routeTemplate = Effect.fnUntraced(function* (
   operation: "create" | "describe" | "validate",
 ) {
   const options = request(input);
-  const { ref, flags, tokens } = options;
-  const local = ref === undefined ? undefined : parseLocalSourceLocator(ref);
-  if (!ref || local?.kind === "local") return yield* runTemplate(options, operation);
+  const { flags, tokens, nativePrompt } = options;
+  if (flags.add === true) return yield* targetError();
+  const picking = options.ref === undefined;
+  if (
+    options.ref === "" ||
+    (picking &&
+      (operation !== "create" || !nativePrompt || flags.yes === true || flags["no-interactive"] === true))
+  )
+    return yield* missingTemplate();
+  const indexUrl = stringFlag(flags, "index-url");
+  const ref = options.ref ?? (yield* pickTemplate(indexUrl));
+  const local = parseLocalSourceLocator(ref);
+  if (local?.kind === "local") return yield* runTemplate({ ...options, ref }, operation, picking);
   if (local?.kind === "bare") {
     const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
-    if (findBundledTemplate(local.name)) return yield* runTemplate(options, operation);
+    if (findBundledTemplate(local.name)) return yield* runTemplate({ ...options, ref }, operation, picking);
   }
-  if (flags.add === true) return yield* targetError();
   return yield* createGitProject({
     locator: ref,
     flags: { ...flags, ...(operation === "describe" ? { describe: true } : {}) },
     tokens,
+    picking,
+    indexUrl,
     cli: Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli",
     machine: isMachineResultFormat(commandResultFormat(input)),
     ...(operation === "create" ? {} : { readOnly: true as const }),

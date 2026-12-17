@@ -329,6 +329,14 @@ export type InstallationRouterConfig = typeof InstallationRouterConfig.Type;
  * config decoder reports values outside those sets as issues.
  */
 export const GlobalConfig = Schema.Struct({
+  sources: Schema.optionalKey(
+    Schema.Struct({
+      indexUrl: Schema.optionalKey(Schema.String).annotate({
+        description: "Credential-free HTTPS URL of the reviewed source index.",
+        [SchemaNotCredentialAnnotationId]: true,
+      }),
+    }),
+  ).annotate({ description: "Source discovery settings for templates and recipes." }),
   debugger: Schema.optionalKey(DebuggerConfig).annotate({
     description: "Global debugger host reachability (global debugger).",
   }),

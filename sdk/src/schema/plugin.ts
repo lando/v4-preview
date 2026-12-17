@@ -307,21 +307,7 @@ export const PluginSetupContribution = Schema.Struct({
 });
 export type PluginSetupContribution = typeof PluginSetupContribution.Type;
 
-const templateDataContribution = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/u)),
-  path: Schema.String.check(
-    Schema.isPattern(/^(?!.*(?:^|\/)(?:\.{1,2})(?:\/|$))[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/u),
-  ),
-  summary: Schema.String.check(Schema.isMaxLength(512), Schema.isPattern(/\S/u)),
-});
-const uniqueTemplateIds = Schema.makeFilter(
-  (entries: readonly { readonly id: string }[]) =>
-    new Set(entries.map(({ id }) => id)).size === entries.length,
-  { message: "Template ids must be unique in a plugin manifest." },
-);
-
 export const PluginContribution = Schema.Struct({
-  templates: Schema.optionalKey(Schema.Array(templateDataContribution).check(uniqueTemplateIds)),
   secretStores: Schema.optionalKey(Schema.Array(SecretStoreContribution)).annotate({
     description: "SecretStore implementations and their owned reference schemes registered by this plugin.",
   }),

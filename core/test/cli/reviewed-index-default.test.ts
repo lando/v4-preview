@@ -4,11 +4,16 @@ import { access, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { InteractionService, type SelectSpec } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input";
+import { createSpec } from "../../src/cli/command-specs/templates";
 import { runCli } from "../../src/cli/index";
+import { CliInvocation } from "../../src/runtime/invocation-context";
+import { makeLandoRuntime } from "../../src/runtime/layer";
 
 const canonical = "https://raw.githubusercontent.com/lando/v4-preview/main/source-index.json";
 test("default reviewed index admits only pinned files and preserves source precedence", async () => {
@@ -48,10 +53,15 @@ test("default reviewed index admits only pinned files and preserves source prece
       LANDO_USER_CACHE_ROOT: join(root, "cache"),
       LANDO_USER_DATA_ROOT: join(root, "data"),
     };
+    const customUrl = "https://fixture.invalid/index.json";
+    const globalUrl = "https://global.fixture.invalid/index.json";
+    let lastIndexUrl: string | undefined;
     let offline = false;
     let indexRequests = 0;
     const client = HttpClient.make((request, url) => {
-      if (url.href !== canonical) return Effect.die(new Error("Unexpected HTTP request"));
+      if (![canonical, customUrl, globalUrl, "https://unused.fixture.invalid/index.json"].includes(url.href))
+        return Effect.die(new Error("Unexpected HTTP request"));
+      lastIndexUrl = url.href;
       indexRequests++;
       if (offline)
         return Effect.fail(
@@ -85,6 +95,14 @@ test("default reviewed index admits only pinned files and preserves source prece
     };
 
     await run(0, "create", input, "--describe");
+    assert.equal(indexRequests, 0);
+    const invalid = await run(1, "create", "index:Bad_Name", "--describe");
+    assert.equal(invalid.error.kind, "index-invalid-name");
+    assert.equal(indexRequests, 0);
+    const noSelection = await run(1, "create");
+    assert.equal(noSelection.error._tag, "InteractionRequiredError");
+    const stagedPlugin = await run(1, "create", "plugin:fixture/static-site", "--describe");
+    assert.equal(stagedPlugin.error.kind, "plugin-template-unavailable");
     assert.equal(indexRequests, 0);
     responseStatus = 404;
     const missing = await run(1, "create", "index:static-site", "--describe");
@@ -121,6 +139,10 @@ test("default reviewed index admits only pinned files and preserves source prece
     const malformedWithCache = await run(1, "create", "index:static-site", "--describe");
     assert.equal(malformedWithCache.error.kind, "invalid-json");
     responseText = document;
+    responseStatus = 302;
+    const redirect = await run(1, "create", "index:static-site", "--describe");
+    assert.equal(redirect.error.kind, "index-response");
+    responseStatus = 200;
     offline = true;
     await run(0, "create", "static-site", "offline", "--yes");
     for (const file of ["README.md", "index.html", "styles.css"]) {
@@ -128,51 +150,110 @@ test("default reviewed index admits only pinned files and preserves source prece
       assert.deepEqual(await readFile(join(root, "online", file)), expected);
       assert.deepEqual(await readFile(join(root, "offline", file)), expected);
     }
-    const plugin = join(root, "plugin");
-    await Bun.write(
-      join(plugin, "package.json"),
-      JSON.stringify({
-        landoPlugin: {
-          name: "fixture-plugin",
-          version: "1.0.0",
-          api: 4,
-          entry: "entry.ts",
-          contributes: { templates: [{ id: "static-site", path: "starter", summary: "Fixture" }] },
-        },
-      }),
+    offline = false;
+    const pick = async (destination: string, approve: boolean) => {
+      const io = createBufferedRendererIO();
+      const prompts: string[] = [];
+      const result = await Effect.runPromise(
+        createSpec.run(compiledCommandInputFromArgv("apps:create", [])).pipe(
+          Effect.updateService(InteractionService, (service) => ({
+            ...service,
+            isInteractive: Effect.succeed(true),
+            select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
+              Effect.sync(() => {
+                const selected = spec.choices.find(({ value }) => value === "index:static-site");
+                assert.ok(selected, "The actual reviewed index choice is offered");
+                prompts.push("template");
+                return selected.value;
+              }),
+            prompt: (spec) =>
+              Effect.sync(() => {
+                assert.equal(spec.name, "destination");
+                prompts.push("destination");
+                return destination;
+              }),
+            confirm: () =>
+              Effect.sync(() => {
+                prompts.push("consent");
+                return approve;
+              }),
+          })),
+          Effect.provideService(HttpClient.HttpClient, client),
+          Effect.provide(
+            makeLandoRuntime({ bootstrap: "minimal", renderer: "plain" }) as Layer.Layer<unknown, unknown>,
+          ),
+          Effect.provideService(CliInvocation, { cwd: root, env, io, setExitCode: () => undefined }),
+          Effect.result,
+        ),
+      );
+      assert.deepEqual(prompts, ["template", "destination", "consent"], JSON.stringify(result));
+      return result;
+    };
+    const declined = await pick("picker-denied", false);
+    assert.equal(declined._tag, "Failure");
+    assert.equal((declined.failure as { _tag: string })._tag, "TemplateConsentRequiredError");
+    await assert.rejects(access(join(root, "picker-denied")), { code: "ENOENT" });
+    const accepted = await pick("picker-approved", true);
+    assert.equal(accepted._tag, "Success");
+    assert.ok("status" in accepted.success && accepted.success.status === "created");
+    assert.equal(accepted.success.source.kind, "index");
+    for (const file of ["README.md", "index.html", "styles.css"])
+      assert.deepEqual(
+        await readFile(join(root, "picker-approved", file)),
+        await readFile(join(templateRoot, "files", file)),
+      );
+
+    // Listing exposes a shadow while winning bundled creation never requests an index.
+    const shadow = JSON.parse(document);
+    shadow.entries[0].name = "hugo";
+    responseText = JSON.stringify(shadow);
+    const listing = await run(0, "templates");
+    assert.deepEqual(listing.result.shadowed, ["hugo"]);
+    const beforeBundled = indexRequests;
+    await run(0, "create", "hugo", "--describe");
+    assert.equal(indexRequests, beforeBundled);
+    assert.equal((await run(0, "create", "index:hugo", "--describe")).result.source.kind, "index");
+
+    responseText = document;
+    await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);
+    await run(0, "create", "index:static-site", "--describe");
+    assert.equal(lastIndexUrl, canonical);
+    await Bun.write(join(env.LANDO_USER_CONF_ROOT, "config.yml"), `sources:\n  indexUrl: ${globalUrl}\n`);
+    await run(0, "create", "index:static-site", "--describe");
+    assert.equal(lastIndexUrl, globalUrl);
+    await run(0, "create", "index:static-site", "--describe", "--index-url", customUrl);
+    assert.equal(lastIndexUrl, customUrl);
+    offline = true;
+    await run(0, "create", "index:static-site", "--describe");
+    await run(0, "create", "index:static-site", "--describe", "--index-url", customUrl);
+    assert.equal(
+      (
+        await run(
+          1,
+          "create",
+          "index:static-site",
+          "--describe",
+          "--index-url",
+          "https://unused.fixture.invalid/index.json",
+        )
+      ).error.kind,
+      "index-unavailable",
     );
-    await Bun.write(join(plugin, "entry.ts"), "throw new Error('Plugin code must stay inert');");
-    await Bun.write(
-      join(plugin, "starter/template.yml"),
-      "id: static-site\ntitle: Fixture starter\ndescription: Local data contribution\nversion: 1.0.0\n",
+    const beforeInvalid = indexRequests;
+    assert.equal(
+      (
+        await run(
+          1,
+          "create",
+          "index:static-site",
+          "--describe",
+          "--index-url",
+          "https://fixture.invalid/index.json#fragment",
+        )
+      ).error.kind,
+      "index-url",
     );
-    await Bun.write(join(plugin, "starter/files/README.md"), "Inert plugin template\n");
-    await Bun.write(
-      join(env.LANDO_USER_DATA_ROOT, "plugins/registry.json"),
-      JSON.stringify({
-        "fixture-plugin": { name: "fixture-plugin", version: "1.0.0", path: plugin },
-      }),
-    );
-    const beforePlugin = indexRequests;
-    const pluginPreview = await run(0, "create", "static-site", "--describe");
-    assert.equal(pluginPreview.result.source.kind, "plugin");
-    assert.equal(indexRequests, beforePlugin);
-    const explicit = await run(0, "create", "index:static-site", "--describe");
-    assert.equal(explicit.result.source.kind, "index");
-    const other = join(root, "other-plugin");
-    await cp(plugin, other, { recursive: true });
-    const manifestPath = join(other, "package.json");
-    const manifest = await Bun.file(manifestPath).json();
-    manifest.landoPlugin.name = "other-plugin";
-    await Bun.write(manifestPath, JSON.stringify(manifest));
-    const registryPath = join(env.LANDO_USER_DATA_ROOT, "plugins/registry.json");
-    const registry = await Bun.file(registryPath).json();
-    registry["other-plugin"] = { name: "other-plugin", version: "1.0.0", path: other };
-    await Bun.write(registryPath, JSON.stringify(registry));
-    const beforeAmbiguous = indexRequests;
-    const ambiguous = await run(1, "create", "static-site", "--describe");
-    assert.equal(ambiguous.error.kind, "plugin-template");
-    assert.equal(indexRequests, beforeAmbiguous);
+    assert.equal(indexRequests, beforeInvalid);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
