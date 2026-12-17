@@ -117,6 +117,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(absent.error.kind, "index-missing");
     responseText = document;
     const catalog = await run(0, "templates");
+    assert.deepEqual(Object.keys(catalog.result), ["templates"]);
     assert.equal(catalog.result.templates.filter(({ id }: { id: string }) => id === "static-site").length, 1);
     const bundled = await run(0, "create", "hugo", "--describe");
     assert.equal(bundled.result.id, "hugo");

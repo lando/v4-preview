@@ -118,7 +118,7 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
 
 const List = Schema.Struct({
   templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
-  shadowed: Schema.Array(Schema.String),
+  shadowed: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
@@ -127,11 +127,11 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
     templateCatalog(stringFlag(specFlagsOf(input), "index-url")).pipe(
       Effect.map(({ templates, shadowed }) => ({
         templates: templates.map(({ id, title }) => ({ id, title })),
-        shadowed,
+        ...(shadowed.length === 0 ? {} : { shadowed }),
       })),
       Effect.scoped,
     ),
-  render: ({ templates, shadowed }) =>
+  render: ({ templates, shadowed = [] }) =>
     [
       ...templates.map(({ id, title }) => `${id}  ${title}`),
       ...shadowed.map(
