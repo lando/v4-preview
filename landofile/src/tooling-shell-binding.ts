@@ -1,29 +1,23 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { ToolingCompileError } from "@lando/sdk/errors";
+import { type ExpressionContext, expressionScopeMembers } from "@lando/sdk/expressions";
 import {
-  type ExpressionContext,
-  type ExpressionTemplate,
-  expressionScopeMembers,
-} from "@lando/sdk/expressions";
+  loweredSecretText,
+  nextShellSegment,
+  secretInsertionAt,
+  shellContext,
+  unsupportedSecretReference,
+} from "@lando/sdk/landofile/execution-sites";
 import {
   type Environment,
-  LandofileLayer,
   PUBLIC_ROUTE_FACTS,
   SecretRef,
-  type ValidationIssueSource,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
 import { type InvocationSite, evaluateInvocationSite } from "./invocation-sites.ts";
 import { readsToolingData } from "./tooling-provenance.ts";
-import { nextShellSegment, shellContext } from "./tooling-shell-context.ts";
-import {
-  type SafeShellInsertion,
-  isSafeShellInsertion,
-  shellInsertionRefusal,
-} from "./tooling-shell-insertion.ts";
-import { unsupportedSecretReference } from "./unsupported-secret-reference.ts";
 
 /** Namespace for the execution-scoped bindings Lando generates for lowered secret references. */
 export const BOUND_SECRET_PREFIX = "LANDO_BOUND_SECRET_";
@@ -41,15 +35,9 @@ export const shellBindingError = (site: InvocationSite) =>
     remediation: `Move the interpolation at ${site.source.path.join(".")} to an ordinary argument outside backticks, heredocs, arithmetic, parameter expansions, and dollar-prefixed quotes. Place raw alone in an unquoted argument, never as the executable or a redirection operand.`,
   });
 
-const sourceForAdvice = (source: ValidationIssueSource) => ({
-  file: "file" in source ? source.file : "<landofile>",
-  layer: Schema.is(LandofileLayer)(source.layer) ? source.layer : "base",
-  path: source.path,
-});
-
 const secretBindingError = (site: InvocationSite, context: string, references: readonly string[]) => {
   const advice = unsupportedSecretReference({
-    source: sourceForAdvice(site.source),
+    path: site.source.path,
     references,
     value: site.expression,
   }).suggestion;
@@ -93,50 +81,12 @@ const secretDescriptor = (site: InvocationSite, reference: string): SecretRef =>
   return decoded.success;
 };
 
-const loweredSecretText = (insertion: SafeShellInsertion, name: string): string => {
-  switch (insertion) {
-    case "unquoted":
-      // Bun Shell drops a word that is only an empty quoted expansion; the trailing
-      // empty string keeps an empty secret as one argument, as sh -c already does.
-      return `"$${name}"""`;
-    case "single":
-      return `'"$${name}"'`;
-    case "double":
-      return `""$${name}""`;
-    default:
-      return insertion satisfies never;
-  }
-};
-
 const secretCollisionError = (site: InvocationSite, name: string) =>
   new ToolingCompileError({
     tool: "<tooling-task>",
     message: `Cannot lower the secret reference at ${formatValidationIssuePath(site.source.path)}: the generated binding ${name} is already present in the command text or environment.`,
     remediation: `Remove ${name} from ${formatValidationIssuePath(site.source.path)} or its environment and retry; Lando owns that generated name.`,
   });
-
-/**
- * Static refusal check for a lowered site whose template has only literal and
- * secret segments: reject unsafe shell positions before anything runs so lint
- * reports them. Undefined means the site lowers safely.
- */
-export const loweredSecretRefusal = (
-  template: ExpressionTemplate,
-): { readonly context: string } | undefined => {
-  let text = "";
-  for (const segment of template.segments) {
-    if (segment.kind === "LiteralSegment") text += segment.text;
-    else if (segment.kind === "SecretRefSegment") {
-      const position = shellContext(text);
-      const refusal = shellInsertionRefusal(position.insertion);
-      if (refusal !== undefined || position.dollar || position.refused)
-        return { context: refusal ?? "a position preceded by an unescaped dollar sign" };
-      if (!isSafeShellInsertion(position.insertion)) return { context: "a position Lando cannot lower" };
-      text += loweredSecretText(position.insertion, boundSecretName(segment.name));
-    }
-  }
-  return undefined;
-};
 
 /**
  * Lower one authored shell command site. Data interpolations bind as escaped
@@ -164,20 +114,12 @@ export const bindToolingShellSite = (
   let authored = "";
   let trimNextLiteral = false;
   const lowerSecret = (reference: string) => {
-    const position = shellContext(text);
-    const refusal = shellInsertionRefusal(position.insertion);
-    if (refusal !== undefined || position.dollar || position.refused)
-      throw secretBindingError(
-        site,
-        refusal ?? "a position preceded by an unescaped dollar sign",
-        references,
-      );
-    if (!isSafeShellInsertion(position.insertion))
-      throw secretBindingError(site, "a position Lando cannot lower", references);
+    const at = secretInsertionAt(text);
+    if (at._tag === "Refused") throw secretBindingError(site, at.context, references);
     const name = boundSecretName(reference);
     bindings.set(name, secretDescriptor(site, reference));
     authored += reference;
-    text += loweredSecretText(position.insertion, name);
+    text += loweredSecretText(at.insertion, name);
     trimNextLiteral = false;
   };
   for (const [index, segment] of site.template.segments.entries()) {

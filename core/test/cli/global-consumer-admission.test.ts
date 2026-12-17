@@ -325,7 +325,7 @@ test.each(["start", "selected rebuild"] as const)(
                         built = true;
                       }),
                     ),
-                    Effect.as(plan),
+                    Effect.as({ plan, artifacts: new Map() }),
                   )
                 : builds.build(plan, options),
           }),

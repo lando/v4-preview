@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { type TemplateConsentScope, decideTemplateConsent } from "@lando/engine/templates/consent-policy";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError } from "@lando/sdk/errors";
@@ -11,8 +12,17 @@ import { confirmThroughInteraction } from "../require-confirmation";
 import { checkOutput, publish } from "../templates/files";
 import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
 import { GitTemplateQuestion, acquireTemplate, prepareTemplateFiles } from "../templates/git-source";
-import { projectName, templateArguments } from "../templates/questions";
+import {
+  bindTemplateTokens,
+  describeQuestions,
+  projectName,
+  readTemplateAnswers,
+} from "../templates/questions";
 
+const DescribedGitQuestion = GitTemplateQuestion.mapFields((fields) => ({
+  ...fields,
+  address: fields.name,
+}));
 const summary = {
   template: Schema.Struct({
     id: Schema.String,
@@ -28,7 +38,7 @@ const summary = {
   }),
   mode: Schema.Literal("new"),
   destination: Schema.String,
-  questions: Schema.Array(GitTemplateQuestion),
+  questions: Schema.Array(DescribedGitQuestion),
 };
 const file = { path: Schema.String, rendered: Schema.Boolean };
 const plan = {
@@ -112,32 +122,24 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
   const { flags } = input;
   const describe = flags.describe === true;
   const dryRun = flags["dry-run"] === true;
-  if (describe && dryRun)
-    return yield* new CommandInputValidationError({
-      target: "apps:create",
-      kind: "flag",
-      field: "dry-run",
-      reason: "conflict",
-      message: "Choose either --describe or --dry-run.",
-      remediation: "Use --describe to see questions, then --dry-run to preview rendered files.",
-    });
   const { cwd } = yield* CliInvocation;
-  const options = yield* templateArguments(new Map(), {
-    flags,
-    tokens: input.tokens,
-    cwd,
-    operation: "create-git",
-  });
+  const answerSources = yield* readTemplateAnswers({ flags, cwd, operation: "create-git" });
   const name = yield* projectName(flags);
   const { store } = yield* retainedRecipeSourceStore();
   const session = yield* store.session;
   const { root, source, template, inventory } = yield* acquireTemplate(session, input.locator);
   const { id, version, title, description, questions } = template;
-  const destination = resolve(cwd, options.destination ?? name ?? id);
+  const { questions: described, known } = yield* describeQuestions(questions);
+  const { destination: suppliedDestination, named } = yield* bindTemplateTokens(known, {
+    tokens: input.tokens,
+    operation: "create-git",
+  });
+  const options = { ...answerSources, explicit: { ...answerSources.explicit, ...named } };
+  const destination = resolve(cwd, suppliedDestination ?? name ?? id);
   const common = {
     source,
     template: { id, version, title, description },
-    questions,
+    questions: described,
     destination,
     mode: "new" as const,
   };
@@ -148,6 +150,7 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
       files: inventory.map(({ path, rendered }) => ({ path, rendered })),
     };
   const target = yield* inspectDestination(destination);
+  yield* assertNoTemplateRun(target.root);
   if (Object.keys(options.explicit).some((key) => !questions.some(({ name }) => name === key)))
     return yield* new CommandInputValidationError({
       target: "apps:create",
@@ -202,9 +205,11 @@ export const renderGitCreateResult = (result: typeof GitCreateResult.Type) =>
     `${result.template.title} (${result.template.id}@${result.template.version})`,
     `${result.source.url} at ${result.source.commit}`,
     ...(result.status === "described"
-      ? result.questions.map(
-          (q) => `  ${q.name}: ${q.message}${q.default === undefined ? "" : ` (default: ${q.default})`}`,
-        )
+      ? result.questions.map((q) => {
+          const argument = q.flag ? `--${q.flag}` : `--answer ${q.address}=…`;
+          const initial = q.default === undefined ? "" : ` (default: ${q.default})`;
+          return `  ${argument}: ${q.message}${initial}`;
+        })
       : []),
     `${result.status === "created" ? "Created" : "Would create"} in ${result.destination}:`,
     ...result.files.map((entry) => `  ${entry.path}${entry.rendered ? " (rendered)" : ""}`),

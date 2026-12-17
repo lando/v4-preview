@@ -134,13 +134,16 @@ const planWith = (services: ReadonlyArray<ServicePlan>): AppPlan =>
   });
 const build = (plan: AppPlan) =>
   Effect.succeed({
-    ...plan,
-    services: Object.fromEntries(
-      Object.values(plan.services).map((service) => [
-        service.name,
-        { ...service, artifact: { kind: "ref" as const, ref: `built:${service.name}` } },
-      ]),
-    ),
+    plan: {
+      ...plan,
+      services: Object.fromEntries(
+        Object.values(plan.services).map((service) => [
+          service.name,
+          { ...service, artifact: { kind: "ref" as const, ref: `built:${service.name}` } },
+        ]),
+      ),
+    },
+    artifacts: new Map(),
   });
 
 test("a recreated global data volume warns against the unfiltered record", async () => {
@@ -369,6 +372,43 @@ describe("global service groups", () => {
     expect(outcome.failures).toEqual([]);
   });
 
+  test("merges each group's artifact outcomes into the invocation result", async () => {
+    // Given independent services that build in separate groups.
+    const first = service("first");
+    const second = service("second");
+    const plan = planWith([first, second]);
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      apply: () => Effect.succeed({ changed: true }),
+    };
+    // When each group resolves its own artifact.
+    const outcome = await Effect.runPromise(
+      applyGlobalServiceGroups(
+        plan,
+        { provider, services: [first, second], options: { reconcile: false } },
+        (group) =>
+          Effect.succeed({
+            plan: group,
+            artifacts: new Map(
+              Object.values(group.services).map((service) => [
+                String(service.name),
+                {
+                  ref: `built:${String(service.name)}`,
+                  digest: `sha256:${String(service.name)}`,
+                  outcome: "built" as const,
+                },
+              ]),
+            ),
+          }),
+      ),
+    );
+    // Then one invocation map carries every group's outcome.
+    expect([...outcome.artifacts.entries()].sort()).toEqual([
+      ["first", { ref: "built:first", digest: "sha256:first", outcome: "built" }],
+      ["second", { ref: "built:second", digest: "sha256:second", outcome: "built" }],
+    ]);
+  });
+
   test("groups reverse edges and transitive dependencies in plan order", async () => {
     // Given interleaved independent services and a reverse, transitive chain.
     const plan = planWith([service("a"), service("solo"), service("c", ["b"]), service("b", ["a"])]);
@@ -554,7 +594,7 @@ describe("global service groups", () => {
     // Given a loaded unbuilt plan and an existing built record.
     const selected = service("mailpit");
     const plan = planWith([selected, service("traefik")]);
-    let recorded = appliedPlanRecord(await Effect.runPromise(build(plan)));
+    let recorded = appliedPlanRecord((await Effect.runPromise(build(plan))).plan);
     const optionsSeen: ApplyOptions[] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
@@ -765,7 +805,7 @@ test("post-build admission failure preserves an earlier applied group and skips 
           const name = Object.keys(group.services)[0];
           timeline.push(`build:${name}`);
           if (name === "second") admitted = false;
-          return group;
+          return { plan: group, artifacts: new Map() };
         }),
     ),
   );

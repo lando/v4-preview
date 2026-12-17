@@ -1,3 +1,5 @@
+import { renderStarterWelcome } from "@lando/container-runtime/http-status-page";
+
 export const HUGO_SCAFFOLD = {
   "hugo.toml": `baseURL = '/'
 locale = 'en-us'
@@ -13,7 +15,9 @@ draft = false
 title = 'Welcome'
 +++
 
-Your Hugo site is ready. Add a page with \`lando hugo new content posts/hello.md\`.
+Your Hugo site is ready. Add your first post:
+
+\`lando hugo new content posts/hello.md\`
 `,
   "layouts/baseof.html": `<!doctype html>
 <html lang="{{ site.Language.Locale }}">
@@ -28,16 +32,7 @@ Your Hugo site is ready. Add a page with \`lando hugo new content posts/hello.md
 </body>
 </html>
 `,
-  "layouts/home.html": `{{ define "main" }}
-<h1>{{ .Title }}</h1>
-{{ .Content }}
-<ul>
-{{ range site.RegularPages }}
-  <li><a href="{{ .RelPermalink }}">{{ .Title }}</a></li>
-{{ end }}
-</ul>
-{{ end }}
-`,
+  "layouts/home.html": renderStarterWelcome("hugo"),
   "layouts/single.html": `{{ define "main" }}
 <article>
   <h1>{{ .Title }}</h1>

@@ -23,8 +23,12 @@ export const attributeEffectiveLintIssue = (
 export const attributeLintIssue = (
   {
     kind: _kind,
+    coordinateTarget,
     ...issue
-  }: ValidationIssue & Partial<Pick<ConfigLintViolation, "rule" | "reason" | "severity">>,
+  }: ValidationIssue &
+    Partial<Pick<ConfigLintViolation, "rule" | "reason" | "severity">> & {
+      readonly coordinateTarget?: "value";
+    },
   scope: "fragment" | "effective",
   documents: readonly SourceDocument[],
 ): ConfigLintViolation => ({
@@ -32,5 +36,5 @@ export const attributeLintIssue = (
   rule: issue.rule ?? "landofile.validation",
   severity: issue.severity ?? "error",
   scopes: [scope],
-  ...issueCoordinates(issue.source, documents),
+  ...issueCoordinates(issue.source, documents, coordinateTarget),
 });

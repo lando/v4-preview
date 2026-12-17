@@ -17,8 +17,8 @@ const {
 
 const defaults = { ...drupalDefaults };
 const alternatives = {
-  drupal: "10",
-  php: "8.1",
+  drupal: "11",
+  php: "8.3",
   webserver: "nginx",
   database: "postgres:16",
   composer: "2.7.7",
@@ -40,7 +40,7 @@ const authoringOf = (options: Readonly<Record<string, unknown>>) => {
 };
 
 const scaffoldAppStep = {
-  run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=false',
+  run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=false',
 };
 
 describe("drupal decomposition", () => {
@@ -133,7 +133,7 @@ describe("drupal decomposition", () => {
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
       depends_on: ["database"],
-      build: { app: [{ run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' }] },
+      build: { app: [{ run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=false' }] },
     });
     expect(services.edge).toEqual({
       type: "nginx",
@@ -145,16 +145,65 @@ describe("drupal decomposition", () => {
   });
 
   test("pins the chosen major and enables testing in the generated scaffold", () => {
-    const authoring = authoringOf({ ...alternatives, drupal: "10", testing: true }) as {
-      services: { appserver: { build: { app: ReadonlyArray<{ run: string; user?: string }> } } };
+    const authoring = authoringOf({ ...alternatives, testing: true }) as {
+      services: {
+        appserver: {
+          build: { app: ReadonlyArray<{ run: string; user?: string }> };
+          environment: { SIMPLETEST_BASE_URL: string };
+        };
+        chrome: { type: string };
+        edge: { type: string };
+      };
       tooling: Record<string, unknown>;
     };
     expect(authoring.services.appserver.build.app).toEqual([
-      { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=true' },
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=true' },
     ]);
     expect(authoring.services.appserver.build.app).toHaveLength(1);
     expect(authoring.services.appserver.build.app[0]).not.toHaveProperty("user");
     expect(authoring.tooling["drupal-scaffold"]).toBeUndefined();
+    expect(authoring.services.chrome.type).toBe("compose");
+    expect(authoring.tooling.phpunit).toMatchObject({
+      service: "appserver",
+      user: "www-data",
+      wrapper: true,
+    });
+    expect(authoring.services.appserver.environment.SIMPLETEST_BASE_URL).toBe(
+      "http://edge:{{ services.edge.port }}",
+    );
+    expect(authoring.services.edge.type).toBe("nginx");
+  });
+
+  test("applies the same testing overlay for Drupal 12", () => {
+    const authoring = authoringOf({
+      ...defaults,
+      drupal: "12",
+      php: "8.5",
+      webserver: "nginx",
+      testing: true,
+    }) as {
+      services: {
+        appserver: {
+          build: { app: ReadonlyArray<{ run: string }> };
+          environment: { SIMPLETEST_BASE_URL: string; MINK_DRIVER_ARGS_WEBDRIVER: string };
+        };
+        chrome: { type: string };
+      };
+      tooling: { phpunit: { cmd: ReadonlyArray<string> } };
+    };
+    expect(authoring.services.appserver.build.app).toEqual([
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=true' },
+    ]);
+    expect(authoring.services.chrome.type).toBe("compose");
+    expect(authoring.tooling.phpunit.cmd).toEqual([
+      "/app/vendor/bin/phpunit",
+      "-c",
+      '{{ path.resolve("/app", recipe.webroot) }}/core',
+    ]);
+    expect(authoring.services.appserver.environment.SIMPLETEST_BASE_URL).toBe(
+      "http://edge:{{ services.edge.port }}",
+    );
+    expect(authoring.services.appserver.environment.MINK_DRIVER_ARGS_WEBDRIVER).toContain('"w3c":true');
   });
 
   test.each([
@@ -179,9 +228,25 @@ describe("drupal decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+  test("selects Drupal 12 and postgres:18 without changing the default major or database", () => {
+    expect(defaults.drupal).toBe("11");
+    expect(defaults.database).toBe("mariadb:11.4");
+    const authoring = authoringOf({
+      ...defaults,
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:18",
+    }) as {
+      services: { appserver: { build: { app: ReadonlyArray<{ run: string }> } }; database: { type: string } };
+    };
+    expect(authoring.services.appserver.build.app).toEqual([
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=false' },
+    ]);
+    expect(authoring.services.database.type).toBe("{{ recipe.database }}");
+  });
+
+  test("publishes an explicit empty auxiliary inventory", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

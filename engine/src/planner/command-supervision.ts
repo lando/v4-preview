@@ -8,13 +8,17 @@ import {
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { type ServicePlan, validationIssue } from "@lando/sdk/schema";
 import type { AppFeatureServiceDraft } from "../services/app-feature-types.ts";
+import { derivedServiceSource } from "./derived-source.ts";
+import type { PlannedServiceDraft } from "./service-types.ts";
 
 interface StampCommandSupervisionInput {
   readonly appRoot: string;
-  /** The composed service; its `command` is what the service will actually run. */
-  readonly draft: Pick<AppFeatureServiceDraft, "name" | "base" | "init" | "command">;
-  /** The author's Landofile `command:`, after type normalization and launcher lowering. */
-  readonly authoredCommand: ServicePlan["command"] | undefined;
+  /** The composed service; its `command` and `entrypoint` are what the service will actually run. */
+  readonly draft: Pick<
+    AppFeatureServiceDraft,
+    "name" | "base" | "init" | "command" | "entrypoint" | "provenance"
+  >;
+  readonly authoredCommand: PlannedServiceDraft["authoredCommand"];
   readonly extensions: ServicePlan["extensions"];
 }
 
@@ -22,9 +26,10 @@ const commandSupervisionMode = ({
   draft,
   authoredCommand,
 }: StampCommandSupervisionInput): ServiceSupervisionMode | undefined => {
-  if (draft.base !== "lando" || draft.init !== true) return undefined;
-  if (!authoredCommand?.length || !draft.command?.length) return undefined;
-  return sameServiceCommand(authoredCommand, draft.command) ? COMMAND_SUPERVISION_MODE : undefined;
+  if (draft.base !== "lando" || draft.init !== true || authoredCommand === undefined) return undefined;
+  const planned = draft[authoredCommand.runsAs];
+  if (!authoredCommand.argv?.length || !planned?.length) return undefined;
+  return sameServiceCommand(authoredCommand.argv, planned) ? COMMAND_SUPERVISION_MODE : undefined;
 };
 
 // Reject invalid stop settings during planning, before a restart can stop the service.
@@ -35,7 +40,9 @@ export const stampCommandSupervision = (
   if (mode !== undefined) {
     const issue = commandSupervisionStopIssue({ name: input.draft.name, extensions: input.extensions });
     if (issue !== undefined) {
-      const path = ["services", String(input.draft.name), issue.field];
+      // A derived service inherits its stop settings, so the source owns the field to correct.
+      const owner = derivedServiceSource(input.draft) ?? String(input.draft.name);
+      const path = ["services", owner, issue.field];
       return new LandofileValidationError({
         file: input.appRoot,
         message: issue.message,

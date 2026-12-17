@@ -154,6 +154,9 @@ export const makeHarness = (
     ) => ReadonlyArray<import("@lando/sdk/schema").PreparedFileSyncTarget>;
     readonly onBuild?: (plan: AppPlanBase, options?: { readonly refresh?: boolean }) => void;
     readonly buildResult?: <P extends AppPlanBase>(plan: P) => P;
+    readonly buildArtifacts?: (
+      plan: AppPlanBase,
+    ) => ReadonlyMap<string, import("@lando/sdk/schema").StartedServiceArtifact>;
     readonly onBuildApp?: (plan: AppPlanBase, options?: { readonly force?: boolean }) => void;
     readonly onPublish?: (event: LandoEvent) => Effect.Effect<void, EventError>;
     readonly providerCanPrepareFileSync?: boolean;
@@ -526,7 +529,10 @@ export const makeHarness = (
         build: <P extends AppPlanBase>(appPlan: P, buildOptions?: BuildOptions) =>
           Effect.sync(() => {
             options.onBuild?.(appPlan, buildOptions);
-            return options.buildResult?.(appPlan) ?? appPlan;
+            return {
+              plan: options.buildResult?.(appPlan) ?? appPlan,
+              artifacts: options.buildArtifacts?.(appPlan) ?? new Map(),
+            };
           }),
         buildApp: <P extends AppPlanBase>(appPlan: P, buildAppOptions?: BuildAppOptions) =>
           Effect.sync(() => {

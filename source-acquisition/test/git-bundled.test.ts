@@ -314,6 +314,33 @@ const fakeStatus =
       body: (async function* () {})(),
     }));
 
+test("a project can refuse host credentials before Git resolves or fetches a source", async () => {
+  const refusal = new Error("project host access refused");
+  const ssh = "git@example.test:team/r.git";
+  const https = "https://example.test/team/r.git";
+  const requested: string[] = [];
+  const runner = { ...makeTestProcessRunner(), run: () => Effect.die("host Git must remain idle") };
+  const transport = makeGitTransport(runner, {
+    systemCaPems: () => [],
+    http: fakeStatus(401),
+    authorizeHostAccess: async ({ url, authentication }) => {
+      requested.push(`${authentication} ${url}`);
+      throw refusal;
+    },
+  });
+  const dest = join(tmpdir(), "unused-refused-project-checkout");
+  await expect(transport.resolve?.({ url: ssh })).rejects.toBe(refusal);
+  await expect(transport.fetch({ url: ssh, dest })).rejects.toBe(refusal);
+  await expect(transport.resolve?.({ url: https })).rejects.toBe(refusal);
+  await expect(transport.fetch({ url: https, dest })).rejects.toBe(refusal);
+  expect(requested).toEqual([
+    `ssh ${ssh}`,
+    `ssh ${ssh}`,
+    `https-challenge ${https}`,
+    `https-challenge ${https}`,
+  ]);
+});
+
 test("an HTTPS challenge from the source's origin retries once through host Git with stored credentials", async () => {
   const url = "https://example.test/r.git";
   const calls: (readonly string[])[] = [];

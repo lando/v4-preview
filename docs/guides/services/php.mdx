@@ -69,6 +69,11 @@ of `settings.php`. Hidden paths, meaning any path segment that starts with `.`
 such as `/.git/config`, `/.env`, or `/.htaccess`, get the same 403 page;
 `/.well-known/` stays served.
 
+Lando mounts the shared 403 and 404 pages read-only under
+`/usr/share/lando/errors`. To replace one, mount your own file at that path or
+at a directory above it, and Lando skips its mount there. A `build.artifact`
+step can't change these pages because they're read-only mounts.
+
 Pair FPM with nginx by naming the PHP service on `backend:`. The nginx service
 generates a FastCGI upstream pointing at that service on port `9000`:
 
@@ -134,6 +139,25 @@ The response reports `"https":"on"`, `"scheme":"https"`, and `"port":"443"` (or 
     <Step name="destroy-app">
       <Cleanup />
       <Run command="lando destroy -y --volumes --format=json" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="error-pages" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="Stock PHP Apache serves Lando's 404 page, and an authored mount at the error-page directory replaces it">
+    <Step name="start-stock">
+      <UseFixture name="php-demo" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="verify-stock-error-page">
+      <Fetch url="{{route:app}}/missing-page" expect={{ status: 404, body: { regex: "404 · Lando web server" } }} />
+    </Step>
+    <Step name="override-error-page">
+      <Run command={`lando app:config:set 'services.app.mounts[+]' '{"source":"./errors","target":"/usr/share/lando/errors","readOnly":true}' --type json`} />
+      <Run command="lando start --format=json" />
+      <Fetch url="{{route:app}}/missing-page" expect={{ status: 404, body: { regex: "custom PHP 404 page" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -267,8 +291,8 @@ access and error logs remain available through `lando logs`; you don't need
 to make `/var/log/apache2` writable or add your own log redirection.
 
 Lando passes Apache's serving directives at launch without writing into
-root-owned configuration files. It prepares the error pages and removes the
-stock default site and extra access-log configuration during the image build.
+root-owned configuration files. It mounts the error pages read-only and removes the stock default site and extra access-log configuration
+during the image build.
 Access logs go to container stdout and error logs to container stderr. An
 authored `port:` also changes Apache's listener, not just Lando's endpoint;
 choose `1024` or above for portable non-root use.

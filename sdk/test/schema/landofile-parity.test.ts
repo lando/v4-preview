@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { parseLandofile } from "@lando/sdk/landofile";
+import { decideAuthoredValue } from "@lando/sdk/landofile/execution-sites";
 import { compileRecipeSource } from "@lando/sdk/recipes";
-import { BuildBlock, RecipeManifest, getJsonSchema } from "@lando/sdk/schema";
+import {
+  BuildBlock,
+  LandofileAuthoringFragmentNative,
+  RecipeManifest,
+  getJsonSchema,
+} from "@lando/sdk/schema";
 import { LandofileStandardSchema, RecipeManifestStandardSchema } from "@lando/sdk/schema/standard";
 import { Arbitrary, Effect, Result, Schema } from "effect";
 import { expectInvalidMarker } from "../../../scripts/guides/fixture-marker.ts";
@@ -123,8 +129,9 @@ const GAP_CLASS = {
   "proxy-boolean": "expression-scope:services.*.allowOverride",
   "services-boolean": "expression-scope:services.*.allowOverride",
   "static-number-at-text": "expression-helper-type:name",
-  "quoted-delimiters": "expression-quotes:typed-field",
-  "adjacent-object-braces": "expression-object-braces:typed-field",
+  "deep-object-braces-text": "expression-object-braces:text-field",
+  "deep-object-braces-typed": "expression-object-braces:typed-field",
+  "malformed-tag-hides-shell": "expression-syntax:text-field",
 } as const;
 
 type GapCase = keyof typeof GAP_CLASS;
@@ -150,16 +157,8 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
     "Rejecting control characters in a cron expression is part of the same decoder filter, which JSON Schema does not see.",
   ],
   [
-    "docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml",
-    "Expression syntax errors require the parser; the editor pattern checks only the {{ }} delimiters.",
-  ],
-  [
     "docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml",
     "Expression syntax errors require the parser; the editor pattern checks only the {{ }} delimiters.",
-  ],
-  [
-    "docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml",
-    "Unknown helper and scope names require parsed expression analysis.",
   ],
   [
     "docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml",
@@ -179,6 +178,10 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
   ],
   ["notice-removal-not-after-since", "JSON Schema cannot compare the removeIn and since versions."],
   [
+    "malformed-tag-hides-shell",
+    "The text pattern does not track parentheses, so a closing pair inside an unclosed call ends the tag early and a quoted comment opener after it hides the shell syntax; the parser refuses the malformed tag body.",
+  ],
+  [
     "planner-boolean",
     "JSON Schema cannot distinguish scope reads from quoted names without parsing the expression AST.",
   ],
@@ -190,12 +193,12 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
 /** Decoder accepts; published authoring documents reject (pattern over-rejection). */
 const AUTHORING_PATTERN_OVERREJECT = new Map<string, string>([
   [
-    "quoted-delimiters",
-    "The editor pattern cannot distinguish quoted closing delimiters from an interpolation terminator.",
+    "deep-object-braces-typed",
+    "The expression arm tracks object braces three levels deep; a tag that nests deeper matches no token, so the value is rejected.",
   ],
   [
-    "adjacent-object-braces",
-    "The editor pattern treats adjacent object-closing braces as an interpolation terminator; balancing nested objects requires parsing.",
+    "deep-object-braces-text",
+    "The text pattern tracks object braces three levels deep; a tag that nests deeper matches no token, so the value is rejected.",
   ],
 ]);
 
@@ -239,7 +242,7 @@ const inputValid = [
     id: "endpoint-item-expressions",
     input: {
       name: "demo",
-      services: { web: { endpoints: ["{{ env.EP }}", "http:{{ env.PORT }}", "${EP}"] } },
+      services: { web: { endpoints: ["{{ env.EP }}", "http:{{ env.PORT }}"] } },
     },
   },
   {
@@ -289,6 +292,16 @@ const inputValid = [
     id: "adjacent-object-braces",
     input: { name: "demo", router: { httpPort: "{{ length({a:{b:1}}) }}" } },
   },
+  {
+    id: "deep-object-braces-typed",
+    input: { name: "demo", router: { httpPort: "{{ length({a:{b:{c:{d:{}}}}}) }}" } },
+  },
+  {
+    id: "deep-object-braces-text",
+    input: serviceWith({
+      environment: { GREETING: '{{ default(env.X, {a:{b:{c:{d:{}}}}}.a, "${HOME}") }}' },
+    }),
+  },
 ] as const;
 
 const inputInvalid = [
@@ -334,6 +347,10 @@ const inputInvalid = [
     input: { name: "demo", services: { web: { allowOverride: "{{ recipe.a }}{{ recipe.b }}" } } },
   },
   { id: "static-number-at-text", input: { name: "{{ number(env.PORT) }}" } },
+  {
+    id: "malformed-tag-hides-shell",
+    input: serviceWith({ environment: { GREETING: "{{ f(}} '{{#') }}${HOME}#}}" } }),
+  },
   ...curated.filter(({ id }) =>
     [
       "unknown-top-level",
@@ -351,6 +368,9 @@ const structuralFixtureOverrides = new Map([
   ["docs/guides/config-views/fixtures/layered/.lando.yml", true],
   // Structurally valid; load-time public URL admission refuses it.
   ["docs/guides/expressions/fixtures/expressions-url-tooling-refused/.lando.yml", true],
+  // A braced shell parameter is still a string at a text site; the authoring decode refuses it.
+  ["docs/guides/expressions/fixtures/expressions-unescaped-shell/.lando.yml", true],
+  ["docs/guides/timezone/fixtures/timezone-rejected-interpolation/.lando.yml", true],
   // Malformed expressions are still strings at text sites; parsing them refuses them.
   ["docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml", true],
   ["docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml", true],
@@ -496,6 +516,66 @@ test.each([...publicationCases])(
     expect(runtimeVerdicts(input), id).toEqual({ decode: runtime, runtime });
   },
 );
+
+const recipeWith = (answer: string) => ({
+  name: "demo",
+  recipe: {
+    id: "demo",
+    version: "1.0.0",
+    producer: {
+      sourceKind: "bundled",
+      packageName: "@lando/recipe-demo",
+      recipeId: "demo",
+      manifestVersion: "1.0.0",
+      contentDigest: `sha256:${"a".repeat(64)}`,
+    },
+    options: { answer },
+  },
+});
+
+const decodeFragment = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative);
+const loaderAccepts = (text: string, path: readonly (string | number)[]) =>
+  decideAuthoredValue(text, path, { filePath: ".lando.yml", loads: true })._tag !== "Refused";
+
+// Loading refuses every unescaped braced shell parameter; escapes, Actions spans, comments, quoted
+// text inside a tag, and secret references are not one.
+test.each([
+  ["${HOME}", false],
+  ["${HOME:-/root}", false],
+  ["pre-${HOME}-post", false],
+  ["{{ env.X }}-${NAME}", false],
+  ["${{ github.sha }}-${HOME}", false],
+  ["{{{{ ${HOME}", false],
+  ["{{# note #}}${HOME}", false],
+  ["{{ '}} {{#' }}${HOME}#}}", false],
+  ["{{ default({a:{b:{c:{d:{}}}}}, '{{#') }}${HOME}#}}", false],
+  ["$${HOME}", true],
+  ["$$$${HOME}", true],
+  ["${{ github.sha }}", true],
+  ["${{ fromJSON('a''}}b') }}", true],
+  ["{{# ${HOME} #}}", true],
+  ['{{ default(env.X, "${HOME}") }}', true],
+  ["{{ default(env.X, '}} ${HOME}') }}", true],
+  ['{{ default(env.X, "a\\" }} ${HOME}") }}', true],
+  ['{{ replace(env.X, "{{", "") }}', true],
+  ['{{ default(env.X, {a:{b:"}} ${HOME}"}}.a.b) }}', true],
+  ["${secret:X}", true],
+  ["{{ env.X }}-$${NAME}-$HOME", true],
+  ["$HOME and ${{ x }} then {{ env.Y }}", true],
+] as const)("braced shell parameter text %j has one verdict at every stage", async (text, accepted) => {
+  const environment = ["services", "web", "environment", "GREETING"] as const;
+  const inputs = [serviceWith({ environment: { GREETING: text } }), serviceWith({ command: text })];
+  for (const input of inputs) {
+    expect(await authoringVerdicts(input), JSON.stringify(input)).toEqual(uniformAuthoring(accepted));
+    expect(Result.isSuccess(decodeFragment(input, parseOptions)), `fragment ${JSON.stringify(input)}`).toBe(
+      accepted,
+    );
+  }
+  // A secret reference binds at an environment value, so the loader's verdict there is the text's own.
+  expect(loaderAccepts(text, environment), "loader").toBe(accepted);
+  // Recipe options are inert data, accepted as written.
+  expect(await authoringVerdicts(recipeWith(text)), "recipe").toEqual(uniformAuthoring(true));
+});
 
 test("Arbitrary constructive environment leaves agree across stages", async () => {
   landofileParityValidators();

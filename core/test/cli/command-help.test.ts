@@ -109,7 +109,7 @@ describe("renderCommandHelp", () => {
     expect(commandStructureExample("app:exec")).toBe(
       "lando exec [--service SERVICE | SERVICE] -- [COMMAND...]",
     );
-    expect(commandStructureExample("app:start")).toBe("lando start [--service SERVICE] [--park]");
+    expect(commandStructureExample("app:start")).toBe("lando start [--service SERVICE] [--park] [--web]");
     expect(commandStructureExample("app:stop")).toBe("lando stop [--service SERVICE]");
   });
 

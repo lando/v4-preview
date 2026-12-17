@@ -2,6 +2,7 @@ import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, type ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { type Effect, Layer, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { appFeatures } from "./app-features/index.ts";
 import { SERVICE_FEATURE_IDS, serviceFeatures as bundledServiceFeatures } from "./features/index.ts";
@@ -10,6 +11,7 @@ import { buildServiceTypeFacts } from "./service-type-facts.ts";
 import { adminer6ServiceType, adminerServiceType } from "./services/adminer.ts";
 import { apacheServiceType } from "./services/apache.ts";
 import { composeServiceType } from "./services/compose.ts";
+import { desktopServiceType } from "./services/desktop.ts";
 import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "./services/elasticsearch.ts";
 import { go122ServiceType, go123ServiceType } from "./services/go.ts";
@@ -74,6 +76,7 @@ export * from "./services/index.ts";
 export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, ServiceType>([
   ["apache", apacheServiceType],
   ["compose", composeServiceType],
+  ["desktop", desktopServiceType],
   ["dotnet", dotnetServiceType],
   ["dotnet:8.0", dotnet80ServiceType],
   ["dotnet:9.0", dotnet90ServiceType],
@@ -153,7 +156,6 @@ export const serviceFeatures: ReadonlyMap<string, ServiceFeatureDefinition> = bu
 export {
   SERVICE_FEATURE_IDS,
   landoAppMountFeature,
-  landoBootFeature,
   landoCertsFeature,
   landoEnvFeature,
   landoHealthcheckFeature,
@@ -167,7 +169,7 @@ export { appFeatures };
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "The opinionated `lando` service base.",

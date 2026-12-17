@@ -6,6 +6,8 @@ import type { IncludeUpdateReport } from "@lando/core/cli/operations";
 
 import { AppIncludesUpdateResultSchema, renderIncludesUpdateResult } from "@lando/core/cli/operations";
 import { LandofileFormConflictError } from "@lando/core/errors";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
@@ -137,6 +139,167 @@ test("includes update compiles noncanonical typed sites with the merged root rec
     // Then
     expect(result.entries).toEqual([]);
     expect(result.checkMode).toBe(true);
+  });
+});
+
+test("updates includes only when a loaded value has the field's type", async () => {
+  // Given a root name loaded from a JSON file that holds an object.
+  await withTempCwd(async (dir) => {
+    await writeFile(join(dir, ".lando.yml"), 'name: \'{{ load("name.json", "json") }}\'\n');
+    await writeFile(join(dir, "name.json"), "{}\n");
+    // When
+    const error = await Effect.runPromise(
+      appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then the loaded object fails the name field, as it fails loading.
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [expect.objectContaining({ path: ["name"] })],
+    });
+  });
+});
+
+const loadedLayers = (field: string, json: string): readonly (readonly [string, string])[] => [
+  [".lando.yml", `name: loaded\nservices:\n  web:\n    type: "node:22"\n${field}\n`],
+  ["data.json", `${json}\n`],
+];
+const shell = (name: string) => `$${"{"}${name}}`;
+
+test.each([
+  {
+    case: "a loaded string at a boolean field",
+    files: loadedLayers(`    allowOverride: '{{ load("data.json", "json") }}'`, '"true"'),
+    issue: { path: ["services", "web", "allowOverride"] },
+  },
+  {
+    case: "a loaded string outside a field's literals",
+    files: [
+      [
+        ".lando.yml",
+        `name: loaded\ntooling:\n  old:\n    cmd: echo\n    deprecated:\n      since: 4.2.0\n      note: Use new.\n      severity: '{{ load("data.json", "json") }}'\n`,
+      ],
+      ["data.json", '"loud"\n'],
+    ],
+    issue: { path: ["tooling", "old", "deprecated", "severity"] },
+  },
+] as const)("update refuses $case", async ({ files, issue }) => {
+  await withTempCwd(async (dir) => {
+    // Given
+    for (const [file, content] of files) await writeFile(join(dir, file), content);
+    // When
+    const error = await Effect.runPromise(
+      appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [expect.objectContaining(issue)],
+    });
+  });
+});
+
+test("update counts and locates only the type issues outside authored expression text", async () => {
+  await withTempCwd(async (dir) => {
+    // Given a base layer whose recipe read stays authored text and whose loaded value has the wrong type.
+    await writeFile(
+      join(dir, ".lando.yml"),
+      [
+        "name: typed",
+        "recipe:",
+        "  id: lamp",
+        "  version: 0.1.0",
+        "  options:",
+        "    flag: false",
+        "  producer:",
+        "    sourceKind: bundled",
+        '    packageName: "@lando/recipe-lamp"',
+        "    recipeId: lamp",
+        "    manifestVersion: 0.1.0",
+        `    contentDigest: sha256:${"0".repeat(64)}`,
+        "",
+      ].join("\n"),
+    );
+    const base = join(dir, ".lando.base.yml");
+    await writeFile(
+      base,
+      'services:\n  web:\n    init: "{{ recipe.flag }}"\n    allowOverride: \'{{ load("data.json", "json") }}\'\n',
+    );
+    await writeFile(join(dir, "data.json"), '"true"\n');
+    // When
+    const error = await Effect.runPromise(
+      appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then the headline counts the one real issue and names its file.
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      file: base,
+      message: "Landofile has invalid values (1 issue).",
+      issues: [expect.objectContaining({ path: ["services", "web", "allowOverride"] })],
+    });
+    expect(error).toHaveProperty("issues.length", 1);
+  });
+});
+
+test("update refuses an authored shell parameter", async () => {
+  await withTempCwd(async (dir) => {
+    // Given
+    await writeFile(
+      join(dir, ".lando.yml"),
+      `name: authored\nservices:\n  web:\n    type: "node:22"\n    command: "echo ${shell("HOME")}"\n`,
+    );
+    // When
+    const error = await Effect.runPromise(
+      appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then loading refuses it, before any include is refreshed.
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({ path: ["services", "web", "command"], rule: "unsupported-expression" }),
+      ],
+    });
+  });
+});
+
+test("update accepts a loaded map whose text holds shell syntax", async () => {
+  await withTempCwd(async (dir) => {
+    // Given loaded data, which loading never reads as expressions.
+    for (const [file, content] of loadedLayers(
+      `    environment: '{{ load("data.json", "json") }}'`,
+      JSON.stringify({ GREETING: shell("HOME") }),
+    ))
+      await writeFile(join(dir, file), content);
+    // When
+    const result = await Effect.runPromise(
+      appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer)),
+    );
+    // Then
+    expect(result.entries).toEqual([]);
+  });
+});
+
+test("updates includes for a root whose $${ escapes decode to shell text", async () => {
+  // Given a root that writes a literal shell parameter with the $${ escape.
+  await withTempCwd(async (dir) => {
+    await writeFile(
+      join(dir, ".lando.yml"),
+      [
+        "name: escaped",
+        "services:",
+        "  web:",
+        '    type: "node:22"',
+        '    command: "echo $${HOME}"',
+        "    environment:",
+        '      GREETING: "pre-$${HOME}-post"',
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(
+      appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer)),
+    );
+    // Then the escape is decoded once, so the walk never reads it as a shell parameter.
+    expect(result.entries).toEqual([]);
   });
 });
 
@@ -283,15 +446,14 @@ describe("lando app:includes:update (source dispatch)", () => {
         join(dir, ".lando.base.yml"),
         "name: mixed-app\nincludes:\n  - source: github:acme/base\n    path: fragment.yml\n",
       );
-      await writeFile(
-        join(dir, ".lando.ts"),
-        [
-          "export default {",
-          '  includes: [{ source: "github:acme/canonical", path: "fragment.yml" }],',
-          "};",
-          "",
-        ].join("\n"),
-      );
+      const tsFile = join(dir, ".lando.ts");
+      const tsSource = [
+        "export default {",
+        '  includes: [{ source: "github:acme/canonical", path: "fragment.yml" }],',
+        "};",
+        "",
+      ].join("\n");
+      await writeFile(tsFile, tsSource);
       const cloneUrls: string[] = [];
       const git: GitTransport = {
         fetch: async ({ url, dest }) => {
@@ -303,7 +465,19 @@ describe("lando app:includes:update (source dispatch)", () => {
       };
       await withUserCacheRoot(join(dir, ".cache"), async () => {
         const report = await Effect.runPromise(
-          appIncludesUpdate({ cwd: dir, deps: { git } }).pipe(Effect.provide(testStateStoreLayer)),
+          appIncludesUpdate({ cwd: dir, deps: { git } }).pipe(
+            Effect.provide(testStateStoreLayer),
+            Effect.provideService(AuthorizeProjectTypeScript, (root, source) =>
+              Effect.sync(() => {
+                expect({ root, ...source }).toEqual({
+                  root: dir,
+                  filePath: tsFile,
+                  digest: landofileSourceDigest(new TextEncoder().encode(tsSource)),
+                });
+                return tsSource;
+              }),
+            ),
+          ),
         );
 
         expect(report.entries.map((entry) => entry.source).sort()).toEqual([

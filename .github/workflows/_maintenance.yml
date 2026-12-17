@@ -100,7 +100,7 @@ jobs:
 
   report-failure:
     needs: [bump]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -111,7 +111,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.run_id }}
       RUN_ATTEMPT: ${{ github.run_attempt }}
+      RUN_NUMBER: ${{ github.run_number }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      HEAD_SHA: ${{ github.sha }}
       NEEDS_JSON: ${{ toJSON(needs) }}
       FAILURE_ISSUE_TITLE: ${{ inputs.name }} automation failure
     steps:
@@ -127,6 +129,25 @@ jobs:
           ' <<< "$NEEDS_JSON")"
           if [ -z "$FAILED_JOBS" ]; then
             echo "No unsuccessful jobs."
+            # Best-effort, so a green run never fails here. A newer failed run means this is a rerun of an older commit.
+            # Reusable workflow: look up the caller's workflow from the run.
+            if ! WORKFLOW_ID="$(timeout 20 gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .workflow_id)" \
+              || ! NEWER_FAILURE="$(timeout 20 gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs?branch=main&status=failure&per_page=1" --jq ".workflow_runs[] | select(.run_number > $RUN_NUMBER) | .html_url")"; then
+              echo "::warning title=report-failure::Could not check newer runs; leaving failure issues open."
+              exit 0
+            fi
+            if [ -n "$NEWER_FAILURE" ]; then
+              echo "A newer run failed ($NEWER_FAILURE); leaving failure issues open."
+              exit 0
+            fi
+            if ! OPEN_ISSUES="$(timeout 20 gh issue list --state open --search "in:title \"$FAILURE_ISSUE_TITLE\"" --limit 100 --json number,title | jq -r --arg title "$FAILURE_ISSUE_TITLE" '.[] | select(.title == $title) | .number')"; then
+              echo "::warning title=report-failure::Could not list open failure issues."
+              exit 0
+            fi
+            for ISSUE in $OPEN_ISSUES; do
+              timeout 20 gh issue close "$ISSUE" --comment "Passing again at $HEAD_SHA: $RUN_URL" \
+                || echo "::warning title=report-failure::Could not close issue #$ISSUE."
+            done
             exit 0
           fi
           SUMMARY_FILE="$RUNNER_TEMP/failure-summary.md"

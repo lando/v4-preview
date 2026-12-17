@@ -216,12 +216,15 @@ for (const phase of phases) {
             plan: planned,
             root: planned.root,
             app,
-            landofile: literalTestLandofile({
-              name: planned.name,
-              services: {},
-              sshAgent: { sidecar: false },
-              gpgAgent: { forward: true },
-            }),
+            landofile: literalTestLandofile(
+              {
+                name: planned.name,
+                services: {},
+                sshAgent: { sidecar: false },
+                gpgAgent: { forward: true },
+              },
+              planned.root,
+            ),
           },
           { scope },
         ).pipe(
@@ -241,7 +244,7 @@ for (const phase of phases) {
             }),
           ),
           Effect.provideService(BuildOrchestrator, {
-            build: (plan) => Effect.succeed(plan),
+            build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
             buildApp: () => (phase === "app-build" ? gate(errors["app-build"]) : Effect.void),
           }),
           Effect.provideService(ProcessRunner, {
@@ -258,6 +261,7 @@ for (const phase of phases) {
                 cleanup.push("remove-routes");
               }),
           }),
+          Effect.provide(approvedAgentFixture(planned.root)),
           Effect.provide(harness.layer),
         );
         const fiber = Effect.runFork(operation);
@@ -345,4 +349,5 @@ test.each(["restart", "rebuild"] as const)(
   },
 );
 
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";

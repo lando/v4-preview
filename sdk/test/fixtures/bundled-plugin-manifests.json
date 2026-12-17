@@ -23,7 +23,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/ca-mkcert"
   },
@@ -59,7 +59,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/file-sync-mutagen"
   },
@@ -87,7 +87,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/github-actions"
   },
@@ -113,7 +113,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/lando3"
   },
@@ -139,7 +139,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/lando4"
   },
@@ -168,7 +168,7 @@
           ]
         }
       ],
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/notify-lando"
   },
@@ -186,7 +186,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/provider-docker"
   },
@@ -228,7 +228,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/provider-lando"
   },
@@ -246,7 +246,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/provider-podman"
   },
@@ -295,7 +295,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/proxy-traefik"
   },
@@ -313,7 +313,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/renderer-lando"
   },
@@ -342,7 +342,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/schedule"
   },
@@ -366,7 +366,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/secret-store-1password"
   },
@@ -394,7 +394,6 @@
           }
         ],
         "serviceFeatures": [
-          "lando.boot",
           "lando.user-id",
           "lando.gpg-agent",
           "lando.storage",
@@ -408,6 +407,7 @@
           "lando.user",
           "service-lando.apache",
           "service-lando.compose",
+          "service-lando.desktop",
           "service-lando.dotnet",
           "service-lando.elasticsearch",
           "service-lando.go",
@@ -443,6 +443,7 @@
         "serviceTypes": [
           "apache",
           "compose",
+          "desktop",
           "dotnet",
           "dotnet:8.0",
           "dotnet:9.0",
@@ -515,7 +516,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/service-lando"
   },
@@ -571,7 +572,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/sql"
   },
@@ -608,7 +609,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/ssh-agent"
   },
@@ -626,7 +627,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/template-mustache"
   }

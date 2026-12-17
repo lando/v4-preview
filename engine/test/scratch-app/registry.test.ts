@@ -60,6 +60,24 @@ const entry = (id: string): ScratchRegistryEntry => ({
 const registryFile = (): string => join(makeLandoPaths().scratchDir, "registry.bin");
 
 describe("scratch registry", () => {
+  test("round-trips a config source summary without storing the authored document", async () => {
+    await withTempRoots(async () => {
+      const registry = testRegistry();
+      const source = {
+        kind: "config" as const,
+        sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+        configDigest: `sha256:${"b".repeat(64)}`,
+      };
+      const original = { ...entry("scratch-config-000001"), detached: false, source };
+      await Effect.runPromise(registry.upsert("acquire", original));
+      await Effect.runPromise(registry.upsert("mark-running", original));
+      expect((await Effect.runPromise(registry.get(original.id)))?.source).toEqual(source);
+      const bytes = await readFile(registryFile(), "utf8");
+      expect(bytes).not.toContain('"sourceRoot":');
+      expect(bytes).not.toContain('"config":');
+    });
+  });
+
   test.each(["acquiring", "running"] as const)("detach owns detached while %s", async (status) => {
     await withTempRoots(async () => {
       const registry = testRegistry();
@@ -183,13 +201,13 @@ describe("scratch registry", () => {
       expect(await readdir(makeLandoPaths().scratchDir)).toEqual(["registry.bin"]);
       await Effect.runPromise(registry.upsert("mark-pending-cleanup", pending));
       expect(JSON.parse(await readFile(registryFile(), "utf8"))).toEqual({
-        version: 3,
+        version: 4,
         data: [legacy(acquiring), legacy(running), pending],
       });
     });
   });
 
-  test("reads v2 without rewriting it and preserves the scratch entry on the next v3 write", async () => {
+  test("reads v2 without rewriting it and preserves the scratch entry on the next v4 write", async () => {
     await withTempRoots(async () => {
       const scratchDir = makeLandoPaths().scratchDir;
       await mkdir(scratchDir, { recursive: true });
@@ -217,8 +235,26 @@ describe("scratch registry", () => {
       const added = entry("scratch-next-000002");
       await Effect.runPromise(registry.upsert("acquire", added));
       expect(await Bun.file(registryFile()).json()).toEqual({
-        version: 3,
+        version: 4,
         data: [migrated, { ...added, status: "acquiring" }],
+      });
+    });
+  });
+
+  test("reads v3 layout verbatim and migrates only on a real write", async () => {
+    await withTempRoots(async () => {
+      await mkdir(makeLandoPaths().scratchDir, { recursive: true });
+      const prior = entry("scratch-v3-000001");
+      const bytes = JSON.stringify({ version: 3, data: [prior] });
+      await writeFile(registryFile(), bytes);
+      const registry = testRegistry();
+      expect(await Effect.runPromise(registry.list())).toEqual([prior]);
+      expect(await readFile(registryFile(), "utf8")).toBe(bytes);
+      const added = entry("scratch-v4-000002");
+      await Effect.runPromise(registry.upsert("acquire", added));
+      expect(await Bun.file(registryFile()).json()).toEqual({
+        version: 4,
+        data: [prior, { ...added, status: "acquiring" }],
       });
     });
   });

@@ -26,13 +26,18 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
- * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
+ * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
+    feature: "build-artifact-dispatch",
+    guide: "docs/guides/services/build-steps.mdx",
+    sources: ["engine/src/services/build-artifact-service.ts"],
   },
   {
     feature: "build-image-key",
@@ -65,6 +70,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/app-config-lint.ts",
       "core/src/cli/commands/doctor-app-config.ts",
+      "landofile/src/lint-literal-shell-parameter.ts",
       "landofile/src/local-override-git.ts",
     ],
   },
@@ -87,6 +93,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",
+      "core/src/cli/templates/project.ts",
       "core/src/cli/templates/merges.ts",
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",
@@ -136,6 +143,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/podman/seed-service-environment.ts",
       "container-runtime/src/service-environment-snapshot.ts",
       "core/src/cli/service-login-shell.ts",
+    ],
+  },
+  {
+    feature: "cli-web-status",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "core/src/cli/command-specs/app-lifecycle-input.ts",
+      "core/src/cli/commands/web-status.ts",
+      "core/src/cli/web-report.ts",
+      "core/src/cli/web-reporting.ts",
     ],
   },
   {
@@ -215,6 +232,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "derived-services",
+    guide: "docs/guides/services/derived-services.mdx",
+    sources: [
+      "engine/src/operations/service-config-owners.ts",
+      "engine/src/planner/clone-draft.ts",
+      "engine/src/planner/clone-image.ts",
+      "engine/src/planner/derived-build-inputs.ts",
+      "engine/src/planner/derived-service-config.ts",
+      "engine/src/planner/derived-service-drafts.ts",
+      "engine/src/planner/derived-source.ts",
+      "landofile/src/derived-services.ts",
+    ],
+  },
+  {
     feature: "docker-endpoint-selection",
     guide: "docs/guides/setup/provider-selection.mdx",
     sources: [
@@ -228,9 +259,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
   },
   {
+    feature: "doctor-template-runs",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+  },
+  {
     feature: "doctor-unused-volumes",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
+    feature: "drupal-recipe",
+    guide: "docs/guides/recipes/drupal-workflow.mdx",
+    sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
     feature: "ephemeral-event-steps",
@@ -475,9 +516,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/plugin-build-package.ts",
       "core/src/cli/commands/plugin-build.ts",
-      "core/src/cli/commands/plugin-new-publish.ts",
-      "core/src/cli/commands/plugin-new-scaffold.ts",
-      "core/src/cli/commands/plugin-new.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
@@ -532,6 +570,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "rails-database-env",
     guide: "docs/guides/recipes/rails-testing.mdx",
     sources: ["engine/src/operations/rails-database-env.ts"],
+  },
+  {
+    feature: "recipe-candidate-lint",
+    guide: "docs/guides/recipes/extending-recipes.mdx",
+    sources: [
+      "core/src/recipes/candidate-lint.ts",
+      "engine/src/operations/candidate-file-system.ts",
+      "landofile/src/candidate-root.ts",
+    ],
   },
   {
     feature: "recipe-compiled-serialization",
@@ -664,9 +711,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/features/security.ts"],
   },
   {
+    feature: "service-certs",
+    guide: "docs/guides/subsystems/certificates-mkcert.mdx",
+    sources: ["plugins/service-lando/src/features/certs.ts"],
+  },
+  {
     feature: "service-compose",
     guide: "docs/guides/services/compose-passthrough.mdx",
     sources: ["plugins/service-lando/src/services/compose.ts"],
+  },
+  {
+    feature: "service-desktop",
+    guide: "docs/guides/services/desktop.mdx",
+    sources: ["plugins/service-lando/src/services/desktop.ts", "sdk/src/schema/services/desktop.ts"],
   },
   {
     feature: "service-dotenv",
@@ -778,7 +835,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-php",
     guide: "docs/guides/services/php.mdx",
-    sources: ["plugins/service-lando/src/services/php.ts"],
+    sources: [
+      "plugins/service-lando/src/services/php.ts",
+      "plugins/service-lando/src/services/php-feature.ts",
+    ],
   },
   {
     feature: "service-phpmyadmin",
@@ -909,6 +969,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-hugo",
+    guide: "templates/hugo/README.mdx",
+    sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
+  },
+  {
+    feature: "template-plugin",
+    guide: "templates/plugin/README.mdx",
+    sources: [
+      "templates/plugin/template.yml",
+      "templates/plugin/files/**",
+      "core/src/cli/templates/plugin.ts",
+    ],
   },
   {
     feature: "unindexed-alias-routing",

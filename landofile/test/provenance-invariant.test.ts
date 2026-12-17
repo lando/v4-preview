@@ -12,6 +12,7 @@ import { composeLandofileRootLayers, loadLandofileLayers } from "../src/service.
 import { expectedGoldenOutcome, readGoldenCorpus } from "./pipeline/golden-corpus-expectation.ts";
 import { provenanceIn } from "./provenance-support.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 type Path = readonly (string | number)[];
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -165,7 +166,12 @@ describe("composed Landofile provenance invariant", () => {
       // Given: a real guide or recipe scaffold app and isolated offline test ports.
       const root = join(repoRoot, fixture);
       // When: compose through the fold, without runtime finalization/defaults.
-      const result = await Effect.runPromise(composeLandofileRootLayers(root, inputs).pipe(Effect.result));
+      const result = await Effect.runPromise(
+        composeLandofileRootLayers(root, inputs).pipe(
+          Effect.provide(approvedTypeScriptFixture(root)),
+          Effect.result,
+        ),
+      );
       // Then: every composed scalar has exact, retained, value-faithful provenance.
       if (Result.isFailure(result)) {
         expect(expectedGoldenOutcome(golden, fixture), `${fixture}: ${result.failure.message}`).toEqual({

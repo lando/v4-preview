@@ -58,7 +58,6 @@ const SetupPlanResultSchema = Schema.Struct({
   }),
   notices: Schema.Array(Schema.String),
 });
-export type SetupPlanResult = typeof SetupPlanResultSchema.Type;
 
 /** `dryRun` tells a plan (`lando setup --dry-run`, nothing changed) from a finished setup. */
 export const SetupResultSchema = Schema.Union([SetupAppliedResultSchema, SetupPlanResultSchema]);

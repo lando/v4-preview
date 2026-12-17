@@ -9,6 +9,11 @@ import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "../labels.ts";
 import { serviceContainerOwnershipProblem } from "../native-ownership.ts";
 import { redactResponseDetails, redactorFor, withApiReason } from "../redact.ts";
 import { parkedRunObservation, runObservationFromListState } from "../run-observation.ts";
+import {
+  mountObservationFromInspect,
+  publicationObservationFromInspect,
+  stopObservationFromInspect,
+} from "./inspect.ts";
 
 const Containers = Schema.Array(
   Schema.Struct({
@@ -54,7 +59,9 @@ export const listLabeledContainerRows = Effect.fn("RuntimeProvider.listLabeled")
       }),
     );
   }
-  const decoded = yield* parseEngineJson(response, ctx, "list");
+  const decoded = yield* parseEngineJson(response, ctx, "list", {
+    details: { status: response.status, body: response.body },
+  });
   return yield* Schema.decodeUnknownEffect(Containers)(decoded).pipe(
     mapFailures(
       (cause) =>
@@ -95,6 +102,37 @@ export const discoverLabeledContainers = Effect.fn("RuntimeProvider.discover")(f
       },
     ];
   });
+});
+
+/**
+ * Fills a discovered row no plan describes from that container's own inspection, so its mount table
+ * proves what it holds. Addressed by id: a reused name would attach another container's table to it.
+ */
+export const observeUnplannedContainer = Effect.fn("RuntimeProvider.observeUnplanned")(function* (
+  api: EngineHttpApi | undefined,
+  ctx: ProviderErrorContext,
+  row: ServiceRuntimeInfo & { readonly containerId: string },
+): Effect.fn.Return<ServiceRuntimeInfo, ProviderError> {
+  const request = api?.request;
+  if (request === undefined) {
+    return yield* Effect.fail(
+      missingApi(ctx, "list", `provider-${ctx.providerId} list requires an engine API client.`),
+    );
+  }
+  const input = { method: "GET", path: `/containers/${encodeURIComponent(row.containerId)}/json` } as const;
+  const response = yield* request(input).pipe(
+    mapFailures((cause) => engineApiFailure(ctx, "list", input, cause)),
+  );
+  if (response.status === 404) return { ...row, publications: { status: "missing" } };
+  if (response.status < 200 || response.status >= 300) return row;
+  const inspected = yield* parseEngineJson(response, ctx, "list");
+  const stop = stopObservationFromInspect(inspected);
+  return {
+    ...row,
+    publications: publicationObservationFromInspect(inspected),
+    mounts: mountObservationFromInspect(inspected),
+    ...(stop === undefined ? {} : { stop }),
+  };
 });
 
 /**

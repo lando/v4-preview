@@ -3,11 +3,11 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { CREATE_CONFIG_LABEL } from "@lando/container-runtime/create-fingerprint";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
-import type { CertificatePair } from "@lando/sdk/certificates";
+import { type CertificatePair, certificateIsCurrent } from "@lando/sdk/certificates";
 import { FailureRoleAnnotation } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CaError, EventError } from "@lando/sdk/errors";
-import { type AppPlan, ServiceName } from "@lando/sdk/schema";
+import { type AppPlan, CertificateName, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -324,6 +324,81 @@ test("reads the root once per call for every service", async () => {
   });
 });
 
+test("gives services whose former stems collided distinct leaves and reuses both (#3075)", async () => {
+  await withHarness(async (harness) => {
+    // Given: two names whose 48-character readable prefix and 12-hex digest were identical
+    const first = `${"a".repeat(48)}.7pcc8`;
+    const second = `${"a".repeat(48)}.agu5u`;
+    const owner = routeOwnerFromPlan(basePlan([])).ownerKey;
+    const firstLeaf = serviceCertificatePaths(harness.certsDir, owner, first);
+    const secondLeaf = serviceCertificatePaths(harness.certsDir, owner, second);
+    expect(firstLeaf.certPath).not.toBe(secondLeaf.certPath);
+    expect(firstLeaf.keyPath).not.toBe(secondLeaf.keyPath);
+    const firstCerts = {
+      cn: CertificateName.make("web.app.internal"),
+      sans: [CertificateName.make("web"), CertificateName.make("web.app.internal")],
+      caId: "fake",
+    };
+    const secondCerts = {
+      cn: CertificateName.make("localhost"),
+      sans: [CertificateName.make("localhost"), CertificateName.make("127.0.0.1")],
+      caId: "fake",
+    };
+    const plan = basePlan([
+      {
+        ...service(first),
+        certs: firstCerts,
+        mounts: [
+          leafBind(firstLeaf.certPath, "/etc/lando/certs/leaf/first.crt"),
+          leafBind(firstLeaf.keyPath, "/etc/lando/certs/leaf/first.key"),
+        ],
+      },
+      {
+        ...service(second),
+        certs: secondCerts,
+        mounts: [
+          leafBind(secondLeaf.certPath, "/etc/lando/certs/leaf/second.crt"),
+          leafBind(secondLeaf.keyPath, "/etc/lando/certs/leaf/second.key"),
+        ],
+      },
+    ]);
+    // When: the plan is prepared for the first time
+    const prepared = await harness.prepare(plan);
+    // Then: both leaves are issued and each covers its own service identities
+    expect(harness.counts().issues).toBe(2);
+    expect(harness.issued).toEqual([
+      { cn: firstCerts.cn, sans: firstCerts.sans },
+      { cn: secondCerts.cn, sans: secondCerts.sans },
+    ]);
+    const firstPair = await readPair(firstLeaf);
+    const secondPair = await readPair(secondLeaf);
+    for (const [pair, certs] of [
+      [firstPair, firstCerts],
+      [secondPair, secondCerts],
+    ] as const) {
+      expect(
+        certificateIsCurrent(pair.certificate, {
+          names: [certs.cn, ...certs.sans],
+          now: harness.clock.now,
+          root: TEST_CERTIFICATES.rootA,
+          renewalMarginMs: 30 * DAY_MS,
+        }),
+      ).toBe(true);
+    }
+    const identity = sha256Hex(TEST_CERTIFICATES.service.certificate);
+    expect(sourceIdentities(prepared, first)).toEqual([identity, identity]);
+    expect(sourceIdentities(prepared, second)).toEqual([identity, identity]);
+    // When: the same plan is prepared again
+    const repeated = await harness.prepare(plan);
+    // Then: neither leaf is reissued and both bind identities stay the same
+    expect(harness.counts().issues).toBe(2);
+    expect(await readPair(firstLeaf)).toEqual(firstPair);
+    expect(await readPair(secondLeaf)).toEqual(secondPair);
+    expect(sourceIdentities(repeated, first)).toEqual(sourceIdentities(prepared, first));
+    expect(sourceIdentities(repeated, second)).toEqual(sourceIdentities(prepared, second));
+  });
+});
+
 test("services without a generated certificate never resolve the certificate authority", async () => {
   await withHarness(async (harness) => {
     const { plan } = planWithCertificate(harness.certsDir);
@@ -419,6 +494,30 @@ test("rejects a plan whose certificate binds do not match this runtime's certifi
   });
 });
 
+test("refuses a plan in which two services would share a leaf certificate path", async () => {
+  await withHarness(async (harness) => {
+    // Given: two service entries that resolve to the same planned leaf paths
+    const { plan } = planWithCertificate(harness.certsDir);
+    const web = plan.services[ServiceName.make("web")];
+    if (web === undefined) throw new Error("missing web service");
+    const duplicated: AppPlan = {
+      ...plan,
+      services: {
+        [ServiceName.make("first")]: web,
+        [ServiceName.make("second")]: web,
+      },
+    };
+    // When
+    const error = caFailure(await harness.prepareExit(duplicated));
+    // Then: it fails before resolving the authority or writing any material
+    expect(error).toMatchObject({ _tag: "CaError", caId: "fake" });
+    expect(error.message).toContain("share the certificate file");
+    expect(error.remediation).toContain("Rename");
+    expect(harness.counts()).toEqual({ resolves: 0, rootReads: 0, issues: 0 });
+    await expect(stat(harness.certsDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
 test("service names that differ only by case get distinct leaf files, and a name always gets the same files", () => {
   const lower = serviceCertificatePaths("/certs", "owner", "web");
   const upper = serviceCertificatePaths("/certs", "owner", "WEB");
@@ -450,7 +549,7 @@ test("names outside the safe character set stay bounded plain files inside the o
     const { certPath, keyPath } = serviceCertificatePaths("/certs", "owner", name);
     for (const path of [certPath, keyPath]) {
       expect(dirname(path)).toBe(ownerDir);
-      expect(basename(path)).toMatch(/^[a-z0-9_-]{1,61}\.(crt|key)$/);
+      expect(basename(path)).toMatch(/^[a-z0-9_-]{1,65}\.(crt|key)$/);
     }
   }
 });

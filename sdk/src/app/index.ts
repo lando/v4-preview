@@ -31,6 +31,7 @@ import type {
   GlobalAutoStartError,
   GpgAgentTransportError,
   GpgAgentUnavailableError,
+  HostApprovalRequiredError,
   HostProxySocketStaleError,
   HostProxyTransportUnavailableError,
   Lando3LandofileDetected,
@@ -198,9 +199,8 @@ import type { LogChunk, ProviderError, ProviderSelectionError } from "../service
 import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
 
 /**
- * The union of every Effect service tag a fully-bootstrapped app-tier Lando
- * runtime provides. `LandoRuntime.run` excludes these from a host program's
- * requirement channel because the retained runtime already satisfies them.
+ * App-tier services used by the default type of `LandoRuntime`. The public
+ * runtime factory infers the services of its selected bootstrap tier.
  */
 export type LandoRuntimeServices =
   | import("../services/host-assets.ts").ContainerHelperAssets
@@ -352,6 +352,7 @@ export type StopAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileIncludeError
   | LandofileLoadError
   | LandofileLockMismatchError
@@ -509,6 +510,7 @@ export type ToolingError =
   | ProviderError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
+  | HostApprovalRequiredError
   | ShellExecError
   | ShellScriptOutsideRootError
   | ToolingDisabledError
@@ -543,6 +545,7 @@ export type LogsAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileIncludeError
   | LandofileLoadError
   | LandofileLockMismatchError
@@ -589,6 +592,7 @@ export type RemoteSyncError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
@@ -676,6 +680,10 @@ declare const AppBrand: unique symbol;
  * and is opaque/branded so hosts consume handles but do not implement this
  * interface structurally.
  *
+ * A Landofile-backed handle uses its captured hooks. Resolve the app again to
+ * pick up edits. A handle resolved from applied state has no captured hooks;
+ * teardown only uses hooks replanned from a Landofile matching that app.
+ *
  * One-shot methods have `R = never` after binding because the handle already
  * carries the runtime. Methods that expose live resources (`exec`, `tooling`,
  * foreground `share`, `logs`, `events.subscribe`) keep `Scope.Scope` in `R` so
@@ -726,14 +734,13 @@ export type ScratchAcquireError =
 
 /**
  * The object returned by `openLandoRuntime`. Its methods are bound to a single
- * retained runtime acquisition held in the caller's `Scope`.
+ * retained runtime acquisition held in the caller's `Scope`. `Services` are
+ * the requirements the runtime satisfies when it runs a program.
  */
-export interface LandoRuntime {
+export interface LandoRuntime<Services = LandoRuntimeServices | ScratchAppService> {
   readonly app: (selector?: AppSelector) => Effect.Effect<App, AppResolveError>;
   readonly scratch: (
     input: ScratchAcquireInput,
   ) => Effect.Effect<ScratchHandle, ScratchAcquireError, Scope.Scope>;
-  readonly run: <A, E, R>(
-    program: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, Exclude<R, LandoRuntimeServices | ScratchAppService>>;
+  readonly run: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, Services>>;
 }

@@ -16,7 +16,15 @@ describe("standalone template author source", () => {
       authors: ["Lando"],
       tags: ["demo"],
       target: "either",
-      questions: [{ name: "name", type: "text", message: "Name", default: "{{ destination.name }}" }],
+      requires: { lando: ">=4.0.0-rc.1 <5" },
+      questions: [
+        { name: "name", type: "text", message: "Name", default: "{{ destination.name }}" },
+        { name: "body", type: "editor", message: "Body" },
+      ],
+      checks: [
+        { assert: '{{ ne(answers.name, "") }}', message: "Give the site a name." },
+        { assert: "{{ true }}", message: "Second check." },
+      ],
       values: { greeting: "{{ answers.name }}" },
       rules: [{ match: "*.tmpl", render: false, replace: true }],
       merges: [
@@ -25,6 +33,15 @@ describe("standalone template author source", () => {
       ],
       steps: [
         { id: "base", group: "setup", when: "{{ true }}", files: {} },
+        {
+          id: "module",
+          template: "drupal-module",
+          instance: "news",
+          when: "{{ true }}",
+          group: "setup",
+          answers: { project: "{{ lower(answers.name) }}", enabled: true, count: 2, options: ["first", 2] },
+        },
+        { id: "sidebar", template: "drupal-module", instance: "sidebar" },
         { id: "welcome", group: "setup", message: "Welcome {{ answers.name }}" },
       ],
     } satisfies typeof TemplateSource.Encoded;
@@ -44,10 +61,39 @@ describe("standalone template author source", () => {
     expect(validate(source)).toBe(true);
   });
 
+  test.each([
+    ["0400", true],
+    ["0755", true],
+    ["0777", true],
+    ["0000", false],
+    ["0044", false],
+    ["0200", false],
+    ["4755", false],
+    [755, false],
+  ] as const)("decodes template rule mode %j with owner-read permission", (mode, accepted) => {
+    const source = { ...identity, rules: [{ match: "file", mode }] };
+    expect(Result.isSuccess(decode(source, strict))).toBe(accepted);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(accepted);
+  });
+
+  test("accepts one bundled parent ID in an authored local template", () => {
+    const source = { ...identity, extends: "drupal-module", steps: [{ files: {} }] };
+    expect(Result.getOrThrow(decode(source, strict))).toEqual(source);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(true);
+  });
+
+  test.each([" ", "not a range", "{{ answers.version }}"])(
+    "rejects a malformed or dynamic Lando version requirement %j",
+    (lando) => {
+      expect(Result.isFailure(decode({ ...identity, requires: { lando } }, strict))).toBe(true);
+    },
+  );
+
   test("publishes authored step definitions, not composed step definitions", () => {
     const artifact = getJsonSchema("TemplateSource");
     expect(artifact).toHaveProperty("$defs.TemplateFileStepSource");
     expect(artifact).toHaveProperty("$defs.TemplateMessageStepSource");
+    expect(artifact).toHaveProperty("$defs.TemplateApplicationStepSource");
     expect(artifact).not.toHaveProperty("$defs.ComposedTemplateFileStep");
     expect(artifact).not.toHaveProperty("$defs.ComposedTemplateMessageStep");
   });
@@ -69,15 +115,36 @@ describe("standalone template author source", () => {
 
   test.each([
     { typo: true },
-    { extends: "other" },
+    { extends: "./other" },
+    { extends: "git:https://example.invalid/sample" },
+    { extends: ["first", "second"] },
     { environments: {} },
+    { requires: {} },
+    { requires: { lando: 4 } },
+    { requires: { lando: "^4", plugins: [] } },
     { target: "add" },
+    { checks: {} },
+    { checks: [{ assert: "{{ true }}" }] },
+    { checks: [{ message: "Check failed." }] },
+    { checks: [{ assert: " ", message: "Check failed." }] },
+    { checks: [{ assert: "{{ true }}", message: " " }] },
+    { checks: [{ assert: true, message: "Check failed." }] },
+    { checks: [{ assert: "{{ true }}", message: "Check failed.", extra: true }] },
     { id: "Upper-case" },
     { title: " " },
     { version: "1.2" },
     { version: "01.2.3" },
     { version: "1.2.3-rc.01" },
     { version: "1.2.3-01+build" },
+    { steps: [{ template: "drupal-module" }] },
+    { steps: [{ id: "a.b", template: "drupal-module" }] },
+    { steps: [{ id: "module", template: "./other" }] },
+    { steps: [{ id: "module", template: "drupal-module", instance: "" }] },
+    { steps: [{ id: "module", template: "drupal-module", answers: { project: null } }] },
+    { steps: [{ id: "module", template: "drupal-module", answers: { "other.project": "name" } }] },
+    { steps: [{ id: "module", template: "drupal-module", answers: { project: { value: "name" } } }] },
+    { steps: [{ id: "module", template: "drupal-module", path: "subdir" }] },
+    { steps: [{ id: "module", template: "drupal-module", files: {} }] },
     { steps: [{ files: {}, message: "Two kinds" }] },
     { steps: [{ files: { directory: "" } }] },
     { steps: [{ message: "Hello", before: "base" }] },
@@ -85,7 +152,6 @@ describe("standalone template author source", () => {
     { steps: [{ id: "base", drop: true }] },
     { steps: [{ run: "echo hello" }] },
     { questions: [{ name: "password", type: "secret", message: "Password" }] },
-    { questions: [{ name: "body", type: "editor", message: "Body" }] },
     { questions: [{ name: "path", type: "path", message: "Path", validate: { exists: true } }] },
     { questions: [{ name: "name", type: "text", message: "Name", choicesFrom: { source: "plugin" } }] },
     { rules: [{ match: "*", secret: true }] },

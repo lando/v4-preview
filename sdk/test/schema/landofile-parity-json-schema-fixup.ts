@@ -158,8 +158,7 @@ function openExtensionRecord(
 function negateConstLiteral(node: JsonSchema.JsonSchema, literal: string): JsonSchema.JsonSchema {
   if (!Predicate.isObject(node.not)) return node;
   expect(Object.keys(node.not)).toEqual(["const"]);
-  expect(node.pattern).toBeUndefined();
   const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const { not: _not, ...rest } = node;
-  return { ...rest, pattern: `^(?!${escaped}$)` };
+  const { not: _not, pattern, ...rest } = node;
+  return { ...rest, pattern: `^(?!${escaped}$)${typeof pattern === "string" ? `(?=${pattern})` : ""}` };
 }

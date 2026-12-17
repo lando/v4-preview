@@ -203,8 +203,8 @@ test("Given cached scripts and unparseable Landofiles, when tasks run, then both
 
     // When
     const [sourceResult, compiledResult] = await Promise.all([
-      runSource(source, ["greet", "--format=json"]),
-      runCompiledDispatcher(compiled, ["app:greet", "--format=json"]),
+      runSource(source, ["--trust-project", "greet", "--format=json"]),
+      runCompiledDispatcher(compiled, ["--trust-project", "app:greet", "--format=json"]),
     ]);
 
     // Then
@@ -238,18 +238,19 @@ test.each([{ separator: [] }, { separator: ["--"] }])(
       await writeFreshCache(fixture, "probe");
       // When
       const result = await runSource(fixture, [
+        "--trust-project",
         "probe",
         "--format=json",
         ...separator,
         "a",
         "b c",
-        "$(echo injected)",
+        "literal[brackets]",
       ]);
       // Then
       expect(result.exitCode, result.stderr + result.stdout).toBe(0);
       expect(lastEnvelope(result.stdout)).toMatchObject({
         ok: true,
-        result: { stdout: "<a>\n<b c>\n<$(echo injected)>\n" },
+        result: { stdout: "<a>\n<b c>\n<literal[brackets]>\n" },
       });
     } finally {
       await fixture.cleanup();
@@ -283,12 +284,15 @@ test.each(["lando", "plain"])(
       ]);
       await writeFreshCache(fixture, "probe");
       // When
-      const child = Bun.spawn([process.execPath, sourceCli, "probe", `--renderer=${renderer}`], {
-        cwd: fixture.root,
-        env: fixture.env,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
+      const child = Bun.spawn(
+        [process.execPath, sourceCli, "--trust-project", "probe", `--renderer=${renderer}`],
+        {
+          cwd: fixture.root,
+          env: fixture.env,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
       proc = child;
       let stdout = "";
       let stderr = "";
@@ -337,6 +341,7 @@ test.each([true, false])(
 
       // When
       const compiledResult = await runCompiledDispatcher(compiled, [
+        ...(wrapper ? ["--trust-project"] : []),
         "inspect-argv",
         "--version",
         "--format=json",
@@ -430,6 +435,12 @@ test("Given separate failing tasks, when routed, then both dispatchers propagate
     await writeFreshCache(source, "fail");
     await writeFreshCache(compiled, "fail");
 
+    const trust = await Promise.all([
+      runSource(source, ["app:trust", "--format=json"]),
+      runCompiledDispatcher(compiled, ["app:trust", "--format=json"]),
+    ]);
+    for (const result of trust) expect(result.exitCode, result.stderr + result.stdout).toBe(0);
+
     // When
     const [sourceResult, compiledResult] = await Promise.all([
       runSource(source, ["fail", "--format=json"]),
@@ -476,8 +487,8 @@ test("Given missing caches, when a script name is invoked, then both dispatchers
 
     // When
     const [sourceResult, compiledResult] = await Promise.all([
-      runSource(source, ["offline", "--format=json"]),
-      runCompiledDispatcher(compiled, ["offline", "--format=json"]),
+      runSource(source, ["--trust-project", "offline", "--format=json"]),
+      runCompiledDispatcher(compiled, ["--trust-project", "offline", "--format=json"]),
     ]);
 
     // Then
@@ -689,7 +700,8 @@ test.each([
     const fixture = await makeFixture("flag-ownership");
     try {
       await writeFlagOwnershipTasks(fixture);
-      const result = await runSource(fixture, ["--renderer=plain", "--format=json", ...argv]);
+      const approval = argv[0] === "help" ? [] : ["--trust-project"];
+      const result = await runSource(fixture, [...approval, "--renderer=plain", "--format=json", ...argv]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(lastEnvelope(result.stdout)).toMatchObject({ ok: true, ...expected });
     } finally {
@@ -703,7 +715,14 @@ test("a declared value flag followed by a Lando flag is a missing value, not the
   const fixture = await makeFixture("flag-missing-value");
   try {
     await writeFlagOwnershipTasks(fixture);
-    const result = await runSource(fixture, ["--format=json", "report", "--format", "--trace", "csv"]);
+    const result = await runSource(fixture, [
+      "--trust-project",
+      "--format=json",
+      "report",
+      "--format",
+      "--trace",
+      "csv",
+    ]);
     expect(result.exitCode).toBe(1);
     expect(lastEnvelope(result.stdout)).toMatchObject({
       ok: false,
@@ -733,7 +752,13 @@ test("a declared string flag owns --help as its value slot", async () => {
   const fixture = await makeFixture("flag-label-help");
   try {
     await writeFlagOwnershipTasks(fixture);
-    const result = await runSource(fixture, ["--format=json", "release", "--label", "--help"]);
+    const result = await runSource(fixture, [
+      "--trust-project",
+      "--format=json",
+      "release",
+      "--label",
+      "--help",
+    ]);
     expect(result.exitCode).toBe(1);
     expect(lastEnvelope(result.stdout)).toMatchObject({
       ok: false,
@@ -754,7 +779,7 @@ test.each([
     const fixture = await makeFixture(`flag-${field}-slot`);
     try {
       await writeFlagOwnershipTasks(fixture);
-      const result = await runSource(fixture, ["--format=json", ...argv]);
+      const result = await runSource(fixture, ["--trust-project", "--format=json", ...argv]);
       expect(result.exitCode).toBe(1);
       expect(lastEnvelope(result.stdout)).toMatchObject({
         ok: false,
@@ -875,7 +900,12 @@ test("a task's later selection flag wins attribution and env/config failures sta
     expect(lastEnvelope(beforeName.stdout).error).toMatchObject({ _tag: "RendererSelectionError" });
     expect(`${beforeName.stdout}\n${beforeName.stderr}`).not.toContain("wrapper: true");
 
-    const wrapper = await runSource(fixture, ["--format=json", "wrap", "--renderer=bogus"]);
+    const wrapper = await runSource(fixture, [
+      "--trust-project",
+      "--format=json",
+      "wrap",
+      "--renderer=bogus",
+    ]);
     expect(wrapper.exitCode, wrapper.stderr).toBe(0);
     expect(lastEnvelope(wrapper.stdout)).toMatchObject({ ok: true });
   } finally {

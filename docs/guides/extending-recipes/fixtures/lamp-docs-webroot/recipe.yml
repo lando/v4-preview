@@ -1,0 +1,12 @@
+id: lamp-docs-webroot
+title: Lamp with a docs service
+description: Adds a static docs service to lamp.
+version: 0.1.0
+extends: lamp
+config:
+  services:
+    docs:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+      webroot: public

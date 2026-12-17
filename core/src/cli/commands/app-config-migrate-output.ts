@@ -66,7 +66,7 @@ export const AppConfigMigrateResultSchema = Schema.Struct({
   mode: Schema.Literals(["write", "dry-run"]),
   status: Schema.Literals(["committed", "partial", "blocked", "no-op"]),
   landofilePath: Schema.String,
-  target: RecipeProducer,
+  target: Schema.optionalKey(RecipeProducer),
   recorded: Schema.optionalKey(RecipeProducer),
   committed: Schema.optionalKey(RecipeProducer),
   noMutation: Schema.optionalKey(Schema.Literals(["missing-old-snapshot", "already-current"])),
@@ -108,7 +108,8 @@ const formatHunkLine = (
  * start instruction so the next step is unambiguous.
  */
 export const renderAppConfigMigrateResult = (result: AppConfigMigrateResult): string => {
-  const lines: string[] = [`Landofile: ${result.landofilePath}`, ...formatProducer("Target", result.target)];
+  const lines: string[] = [`Landofile: ${result.landofilePath}`];
+  if (result.target !== undefined) lines.push(...formatProducer("Target", result.target));
 
   if (result.recorded !== undefined) {
     lines.push(...formatProducer("Recorded", result.recorded));

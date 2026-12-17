@@ -3,6 +3,7 @@ import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { HealthcheckRunnerShape, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { ServiceReadiness } from "@lando/sdk/services";
 import { Duration, Effect, Fiber, Layer, Ref, Result } from "effect";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
 import { readinessSupervisorBudgetMs } from "./service-readiness-budget.ts";
@@ -22,6 +23,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
   readonly initial?: ReadonlyMap<string, ServiceRuntimeInfo>;
   readonly credentialUnready?: ReadonlySet<ServiceName> | undefined;
 }) {
+  yield* recheckProjectExposure(options.plan);
   const runner =
     options.runner ??
     makeHealthcheckRunner({

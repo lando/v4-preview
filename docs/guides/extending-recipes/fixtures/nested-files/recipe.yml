@@ -1,0 +1,19 @@
+id: nested-files
+title: Nested files
+description: Generates files in subdirectories that its Landofile reads.
+version: 0.1.0
+config:
+  includes:
+    - ./lando/extra.yml
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+      env_file:
+        - config/app.env
+files:
+  - src: extra.yml
+    dest: lando/extra.yml
+  - src: app.env
+    dest: config/app.env

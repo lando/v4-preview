@@ -40,13 +40,16 @@ const program = Effect.gen(function* () {
 const info = await Effect.runPromise(Effect.scoped(program));
 ```
 
-`openLandoRuntime()` acquires the runtime once in the caller's
-`Scope`; `runtime.app(selector?)` resolves a branded `App` handle whose one-shot
-methods (`info`, `exec`, `tooling`, `config.lint`) need no further services and whose
-live-resource methods (`start`, `logs`, `events.subscribe`) stay bound to the
-retained runtime scope. A no-selector `runtime.app()` resolves the project at the
-runtime's construction working directory, and the handle stays bound to that root
-even if the host later changes its process working directory.
+`openLandoRuntime()` acquires the runtime once in the caller's `Scope`.
+`runtime.app(selector?)` resolves an `App` handle that supplies the runtime's
+services to its methods. The scope you supply when calling `exec`, `tooling`,
+`logs`, `events.subscribe`, or a foreground `share` owns the resources for that
+call. Closing that scope closes the foreground share. A detached share outlives
+that scope and you can stop it with `app.shareStop()`.
+
+A no-selector `runtime.app()` resolves the project at the runtime's construction
+working directory. The handle stays bound to that root even if the host later
+changes its process working directory.
 
 To read logs from selected services, pass `services` to `app.logs()`, for
 example `app.logs({ services: [ServiceName.make("web")] })`. Import `ServiceName`
@@ -977,7 +980,6 @@ const yaml = (name: string, task: string, provider: string) =>
     "services:",
     "  web:",
     "    image: alpine",
-    "    home: false",
     "tooling:",
     "  mark:",
     '    service: ":host"',
@@ -1015,6 +1017,16 @@ const runtime = yield* LandoCore.openLandoRuntime({
   cwd: root,
   plugins: { policy: "bundled-only", layers: providerLayers },
 });
+const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
+const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
+const { admitProjectEvents } = yield* Effect.promise(() => import("@lando/engine/project-approval/events"));
+const { admitProjectTooling } = yield* Effect.promise(() => import("@lando/engine/project-approval/tooling"));
+const approveFixture = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
+  const loaded = yield* (yield* LandofileService).discover;
+  yield* admitProjectEvents(loaded);
+  yield* admitProjectTooling(loaded);
+})));
+yield* approveFixture;
 const started = yield* (yield* runtime.app()).start();
 expect(started.servicesStarted.map((service) => service.name)).toEqual(["web"]);
 expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("started" + newline);
@@ -1042,6 +1054,7 @@ if (identityFailure._tag === "AppResolveError") expect(identityFailure.reason).t
 yield* Effect.promise(() => rename(file, file + ".saved"));
 const toolingHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
 yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "new-task", "test")));
+yield* approveFixture;
 yield* toolingHandle.tooling("mark", {});
 const toolingMarker = yield* Effect.promise(() => readFile(marker, "utf8"));
 expect(toolingMarker.split(newline).filter((line) => line.length > 0)).toEqual([
@@ -1094,7 +1107,6 @@ const yaml = (provider: string, task: string) =>
     "services:",
     "  web:",
     "    image: alpine",
-    "    home: false",
     "tooling:",
     "  mark:",
     '    service: ":host"',
@@ -1138,8 +1150,19 @@ const runtime = yield* LandoCore.openLandoRuntime({
   cwd: root,
   plugins: { policy: "bundled-only", layers: providerLayers },
 });
+const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
+const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
+const { admitProjectEvents } = yield* Effect.promise(() => import("@lando/engine/project-approval/events"));
+const { admitProjectTooling } = yield* Effect.promise(() => import("@lando/engine/project-approval/tooling"));
+const approveFixtureEvents = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
+  const loaded = yield* (yield* LandofileService).discover;
+  yield* admitProjectEvents(loaded);
+  yield* admitProjectTooling(loaded);
+})));
+yield* approveFixtureEvents;
 yield* (yield* runtime.app()).start();
 yield* Effect.promise(() => Bun.write(file, yaml("test", "new")));
+yield* approveFixtureEvents;
 const stopped = yield* (yield* runtime.app()).stop();
 expect(stopped.outcome).toBe("stopped");
 expect(stopped.landofileEvents).toEqual({ status: "ran" });

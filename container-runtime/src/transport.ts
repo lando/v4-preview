@@ -1,20 +1,7 @@
 export { socketHttpConnection } from "./socket-http-connection.ts";
 export { connectSocket } from "./transport-connection.ts";
-export {
-  ContainerTransportError,
-  type SocketHttpErrorKind,
-  type SocketReadSystemCode,
-  runtimeRemediation,
-} from "./transport-error.ts";
-export {
-  concatBytes,
-  decodeChunkedBody,
-  decodeChunkedBuffer,
-  flushChunkedBufferAtEnd,
-  indexOfBytes,
-  parseHttpHead,
-} from "./transport-http.ts";
-export { socketHttpRequestText } from "./transport-request.ts";
+export { ContainerTransportError, runtimeRemediation } from "./transport-error.ts";
+export { decodeChunkedBody, flushChunkedBufferAtEnd } from "./transport-http.ts";
 
 import { connect, readResponse } from "./transport-connection.ts";
 import { ContainerTransportError } from "./transport-error.ts";

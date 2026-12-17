@@ -8,7 +8,7 @@
  */
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
 import { BUNDLED_SETUP_FLAG_CONTRIBUTIONS } from "./generated/setup-plugin-flags";
-import { yesFlag } from "./spec/confirmation-flag";
+import { nonPromptingYesFlag, yesFlag } from "./spec/confirmation-flag";
 import {
   type ArgDefinitions,
   Args,
@@ -65,6 +65,7 @@ export interface BuiltInCommandMeta {
   readonly mcpAllowed?: boolean;
   readonly hostProxyAllowed?: boolean;
   readonly onlineAcquisition?: true;
+  readonly appIndependent?: true;
   readonly topLevelAlias?: LandoTopLevelAlias;
   readonly aliases?: ReadonlyArray<LandoAliasSpec>;
   readonly examples?: ReadonlyArray<string>;
@@ -177,6 +178,10 @@ const TEMPLATE_FLAGS = {
   "no-interactive": Flags.boolean({ description: "Never prompt for missing answers." }),
 };
 
+const WEB_REPORT_FLAG = Flags.boolean({
+  description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
+});
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -192,12 +197,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "minimal",
     topLevelAlias: true,
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
     },
   },
   {
@@ -212,6 +212,16 @@ const RAW_BUILT_IN_COMMAND_META = [
     namespace: "app",
     summary: "Rebuild the app plan, tooling graph, and command index without starting services.",
     bootstrap: "app",
+  },
+  {
+    id: "app:trust",
+    namespace: "app",
+    summary: "Approve or revoke host access for the current project.",
+    bootstrap: "plugins",
+    topLevelAlias: false,
+    flags: {
+      revoke: Flags.boolean({ description: "Remove the project's saved host approvals.", default: false }),
+    },
   },
   {
     id: "app:check",
@@ -307,7 +317,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Preview every migration hunk without writing.",
         default: false,
       }),
-      yes: Flags.boolean({ char: "y", description: "Approve selectable migration hunks.", default: false }),
+      yes: yesFlag("Approve selectable migration hunks."),
       "no-interactive": Flags.boolean({
         aliases: ["non-interactive"],
         description: "Never prompt for migration approval.",
@@ -412,7 +422,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Remove cache storage volumes and built images.",
         default: false,
       }),
-      yes: Flags.boolean({ char: "y", description: "Skip the confirmation prompt.", default: false }),
+      yes: yesFlag("Skip the confirmation prompt."),
     },
   },
   {
@@ -508,6 +518,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Inspect a specific planned service (repeatable).",
         multiple: true,
       }),
+      web: WEB_REPORT_FLAG,
     },
   },
   {
@@ -584,7 +595,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
       }),
       force: Flags.boolean({ description: "Confirm protected remote operations." }),
-      yes: Flags.boolean({ char: "y", description: "Answer yes to confirmation prompts.", default: false }),
+      yes: yesFlag("Answer yes to confirmation prompts."),
       "no-interactive": Flags.boolean({ description: "Disable interactive confirmation prompts." }),
     },
   },
@@ -605,7 +616,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
       }),
       force: Flags.boolean({ description: "Confirm protected remote operations." }),
-      yes: Flags.boolean({ char: "y", description: "Answer yes to confirmation prompts.", default: false }),
+      yes: yesFlag("Answer yes to confirmation prompts."),
       "no-interactive": Flags.boolean({ description: "Disable interactive confirmation prompts." }),
     },
   },
@@ -620,7 +631,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
-      yes: Flags.boolean({ char: "y", description: "Skip the confirmation prompt.", default: false }),
+      yes: yesFlag("Skip the confirmation prompt."),
       service: Flags.string({
         char: "s",
         description: "Rebuild a specific planned service and its prerequisites (repeatable).",
@@ -669,12 +680,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     flags: {
       remote: Flags.string({ description: "Remote name." }),
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
     },
   },
   {
@@ -732,7 +738,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       target: Flags.string({ description: "Tunnel target as service[:port], route id, or loopback URL." }),
       provider: Flags.string({ description: "TunnelService provider id." }),
       detach: Flags.boolean({ description: "Record the tunnel as a detached session." }),
-      yes: Flags.boolean({ char: "y", description: "Answer yes to confirmation prompts.", default: false }),
+      yes: yesFlag("Answer yes to confirmation prompts."),
     },
   },
   {
@@ -819,7 +825,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park]",
+    usage: "[--service SERVICE] [--park] [--web]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
@@ -832,6 +838,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.",
       }),
+      web: WEB_REPORT_FLAG,
     },
   },
   {
@@ -872,11 +879,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate.",
         multiple: true,
       }),
-      yes: Flags.boolean({
-        char: "y",
-        description: "Skip confirmation. Lando takes no snapshot; export wanted data first.",
-        default: false,
-      }),
+      yes: yesFlag("Skip confirmation. Lando takes no snapshot; export wanted data first."),
     },
   },
   {
@@ -899,11 +902,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Reset only the volume mounted at this container path (repeatable).",
         multiple: true,
       }),
-      yes: Flags.boolean({
-        char: "y",
-        description: "Skip confirmation. Lando takes no snapshot; export wanted data first.",
-        default: false,
-      }),
+      yes: yesFlag("Skip confirmation. Lando takes no snapshot; export wanted data first."),
     },
   },
   {
@@ -929,7 +928,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Delete cache volumes and built images.",
       }),
       provider: Flags.string({ description: "Inspect and clean up only this provider." }),
-      yes: Flags.boolean({ char: "y", description: "Skip the confirmation prompt.", default: false }),
+      yes: yesFlag("Skip the confirmation prompt."),
     },
   },
   {
@@ -948,7 +947,8 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     args: {
       template: Args.string({
-        description: "Local directory or Git locator with optional ref and subdirectory.",
+        description:
+          "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
         ignoreStdin: true,
       }),
       destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
@@ -1006,11 +1006,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       trust: Flags.boolean({ description: "Allow a local recipe.ts and its imports to run on the host." }),
-      yes: Flags.boolean({
-        char: "y",
-        description: "Accept every prompt's default without asking.",
-        default: false,
-      }),
+      yes: yesFlag("Accept every prompt's default without asking."),
       "no-interactive": Flags.boolean({
         aliases: ["non-interactive"],
         description:
@@ -1063,7 +1059,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {
       "keep-global": Flags.boolean({ description: "Do not stop the global app.", default: false }),
       "keep-scratch": Flags.boolean({ description: "Do not stop scratch apps.", default: false }),
-      yes: Flags.boolean({ char: "y", description: "Skip confirmation prompts.", default: false }),
+      yes: yesFlag("Skip confirmation prompts."),
     },
   },
   {
@@ -1077,12 +1073,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       id: Args.string({ description: "Scratch app id or the --name it was started with.", required: true }),
     },
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
       "keep-volumes": Flags.boolean({ description: "Keep scratch volumes for inspection.", default: false }),
     },
   },
@@ -1094,12 +1085,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "scratch:gc",
     aliases: ["scratch:gc"],
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
       prune: Flags.boolean({
         description: "Reap orphaned scratch resources after reporting them.",
         default: false,
@@ -1207,11 +1193,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         multiple: true,
       }),
       answers: Flags.string({ description: "Path to a JSON answers file." }),
-      yes: Flags.boolean({
-        char: "y",
-        description: "Accept every recipe prompt's default without asking.",
-        default: false,
-      }),
+      yes: yesFlag("Accept every recipe prompt's default without asking."),
       trust: Flags.boolean({ description: "Allow a local recipe.ts and its imports to run on the host." }),
       interactive: Flags.boolean({
         description: "Force interactive prompting even when stdin or stderr is not a terminal.",
@@ -1277,12 +1259,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       id: Args.string({ description: "Scratch app id or the --name it was started with.", required: true }),
     },
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
     },
   },
   {
@@ -1365,6 +1342,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "accelerated-starts",
           "lando-roots",
           "state-compatibility",
+          "template-runs",
           "missing-app-roots",
           "orphaned-volume-snapshots",
           "legacy-snapshot-catalogs",
@@ -1515,7 +1493,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "global:destroy",
     flags: {
       provider: Flags.string({ description: "Destroy the global app only on this provider." }),
-      yes: Flags.boolean({ char: "y", description: "Skip the confirmation prompt.", default: false }),
+      yes: yesFlag("Skip the confirmation prompt."),
       volumes: Flags.boolean({
         description:
           "Also remove global service- and app-scoped data volumes; built images are released for reuse.",
@@ -1641,12 +1619,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "global",
     topLevelAlias: "global:rebuild",
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
     },
   },
   {
@@ -1790,43 +1763,6 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
-    id: "meta:plugin:new",
-    namespace: "meta",
-    summary: "Scaffold a new plugin from a built-in template (authoring command).",
-    bootstrap: "minimal",
-    topLevelAlias: false,
-    args: {
-      name: Args.string({ description: "New plugin package name.", required: false }),
-      destination: Args.string({ description: "Destination directory.", required: false }),
-    },
-    flags: {
-      template: Flags.string({
-        description: "Bundled plugin template id.",
-        options: [
-          "service-type",
-          "provider",
-          "tooling-engine",
-          "template-engine",
-          "route-filter",
-          "config-translator",
-          "recipe",
-          "bare",
-        ],
-      }),
-      cspace: Flags.string({ description: "Contribution namespace used by the scaffold." }),
-      description: Flags.string({ description: "Plugin description." }),
-      answer: Flags.string({
-        description: "Scaffold answer in key=value form (repeatable).",
-        multiple: true,
-      }),
-      answers: Flags.string({ description: "Path to a JSON answers file." }),
-      "no-interactive": Flags.boolean({
-        description: "Never prompt; name, template, cspace, and description must be supplied.",
-        default: false,
-      }),
-    },
-  },
-  {
     id: "meta:plugin:publish",
     namespace: "meta",
     summary: "Publish the current plugin (authoring command).",
@@ -1853,12 +1789,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       name: Args.string({ description: "Plugin name.", required: false }),
     },
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
     },
   },
   {
@@ -1930,6 +1861,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "plugins",
     topLevelAlias: ["templates", "templates:list"],
     aliases: ["templates", "templates:list"],
+    mcpAllowed: true,
   },
   {
     id: "meta:templates:describe",
@@ -1938,7 +1870,12 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:describe"],
-    args: { template: Args.string({ description: "Local template directory.", ignoreStdin: true }) },
+    args: {
+      template: Args.string({
+        description: "Bundled template ID or local template directory.",
+        ignoreStdin: true,
+      }),
+    },
   },
   {
     id: "meta:templates:validate",
@@ -1950,7 +1887,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     strict: false,
     tail: "none",
     args: {
-      template: Args.string({ description: "Local template directory.", ignoreStdin: true }),
+      template: Args.string({
+        description: "Bundled template ID or local template directory.",
+        ignoreStdin: true,
+      }),
       destination: Args.string({ description: "Output directory.", ignoreStdin: true }),
     },
     flags: TEMPLATE_FLAGS,
@@ -1968,8 +1908,9 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:recipes:validate",
     namespace: "meta",
-    summary: "Validate a recipe against the published schema.",
-    bootstrap: "minimal",
+    summary: "Validate a recipe and lint the Landofile its default answers generate.",
+    bootstrap: "plugins",
+    appIndependent: true,
     topLevelAlias: "recipes:validate",
     aliases: ["recipes:validate"],
     mcpAllowed: true,
@@ -2029,12 +1970,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "snapshots:gc",
     aliases: ["snapshots:gc"],
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
       prune: Flags.boolean({
         description: "Remove orphaned snapshot images after rechecking the snapshot index.",
         default: false,
@@ -2049,12 +1985,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "sources:gc",
     aliases: ["sources:gc"],
     flags: {
-      yes: Flags.boolean({
-        char: "y",
-        description:
-          "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
-        default: false,
-      }),
+      yes: nonPromptingYesFlag,
       prune: Flags.boolean({
         description: "Remove eligible source-cache entries after rechecking reachability and leases.",
         default: false,
@@ -2083,11 +2014,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Print the uninstall plan without changing the system.",
         default: false,
       }),
-      yes: Flags.boolean({
-        char: "y",
-        description: "Confirm destructive uninstall execution after reviewing the plan.",
-        default: false,
-      }),
+      yes: yesFlag("Confirm destructive uninstall execution after reviewing the plan."),
       "keep-data": Flags.boolean({
         description: "Remove the managed CLI while preserving app data, the managed VM, and runtime tools.",
         default: false,
@@ -2198,15 +2125,6 @@ export const HOST_PROXY_RUNLANDO_ALLOWLIST: ReadonlyArray<string> = Object.freez
     .map((meta) => meta.id)
     .sort((left, right) => left.localeCompare(right)),
 );
-
-const BUILT_IN_META_BY_TOKEN: ReadonlyMap<string, BuiltInCommandMeta> = new Map(
-  BUILT_IN_COMMAND_META.flatMap((meta) =>
-    [meta.id, ...resolveTopLevelAliases(meta)].map((token) => [token, meta] as const),
-  ),
-);
-
-export const resolveBuiltInMeta = (token: string | undefined): BuiltInCommandMeta | undefined =>
-  token === undefined ? undefined : BUILT_IN_META_BY_TOKEN.get(token);
 
 /** Read-only MCP tool metadata that replaces the write-capable `app:config` umbrella. */
 export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.freeze([

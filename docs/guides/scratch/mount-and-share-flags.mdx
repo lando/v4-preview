@@ -34,7 +34,11 @@ lando scratch:start --fork --detach --mount-cwd=/srv/site
 
 `--mount-cwd` adds one bind and changes nothing else. The scratch keeps its [isolation](#isolation), so the fork above still works on its own copy at the app mount and sees your directory only at `/srv/site`. The bind replaces any mount already at that path and removes that mount's file-sync session. `--source` picks the app to fork, not the directory to bind.
 
+Passing `--mount-cwd` authorizes that one bind from your current directory. Lando verifies the directory identity again before applying the plan. Any separate host access declared by the Landofile needs its own project approval.
+
 Attach the path to the flag with `=`. A bare `--mount-cwd`, a path after a space, and an empty `--mount-cwd=` all fail with `MalformedCliFlagValueError` and exit code 2 before Lando creates anything. The path must be an absolute container path other than `/`; anything else fails with `ScratchAppError`, also before Lando creates anything.
+
+Mounting a directory doesn't make it part of the scratch. Destroying the scratch doesn't remove the host directory or roll back edits the scratch made through the bind.
 
 ## Share the app mount with `--isolate=cwd`
 
@@ -216,7 +220,7 @@ expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
       <Run runtime="library" displayCode={'lando scratch --fork --source app --mount-cwd=/caller --detach'} code={`
 const { join } = yield* Effect.promise(() => import("node:path"));
 const caller = context.testDir;
-yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n    appMount: /app\n"));
+yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    appMount: /app\n"));
 const cases = [
   { flags: ["--mount-cwd=/caller"], target: "/caller", appMount: "copy" },
   { flags: ["--isolate=full", "--mount-cwd=/caller"], target: "/caller", appMount: "copy" },
@@ -233,8 +237,11 @@ for (const { flags, target, appMount } of cases) {
   yield* Effect.gen(function* () {
     expect(envelope.warnings ?? []).toEqual([]);
     const info = yield* context.runCli(["lando", "scratch:info", id, "--format=json"]);
+    expect(info.exitCode, info.stdout).toBe(0);
+    const result = JSON.parse(info.stdout).result;
+    expect(result.mode).toBe(flags.some((flag: string) => flag === "--isolate=cwd") ? "cwd" : flags.some((flag: string) => flag === "--isolate=baked") ? "baked" : "full");
     const mounts: ReadonlyArray<{ readonly service: string; readonly target: string; readonly source: string }> =
-      JSON.parse(info.stdout).result.mounts;
+      result.mounts;
     const sourcesAt = (path: string) =>
       mounts.filter((mount) => mount.service === "web" && mount.target === path).map((mount) => mount.source);
     expect(sourcesAt(target)).toEqual([caller]);

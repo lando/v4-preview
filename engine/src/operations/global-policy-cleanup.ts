@@ -1,4 +1,4 @@
-import { AppId, type AppPlanBase } from "@lando/sdk/schema";
+import { AppId, type AppPlanBase, type RoutePlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { GlobalPolicyReconciliationError } from "../global-app/errors.ts";
@@ -11,7 +11,12 @@ import {
 } from "../global-app/reconciliation.ts";
 import type { GlobalResolution } from "../global-app/resolution.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
+import {
+  omittedRetainedRoutesWarning,
+  partitionServableRetainedRoutes,
+} from "../lifecycle/route-withdrawal.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { GlobalPolicyChangeResult } from "./global-policy.ts";
 import { classifyGlobalCleanupInventory, dependencyError } from "./global-policy-cleanup-evidence.ts";
 import { resolveGlobalStopSelection, resolveGlobalTeardown } from "./global-teardown.ts";
@@ -157,6 +162,26 @@ export const cleanupDisabledGlobalResources = Effect.fn("GlobalPolicy.cleanupDis
       return { receipt, causes };
     }
     const plan = resolved.evidence.plan;
+    const applyRetainedRoutes = Effect.fnUntraced(function* (
+      routes: ReadonlyArray<RoutePlan>,
+      after: string,
+      services: ReadonlyArray<string>,
+    ) {
+      const router = yield* RouterService;
+      const { servable, omitted } = partitionServableRetainedRoutes(routes);
+      const withdrawn = yield* Effect.result(router.applyRoutes(servable, routeOwnerFromPlan(plan)));
+      if (withdrawn._tag === "Failure") return withdrawn.failure;
+      if (omitted.length > 0)
+        yield* publishCommandWarnings([
+          omittedRetainedRoutesWarning({
+            owner: routeOwnerFromPlan(plan),
+            omitted,
+            after,
+            services,
+          }),
+        ]);
+      return undefined;
+    });
     const { names, active, blockers, issue } = classifyGlobalCleanupInventory({
       plan,
       root: resolved.paths.root,
@@ -253,17 +278,15 @@ export const cleanupDisabledGlobalResources = Effect.fn("GlobalPolicy.cleanupDis
           causes.push(selection.success.routePolicyError);
         } else if (selection.success.routes !== undefined) {
           routesAttempted = true;
-          const router = yield* RouterService;
           const disabled = new Set(
             input.candidate.entries.filter((entry) => !entry.enabled).map((entry) => entry.id),
           );
-          const withdrawn = yield* Effect.result(
-            router.applyRoutes(
-              selection.success.routes.filter((route) => !disabled.has(String(route.service))),
-              routeOwnerFromPlan(plan),
-            ),
+          const failure = yield* applyRetainedRoutes(
+            selection.success.routes.filter((route) => !disabled.has(String(route.service))),
+            `global policy cleanup for ${appliedIds.join(", ")}`,
+            appliedIds,
           );
-          if (withdrawn._tag === "Failure") causes.push(withdrawn.failure);
+          if (failure !== undefined) causes.push(failure);
           else
             receipt = {
               ...receipt,
@@ -288,9 +311,13 @@ export const cleanupDisabledGlobalResources = Effect.fn("GlobalPolicy.cleanupDis
           !disabled.has(String(route.service)) &&
           active.has(String(route.service)),
       );
-      const router = yield* RouterService;
-      const withdrawn = yield* Effect.result(router.applyRoutes(routes, routeOwnerFromPlan(plan)));
-      if (withdrawn._tag === "Failure") causes.push(withdrawn.failure);
+      const services = [...selected];
+      const failure = yield* applyRetainedRoutes(
+        routes,
+        `global policy cleanup for ${services.join(", ")}`,
+        services,
+      );
+      if (failure !== undefined) causes.push(failure);
       else
         receipt = {
           ...receipt,

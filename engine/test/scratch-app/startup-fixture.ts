@@ -44,6 +44,7 @@ import { ownerOnlyFileAccess } from "../private-file-access.ts";
 interface StartupFixtureOptions {
   readonly onEvent?: (event: LandoEvent) => void;
   readonly eventFailure?: EventError;
+  readonly planner?: Layer.Layer<AppPlanner>;
   readonly planScratch?: Effect.Effect<void, LandofileValidationError>;
   /** Runs before the registry records the scratch app as running. */
   readonly registration?: Effect.Effect<void, ScratchAppError>;
@@ -56,7 +57,7 @@ interface StartupFixtureOptions {
 }
 
 export const withStartupFixture = async (
-  overrides: Partial<Pick<RuntimeProviderShape, "inspect" | "exec" | "apply" | "ensureReady">>,
+  overrides: Partial<Pick<RuntimeProviderShape, "inspect" | "exec" | "execStream" | "apply" | "ensureReady">>,
   use: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
   options: StartupFixtureOptions = {},
 ) => {
@@ -94,6 +95,7 @@ const makeFixture = async (
     defaultDomain,
     onEvent,
     eventFailure,
+    planner,
     planScratch,
     web: webOverrides,
   }: StartupFixtureOptions,
@@ -199,20 +201,21 @@ const makeFixture = async (
     providers,
     ScratchResourceScanner.layer.pipe(Layer.provide(providers)),
     Layer.succeed(ScratchRegistry, registry),
-    Layer.succeed(
-      AppPlanner,
-      AppPlanner.of({
-        plan: (landofile, options) =>
-          (options?.kind === "scratch" ? (planScratch ?? Effect.void) : Effect.void).pipe(
-            Effect.as({
-              ...source,
-              id: AppId.make(landofile.document.name ?? source.name),
-              name: landofile.document.name ?? source.name,
-              valueModel: 1 as const,
-            }),
-          ),
-      }),
-    ),
+    planner ??
+      Layer.succeed(
+        AppPlanner,
+        AppPlanner.of({
+          plan: (landofile, options) =>
+            (options?.kind === "scratch" ? (planScratch ?? Effect.void) : Effect.void).pipe(
+              Effect.as({
+                ...source,
+                id: AppId.make(landofile.document.name ?? source.name),
+                name: landofile.document.name ?? source.name,
+                valueModel: 1 as const,
+              }),
+            ),
+        }),
+      ),
     Layer.succeed(RuntimeCwd, sourceRoot),
     Layer.succeed(
       Scratch.ScratchInitAppPort,
@@ -246,6 +249,7 @@ const makeFixture = async (
     events,
     destroyed,
     applied,
+    dependencies,
     layer: Scratch.layer.pipe(Layer.provideMerge(dependencies)),
   };
 };

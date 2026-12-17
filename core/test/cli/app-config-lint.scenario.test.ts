@@ -85,19 +85,34 @@ test.each([
     const file = join(dir, sourceFile);
     const path = ["services", "web", "depends_on"];
     const issue = { path, source: { file, path } };
-    const refresh = await runCli(["app:cache:refresh", "--format=json"], dir);
+    const trust = sourceFile.endsWith(".ts") ? ["--trust-project"] : [];
+    const refresh = await runCli([...trust, "app:cache:refresh", "--format=json"], dir);
     expect(refresh.exitCode).toBe(1);
     expect(JSON.parse(refresh.stdout)).toMatchObject({
       ok: false,
       error: { _tag: "LandofileValidationError", file, issues: [issue] },
     });
 
-    const lint = await runCli(["app:config:lint", "--format=json"], dir);
+    const lint = await runCli([...trust, "app:config:lint", "--format=json"], dir);
     expect(lint.exitCode).toBe(1);
     expect(parseEnvelopeResult<ConfigLintResult>(lint.stdout)).toMatchObject({
       file,
       valid: false,
-      violations: [{ ...issue, rule: "landofile.validation" }],
+      violations:
+        trust.length === 0
+          ? [{ ...issue, rule: "landofile.validation" }]
+          : expect.arrayContaining([
+              expect.objectContaining({
+                ...issue,
+                rule: "landofile.validation",
+                source: expect.objectContaining(issue.source),
+              }),
+              expect.objectContaining({
+                rule: "landofile.host-access",
+                severity: "info",
+                reason: "typescript",
+              }),
+            ]),
     });
   });
 });
@@ -440,13 +455,22 @@ describe("lando app:config:lint (source dispatch)", () => {
         'export default { name: "ts-json-app", services: { web: { image: "node:lts" } } };\n',
       );
 
-      const result = await runCli(["app:config:lint", "--format=json"], dir);
+      const denied = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(denied.exitCode).toBe(1);
+      expect(JSON.parse(denied.stdout)).toMatchObject({
+        command: "app:config:lint",
+        ok: false,
+        error: { _tag: "HostApprovalRequiredError" },
+      });
+      const result = await runCli(["app:config:lint", "--trust-project", "--format=json"], dir);
 
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<ConfigLintResult>(result.stdout);
       expect(parsed.valid).toBe(true);
       expect(parsed.app).toBe("ts-json-app");
-      expect(parsed.violations).toHaveLength(0);
+      expect(parsed.violations).toMatchObject([
+        { rule: "landofile.host-access", severity: "info", reason: "typescript" },
+      ]);
     });
   });
 

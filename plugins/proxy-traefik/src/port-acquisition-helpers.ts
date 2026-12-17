@@ -35,6 +35,8 @@ export type ProbedAcquisition = {
   readonly https: ClassifyAcquisitionInput["https"];
   readonly httpBinds: Readonly<Record<number, BindOutcome>>;
   readonly httpsBinds: Readonly<Record<number, BindOutcome>>;
+  /** Ports whose host bind succeeded but the Windows provider guest reports occupied. */
+  readonly guestOccupied?: ReadonlyArray<number>;
 };
 
 export type PersistedPair = {
@@ -171,7 +173,7 @@ const completeOverrideBinds = (input: {
   return completed;
 };
 
-type CandidateBinds = Pick<ProbedAcquisition, "httpBinds" | "httpsBinds">;
+type CandidateBinds = Pick<ProbedAcquisition, "httpBinds" | "httpsBinds" | "guestOccupied">;
 
 /**
  * Bind-probes the candidates, or only those in `only`. A partial probe's bind maps hold just the
@@ -217,12 +219,25 @@ export const probeCandidates = Effect.fn("TraefikRouter.probeCandidates")(functi
       : [],
   );
   const guestOwned = yield* ownedRouterPorts(dependencies, [...guestOccupied]);
+  const guestRefused: Array<number> = [];
   for (const port of guestOccupied) {
     if (guestOwned.has(port)) continue;
-    if (httpBinds[port]?.kind === "success") httpBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
-    if (httpsBinds[port]?.kind === "success") httpsBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
+    let overridden = false;
+    if (httpBinds[port]?.kind === "success") {
+      httpBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
+      overridden = true;
+    }
+    if (httpsBinds[port]?.kind === "success") {
+      httpsBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
+      overridden = true;
+    }
+    if (overridden) guestRefused.push(port);
   }
-  return { httpBinds, httpsBinds };
+  return {
+    httpBinds,
+    httpsBinds,
+    ...(guestRefused.length === 0 ? {} : { guestOccupied: guestRefused }),
+  };
 });
 
 /** Probes the candidates (see `probeCandidates`, which `only` restricts) and the preferred ports' holders. */
@@ -231,7 +246,7 @@ export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
   lists: ResolvedTryLists,
   options: { readonly holders: HolderLookup; readonly only?: ReadonlySet<number> },
 ): Effect.fn.Return<ProbedAcquisition, unknown> {
-  const { httpBinds, httpsBinds } = yield* probeCandidates(dependencies, lists, options.only);
+  const { httpBinds, httpsBinds, guestOccupied } = yield* probeCandidates(dependencies, lists, options.only);
   const override = dependencies.socketProxy?.classifyOverride;
   if (override !== undefined) return { http: override.http, https: override.https, httpBinds, httpsBinds };
   const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
@@ -256,6 +271,7 @@ export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
     },
     httpBinds,
     httpsBinds,
+    ...(guestOccupied === undefined ? {} : { guestOccupied }),
   };
 });
 

@@ -12,6 +12,7 @@ import {
   LandofileEventsSkippedError,
   LandofileValidationError,
   ProviderUnavailableError,
+  ShellExecError,
 } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import {
@@ -38,6 +39,7 @@ import {
   LandofileService,
   PathsService,
   RuntimeProviderRegistry,
+  ShellRunner,
   StateStore,
   ToolingEngine,
 } from "@lando/sdk/services";
@@ -74,10 +76,10 @@ import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
-import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
@@ -526,6 +528,25 @@ const orphanGroup = (input: {
 });
 
 describe("applied-state teardown", () => {
+  test("Landofile-backed handle stop uses orphan container evidence", async () => {
+    await withTempRoot(async (root) => {
+      const desired = planAt(root);
+      const harness = makeLayer({
+        desiredPlan: desired,
+        orphans: [orphanGroup({ root, services: ["web"] })],
+      });
+      const result = await Effect.runPromise(
+        stopAppForTarget(undefined, {
+          ...targetFor(desired),
+          landofile: literalTestLandofile({ name: desired.name, services: {} }),
+        }).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+      expect(harness.removalAttempts).toEqual([{ service: "web", containerId: "container-web" }]);
+      expect(harness.destroyTargets).toEqual([]);
+    });
+  });
+
   test("Landofile-backed handle destroy preserves orphan evidence", async () => {
     await withTempRoot(async (root) => {
       const desired = planAt(root);
@@ -587,30 +608,36 @@ describe("applied-state teardown", () => {
     });
   });
 
-  test("explicit-target stop stops the app without reading other-provider inventory", async () => {
-    await withTempRoot(async (root) => {
-      // Given stop removes nothing, so another provider's ownership records cannot matter
-      const base = planAt(root);
-      const appliedPlan = makeAppliedAppPlanFixture({
-        ...appliedPlanRecord(base),
-        services: { [web.name]: web },
-        primaryService: base.primaryService,
+  test.each([false, true])(
+    "applied stop needs no other-provider inventory (Landofile attached: %s)",
+    async (attached) => {
+      await withTempRoot(async (root) => {
+        // Given stop removes nothing, so another provider's ownership records cannot matter
+        const base = planAt(root);
+        const appliedPlan = makeAppliedAppPlanFixture({
+          ...appliedPlanRecord(base),
+          services: { [web.name]: web },
+          primaryService: base.primaryService,
+        });
+        const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
+        // When
+        const result = await Effect.runPromise(
+          stopAppForTarget(undefined, {
+            phase: "applied",
+            ...(attached
+              ? { landofile: literalTestLandofile({ name: appliedPlan.name, services: {} }) }
+              : {}),
+            plan: appliedPlan,
+            root: appliedPlan.root,
+            app: { kind: "user", id: appliedPlan.id, root: appliedPlan.root },
+          }).pipe(Effect.provide(harness.layer)),
+        );
+        // Then
+        expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+        expect(harness.mutationOrder).toEqual(["destroy"]);
       });
-      const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
-      // When
-      const result = await Effect.runPromise(
-        stopAppForTarget(undefined, {
-          phase: "applied",
-          plan: appliedPlan,
-          root: appliedPlan.root,
-          app: { kind: "user", id: appliedPlan.id, root: appliedPlan.root },
-        }).pipe(Effect.provide(harness.layer)),
-      );
-      // Then
-      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
-      expect(harness.mutationOrder).toEqual(["destroy"]);
-    });
-  });
+    },
+  );
   test.each(["cwd", "root"] as const)(
     "%s destroy removes only same-app, same-root stray containers before the plan",
     async (mode) => {
@@ -1582,7 +1609,10 @@ describe("Landofile events on applied-state teardown", () => {
           eventRuntime([]),
           Layer.succeed(
             BuildOrchestrator,
-            BuildOrchestrator.of({ build: (plan) => Effect.succeed(plan), buildApp: () => Effect.void }),
+            BuildOrchestrator.of({
+              build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
+              buildApp: () => Effect.void,
+            }),
           ),
           Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
         );
@@ -1644,20 +1674,40 @@ describe("Landofile events on applied-state teardown", () => {
           [event]: [{ service: ":host", cmd: "exit 7" }],
         });
         const harness = makeLayer({ appliedPlan, desiredPlan });
-        const shell = BunShellRunner.layer(() => {
-          throw new TypeError("Interactive shell IO was not expected in this test.");
+        const executed: string[] = [];
+        const shell = Layer.succeed(ShellRunner, {
+          exec: (command) =>
+            Effect.suspend(() => {
+              executed.push(command);
+              return Effect.fail(
+                new ShellExecError({
+                  message: "Fixture command failed",
+                  command,
+                  exitCode: 7,
+                  remediation: "Inspect the fixture command.",
+                }),
+              );
+            }),
+          run: () => Effect.die("Unexpected shell run"),
+          runScript: () => Effect.die("Unexpected script"),
+          interactive: () => Effect.die("Unexpected interactive shell"),
         });
 
         // When
         const result = await Effect.runPromise(
           withResolvedCwd(
             root,
-            teardown(operation).pipe(Effect.provide(Layer.mergeAll(eventRuntime([]), harness.layer, shell))),
+            teardown(operation).pipe(
+              Effect.provide(
+                Layer.mergeAll(eventRuntime([]), harness.layer, shell, approvedToolingFixture(root)),
+              ),
+            ),
           ),
         );
 
         // Then
         expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(executed).toEqual(["exit 7"]);
         const outcome = result.landofileEvents;
         expect(outcome).toEqual({
           status: "failed",

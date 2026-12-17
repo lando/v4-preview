@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { isPathWithin } from "@lando/paths";
-import { createBufferedRendererIO } from "@lando/renderer/io";
+import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import {
   annotateFailureRole,
   failureDefectCause,
@@ -46,6 +46,7 @@ import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
 import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../docs/variant.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
+import type { AuthoringEvidence } from "../runtime/invocation-context";
 import { makeTestInteractionService } from "./interaction";
 import { makeScenarioCapture } from "./scenario-capture.ts";
 import {
@@ -647,6 +648,7 @@ const invokeRealCli = async (
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   signal: AbortSignal,
+  observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): Promise<ScenarioRunResult> => {
   // Scenario commands read an empty stdin, never the test runner's.
   const io = createBufferedRendererIO({ stdin: "" });
@@ -662,6 +664,7 @@ const invokeRealCli = async (
     },
     providerRegistry: provider.layer,
     serviceLayers: [provider.hostServices],
+    ...(observeAuthoring === undefined ? {} : { observeAuthoring }),
     observeEvent: (event: LandoEvent) => {
       runEvents.push(event);
       events.push(event);
@@ -725,6 +728,7 @@ const createScenarioRunCli = (
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
+  observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): ArgvRunner => {
   const provider = makeScenarioProvider(faults);
   return (command, options) =>
@@ -739,6 +743,7 @@ const createScenarioRunCli = (
         setWorkingDirectory,
         withRunEnv(env, options?.env),
         signal,
+        observeAuthoring,
       );
     });
 };
@@ -804,9 +809,17 @@ const selectRunner = (
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
+  observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): ArgvRunner => {
   if (runnerKind === "e2e") return createE2eRunCli(getWorkingDirectory, setWorkingDirectory, env);
-  return createScenarioRunCli(events, getWorkingDirectory, setWorkingDirectory, env, faults);
+  return createScenarioRunCli(
+    events,
+    getWorkingDirectory,
+    setWorkingDirectory,
+    env,
+    faults,
+    observeAuthoring,
+  );
 };
 
 const createRunCli = (
@@ -816,19 +829,70 @@ const createRunCli = (
   setWorkingDirectory: (path: string) => void,
   runnerKind: ScenarioRunnerKind,
   env: Readonly<Record<string, string | undefined>>,
-  options: Pick<WithScenarioContextOptions, "runCli" | "faults">,
+  options: Pick<WithScenarioContextOptions, "runCli" | "faults" | "guideId" | "scenarioId">,
 ): ScenarioContext["runCli"] => {
   const { runCli: override, faults } = options;
+
+  // Use only static case names and a call ordinal; argv, paths and output may contain secrets.
+  const authoringCase =
+    options.guideId === "authoring-new-plugin" && options.scenarioId === "scaffold-bare"
+      ? "scaffold-bare"
+      : options.guideId === "template-plugin" && options.scenarioId === "preview-standalone-plugin"
+        ? "preview-standalone-plugin"
+        : options.guideId === "template-plugin" && options.scenarioId === "create-plugin"
+          ? "create-plugin"
+          : undefined;
+  const traceIO =
+    authoringCase !== undefined && process.env.LANDO_TEST_AUTHORING_STEPS === "1"
+      ? createStdioRendererIO()
+      : undefined;
+  let step = 0;
+  const observeAuthoring =
+    traceIO === undefined
+      ? undefined
+      : (record: AuthoringEvidence) => {
+          const detail =
+            record.kind === "start"
+              ? "start"
+              : record.kind === "elapsed"
+                ? `elapsedMs=${record.elapsedMs}`
+                : record.kind === "payload"
+                  ? `payload=${record.payload} packageCount=${record.count}`
+                  : `fileCount=${record.count}`;
+          traceIO.writeStderr(
+            `authoring-phase case=${authoringCase} step=${step} phase=${record.phase} ${detail}\n`,
+          );
+        };
   const runner: ArgvRunner =
     override === undefined
-      ? selectRunner(runnerKind, events, getWorkingDirectory, setWorkingDirectory, env, faults)
+      ? selectRunner(
+          runnerKind,
+          events,
+          getWorkingDirectory,
+          setWorkingDirectory,
+          env,
+          faults,
+          observeAuthoring,
+        )
       : (args, options) => Effect.tryPromise(() => override(args, options));
 
   return Effect.fn("ScenarioContext.runCli")(function* (command, options) {
     const started = yield* Clock.currentTimeMillis;
-    const result = yield* runner(yield* parseCommand(command), options);
+    const args = yield* parseCommand(command);
+    const stepNumber = traceIO === undefined ? 0 : ++step;
+    if (traceIO !== undefined) {
+      yield* Effect.sync(() => {
+        traceIO.writeStderr(`authoring-step case=${authoringCase} step=${stepNumber} start\n`);
+      });
+    }
+    const result = yield* runner(args, options);
     const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - started);
     yield* Effect.sync(() => {
+      if (traceIO !== undefined) {
+        traceIO.writeStderr(
+          `authoring-step case=${authoringCase} step=${stepNumber} elapsedMs=${durationMs}\n`,
+        );
+      }
       appendFrame({
         kind: "run",
         command: result.command,

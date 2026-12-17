@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { withGlobalMutation } from "@lando/engine/global-app/placement";
 import { PluginRegistry } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
-
 import {
   globalConfigEdit,
   globalConfigSet,
@@ -15,6 +14,7 @@ import {
 } from "../../../src/cli/commands/meta/global-config.ts";
 import type { EditorRunner } from "../../../src/recipes/prompts/editor-command.ts";
 import { type GlobalConfigTestServices, globalConfigLayer } from "../../_support/global-config-layer.ts";
+import { approvedTypeScriptFixtureLayer } from "../../_support/project-approval.ts";
 
 let dir = "";
 const filePath = (): string => join(dir, ".lando.yml");
@@ -55,8 +55,11 @@ describe("meta global config set", () => {
       join(dir, ".lando.local.ts"),
       'export default { services: { web: { image: "nginx:alpine" } } };\n',
     );
-    expect((await run(globalConfigValidate(filePath()))).valid).toBe(true);
-    const result = await run(globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath()));
+    const approve = approvedTypeScriptFixtureLayer(dir);
+    expect((await run(globalConfigValidate(filePath()).pipe(Effect.provide(approve)))).valid).toBe(true);
+    const result = await run(
+      globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath()).pipe(Effect.provide(approve)),
+    );
     expect(result.value).toBe(8080);
     expect(Bun.YAML.parse(await readFileText())).toMatchObject({ router: { httpPort: 8080 } });
   });
@@ -89,7 +92,11 @@ describe("meta global config set", () => {
 
   test("validates a canonical TypeScript Landofile", async () => {
     await writeFile(join(dir, ".lando.ts"), 'export default { name: "other", runtime: 4 };\n');
-    expect((await run(globalConfigValidate(filePath()))).valid).toBe(true);
+    const validation = globalConfigValidate(filePath());
+    expect(await run(Effect.flip(validation))).toMatchObject({ _tag: "HostApprovalRequiredError" });
+    expect((await run(validation.pipe(Effect.provide(approvedTypeScriptFixtureLayer(dir))))).valid).toBe(
+      true,
+    );
   });
   test.each(["set", "unset"] as const)("keeps comments through global config %s", async (verb) => {
     // Given

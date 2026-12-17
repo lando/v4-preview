@@ -1,7 +1,7 @@
 # @lando/provider-docker — reference Docker RuntimeProvider.
 
 name: "@lando/provider-docker"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Reference Docker RuntimeProvider implementation."
 enabled: true

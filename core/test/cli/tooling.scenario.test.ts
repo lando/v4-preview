@@ -48,6 +48,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
+import { approvedScriptFixtureLayer } from "../_support/project-approval.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { currentTestPlan, environmentResolverLayer } from "../_support/value-contracts.ts";
 import { configServiceLayer, emptyConfigServiceLayer } from "./agent-env-test-config.ts";
@@ -894,7 +895,12 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       const planCalls: number[] = [];
       const layer = makeLayer({ landofile, plan, provider, planCalls });
 
-      const result = await Effect.runPromise(runTooling({ name: "greet" }).pipe(runtimeFor(layer)));
+      const result = await Effect.runPromise(
+        runTooling({ name: "greet" }).pipe(
+          Effect.provide(approvedScriptFixtureLayer(root)),
+          runtimeFor(layer),
+        ),
+      );
 
       expect(result.tool).toBe("app:greet");
       expect(result.service).toBe(":host");
@@ -931,7 +937,12 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       const layer = makeLayer({ landofile, plan, provider, planCalls, configLayer: brokenConfig });
 
       // When the script-backed task is invoked
-      const result = await Effect.runPromise(runTooling({ name: "greet" }).pipe(runtimeFor(layer)));
+      const result = await Effect.runPromise(
+        runTooling({ name: "greet" }).pipe(
+          Effect.provide(approvedScriptFixtureLayer(root)),
+          runtimeFor(layer),
+        ),
+      );
 
       // Then the shortcut path still runs the script untouched
       expect(result.stdout).toBe("hi-from-bun-sh");
@@ -995,7 +1006,12 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       const layer = makeLayer({ landofile, plan, provider, planError, planCalls });
 
       // When
-      const result = await Effect.runPromise(runTooling({ name: "recover" }).pipe(runtimeFor(layer)));
+      const result = await Effect.runPromise(
+        runTooling({ name: "recover" }).pipe(
+          Effect.provide(approvedScriptFixtureLayer(root)),
+          runtimeFor(layer),
+        ),
+      );
 
       // Then
       expect(result.stdout).toBe("recovered");
@@ -1046,7 +1062,12 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       const landofile: LandofileShape = { name: "scenario" };
       const layer = Layer.mergeAll(makeLayer({ landofile, plan, provider }), recordingEventLayer(events));
 
-      const result = await Effect.runPromise(runTooling({ name: "greet" }).pipe(runtimeFor(layer)));
+      const result = await Effect.runPromise(
+        runTooling({ name: "greet" }).pipe(
+          Effect.provide(approvedScriptFixtureLayer(root)),
+          runtimeFor(layer),
+        ),
+      );
 
       expect(result.service).toBe(":host");
       expect(result.stdout).toContain("hi-from-bun-sh");
@@ -1073,7 +1094,12 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });
 
-      const result = await Effect.runPromise(runTooling({ name: "db:wait" }).pipe(runtimeFor(layer)));
+      const result = await Effect.runPromise(
+        runTooling({ name: "db:wait" }).pipe(
+          Effect.provide(approvedScriptFixtureLayer(root)),
+          runtimeFor(layer),
+        ),
+      );
 
       expect(result.tool).toBe("app:db:wait");
       expect(result.exitCode).toBe(0);
@@ -1101,7 +1127,12 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });
 
-      const result = await Effect.runPromise(runTooling({ name: "fail" }).pipe(runtimeFor(layer)));
+      const result = await Effect.runPromise(
+        runTooling({ name: "fail" }).pipe(
+          Effect.provide(approvedScriptFixtureLayer(root)),
+          runtimeFor(layer),
+        ),
+      );
       expect(result).toMatchObject({
         service: ":host",
         exitCode: 7,

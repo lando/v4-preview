@@ -10,9 +10,9 @@ import { recordingRequest, runBuild } from "./image-build-user-fixture.ts";
 const tag = "lando-build-docker-web-user-key";
 const baseTag = "sha256:base-image";
 const scaffold = {
-  id: "lando.boot",
+  id: "root-setup",
   phase: "build",
-  command: "mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs",
+  command: "mkdir -p /opt/app/cache",
   user: "root",
 } as const;
 const artifact = { kind: "ref", ref: "debian:12" } as const;
@@ -33,7 +33,7 @@ describe("artifact build step user switching", () => {
     // Then
     const dockerfile = (await capture.dockerfiles())[1];
     expect(dockerfile).toBe(
-      `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER runtime-only\nRUN compile-as-app\n`,
+      `FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER runtime-only\nRUN compile-as-app\n`,
     );
     expect(dockerfile?.match(/^USER .+$/gmu)?.at(-1)).toBe("USER runtime-only");
     const builds = capture.requests.filter((entry) => entry.path.startsWith("/build?"));
@@ -83,7 +83,7 @@ describe("artifact build step user switching", () => {
     },
   );
 
-  test.each([undefined, ""])("keeps the pre-change root scaffold bytes for Config.User %s", async (user) => {
+  test.each([undefined, ""])("omits USER instructions when Config.User is %s", async (user) => {
     // Given
     const capture = recordingRequest(user);
     // When
@@ -91,7 +91,7 @@ describe("artifact build step user switching", () => {
     // Then
     expect(await capture.dockerfiles()).toEqual([
       "FROM debian:12\n",
-      `FROM ${baseTag}\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\n`,
+      `FROM ${baseTag}\nRUN mkdir -p /opt/app/cache\n`,
     ]);
   });
 
@@ -118,7 +118,7 @@ describe("artifact build step user switching", () => {
         `GET /images/${tag}/json`,
       ]);
       expect((await capture.dockerfiles())[1]).toBe(
-        `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER 1001:1002\n`,
+        `FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER 1001:1002\n`,
       );
     } finally {
       await rm(context, { recursive: true, force: true });

@@ -1,29 +1,36 @@
-import { isIP } from "node:net";
-import { Schema } from "effect";
-import type { DirectHttpTransport } from "./direct-http.ts";
-import { type ResolvedNetworkTrust, fetchInitForNetwork, shouldBypassProxy } from "./network-trust.ts";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { RedirectError } from "@lando/sdk/errors";
+import { applyConnectionTarget } from "./connection-target.ts";
+import { type DirectHttpTransport, dialPinnedAddresses } from "./direct-http.ts";
+import {
+  type ResolvedNetworkTrust,
+  fetchInitForNetwork,
+  resolveNetworkTrustPlan,
+  shouldBypassProxy,
+} from "./network-trust.ts";
 import type { RequestPolicyShape } from "./policy.ts";
+import {
+  type HopLocality,
+  initialRedirectLocality,
+  localityFromConnectedAddress,
+  resolveInitialHop,
+  validateRedirectHop,
+} from "./redirect-policy.ts";
+import { parseRedirectTarget, prepareRedirectRequest } from "./redirect-request.ts";
 
 export interface HttpTransports {
   readonly fetch: (input: string | URL | Request, init?: BunFetchRequestInit) => Promise<Response>;
   readonly direct: DirectHttpTransport;
+  readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
+  readonly pinDirectRedirects?: boolean;
 }
-
-class RedirectError extends Schema.TaggedError<RedirectError>()("RedirectError", {
-  message: Schema.String,
-  urlOrigin: Schema.String,
-  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-}) {}
-
-class ConnectionTargetError extends Schema.TaggedError<ConnectionTargetError>()("ConnectionTargetError", {
-  message: Schema.String,
-  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-}) {}
 
 interface RequestNetwork {
   readonly transports: HttpTransports;
   readonly trust: ResolvedNetworkTrust | undefined;
   readonly systemCaPems: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
   /** Development CA merged only into local HTTPS hops. Does not change proxy policy. */
   readonly localCa?: {
     readonly pem: string;
@@ -40,6 +47,9 @@ export interface NetworkRequest {
   readonly connectionTarget?: RequestPolicyShape["connectionTarget"];
 }
 
+const defaultLookup = async (hostname: string): Promise<ReadonlyArray<string>> =>
+  (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
+
 export const requestWithNetworkTrust = async (
   request: NetworkRequest,
   network: RequestNetwork,
@@ -49,25 +59,19 @@ export const requestWithNetworkTrust = async (
   let method = request.method ?? "GET";
   const headers = new Headers(request.headers);
   const target = request.connectionTarget;
-  if (target !== undefined) {
-    if (
-      isIP(target.address) === 0 ||
-      (url.protocol !== "http:" && url.protocol !== "https:") ||
-      url.origin !== target.origin ||
-      url.username !== "" ||
-      url.password !== "" ||
-      (headers.has("host") && headers.get("host") !== url.host)
-    )
-      throw new ConnectionTargetError({
-        message: "Invalid connection target or conflicting authority",
-        remediation:
-          "Provide a connection target whose origin matches the request URL and does not set a conflicting Host header.",
-      });
-    headers.set("host", url.host);
-  }
+  applyConnectionTarget(url, headers, target);
   let body = request.body;
   const { trust, transports, systemCaPems, localCa } = network;
-  const startsLoopback = shouldBypassProxy(url.href, []);
+  const lookup = network.lookup ?? transports.lookup ?? defaultLookup;
+  const env = network.env ?? process.env;
+  const bareProxyTrust: ResolvedNetworkTrust | undefined =
+    trust === undefined
+      ? {
+          proxy: resolveNetworkTrustPlan({}, { ...env, LANDO_NETWORK_CA_CERTS: undefined }).proxy,
+          caPems: [],
+          trustHost: true,
+        }
+      : undefined;
   const defaultCa = process.platform === "win32" && systemCaPems.length > 0 ? systemCaPems : undefined;
   const extraPem = (hop: URL): readonly string[] =>
     hop.protocol === "https:" && localCa !== undefined && localCa.isLocalHost(hop.hostname)
@@ -89,36 +93,96 @@ export const requestWithNetworkTrust = async (
     if (hopTrust.trustHost && hopTrust.caPems.length === 0) return undefined;
     return hopTrust.trustHost ? [...systemCaPems, ...hopTrust.caPems] : hopTrust.caPems;
   };
+  const effectiveProxy = (hop: URL, hopTrust: ResolvedNetworkTrust | undefined): boolean => {
+    const proxyTrust = hopTrust ?? bareProxyTrust;
+    if (proxyTrust === undefined) return false;
+    const proxy = fetchInitForNetwork(hop.href, proxyTrust, systemCaPems).proxy;
+    return proxy !== false && proxy !== undefined;
+  };
+  const canResolveDirectHost =
+    transports.pinDirectRedirects === true || network.lookup !== undefined || transports.lookup !== undefined;
+  const resolveInitialLocality =
+    request.redirect !== "manual" &&
+    request.redirect !== "error" &&
+    target === undefined &&
+    !effectiveProxy(url, trustFor(url)) &&
+    canResolveDirectHost;
+  let hopLocality: HopLocality;
+  let previousLocality: HopLocality;
+  let hopAllowlistedMirror = false;
+  let pinnedAddresses: ReadonlyArray<string> | undefined;
+  if (resolveInitialLocality) {
+    const initial = await resolveInitialHop({
+      hostname: url.hostname,
+      lookup,
+      pinDirectRedirects: transports.pinDirectRedirects === true,
+    });
+    signal.throwIfAborted();
+    hopLocality = initial.locality;
+    previousLocality = hopLocality;
+    pinnedAddresses = initial.pinnedAddresses;
+  } else {
+    hopLocality = initialRedirectLocality(url.hostname);
+    previousLocality = hopLocality;
+  }
 
   for (let redirects = 0; ; redirects += 1) {
     signal.throwIfAborted();
     const hopTrust = trustFor(url);
     const bareCa = bareCaFor(url);
+    const resolvedBareProxy =
+      bareProxyTrust === undefined
+        ? undefined
+        : fetchInitForNetwork(url.href, bareProxyTrust, systemCaPems).proxy;
+    const bareProxy =
+      typeof resolvedBareProxy === "object"
+        ? resolvedBareProxy
+        : shouldBypassProxy(url.href, []) || redirects > 0
+          ? (false as const)
+          : undefined;
     const init: BunFetchRequestInit =
       hopTrust === undefined
         ? {
-            ...(shouldBypassProxy(url.href, []) ? { proxy: false as const } : {}),
+            ...(bareProxy === undefined ? {} : { proxy: bareProxy }),
             ...(bareCa === undefined ? {} : { tls: { ca: [...bareCa] } }),
           }
         : fetchInitForNetwork(url.href, hopTrust, systemCaPems);
-    const response =
-      target !== undefined
-        ? await transports.direct(url, {
-            method,
-            headers,
-            signal,
-            ca: caFor(url),
-            body,
-            connectionAddress: target.address,
-          })
-        : await transports.fetch(url.href, {
-            method,
-            headers,
-            signal,
-            redirect: "manual",
-            body,
-            ...init,
-          });
+    let response: Response;
+    if (target !== undefined) {
+      response = await transports.direct(url, {
+        method,
+        headers,
+        signal,
+        ca: caFor(url),
+        body,
+        connectionAddress: target.address,
+      });
+    } else if (pinnedAddresses !== undefined && transports.pinDirectRedirects === true) {
+      const dialed = await dialPinnedAddresses(transports.direct, url, {
+        method,
+        headers,
+        signal,
+        ca: caFor(url),
+        body,
+        addresses: pinnedAddresses,
+      });
+      response = dialed.response;
+      hopLocality =
+        dialed.connectedAddress === undefined
+          ? "public"
+          : redirects === 0
+            ? initialRedirectLocality(dialed.connectedAddress)
+            : localityFromConnectedAddress(previousLocality, dialed.connectedAddress, hopAllowlistedMirror);
+    } else {
+      response = await transports.fetch(url.href, {
+        method,
+        headers,
+        signal,
+        redirect: "manual",
+        body,
+        ...init,
+      });
+    }
     const location = response.headers.get("location");
     if (
       ![301, 302, 303, 307, 308].includes(response.status) ||
@@ -130,66 +194,39 @@ export const requestWithNetworkTrust = async (
     }
     await response.body?.cancel();
     if (request.redirect === "error" || redirects === 20) {
+      const policyDenied = request.redirect === "error";
       throw new RedirectError({
-        message: request.redirect === "error" ? "redirect forbidden by request policy" : "too many redirects",
+        reason: policyDenied ? "policy" : "too-many",
+        message: policyDenied ? "redirect forbidden by request policy" : "too many redirects",
         urlOrigin: url.origin,
-        remediation:
-          request.redirect === "error"
-            ? "Set redirect to follow or manual if redirects are expected for this request policy."
-            : "Break the redirect loop at the origin or set redirect to manual so the client stops following Location hops.",
+        remediation: policyDenied
+          ? "Set redirect to follow or manual if redirects are expected for this request policy."
+          : "Break the redirect loop at the origin or set redirect to manual so the client stops following Location hops.",
       });
     }
-    const next = new URL(location, url);
-    if (
-      (next.protocol !== "http:" && next.protocol !== "https:") ||
-      next.username !== "" ||
-      next.password !== ""
-    ) {
-      throw new RedirectError({
-        message: "unsupported redirect target",
-        urlOrigin: url.origin,
-        remediation: "Use an http(s) Location without embedded credentials for redirect targets.",
-      });
-    }
-    if (url.protocol === "https:" && next.protocol === "http:") {
-      throw new RedirectError({
-        message: "redirect from https to plain http forbidden",
-        urlOrigin: url.origin,
-        remediation:
-          "Fix the origin so it redirects to an https:// location, or request the final https:// URL directly.",
-      });
-    }
-    if (!startsLoopback && shouldBypassProxy(next.href, [])) {
-      throw new RedirectError({
-        message: "remote redirect to loopback forbidden",
-        urlOrigin: url.origin,
-        remediation:
-          "Request the local endpoint directly rather than following a remote Location to loopback.",
-      });
-    }
-    headers.delete("host");
-    headers.delete("proxy-authorization");
-    if (url.origin !== next.origin) {
-      headers.delete("authorization");
-      headers.delete("cookie");
-      headers.delete("cookie2");
-    }
-    if (
-      ((response.status === 301 || response.status === 302) && method === "POST") ||
-      (response.status === 303 && method !== "HEAD" && method !== "GET")
-    ) {
-      method = "GET";
-      body = undefined;
-      for (const name of [
-        "content-length",
-        "content-type",
-        "content-encoding",
-        "content-language",
-        "content-location",
-      ]) {
-        headers.delete(name);
-      }
-    }
+    const next = parseRedirectTarget(location, url);
+    const decision = await validateRedirectHop({
+      currentLocality: hopLocality,
+      redirectingOrigin: url.origin,
+      next,
+      trust,
+      proxied: effectiveProxy(next, trustFor(next)),
+      lookup: canResolveDirectHost ? lookup : undefined,
+    });
+    previousLocality = hopLocality;
+    hopLocality = decision.locality;
+    hopAllowlistedMirror = decision.allowlistedMirror;
+    pinnedAddresses = decision.pinnedAddresses;
+    const nextRequest = prepareRedirectRequest({
+      status: response.status,
+      method,
+      body,
+      headers,
+      current: url,
+      next,
+    });
+    method = nextRequest.method;
+    body = nextRequest.body;
     url = next;
   }
 };

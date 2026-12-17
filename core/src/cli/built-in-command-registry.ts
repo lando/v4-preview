@@ -8,7 +8,6 @@ import {
 import {
   CommandRegistrationError,
   type LandoCommandSpec,
-  embeddingExemptErrorForMeta,
   notImplementedErrorForMeta,
 } from "./spec/command-spec";
 
@@ -114,6 +113,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:shell": () => loadAppExec().then((m) => m.appShellSpec),
   "app:ssh": () => loadAppExec().then((m) => m.sshSpec),
   "app:start": () => loadAppLifecycle().then((m) => m.startSpec),
+  "app:trust": () => import("./command-specs/app-trust").then((m) => m.appTrustSpec),
   "app:stop": () => loadAppLifecycle().then((m) => m.stopSpec),
   "app:storage:list": () => loadAppStorage().then((m) => m.storageListSpec),
   "app:storage:prune": () => loadAppStorage().then((m) => m.storagePruneSpec),
@@ -160,7 +160,6 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "meta:plugin:add": () => loadMetaPlugin().then((m) => m.pluginAddSpec),
   "meta:plugin:build": () => loadMetaPlugin().then((m) => m.pluginBuildSpec),
   "meta:plugin:link": () => loadMetaPlugin().then((m) => m.pluginLinkSpec),
-  "meta:plugin:new": () => loadMetaPlugin().then((m) => m.pluginNewSpec),
   "meta:plugin:publish": () => loadMetaPlugin().then((m) => m.pluginPublishSpec),
   "meta:plugin:remove": () => loadMetaPlugin().then((m) => m.pluginRemoveSpec),
   "meta:plugin:test": () => loadMetaPlugin().then((m) => m.pluginTestSpec),
@@ -229,11 +228,6 @@ export const isBuiltInCommandImplemented = (commandId: string): boolean => {
 export const resolveBuiltInCommand = (token: string | undefined): BuiltInCommandEntry | undefined =>
   token === undefined ? undefined : builtInCommandIndex.byToken.get(token);
 
-export const loadBuiltInCommandSpec = (commandId: string): Promise<LandoCommandSpec | undefined> => {
-  const entry = builtInCommandCatalog[commandId];
-  return entry === undefined ? Promise.resolve(undefined) : entry.load();
-};
-
 export const loadAllBuiltInCommandSpecs = (): Promise<
   ReadonlyArray<{ readonly entry: BuiltInCommandEntry; readonly spec: LandoCommandSpec }>
 > => Promise.all(builtInCommandEntries.map(async (entry) => ({ entry, spec: await entry.load() })));
@@ -275,6 +269,3 @@ export const notImplementedErrorForCommand = (commandId: string): NotImplemented
       })
     : notImplementedErrorForMeta(entry.meta);
 };
-
-export const embeddingExemptErrorForCommand = (entry: BuiltInCommandEntry): NotImplementedError =>
-  embeddingExemptErrorForMeta(entry.meta);

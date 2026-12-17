@@ -7,6 +7,7 @@ import {
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema, absurd } from "effect";
 import { addEnvRecord, serviceFeatureApply, serviceFeatureValidateEffective } from "./_feature-helpers.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
 import {
   assertListenerConfig,
   imageAuthority,
@@ -23,7 +24,7 @@ import {
 } from "./apache.ts";
 import { generatedHttpsEndpoint, nativeTlsEligible, nativeTlsListener } from "./apache-native-tls.ts";
 import { PHP_SECURITY_SUPPORT_THROUGH, SUPPORTED_PHP_VERSIONS } from "./default-images.ts";
-import { landoErrorPagesBuildStep } from "./http-errors.ts";
+import { landoErrorPageFiles } from "./http-errors.ts";
 import { phpBaselineBuildStep } from "./php-baseline.ts";
 import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
@@ -102,7 +103,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
       if (policy.processAuthority === "lando") {
         const nativeTls = nativeTlsEligible({ owned: true, config: service });
         ctx.addBuildStep(apacheDefaultSiteRemovalBuildStep());
-        ctx.addBuildStep(landoErrorPagesBuildStep());
+        addInlineFileMounts(ctx, landoErrorPageFiles());
         if (mode.authoredApachePort !== undefined)
           ctx.addBuildStep(apacheListenBuildStep(DEBIAN_APACHE_PORTS_CONF_PATH));
         if (nativeTls) ctx.addBuildStep(apacheDebianSslBuildStep());

@@ -9,6 +9,7 @@ import { compileInspectedAppCommands } from "../../src/cache/command-compiler.ts
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "../../src/cache/command-index.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import { provenanceIn } from "../provenance-support.ts";
 import { app } from "./fixtures/command-index-codec.ts";
 
@@ -25,13 +26,16 @@ test("uses real TypeScript and include sources for disabled commands without inv
     );
     await writeFile(included, "tooling:\n  included: false\n");
     const loaded = await Effect.runPromise(
-      loadLandofileLayers(root, file).pipe(Effect.provide(makeTestStateStore().layer)),
+      loadLandofileLayers(root, file).pipe(
+        Effect.provide(approvedTypeScriptFixture(root)),
+        Effect.provide(makeTestStateStore().layer),
+      ),
     );
     const entries = compileInspectedAppCommands({
       landofile: loaded.document,
       provenance: provenanceIn(loaded),
       sourcePath: file,
-      inspection: { scripts: [], problems: [], files: [] },
+      inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
       redact,
     });
     expect(
@@ -46,7 +50,7 @@ test("uses real TypeScript and include sources for disabled commands without inv
     const [unknown] = compileInspectedAppCommands({
       landofile: { tooling: { broken: { wrapper: true, flags: { value: {} } } } },
       sourcePath: file,
-      inspection: { scripts: [], problems: [], files: [] },
+      inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
       redact,
     });
     expect(unknown?.diagnostic).toMatchObject({ source: { path: file, task: "broken" } });
@@ -61,7 +65,7 @@ const compile = (task: ToolingTaskShape) =>
   compileInspectedAppCommands({
     landofile: { tooling: { broken: task, healthy: { cmd: "echo healthy" } } },
     internalToolingTasks: ["broken"],
-    inspection: { scripts: [], problems: [], files: [] },
+    inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
     sourcePath: "command-tooling-isolation test",
     redact,
   });
@@ -114,7 +118,7 @@ test("redacts normalization diagnostics before UTF-8 bounds (#2325)", () => {
         },
       },
     },
-    inspection: { scripts: [], problems: [], files: [] },
+    inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
     sourcePath: "command-tooling-isolation test",
     redact: createRedactor("secrets", { values: [secret] }).redactString,
   });
@@ -140,7 +144,7 @@ test("retains bounded structured issues, related sources and omitted counts thro
         },
       },
     },
-    inspection: { scripts: [], problems: [], files: [] },
+    inspection: { discoveredPaths: [], scripts: [], problems: [], files: [] },
     sourcePath: "command-tooling-isolation test",
     toolingSource: () => ({
       path: `/app/${secret}/tasks.yml`,

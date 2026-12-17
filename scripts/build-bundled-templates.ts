@@ -41,6 +41,7 @@ for (const dir of await list(root)) {
   const compiled = compileTemplateSource(
     await readFile(manifest, "utf8"),
     (await exists(join(directory, "files"))) !== undefined,
+    "bundled",
   );
   if (Result.isFailure(compiled)) throw new Error(`${dir.name}: ${compiled.failure.message}`);
   const { valueBatches, ...source } = compiled.success;

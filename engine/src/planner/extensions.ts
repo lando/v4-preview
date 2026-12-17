@@ -116,6 +116,7 @@ export const toAppFeatureDraft = ({
   const storageOwnership = readStorageOwnership(serviceFeatureExtension(servicePlan.extensions)?.dataTrees);
   if (storageOwnership instanceof ServiceFeatureError) return storageOwnership;
   const appMount = serviceAppMount(servicePlan);
+  const { derivedFrom: _derivedFrom, ...provenance } = serviceResolution.metadata ?? {};
   return {
     name: servicePlan.name,
     serviceName: name,
@@ -174,7 +175,7 @@ export const toAppFeatureDraft = ({
     endpoints: servicePlan.endpoints.map((endpoint) => ({ ...endpoint })),
     dependsOn: servicePlan.dependsOn.map((dependency) => ({ ...dependency })),
     hostAliases: servicePlan.hostAliases.map((alias) => ({ ...alias })),
-    ...(serviceResolution.metadata === undefined ? {} : { provenance: serviceResolution.metadata }),
+    ...(serviceResolution.metadata === undefined ? {} : { provenance }),
   };
 };
 

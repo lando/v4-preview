@@ -12,6 +12,7 @@ import type { LandofileRuntimePorts } from "./ports.ts";
 const includeKind = (kind: SourceAcquisitionError["kind"]): LandofileIncludeError["kind"] => {
   switch (kind) {
     case "offline-miss":
+      return kind;
     case "not-found":
     case "version-not-found":
     case "invalid-locator":

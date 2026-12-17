@@ -1,6 +1,6 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import { Result } from "effect";
 import { type ValueType, parseTypedValue } from "./value-parse";
 
 export type { ValueType } from "./value-parse";
@@ -38,15 +38,3 @@ export const writeValidationErrorFromIssues = (input: {
     remediation:
       input.remediation ?? "Fix the reported issue(s), then retry the write. The file was left unchanged.",
   });
-
-export const ConfigWriteResultFields = {
-  subcommand: Schema.optionalKey(Schema.String),
-  key: Schema.optionalKey(Schema.String),
-  value: Schema.optionalKey(Schema.Unknown),
-  path: Schema.optionalKey(Schema.String),
-  changed: Schema.optionalKey(Schema.Boolean),
-  dryRun: Schema.optionalKey(Schema.Boolean),
-  valid: Schema.optionalKey(Schema.Boolean),
-  issues: Schema.optionalKey(Schema.Array(Schema.String)),
-  filePath: Schema.optionalKey(Schema.String),
-} as const;

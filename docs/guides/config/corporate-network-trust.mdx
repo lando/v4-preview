@@ -99,12 +99,8 @@ not replace either injection flag.
 
 ## Runtime CA environment
 
-When a `type: lando` service receives one or more injected CAs, each host PEM is mounted read-only
-under `/usr/local/share/ca-certificates`. The runtime trust paths stay fixed before and after the
-service image is rebuilt. The [`lando.boot` scaffold](../services/lando-boot-scaffold.mdx) emits a
-provider-neutral, artifact-phase intent for the shared `/etc/lando/certs` directory; `lando.security`
-also creates that directory itself before it writes its CA bundle there, so the bundle path below is
-independent of `lando.boot`'s realization state:
+When a `type: lando` service receives injected CAs, Lando mounts each host PEM read-only under
+`/usr/local/share/ca-certificates` and sets these variables. The paths stay the same after a rebuild:
 
 ```text
 NODE_EXTRA_CA_CERTS=/etc/lando/certs/ca-bundle.pem
@@ -252,6 +248,42 @@ command output, events, and saved build output. That covers `HTTP_PROXY`, `HTTPS
 and `FTP_PROXY` in service environment and build args, and your host's own proxy variables. The host
 and port stay readable. See [What is masked](../services/php-build-failures.mdx#what-is-masked).
 
+## Control outbound redirects and download retries
+
+Lando's outbound HTTP client checks every followed redirect hop before connecting. Direct requests
+to local or private addresses work as written, but redirects from a remote origin fail with
+`RedirectError` when the target resolves to loopback (`localhost`, `*.localhost`, `127.0.0.0/8`,
+`0.0.0.0/8`, `::1`, `::`) or link-local ranges (`169.254.0.0/16`, `fe80::/10`), whether written
+literally or returned by DNS. Direct redirect hops pin their connection to the validated address so
+a later DNS change cannot redirect the dial.
+
+Redirects from a public origin to private network ranges (`10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7`) are refused by default too. If a remote download
+redirects to a trusted internal mirror, list that mirror's exact hostname or IP literal under
+`network.redirects.allowPrivateHosts` in global config:
+
+```yaml
+network:
+  redirects:
+    allowPrivateHosts:
+      - "mirror.corp.internal"
+```
+
+Wildcards, schemes, ports, and paths are rejected, `noProxy` does not authorize private redirects,
+and loopback and link-local targets stay forbidden even if listed. Allowing a mirror covers only
+that hop; if the mirror redirects to another unlisted private host, Lando refuses the next hop.
+When a redirect hop goes through a configured HTTP(S) proxy, Lando enforces literal loopback,
+link-local, and private checks locally and leaves hostname resolution and IP filtering to the
+proxy without issuing host DNS queries.
+
+During online acquisition commands such as `lando setup`, `lando init`, and `lando update`,
+artifact downloads retry transient origin failures (`408`, `429`, and status codes `500` and above
+except `501`, `505`, and `511`, including nonstandard server responses such as `520` and `618`).
+HTTP `511` reports that your network requires portal authentication instead of advising you to
+wait, and non-retried status codes do not suggest waiting. Redirect refusals are never retried, and
+`lando setup` reports the refusal's own message and remediation, which for a private target names
+`network.redirects.allowPrivateHosts`.
+
 Confirm the opt-out is valid config before you start the app.
 
 <Guide>
@@ -263,6 +295,17 @@ Confirm the opt-out is valid config before you start the app.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkCa\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkProxy\":\\s*false" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="redirect-allowlist-config" render={false} reason="Verify network.redirects.allowPrivateHosts accepts exact hosts and rejects wildcards">
+    <Step name="accept-exact-private-host">
+      <Run command={`lando config set network.redirects.allowPrivateHosts '["mirror.corp.internal"]' --dry-run --format=json`} />
+      <Verify command={`lando config set network.redirects.allowPrivateHosts '["mirror.corp.internal"]' --dry-run --format=json`} expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="reject-wildcard-private-host">
+      <Run command={`lando config set network.redirects.allowPrivateHosts '["*.corp.internal"]' --dry-run --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "allowPrivateHosts" }} />
     </Step>
   </Scenario>
 

@@ -141,6 +141,8 @@ export interface RunCompiledCommandOptions<A, R> {
   readonly payloadStdout?: boolean;
   readonly io?: RendererIO;
   readonly context?: CliInvocationContext;
+  /** Observes the exit status; defaults to the context's own. */
+  readonly setExitCode?: (code: number) => void;
   readonly runtimeForBootstrap?: CompiledRuntimeFactory;
   readonly tracer?: Tracer.Tracer;
   readonly signal?: AbortSignal;
@@ -163,7 +165,9 @@ export const runCompiledCommand = <A, E, R, RE>(
     options.preCommand === true ||
     options.customRuntime === true ||
     spec?.bootstrap === undefined ||
-    spec.skipBootstrapPromotion === true
+    spec.skipBootstrapPromotion === true ||
+    // Promotion builds the `commands` tier, which discovers the app in the directory.
+    spec.appIndependent === true
       ? runtime
       : resolveCompiledCommandRuntime(
           commandId,
@@ -216,6 +220,7 @@ export const runCompiledCommand = <A, E, R, RE>(
         ? { failureExitCode: () => 2 }
         : {}),
     ...(options.io === undefined ? {} : { io: options.io }),
+    ...(options.setExitCode === undefined ? {} : { setExitCode: options.setExitCode }),
     ...(options.payloadStdout === true ? { payloadStdout: true } : {}),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.tracer === undefined ? {} : { tracer: options.tracer }),

@@ -1,6 +1,6 @@
 import { type ExpressionNode, type ExpressionTemplate, expressionScopeMembers } from "@lando/sdk/expressions";
+import { readsServiceUrl } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite, ToolingTaskShape } from "@lando/sdk/schema";
-import { readsServiceUrl } from "./service-url-reads.ts";
 
 export const dynamicToolingNames = (task: ToolingTaskShape): ReadonlySet<string> =>
   new Set(

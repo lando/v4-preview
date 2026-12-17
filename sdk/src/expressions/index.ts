@@ -22,5 +22,6 @@ export {
   containsExpressionOpener,
   parseExpression,
   parseExpressionEither,
+  parseLandofileValueEither,
 } from "./parser.ts";
 export * from "./scopes.ts";

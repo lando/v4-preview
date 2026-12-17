@@ -1,7 +1,11 @@
 import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compiler";
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
 import { type CommandAliasPolicy, mergeCommandAliasPolicies } from "@lando/engine/commands/alias-policy";
-import { aliasDisabledByPolicy, resolveCommandNamespace } from "@lando/engine/commands/ownership";
+import {
+  type TokenOwnership,
+  aliasDisabledByPolicy,
+  resolveCommandNamespace,
+} from "@lando/engine/commands/ownership";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
@@ -135,6 +139,23 @@ export const lastKnownOwnership = (
   return { globalBuiltIn };
 };
 
+/** A reserved or fixed built-in alias has the same owner under every alias policy. */
+export const fixedBuiltInRoute = (
+  token: string,
+  match: TokenOwnership = builtInCommandNamespace().lookup(token),
+): Extract<ToolingRoute, { readonly _tag: "built-in" }> | undefined => {
+  if (match.kind !== "command" || (match.spelling !== "reserved" && match.spelling !== "fixed"))
+    return undefined;
+  const entry = resolveBuiltInCommand(match.owner.id);
+  if (entry === undefined) return undefined;
+  return {
+    _tag: "built-in",
+    commandId: entry.id,
+    entry,
+    resolution: tokenResolution(token, match, undefined),
+  };
+};
+
 export const resolveToolingRoute = Effect.fnUntraced(function* (
   token: string | undefined,
   options: ResolveToolingRouteOptions = {},
@@ -159,17 +180,8 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   // for `app:start`) are their built-in's under every alias policy, so they route before any app
   // discovery, index read, or Landofile read.
   const unmovable = builtInCommandNamespace().lookup(token);
-  const unmovableBuiltIn =
-    unmovable.kind === "command" && (unmovable.spelling === "reserved" || unmovable.spelling === "fixed")
-      ? resolveBuiltInCommand(unmovable.owner.id)
-      : undefined;
-  if (unmovable.kind === "command" && unmovableBuiltIn !== undefined)
-    return {
-      _tag: "built-in",
-      commandId: unmovableBuiltIn.id,
-      entry: unmovableBuiltIn,
-      resolution: tokenResolution(token, unmovable, undefined),
-    } as const;
+  const fixed = fixedBuiltInRoute(token, unmovable);
+  if (fixed !== undefined) return fixed;
   // A reserved name no registered built-in answers (an unknown `scratch:*`) is nobody's.
   if (unmovable.kind === "reserved" && unmovable.reason === "reserved-name")
     return { _tag: "not-tooling" } as const;

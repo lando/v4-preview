@@ -51,7 +51,11 @@ import {
   prepareEphemeralServiceRun,
   scratchLabelsForPlan,
 } from "./podman/bring-up.ts";
-import { discoverLabeledContainers, mergeDiscoveredContainers } from "./podman/discover.ts";
+import {
+  discoverLabeledContainers,
+  mergeDiscoveredContainers,
+  observeUnplannedContainer,
+} from "./podman/discover.ts";
 import { exec, execStream } from "./podman/exec.ts";
 import { inspect } from "./podman/inspect.ts";
 import { containerConsoleLogs, logs } from "./podman/logs.ts";
@@ -612,7 +616,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   };
 };
 
-/** Planned-service inspects are independent reads; bound how many reach the engine at once. */
+/** Inventory inspects are independent reads; bound how many reach the engine at once. */
 const INVENTORY_INSPECT_CONCURRENCY = 8;
 
 export interface ListAppliedPlanServicesOptions {
@@ -649,17 +653,27 @@ export const makeAppliedPlanServiceList = (
       { concurrency: INVENTORY_INSPECT_CONCURRENCY },
     );
 
-    const shouldDiscover =
-      filter.includeUnplanned === true || (options.probeWhenEmpty === true && snapshots.length === 0);
-    const merged = shouldDiscover
-      ? yield* discoverLabeledContainers(options.api, options.ctx).pipe(
-          Effect.map((discovered) =>
-            filter.includeUnplanned === true
-              ? mergeDiscoveredContainers(snapshots, discovered, filter.includeScratch === true)
-              : snapshots,
-          ),
-        )
-      : snapshots;
+    if (filter.includeUnplanned !== true) {
+      // Discovering only surfaces an unreachable engine; its rows are not reported.
+      if (options.probeWhenEmpty === true && snapshots.length === 0) {
+        yield* discoverLabeledContainers(options.api, options.ctx);
+      }
+      return snapshots;
+    }
 
-    return filter.app === undefined ? merged : merged.filter((snapshot) => snapshot.app === filter.app);
+    const discovered = yield* discoverLabeledContainers(options.api, options.ctx);
+    const merged = mergeDiscoveredContainers(snapshots, discovered, filter.includeScratch === true);
+    const plannedIds = new Set(snapshots.flatMap((snapshot) => snapshot.containerId ?? []));
+    const scoped =
+      filter.app === undefined ? merged : merged.filter((snapshot) => snapshot.app === filter.app);
+    return yield* Effect.forEach(
+      scoped,
+      (snapshot) => {
+        const { containerId } = snapshot;
+        return containerId === undefined || plannedIds.has(containerId)
+          ? Effect.succeed(snapshot)
+          : observeUnplannedContainer(options.api, options.ctx, { ...snapshot, containerId });
+      },
+      { concurrency: INVENTORY_INSPECT_CONCURRENCY },
+    );
   });

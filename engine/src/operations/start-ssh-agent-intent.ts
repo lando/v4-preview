@@ -5,6 +5,8 @@ import { resolveStartAgentIntent } from "./start-agent-intent.ts";
 
 export const resolveStartSshAgentIntent = resolveStartAgentIntent({
   label: "SSH",
+  agent: "ssh",
+  usesHost: (intent) => intent.mode === "host",
   error: SshAgentTransportError,
   eligibleServices: sshAgentEligibleServices,
   planExtension: sshAgentPlanExtension,

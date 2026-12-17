@@ -123,7 +123,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. The rec
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"uvicorn\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"pip\":\\s*\\{[^}]*\"cmds\":\\s*\\[\\s*\"pip\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uvicorn\":\\s*\\{[^}]*\"cmds\":\\s*\\[\\s*\"uvicorn\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ services\\.database\\.creds\\.password \\}\\}@database:5432/\\{\\{ services\\.database\\.creds\\.database \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ url\\.encodeComponent\\(services\\.database\\.creds\\.password\\) \\}\\}@database:\\{\\{ services\\.database\\.port \\}\\}/\\{\\{ services\\.database\\.creds\\.database \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"redis://cache:6379/0\"" } }} />
     </Step>
     <Step name="plan">
@@ -167,7 +167,7 @@ lando info
 | Database | app name (here `fastapi-demo`) | n/a |
 | User | `lando` | n/a (no auth) |
 | Password | `lando`; another service reads `{{ services.database.creds.password }}` | n/a |
-| Port | `5432` | `6379` |
+| Default port | `5432` | `6379` |
 
 Put host `database` in your SQLAlchemy / psycopg DSN, not `127.0.0.1` or `localhost`. Redis is host `cache` on `6379` with no password.
 
@@ -179,18 +179,18 @@ The recipe doesn't set connection URLs on `web`. Add `environment` under `servic
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
       REDIS_URL: redis://cache:6379/0
 ```
 
-The password never lands in your Landofile, and the URL follows an authored `creds:` block. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials). Start so `web` picks them up, then check what it got:
+The URL follows the `database` service's `creds:` and `port:` settings without putting the password in a committed file. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why the URL encodes the password. Start so `web` picks up the URLs, then check what it got:
 
 ```sh
 lando start
 lando exec web -- printenv DATABASE_URL REDIS_URL
 ```
 
-Lando masks the credentials in what it prints, so `DATABASE_URL` shows as `postgresql://[redacted]@database:5432/fastapi-demo`. FastAPI inside `web` gets the real value. `lando info` redacts the password too.
+Lando masks the credentials in what it prints. With the defaults, `DATABASE_URL` shows as `postgresql://[redacted]@database:5432/fastapi-demo`. FastAPI inside `web` gets the real value.
 
 psycopg takes `DATABASE_URL` as is. SQLAlchemy with psycopg 3 wants the `postgresql+psycopg://` scheme.
 

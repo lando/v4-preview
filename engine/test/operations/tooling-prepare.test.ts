@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
@@ -9,15 +12,13 @@ import {
   type ToolingInvocationInput,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
-import { ProcessRunner, RuntimeProviderRegistry, ShellRunner, ToolingEngine } from "@lando/sdk/services";
+import { RuntimeProviderRegistry, ShellRunner, StreamFrameSink, ToolingEngine } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
-import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("prepare"),
@@ -27,26 +28,58 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   services: {},
 });
 
+const literalInput = "two words [literal]";
+
+const fixtureShell = ShellRunner.of({
+  exec: Effect.fnUntraced(function* (command, options) {
+    const sink = yield* Effect.serviceOption(StreamFrameSink);
+    if (sink._tag === "None") return yield* Effect.die("Missing tooling output fixture");
+    const emit = (stream: "stdout" | "stderr", text: string) =>
+      sink.value.emit({ _tag: stream, kind: "bytes", chunk: new TextEncoder().encode(text) });
+    let exitCode = 0;
+    switch (command) {
+      case "printf opaque-sensitive-value":
+        yield* emit("stdout", "opaque-sensitive-value");
+        break;
+      case "printf opaque-sensitive-value 1>&2; exit 7":
+        yield* emit("stderr", "opaque-sensitive-value");
+        exitCode = 7;
+        break;
+      case "printf unknown-secret 1>&2; exit 7":
+        yield* emit("stderr", "unknown-secret");
+        exitCode = 7;
+        break;
+      case "pwd":
+        yield* emit("stdout", options?.cwd ?? process.cwd());
+        break;
+      case `printf '%s' '${literalInput}'`:
+        yield* emit("stdout", literalInput);
+        break;
+      case "echo fixture-overflow":
+        return yield* emit("stdout", "x".repeat(65_537)).pipe(Effect.andThen(Effect.never));
+      default:
+        return yield* Effect.die("Unexpected shell command in tooling preparation fixture");
+    }
+    return { exitCode, stdout: "", stderr: "" };
+  }),
+  run: () => Effect.die("Unexpected direct shell run"),
+  runScript: () => Effect.die("Unexpected script run"),
+  interactive: () => Effect.die("Unexpected interactive shell"),
+});
+
 const run = (
   task: ToolingTaskShape,
   input: ToolingInvocationInput = { _tag: "RawArgv", argv: [] },
   currentPlan = plan,
+  shell?: typeof ShellRunner.Service,
 ) => {
-  const runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer)));
+  const root = mkdtempSync(join(tmpdir(), "lando-tooling-prepare-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const layer = Layer.mergeAll(
-    BunProcessRunner.layer,
+    shell === undefined ? approvedToolingFixture(root) : Layer.empty,
     testEnvironmentResolverLayer,
     Layer.succeed(RedactionService, makeRedactionService()),
-    Layer.succeed(
-      ShellRunner,
-      makeShellRunnerService(
-        () => {
-          throw new Error("unused REPL");
-        },
-        ownerOnlyFileAccess,
-        runner,
-      ),
-    ),
+    Layer.succeed(ShellRunner, shell ?? fixtureShell),
     Layer.succeed(ToolingEngine, ToolingEngine.of({ id: "unused", run: () => Effect.die("host only") })),
     Layer.succeed(
       RuntimeProviderRegistry,
@@ -58,7 +91,7 @@ const run = (
   );
   return Effect.runPromise(
     prepareToolingInvocation({
-      plan: currentPlan,
+      plan: { ...currentPlan, root: AbsolutePath.make(root) },
       options: {
         name: "probe",
         lookupKey: "probe",
@@ -261,7 +294,7 @@ test("cancels an endless producer when stdout crosses 64 KiB", async () => {
     service: ":host",
     cmd: "echo body",
     vars: {
-      X: { sh: "yes overflow" },
+      X: { sh: "echo fixture-overflow" },
     },
   });
   expect(result).toMatchObject({
@@ -272,7 +305,7 @@ test("cancels an endless producer when stdout crosses 64 KiB", async () => {
 }, 3000);
 
 test("binds declared input in var shell text before capture and consumes it once", async () => {
-  const value = "safe; echo INJECTED";
+  const value = literalInput;
   const result = await run(
     {
       service: ":host",
@@ -285,7 +318,7 @@ test("binds declared input in var shell text before capture and consumes it once
   expect(result).toMatchObject({ _tag: "Success" });
   if (result._tag === "Success")
     expect(result.success.invocations[0]?.commands).toEqual([
-      ["sh", "-c", "echo 'safe; echo INJECTED' \"$@\"", "lando-tooling"],
+      ["sh", "-c", `echo '${literalInput}' "$@"`, "lando-tooling"],
     ]);
 });
 
@@ -329,4 +362,28 @@ test("missing invocation values name the input and remediation before dynamic co
       remediation: expect.stringContaining("default()"),
     },
   });
+});
+
+test("a host variable preserves its approval refusal before any shell call", async () => {
+  let shellCalls = 0;
+  const sentry = () =>
+    Effect.sync(() => {
+      shellCalls += 1;
+      throw new Error("unexpected shell call");
+    });
+  const result = await run({ service: ":host", cmd: ":", vars: { FIXTURE: { sh: ":" } } }, undefined, plan, {
+    exec: sentry,
+    run: sentry,
+    runScript: sentry,
+    interactive: sentry,
+  });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "HostApprovalRequiredError",
+    },
+  });
+  if (result._tag === "Failure" && result.failure._tag === "HostApprovalRequiredError")
+    expect(result.failure.items).toContainEqual(expect.objectContaining({ kind: "tooling-var" }));
+  expect(shellCalls).toBe(0);
 });

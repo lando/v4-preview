@@ -26,7 +26,6 @@ import { planRecipeSupportFiles, renderRecipeSupportFiles } from "./support-file
 
 export type {
   PreparedRecipeInit,
-  PreparedRecipeOutput,
   RecipeInitPreparationRequest,
   RecipeInitPreview,
   RecipeInitReview,
@@ -190,6 +189,7 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
     answers: snapshotRecipeInitData(answers),
     status: "ready",
     outputs: Object.freeze(authorized),
+    candidateOutputs: outputs,
     messages: Object.freeze(messages),
     skippedScaffold: preview.skippedScaffold,
     conflicts: preview.conflicts,

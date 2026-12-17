@@ -22,28 +22,71 @@ const windowsPowerShellWorkerEnv = (
   return childEnv;
 };
 
-const ACL_ASSERTIONS = `
-$actual = Get-Acl -LiteralPath $path
+const aclAssertions = (inheritance: string, read = "Get-Acl -LiteralPath $path") =>
+  `
+$actual = ${read}
 $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
 if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne 1) { throw 'Private file ACL is not exclusive.' }
 $actualRule = $rules[0]
-if ($actualRule.IdentityReference.Value -ne $sid.Value -or $actualRule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $actualRule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $actualRule.IsInherited -or $actualRule.InheritanceFlags -ne [Security.AccessControl.InheritanceFlags]::None -or $actualRule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private file ACL does not grant exactly FullControl to only the current user.' }
+if ($actualRule.IdentityReference.Value -ne $sid.Value -or $actualRule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $actualRule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $actualRule.IsInherited -or $actualRule.InheritanceFlags -ne ${inheritance} -or $actualRule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private file ACL does not grant exactly FullControl to only the current user.' }
+`.trim();
+
+const ACL_ASSERTIONS = aclAssertions("[Security.AccessControl.InheritanceFlags]::None", "Read-FileAcl $path");
+
+const FILE_ACL_OPERATIONS = `
+$isCore = $PSVersionTable.PSEdition -eq 'Core'
+if ($isCore) { Add-Type -AssemblyName System.IO.FileSystem.AccessControl }
+$accessSection = [Security.AccessControl.AccessControlSections]::Access
+$specialFile = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+function Read-FileAcl([string]$path) {
+  if (([IO.File]::GetAttributes($path) -band $specialFile) -ne 0) {
+    return Get-Acl -LiteralPath $path
+  }
+  if ($isCore) {
+    return [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($path), $accessSection)
+  }
+  return [IO.File]::GetAccessControl($path, $accessSection)
+}
+function Write-FileAcl([string]$path, $acl, [IO.FileAttributes]$attributes) {
+  if (($attributes -band $specialFile) -ne 0) {
+    Set-Acl -LiteralPath $path -AclObject $acl
+  } elseif ($isCore) {
+    [IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]::new($path), $acl)
+  } else {
+    [IO.File]::SetAccessControl($path, $acl)
+  }
+}
 `.trim();
 
 export const OWNER_ONLY_FILE_ACL_BODY = `
-$acl = if ((Get-Item -LiteralPath $path -Force).PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+$attributes = [IO.File]::GetAttributes($path)
+$acl = if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
 $acl.SetAccessRuleProtection($true, $false)
 $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)
 $acl.SetAccessRule($rule)
-Set-Acl -LiteralPath $path -AclObject $acl
+Write-FileAcl $path $acl $attributes
 ${ACL_ASSERTIONS}
 `.trim();
 
 export const VERIFY_OWNER_ONLY_FILE_ACL_BODY = ACL_ASSERTIONS;
 
+const DIRECTORY_INHERITANCE =
+  "$([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)";
+const DIRECTORY_ACL_ASSERTIONS = aclAssertions(DIRECTORY_INHERITANCE);
+const DIRECTORY_ACL_BODY = `
+if (-not (Get-Item -LiteralPath $path -Force).PSIsContainer) { throw 'Expected a private directory.' }
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetAccessRuleProtection($true, $false)
+$rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, [Security.AccessControl.FileSystemRights]::FullControl, ${DIRECTORY_INHERITANCE}, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
+$acl.SetAccessRule($rule)
+Set-Acl -LiteralPath $path -AclObject $acl
+${DIRECTORY_ACL_ASSERTIONS}
+`.trim();
+
 export const OWNER_ONLY_FILE_ACL_WORKER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+${FILE_ACL_OPERATIONS}
 while (($line = [Console]::In.ReadLine()) -ne $null) {
   $id = $null
   try {
@@ -56,6 +99,11 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     if ([String]::IsNullOrWhiteSpace($id) -or [String]::IsNullOrWhiteSpace($path)) { throw 'Invalid private file request.' }
     if ($operation -eq 'enforce') {
       ${OWNER_ONLY_FILE_ACL_BODY}
+    } elseif ($operation -eq 'enforce-directory') {
+      ${DIRECTORY_ACL_BODY}
+    } elseif ($operation -eq 'verify-directory') {
+      if (-not (Get-Item -LiteralPath $path -Force).PSIsContainer) { throw 'Expected a private directory.' }
+      ${DIRECTORY_ACL_ASSERTIONS}
     } elseif ($operation -eq 'verify') {
       ${VERIFY_OWNER_ONLY_FILE_ACL_BODY}
     } else {
@@ -116,7 +164,7 @@ export interface PrivateFileAccessWorkerOptions {
   readonly powershellPath?: string;
 }
 
-type WorkerOperation = "enforce" | "verify";
+type WorkerOperation = "enforce" | "verify" | "enforce-directory" | "verify-directory";
 interface ByteReader {
   readonly read: () => Promise<{ readonly done: boolean; readonly value: Uint8Array | undefined }>;
 }
@@ -245,8 +293,10 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
   };
 
   return {
-    enforce: (path: string) => run("enforce", path),
-    verify: (path: string) => run("verify", path),
+    enforce: (path: string, kind?: "directory") =>
+      run(kind === "directory" ? "enforce-directory" : "enforce", path),
+    verify: (path: string, kind?: "directory") =>
+      run(kind === "directory" ? "verify-directory" : "verify", path),
     close: async () => {
       closed = true;
       await closeProcess();

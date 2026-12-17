@@ -114,6 +114,8 @@ Rules can't restore excluded paths. Lando rejects patterns starting with `!` and
 
 Lando reads the source app's file for every full fork, with a YAML or TypeScript Landofile and even with `--name` or `--no-local-overrides`. With `--source`, that's the app you select, not your working directory. Forks using `cwd` or `baked` isolation don't read the file.
 
+Approve the source project before a fork evaluates a TypeScript Landofile. A full fork can use that review for the copied Landofile when the copied content and resolved imports match. If the source dependencies change, review the source again before retrying.
+
 Lando reads each line exactly as written:
 
 - A line that starts with `#` is a comment, and a line with only whitespace is skipped.
@@ -301,6 +303,7 @@ expect(yield* Effect.promise(() => readFile(join(app, "payload.txt"), "utf8"))).
       <UseFixture name="fork-source-workspace" />
       <Run command="lando scratch --fork --source site --detach --format=json" capture={{ name: "scratchId", json: "handle.id" }} />
       <Verify command="lando scratch:info {{capture:scratchId}} --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"scratch-fork-source-guide-[a-f0-9]{6}\"" } }} />
+      <Verify command="lando scratch:info {{capture:scratchId}} --format=json" expect={{ stdout: { regex: "\"source\"\\s*:\\s*\\{\\s*\"kind\"\\s*:\\s*\"fork\"\\s*\\}" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -410,7 +413,7 @@ yield* Effect.promise(async () => {
     };
     await Bun.write(join(app, ".lando.yml"),
       "name: fork-plugin-" + label + "\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: " +
-      type + "\n    image: alpine:3.22\n    home: false\n");
+      type + "\n    image: alpine:3.22\n");
     await Bun.write(join(path, "package.json"), JSON.stringify({ landoPlugin: manifest }));
     await Bun.write(join(path, "index.ts"),
       'import { appendFileSync, realpathSync } from "node:fs";\nimport { Effect, Schema } from "effect";\n' +
@@ -579,8 +582,30 @@ yield* Effect.promise(async () => {
     await Bun.write(join(app, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", exports: "./index.js" }));
     await Bun.write(join(app, "node_modules", name, "index.js"), "export default " + JSON.stringify(endpoint) + ";");
   }
-  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", home: false, endpoints: [endpoint] } } };\n");
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", endpoints: [endpoint] } } };\n");
 });
+const [{ runCli }, { createBufferedRendererIO }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/cli"), import("@lando/renderer/io")]),
+);
+const approvalIO = createBufferedRendererIO();
+let approvalExit = 0;
+yield* Effect.promise(() => runCli({
+  argv: ["app:trust", "--format=json"],
+  rootUrl: "",
+  context: {
+    cwd: app,
+    env: {
+      ...process.env,
+      LANDO_USER_CONF_ROOT: join(context.testDir, "host", "config"),
+      LANDO_USER_DATA_ROOT: join(context.testDir, "host", "data"),
+      LANDO_USER_CACHE_ROOT: join(context.testDir, "host", "cache"),
+      LANDO_SYSTEM_PLUGIN_ROOT: join(context.testDir, "host", "system-plugins"),
+    },
+    io: approvalIO,
+    setExitCode: (code) => { approvalExit = code; },
+  },
+}));
+expect(approvalExit, approvalIO.stdout() + approvalIO.stderr()).toBe(0);
 const before = yield* snapshot();
 const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", "app", "--name", "carried", "--detach", "--format=json"]);
 expect(started.exitCode, started.stdout).toBe(0);
@@ -659,6 +684,8 @@ expect(kept.filter((name) => name.startsWith("scratch-ignored-"))).toEqual([]);
     <Step name="fork-with-the-file">
       <UseFixture name="fork-project-layers" />
       <Run runtime="library" displayCode={'lando scratch --fork --detach --format=json'} code={`
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const { lstat, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "fork-project-layers");
@@ -701,6 +728,8 @@ expect(yield* Effect.promise(() => readFile(join(app, policy), "utf8"))).toBe(ru
     <Step name="combine-exclusions">
       <UseFixture name="fork-project-layers" />
       <Run runtime="library" displayCode={'lando scratch --fork --source . --detach --exclude=coverage/ --format=json'} code={`
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const { lstat, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "fork-project-layers");
@@ -742,6 +771,8 @@ expect(yield* Effect.promise(() => readFile(join(app, policy), "utf8"))).toBe(ru
     <Step name="literal-characters">
       <UseFixture name="fork-project-layers" />
       <Run runtime="library" displayCode={'lando scratch --fork --detach --exclude=shard-{1..3}.json --format=json'} code={`
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const { lstat } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "fork-project-layers");
@@ -772,11 +803,33 @@ const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "typescript");
 const lexists = (path: string) => lstat(path).then(() => true, () => false);
 yield* Effect.promise(async () => {
-  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, primary: "web", services: { web: { type: "compose", image: "alpine", home: false } } };\n');
+  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, primary: "web", services: { web: { type: "compose", image: "alpine" } } };\n');
   await Bun.write(join(app, ".lando", "fork-ignore"), "generated/\n");
   await Bun.write(join(app, "generated", "big.txt"), "big");
   await Bun.write(join(app, "src", "kept.txt"), "kept");
 });
+const [{ runCli }, { createBufferedRendererIO }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/cli"), import("@lando/renderer/io")]),
+);
+const approvalIO = createBufferedRendererIO();
+let approvalExit = 0;
+yield* Effect.promise(() => runCli({
+  argv: ["app:trust", "--format=json"],
+  rootUrl: "",
+  context: {
+    cwd: app,
+    env: {
+      ...process.env,
+      LANDO_USER_CONF_ROOT: join(context.testDir, "host", "config"),
+      LANDO_USER_DATA_ROOT: join(context.testDir, "host", "data"),
+      LANDO_USER_CACHE_ROOT: join(context.testDir, "host", "cache"),
+      LANDO_SYSTEM_PLUGIN_ROOT: join(context.testDir, "host", "system-plugins"),
+    },
+    io: approvalIO,
+    setExitCode: (code) => { approvalExit = code; },
+  },
+}));
+expect(approvalExit, approvalIO.stdout() + approvalIO.stderr()).toBe(0);
 for (const flags of [[], ["--name", "typed"]] as const) {
   const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", app, "--detach", "--format=json", ...flags]);
   expect(started.exitCode, started.stdout).toBe(0);
@@ -894,7 +947,7 @@ yield* Effect.promise(async () => {
     await Bun.write(join(variant(name), "package.json"), JSON.stringify({ name: packageName, type: "module", exports: "./index.js" }));
     await Bun.write(join(variant(name), "index.js"), "export default " + JSON.stringify(endpoint) + ";");
   }
-  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", home: false, endpoints: [endpoint] } } };\n");
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", endpoints: [endpoint] } } };\n");
   await mkdir(join(app, "node_modules"), { recursive: true });
   await symlink(variant("a"), link, "junction");
 });
@@ -922,6 +975,9 @@ yield* Effect.scoped(Effect.gen(function* () {
     entry: await readFile(join(root, "node_modules", packageName, "index.js"), "utf8"),
   }));
 
+  const { admitProjectTypeScript } = yield* Effect.promise(() => import("@lando/engine/project-approval/typescript"));
+  const approveSource = runtime.run(admitProjectTypeScript(app, [join(app, ".lando.ts")], () => Effect.succeed(true)));
+  yield* approveSource;
   const first = yield* fork("linked-a");
   yield* Effect.gen(function* () {
     expect(ports(first.id)).toEqual([8111]);
@@ -931,6 +987,7 @@ yield* Effect.scoped(Effect.gen(function* () {
       await rm(link);
       await symlink(variant("b"), link, "junction");
     });
+    yield* approveSource;
     const second = yield* fork("linked-b");
     yield* Effect.gen(function* () {
       expect(first.id).toMatch(/^scratch-linked-a-[a-f0-9]{6}$/);

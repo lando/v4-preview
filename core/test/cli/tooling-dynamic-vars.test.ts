@@ -26,7 +26,13 @@ test("source CLI reports dynamic var failure as status 1 with the child status i
       "name: dynamic-cli\ntooling:\n  showvar:\n    service: ':host'\n    cmd: echo BODY-MARKER\n    vars:\n      X:\n        sh: exit 3\n",
     );
     const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "../../bin/lando.ts"), "showvar", "--format=json"],
+      [
+        process.execPath,
+        join(import.meta.dir, "../../bin/lando.ts"),
+        "--trust-project",
+        "showvar",
+        "--format=json",
+      ],
       { cwd: root, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" },
     );
     const [stdout, stderr, exitCode] = await Promise.all([

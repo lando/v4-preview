@@ -35,13 +35,14 @@ import type { NetworkConfig, ServiceConfig } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Context, Effect, Option, Schema } from "effect";
 
-export type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
+export type { IpAddressClass, ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 export {
   NetworkTrustResolutionError,
+  classifyIpLiteral,
   fetchInitForNetwork,
+  isLexicalLoopbackHost,
   shouldBypassProxy,
 } from "@lando/sdk/network-trust";
-export type { NetworkTrustPlan };
 export { resolveNetworkTrustPlan };
 
 export class CaPemLoadError extends Schema.TaggedError<CaPemLoadError>()("CaPemLoadError", {
@@ -181,6 +182,7 @@ export const withWindowsHostTrust = (
     proxy: trust?.proxy ?? { noProxy: [] },
     caPems: [...hostCaPems, ...(trust?.caPems ?? [])],
     trustHost: false,
+    ...(trust?.redirects === undefined ? {} : { redirects: trust.redirects }),
   };
 };
 
@@ -225,7 +227,14 @@ export const resolveTrust = Effect.fnUntraced(function* (
         }),
     ),
   );
-  return { proxy: plan.proxy, caPems: loaded.map((cert) => cert.pem), trustHost: plan.trustHost };
+  return {
+    proxy: plan.proxy,
+    caPems: loaded.map((cert) => cert.pem),
+    trustHost: plan.trustHost,
+    ...(plan.redirects !== undefined && plan.redirects.allowPrivateHosts.length > 0
+      ? { redirects: plan.redirects }
+      : {}),
+  };
 });
 
 /**

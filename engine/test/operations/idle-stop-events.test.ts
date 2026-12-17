@@ -3,13 +3,14 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, PortablePath, appIdentityKey } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
+import { EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { compileEffectiveEvents, withEventsPlan } from "../../src/planner/effective-events.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine.ts";
 import * as ProcessRunner from "../../src/services/process-runner.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -27,18 +28,18 @@ test("idle stop keeps its event bracket and runs host steps while noticing skipp
           events: {
             "pre-start": ["unused-container-hook"],
             "pre-stop": [
-              { service: ":host", dir: PortablePath.make(root), cmd: "echo pre > pre.txt" },
+              { service: ":host", dir: PortablePath.make(root), cmd: "echo pre" },
               "container-pre",
             ],
             "post-stop": [
-              { service: ":host", dir: PortablePath.make(root), cmd: "echo post > post.txt" },
+              { service: ":host", dir: PortablePath.make(root), cmd: "echo post" },
               "container-post",
             ],
           },
         },
         hostEvents: {
           "pre-stop": [
-            { service: ":host", cmd: `echo host > "${root}/host.txt"` },
+            { service: ":host", cmd: "echo host" },
             { service: "web", cmd: "host-container" },
           ],
         },
@@ -46,6 +47,18 @@ test("idle stop keeps its event bracket and runs host steps while noticing skipp
       }),
     );
     const runtimeActions: string[] = [];
+    const hostCommands: Array<{ readonly command: string; readonly cwd: string | undefined }> = [];
+    const unavailable = () => Effect.die("Unexpected event shell entry point");
+    const shell = ShellRunner.of({
+      exec: (command, options) =>
+        Effect.sync(() => {
+          hostCommands.push({ command, cwd: options?.cwd });
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }),
+      run: unavailable,
+      runScript: unavailable,
+      interactive: unavailable,
+    });
     const harness = makeHarness({
       plannedApp: planned,
       appliedPlans: [planned],
@@ -70,6 +83,7 @@ test("idle stop keeps its event bracket and runs host steps while noticing skipp
             landofile: literalTestLandofile({ name: planned.name, services: {} }, root),
           },
         ).pipe(
+          Effect.provideService(ShellRunner, shell),
           Effect.provideService(EventService, {
             ...events,
             publish: (event) =>
@@ -82,14 +96,14 @@ test("idle stop keeps its event bracket and runs host steps while noticing skipp
         Effect.provide(
           HostToolingEngine.layer.pipe(Layer.provideMerge(Layer.merge(harness.layer, ProcessRunner.layer))),
         ),
+        Effect.provide(approvedToolingFixture(root)),
         Effect.provide(BunFileSystem.layer),
       ),
     );
 
     expect(result.outcome).toBe("stopped");
-    expect(await Bun.file(join(root, "pre.txt")).text()).toBe("pre\n");
-    expect(await Bun.file(join(root, "post.txt")).text()).toBe("post\n");
-    expect(await Bun.file(join(root, "host.txt")).text()).toBe("host\n");
+    expect(hostCommands.map(({ command }) => command)).toEqual(["echo host", "echo pre", "echo post"]);
+    expect(hostCommands.slice(1).map(({ cwd }) => cwd)).toEqual([root, root]);
     expect(
       harness.events
         .map((event) => event._tag)

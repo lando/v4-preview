@@ -1,7 +1,7 @@
 {
   "name": "@lando/service-lando",
-  "description": "The opinionated `lando` service base \u2014 boot scaffolding, env layer, packages, app mounts, healthchecks, certs, SSH agent, and run hooks.",
-  "version": "0.0.0",
+  "description": "Bundled service types and shared features for the `lando` service base.",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",
@@ -39,6 +39,7 @@
     "@lando/sdk": "workspace:*"
   },
   "dependencies": {
+    "@lando/container-runtime": "workspace:*",
     "effect": "catalog:",
     "semver": "^7.8.6"
   },
@@ -48,7 +49,6 @@
     "typecheck": "tsc -b"
   },
   "devDependencies": {
-    "@lando/container-runtime": "workspace:*",
     "@lando/engine": "workspace:*",
     "@lando/provider-docker": "workspace:*",
     "@lando/provider-lando": "workspace:*",

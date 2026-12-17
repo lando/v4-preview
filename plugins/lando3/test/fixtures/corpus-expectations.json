@@ -149,25 +149,43 @@
       "fixture": "drupal/examples/drupal-custom",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 drupal recipe option composer. Allowed values: 2, 2.7.7."
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+    },
+    {
+      "fixture": "drupal/examples/drupal-defaults",
+      "stage": "translate",
+      "tag": "ConfigTranslateError",
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+    },
+    {
+      "fixture": "drupal/examples/drupal-export",
+      "stage": "translate",
+      "tag": "ConfigTranslateError",
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+    },
+    {
+      "fixture": "drupal/examples/drupal-import",
+      "stage": "translate",
+      "tag": "ConfigTranslateError",
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
     },
     {
       "fixture": "drupal/examples/drupal-mariadb-mysql",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 drupal recipe option composer. Allowed values: 2, 2.7.7."
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
     },
     {
       "fixture": "drupal/examples/drupal-mariadb",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 drupal recipe option composer. Allowed values: 2, 2.7.7."
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
     },
     {
       "fixture": "drupal/examples/drupal-nginx",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.php is not a supported value for the Lando 4 drupal recipe option php. Allowed values: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6."
+      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
     },
     {
       "fixture": "joomla/examples/joomla-custom",

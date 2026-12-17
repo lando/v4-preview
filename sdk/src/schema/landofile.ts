@@ -1,5 +1,4 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
-import validRange from "semver/ranges/valid.js";
 import { numberText } from "../yaml/index.ts";
 
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
@@ -29,6 +28,8 @@ import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+import { LandofileInertFields } from "./landofile-inert-fields.ts";
+import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
@@ -52,7 +53,6 @@ import {
 } from "./primitives.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 import { RouterConfig } from "./proxy.ts";
-import { LandofileRecipeField } from "./recipe-provenance.ts";
 import { DatasetBinding, RemoteConfig } from "./remote-sync.ts";
 import { RouteFilter } from "./route-filter.ts";
 import { ScheduleConfig } from "./schedule.ts";
@@ -965,6 +965,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     providers: Schema.optionalKey(ProviderExtensionConfig).annotate({
       description: "Provider-specific service configuration keyed by provider id.",
     }),
+    from: Schema.optionalKey(ServiceName).annotate({
+      description:
+        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart; other service settings belong on the parent.",
+    }),
   }),
   [ExtensionRecord],
 );
@@ -1310,24 +1314,16 @@ const LandofileShapeBase = Schema.Struct({
   lando: Schema.optionalKey(
     Schema.String.pipe(
       Schema.check(
-        Schema.makeFilter(
-          (range) => range.trim().length > 0 && validRange(range, { loose: false }) !== null,
-          {
-            message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',
-          },
-        ),
+        Schema.makeFilter(isNpmSemverRange, {
+          message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',
+        }),
       ),
     ),
   ).annotateKey({
     description:
       'Semver range the running Lando core version must satisfy before the app is planned or started (e.g. ">=4.1 <5"). Prereleases are included; unsatisfied constraints fail closed with remediation.',
   }),
-  recipe: Schema.optionalKey(
-    LandofileRecipeField.annotate({
-      description:
-        "Recipe id, or inert object-form provenance recording the producing recipe and its merged options.",
-    }),
-  ),
+  ...LandofileInertFields,
   provider: Schema.optionalKey(ProviderId).annotateKey({
     description: "Installed runtime provider id to use for this app rather than the host default.",
   }),

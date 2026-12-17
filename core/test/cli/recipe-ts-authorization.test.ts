@@ -2,8 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, PathsService, RuntimeCwd } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
@@ -48,7 +49,7 @@ const inTerminal = (input: unknown, answer?: boolean) =>
     metaRecipesValidateSpec.run(input) as Effect.Effect<
       ValidateResult,
       { readonly _tag: string; readonly message: string; readonly remediation?: string },
-      InteractionService
+      InteractionService | RuntimeCwd | PathsService
     >
   ).pipe(
     Effect.provideService(CliInvocation, {
@@ -57,6 +58,15 @@ const inTerminal = (input: unknown, answer?: boolean) =>
       io: { ...createBufferedRendererIO({ isTTY: true }), stdinIsTTY: true },
     }),
     Effect.provideService(InteractionService, terminal(answer)),
+    Effect.provideService(RuntimeCwd, root),
+    Effect.provideService(
+      PathsService,
+      makeLandoPaths({
+        userDataRoot: join(root, "data"),
+        userCacheRoot: join(root, "cache"),
+        userConfRoot: join(root, "conf"),
+      }),
+    ),
   );
 
 const validate = (input: unknown, answer?: boolean) =>

@@ -1,7 +1,7 @@
 # @lando/ca-mkcert — mkcert-backed CertificateAuthority.
 
 name: "@lando/ca-mkcert"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "mkcert-backed CertificateAuthority implementation."
 enabled: true

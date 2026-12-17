@@ -163,22 +163,20 @@ describe("stock PHP prerequisite plan", () => {
     );
 
     expect(steps.map(({ id }) => id)).toEqual([
-      "lando.boot:scaffold",
       "service-lando.php:baseline",
       PHP_PREREQUISITES_STEP_ID,
       "service-lando.php:composer",
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
-    expect(steps[2]?.buildKeyInputs).toEqual({
+    expect(steps[1]?.buildKeyInputs).toEqual({
       aptPackages: PHP_APT_PACKAGE_PINS,
       extensions: PHP_COMMON_EXTENSIONS,
     });
-    expect(steps[2]?.command).toBe(PHP_PREREQUISITES_COMMAND);
-    expect(steps[2]?.user).toBe("root");
+    expect(steps[1]?.command).toBe(PHP_PREREQUISITES_COMMAND);
+    expect(steps[1]?.user).toBe("root");
     expect("privileged" in (rawPrereq ?? {})).toBe(false);
-    expect(steps[3]?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
-    expect(steps[3]?.acquisitions).toMatchObject([
+    expect(steps[2]?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
+    expect(steps[2]?.acquisitions).toMatchObject([
       {
         kind: "file",
         url: PHP_COMPOSER.url,
@@ -187,7 +185,7 @@ describe("stock PHP prerequisite plan", () => {
         executable: true,
       },
     ]);
-    expect(steps[3]?.user).toBe("root");
+    expect(steps[2]?.user).toBe("root");
     expect("privileged" in (rawComposer ?? {})).toBe(false);
   });
 
@@ -195,18 +193,16 @@ describe("stock PHP prerequisite plan", () => {
     const plan = await composePhpPlan({ image: "registry.example.com/php:8.2-custom" });
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/php:8.2-custom" });
-    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual(["lando.boot:scaffold"]);
+    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual([]);
   });
 
   test("omits the Composer build step when composer is false", async () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: false }));
 
     expect(steps.map(({ id }) => id)).toEqual([
-      "lando.boot:scaffold",
       "service-lando.php:baseline",
       PHP_PREREQUISITES_STEP_ID,
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
   });
 
@@ -269,11 +265,9 @@ describe("PHP Composer compatibility", () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: false }, php85ServiceType));
 
     expect(steps.map(({ id }) => id)).toEqual([
-      "lando.boot:scaffold",
       "service-lando.php:baseline",
       PHP_PREREQUISITES_STEP_ID,
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
   });
 

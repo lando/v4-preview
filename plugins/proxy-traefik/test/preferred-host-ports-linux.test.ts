@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ProcWalk } from "../src/leftover-proxy-ports-linux.ts";
-import { identifyAnyPortHolder } from "../src/preferred-host-ports-linux.ts";
+import { classifyPreferredHostHolderKind, identifyAnyPortHolder } from "../src/preferred-host-ports-linux.ts";
 
 const TCP_HEADER =
   "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
@@ -229,5 +229,69 @@ describe("identifyAnyPortHolder", () => {
 
     // Then
     expect(holder).toBeUndefined();
+  });
+});
+
+describe("classifyPreferredHostHolderKind", () => {
+  test.each([
+    {
+      name: "other data root runtime is a live peer router",
+      comm: "rootlessport",
+      exe: "/other/lando/runtime/bin/rootlessport",
+      thisBin: "/this/lando/runtime/bin",
+      expected: "other-data-root-router",
+    },
+    {
+      name: "this data root's runtime is a leftover",
+      comm: "rootlessp",
+      exe: "/this/lando/runtime/bin/rootlessport",
+      thisBin: "/this/lando/runtime/bin",
+      expected: "leftover-rootlessport",
+    },
+    {
+      name: "missing executable stays a leftover",
+      comm: "rootlessport",
+      exe: undefined,
+      thisBin: "/this/lando/runtime/bin",
+      expected: "leftover-rootlessport",
+    },
+    {
+      name: "ordinary host process is unclassified",
+      comm: "nginx",
+      exe: "/usr/sbin/nginx",
+      thisBin: "/this/lando/runtime/bin",
+      expected: undefined,
+    },
+  ])("$name", ({ comm, exe, thisBin, expected }) => {
+    expect(classifyPreferredHostHolderKind({ comm, ...(exe === undefined ? {} : { exe }) }, thisBin)).toBe(
+      expected,
+    );
+  });
+});
+
+describe("identifyAnyPortHolder exe isolation", () => {
+  test("does not read /proc/<pid>/exe while scanning holders", async () => {
+    let exeReads = 0;
+    const base = walkFrom({
+      "/proc/net/tcp": TCP_LISTEN_ANY_80_TABLE,
+      "/proc": ["42"],
+      "/proc/42/comm": "rootlessport\n",
+      "/proc/42/fd": ["3"],
+      "/proc/42/fd/3": "socket:[808080]",
+      "/proc/42/exe": "/other/runtime/bin/rootlessport",
+    });
+    const walk: ProcWalk = {
+      ...base,
+      link: async (path) => {
+        if (path === "/proc/42/exe") exeReads += 1;
+        return base.link(path);
+      },
+    };
+
+    expect(await identifyAnyPortHolder({ address: "127.0.0.1", port: 80 }, walk)).toEqual({
+      comm: "rootlessport",
+      pid: 42,
+    });
+    expect(exeReads).toBe(0);
   });
 });

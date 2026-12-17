@@ -73,6 +73,7 @@ import {
 } from "../../src/cli/commands/scratch-run.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
+import { TOOLBOX_IMAGE } from "../../src/recipes/builtin/toolbox/image.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
@@ -992,7 +993,7 @@ describe("scratch run cleanup and warm repeats", () => {
     });
   });
 
-  test("repeated toolbox runs acquire and destroy a fresh scratch with content-addressed build inputs and no warm pool", async () => {
+  test("repeated toolbox runs acquire and destroy a fresh scratch on the same pinned image and no warm pool", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const layer = makeHarnessLayer(recorded, { artifactBuild: true, execStdout: "ok\n" });
@@ -1020,10 +1021,11 @@ describe("scratch run cleanup and warm repeats", () => {
 
       expect(recorded.destroyCalls).toHaveLength(2);
 
-      // Identical resolved image build inputs across runs — content-addressed recipe render.
+      // Identical resolved service inputs across runs; the toolbox has no image build steps,
+      // so it runs its pinned published image.
       const firstInputs = serviceBuildInputs(firstPlan);
       expect(serviceBuildInputs(secondPlan)).toEqual(firstInputs);
-      expect(firstInputs.artifact).toEqual({ kind: "ref", ref: "toolbox:built", origin: "build" });
+      expect(firstInputs.artifact).toEqual({ kind: "ref", ref: TOOLBOX_IMAGE });
 
       const afterRuns = await Effect.runPromise(
         scratchList().pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
@@ -1047,7 +1049,7 @@ describe("scratch run cleanup and warm repeats", () => {
     });
   });
 
-  test("repeated toolbox runs reuse cached build results while preserving fresh scratch isolation", async () => {
+  test("repeated toolbox runs never build an image while preserving fresh scratch isolation", async () => {
     await withTempProject(async () => {
       const buildCalls: string[] = [];
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
@@ -1067,7 +1069,11 @@ describe("scratch run cleanup and warm repeats", () => {
         }).pipe(Effect.provide(supportLayer)),
       );
 
-      expect(buildCalls).toEqual(["toolbox"]);
+      expect(buildCalls).toEqual([]);
+      expect(recorded.appliedPlans.map((plan) => Object.values(plan.services)[0]?.artifact)).toEqual([
+        { kind: "ref", ref: TOOLBOX_IMAGE, digest: "sha256:source" },
+        { kind: "ref", ref: TOOLBOX_IMAGE, digest: "sha256:source" },
+      ]);
       expect(recorded.appliedPlans).toHaveLength(2);
       expect(String(recorded.appliedPlans[0]?.id)).not.toBe(String(recorded.appliedPlans[1]?.id));
       expect(recorded.appliedPlans[0]?.root).not.toBe(recorded.appliedPlans[1]?.root);
@@ -1169,7 +1175,7 @@ describe("scratch run rendering", () => {
     });
   });
 
-  test("live JSON emits tool frames and one terminal result without a human kept notice", async () => {
+  test("live JSON streams lifecycle events and tool output before one terminal result", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const io = createBufferedRendererIO();
@@ -1203,13 +1209,24 @@ describe("scratch run rendering", () => {
         .trim()
         .split("\n")
         .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
+      // Lifecycle events and live chunks each have their own order; only the terminal result follows both.
       expect(frames.filter((frame) => frame._tag === "event").map((frame) => frame.event)).toEqual([
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
         "task.tree.start",
         "task.start",
         "pre-build",
         "post-build",
         "task.complete",
         "task.tree.complete",
+        "post-app-start",
+        "post-start",
+        "post-scratch-start",
+        "post-scratch-acquire",
       ]);
       expect(frames.filter((frame) => frame._tag !== "event")).toMatchObject([
         { _tag: "stdout", chunk: "piped-in\n" },

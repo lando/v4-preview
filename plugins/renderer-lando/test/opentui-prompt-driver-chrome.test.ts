@@ -496,4 +496,109 @@ describe("prompt chrome", () => {
     await flushInput(testSetup);
     await expect(answer).resolves.toBe("1");
   });
+
+  test("wizard header, breadcrumbs, and hint adapt to resize and short terminals", async () => {
+    const testSetup = await makeSetup(80, 20);
+    const driver = await makeDriver(testSetup);
+    const answer = driver.readRaw({
+      prompt: { name: "db", type: "select", message: "Database" },
+      mode: "normal",
+      choices: [
+        { value: "mariadb:11.4", label: "mariadb:11.4" },
+        { value: "mysql:8.0", label: "mysql:8.0" },
+        { value: "postgres:16", label: "postgres:16" },
+      ],
+      step: {
+        index: 4,
+        total: 8,
+        canGoBack: true,
+        header: "Drupal CMS",
+        summary: [
+          { label: "App name", value: "my-site" },
+          { label: "PHP version", value: "8.4" },
+          { label: "Web server", value: "nginx" },
+        ],
+      },
+    });
+    await waitForBuild(testSetup);
+    const wide = testSetup.captureCharFrame();
+    expect(wide).toContain("Drupal CMS · Step 4 of 8");
+    expect(wide).toContain("App name: my-site · PHP version: 8.4 · Web server: nginx");
+    expect(wide).toContain("Shift+Tab back");
+
+    // Narrowing trims breadcrumbs from the left, keeping the most recent answer visible
+    testSetup.resize(40, 20);
+    await testSetup.renderOnce();
+    const narrow = testSetup.captureCharFrame();
+    expect(narrow).toContain("… · Web server: nginx");
+    expect(narrow).toContain("mariadb:11.4");
+
+    // Shortening hides optional breadcrumbs/hint before sacrificing select rows
+    testSetup.resize(40, 10);
+    await testSetup.renderOnce();
+    const shortFrame = testSetup.captureCharFrame();
+    expect(shortFrame).not.toContain("Web server: nginx");
+    expect(shortFrame).not.toContain("Shift+Tab back");
+    expect(shortFrame).toContain("mariadb:11.4");
+
+    testSetup.mockInput.pressArrow("down");
+    await flushInput(testSetup);
+    testSetup.mockInput.pressEnter();
+    await flushInput(testSetup);
+    await expect(answer).resolves.toBe("2");
+  });
+
+  test("short wizard terminals hide optional chrome before shrinking select list or overflowing textarea", async () => {
+    // 6-choice select at height 13: hides breadcrumbs and hint so all 6 choices stay visible
+    const selectSetup = await makeSetup(80, 13);
+    const selectDriver = await makeDriver(selectSetup);
+    const selectAnswer = selectDriver.readRaw({
+      prompt: { name: "php", type: "select", message: "PHP version" },
+      mode: "normal",
+      choices: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"],
+      step: {
+        index: 2,
+        total: 8,
+        canGoBack: true,
+        header: "Drupal CMS",
+        summary: [{ label: "App name", value: "my-site" }],
+      },
+    });
+    await waitForBuild(selectSetup);
+    const selectFrame = selectSetup.captureCharFrame();
+    expect(selectFrame).toContain("8.1");
+    expect(selectFrame).toContain("8.6");
+    expect(selectFrame).not.toContain("Shift+Tab back");
+    selectSetup.mockInput.pressEnter();
+    await flushInput(selectSetup);
+    await expect(selectAnswer).resolves.toBe("1");
+
+    // Textarea in a short 10-row wizard terminal fits within height and survives resize
+    const taSetup = await makeSetup(60, 10);
+    const taDriver = await makeDriver(taSetup);
+    const taAnswer = taDriver.readRaw({
+      prompt: { name: "notes", type: "textarea", message: "Notes" },
+      mode: "normal",
+      step: {
+        index: 2,
+        total: 3,
+        canGoBack: true,
+        header: "Template",
+        summary: [{ label: "Name", value: "demo" }],
+      },
+    });
+    await waitForBuild(taSetup);
+    const rowsBefore = taSetup
+      .captureCharFrame()
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    expect(rowsBefore.length).toBeLessThanOrEqual(10);
+    taSetup.resize(40, 14);
+    await taSetup.renderOnce();
+    await taSetup.mockInput.typeText("ok");
+    await flushInput(taSetup);
+    taSetup.mockInput.pressEnter({ meta: true });
+    await flushInput(taSetup);
+    await expect(taAnswer).resolves.toBe("ok");
+  });
 });

@@ -41,7 +41,7 @@ const service = (fields: string, name = "s") => `name: inventory\nservices:\n  $
 const api4 = (fields: string, name = "s") =>
   service(`api: 4, ${fields.startsWith("image:") ? "" : "image: 'nginx:1.27', "}${fields}`, name);
 const tooling = (fields: string) => `tooling:\n  task: {cmd: echo ok, ${fields}}\n`;
-const recipe = (fields: string) => `recipe: drupal10\nconfig: {${fields}}\n`;
+const recipe = (fields: string) => `recipe: drupal11\nconfig: {${fields}}\n`;
 
 // Literal lists are intentional: deriving rows from the fixtures would hide new inventory gaps.
 const globalDrops = [
@@ -113,7 +113,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     disposition: "target",
     owner: "recipe-lowering",
     golden: [
-      output("recipe: drupal10\n", ["recipe", "id"], "drupal"),
+      output("recipe: drupal11\n", ["recipe", "id"], "drupal"),
       ...["pantheon", "platformsh", "lagoon", "acquia"].map((id) =>
         diagnostic(`recipe: ${id}\n`, "unsupported", ["recipe"]),
       ),

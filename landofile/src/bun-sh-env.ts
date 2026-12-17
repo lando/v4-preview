@@ -2,12 +2,12 @@ import {
   expressionInterpolationsTouchOnlyScopes,
   expressionScopeMemberPaths,
   expressionScopeRoots,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
+import { isPublicRouteFact, serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import { PUBLIC_ROUTE_FACTS, type ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type InvocationSite, InvocationSite as InvocationSiteSchema } from "./invocation-sites.ts";
-import { isPublicRouteFact, serviceUrlReads } from "./service-url-reads.ts";
 
 /**
  * One authored `.bun.sh` front-matter `env` value, parsed once at discovery into the expression
@@ -49,7 +49,7 @@ const inspectValue = (
       `env.${name} uses a reserved environment name.`,
       "Rename the key; Lando owns the LANDO and LANDO_* environment names regardless of case.",
     );
-  const parsed = parseExpressionEither(value, { filePath: scriptPath, bareShellParameters: "preserve" });
+  const parsed = parseLandofileValueEither(value, { filePath: scriptPath });
   if (Result.isFailure(parsed))
     return fail(
       "invalid-expression",

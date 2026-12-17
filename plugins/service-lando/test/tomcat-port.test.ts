@@ -1,21 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { buildContainerArtifact } from "@lando/container-runtime/image-build";
-import { AbsolutePath, AppId, type AppPlan, ServiceConfig } from "@lando/sdk/schema";
+import { PortablePath, ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
-import { makeAppPlanFixture } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
 import {
+  TOMCAT_ROOT_CONTEXT_PATH,
+  TOMCAT_SERVER_XML_PATH,
   tomcat10ServiceType,
   tomcat11ServiceType,
   tomcat9ServiceType,
   tomcatServiceType,
 } from "../src/services/tomcat.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { buildStepsOf, inlineMountFrom } from "./support/error-pages.ts";
 
 const planTomcat = (definition: unknown, serviceType: ServiceType = tomcatServiceType) =>
   composeServicePlan({
@@ -25,102 +23,43 @@ const planTomcat = (definition: unknown, serviceType: ServiceType = tomcatServic
     metadata: { resolvedAt: "2026-10-15T00:00:00Z", source: "/srv/apps/tomcat/.lando.yml", runtime: 4 },
   });
 
-const BuildSteps = Schema.Struct({
-  buildSteps: Schema.Array(Schema.Struct({ id: Schema.String, command: Schema.Unknown })),
-});
-const listenerStep = (plan: Awaited<ReturnType<typeof planTomcat>>) =>
-  Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps.find(
-    ({ id }) => id === "service-lando.tomcat:server-config",
-  );
-
-const runListenerStep = async (port?: number, serviceType = tomcatServiceType) => {
-  const home = await mkdtemp(join(tmpdir(), "lando-tomcat-port-"));
-  try {
-    await mkdir(join(home, "conf"));
-    const path = join(home, "conf/server.xml");
-    await Bun.write(path, "unrelated image config");
-    const plan = await planTomcat(
-      { type: serviceType.id, ...(port === undefined ? {} : { port }) },
-      serviceType,
-    );
-    const step = listenerStep(plan);
-    expect(step).toBeDefined();
-    if (step === undefined) throw new Error("Tomcat listener build step missing");
-    const process = Bun.spawn([...Schema.decodeUnknownSync(Schema.Array(Schema.String))(step.command)], {
-      env: { ...Bun.env, CATALINA_HOME: home },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stderr] = await Promise.all([process.exited, new Response(process.stderr).text()]);
-    return { exitCode, stderr, xml: await Bun.file(path).text(), plan };
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-};
+const serverXmlMount = (plan: Awaited<ReturnType<typeof planTomcat>>) =>
+  inlineMountFrom(plan, TOMCAT_SERVER_XML_PATH);
 
 describe("Tomcat authored HTTP port", () => {
-  test("renders the listener build step through the provider Dockerfile boundary", async () => {
-    // Given: the real service plan and an image-build API response.
-    const service = await planTomcat({ type: "tomcat", port: 9090 });
-    const plan: AppPlan = makeAppPlanFixture({
-      id: AppId.make("tomcat-build"),
-      name: "tomcat-build",
-      slug: "tomcat-build",
-      root: AbsolutePath.make("/srv/apps/tomcat"),
-      provider: service.provider,
-      services: { [service.name]: service },
-      metadata: service.metadata,
-      primaryService: undefined,
-    });
-    // When: the provider serializes every derived build step into Dockerfile RUN instructions.
-    const result = Effect.runPromise(
-      buildContainerArtifact(
-        {
-          app: plan.id,
-          service: service.name,
-          plan,
-          buildKey: "tomcat-port",
-          labels: { "dev.lando.test": "tomcat-port" },
-          ref: "lando-build-test-tomcat-port",
-        },
-        {
-          providerId: service.provider,
-          api: {
-            // Untagged base builds must report the image ID the derived stage builds FROM.
-            request: (input) =>
-              Effect.succeed({
-                status: 200,
-                body: input.path.startsWith("/build?")
-                  ? `{"aux":{"ID":"sha256:${"1".repeat(64)}"}}\n`
-                  : '{"Config":{"User":"root"}}',
-              }),
-          },
-          sourceEnv: {},
-        },
-      ),
-    );
-    // Then: the generated command is accepted, rather than rejected for control characters.
-    await expect(result).resolves.toMatchObject({ providerId: service.provider });
-  });
-
-  test.skipIf(process.platform === "win32").each([undefined, 8080, 9090, 65535])(
-    "bakes the owned configuration at port %s",
+  test.each([undefined, 8080, 9090, 65535])(
+    "delivers the owned configuration as an inline mount at port %s",
     async (port) => {
       // Given: an owned catalog image, including the omitted-port path.
       const selectedPort = port ?? 8080;
-      // When: the generated build command runs against server.xml.
-      const result = await runListenerStep(port);
-      // Then: the full reviewed configuration is baked, matching the plan.
-      expect(result.exitCode).toBe(0);
-      expect(result.xml).toBe(TOMCAT_CATALOG["11"].serverXml.replace("{{HTTP_PORT}}", String(selectedPort)));
-      expect(result.plan.endpoints).toContainEqual({
+      const plan = await planTomcat({ type: "tomcat", ...(port === undefined ? {} : { port }) });
+
+      // Then: both catalog files arrive as read-only inline mounts, with no image build.
+      expect(serverXmlMount(plan)).toEqual({
+        type: "inline",
+        target: PortablePath.make(TOMCAT_SERVER_XML_PATH),
+        content: TOMCAT_CATALOG["11"].serverXml.replace("{{HTTP_PORT}}", String(selectedPort)),
+        mode: 0o444,
+        readOnly: true,
+        origin: "service",
+      });
+      expect(inlineMountFrom(plan, TOMCAT_ROOT_CONTEXT_PATH)).toEqual({
+        type: "inline",
+        target: PortablePath.make(TOMCAT_ROOT_CONTEXT_PATH),
+        content: '<Context docBase="/app"><Resources cachingAllowed="false"/></Context>\n',
+        mode: 0o444,
+        readOnly: true,
+        origin: "service",
+      });
+      expect(buildStepsOf(plan)).toEqual([]);
+      expect(plan.endpoints).toContainEqual({
         kind: "internal",
         port: selectedPort,
         protocol: "http",
         name: "web",
         primary: true,
       });
-      expect(result.plan.healthcheck).toEqual(tcpProbe(selectedPort, 20));
+      expect(plan.healthcheck).toEqual(tcpProbe(selectedPort, 20));
     },
   );
 
@@ -132,10 +71,9 @@ describe("Tomcat authored HTTP port", () => {
     // Given / When: a versioned catalog image stamped into the service by the planner.
     const plan = await planTomcat({ type, image, port: 9090 }, serviceType);
     // Then: the paired configuration still belongs to Lando.
-    expect(listenerStep(plan)).toBeDefined();
-    const command = Schema.decodeUnknownSync(Schema.Array(Schema.String))(listenerStep(plan)?.command);
-    expect(command[4]).toContain('<Connector port="9090" protocol="HTTP/1.1"');
-    const active = command[4]?.replace(/<!--[\s\S]*?-->/gu, "");
+    const content = serverXmlMount(plan)?.content;
+    expect(content).toContain('<Connector port="9090" protocol="HTTP/1.1"');
+    const active = content?.replace(/<!--[\s\S]*?-->/gu, "");
     expect(active?.includes('maxParameterCount="1000"')).toBe(type !== "tomcat:11");
   });
 
@@ -147,7 +85,8 @@ describe("Tomcat authored HTTP port", () => {
     // Given / When: an author-owned image configuration.
     const plan = await planTomcat(definition);
     // Then: no listener mutation is scheduled.
-    expect(listenerStep(plan)).toBeUndefined();
+    expect(serverXmlMount(plan)).toBeUndefined();
+    expect(inlineMountFrom(plan, TOMCAT_ROOT_CONTEXT_PATH)).toBeUndefined();
   });
 
   test("preserves authored process fields when it moves the catalog listener", async () => {
@@ -156,11 +95,12 @@ describe("Tomcat authored HTTP port", () => {
     const entrypoint = ["/custom-entrypoint"];
     // When: its authored port is planned.
     const plan = await planTomcat({ type: "tomcat", port: 9090, command, entrypoint });
-    // Then: the build edit does not replace the author's process.
-    expect(listenerStep(plan)).toBeDefined();
+    // Then: Lando's listener configuration does not replace the author's process.
+    expect(serverXmlMount(plan)).toBeDefined();
     expect(plan.command).toEqual(command);
     expect(plan.entrypoint).toEqual(entrypoint);
   });
+
   test("rejects catalog primary port colliding with the shutdown listener", async () => {
     await expect(planTomcat({ type: "tomcat", port: 8005 })).rejects.toMatchObject({
       issues: [
@@ -178,7 +118,7 @@ describe("Tomcat authored HTTP port", () => {
     { type: "tomcat", build: { context: "." }, port: 8005 },
   ])("allows reclaiming 8005 when image config is author-owned: %j", async (definition) => {
     const plan = await planTomcat(definition);
-    expect(listenerStep(plan)).toBeUndefined();
+    expect(serverXmlMount(plan)).toBeUndefined();
     expect(plan.endpoints).toContainEqual(expect.objectContaining({ port: 8005, primary: true }));
     expect(plan.listenerAuthority).toMatchObject({
       owner: "image",

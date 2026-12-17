@@ -26,7 +26,6 @@ export const REDIS_LISTENER = {
   when: "All Redis services",
   launcher: { setting: (port: number) => `--port ${port}` },
 } as const;
-export const DEFAULT_PORT = REDIS_LISTENER.port;
 const selectPort = primaryPortSelector(REDIS_LISTENER);
 const DATA_TARGET = PortablePath.make("/data");
 export const REDIS_FEATURE_ID = "service-lando.redis";

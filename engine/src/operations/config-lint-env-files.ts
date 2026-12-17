@@ -27,6 +27,8 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
   fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
   authored: LoadScopedLandofile["document"],
   unavailable: readonly LoadUnavailableSite[] = [],
+  /** Recognizes a read the caller's filesystem refused: that file is unchecked, not unreadable. */
+  isRefusal: (failure: unknown) => boolean = () => false,
 ) {
   const landofile = compiled.document;
   const refs = [
@@ -58,6 +60,7 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
       );
       const content =
         fileSystem === undefined ? undefined : yield* fileSystem.readText(source).pipe(Effect.result);
+      if (content !== undefined && Result.isFailure(content) && isRefusal(content.failure)) continue;
       if (content === undefined || Result.isFailure(content)) {
         findings.push({
           ...attributed,

@@ -58,7 +58,7 @@ Core owns:
 - Opt-in composition of environments, operations, and explicit lifetime ownership (§22).
 - Global-app identity, lifecycle, CLI, plugin enablement, and required-service integration; plugins own contributed services (§20).
 - Scratch-app identity, scoped lifecycle, isolation transforms, registry, and orphan cleanup; plugins MAY contribute inputs, not scratch ownership (§21).
-- The agent-based development foundation: service profiles, `AgentProvider` registration and sandbox compilation, the host-side `EgressProxy`, Streamable HTTP MCP, sensitive-target tunnel visibility, app checkpoints over `DataMover`, parallel worktree environments, verification-browser trust/projection, and onboarding (§24).
+- Container egress isolation (`egress`, `internalNetwork`, and the host-side `EgressProxy`, §6.2.8, §10.1, §10.15) and the agent-based development foundation: service profiles, `AgentProvider` registration and sandbox compilation, Streamable HTTP MCP, sensitive-target tunnel visibility, app checkpoints over `DataMover`, parallel worktree environments, verification-browser trust/projection, and onboarding (§24).
 - The embedded Bun user surface, its allowed verbs, redaction, recursion, and host-proxy policy (§2.1, §8.2.4, §10.10).
 - The canonical service-type catalog and recipe set. Recipes MUST decompose into ordinary Landofile data with inert provenance (§6.12, §8.8).
 

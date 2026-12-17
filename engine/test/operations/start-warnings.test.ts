@@ -7,6 +7,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  PortablePath,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
@@ -81,7 +82,9 @@ const relaunch = (input: {
       build: (appPlan) =>
         Effect.suspend(() => {
           trace.push("build");
-          return input.failBuild === true ? Effect.fail(buildFailure) : Effect.succeed(appPlan);
+          return input.failBuild === true
+            ? Effect.fail(buildFailure)
+            : Effect.succeed({ plan: appPlan, artifacts: new Map() });
         }),
       buildApp: () => Effect.void,
     }),
@@ -175,6 +178,50 @@ test("a selected restart rechecks stock PHP support on the same cached plan at m
       expect(yield* buildKeyForService(TestRuntimeProvider, service)).toBe(key);
     }).pipe(Effect.provide(AppCacheService.layer), Effect.provide(TestClock.layer())),
   );
+});
+
+test("a worker-only restart reports PHP EOL at the source and covered helper commands at the worker", async () => {
+  const source = makeServicePlanFixture({
+    ...web,
+    type: "php:8.1",
+    extensions: { "@lando/php-security-support": { "8.1": "2025-12-31" } },
+    mounts: [
+      {
+        type: "bind",
+        origin: "authored",
+        source: plan.root,
+        realization: "passthrough",
+        target: PortablePath.make("/usr/local/bin"),
+        readOnly: false,
+      },
+    ],
+  });
+  const derived = makeServicePlanFixture({
+    ...source,
+    name: worker.name,
+    endpoints: [],
+    provenance: { derivedFrom: source.name },
+  });
+  const run = relaunch({
+    operation: "restart",
+    services: [derived.name],
+    plannedApp: makeExecutableAppPlanFixture({
+      ...plan,
+      services: { [source.name]: source, [derived.name]: derived },
+    }),
+  });
+
+  const recorded = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+      yield* run.operation;
+      return yield* run.warnings.list;
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(recorded.map(({ code, context }) => [code, context?.service])).toEqual([
+    ["LANDO_HELPER_COMMANDS_UNAVAILABLE", "worker"],
+    ["LANDO_PHP_EOL", "web"],
+  ]);
 });
 
 test("a restart reports a phpunit.xml shadow warning read from the app root", async () => {

@@ -1,4 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
+import { drupalSitePhpunitMessage, drupalVersionMessages, selectableDrupalMajors } from "../drupal-majors.ts";
 import { drupalSiteTestingVariants } from "../drupal-testing.ts";
 import { siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
 import {
@@ -9,15 +10,13 @@ import {
   phpAppserver,
 } from "../source-php.ts";
 
-const majors = ["11", "10"] as const;
-
-const scaffold = (major: (typeof majors)[number], testing: boolean) => ({
+const scaffold = (testing: boolean) => ({
   services: {
     appserver: {
       build: {
         app: [
           {
-            run: `lando-drupal-scaffold ${major} "$LANDO_WEBROOT" --testing=${testing}`,
+            run: `lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=${testing}`,
           },
         ],
       },
@@ -34,9 +33,12 @@ export const source = {
   tags: ["drupal", "php", "mariadb"],
   options: {
     drupal: {
-      type: { kind: "enum", values: majors },
+      type: { kind: "enum", values: selectableDrupalMajors },
       default: "11",
-      prompt: { message: "Drupal major version" },
+      prompt: {
+        message: "Drupal major version",
+        validationMessage: `Choose a supported Drupal major: ${selectableDrupalMajors.join(" or ")}.`,
+      },
     },
     ...drupalSiteOptions,
   },
@@ -46,7 +48,7 @@ export const source = {
     services: {
       appserver: {
         ...phpAppserver(),
-        ...scaffold("11", false).services.appserver,
+        ...scaffold(false).services.appserver,
       },
       database: { type: "{{ recipe.database }}" },
     },
@@ -60,16 +62,17 @@ export const source = {
   variants: [
     ...drupalWebVariants,
     drupalCronVariant,
-    { when: '{{ eq(options.drupal, "10") }}', config: scaffold("10", false) },
+    {
+      when: "{{ options.testing }}",
+      config: scaffold(true),
+    },
     ...drupalSiteTestingVariants,
-    ...majors.map((major) => ({
-      when: `{{ and(options.testing, eq(options.drupal, "${major}")) }}`,
-      config: scaffold(major, true),
-    })),
   ],
   messages: [
     {
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
     },
+    ...drupalVersionMessages,
+    drupalSitePhpunitMessage,
   ],
 } as const satisfies RecipeSource;

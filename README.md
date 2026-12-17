@@ -11,17 +11,18 @@ Release status and install limits are recorded in
 
 ## Install
 
-On Linux, macOS, and WSL, run the installer:
+Lando 4 is in Alpha. Install it from a GitHub prerelease:
 
-```sh
-curl -fsSL https://get.lando.dev/install.sh | sh
-```
+1. Open the [Releases page](https://github.com/lando/v4-preview/releases) and find
+   the latest `v4.0.0-dev.N` prerelease.
+2. Download the binary for your platform and `SHA256SUMS`.
+3. Verify the checksum with the commands for your platform in
+   [Get a v4.0.0-dev.N binary and run setup](./docs/alpha-install-and-bug-reports.md#option-1-github-dev-prerelease-all-six-platforms).
+4. [Put the binary on PATH](./docs/guides/install/path-and-setup.mdx) as `lando`.
 
-On Windows, run the [PowerShell installer](./docs/guides/install/windows-installer.mdx).
-Each installer verifies the signed release checksum, installs `lando`, prints the
-command that puts it on PATH, and offers to run setup. To install a downloaded
-binary by hand instead, follow [Install from a GitHub release](./docs/guides/install/github-releases.mdx)
-and [Put lando on PATH and run setup](./docs/guides/install/path-and-setup.mdx).
+Alpha binaries are unsigned. The `get.lando.dev` installer scripts and signed
+release artifacts are [not available yet](./docs/alpha-install-and-bug-reports.md#installers-and-update-manifests-not-yet-available),
+so don't pipe that URL into a shell.
 
 Check that `lando` resolves to the new binary, especially if you also have
 Lando 3 installed:
@@ -96,8 +97,9 @@ lando stop
   and [Landofile guides](./docs/guides/landofile/).
 - **Run project commands:** add [tooling](./docs/guides/tooling/) for commands inside your services.
 - **Find a command or option:** use the [CLI reference](./docs/reference/commands.mdx).
-- **Stay current:** `lando update` replaces an installer-managed binary from the
-  signed channel manifest. See [Update channels and manifests](./docs/guides/update/channels-and-manifests.mdx).
+- **Stay current:** during Alpha, replace the binary by hand from a newer dev
+  prerelease. `lando update` reads a signed channel manifest that is not published
+  yet. See [Update channels and manifests](./docs/guides/update/channels-and-manifests.mdx).
 
 ## Extend Lando
 

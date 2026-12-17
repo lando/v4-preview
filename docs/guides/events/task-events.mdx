@@ -162,6 +162,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
   <Scenario id="bracketed-run" render>
     <Step name="scaffold">
       <UseFixture name="bracketed-build" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-build">
       <Run command="lando build" />
@@ -175,6 +176,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
   <Scenario id="post-failure-is-fatal" render={false} reason="Regression coverage: a failing post-task step fails the run with a tagged error">
     <Step name="scaffold-post-failure">
       <UseFixture name="post-build-fails" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-build-with-failing-post">
       <Run command="lando build --format=json" expectExit={1} />
@@ -201,6 +203,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
   <Scenario id="bracket-starts-target" render={false} reason="A post-task container step starts its stopped service and reports it as started">
     <Step name="scaffold">
       <UseFixture name="bracket-starts-target" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-build-on-stopped-app">
       <Verify command="lando build --format=json" expect={{ stdout: { regex: "\"started\":\\s*\\[\\s*\"worker\"\\s*\\]" } }} />
@@ -213,6 +216,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
   <Scenario id="failed-body-skips-post" render={false} reason="Regression coverage: a non-zero task body keeps its exit code and skips post-task steps">
     <Step name="scaffold-body-failure">
       <UseFixture name="build-body-fails" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-failing-build">
       <Run command="lando build" expectExit={3} />

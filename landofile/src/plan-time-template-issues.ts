@@ -7,14 +7,14 @@ import {
   expressionInterpolationsTouchOnlyScopes,
   expressionScopeRoots,
   landofileFragmentPolicy,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import type { SchemaIssueLeaf } from "@lando/sdk/schema";
 import { Result } from "effect";
 
 const parseTemplate = (site: unknown) =>
   typeof site === "string" && containsExpressionOpener(site)
-    ? parseExpressionEither(site, { filePath: "<landofile>", bareShellParameters: "preserve" })
+    ? parseLandofileValueEither(site, { filePath: "<landofile>" })
     : undefined;
 
 /** Why a template that reads plan-time scopes fails a check that runs before planning resolves it. */

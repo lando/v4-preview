@@ -34,6 +34,8 @@ import {
 } from "../plugins/certificate-authority-resolver.ts";
 import { PluginContributionGraph, loadedPluginImplementations } from "../plugins/contribution-graph.ts";
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
+import type { ExposureInput } from "../project-approval/exposure-facts.ts";
+import { planExposureGate } from "../project-approval/plan-exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
@@ -70,6 +72,7 @@ import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
 import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
+import { type PlanningInputUnavailableError, PlanningInputs } from "./input-availability.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
 import { appRouteTrust, localCaSource } from "./local-ca-trust.ts";
 import { planNetworking } from "./networks.ts";
@@ -88,6 +91,7 @@ import { authoredStorageScopes } from "./storage.ts";
 
 interface AssembleInput {
   readonly identity?: AppIdentity;
+  readonly scratchOwner?: ExposureInput["scratchOwner"];
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
@@ -109,7 +113,11 @@ export interface ResolvedPlanAppInput extends AssembleInput {
 function* assemblePlan(
   input: AssembleInput,
   known: KnownEventSetResolution,
-): Effect.fn.Return<CurrentExecutableAppPlan, AppPlannerError, PluginRegistry | FileSyncPolicy> {
+): Effect.fn.Return<
+  CurrentExecutableAppPlan,
+  AppPlannerError | PlanningInputUnavailableError,
+  PluginRegistry | FileSyncPolicy
+> {
   const { landofile: authoredLandofile, kind, mode } = input;
   const purpose = input.purpose ?? "create";
   const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
@@ -379,6 +387,7 @@ function* assemblePlan(
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
+  const authorizeExposure = yield* planExposureGate(input, known);
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
       cacheRoot,
@@ -404,6 +413,7 @@ function* assemblePlan(
         activations: preparedApp.activations,
         routerEnabled,
       });
+      yield* authorizeExposure(cached);
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
       return attachProjectFileSnapshot(
         attachCompiledInvocationPlan(
@@ -439,6 +449,8 @@ function* assemblePlan(
     resolvedServices,
     appRoot,
     appSlug,
+    authoredServices: landofile.services,
+    primary,
   });
   const finalized = yield* finalizeServices({
     manifests,
@@ -539,6 +551,7 @@ function* assemblePlan(
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
   yield* validateServiceProbes(plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
+  yield* authorizeExposure(plan);
   if (
     planCache !== undefined &&
     input.readOnly !== true &&
@@ -562,7 +575,13 @@ export const planApp = Effect.fn("AppPlanner.assemble")(
   function* (input: PlanAppInput) {
     return yield* assemblePlan(input, yield* resolveKnownEventSet({ ...(yield* plannerServices), ...input }));
   },
-  (effect, input) => effect.pipe(mapFailures((error) => attributePlanningFailure(error, input))),
+  (effect, input) =>
+    effect.pipe(
+      mapFailures((error) => attributePlanningFailure(error, input)),
+      // An app plan reads every input it names; only a lint narrows them (`planResolvedApp`).
+      Effect.provideService(PlanningInputs, PlanningInputs.defaultValue()),
+      Effect.catchTag("PlanningInputUnavailableError", (error) => Effect.die(error)),
+    ),
 );
 
 export const planResolvedApp = Effect.fn("AppPlanner.assembleResolved")(

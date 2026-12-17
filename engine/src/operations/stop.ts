@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type { StopAppError as SdkStopAppError, StopAppOptions, StopAppResult } from "@lando/sdk/app";
@@ -32,6 +33,13 @@ import {
   withPlanVolumeCoordination,
 } from "../lifecycle/volume-coordination.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
+import {
+  ProjectApprovalRootPin,
+  ReserveProjectApprovalPrompt,
+  missingProjectApproval,
+  pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
+} from "../project-approval/authorize.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
@@ -331,7 +339,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
       )
     : haltResolvedRuntime<E>(target, {
         revalidate: true,
-        requireAppliedEvidence: target.landofile !== undefined,
+        requireAppliedEvidence: hasCapturedLandofile(target),
         runInitEvents: false,
         evidence: "applied",
         ...(beforeStop === undefined ? {} : { beforeStop }),
@@ -345,7 +353,7 @@ export const stopAppForTarget = Effect.fn("AppOperation.stopForTarget")(function
 ): Effect.fn.Return<StopAppResult, SdkStopAppError, StopAppServices> {
   return yield* stopAppWithResolvedPlan(options, target, {
     revalidate: true,
-    requireAppliedEvidence: target.landofile !== undefined,
+    requireAppliedEvidence: hasCapturedLandofile(target),
   }).pipe(
     Effect.tap(() => afterSuccess ?? Effect.void),
     Effect.map(({ result }) => result),
@@ -489,26 +497,46 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
     { kind: "user", id: root, root },
     Effect.gen(function* () {
       const rootExists = yield* rootExistsAt(root);
-      const present = yield* landofilePresentAt(root);
-      // Both authored forms present is still a Landofile at this root; the loader decides.
-      const landofilePresent = Result.isSuccess(present) ? present.success : true;
-      const targetFor = rootExists
-        ? appliedStateTarget
-        : (plan: AppliedAppPlan) => missingRootAppliedTarget(plan, root);
-      const resolution = yield* teardownResolutionAtRoot(root, landofilePresent, targetFor);
-      return yield* stopResolution(
-        {
-          root,
-          rootExists,
-          retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
-          options,
-          desired:
-            mode === "cwd"
-              ? resolveDesiredAppTarget("available")
-              : resolveDesiredAppTargetAtRoot(root, "available"),
-          loadDesiredOnAbsent: mode === "cwd",
+      const stop = Effect.gen(function* () {
+        const present = yield* landofilePresentAt(root);
+        // Both authored forms present is still a Landofile at this root; the loader decides.
+        const landofilePresent = Result.isSuccess(present) ? present.success : true;
+        const targetFor = rootExists
+          ? appliedStateTarget
+          : (plan: AppliedAppPlan) => missingRootAppliedTarget(plan, root);
+        const resolution = yield* teardownResolutionAtRoot(root, landofilePresent, targetFor);
+        return yield* stopResolution(
+          {
+            root,
+            rootExists,
+            retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
+            options,
+            desired:
+              mode === "cwd"
+                ? resolveDesiredAppTarget("available")
+                : resolveDesiredAppTargetAtRoot(root, "available"),
+            loadDesiredOnAbsent: mode === "cwd",
+          },
+          resolution,
+        );
+      });
+      if (mode !== "poweroff" || !rootExists) return yield* stop;
+
+      const invocation = yield* ProjectApprovalRootPin;
+      const pin = yield* Effect.tryPromise({
+        try: async () => {
+          if (invocation !== undefined && (await verifyNativeProjectRootPin(invocation)).root === root)
+            return invocation;
+          const selected = await pinProjectApprovalRoot(root);
+          if ((await verifyNativeProjectRootPin(selected)).root !== root)
+            throw new Error("Recorded project root changed");
+          return selected;
         },
-        resolution,
+        catch: () => missingProjectApproval(root, [{ kind: "project-root", file: root, path: [] }]),
+      });
+      return yield* stop.pipe(
+        Effect.provideService(ProjectApprovalRootPin, pin),
+        Effect.provideService(ReserveProjectApprovalPrompt, () => false),
       );
     }),
   );

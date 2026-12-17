@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,6 +32,7 @@ import {
   type EphemeralServiceTarget,
   EventService,
   type ExecChunk,
+  LandofileService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   ShellRunner,
@@ -80,7 +81,11 @@ import * as relayWorker from "../../src/subsystems/ssh-agent/detached-worker.ts"
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
 import { stubContainerHelper } from "../../src/testing/container-helper.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { withFixtureProcess } from "../_support/process-transport-fixture.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import * as BunShellRunner from "../shell-runner.ts";
@@ -584,27 +589,43 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const secret = "resolved-host-secret";
+    const root = await mkdtemp(join(tmpdir(), "lando-event-redaction-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
     const plan = await compileAuthoredEventPlan(
-      attachEffectiveTooling(eventPlan(), {
-        named: {
-          cmd: `printf '{{ vars.EVENT_TASK_TOKEN }}'; printf '{{ vars.EVENT_TASK_TOKEN }}' 1>&2; printf ':%s' "{{ default(env.EVENT_TASK_TOKEN, 'unset') }}"`,
-          service: ":host",
+      attachEffectiveTooling(
+        { ...eventPlan(), root: AbsolutePath.make(root) },
+        {
+          named: {
+            cmd: `printf '{{ vars.EVENT_TASK_TOKEN }}'; printf '{{ vars.EVENT_TASK_TOKEN }}' 1>&2; printf ':%s' "{{ default(env.EVENT_TASK_TOKEN, 'unset') }}"`,
+            service: ":host",
+          },
         },
-      }),
+      ),
       { "pre-start": [{ task: "named", vars: { EVENT_TASK_TOKEN: secret } }] },
     );
 
     // When
     const published = await Effect.runPromise(
-      Effect.gen(function* () {
-        const events = yield* EventService;
-        yield* runAppEvent(plan, "pre-start");
-        return {
-          pre: yield* events.query("pre-shell-exec"),
-          post: yield* events.query("post-shell-exec"),
-          details: yield* events.query("task.detail"),
-        };
-      }).pipe(Effect.provide(Layer.mergeAll(eventRuntime(invocations), hostShellRunnerLayer))),
+      withFixtureProcess(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, "pre-start");
+          return {
+            pre: yield* events.query("pre-shell-exec"),
+            post: yield* events.query("post-shell-exec"),
+            details: yield* events.query("task.detail"),
+          };
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(eventRuntime(invocations), hostShellRunnerLayer, approvedToolingFixture(root)),
+          ),
+        ),
+        (argv, env) => {
+          expect(argv.join(" ")).toContain(secret);
+          expect(env.EVENT_TASK_TOKEN).toBeUndefined();
+          return { stdout: `${secret}:unset`, stderr: secret };
+        },
+      ),
     );
 
     // Then
@@ -626,9 +647,14 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const hostCommands: Array<{ readonly command: string; readonly argv?: ReadonlyArray<string> }> = [];
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ cmd: "printf host", service: ":host" }],
-    });
+    const root = await mkdtemp(join(tmpdir(), "lando-host-event-routing-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const plan = withProjectEvents(
+      { ...eventPlan(), root: AbsolutePath.make(root) },
+      {
+        "pre-start": [{ cmd: "printf host", service: ":host" }],
+      },
+    );
     const shell = {
       exec: (command: string, options) =>
         Effect.sync(() => {
@@ -643,7 +669,7 @@ describe("runAppEvent tooling-step kernel", () => {
     // When
     await Effect.runPromise(
       runAppEvent(plan, "pre-start").pipe(
-        Effect.provide(eventRuntime(invocations)),
+        Effect.provide(Layer.merge(eventRuntime(invocations), approvedToolingFixture(root))),
         Effect.provideService(ShellRunner, shell),
       ),
     );
@@ -1844,13 +1870,16 @@ describe("ephemeral event steps", () => {
             Effect.sync(() => {
               built.push(Object.keys(plan.services));
               return {
-                ...plan,
-                services: Object.fromEntries(
-                  Object.values(plan.services).map((service) => [
-                    service.name,
-                    { ...service, artifact: { kind: "ref" as const, ref: `built/${service.name}` } },
-                  ]),
-                ),
+                plan: {
+                  ...plan,
+                  services: Object.fromEntries(
+                    Object.values(plan.services).map((service) => [
+                      service.name,
+                      { ...service, artifact: { kind: "ref" as const, ref: `built/${service.name}` } },
+                    ]),
+                  ),
+                },
+                artifacts: new Map(),
               };
             }),
           buildApp: () => Effect.void,
@@ -1991,19 +2020,32 @@ describe("ephemeral event steps", () => {
   });
 
   test("destroy skips an ephemeral post-stop step with a coded warning, since it removed the service", async () => {
-    const plan = appWith({
-      "post-stop": [
-        { cmd: "cleanup", service: "web", ephemeral: true },
-        { cmd: "echo done", service: ":host" },
-      ],
-    });
+    const root = await mkdtemp(join(tmpdir(), "lando-skip-ephemeral-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const plan = {
+      ...appWith({
+        "post-stop": [
+          { cmd: "cleanup", service: "web", ephemeral: true },
+          { cmd: "echo done", service: ":host" },
+        ],
+      }),
+      root: AbsolutePath.make(root),
+    };
     const run = harness();
     const warnings = await Effect.runPromise(
-      Effect.gen(function* () {
-        const events = yield* EventService;
-        yield* runPostAppEvent(yield* skipEphemeralSteps(plan, "post-stop"), "post-stop");
-        return yield* events.query("message.warn");
-      }).pipe(Effect.provide(run.layer), Effect.provide(hostShellRunnerLayer)),
+      withFixtureProcess(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runPostAppEvent(yield* skipEphemeralSteps(plan, "post-stop"), "post-stop");
+          return yield* events.query("message.warn");
+        }).pipe(
+          Effect.provide(Layer.mergeAll(run.layer, hostShellRunnerLayer, approvedToolingFixture(root))),
+        ),
+        (argv) => {
+          expect(argv.join(" ")).toContain("echo done");
+          return { stdout: "done" };
+        },
+      ),
     );
     expect(run.oneOffs).toEqual([]);
     expect(warnings).toMatchObject([
@@ -2164,7 +2206,7 @@ describe("ephemeral event steps with the app runtime", () => {
               Layer.succeed(
                 BuildOrchestrator,
                 BuildOrchestrator.of({
-                  build: (built) => Effect.succeed(built),
+                  build: (built) => Effect.succeed({ plan: built, artifacts: new Map() }),
                   buildApp: () => Effect.void,
                 }),
               ),
@@ -2176,6 +2218,21 @@ describe("ephemeral event steps with the app runtime", () => {
               }),
               pathsServiceLayer(),
               hostShellRunnerLayer,
+              input.gpg === undefined
+                ? Layer.empty
+                : Layer.mergeAll(
+                    approvedAgentFixture(root).pipe(Layer.provide(makeTestStateStore().layer)),
+                    Layer.succeed(LandofileService, {
+                      discover: compileTestLandofile(
+                        {
+                          name: plan.name,
+                          sshAgent: { sidecar: true },
+                          gpgAgent: { forward: true },
+                        },
+                        root,
+                      ),
+                    }),
+                  ),
             ),
           ),
         ),

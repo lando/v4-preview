@@ -1,17 +1,20 @@
+import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
-import { PathsService, StateStore, type StateWrite } from "@lando/sdk/services";
+import { FileSystem, PathsService, StateStore, type StateWrite } from "@lando/sdk/services";
 import { resolveStatePath } from "@lando/state-store/paths";
-import { Effect, SynchronizedRef } from "effect";
+import { Effect, Result, SynchronizedRef } from "effect";
 import {
   HeldAppLockKeys,
   canonicalAppRoot,
   canonicalMissingAppRoot,
   withAppMutationLock,
 } from "../operations/app-mutation-lock.ts";
+import { captureLockedTemplateCheckpoint, readLockedTemplateCheckpoint } from "./checkpoint.ts";
 import {
   type Change,
+  type Checkpoint,
   type EffectAction,
   type EffectReceipt,
   type RunRequest,
@@ -28,13 +31,17 @@ import {
   templateRunTransitions,
 } from "./journal-state.ts";
 
+const journalNamespace = "template-runs";
+const journalFile = "journal.json";
+const inventoryLimit = 50;
+
 const openJournal = Effect.fnUntraced(function* (key: string) {
   const paths = yield* PathsService;
   const store = yield* StateStore;
-  const directory = yield* resolveStatePath("userData", "template-runs", key, "template-run", paths.roots);
+  const directory = yield* resolveStatePath("userData", journalNamespace, key, "template-run", paths.roots);
   return yield* store.open({
     root: { path: AbsolutePath.make(directory.file) },
-    key: "journal.json",
+    key: journalFile,
     schema: TemplateRunJournal,
     version: TEMPLATE_RUN_JOURNAL_VERSION,
     mode: 0o600,
@@ -63,12 +70,108 @@ const journalFailure = (error: StateStoreError): StateStoreError => {
   });
 };
 
+type InventoryEntry =
+  | {
+      readonly kind: "run";
+      readonly path: string;
+      readonly destination: AbsolutePath;
+      readonly phase: TemplateRunJournal["state"]["phase"];
+      readonly completedSteps: number;
+      readonly totalSteps: number;
+    }
+  | { readonly kind: "unreadable"; readonly path: string; readonly reason: string };
+
+const statIfPresent = (fileSystem: typeof FileSystem.Service, path: string) =>
+  fileSystem.lstat(path).pipe(Effect.catchTag("FileNotFoundError", () => Effect.succeed(null)));
+
+const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
+  const fileSystem = yield* FileSystem;
+  const directory = join(root, key);
+  const directoryStat = yield* statIfPresent(fileSystem, directory);
+  const path = join(directory, journalFile);
+  if (directoryStat === null) return null;
+  if (!directoryStat.isDirectory || directoryStat.isSymbolicLink === true)
+    return { kind: "unreadable", path, reason: "The run directory is not a regular directory." } as const;
+
+  const file = yield* statIfPresent(fileSystem, path);
+  // A directory may have a checkpoint and no journal yet (or after cleanup).
+  if (file === null) return null;
+  if (!file.isFile || file.isSymbolicLink === true || (file.nlink ?? 1) > 1)
+    return { kind: "unreadable", path, reason: "The journal is linked or is not a regular file." } as const;
+
+  const bucket = yield* openJournal(key);
+  const record = yield* bucket.get;
+  if (record === null) return null;
+  if (appIdentityKey("owner", record.destination) !== key)
+    return { kind: "unreadable", path, reason: "The journal belongs to another destination." } as const;
+
+  return {
+    kind: "run",
+    path,
+    destination: record.destination,
+    phase: record.state.phase,
+    completedSteps: record.completed.length,
+    totalSteps: record.steps.length,
+  } as const;
+});
+
+const inventoryDirectory = Effect.fnUntraced(function* () {
+  const paths = yield* PathsService;
+  const fileSystem = yield* FileSystem;
+  const { file } = yield* resolveStatePath(
+    "userData",
+    undefined,
+    journalNamespace,
+    "template-run-inventory",
+    paths.roots,
+  );
+  const stat = yield* statIfPresent(fileSystem, file);
+  if (stat === null) return { root: file, keys: [] };
+  if (!stat.isDirectory || stat.isSymbolicLink === true) return null;
+  const names = yield* fileSystem.readDir(file);
+  return { root: file, keys: names.filter((name) => /^[0-9a-f]{64}$/u.test(name)).sort() };
+});
+
+/** Report only the journal at each owner key: no snapshots, target probes, locks, or repairs. */
+export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(function* () {
+  const paths = yield* PathsService;
+  const directory = yield* inventoryDirectory().pipe(Effect.result);
+  if (Result.isFailure(directory) || directory.success === null)
+    return {
+      entries: [],
+      unreadableRoot: join(paths.roots.userDataRoot, journalNamespace),
+      truncated: false,
+      limit: inventoryLimit,
+    };
+
+  const { root, keys } = directory.success;
+  const entries: InventoryEntry[] = [];
+  for (const key of keys.slice(0, inventoryLimit)) {
+    const entry = yield* inspectJournal(root, key).pipe(Effect.result);
+    if (Result.isFailure(entry)) {
+      const error = entry.failure;
+      const reason =
+        error instanceof StateStoreError && (error.reason === "version" || error.reason === "newer-version")
+          ? "This Lando version cannot read the journal version."
+          : error instanceof StateStoreError && error.reason === "decode"
+            ? "The journal could not be decoded."
+            : "The journal could not be inspected.";
+      entries.push({ kind: "unreadable", path: join(root, key, journalFile), reason });
+    } else if (entry.success !== null) entries.push(entry.success);
+  }
+  return { entries, unreadableRoot: null, truncated: keys.length > inventoryLimit, limit: inventoryLimit };
+});
+
 /** Check a planned destination without creating it or acquiring a mutation lock. */
 export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function* (destination: string) {
   const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
   const bucket = yield* openJournal(appIdentityKey("owner", canonical));
   if ((yield* bucket.get.pipe(mapFailures(journalFailure))) !== null)
-    return yield* Effect.fail(runError(canonical, "An unfinished template run owns this destination."));
+    return yield* new TemplateRunStateError({
+      destination: canonical,
+      message: "An unfinished template run owns this destination.",
+      remediation: "Preserve the project and its journal, or choose another empty destination.",
+    });
 });
 
 interface ReceiptToken extends RunVersion {
@@ -77,6 +180,12 @@ interface ReceiptToken extends RunVersion {
 
 type Review = Exclude<ReturnType<typeof planNext>, TemplateRunStateError>["action"];
 type NextAction = Exclude<Review, EffectAction> | (EffectAction & { readonly token: ReceiptToken });
+type ResumeRequest = Extract<RunRequest, { readonly kind: "resume" }>;
+type LockedRequest =
+  | Exclude<RunRequest, ResumeRequest>
+  | (Omit<ResumeRequest, "checkpoint"> & {
+      readonly checkpoint?: symbol;
+    });
 
 type Session =
   | { readonly kind: "open" }
@@ -92,7 +201,16 @@ const needsReceipt = (action: Review): action is EffectAction =>
 /** A claimed action is scoped to this handle and can be settled once. */
 class LockedTemplateRun {
   private observation:
-    | { readonly action: "checkpoint" | "restore-step" | "restore-run"; readonly version: RunVersion }
+    | {
+        readonly action: "checkpoint";
+        readonly version: RunVersion;
+        readonly step: string;
+        readonly capture?: {
+          readonly ticket: symbol;
+          readonly value: Checkpoint;
+        };
+      }
+    | { readonly action: "restore-step" | "restore-run"; readonly version: RunVersion }
     | undefined;
 
   private constructor(
@@ -165,7 +283,7 @@ class LockedTemplateRun {
   }
 
   /** A recovery refusal is a read. A claimed effect is returned only after its intent is durable. */
-  next(request: RunRequest) {
+  next(request: LockedRequest) {
     return SynchronizedRef.modifyEffect<Session, NextAction, StateStoreError | TemplateRunStateError, never>(
       this.session,
       (session) =>
@@ -174,30 +292,47 @@ class LockedTemplateRun {
             return yield* Effect.fail(
               runError(this.destination, "The journal cannot issue another action in this session."),
             );
-          const checkpoint = request.kind === "resume" ? request.checkpoint : undefined;
-          if (
-            checkpoint !== undefined &&
-            (this.observation?.action !== "checkpoint" || this.observation.version !== checkpoint.observed)
-          )
+          const ticket = request.kind === "resume" ? request.checkpoint : undefined;
+          const observation = this.observation;
+          const checkpoint =
+            observation?.action === "checkpoint" &&
+            observation.capture !== undefined &&
+            observation.capture.ticket === ticket
+              ? { observed: observation.version, step: observation.step, value: observation.capture.value }
+              : undefined;
+          if (ticket !== undefined && checkpoint === undefined)
             return yield* Effect.fail(
               runError(this.destination, "This checkpoint was captured outside the current journal session."),
             );
           const current = yield* this.read;
-          const { evidence, ...unverified } = request;
-          const reviewed =
-            evidence !== undefined &&
-            this.observation?.action === evidence.action &&
-            this.observation.version === evidence.observed;
-          const decision = planNext(current, reviewed ? request : unverified);
+          // Locked checkpoint inspection always reports unverified recovery until
+          // Lando can establish path ownership. Leave the planner's evidence absent.
+          const decision = planNext(
+            current,
+            request.kind === "abort"
+              ? request
+              : {
+                  kind: "resume",
+                  inputs: request.inputs,
+                  ...(request.keepFailed === undefined ? {} : { keepFailed: request.keepFailed }),
+                  ...(checkpoint === undefined ? {} : { checkpoint }),
+                },
+          );
           if (decision instanceof TemplateRunStateError) return yield* Effect.fail(decision);
           const { action, change } = decision;
           if (!needsReceipt(action)) {
-            if (action.kind === "checkpoint" || action.kind === "recovery-blocked") {
+            if (action.kind === "checkpoint") {
               this.observation = {
-                action: action.kind === "checkpoint" ? "checkpoint" : action.recovery.kind,
+                action: action.kind,
+                version: Object.freeze(action.observed),
+                step: action.step.id,
+              };
+            } else if (action.kind === "recovery-blocked") {
+              this.observation = {
+                action: action.recovery.kind,
                 version: Object.freeze(action.observed),
               };
-            }
+            } else this.observation = undefined;
             return [action, session] as const;
           }
           const record = change?.next ?? current;
@@ -216,6 +351,89 @@ class LockedTemplateRun {
           const claimed: NextAction = { ...action, token };
           return [claimed, { kind: "claimed", token } as const] as const;
         }),
+    );
+  }
+
+  captureCheckpoint(observed: RunVersion, managedPaths: readonly string[]) {
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        const observation = this.observation;
+        if (
+          session.kind !== "open" ||
+          observation?.action !== "checkpoint" ||
+          observation.version !== observed
+        )
+          return yield* Effect.fail(runError(this.destination, "A current checkpoint request is required."));
+        const current = yield* this.read;
+        if (current === null || !sameVersion(current, observed))
+          return yield* Effect.fail(runError(this.destination, "This checkpoint request is stale."));
+        const preview = { action: "checkpoint", version: observed, step: observation.step } as const;
+        this.observation = preview;
+        const captured = yield* captureLockedTemplateCheckpoint(
+          this.destination,
+          this.bucket.path,
+          managedPaths,
+        );
+        const ticket: symbol = Symbol("template checkpoint");
+        this.observation = {
+          ...preview,
+          capture: { ticket, value: captured.checkpoint },
+        };
+        return [{ ticket, excluded: captured.excluded }, session] as const;
+      }),
+    );
+  }
+
+  /** A verified checkpoint manifest is not worktree evidence or restore authority. */
+  inspectRecoveryCheckpoint(observed: RunVersion) {
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        const inspectionError = (message: string) =>
+          new TemplateRunStateError({
+            destination: this.destination,
+            message,
+            remediation:
+              "Preserve the destination, journal and snapshot. Request a current recovery inspection.",
+          });
+        const scope = this.observation?.action;
+        if (
+          session.kind !== "open" ||
+          (scope !== "restore-step" && scope !== "restore-run") ||
+          this.observation?.version !== observed
+        )
+          return yield* Effect.fail(inspectionError("A current recovery request is required."));
+        const current = yield* this.read.pipe(
+          mapFailures((error) =>
+            error instanceof TemplateRunStateError
+              ? inspectionError("This recovery request is stale.")
+              : error,
+          ),
+        );
+        if (current === null || !sameVersion(current, observed))
+          return yield* Effect.fail(inspectionError("This recovery request is stale."));
+        // Reselect from durable state, not the caller-visible preview.
+        const decision = planNext(
+          current,
+          scope === "restore-step" ? { kind: "resume", inputs: current.inputs } : { kind: "abort" },
+        );
+        const target =
+          !(decision instanceof TemplateRunStateError) && decision.action.kind === "recovery-blocked"
+            ? decision.action.recovery
+            : undefined;
+        if (target?.kind !== scope || target.checkpoint === undefined)
+          return yield* Effect.fail(
+            inspectionError("The run has no retained checkpoint for this recovery request."),
+          );
+        const inspection = yield* readLockedTemplateCheckpoint(
+          this.destination,
+          this.bucket.path,
+          target.checkpoint,
+        );
+        return [
+          { kind: "verified-checkpoint-manifest", ref: target.checkpoint.ref, ...inspection },
+          session,
+        ] as const;
+      }),
     );
   }
 
@@ -265,4 +483,6 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
 });
+
+/** @public Names the journal error in inferred declarations emitted by Core's template commands. */
 export { TemplateRunStateError } from "./journal-state.ts";

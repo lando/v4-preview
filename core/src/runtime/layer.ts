@@ -7,7 +7,7 @@ import {
   makeBootstrapLifecycleTracker,
 } from "@lando/engine/runtime/bootstrap-lifecycle";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
-import type { RuntimeLayer as EngineRuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
+import type { RuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
 import {
   LandoRuntimeOptions,
   type NormalizedPluginPolicy,
@@ -32,13 +32,23 @@ import {
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../interaction/service";
-import { makeGenerationAppBootstrapLayer, makeGenerationHostBootstrapLayer } from "./layers/generation";
+import { getInteractionServiceOverride } from "../interaction/testing-override";
+import {
+  makeGenerationAppBootstrapLayer,
+  makeGenerationHostBootstrapLayer,
+  makeGenerationPluginsBootstrapLayer,
+} from "./layers/generation";
 import {
   type BootstrapServicesByLevel,
+  type GuaranteedBootstrapServices,
   makeBootstrapLayer,
   mergeRuntimeWithHostLayers,
 } from "./layers/index";
-import { type MinimalBootstrapServices, MinimalRuntimeContext } from "./layers/minimal";
+import {
+  type MinimalBootstrapServices,
+  MinimalRuntimeContext,
+  hostShellProcessOverride,
+} from "./layers/minimal";
 import "./engine-composition";
 import {
   CliInvocation,
@@ -51,17 +61,15 @@ export { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
 
 type HostLayer = ReturnType<typeof makeGenerationHostBootstrapLayer>;
 type GenerationLayer = ReturnType<typeof makeGenerationAppBootstrapLayer>;
+type HostPluginsLayer = ReturnType<typeof makeGenerationPluginsBootstrapLayer>;
 export type GenerationHostServices = Layer.Success<HostLayer>;
 export type AppGenerationServices = Layer.Success<GenerationLayer>;
+export type HostPluginsServices = Layer.Success<HostPluginsLayer>;
 export type AppRuntimeServices = BootstrapServicesByLevel["app"];
 
 type RuntimeLayerError<TBootstrap extends BootstrapLevel> = TBootstrap extends "none"
   ? never
   : ConfigError | LandoRuntimeBootstrapError;
-
-type RuntimeLayer =
-  | Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
 
 export interface LandoGenerationRuntime {
   readonly host: HostLayer;
@@ -69,6 +77,10 @@ export interface LandoGenerationRuntime {
     readonly cwd: string;
     readonly host: Context.Context<MinimalBootstrapServices>;
   }) => GenerationLayer;
+  /** The plugins tier without app plugin discovery, for commands that never use an app's plugins. */
+  readonly hostPlugins: (input: {
+    readonly host: Context.Context<MinimalBootstrapServices>;
+  }) => HostPluginsLayer;
   readonly pluginPolicy: NormalizedPluginPolicy;
 }
 
@@ -83,6 +95,13 @@ export const makeLandoGenerationRuntime = (
       makeGenerationAppBootstrapLayer({
         ...prepared.inputs,
         cwd,
+        lifecycle: makeBootstrapLifecycleTracker(),
+        minimalContext: host,
+      }),
+    hostPlugins: ({ host }) =>
+      makeGenerationPluginsBootstrapLayer({
+        ...prepared.inputs,
+        pluginDiscovery: { ...prepared.inputs.pluginDiscovery, app: false },
         lifecycle: makeBootstrapLifecycleTracker(),
         minimalContext: host,
       }),
@@ -172,6 +191,21 @@ export const prepareRuntime = (
       pluginManifests: pluginPolicy.manifests,
       externalImports: pluginPolicy.externalImports,
       cwd: capturedCwd,
+      ...(decoded.success.projectHostApproval === undefined
+        ? {}
+        : { projectHostApproval: decoded.success.projectHostApproval }),
+      ...(invocation.reserveProjectApprovalPrompt === undefined
+        ? {}
+        : { reserveProjectApprovalPrompt: invocation.reserveProjectApprovalPrompt }),
+      ...(invocation.explicitlyTrustedProjectRoot === undefined
+        ? {}
+        : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      ...(invocation.projectApprovalRootPin === undefined
+        ? {}
+        : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
+      ...(invocation.observeProjectApprovalWrite === undefined
+        ? {}
+        : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
       configInputs:
         snapshot === undefined
           ? requested
@@ -192,21 +226,32 @@ export const prepareRuntime = (
 export const interactionServiceFor = (options: LandoRuntimeOptions) =>
   Layer.succeed(
     InteractionServiceTag,
-    makeInteractionService({
-      defaultMode: options.interaction ?? "non-interactive",
-      resolveDriver: makeDefaultResolveInteractionDriver(),
-    }),
+    getInteractionServiceOverride() ??
+      makeInteractionService({
+        defaultMode: options.interaction ?? "non-interactive",
+        resolveDriver: makeDefaultResolveInteractionDriver(),
+      }),
   );
 
 const signalHandlersLayer = Layer.effectDiscard(
   Effect.withFiber((fiber) => installSignalHandlers({ fiber })),
 );
 
-export function makeLandoRuntime<TBootstrap extends BootstrapLevel>(
-  options: LandoRuntimeOptions & { readonly bootstrap: TBootstrap },
+type SelectedBootstrap<Options extends LandoRuntimeOptions> = Options extends unknown
+  ? "bootstrap" extends keyof Options
+    ? Exclude<Options["bootstrap"], undefined> | (undefined extends Options["bootstrap"] ? "app" : never)
+    : "app"
+  : never;
+
+type BootstrapRuntimeLayer<Level extends BootstrapLevel> = Layer.Layer<
+  GuaranteedBootstrapServices<Level>,
+  RuntimeLayerError<Level>
+>;
+
+export function makeLandoRuntime<Options extends LandoRuntimeOptions>(
+  options: Options,
   snapshot?: GlobalConfigSnapshot["Service"],
-): Layer.Layer<BootstrapServicesByLevel[TBootstrap], RuntimeLayerError<TBootstrap>>;
-export function makeLandoRuntime(options: LandoRuntimeOptions): EngineRuntimeLayer;
+): BootstrapRuntimeLayer<SelectedBootstrap<NoInfer<Options>>>;
 export function makeLandoRuntime(options: unknown): RuntimeLayer;
 export function makeLandoRuntime(options: unknown, snapshot?: GlobalConfigSnapshot["Service"]): RuntimeLayer {
   const host = processInvocationContext();
@@ -264,31 +309,19 @@ function buildLandoRuntime(
   const prepared = prepareRuntime(options, snapshot, invocation, hostEnv);
   if (Result.isFailure(prepared)) return Layer.effectDiscard(Effect.fail(prepared.failure));
   const { options: decoded, bootstrap, capturedCwd, lifecycle, embeddingLayers, inputs } = prepared.success;
-  const baseLayer = makeBootstrapLayer(bootstrap, inputs) as RuntimeLayer;
+  const baseLayer = makeBootstrapLayer(bootstrap, inputs);
 
-  // Library mode defaults prompts to non-interactive; the option overrides the
-  // bootstrap default mode and is itself overridden by an explicit host
-  // InteractionService in plugins.layers (merged last, so it wins).
-  const interactionOverride = interactionServiceFor(decoded) as unknown as Layer.Layer<
-    unknown,
-    unknown,
-    unknown
-  >;
-
-  const baseHostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>> = [
-    Layer.succeed(RuntimeCwd, capturedCwd) as unknown as Layer.Layer<unknown, unknown, unknown>,
-    Layer.succeed(HostEnvironment, hostEnv) as unknown as Layer.Layer<unknown, unknown, unknown>,
-    interactionOverride,
+  const baseHostLayers: ReadonlyArray<Layer.Layer<never, unknown, unknown>> = [
+    Layer.succeed(RuntimeCwd, capturedCwd),
+    Layer.succeed(HostEnvironment, hostEnv),
+    interactionServiceFor(decoded),
     ...(bootstrap === "none" || bootstrap === "minimal" ? embeddingLayers : []),
+    ...(bootstrap === "minimal" || bootstrap === "app" || bootstrap === "scratch"
+      ? [hostShellProcessOverride]
+      : []),
   ];
-  const hostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>> =
-    decoded.installSignalHandlers === true
-      ? [...baseHostLayers, signalHandlersLayer as unknown as Layer.Layer<unknown, unknown, unknown>]
-      : baseHostLayers;
-  return mergeRuntimeWithHostLayers(
-    baseLayer as unknown as Layer.Layer<unknown, unknown, unknown>,
-    hostLayers,
-    bootstrap,
-    lifecycle,
-  ) as RuntimeLayer;
+  const hostLayers =
+    decoded.installSignalHandlers === true ? [...baseHostLayers, signalHandlersLayer] : baseHostLayers;
+  // The assembled graph includes dynamically supplied host layers.
+  return mergeRuntimeWithHostLayers(baseLayer, hostLayers, bootstrap, lifecycle) as RuntimeLayer;
 }

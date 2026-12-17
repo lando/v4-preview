@@ -9,6 +9,7 @@ import {
   serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
 import {
   type ListenerContract,
   imageAuthority,
@@ -21,10 +22,10 @@ import { tcpProbe } from "./_tcp-probe.ts";
 import { resolveWebroot } from "./_webroot.ts";
 import { CADDY_CONFIG_PATH, caddyLauncherCommand, renderCaddyfile } from "./caddy-config.ts";
 import { NGINX_DEFAULT_IMAGE } from "./default-images.ts";
-import { landoErrorPagesBuildStep, nginxErrorPageConfigLines } from "./http-errors.ts";
+import { landoErrorPageFiles, nginxErrorPageConfigLines } from "./http-errors.ts";
 import { nginxHiddenPathConfigLines } from "./http-hidden-paths.ts";
 import {
-  nginxDefaultSiteRemovalBuildStep,
+  nginxDefaultSiteFile,
   nginxLauncherCommand,
   stockNginxIdentity,
   stockNginxLauncherOptions,
@@ -62,7 +63,6 @@ export const STATIC_LISTENERS = {
   },
 } as const satisfies Readonly<Record<SupportedStaticServer, ListenerContract>>;
 export const STATIC_LISTENER = STATIC_LISTENERS.nginx;
-export const DEFAULT_PORT = STATIC_LISTENER.port;
 export const APP_MOUNT_TARGET = "/app";
 
 export const nginxRootLiteral = (path: string): string => JSON.stringify(path);
@@ -136,11 +136,10 @@ const applyStaticFeature = (ctx: ServiceFeatureContext): void => {
       !(service.build !== undefined && "context" in service.build) &&
       ownsImage;
     if (ownsServerConfig) {
-      ctx.addBuildStep(
-        landoErrorPagesBuildStep({
-          files: [{ path: CADDY_CONFIG_PATH, content: renderCaddyfile({ port, docRoot }) }],
-        }),
-      );
+      addInlineFileMounts(ctx, [
+        { target: CADDY_CONFIG_PATH, content: renderCaddyfile({ port, docRoot }) },
+        ...landoErrorPageFiles(),
+      ]);
       ctx.setCommand(caddyLauncherCommand());
     } else if (service.command !== undefined) {
       ctx.setCommand(service.command);
@@ -149,11 +148,11 @@ const applyStaticFeature = (ctx: ServiceFeatureContext): void => {
       ctx.setListenerAuthority(imageAuthority(STATIC_LISTENERS.caddy, port));
     }
   } else {
-    ctx.addBuildStep(landoErrorPagesBuildStep());
-    // The removal only makes sense while the generated launcher, which declares
-    // its own server block, is still the planned command.
+    addInlineFileMounts(ctx, landoErrorPageFiles());
+    // Replacing the default site only makes sense while the generated launcher,
+    // which declares its own server block, is still the planned command.
     if (service.command === undefined && service.entrypoint === undefined) {
-      ctx.addBuildStep(nginxDefaultSiteRemovalBuildStep());
+      addInlineFileMounts(ctx, [nginxDefaultSiteFile]);
     }
     // Only an authored command replaces the generated launcher; entrypoint still
     // receives Lando's listen-port argv.

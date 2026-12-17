@@ -136,6 +136,7 @@ esac
 		stderr: &fixture.stderr,
 		env:    fixture.env,
 	}
+	writeFakePHP(t, fixture, "8.5")
 	return fixture
 }
 

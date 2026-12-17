@@ -46,6 +46,18 @@ test.each(["eleventy", "hugo", "mean", "node-postgres", "rails"])(
   },
 );
 
+test("the Hugo template and recipe share the archetype and common layouts", async () => {
+  for (const path of [
+    "archetypes/default.md",
+    "layouts/baseof.html",
+    "layouts/list.html",
+    "layouts/single.html",
+  ] as const) {
+    const asset = new URL(`../../../templates/hugo/files/${path}`, import.meta.url);
+    expect(await Bun.file(asset).bytes(), path).toEqual(new TextEncoder().encode(HUGO_SCAFFOLD[path]));
+  }
+});
+
 test("bundled content source declines a recipe it does not carry", async () => {
   // Given
   const source = bundledRecipeContentSource("lamp");

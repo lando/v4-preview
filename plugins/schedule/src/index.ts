@@ -1,6 +1,7 @@
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import packageJson from "../package.json";
 
 import { scheduleCompileFeature } from "./app-feature.ts";
 
@@ -8,7 +9,7 @@ export const PLUGIN_NAME = "@lando/schedule" as const;
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Bundled per-service scheduled jobs for Lando.",

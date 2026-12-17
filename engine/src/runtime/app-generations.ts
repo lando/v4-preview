@@ -40,6 +40,8 @@ import { type GenerationSlotState, closeIfIdle, initialSlotState, stepSlot } fro
 // A build can import contributions lazily too. Finish it before another build can evict them.
 const buildGate = Semaphore.makeUnsafe(1);
 
+const HOST_GENERATION_KEY = "host";
+
 export interface AppGenerationRecord {
   readonly key: string;
   readonly context: Context.Context<unknown>;
@@ -68,6 +70,12 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
 >(
   input: GenerationBuilderInput<Host, Services, Record, Failure> & {
     readonly refresh: (record: Record) => Effect.Effect<Record, Failure>;
+    /**
+     * `app-root` (the default) keeps a generation per canonical app root. `host` keeps one for
+     * every directory: its policy selects no app plugins, so no directory changes the selection,
+     * and each build gets `HOST_GENERATION_KEY` instead of a directory.
+     */
+    readonly keying?: "app-root" | "host";
   },
 ): Effect.fn.Return<AppGenerations<Record, Failure>, never, Scope.Scope> {
   const sessionScope = yield* Effect.scope;
@@ -130,6 +138,9 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
         );
 
   const buildStable = makeGenerationBuilder({ ...input, host });
+  const hostKeyed = input.keying === "host";
+  if (hostKeyed && input.policy.discovery.app)
+    return yield* Effect.die("A host-keyed generation cannot discover app plugins.");
 
   /** Retry owners that failed to project; a recovered record replaces the slot's current one. */
   const refreshFailedCommands = Effect.fnUntraced(function* (slot: Slot<Record, Failure>, record: Record) {
@@ -143,7 +154,11 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
   });
 
   /** Lease the current slot for `key` and `fingerprint`, starting its build when none matches. */
-  const leaseSlot = Effect.fnUntraced(function* (key: string, selection: PluginSelection) {
+  const leaseSlot = Effect.fnUntraced(function* (
+    key: string,
+    appRoot: string | undefined,
+    selection: PluginSelection,
+  ) {
     return yield* SynchronizedRef.modifyEffect(slots, (current) =>
       Effect.gen(function* () {
         if (sessionClosed) return yield* Effect.interrupt;
@@ -179,7 +194,7 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
         }
         // Session close interrupts a running build, and a closed session never starts one: either way
         // `settle` cannot run, so the waiters are interrupted instead.
-        const build = yield* buildStable(key, selection, slot.scope).pipe(
+        const build = yield* buildStable(key, appRoot, selection, slot.scope).pipe(
           Effect.exit,
           Effect.flatMap((exit) => settle(key, slot, exit)),
           buildGate.withPermits(1),
@@ -234,11 +249,15 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
    */
   const leaseRefreshed = Effect.fnUntraced(function* (
     key: string,
+    appRoot: string | undefined,
     selection: PluginSelection,
     scope: Scope.Scope,
   ) {
     const lease = yield* Scope.fork(scope);
-    const slot = yield* Scope.provide(Effect.acquireRelease(leaseSlot(key, selection), release), lease);
+    const slot = yield* Scope.provide(
+      Effect.acquireRelease(leaseSlot(key, appRoot, selection), release),
+      lease,
+    );
     const built = yield* Deferred.await(slot.built);
     const refreshed = yield* Effect.raceFirst(
       Effect.map(refreshFailedCommands(slot, (yield* Ref.get(slot.state)).record ?? built), Option.some),
@@ -251,9 +270,9 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
   const acquire = Effect.fn("AppGenerations.acquire")(function* (cwd: string) {
     // The caller's operation memo: this call's acquisition and execution share one discovery.
     yield* OperationDiscovery;
-    const root = yield* findAppRoot(cwd).pipe(Effect.provide(host));
+    const root = hostKeyed ? undefined : yield* findAppRoot(cwd).pipe(Effect.provide(host));
     const appRoot = root === undefined ? undefined : yield* canonicalAppRoot(root);
-    const key = appRoot ?? resolve(cwd);
+    const key = hostKeyed ? HOST_GENERATION_KEY : (appRoot ?? resolve(cwd));
     const select = resolvePluginSelection({
       policy: input.policy,
       roots: paths,
@@ -261,10 +280,10 @@ export const makeAppGenerations = Effect.fnUntraced(function* <
       appRoot,
     }).pipe(Effect.provide(host));
     const scope = yield* Effect.scope;
-    const first = yield* leaseRefreshed(key, yield* select, scope);
+    const first = yield* leaseRefreshed(key, appRoot, yield* select, scope);
     if (Option.isSome(first)) return first.value;
     // A drained lease means a plugin edit landed: select once more, as a build rebuilds once.
-    const retried = yield* leaseRefreshed(key, yield* select, scope);
+    const retried = yield* leaseRefreshed(key, appRoot, yield* select, scope);
     if (Option.isSome(retried)) return retried.value;
     return yield* Effect.fail(
       pluginLoadError(

@@ -74,6 +74,41 @@ const web = (app: AppPlan) => {
 const wireMounts = (app: AppPlan): ReadonlyArray<typeof MountPlan.Encoded> =>
   Schema.encodeSync(Schema.Array(MountPlan))(web(app).mounts);
 
+test("an authored app mount covers stock configuration inline mounts", async () => {
+  for (const type of ["nginx", "static"] as const) {
+    // Given: an nginx-served service whose authored app mount owns conf.d.
+    // When: the planner composes it.
+    const app = await plan({ type, appMount: { target: "/etc/nginx/conf.d" } });
+    // Then: the app mount remains and Lando's default-site inline mount is dropped.
+    expect(web(app).mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", target: "/etc/nginx/conf.d", role: "app" }),
+    );
+    expect(web(app).mounts).not.toContainEqual(
+      expect.objectContaining({ type: "inline", target: "/etc/nginx/conf.d/default.conf" }),
+    );
+  }
+});
+
+test("an authored mount above the certificate leaf directory keeps certificate leaf binds", async () => {
+  // Given: a generated-certificate service with an authored mount above the leaf directory.
+  // When: the planner composes it.
+  const app = await plan({
+    type: "node:22",
+    certs: true,
+    mounts: [{ source: "./certs", target: "/etc/lando/certs", readOnly: true }],
+  });
+  const service = web(app);
+  // Then: the authored mount and the required certificate leaf binds both remain.
+  expect(service.mounts).toContainEqual(
+    expect.objectContaining({ type: "bind", target: "/etc/lando/certs", origin: "authored" }),
+  );
+  expect(
+    service.mounts.filter((mount) => String(mount.target).startsWith("/etc/lando/certs/leaf/")),
+  ).toHaveLength(2);
+  expect(service.environment.LANDO_SERVICE_CERT).toBe("/etc/lando/certs/leaf/web.crt");
+  expect(service.environment.LANDO_SERVICE_KEY).toBe("/etc/lando/certs/leaf/web.key");
+});
+
 test("#2461 prepares authored storage and the nested app bind's parents in the image", async () => {
   const app = await plan(
     {

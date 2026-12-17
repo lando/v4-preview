@@ -61,7 +61,10 @@ const routedGlobal = () => {
       Layer.succeed(
         BuildOrchestrator,
         BuildOrchestrator.of({
-          build: (built) => Effect.sync(() => void calls.push("build")).pipe(Effect.as(built)),
+          build: (built) =>
+            Effect.sync(() => void calls.push("build")).pipe(
+              Effect.as({ plan: built, artifacts: new Map() }),
+            ),
           buildApp: () => Effect.sync(() => void calls.push("buildApp")),
         }),
       ),
@@ -191,7 +194,7 @@ test("#2147 globalRestart and globalRebuild revalidate a router whose backing se
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (built) => Effect.succeed(built),
+        build: (built) => Effect.succeed({ plan: built, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),
@@ -243,7 +246,7 @@ test("#2147 globalRestart and globalRebuild skip revalidateStartup for a service
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (built) => Effect.succeed(built),
+        build: (built) => Effect.succeed({ plan: built, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),
@@ -322,7 +325,7 @@ test("#2948 globalRestart revalidates an applied router when start fails with an
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (built) => Effect.succeed(built),
+        build: (built) => Effect.succeed({ plan: built, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),

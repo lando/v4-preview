@@ -3,10 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitYamlDocument } from "@lando/sdk/yaml";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
 const http = (port: number, extra: Readonly<Record<string, unknown>> = {}) => ({
   kind: "internal",
@@ -140,16 +141,18 @@ test.each(["local", "include", "typescript"] as const)(
       // When
       const result = await Effect.runPromise(
         appConfigLint({ cwd: root }).pipe(
+          Effect.provide(origin === "typescript" ? approvedTypeScriptFixture(root) : Layer.empty),
           Effect.provide(PluginRegistryLayer.layer),
           Effect.provide(makeTestStateStore().layer),
         ),
       );
       // Then
       expect(result.valid).toBe(false);
-      expect(result.violations).toMatchObject(
+      const routeFindings = result.violations.filter(({ rule }) => rule !== "landofile.host-access");
+      expect(routeFindings).toMatchObject(
         [0, 1, 2].map((index) => ({ path: ["services", "web", "routes", index] })),
       );
-      for (const issue of result.violations) expect(issue.source).toMatchObject({ file });
+      for (const issue of routeFindings) expect(issue.source).toMatchObject({ file });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

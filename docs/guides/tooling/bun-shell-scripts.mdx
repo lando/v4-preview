@@ -21,9 +21,10 @@ cp src/index.html dist/index.html
 echo "built dist/ from src/"
 ```
 
-From the app directory, run the script. Lando notices the new file and reads your app's commands before it runs:
+From the app directory, review the script and approve the project's host code before running it. Lando saves the approval for the reviewed script contents. If you edit a script, review it and approve the new contents before the next run.
 
 ```sh
+lando app:trust
 lando build
 lando bun -e 'console.log(await Bun.file("dist/index.html").text())'
 ```
@@ -430,6 +431,8 @@ Scripts always run from the app root, even when you call them from a subdirector
 
 Lando resolves the working directory before starting a command, so relative paths and `$PWD` refer to the same directory, including through symbolic links. An explicitly configured `PWD` overrides this default, even when it is empty. Host tooling commands use the same rule. If the working directory is missing, inaccessible, or not a directory, the command does not start; fix the reported directory and rerun it.
 
+Lint lists detected host scripts as `landofile.host-access` informational findings. These findings name the file without printing the script or changing lint's exit code.
+
 ## Smoke test the running site
 
 A script can fetch the app through its public URL. Declare the address in the front-matter `env` map, where `{{ services.web.url }}` is the address the router publishes for `web`. Save this as `.lando/scripts/smoke.bun.sh`:
@@ -527,6 +530,7 @@ tooling:
 ```
 
 ```sh
+lando app:trust
 lando greet
 lando stamp abc1234
 ```
@@ -539,6 +543,7 @@ lando stamp abc1234
   <Scenario id="raw-script-help-does-not-run" render={false} reason="An undeclared script leaves help and Lando flags to Lando until a leading separator">
     <Step name="prepare-raw-script">
       <UseFixture name="raw-help" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="show-raw-script-help">
       <Verify command="lando wipe --help" expect={{ stdout: { regex: "lando wipe" } }} />
@@ -547,7 +552,7 @@ lando stamp abc1234
       <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
     </Step>
     <Step name="refuse-lone-script-version">
-      <Verify command="lando wipe --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"field\":\\s*\"version\"" } }} />
+      <Verify command="lando wipe --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"field\":\\s*\"version\"", not: { regex: "\"remediation\":\\s*\"[^\"]*wrapper" } } }} />
       <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
     </Step>
     <Step name="forward-help-after-separator">
@@ -567,6 +572,14 @@ lando stamp abc1234
   <Scenario id="happy-path" render>
     <Step name="scaffold">
       <UseFixture name="scripts-demo" />
+    </Step>
+    <Hidden reason="An unapproved project script never creates build output">
+      <Step name="refuse-unapproved-script">
+        <Verify command="lando build --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+      </Step>
+    </Hidden>
+    <Step name="review-project-host-code">
+      <Run command="lando app:trust" />
     </Step>
     <Step name="build">
       <Run command="lando build" />
@@ -599,6 +612,10 @@ lando stamp abc1234
       <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule | startswith("script."))] | length'`} expect={{ stdout: "0\n" }} />
     </Step>
+    <Step name="list-host-scripts">
+      <Verify command="lando app:config:lint" expect={{ stdout: { regex: "smoke[.]bun[.]sh: info \\[landofile[.]host-access\\]" } }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule == "landofile.host-access" and .reason == "script" and .severity == "info" and (.source.file | endswith("smoke.bun.sh")))] | length'`} expect={{ stdout: "1\n" }} />
+    </Step>
     <Step name="refuse-unstarted-route-facts">
       <Verify command="lando smoke version.txt --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"app-not-started\"[\\s\\S]*\"path\":\\s*\\[\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
     </Step>
@@ -623,6 +640,7 @@ lando stamp abc1234
   <Scenario id="smoke-published-url" layer="e2e" timeout={300000} render={false} reason="Run the smoke script against the URL the router publishes">
     <Step name="scaffold-smoke">
       <UseFixture name="scripts-demo" />
+      <Run command="lando app:trust" />
       <Run command="lando build" />
       <Run command="lando stamp abc1234" />
     </Step>
@@ -643,6 +661,7 @@ lando stamp abc1234
     A missing front-matter block does not prevent the refresh that `lando start` also performs. Lint locates it, refresh warns and succeeds, and healthy commands still run. Only the broken script refuses execution.
     <Step name="lint-missing-front-matter">
       <UseFixture name="missing-front-matter" />
+      <Run command="lando app:trust" />
       <Run command="lando app:config:lint --format=json" expectExit={1} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\"[\\s\\S]*\"layer\":\\s*\"script\",\\s*\"file\":\\s*\"[^\"]*hello\\.bun\\.sh\"" } }} />
       <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\.lando/scripts/hello\\.bun\\.sh: error \\[script\\.front-matter\\]" } }} />
@@ -669,6 +688,7 @@ lando stamp abc1234
   <Scenario id="declared-inputs" render>
     <Step name="prepare-declared-inputs">
       <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
       <Verify command="lando help app:greet --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:greet\"[\\s\\S]*\"revision\":\"[^\"]+\"" } }} />
       <Verify command="lando help app:greet --format=json" expect={{ stdout: { regex: "\"runs\":\\s*\\{\"kind\":\"script\",\"path\":\"\\.lando/scripts/greet\\.bun\\.sh\"\\}" } }} />
       <Verify command="lando greet --help" expect={{ stdout: { regex: "Runs \\.lando/scripts/greet\\.bun\\.sh on the host\\." } }} />
@@ -689,6 +709,7 @@ lando stamp abc1234
   <Scenario id="declared-script-short-args" render={false} reason="A newly discovered declared script receives the normalized short option in numeric parameters">
     <Step name="short-alias-and-numeric-parameter">
       <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
       <Verify command="lando greet prod release -nteam --format=json" expect={{ stdout: { regex: "Hello team: target=prod label=release" } }} />
       <Verify file="declared-inputs/last-third-arg.txt" expect={{ regex: "^-n=team\\n$" }} />
     </Step>
@@ -700,6 +721,7 @@ lando stamp abc1234
   <Scenario id="declared-flag-shares-a-lando-flag-name" render>
     <Step name="prepare-report-script">
       <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="give-the-script-its-declared-flag">
       <Verify command="lando report --format=csv" expect={{ stdout: "format=csv\n" }} />
@@ -720,6 +742,7 @@ lando stamp abc1234
   <Scenario id="explicit-false-over-true-default" render={false} reason="CLI false remains a boolean instead of being replaced by a true default">
     <Step name="prepare-boolean-default">
       <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="read-explicit-false">
       <Verify command="lando boolean-default --loud=false" expect={{ stdout: "{\"flags\":{\"loud\":false},\"args\":{}}\n" }} />
@@ -736,6 +759,7 @@ lando stamp abc1234
   <Scenario id="redact-explicit-sensitive-input" render={false} reason="An innocuous sensitive name protects a supplied fake canary in collected output">
     <Step name="prepare-sensitive-script">
       <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="read-redacted-output">
       <Verify command="lando show-note dev --note=guide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
@@ -819,6 +843,7 @@ lando stamp abc1234
   <Scenario id="nonzero-exit" render={false} reason="Regression coverage: collected scripts keep their exit codes in JSON and YAML">
     <Step name="run-nonzero-exit">
       <UseFixture name="exit-code" />
+      <Run command="lando app:trust" />
       <Run command="lando fail --format=json" expectExit={22} />
       <Run command="lando fail --format=yaml" expectExit={22} />
     </Step>
@@ -830,6 +855,7 @@ lando stamp abc1234
   <Scenario id="host-task" render>
     <Step name="scaffold-host-task">
       <UseFixture name="host-task" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="run-host-task">
       <Run command="lando greet" />
@@ -845,11 +871,12 @@ lando stamp abc1234
   <Scenario id="host-shell-syntax" render={false} reason="Lint flags POSIX-only host forms, and a broken task neither runs nor blocks a valid one">
     <Step name="lint-host-shell-syntax">
       <UseFixture name="host-shell-syntax" />
+      <Run command="lando app:trust" />
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_HOST_SHELL_SYNTAX\"[\\s\\S]*\"path\":\\s*\"tooling.notify-posix.cmd\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"landofile.host-shell\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"tooling\",\\s*\"notify-posix\",\\s*\"cmd\"\\s*\\]" } }} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\"tooling\",\\s*\"notify\",\\s*\"cmd\"" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\"rule\":\\s*\"landofile\\.host-shell\"[^}]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"notify\",\\s*\"cmd\"" } } }} />
     </Step>
     <Step name="refuse-posix-task">
       <Run command="lando notify-posix --format=json" expectExit={1} />
@@ -900,6 +927,11 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
     first: { line: 4, column: 3 },
     repeated: { line: 5, column: 3 },
   },
+}, {
+  rule: "landofile.host-access",
+  reason: "script",
+  severity: "info",
+  source: { layer: "script", file: join(scripts, "hello.bun.sh"), path: [] },
 }]);
 }`} />
     </Step>
@@ -921,10 +953,12 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
     </Step>
     <Step name="remap-alias-to-script">
       <UseFixture name="alias-conflict-remapped" />
+      <Run command="lando app:trust" />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*script version" } }} />
     </Step>
     <Step name="disable-alias-for-script">
       <UseFixture name="alias-conflict-disabled" />
+      <Run command="lando app:trust" />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "script version" } }} />
       <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCommandError\"" } }} />
     </Step>
@@ -935,6 +969,7 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
   <Scenario id="reserved-name-script" render={false} reason="Regression: a scratch-name script fails only when it runs, not the rebuild">
     <Step name="refresh-keeps-siblings">
       <UseFixture name="reserved-name-script" />
+      <Run command="lando app:trust" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"commandsCompiled\":\\s*3" } }} />
       <Verify command="lando hello --format=json" expect={{ stdout: { regex: "hello script" } }} />

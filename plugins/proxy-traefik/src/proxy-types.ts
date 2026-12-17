@@ -64,6 +64,25 @@ export interface ProxyGlobalApp {
 
 export type { GlobalPublishEngine as PublishEngine } from "@lando/sdk/services";
 
+export type DataRootState = "present" | "missing" | "unknown";
+
+export interface ContainerPortHolder {
+  readonly port: number;
+  readonly containerName: string;
+  readonly containerId?: string;
+  readonly app?: string;
+  readonly service?: string;
+  readonly bindAddress?: string;
+  readonly dataRoot?: string;
+  readonly dataRootState: DataRootState;
+}
+
+export interface PublishPortHolderReadInput {
+  readonly engine?: GlobalPublishEngine;
+  readonly ports: ReadonlyArray<number>;
+  readonly bindAddress: string;
+}
+
 export interface SocketProxyDependencies extends HostPathAccess {
   readonly user: string;
   readonly hasHostSystemd: () => boolean;
@@ -132,6 +151,10 @@ export interface TraefikProxyDependencies {
   readonly probeBind?: (host: string, port: number) => Effect.Effect<BindOutcome>;
   /** Reads `/proc` to name the holder of an occupied preferred port. */
   readonly procWalk?: ProcWalk;
+  /** Reads running containers that publish the exhausted host ports, when a provider registry is available. */
+  readonly readPublishPortHolders?: (
+    input: PublishPortHolderReadInput,
+  ) => Effect.Effect<ReadonlyArray<ContainerPortHolder>, unknown>;
   readonly probeTcpOpen?: (host: string, port: number) => Effect.Effect<boolean>;
   readonly probeForward?: (
     host: string,

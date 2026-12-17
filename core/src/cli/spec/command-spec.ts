@@ -75,6 +75,8 @@ export interface BuiltInPreparedExecution<A = unknown, E = unknown, R = unknown>
   readonly render?: {
     bivarianceHack(result: A, ctx: RenderContext): RenderedResult;
   }["bivarianceHack"];
+  /** Runs once after the command settles, with the exit status it set (none after a broken pipe). Never rejects. */
+  readonly finish?: (exitCode: number | undefined) => Promise<void>;
 }
 
 export interface BuiltInDispatchContext extends BuiltInExecutionContext {
@@ -117,6 +119,12 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   readonly hostProxyAllowed?: boolean;
   /** Explicit online acquisition permits the Downloader to retry transient GET failures. */
   readonly onlineAcquisition?: true;
+  /**
+   * The result never depends on plugins an app registers: the CLI builds its runtime without app
+   * plugin discovery and never promotes its bootstrap (so `notify.commands` does not apply), and
+   * MCP runs it in an app-neutral generation, whatever directory the call names.
+   */
+  readonly appIndependent?: true;
   readonly topLevelAlias?: LandoTopLevelAlias;
   readonly aliases?: ReadonlyArray<LandoAliasSpec>;
   readonly examples?: ReadonlyArray<string>;
@@ -277,8 +285,6 @@ export const validateCommandSpec = (spec: {
     }),
   );
 };
-
-export const isCanonicalLandoCommandId = (commandId: string): boolean => /^(app|apps|meta):/.test(commandId);
 
 export const formatCommandError = (
   input: ProjectedFailure & {

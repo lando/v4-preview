@@ -14,6 +14,7 @@ import {
 import { PortablePath, ServiceName, formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import * as TestLandofileServiceLayer from "./landofile-layer.ts";
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -27,10 +28,11 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const discoverCarrier = () =>
+const discoverCarrier = (root: string) =>
   Effect.runPromise(
     Effect.flatMap(LandofileService, (landofileService) => landofileService.discover).pipe(
       Effect.provide(TestLandofileServiceLayer.layer),
+      Effect.provide(approvedTypeScriptFixture(root)),
     ),
   );
 
@@ -71,7 +73,7 @@ describe("LandofileService layer", () => {
       }
       process.chdir(dir);
 
-      const resolved = await discoverCarrier();
+      const resolved = await discoverCarrier(dir);
 
       expect(resolved.document.name).toBe("layer-5");
       expect(provenanceOf(resolved)?.versionConstraints).toEqual([
@@ -151,7 +153,7 @@ describe("LandofileService layer", () => {
       await writeFile(join(dir, ".lando.yml"), "name: canonical\n");
       process.chdir(dir);
 
-      const resolved = await discoverCarrier();
+      const resolved = await discoverCarrier(dir);
 
       expect(provenanceOf(resolved)?.versionConstraints).toEqual([
         { range: ">=4.2", source: fragmentPath, layer: "local", order: 4 },

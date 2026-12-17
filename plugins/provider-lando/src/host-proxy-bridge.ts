@@ -3,10 +3,7 @@ import {
   makeMachineSshBridge,
 } from "@lando/container-runtime/podman/machine-ssh-bridge";
 
-export type {
-  MachineSshBridgeHost as HostProxyBridgeHost,
-  MachineSshBridgeProcess as HostProxyBridgeProcess,
-} from "@lando/container-runtime/podman/machine-ssh-bridge";
+export type { MachineSshBridgeHost as HostProxyBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
 
 export interface WindowsHostProxyBridgeOptions {
   readonly podmanBin: string;

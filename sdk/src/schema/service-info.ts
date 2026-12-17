@@ -79,6 +79,18 @@ export const ServiceContainerChange = Schema.Struct({
 });
 export type ServiceContainerChange = typeof ServiceContainerChange.Type;
 
+const StartedServiceArtifact = Schema.Struct({
+  ref: Schema.String.annotate({ description: "Resolved image reference the service runs." }),
+  digest: Schema.optionalKey(Schema.String).annotate({
+    description: "Content digest of the resolved image, when the provider or a recorded pull reported one.",
+  }),
+  outcome: Schema.Literals(["built", "reused", "referenced"]).annotate({
+    description:
+      "How this invocation resolved the image: `built` when it dispatched a successful image build, `reused` when it validated an image Lando built earlier, or `referenced` when the service runs a supplied or published image with no image build.",
+  }),
+});
+export type StartedServiceArtifact = typeof StartedServiceArtifact.Type;
+
 export const StartedService = Schema.Struct({
   name: Schema.String.annotate({ description: "Service name in the app plan." }),
   state: ServiceState.annotate({
@@ -90,6 +102,10 @@ export const StartedService = Schema.Struct({
   parked: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
+  }),
+  artifact: Schema.optionalKey(StartedServiceArtifact).annotate({
+    description:
+      "Image resolution this invocation recorded for the service; absent when the operation did not resolve this service's artifact.",
   }),
   ...addressFields,
 }).annotate({
@@ -241,6 +257,16 @@ export const ServiceInfo = Schema.Struct({
   stop: Schema.optionalKey(ServiceStopObservation).annotate({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
+  }),
+  restartCount: Schema.optionalKey(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  ).annotate({
+    description:
+      "Restarts the container runtime performed under the container's restart policy for the current container, as the runtime reports it. Absent when the service has no observed container or the runtime did not report a valid count; a manual restart or stop and start is not a policy restart, though the runtime may reset the counter when it starts the container again.",
+  }),
+  startedAt: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "UTC ISO-8601 time (`YYYY-MM-DDTHH:mm:ss.sssZ`) the current container last started, from the same container inspection. Absent when the service has no observed container or the runtime did not report a valid time.",
   }),
   createConfig: Schema.optionalKey(ServiceCreateConfig),
 }).annotate({

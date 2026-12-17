@@ -1,6 +1,6 @@
 import { dirname, isAbsolute } from "node:path";
 import { ConfigExpressionError } from "@lando/sdk/errors";
-import { parseExpressionEither } from "@lando/sdk/expressions";
+import { parseLandofileValueEither } from "@lando/sdk/expressions";
 import {
   type ValueOrigins,
   isLandofileOverride,
@@ -10,6 +10,7 @@ import {
   valueOriginAt,
   withValueOrigins,
 } from "@lando/sdk/landofile";
+import { decideAuthoredValue } from "@lando/sdk/landofile/execution-sites";
 import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { authoredSiteId } from "./compiled-sites.ts";
@@ -22,6 +23,7 @@ import {
 import type { ResolveLandofileIncludesOptions } from "./include-context.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
+import { expressionRefusal, parseRefusal } from "./load-expression-refusal.ts";
 import { createLoadFailureRecorder, finishLoadStage, loadPathBlocked } from "./load-failures.ts";
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { type AuthoredDocument, type AuthoredOrigin, normalizeReferencedFiles } from "./provenance.ts";
@@ -109,19 +111,14 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
       const id = authoredSiteId(source);
       conditionIds.add(id);
       if (scope.pendingSites.some((site) => site.id === id)) continue;
-      const parsed = parseExpressionEither(target.value.when, {
+      const parsed = parseLandofileValueEither(target.value.when, {
         filePath: source.file,
-        bareShellParameters: "preserve",
       });
       if (Result.isFailure(parsed)) {
         recorder.record(
-          new ConfigExpressionError({
+          parseRefusal({ sourcePath: source.file, layer: source.layer }, source.path, {
             message: parsed.failure.message,
-            filePath: source.file,
-            path: source.path,
-            source,
-            expression: target.value.when,
-            remediation: "Use a whole-value boolean expression over recipe and env.",
+            suggestion: parsed.failure.remediation,
           }),
           { kind: "missing-content", source },
         );
@@ -130,6 +127,15 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
       const routeError = routeUrlSiteError(parsed.success, source);
       if (routeError !== undefined) {
         recorder.record(routeError, { kind: "missing-content", source });
+        continue;
+      }
+      // A condition is an authored value: one the shared decision refuses fails as any value does.
+      const decision = decideAuthoredValue(target.value.when, source.path, { filePath: source.file });
+      if (decision._tag === "Refused" && decision.refusal.reason === "expression") {
+        recorder.record(
+          expressionRefusal({ sourcePath: source.file, layer: source.layer }, source.path, decision.refusal),
+          { kind: "missing-content", source },
+        );
         continue;
       }
       if (scope.environmentRecorder !== undefined)

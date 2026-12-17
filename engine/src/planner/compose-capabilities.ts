@@ -26,7 +26,7 @@ import {
 } from "../services/compose-service-fields.ts";
 import { contributionId } from "./service-types.ts";
 
-type ComposeServices = Readonly<Record<string, Pick<ServicePlan, "name" | "extensions">>>;
+type ComposeServices = Readonly<Record<string, Pick<ServicePlan, "name" | "extensions" | "provenance">>>;
 
 export interface ProviderAlternative {
   readonly id: ProviderId;

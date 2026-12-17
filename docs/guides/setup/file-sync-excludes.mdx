@@ -116,7 +116,11 @@ An excluded directory gets an empty volume overlay, one per service, so two serv
 
 On the managed `lando` provider and on `podman`, a fresh overlay volume belongs to the service's process user the first time it is mounted, unless the image already has a directory at that path; then the volume takes that directory's owner. A service that runs as a non-root user, such as `user: node` or a `type: compose` service with `user: "1001"`, can write to its `node_modules` without a `chown` step.
 
-A volume you mount yourself inside the app mount works the same way, so `storage: [/app/node_modules]` and `excludes: [node_modules]` give the same result. Use `storage` when you want to name the volume or share it across services with `scope: app`. A `tmpfs` mount at the same path, under `mounts:` or the service's `tmpfs:` list, is the throwaway version: it replaces the overlay with an in-memory directory that starts empty every time the container starts.
+`storage: [/app/node_modules]` and `excludes: [node_modules]` both mount a volume over the host directory, but they use different volumes. Use `storage` when you want to name the volume or share it across services with `scope: app`. A `tmpfs` mount at the same path, under `mounts:` or the service's `tmpfs:` list, is the throwaway version: it replaces the overlay with an in-memory directory that starts empty every time the container starts.
+
+If you replace an app-mount overlay with a different data volume at the same path, the next `lando start`, `lando restart`, or `lando rebuild` warns once and names both volumes. Lando leaves the old volume untouched and doesn't copy its contents into the replacement. For example, if you switch a Ruby service's `/app/vendor/bundle` to an app-scoped volume, reinstall any missing gems there unless your build already does that.
+
+With `--format=json`, look for `LANDO_DATA_VOLUME_NOT_CARRIED` in `warnings`. Its `context` identifies the `service`, the `target` path, and the old volume as `store`.
 
 An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file remains visible through an ordinary bind. Every accelerated file-sync session leaves it out, along with every other path mounted beneath the app mount, including nested binds, because the engine receives the derived exclusion patterns.
 
@@ -128,7 +132,7 @@ When a service will see app-mount contents where it had its own volume, the next
 
 The warning names the service, the path (such as `/app/vendor`), and the volume. Lando leaves that volume untouched and does not copy its contents to your project, so the directory holds whatever your host has there. Once you no longer need the volume, [remove it with `lando storage:prune`](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
 
-If the service has no `build.app` steps, the warning also tells you to rerun the dependency install, such as `lando composer install`. A service with `build.app` steps gets no such advice: Lando replaces its container, and the steps run again against the app mount.
+Whether the directory moves to the app mount or to another volume, the warning tells you to rerun the dependency install, such as `lando composer install`, unless the service has `build.app` or `build.prepare` steps. Those steps run again when Lando replaces the container.
 
 With `--format=json`, the warning is in `warnings` with code `LANDO_VOLUME_REPLACED_BY_APP_MOUNT`. Its `context` holds the `service`, the `target` path, and the volume as `store`, and the rerun advice, when it applies, is the entry's `remediation`.
 
@@ -248,6 +252,24 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+  <Scenario id="shadow-storage-notice" timeout={120000} render={false} reason="Switching Ruby's excluded gem directory to shared storage warns only on the change">
+    <Step name="apply-ruby-excludes">
+      <UseFixture name="default-app-mount" />
+      <Run command="lando app:config:set services.app.type ruby:3.3" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="share-the-bundle">
+      <Run command="lando app:config:set services.app.storage '[{store: bundle, target: /app/vendor/bundle, scope: app}]' --type yaml" />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_DATA_VOLUME_NOT_CARRIED") | .context.service + ":" + .context.target] | join(",")'`} expect={{ stdout: "app:/app/vendor/bundle\n" }} />
+    </Step>
+    <Step name="keep-the-same-store">
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_DATA_VOLUME_NOT_CARRIED")] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
   <Scenario id="vendor-on-host" layer="e2e" platforms={["linux"]} timeout={300000} tags={["@smoke"]} render={false} reason="A service writes vendor into the host project through the app mount while node_modules stays in its volume">
     <Step name="start">
       <UseFixture name="vendor-on-host" />
@@ -259,6 +281,7 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
     </Step>
     <Step name="read-on-the-host">
       <Verify file="vendor-on-host/vendor/acme/marker.txt" expect={{ regex: "^from-service\\s*$" }} />
+      <Run command="lando app:trust --format=json" />
       <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
     </Step>
     <Step name="cleanup">

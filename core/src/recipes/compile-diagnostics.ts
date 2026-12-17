@@ -20,7 +20,7 @@ const declaredEntry = (resolution: ResolvedRecipeSource, [collection, key]: Vali
   }
 };
 
-const recipeSource = (
+export const recipeSource = (
   declaration: ResolvedAuthoredSource,
   path: ValidationIssuePath,
 ): ValidationIssueSource => {

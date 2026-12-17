@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { LandoEvent } from "@lando/sdk/events";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, EventService } from "@lando/sdk/services";
@@ -339,4 +340,46 @@ test("fifty subscriber reloads leave only the current generation registered", as
   expect(fixtureDeliveries()).toEqual(
     Array.from({ length: 51 }, (_, index) => `${index === 0 ? "b" : `b-${index}`}/cli-fixture:shared-run`),
   );
+}, 30_000);
+
+test("app-independent calls in different apps share one host plugins generation without app plugins", async () => {
+  // Given a session over two apps whose app-local plugins contribute service types, counting how
+  // often the host plugins tier is built
+  const { a, b } = await twoApps();
+  const runtime = sessionRuntime(a);
+  let builds = 0;
+  const counted: LandoGenerationRuntime = {
+    ...runtime,
+    hostPlugins: (input) => {
+      builds += 1;
+      return runtime.hostPlugins(input);
+    },
+  };
+
+  const outcome = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const apps = yield* openSession(counted);
+        const appNeutral = apps.appNeutral;
+        // When an app-independent call runs in each app, one after the other
+        const inApp = (app: FixtureApp) =>
+          Effect.scoped(
+            Effect.map(withAppDiscovery(app.root, appNeutral(app.root)), (generation) => ({
+              key: generation.key,
+              graph: Context.get(generation.context, PluginContributionGraph),
+              commands: [...generation.commands.keys()],
+            })),
+          );
+        return [yield* inApp(a), yield* inApp(b)] as const;
+      }),
+    ),
+  );
+
+  // Then one generation served both, with no app plugin selected and no command projected
+  const [first, second] = outcome;
+  expect(builds).toBe(1);
+  expect(second.key).toBe(first.key);
+  expect(second.graph).toBe(first.graph);
+  expect(first.graph.plugins.filter(({ source }) => source === "app")).toEqual([]);
+  expect(first.commands).toEqual([]);
 }, 30_000);

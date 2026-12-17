@@ -167,7 +167,7 @@ Each launcher now writes a complete nginx main configuration to
 Standalone `nginx` uses the same static server-block helper as `static:nginx`.
 It serves `webroot:` (default `.`, relative to the `/app` mount; absolute container paths also work) and listens on `port:` (default `80`),
 with the same writable configuration paths and Lando error pages. An authored
-`command:` or `entrypoint:` opts out of the generated nginx launcher and default-site removal.
+`command:` or `entrypoint:` opts out of the generated nginx launcher and the default-site replacement.
 
 The generated file is a whole configuration rather than a `conf.d` snippet
 because `-c` replaces the main configuration file; there is no flag that adds
@@ -275,14 +275,11 @@ the planned user. A `0700` host directory is not, and `0755` is.
 ## Where the shared error pages live
 
 `/usr/share/lando/errors/403.html` and `404.html` are served by three Lando-owned
-web servers. They are produced once, by `landoErrorPagesBuildStep()` in
-`src/services/http-errors.ts`, as a build step that runs as root during the
-image build. Nothing writes them as PID 1, so a non-root service user never
-needs permission on that tree. Each page travels base64-encoded because a
-derived build renders the step as a Dockerfile `RUN` and refuses a build-step
-token carrying CR or LF; the decoded bytes are byte-identical to the page the
-module defines. A launcher that needs the pages installs that one step and then
-only references the paths.
+web servers. `landoErrorPageFiles()` in `src/services/http-errors.ts` delivers
+them as read-only inline mounts through `addInlineFileMounts()`, so nothing
+writes them as PID 1 or during an image build, and a non-root service user never
+needs permission on that tree. A launcher that needs the pages adds those mounts
+and then only references the paths.
 
 ## Residual: privileged ports under a non-root user
 

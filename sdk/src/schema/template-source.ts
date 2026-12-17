@@ -1,21 +1,32 @@
 import { Schema } from "effect";
-import { PromptSpec, PromptValidate } from "./prompt.ts";
+import { isNpmSemverRange } from "./npm-semver-range.ts";
+import { PromptAnswer, PromptSpec, PromptValidate } from "./prompt.ts";
 import { RecipeSource } from "./recipe-source.ts";
 import { KEBAB_CASE_ID_PATTERN, SEMVER_PATTERN, patternString } from "./string-forms.ts";
 import { templateFileStepFields, templateMessageStepFields } from "./template-step-fields.ts";
 
-// ==== Authored standalone files-only template declarations
+// ==== Authored standalone template declarations
 
 const identifier = Schema.String.check(
   Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_-]*$/u),
 );
 const text = Schema.String.check(Schema.isPattern(/\S/u));
+const fileModeMessage =
+  'Expected a quoted octal mode from "0400" to "0777", such as "0755". Owner-read permission lets Lando verify the file after an interruption.';
+const fileMode = Schema.String.annotate({
+  message: fileModeMessage,
+  description: 'POSIX file permissions as a quoted octal string from "0400" to "0777".',
+}).check(Schema.isPattern(/^0[4-7][0-7]{2}$/u, { message: fileModeMessage }));
+const bundledTemplateId = patternString(KEBAB_CASE_ID_PATTERN, {
+  toJsonSchema: () => ({ pattern: KEBAB_CASE_ID_PATTERN.source }),
+  message: "Expected one bundled template ID.",
+});
 
 const { exists: _, ...validationFields } = PromptValidate.fields;
 
 export const TemplateQuestion = Schema.Struct({
   name: identifier.annotate({ description: "Unique answer name." }),
-  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path"]).annotate({
+  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path", "editor"]).annotate({
     description: "Supported nonsecret prompt control.",
   }),
   message: text.annotate({ description: "Human-facing question." }),
@@ -39,6 +50,11 @@ export const TemplateQuestion = Schema.Struct({
   ),
 );
 export type TemplateQuestion = typeof TemplateQuestion.Type;
+
+const TemplateCheck = Schema.Struct({
+  assert: text.annotate({ description: "Boolean expression over declared answers." }),
+  message: text.annotate({ description: "Literal explanation shown when the assertion is false." }),
+});
 
 const mergeFields = {
   path: text.annotate({ description: "Destination-relative merge target." }),
@@ -68,6 +84,23 @@ const TemplateMessageStepSource = Schema.Struct(templateMessageStepFields).annot
   identifier: "TemplateMessageStepSource",
   description: "Authored standalone message step.",
 });
+const TemplateApplicationStepSource = Schema.Struct({
+  id: identifier.annotate({ description: "Step identifier and prefix for the nested template's answers." }),
+  template: bundledTemplateId.annotate({ description: "Bundled template to apply within this run." }),
+  answers: Schema.optionalKey(
+    Schema.Record(identifier, PromptAnswer).annotate({
+      description: "Map child questions to literals or expressions evaluated in the parent template's scope.",
+    }),
+  ),
+  instance: Schema.optionalKey(
+    identifier.annotate({ description: "Distinct instance name for this application of the template." }),
+  ),
+  when: templateFileStepFields.when,
+  group: templateFileStepFields.group,
+}).annotate({
+  identifier: "TemplateApplicationStepSource",
+  description: "Named application of a bundled template, supported only in standalone local templates.",
+});
 
 const { authors, tags, deprecated } = RecipeSource.fields;
 
@@ -92,10 +125,24 @@ export const TemplateSource = Schema.Struct({
   authors: authors.annotate({ description: "Template authors." }),
   tags,
   deprecated: deprecated.annotate({ description: "Template deprecation guidance." }),
+  extends: Schema.optionalKey(
+    bundledTemplateId.annotate({
+      description: "One bundled parent template ID, supported for local templates only.",
+    }),
+  ),
   target: Schema.optionalKey(
     Schema.Literals(["new", "existing", "either"]).annotate({
       description: "Supported project modes; defaults to new during compilation.",
     }),
+  ),
+  requires: Schema.optionalKey(
+    Schema.Struct({
+      lando: Schema.String.check(
+        Schema.makeFilter(isNpmSemverRange, {
+          message: 'requires.lando must be a valid npm semver range such as ">=4.1 <5" or "^4".',
+        }),
+      ).annotate({ description: "Semver range the running Lando core must satisfy to use this template." }),
+    }).annotate({ description: "Prerequisites for planning or creating a project." }),
   ),
   questions: Schema.optionalKey(
     Schema.Array(TemplateQuestion).annotate({ description: "Ordered questions." }),
@@ -103,28 +150,36 @@ export const TemplateSource = Schema.Struct({
   values: Schema.optionalKey(
     Schema.Record(identifier, Schema.String).annotate({ description: "Named computed expressions." }),
   ),
+  checks: Schema.optionalKey(
+    Schema.Array(TemplateCheck).annotate({
+      description: "Ordered requirements checked before writing files.",
+    }),
+  ),
   rules: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
         match: text.annotate({ description: "Glob matching source file paths." }),
         render: Schema.optionalKey(Schema.Union([Schema.Literal(false), text])),
+        mode: Schema.optionalKey(fileMode),
         replace: Schema.optionalKey(Schema.Boolean),
         when: Schema.optionalKey(text),
       }),
-    ).annotate({ description: "File rendering and replacement rules." }),
+    ).annotate({ description: "File rendering, permissions, and replacement rules." }),
   ),
   merges: Schema.optionalKey(
     Schema.Array(TemplateMergeSchema).annotate({ description: "Declared additive file merges." }),
   ),
   steps: Schema.optionalKey(
-    Schema.Array(Schema.Union([TemplateFileStepSource, TemplateMessageStepSource])).annotate({
+    Schema.Array(
+      Schema.Union([TemplateFileStepSource, TemplateMessageStepSource, TemplateApplicationStepSource]),
+    ).annotate({
       description:
-        "Ordered file and message steps of a standalone template, before defaults and merge assignment.",
+        "Ordered files, message, and bundled-template steps, before defaults and merge assignment.",
     }),
   ),
 }).annotate({
   identifier: "TemplateSource",
   description:
-    "Public standalone files-only template author source. Compilation derives the plan inputs and validates expressions, references and ordering.",
+    "Public standalone template author source. Compilation derives the plan inputs and validates expressions, references and ordering.",
 });
 export type TemplateSource = typeof TemplateSource.Type;

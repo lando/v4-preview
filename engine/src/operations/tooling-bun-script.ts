@@ -17,6 +17,8 @@ import type {
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
+import { confirmProjectHostApproval, missingProjectApproval } from "../project-approval/authorize.ts";
+import { readApprovedProjectScript, stageApprovedProjectScript } from "../project-approval/scripts.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
 import { resolveScriptPath, runHostScript } from "../services/host-tooling-engine.ts";
@@ -35,14 +37,6 @@ import { withToolingOutput } from "./tooling-output.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
 
 const HOST_SERVICE = ":host";
-
-export const findBunShellScriptForName = (
-  scripts: ReadonlyArray<DiscoveredBunShellScript>,
-  name: string,
-): DiscoveredBunShellScript | undefined => {
-  const target = name.startsWith("app:") ? name : `app:${name}`;
-  return scripts.find((script) => script.id === target);
-};
 
 interface BunShellScriptOptions {
   readonly expectedInputRevision?: ToolingInputRevision;
@@ -87,6 +81,16 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
   options: BunShellScriptOptions,
 ) {
   const { script } = prepared;
+  const authorize = yield* readApprovedProjectScript;
+  const decide = options.hostIo === "terminal" ? confirmProjectHostApproval : undefined;
+  if (authorize === undefined) {
+    return yield* missingProjectApproval(appRoot, [{ kind: "script", file: script.path, path: [] }]);
+  }
+  const staged = yield* stageApprovedProjectScript(
+    appRoot,
+    script.path,
+    yield* authorize(appRoot, script.path, script.relativePath, decide),
+  );
   const signal = options.signal ?? (yield* EventInvocationSignal);
   const cwd = options.cwd ?? appRoot;
   const session = yield* (yield* EnvironmentValueResolver).openSession();
@@ -104,7 +108,7 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
         remediation: "Provide the selected ShellRunner in the host tooling runtime.",
       }),
     );
-  const result = yield* runHostScript(script.path, [appRoot], {
+  const result = yield* runHostScript(staged.staged, [staged.temp], {
     cwd,
     argv: prepared.argv,
     env,

@@ -21,7 +21,7 @@ export {
   HOST_PROXY_MOUNT_TARGETS,
   HOST_PROXY_TRANSPORT_EXTENSION_KEY,
 } from "@lando/container-runtime/labels";
-export { HOST_PROXY_RUN_LANDO_ENV_NAMES, isHostProxyRunLandoEnvName } from "./session-env.ts";
+export { isHostProxyRunLandoEnvName } from "./session-env.ts";
 
 /** Container path of a local host-proxy socket, inside the bound container-facing directory. */
 export const HOST_PROXY_CONTAINER_SOCKET = `${HOST_PROXY_CONTAINER_DIR}/${HOST_PROXY_SOCKET_NAME}`;

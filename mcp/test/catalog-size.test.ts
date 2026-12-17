@@ -88,7 +88,8 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(22);
+  expect(tools).toHaveLength(23);
+  expect(tools.map((tool) => tool.name)).toContain("meta:templates:list");
   expect(tools.map((tool) => tool.name)).toContain("app:check");
   expect(tools.map((tool) => tool.name)).toContain("db:snapshots");
   expect(tools.map((tool) => tool.name)).toContain("schedule:list");
@@ -101,8 +102,11 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // check rows start does (about 4.2 KB), each envelope's warnings carry structured issues
   // (about 130 bytes each), the read-only github-actions:list and github-actions:plan tools
   // add about 9.3 KB together, and app:config:get/view share the app:config result union whose
-  // set/unset branches carry affectedPaths (about 844 bytes together).
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(112_000);
+  // set/unset branches carry affectedPaths (about 844 bytes together). meta:recipes:validate's
+  // lint union, whose branches show which fields come with which status, and the readiness and
+  // valid descriptions add about 1.1 KB (measured 112,978 bytes). #2937 tracks the structural fix:
+  // stop repeating the shared result envelope in every tool.
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(113_250);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

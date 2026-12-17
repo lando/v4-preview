@@ -9,6 +9,7 @@ import {
   serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
 import {
   type ListenerContract,
   assertListenerConfig,
@@ -46,6 +47,9 @@ const ARTIFACTS = {
 } as const;
 
 export const TOMCAT_FEATURE_ID = "service-lando.tomcat";
+// Every catalog image sets CATALINA_HOME=/usr/local/tomcat; scripts/tomcat-registry.ts verifies it on update.
+export const TOMCAT_SERVER_XML_PATH = "/usr/local/tomcat/conf/server.xml" as const;
+export const TOMCAT_ROOT_CONTEXT_PATH = "/usr/local/tomcat/conf/Catalina/localhost/ROOT.xml" as const;
 
 const tomcatListener = (ownsImageConfig: boolean): ListenerContract =>
   ownsImageConfig ? TOMCAT_LISTENER : { port: TOMCAT_LISTENER.port, daemon: TOMCAT_LISTENER.daemon };
@@ -59,28 +63,16 @@ const applyTomcatFeature = (ctx: ServiceFeatureContext): void => {
   ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS["11"] });
   ctx.setHealthcheck(tcpProbe(port, 20));
   if (config.ownsImageConfig) {
-    ctx.addBuildStep({
-      id: "service-lando.tomcat:server-config",
-      phase: "build",
-      user: "root",
-      command: [
-        "sh",
-        "-c",
-        'set -eu; printf \'%s\' "$1" > "${CATALINA_HOME:-/usr/local/tomcat}/conf/server.xml"',
-        "lando-tomcat-config",
-        TOMCAT_CATALOG[config.major].serverXml.replace("{{HTTP_PORT}}", String(port)),
-      ],
-    });
-    ctx.addBuildStep({
-      id: "service-lando.tomcat:root-context",
-      phase: "build",
-      user: "root",
-      command: [
-        "sh",
-        "-c",
-        `set -eu; context_dir="\${CATALINA_HOME:-/usr/local/tomcat}/conf/Catalina/localhost"; mkdir -p "$context_dir"; printf '%s\\n' '<Context docBase="${config.webroot}"/>' > "$context_dir/ROOT.xml"`,
-      ],
-    });
+    addInlineFileMounts(ctx, [
+      {
+        target: TOMCAT_SERVER_XML_PATH,
+        content: TOMCAT_CATALOG[config.major].serverXml.replace("{{HTTP_PORT}}", String(port)),
+      },
+      {
+        target: TOMCAT_ROOT_CONTEXT_PATH,
+        content: `<Context docBase="${config.webroot}"><Resources cachingAllowed="false"/></Context>\n`,
+      },
+    ]);
   } else {
     ctx.setListenerAuthority(imageAuthority(TOMCAT_LISTENER, port));
   }

@@ -66,7 +66,11 @@ test("forwards download headers, strips Authorization cross-origin, and ignores 
         }),
       ).pipe(
         Effect.provide(
-          downloaderLayer.pipe(Layer.provide(Layer.merge(layerWith({ fetch: fetchImpl }), capture))),
+          downloaderLayer.pipe(
+            Layer.provide(
+              Layer.merge(layerWith({ fetch: fetchImpl, lookup: async () => ["93.184.216.34"] }), capture),
+            ),
+          ),
         ),
       ),
     );
@@ -121,7 +125,11 @@ test.each(["literal-header-error-token-1489", "1234"])(
         ),
       ).pipe(
         Effect.provide(
-          downloaderLayer.pipe(Layer.provide(Layer.merge(layerWith({ fetch: fetchImpl }), capture))),
+          downloaderLayer.pipe(
+            Layer.provide(
+              Layer.merge(layerWith({ fetch: fetchImpl, lookup: async () => ["93.184.216.34"] }), capture),
+            ),
+          ),
         ),
       ),
     );

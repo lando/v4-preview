@@ -153,8 +153,6 @@ export const resolveCliTelemetryState = (
   coldConfig?: ColdConfigSnapshot,
 ): CliTelemetryState => telemetryFromSources(flagEnabled, { env, coldConfig });
 
-export const resolveCliTelemetryEnabled = (): boolean => resolveCliTelemetryState().enabled;
-
 export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
   options: LandoRuntimeOptions & { readonly bootstrap: TBootstrap },
   env: Readonly<Record<string, string | undefined>> = process.env,

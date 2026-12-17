@@ -322,6 +322,7 @@ describe("update signed manifest", () => {
   });
 
   test("derives the default update channel from the current binary version", () => {
+    expect(updateChannelForVersion("4.0.0-dev")).toBe("dev");
     expect(updateChannelForVersion("4.0.0-dev.7")).toBe("dev");
     expect(updateChannelForVersion("4.0.0-alpha.3")).toBe("stable");
     expect(updateChannelForVersion("4.0.0-next.2")).toBe("next");

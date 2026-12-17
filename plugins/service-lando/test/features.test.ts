@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { SERVICE_FEATURE_IDS, serviceFeatures } from "../src/index.ts";
 
 const EXPECTED_PRIORITIES: ReadonlyArray<readonly [string, number]> = [
-  ["lando.boot", 100],
   ["lando.user-id", 300],
   ["lando.storage", 500],
   ["lando.env", 700],
@@ -21,6 +20,7 @@ const EXPECTED_PRIORITIES: ReadonlyArray<readonly [string, number]> = [
 const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.apache": 600,
   "service-lando.compose": 600,
+  "service-lando.desktop": 600,
   "service-lando.dotnet": 600,
   "service-lando.elasticsearch": 600,
   "service-lando.go": 600,

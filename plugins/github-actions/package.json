@@ -1,6 +1,6 @@
 {
   "name": "@lando/github-actions",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "description": "Offline GitHub Actions workflow inspection and planning for Lando.",
   "private": true,
   "license": "MIT",
@@ -19,7 +19,7 @@
   "lando": { "manifest": "./plugin.yaml" },
   "landoPlugin": {
     "name": "@lando/github-actions",
-    "version": "0.0.0",
+    "version": "4.0.0-dev",
     "api": 4,
     "requires": { "@lando/core": "^4.0.0" },
     "description": "Offline GitHub Actions workflow inspection and planning for Lando.",

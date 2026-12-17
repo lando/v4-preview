@@ -1,6 +1,5 @@
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { withAppRootProvenance } from "@lando/landofile/provenance";
-import type { LandofileFinalizeOverrides } from "@lando/landofile/service";
 import { canonicalJson } from "@lando/sdk/digest";
 import { type AppPlacementError, GlobalAppError, type LandofileParseError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, type LoadScopedLandofile } from "@lando/sdk/schema";
@@ -18,6 +17,11 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
+import { type RootPin, missingProjectApproval } from "../project-approval/authorize.ts";
+import {
+  pinManagedGlobalRoot,
+  rememberGeneratedGlobalDefaults,
+} from "../project-approval/global-defaults.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { loadLandofileLayers } from "../services/landofile-live.ts";
 import { commitGlobalPolicy, prepareGlobalPolicy } from "./enablement.ts";
@@ -66,16 +70,6 @@ export type LoadGlobalPlanServices =
   | import("@lando/sdk/services").PathsService
   | import("@lando/sdk/services").PluginRegistry;
 
-export const globalLandofileOverrides = Effect.gen(function* () {
-  const provider = yield* hostProviderId;
-  const resolution = yield* readGlobalResolution({ providerId: provider });
-  return {
-    name: "global",
-    provider,
-    excludedServices: resolution.directlyExcludedIds,
-  } satisfies LandofileFinalizeOverrides;
-});
-
 export const readGlobalLandofile = Effect.fn("GlobalApp.readLandofile")(function* (
   options: { readonly resolution?: GlobalResolution; readonly services?: ReadonlyArray<string> } = {},
 ) {
@@ -85,6 +79,7 @@ export const readGlobalLandofile = Effect.fn("GlobalApp.readLandofile")(function
   const exists = yield* fileSystem.exists(paths.distLandofile);
   if (!exists) return { materialized: false as const, paths };
 
+  const rootPin = yield* pinManagedGlobalRoot(paths.root);
   const resolution = options.resolution ?? (yield* readGlobalResolution());
   const landofile = yield* loadLandofileLayers(paths.root, paths.userLandofile, {
     name: "global",
@@ -113,7 +108,7 @@ export const readGlobalLandofile = Effect.fn("GlobalApp.readLandofile")(function
     },
     paths.root,
   );
-  return { materialized: true as const, paths, landofile: admitted, resolution: effective };
+  return { materialized: true as const, paths, landofile: admitted, resolution: effective, rootPin };
 });
 
 const planGlobalLandofile = Effect.fnUntraced(function* <L extends LoadScopedLandofile>(
@@ -121,11 +116,16 @@ const planGlobalLandofile = Effect.fnUntraced(function* <L extends LoadScopedLan
     readonly paths: GlobalAppPaths;
     readonly landofile: L;
     readonly resolution: GlobalResolution;
+    readonly rootPin?: RootPin | undefined;
   },
   placed: ProviderPlacement,
 ) {
   const { paths, landofile, resolution } = loaded;
   const planner = yield* AppPlanner;
+  const pin = loaded.rootPin ?? (yield* pinManagedGlobalRoot(paths.root));
+  if (pin === undefined)
+    return yield* missingProjectApproval(paths.root, [{ kind: "project-root", file: paths.root, path: [] }]);
+  rememberGeneratedGlobalDefaults(landofile, paths.distLandofile, resolution.composableServices, pin);
   const plan = yield* withDiscoveryCwd(
     paths.root,
     withGlobalPrimaryExclusions(

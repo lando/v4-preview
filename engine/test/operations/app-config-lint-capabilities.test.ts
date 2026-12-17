@@ -260,7 +260,9 @@ test.each([
     const planned = await planWith(root, selected, capabilities);
 
     // Then
-    const finding = result.violations.find((issue) => issue.path.join(".") === "services.web.gpus");
+    const finding = result.violations.find(
+      (issue) => issue.severity === "error" && issue.path.join(".") === "services.web.gpus",
+    );
     expect(finding?.suggestion).toBe(remediation);
     if (!Result.isFailure(planned) || planned.failure._tag !== "CapabilityError")
       throw new Error("Expected a capability failure");

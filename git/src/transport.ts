@@ -1,13 +1,19 @@
 import { displaySource } from "@lando/redaction/source-url";
 import type { ProcessRunner } from "@lando/sdk/services";
-import { type GitInput, makeHostGitTransport, requireLiteralRef } from "./git-host.ts";
+import {
+  type GitHostAccessApproval,
+  type GitInput,
+  gitProtocols,
+  makeHostGitTransport,
+  requireLiteralRef,
+} from "./git-host.ts";
 import type { GitHttpClient, makeBundledGitTransport } from "./git-http.ts";
 import type { GitTransportOptions } from "./git-trust.ts";
 import { httpsOrigin, isHttpGitUrl } from "./git-url.ts";
 import { GitTransportError } from "./transport-error.ts";
 
-export { makeHostGitTransport } from "./git-host.ts";
-export type { GitHttpClient, GitHttpRequest, GitHttpRequestFn, GitHttpResponse } from "./git-http.ts";
+export { type GitHostAccessApproval, makeHostGitTransport } from "./git-host.ts";
+export type { GitHttpClient, GitHttpRequest } from "./git-http.ts";
 export interface GitTransport {
   readonly resolve?: (input: GitInput) => Promise<string | undefined>;
   readonly fetch: (input: GitInput & { readonly dest: string }) => Promise<{ readonly commit: string }>;
@@ -21,9 +27,25 @@ type BundledGitTransport = ReturnType<typeof makeBundledGitTransport>;
  */
 export const makeGitTransport = (
   runner: typeof ProcessRunner.Service,
-  options: GitTransportOptions & { readonly http?: GitHttpClient } = { systemCaPems: () => [] },
+  options: GitTransportOptions & {
+    readonly http?: GitHttpClient;
+    /** Project callers authorize this before host Git can read Git or SSH configuration. */
+    readonly authorizeHostAccess?: GitHostAccessApproval;
+  } = { systemCaPems: () => [] },
 ): GitTransport => {
   const host = makeHostGitTransport(runner, options);
+  const withHostApproval = async <A>(
+    input: GitInput,
+    authentication: "ssh" | "https-challenge",
+    use: () => Promise<A>,
+  ): Promise<A> => {
+    if (authentication === "https-challenge" || gitProtocols(input.url) === "ssh") {
+      const request = { url: input.url, authentication };
+      await options.authorizeHostAccess?.(request);
+      await input.authorizeHostAccess?.(request);
+    }
+    return use();
+  };
   const overHttp = async <A>(
     input: GitInput,
     anonymous: (bundled: BundledGitTransport) => Promise<A>,
@@ -51,7 +73,7 @@ export const makeGitTransport = (
         remediation: "Use the repository's HTTPS or SSH URL so Git can sign in without exposing credentials.",
       });
     try {
-      return await authenticated();
+      return await withHostApproval(input, "https-challenge", authenticated);
     } catch (error) {
       if (
         input.signal?.aborted ||
@@ -71,7 +93,7 @@ export const makeGitTransport = (
   return {
     resolve: async (input) => {
       requireLiteralRef(input);
-      if (!isHttpGitUrl(input.url)) return host.resolve(input);
+      if (!isHttpGitUrl(input.url)) return withHostApproval(input, "ssh", () => host.resolve(input));
       return overHttp(
         input,
         (bundled) => bundled.resolve(input),
@@ -80,7 +102,7 @@ export const makeGitTransport = (
     },
     fetch: async (input) => {
       requireLiteralRef(input);
-      if (!isHttpGitUrl(input.url)) return host.fetch(input);
+      if (!isHttpGitUrl(input.url)) return withHostApproval(input, "ssh", () => host.fetch(input));
       return overHttp(
         input,
         (bundled) => bundled.fetch(input),

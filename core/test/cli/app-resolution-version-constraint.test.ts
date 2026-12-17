@@ -7,6 +7,8 @@ import { resolveLandofileIncludes } from "@lando/engine/services/landofile-live"
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { provenanceOf } from "@lando/landofile/provenance";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { LandofileShape } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
@@ -219,12 +221,26 @@ describe("loadUserLandofile version-constraint enforcement", () => {
     const previousCwd = process.cwd();
     try {
       const filePath = join(appRoot, ".lando.ts");
-      await writeFile(filePath, 'export default { name: "ts-app", lando: ">=99" };\n', "utf8");
+      const source = 'export default { name: "ts-app", lando: ">=99" };\n';
+      await writeFile(filePath, source, "utf8");
       process.chdir(appRoot);
 
+      const read = Effect.flatMap(LandofileService, (service) =>
+        Effect.flip(loadUserLandofile(service)),
+      ).pipe(Effect.provide(TestLandofileServiceLayer.layer));
+      expect((await Effect.runPromise(read))._tag).toBe("HostApprovalRequiredError");
       const error = await Effect.runPromise(
-        Effect.flatMap(LandofileService, (service) => Effect.flip(loadUserLandofile(service))).pipe(
-          Effect.provide(TestLandofileServiceLayer.layer),
+        read.pipe(
+          Effect.provideService(AuthorizeProjectTypeScript, (root, selected) =>
+            Effect.sync(() => {
+              expect({ root, ...selected }).toEqual({
+                root: appRoot,
+                filePath,
+                digest: landofileSourceDigest(new TextEncoder().encode(source)),
+              });
+              return source;
+            }),
+          ),
         ),
       );
 

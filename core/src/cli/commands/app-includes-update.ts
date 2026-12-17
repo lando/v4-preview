@@ -7,6 +7,7 @@ import { prepareLandofileRootLayers, validatePreparedAuthoringLayers } from "@la
 import { findDiscoveredLandofilePath } from "@lando/landofile/service";
 import type {
   ComposeKeyRejectedError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileFormConflictError,
@@ -71,6 +72,7 @@ export type AppIncludesUpdateError =
   | LandofileValidationError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | NotImplementedError
   | LandofileIncludeError
   | LandofileLoadError

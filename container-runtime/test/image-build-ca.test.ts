@@ -185,6 +185,27 @@ test("ignores malformed CA descriptors outside the build phase", async () => {
   expect(prepared).toEqual({ steps: [], entries: [] });
 });
 
+test.each([
+  ["an object", { directories: ["/etc/lando"] }],
+  ["an argv with a non-string part", ["echo", 1]],
+  ["a missing command", undefined],
+] as const)(
+  "fails an image-phase step whose command is %s instead of skipping it",
+  async (_label, command) => {
+    const servicePlan = service({ kind: "ref", ref: "debian:12" }, []);
+    const input: ServicePlan = makeServicePlanFixture({
+      ...servicePlan,
+      extensions: {
+        "@lando/core/service-features": { buildSteps: [{ id: "plugin:setup", phase: "build", command }] },
+      },
+    });
+
+    const result = await Effect.runPromise(Effect.result(prepareDerivedBuild(input, providerId)));
+
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderInternalError" } });
+  },
+);
+
 test("packs verified CAs and renders COPY before the owning trust-store RUN", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-image-ca-ref-"));
   try {

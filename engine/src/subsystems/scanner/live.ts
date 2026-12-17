@@ -13,12 +13,7 @@ import {
   scanTarget,
 } from "./scan-target.ts";
 
-export {
-  SCANNER_ID,
-  type UrlScanConfig,
-  type UrlScannerDeps,
-  defaultUrlScanConfig,
-} from "./scan-target.ts";
+export type { UrlScanConfig, UrlScannerDeps } from "./scan-target.ts";
 
 export const makeUrlScanner = (
   deps: UrlScannerDeps,

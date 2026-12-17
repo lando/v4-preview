@@ -1,0 +1,12 @@
+id: env-file
+title: Env file
+description: Reads an env file by absolute path.
+version: 0.1.0
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+      env_file:
+        - /lando-candidate-outside/app.env

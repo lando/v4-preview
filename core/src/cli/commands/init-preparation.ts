@@ -99,6 +99,7 @@ const defaultInitPrompter = (signal?: AbortSignal): InteractionPrompter =>
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly chrome?: ReturnType<typeof chromeForInitNamePrompt>;
+  readonly header?: string;
 };
 
 export const prepareInitApp = async (
@@ -146,7 +147,7 @@ export const prepareInitApp = async (
     options.destination ?? cwd,
   );
   const presetAnswers = await composeAnswers(options, prompts);
-  typedInitAnswers(manifest.snapshot.optionTypes, stripSecretInitAnswers(prompts, presetAnswers));
+  typedInitAnswers(manifest.snapshot.optionTypes, stripSecretInitAnswers(prompts, presetAnswers), prompts);
   const reviewEligible =
     options.yes !== true &&
     options.nonInteractive !== true &&
@@ -158,6 +159,7 @@ export const prepareInitApp = async (
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     interactive: options.nonInteractive !== true,
     chrome: chromeForInitNamePrompt({ appRoot: options.destination ?? cwd }),
+    header: manifest.title,
   } satisfies InternalPromptBatchOptions;
   const prompted = await prompter.promptAll(prompts, promptOptions);
   options.signal?.throwIfAborted();
@@ -175,6 +177,7 @@ export const prepareInitApp = async (
   const publicAnswers = typedInitAnswers(
     compiled.snapshot.optionTypes,
     stripSecretInitAnswers(prompts, collected),
+    prompts,
   );
   const appName = collected[APP_NAME_PROMPT];
   if (typeof appName !== "string" || appName === "") {

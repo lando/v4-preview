@@ -41,7 +41,6 @@ lando composer check-platform-reqs --no-dev
 Resolve any reported PHP or extension requirement before running the app. For
 a stock service with `user: www-data`, Lando prepares and persists `/var/www`
 as that user's home by default.
-You do not need `home: false` for non-root Composer use.
 
 Stock PHP services with Composer enabled share the `lando-cache-composer`
 volume on the same provider. Apps can reuse downloads when Composer runs
@@ -103,9 +102,8 @@ Names must be lowercase `vendor/name`, and constraints are ordinary Composer con
 A custom `image:` or `build.context` skips the Lando-managed Composer binary install but still installs your explicit `composer.packages`, so supply a working `composer` binary in that image. Additive `build.artifact` or `build.app` steps alone keep the stock Composer install.
 
 An authored `command:` or `entrypoint:` changes startup, not stock Composer
-installation. For custom image home persistence, use an explicit `home.path`
-you know is valid in that image, or `home: false` to disable it. See
-[Replace the PHP image](../services/php-customization.mdx#replace-the-image).
+installation. See [Replace the PHP image](../services/php-customization.mdx#replace-the-image)
+for home persistence on custom images.
 
 If you would rather script it yourself, a `build.artifact` step also runs while the image is baked, before project code is mounted:
 

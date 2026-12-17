@@ -53,6 +53,7 @@ recursion checks.
   <Scenario id="ordered-lifecycle-tasks" render>
     <Step name="start">
       <UseFixture name="events-demo" />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando start" />
       <Verify event="post-start" />
     </Step>
@@ -94,7 +95,7 @@ recursion checks.
     <Step name="start-and-stop">
       <UseFixture name="events-ephemeral" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "container-step-unavailable" } } }} />
-      <Run command="lando start" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "web") | .artifact.outcome] | join(",")'`} expect={{ stdout: "built\n" }} />
       <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"landofileEvents\":\\s*\\{\"status\":\"ran\"\\}" } }} />
     </Step>
     <Step name="destroy-skips-post-stop">
@@ -123,6 +124,7 @@ recursion checks.
   <Scenario id="destroy-runs-stop-events" render={false} reason="Destroy runs the stop events inside its own, in lifecycle order">
     <Step name="destroy-in-order">
       <UseFixture name="events-destroy-order" />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando start" />
       <Run command="lando destroy -y" />
       <Verify file="events-destroy-order/markers.txt" expect={{ regex: "^pre-destroy\\npre-stop\\npost-stop\\npost-destroy\\n$" }} />

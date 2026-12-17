@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makeLandoRuntime, resolveApp } from "@lando/core";
 import { AbsolutePath, type AppliedAppPlan, ProviderId, appliedPlanRecord } from "@lando/core/schema";
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
+import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
@@ -74,6 +75,7 @@ test("an embedded app.tooling call resolves a script's route facts from the app 
             },
           });
           return yield* Effect.gen(function* () {
+            yield* admitProjectScripts(root, () => Effect.succeed(true));
             const app = yield* resolveApp({ root: AbsolutePath.make(root) });
             applied = appliedPlanRecord(yield* app.plan);
             return yield* app.tooling("smoke");

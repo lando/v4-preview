@@ -20,15 +20,16 @@ import {
   serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
 import { launcherAuthority, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { tcpProbe } from "./_tcp-probe.ts";
 import { resolveWebroot } from "./_webroot.ts";
 import { NGINX_DEFAULT_IMAGE } from "./default-images.ts";
-import { landoErrorPagesBuildStep, nginxErrorPageConfigLines } from "./http-errors.ts";
+import { landoErrorPageFiles, nginxErrorPageConfigLines } from "./http-errors.ts";
 import { nginxHiddenPathConfigLines } from "./http-hidden-paths.ts";
 import {
-  nginxDefaultSiteRemovalBuildStep,
+  nginxDefaultSiteFile,
   nginxLauncherCommand,
   stockNginxIdentity,
   stockNginxLauncherOptions,
@@ -43,7 +44,6 @@ export const NGINX_LISTENER = {
   when: "All nginx services",
   launcher: { setting: (port: number) => `listen ${port};` },
 } as const;
-export const DEFAULT_PORT = NGINX_LISTENER.port;
 const selectPort = primaryPortSelector(NGINX_LISTENER);
 export const APP_MOUNT_TARGET = "/app";
 
@@ -174,8 +174,7 @@ const applyNginxFeature = (ctx: ServiceFeatureContext): void => {
     });
   }
   if (service.command === undefined && service.entrypoint === undefined) {
-    ctx.addBuildStep(landoErrorPagesBuildStep());
-    ctx.addBuildStep(nginxDefaultSiteRemovalBuildStep());
+    addInlineFileMounts(ctx, [...landoErrorPageFiles(), nginxDefaultSiteFile]);
     ctx.setCommand(
       backend.length > 0
         ? phpFastcgiCommand(
@@ -236,8 +235,6 @@ const applyNginxPhpFpmWire = (ctx: AppFeatureContext): void => {
     if (fpm === undefined) return;
     const listen = selectPort(service);
     const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
-    mutator.addBuildStep(landoErrorPagesBuildStep());
-    mutator.addBuildStep(nginxDefaultSiteRemovalBuildStep());
     mutator.setCommand(
       phpFastcgiCommand(backend, webroot, { listen, fpm }, service.user, service.uploadDirs),
       stockNginxLauncherOptions,

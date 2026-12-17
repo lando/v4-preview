@@ -111,18 +111,6 @@ export const wrapFrameLines = (
   return framed.map((line) => takeWidth(line, columns)[0]);
 };
 
-const physicalRowsForLine = (line: string, terminalColumns: number | undefined): number => {
-  const columns = normalizeTerminalColumns(terminalColumns);
-  return line
-    .split("\n")
-    .reduce((rows, segment) => rows + Math.max(1, Math.ceil(displayWidth(segment) / columns)), 0);
-};
-
-export const physicalRowsForFrame = (
-  frame: ReadonlyArray<string>,
-  terminalColumns: number | undefined,
-): number => frame.reduce((rows, line) => rows + physicalRowsForLine(line, terminalColumns), 0);
-
 export type BodyStyleSegment = {
   readonly text: string;
   readonly start: string;

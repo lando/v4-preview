@@ -25,7 +25,7 @@ Recipe Landofiles keep values like `php:{{ recipe.php }}`. Lando first composes 
 
 A missing recipe option, or an unset env var with no default, is a Landofile validation error that names the YAML path and the layer file that wrote it, so a bad site in `.lando.base.yml` points at `.lando.base.yml`.
 
-The `recipe:` block itself is provenance. Lando does not rewrite expressions inside it.
+The `recipe:` block itself is provenance, and everything under it is plain data. A recorded answer such as `site: "{{ docs }}"` or `root: "${HOME}/site"` under `recipe.options` stays exactly that text: Lando never evaluates it, and `lando app:config:lint` and editor validation accept it as written.
 
 ### Whole-value expressions keep their type
 
@@ -420,6 +420,12 @@ An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outsi
 
 A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, which doesn't expand `${HOME}`, so an escaped `$${HOME}` would reach it as literal text. Write `$HOME` there instead. `lando app:config:lint` reports `$${HOME}` in a host command as `landofile.host-shell`; see [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax).
 
+### A bare `$NAME` is text
+
+Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.` Read a host variable into a typed field with `"{{ boolean(env.INIT) }}"` or `"{{ number(env.PORT) }}"`, quoted so YAML reads the expression as text.
+
+At a text field the text stays as written. When the field rejects it, the fix rewrites the whole value: `ports: ["$PORT:80"]` fails with `Write "{{ env.PORT }}:80" to read the host value.` When it doesn't, as in `environment: {DB_HOST: $DB_HOST}` or `image: node:$NODE_VERSION`, lint warns instead. See [Bare variables copied from Compose](./config-lint.mdx#bare-variables-copied-from-compose) for the fields it checks.
+
 ## Write text inside an expression
 
 Put text inside `{{ }}` in single or double quotes: `{{ default(env.GREETING, 'hello') }}`. A backslash in that text starts an escape, and Lando accepts the JSON set: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX`. Inside single quotes, `\'` is an apostrophe. Any other escape, such as `\q` or `\x41`, fails the load with `LandofileValidationError`, the message `Invalid escape in expression string.`, and the path of the value. Write `\\` for a literal backslash.
@@ -442,7 +448,7 @@ A plan-time expression that points at nothing, like `{{ app.nope }}`, fails with
 lando app:config:lint --format=json
 ```
 
-That returns `valid: false` and a violation whose `path` walks to the bad site, for example `["tooling", "probe", "cmds", 0]`. An unescaped `${HOME}` lints the same way, with its `path` at the value, for example `["services", "app", "environment", "GREETING"]`.
+That returns `valid: false` and a violation whose `path` walks to the bad site, for example `["tooling", "probe", "cmds", 0]`. An unescaped `${HOME}` lints the same way, with its `path` at the value, for example `["services", "app", "environment", "GREETING"]`. Lint reports it once: one `landofile.load` violation with reason `unsupported-expression`, the `line` and `column` of the value, and `scopes` of `["fragment", "effective"]`, because checking the file on its own and loading the whole app find the same problem.
 
 A malformed expression is one violation at its path too. The message names what the parser hit, not the text you quoted: `GREETING: "{{ app.name 'keep-this-private' }}"` reports `Unexpected string literal after expression.`
 
@@ -507,12 +513,34 @@ A real scope or helper can still be off limits at a field. In an `environment` v
   <Scenario id="public-url-tooling-lints" render={false} reason="Check that tooling and event reads of every public route fact lint clean and refuse an unstarted app">
     <Step name="scaffold-url-tooling"><UseFixture name="expressions-url-tooling" /></Step>
     <Step name="lint-url-tooling">
-      <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\s*\\]" } }} />
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const { valid, violations } = JSON.parse(lint.stdout).result;
+expect(valid).toBe(true);
+expect(violations).toEqual([expect.objectContaining({
+  rule: "landofile.host-access",
+  reason: "tooling-command",
+  severity: "info",
+  path: ["tooling", "smoke", "cmd"],
+  source: expect.objectContaining({ layer: "canonical", path: ["tooling", "smoke", "cmd"] }),
+})]);
+}`} />
     </Step>
     <Step name="refuse-unstarted-url-tooling">
-      <Run command="lando site-url --format=json" expectExit={1} />
-      <Verify command="lando site-url --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ToolingCompileError\"[\\s\\S]*\"reason\":\\s*\"app-not-started\"[\\s\\S]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"site-url\",\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
+      <Run runtime="library" displayCode="lando site-url --format=json" code={`{
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
+const run = yield* context.runCli("lando site-url --format=json");
+expect(run.exitCode, run.stdout).toBe(1);
+expect(JSON.parse(run.stdout).error).toMatchObject({
+  _tag: "ToolingCompileError",
+  issues: expect.arrayContaining([expect.objectContaining({
+    reason: "app-not-started",
+    path: ["tooling", "site-url", "env", "SITE_URL"],
+  })]),
+});
+}`} />
     </Step>
     <Step name="cleanup-url-tooling"><Cleanup /></Step>
   </Scenario>
@@ -671,8 +699,8 @@ const run = yield* context.runCli("lando app:config:lint --format=json");
 expect(run.exitCode).toBe(1);
 const tick = String.fromCharCode(96);
 const dollar = "$";
-const refused = (path: readonly (string | number)[], message: string, suggestion: unknown) =>
-  expect.objectContaining({ rule: "landofile.load", reason: "unsupported-expression", path, message, suggestion, scopes: ["effective"] });
+const refused = (path: readonly (string | number)[], message: string, suggestion: unknown, scopes = ["effective"]) =>
+  expect.objectContaining({ rule: "landofile.load", reason: "unsupported-expression", path, message, suggestion, scopes });
 expect(JSON.parse(run.stdout).result.violations).toEqual([
   expect.objectContaining({
     rule: "landofile.validation",
@@ -689,6 +717,12 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
     scopes: ["fragment", "effective"],
   }),
   refused(
+    ["tooling", "home", "cmd"],
+    tick + dollar + "{HOME}" + tick + " is shell syntax Lando does not expand.",
+    "Write " + dollar + dollar + '{HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host' + "'s value.",
+    ["fragment", "effective"],
+  ),
+  refused(
     ["services", "app", "environment", "ROUTES"],
     'Expression scope "info" is not available at this field.',
     expect.stringContaining("{{ services.<name>.<fact> }}"),
@@ -702,11 +736,6 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
     ["services", "app", "environment", "OS"],
     'Expression scope "host" is not available at this field.',
     "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
-  ),
-  refused(
-    ["tooling", "home", "cmd"],
-    tick + dollar + "{HOME}" + tick + " is shell syntax Lando does not expand.",
-    "Write " + dollar + dollar + '{HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host' + "'s value.",
   ),
 ]);
 }`} />
@@ -810,6 +839,60 @@ expect(JSON.parse(lint.stdout).result.valid).toBe(true);
     </Step>
   </Scenario>
 
+  <Scenario id="recipe-option-answers-stay-data" render={false} reason="Regression for #3200: recorded recipe answers that look like expressions lint clean and load verbatim.">
+    <Step name="lint-recorded-answers">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const answers = { site: "{{ docs }}", root: "$" + "{HOME}/site", flag: "$" + "INIT", list: ["{{ docs }}", 1] };
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: recorded-answers",
+  "recipe:",
+  "  id: demo",
+  "  version: 1.0.0",
+  "  producer:",
+  "    sourceKind: bundled",
+  "    packageName: \"@lando/recipe-demo\"",
+  "    recipeId: demo",
+  "    manifestVersion: 1.0.0",
+  "    contentDigest: \"sha256:" + "a".repeat(64) + "\"",
+  "  options:",
+  ...Object.entries(answers).map(([key, value]) => "    " + key + ": " + JSON.stringify(value)),
+  "",
+].join("\n")));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+expect(JSON.parse(lint.stdout).result).toMatchObject({ valid: true, violations: [] });
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile.recipe.options).toEqual(answers);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bare-shell-parameter-is-text" render={false} reason="Regression for #3201: bare $NAME is text in every decode, so a typed field reports one finding with the host-value repair.">
+    <Step name="lint-bare-shell-parameter">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const write = (lines: readonly string[]) => Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [...lines, ""].join("\n")));
+yield* write(["name: bare-shell", "services:", "  web:", "    type: nginx", "    command: echo $HOME"]);
+const clean = yield* context.runCli("lando app:config:lint --format=json");
+expect(clean.exitCode, clean.stdout).toBe(0);
+expect(JSON.parse(clean.stdout).result).toMatchObject({ valid: true, violations: [] });
+yield* write(["name: bare-shell", "services:", "  web:", "    type: nginx", "    init: $INIT"]);
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toEqual([
+  expect.objectContaining({
+    path: ["services", "web", "init"],
+    suggestion: 'Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.',
+    scopes: ["fragment", "effective"],
+  }),
+]);
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode).toBe(1);
+expect(config.stdout).toContain("{{ boolean(env.INIT) }}");
+}`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="expression-string-escapes" render={false} reason="Regression for #3038: expression strings decode the JSON escapes and refuse every other escape at the value path.">
     <Step name="read-expression-strings">
       <Run runtime="library" displayCode="lando app:config --format=json" code={`{
@@ -895,6 +978,181 @@ expect(violations).toEqual([
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"environment\",\\s*\"GREETING\"\\s*\\]" } }} />
     </Step>
     <Step name="cleanup-unescaped-shell">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="unescaped-shell-param-one-finding" render={false} reason="The file decode and the load report a refused shell parameter as one finding with both scopes">
+    <Step name="scaffold-unescaped-shell-once">
+      <UseFixture name="expressions-unescaped-shell" />
+    </Step>
+    <Step name="lint-unescaped-shell-once">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const path = ["services", "app", "environment", "GREETING"];
+expect(JSON.parse(run.stdout).result.violations).toEqual([
+  {
+    rule: "landofile.load",
+    reason: "unsupported-expression",
+    severity: "error",
+    path,
+    message: String.fromCharCode(96) + "$" + "{HOME}" + String.fromCharCode(96) + " is shell syntax Lando does not expand.",
+    suggestion: "Write {{ env.HOME }} for your host's value, or $" + "$" + "{HOME} to keep the text as written.",
+    line: 8,
+    column: 7,
+    scopes: ["fragment", "effective"],
+    source: { file: expect.stringContaining("expressions-unescaped-shell"), layer: "canonical", path },
+  },
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-unescaped-shell-once">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="refused-value-one-finding-per-site" render={false} reason="Each refused value is one finding with both scopes, whatever cause the file decode saw, in every source file">
+    <Step name="lint-refused-value-sites">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const shell = (name: string) => "$" + "{" + name + "}";
+const write = (file: string, lines: readonly string[]) =>
+  Effect.promise(() => Bun.write(join(context.testDir, file), [...lines, ""].join("\n")));
+yield* write(".lando.yml", [
+  "name: refused-sites",
+  "services:",
+  "  app:",
+  '    type: "node:22"',
+  '    command: "echo ' + shell("secret:TOKEN") + " " + shell("HOME") + '"',
+  "    environment:",
+  '      - "=' + shell("HOME") + '"',
+  '      - "A=1"',
+  "includes:",
+  "  - source: ./compose.yml",
+  "    kind: compose",
+]);
+yield* write(".lando.local.yml", ["services:", "  app:", "    environment:", '      - "A=' + shell("HOME") + '"']);
+yield* write("compose.yml", ["services:", "  db:", "    image: busybox", "    environment:", '      X: "' + shell("HOME") + '"']);
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const violations = JSON.parse(run.stdout).result.violations;
+const at = (file: string, path: readonly (string | number)[], rule: string, reason: string, scopes: readonly string[]) =>
+  expect.objectContaining({ rule, reason, path, scopes, source: { file: join(context.testDir, file), layer: expect.any(String), path } });
+const both = ["fragment", "effective"];
+expect(violations).toHaveLength(5);
+expect(violations).toEqual(expect.arrayContaining([
+  // The file decode sees the shell parameter, loading the misplaced secret; loading's cause wins.
+  at(".lando.yml", ["services", "app", "command"], "landofile.load", "unsupported-secret-reference", both),
+  at(".lando.yml", ["services", "app", "environment", 0], "landofile.load", "unsupported-expression", both),
+  // An empty name is a separate defect at the same value and keeps its own finding.
+  at(".lando.yml", ["services", "app", "environment", 0], "landofile.validation", "environment.empty-name", ["effective"]),
+  // A list entry another layer merges by name keeps its own file's index.
+  at(".lando.local.yml", ["services", "app", "environment", 0], "landofile.load", "unsupported-expression", both),
+  at("compose.yml", ["services", "db", "environment", "X"], "landofile.load", "unsupported-expression", both),
+]));
+}`} />
+    </Step>
+    <Step name="cleanup-refused-value-sites">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="refused-include-condition-one-finding" render={false} reason="A refused or unreadable include condition is one finding, and a payload whose when is false is never checked">
+    <Step name="lint-refused-include-condition">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const shell = (name: string) => "$" + "{" + name + "}";
+yield* Effect.promise(() => Bun.write(join(context.testDir, "extra.lando.yml"), "services: {}\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: refused-condition",
+  "includes:",
+  "  - source: ./extra.lando.yml",
+  '    when: "' + shell("FLAG") + '"',
+  '  - source: "' + shell("FUTURE") + '"',
+  "    when: false",
+  "  - source: ./extra.lando.yml",
+  '    when: "' + shell("FLAG:=x") + '"',
+  "",
+].join("\n")));
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const at = (path: readonly (string | number)[]) => ({ file: join(context.testDir, ".lando.yml"), layer: "canonical", path });
+expect(JSON.parse(run.stdout).result.violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.load",
+    reason: "unsupported-expression",
+    path: ["includes", 0, "when"],
+    scopes: ["fragment", "effective"],
+    source: at(["includes", 0, "when"]),
+  }),
+  // A condition the parser cannot read is one finding with the parser's wording.
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["includes", 2, "when"],
+    message: 'Unsupported shell parameter operator ":=".',
+    scopes: ["fragment", "effective"],
+    source: at(["includes", 2, "when"]),
+  }),
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-refused-include-condition">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="relocated-shell-param-keeps-load-finding" render={false} reason="A tooling include's refused values keep only the load finding, with no borrowed coordinates">
+    <Step name="lint-relocated-shell-param">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: relocated-shell",
+  "services:",
+  "  app:",
+  '    type: "node:22"',
+  "toolingIncludes:",
+  "  ops:",
+  "    file: ./ops.lando.tasks.yml",
+  "",
+].join("\n")));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "ops.lando.tasks.yml"), [
+  "tooling:",
+  "  greet:",
+  "    service: app",
+  '    cmd: "echo $' + '{HOME}"',
+  "  build:",
+  "    service: app",
+  '    cmd: "echo {{ sources.foo }} $' + '{HOME}"',
+  "",
+].join("\n")));
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+// The finding keeps the include file's own path, not the namespaced task, and borrows no line or column.
+const path = ["tooling", "greet", "cmd"];
+expect(JSON.parse(run.stdout).result.violations).toEqual([
+  {
+    rule: "landofile.load",
+    reason: "unsupported-expression",
+    severity: "error",
+    path,
+    message: String.fromCharCode(96) + "$" + "{HOME}" + String.fromCharCode(96) + " is shell syntax Lando does not expand.",
+    suggestion: "Write $" + "$" + '{HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host' + "'s value.",
+    scopes: ["effective"],
+    source: { file: join(context.testDir, "ops.lando.tasks.yml"), layer: "canonical", path },
+  },
+  // A planned scope is reported once, by the load pass, with no borrowed line or column either.
+  {
+    rule: "landofile.load",
+    reason: "NotImplementedError",
+    severity: "error",
+    path: ["tooling", "build", "cmd"],
+    message: "tooling.build.cmd in " + join(context.testDir, "ops.lando.tasks.yml") + ": Invocation scope sources is not implemented.",
+    suggestion: expect.any(String),
+    scopes: ["fragment"],
+    source: { file: join(context.testDir, "ops.lando.tasks.yml"), layer: "canonical", path: ["tooling", "build", "cmd"] },
+  },
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-relocated-shell-param">
       <Cleanup />
     </Step>
   </Scenario>
@@ -1018,6 +1276,8 @@ yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);
 expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const result = yield* context.runCli("lando show-port --format=json");
 expect(result.exitCode, result.stdout).toBe(0);
 expect(JSON.parse(result.stdout).result.stdout).toBe("4321\n");

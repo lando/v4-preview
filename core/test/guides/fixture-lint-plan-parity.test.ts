@@ -14,6 +14,7 @@ import { Effect, Layer, Result } from "effect";
 import { expectInvalidMarker } from "../../../scripts/guides/fixture-marker.ts";
 import { classifyFixtureLandofileName } from "../../../scripts/lint-guides-yaml-fixtures.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
+import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -36,7 +37,11 @@ for (const fixture of fixtures) {
     fixture === "docs/guides/includes-and-lockfile/fixtures/user-profile-demo/.lando.yml"
       ? makeLandoPaths({ userConfRoot: resolve(cwd, "profile-home") })
       : defaultPaths;
-  const projectFiles = Layer.merge(BunFileSystem.layer, Layer.succeed(PathsService, paths));
+  const projectFiles = Layer.mergeAll(
+    BunFileSystem.layer,
+    Layer.succeed(PathsService, paths),
+    approvedTypeScriptFixtureLayer(cwd),
+  );
   const { lint, declaration } = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;

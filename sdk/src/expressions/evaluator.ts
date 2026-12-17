@@ -1466,9 +1466,13 @@ const evaluateTemplateSync = (
 };
 
 /** The whole-file engine uses one counter even as lexical bindings change. */
-export const makeWholeFileExpressionEvaluator = (limits: EvaluationBudget, filePath: string) => {
+export const makeWholeFileExpressionEvaluator = (
+  limits: EvaluationBudget,
+  filePath: string,
+  helperOverrides?: EvaluateExpressionOptions["helperOverrides"],
+) => {
   const budget: BudgetState = { limits, steps: 0, depth: 0 };
-  const options: EvaluateExpressionOptions = { filePath, budget: limits };
+  const options: EvaluateExpressionOptions = { filePath, budget: limits, helperOverrides };
   return (
     node: ExpressionNode,
     context: ExpressionContext,

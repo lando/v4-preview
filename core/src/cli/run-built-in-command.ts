@@ -133,6 +133,8 @@ export const runBuiltInCommand = (
               renderer: selections.rendererMode,
               plugins: {
                 policy: "discovery",
+                // An app-independent command never discovers the app in its directory.
+                ...(spec.appIndependent === true ? { discovery: { app: false } } : {}),
                 ...(prepared?.layers === undefined ? {} : { layers: prepared.layers }),
               },
             },
@@ -145,17 +147,31 @@ export const runBuiltInCommand = (
       const operation =
         hostProxy === undefined ? baseOperation : withHostProxyCall(baseOperation, hostProxy, spec.id);
       const render = prepared?.render ?? ((result: unknown, ctx) => spec.render?.(result, input, ctx));
+      const finish = prepared?.finish;
+      let exitCode: number | undefined;
 
-      return runCompiledCommand(operation, runtime, render, {
-        ...compiledCommandOptionsFromSpec(spec, input),
-        commandId: spec.id,
-        spec,
-        selections,
-        invocation: snapshot,
-        customRuntime: customLayer !== undefined,
-        signal,
-        context,
-      });
+      try {
+        await runCompiledCommand(operation, runtime, render, {
+          ...compiledCommandOptionsFromSpec(spec, input),
+          commandId: spec.id,
+          spec,
+          selections,
+          invocation: snapshot,
+          customRuntime: customLayer !== undefined,
+          signal,
+          context,
+          ...(finish === undefined
+            ? {}
+            : {
+                setExitCode: (code: number) => {
+                  exitCode = code;
+                  context.setExitCode(code);
+                },
+              }),
+        });
+      } finally {
+        await finish?.(exitCode);
+      }
     },
     parentSignal === undefined ? {} : { signal: parentSignal },
   );

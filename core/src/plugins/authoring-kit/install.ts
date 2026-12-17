@@ -7,6 +7,7 @@ import type { KitDescriptor } from "./descriptor.ts";
 import { publishExclusive } from "./exclusive.ts";
 import type { AuthoringKitFile, AuthoringKitPayload } from "./plan.ts";
 import { foreignShimError, shimDisposition, typescriptShimTarget } from "./shim.ts";
+import { stageWorkspaceFiles } from "./stage-workspace-files.ts";
 
 const STAGE_PREFIX = ".lando-plugin-authoring.stage-";
 const STAGE_PATTERN = /^\.lando-plugin-authoring\.stage-\d+-[0-9a-f-]{36}$/u;
@@ -36,7 +37,7 @@ const stagePayload = async (staging: string, payload: AuthoringKitPayload): Prom
     await new Bun.Archive(payload.bytes).extract(staging);
     return;
   }
-  for (const file of payload.files) await writeStagedFile(staging, file);
+  await stageWorkspaceFiles(payload.files, (file) => writeStagedFile(staging, file));
 };
 
 const executablePathsFor = (descriptor: KitDescriptor, name: string): readonly string[] =>

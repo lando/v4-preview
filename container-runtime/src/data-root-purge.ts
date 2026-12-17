@@ -1,15 +1,12 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
-import { ProviderId } from "@lando/sdk/schema";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import { makePurgeCandidates, purgeKinds } from "./data-root-purge-candidates.ts";
+import { makeDataRootPurgeImages } from "./data-root-purge-images.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { isSuccessStatus } from "./engine-api.ts";
 import { apiResponseFailure, missingApi, missingRequest } from "./engine-errors.ts";
-import { BUILT_ARTIFACT_PREFIX, BUILT_ARTIFACT_STORE_LABEL } from "./image-build.ts";
-import { listContainerArtifacts, normalizeImageRef } from "./image-list.ts";
-import { removeContainerArtifact } from "./image-remove.ts";
 import { APP_LABEL, APP_ROOT_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { redactString, redactorFor } from "./redact.ts";
 import { readDataRootAdoptionReceipts } from "./resource-ownership-records.ts";
@@ -21,17 +18,6 @@ export type DataRootPurgeOptions = {
   readonly buildStore: string;
   readonly pluginId: string;
 };
-
-const Image = Schema.fromJsonString(
-  Schema.Struct({
-    Id: Schema.NonEmptyString,
-    RepoTags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
-    Config: Schema.Struct({
-      Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
-    }),
-  }),
-);
-const bareImageId = (id: string) => id.replace(/^sha256:/u, "");
 
 export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(function* (
   api: EngineHttpApi,
@@ -77,8 +63,11 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     ctx.providerId,
     { read, invalid },
   );
-  const imageSelector = { labels: { [BUILT_ARTIFACT_STORE_LABEL]: options.buildStore } };
-  const images = listContainerArtifacts(boundedApi, imageSelector, ctx);
+  const imagePurge = makeDataRootPurgeImages(boundedApi, ctx, {
+    buildStore: options.buildStore,
+    read,
+    listUsers: (id) => list("container", { ancestor: [id] }),
+  });
   const counts = { container: 0, network: 0, volume: 0, image: 0 };
   const apps = new Map<string, { readonly appId: string; readonly appRoot: string }>();
   let syncPresent = false;
@@ -94,7 +83,7 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
       if (kind === "container" && appId && appRoot) apps.set(appRoot, { appId, appRoot });
     }
   }
-  counts.image = (yield* images).length;
+  counts.image = (yield* imagePurge.images).length;
 
   const sweep = Effect.fn("DataRootPurge.sweep")(function* () {
     const removed: string[] = [];
@@ -178,71 +167,10 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     yield* record(
       "image discovery",
       Effect.gen(function* () {
-        const prefix = `${BUILT_ARTIFACT_PREFIX}${options.buildStore}-`;
-        const inspectImage = Effect.fnUntraced(function* (ref: string) {
-          const response = yield* read(
-            { method: "GET", path: `/images/${encodeURIComponent(ref)}/json` },
-            true,
-          );
-          if (response.status === 404) return undefined;
-          return yield* Schema.decodeUnknownEffect(Image)(response.body).pipe(
-            mapFailures(() => invalid(`Invalid image inspection for ${ref}.`)),
-          );
-        });
-        for (const { id } of yield* images)
-          yield* record(
-            `image ${id}`,
-            Effect.gen(function* () {
-              const image = yield* inspectImage(id);
-              if (!image) return;
-              const tags = (image.RepoTags ?? []).filter((tag) => tag !== "<none>:<none>");
-              if (
-                bareImageId(image.Id) !== bareImageId(id) ||
-                image.Config.Labels?.[BUILT_ARTIFACT_STORE_LABEL] !== options.buildStore
-              ) {
-                retained.push(`image ${id}: build-store ownership changed`);
-                return;
-              }
-              if (tags.some((tag) => !normalizeImageRef(tag).startsWith(prefix))) {
-                retained.push(`image ${id}: foreign tags`);
-                return;
-              }
-              if ((yield* list("container", { ancestor: [id] })).length > 0) {
-                retained.push(`image ${id}: in use`);
-                return;
-              }
-              for (const ref of tags.length === 0 ? [id] : tags) {
-                const fresh = yield* inspectImage(ref);
-                if (!fresh) continue;
-                if (
-                  bareImageId(fresh.Id) !== bareImageId(id) ||
-                  fresh.Config.Labels?.[BUILT_ARTIFACT_STORE_LABEL] !== options.buildStore ||
-                  (fresh.RepoTags ?? []).some(
-                    (tag) =>
-                      tag !== "<none>:<none>" && (!normalizeImageRef(tag).startsWith(prefix) || ref === id),
-                  )
-                ) {
-                  retained.push(`image ${ref}: identity or tags changed`);
-                  break;
-                }
-                const result = yield* removeContainerArtifact(
-                  boundedApi,
-                  { providerId: ProviderId.make(ctx.providerId), ref, pruneParents: false },
-                  ctx,
-                );
-                switch (result.kind) {
-                  case "removed":
-                    removed.push(`image ${ref}`);
-                    break;
-                  case "in-use":
-                    retained.push(`image ${ref}: ${result.reason}`);
-                    break;
-                  case "absent":
-                    break;
-                }
-              }
-            }),
-          );
+        const images = yield* imagePurge.sweep();
+        removed.push(...images.removed);
+        retained.push(...images.retained);
+        failed.push(...images.failed);
       }),
     );
     return { endpoint, removed, retained, failed, outsideScope };

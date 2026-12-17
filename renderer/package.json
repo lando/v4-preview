@@ -1,7 +1,7 @@
 {
   "name": "@lando/renderer",
   "description": "Private renderer runtime, terminal IO, and command-output implementation for Lando.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",

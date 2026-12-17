@@ -158,9 +158,12 @@ const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
-  /^core\/src\/cli\/commands\/plugin-(?:new(?:-scaffold|-publish)?|test|build(?:-files|-package)?|publish)\.ts$/u.test(
-    path,
-  ) ||
+  /^core\/src\/cli\/templates\/(?:files|plan|plugin)\.ts$/u.test(path) ||
+  /^managed-file\/src\/batch(?:-plan|-recovery)?\.ts$/u.test(path) ||
+  path === "core/src/cli/command-specs/templates.ts" ||
+  path === "templates/plugin/template.yml" ||
+  path.startsWith("templates/plugin/files/") ||
+  /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
@@ -216,35 +219,6 @@ export const jobSelected = (tier: CiTier, selection: SelectionState): boolean =>
       );
     default:
       return profileSelected(tier, selection.profile);
-  }
-};
-
-const SELECTION_STATES: readonly SelectionState[] = PROFILES.flatMap((profile) =>
-  [false, true].flatMap((broad) =>
-    [false, true].flatMap((mergeQueue) =>
-      [false, true].map((arm64PlanningChanges) => ({ profile, broad, mergeQueue, arm64PlanningChanges })),
-    ),
-  ),
-);
-
-// True when every selection that runs a job of `tier` also runs a job of `need`.
-export const tierImplies = (tier: CiTier, need: CiTier): boolean =>
-  SELECTION_STATES.every((selection) => !jobSelected(tier, selection) || jobSelected(need, selection));
-
-const profileCondition = (tier: CiProfile): string =>
-  PROFILES.slice(PROFILES.indexOf(tier))
-    .map((profile) => `needs.selection.outputs.profile == '${profile}'`)
-    .join(" || ");
-
-export const jobCondition = (tier: CiTier): string => {
-  const broad = "needs.selection.outputs.broad == 'true'";
-  switch (tier) {
-    case "broad":
-      return broad;
-    case "merge-queue":
-      return `${broad} || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (${profileCondition("guides")}))`;
-    default:
-      return `${broad} || ${profileCondition(tier)}`;
   }
 };
 

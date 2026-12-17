@@ -102,8 +102,32 @@ describe("the decomposed drupal Landofile on the native load path", () => {
     });
   });
 
-  test("carries a nondefault drupal major into the resolved scaffold command", async () => {
-    await withEncodedApp({ ...drupalDefaults, drupal: "10", php: "8.4" }, async (appRoot) => {
+  test("resolves recipe.drupal in the scaffold command", async () => {
+    await withEncodedApp(drupalDefaults, async (appRoot) => {
+      await writeFile(join(appRoot, ".lando.local.yml"), 'recipe:\n  options:\n    drupal: "10"\n');
+      const landofile = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+      const services = landofile.document.services as Record<string, Record<string, unknown>>;
+      const appserverBuild = services.appserver?.build as {
+        app?: ReadonlyArray<{ run?: string }>;
+      };
+      expect(appserverBuild?.app).toEqual([
+        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+      ]);
+    });
+    await withEncodedApp({ ...drupalDefaults, drupal: "12", php: "8.5" }, async (appRoot) => {
+      const landofile = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+      const services = landofile.document.services as Record<string, Record<string, unknown>>;
+      const appserverBuild = services.appserver?.build as {
+        app?: ReadonlyArray<{ run?: string }>;
+      };
+      expect(appserverBuild?.app).toEqual([
+        { run: 'lando-drupal-scaffold 12 "$LANDO_WEBROOT" --testing=false' },
+      ]);
+    });
+  });
+
+  test("keeps the testing scaffold flag from init when local recipe options change", async () => {
+    await withEncodedApp({ ...drupalDefaults, drupal: "12", php: "8.5" }, async (appRoot) => {
       await writeFile(
         join(appRoot, ".lando.local.yml"),
         "recipe:\n  options:\n    drupal: '11'\n    testing: true\n",
@@ -118,11 +142,11 @@ describe("the decomposed drupal Landofile on the native load path", () => {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=false' },
       ]);
       expect(tooling["drupal-scaffold"]).toBeUndefined();
       expect(tooling.phpunit).toBeUndefined();
-      expect(services.appserver?.type).toBe("php:8.4");
+      expect(services.appserver?.type).toBe("php:8.5");
     });
   });
 });
@@ -212,7 +236,7 @@ describe("the decomposed Drupal contrib Landofile on the native load path", () =
       ...drupalContribDefaults,
       type: "theme",
       project: "hello_theme",
-      drupal: ">=10 <11 || ^11",
+      drupal: "11.4",
     };
     const decomposer = drupalContribDecomposer({ redactor: createStandaloneRedactor("secrets") });
     const decomposed = Effect.runSync(
@@ -236,7 +260,7 @@ describe("the decomposed Drupal contrib Landofile on the native load path", () =
         "lando-drupal-contrib-sync",
         "theme",
         "hello_theme",
-        ">=10 <11 || ^11",
+        "11.4",
       ]);
       expect(landofile.document.events).toEqual({ "post-start": [{ task: "drupal-contrib-sync" }] });
       expect(tooling.composer?.dir).toBe("/app");

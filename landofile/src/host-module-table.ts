@@ -10,6 +10,7 @@ import * as enginePlacement from "@lando/sdk/engine-placement";
 import * as errno from "@lando/sdk/errno";
 import * as errors from "@lando/sdk/errors";
 import * as events from "@lando/sdk/events";
+import * as execution from "@lando/sdk/execution";
 import * as expressions from "@lando/sdk/expressions";
 import * as fuzzy from "@lando/sdk/fuzzy";
 import * as landofile from "@lando/sdk/landofile";
@@ -24,6 +25,7 @@ import * as renderer from "@lando/sdk/renderer";
 import * as schema from "@lando/sdk/schema";
 import * as servicesSchema from "@lando/sdk/schema/services";
 import * as adminer from "@lando/sdk/schema/services/adminer";
+import * as desktop from "@lando/sdk/schema/services/desktop";
 import * as dotnet from "@lando/sdk/schema/services/dotnet";
 import * as localstack from "@lando/sdk/schema/services/localstack";
 import * as mailhog from "@lando/sdk/schema/services/mailhog";
@@ -75,6 +77,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/engine-placement": enginePlacement,
   "@lando/sdk/errors": errors,
   "@lando/sdk/events": events,
+  "@lando/sdk/execution": execution,
   "@lando/sdk/expressions": expressions,
   "@lando/sdk/fuzzy": fuzzy,
   "@lando/sdk/landofile": landofile,
@@ -97,6 +100,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/schema/services/mysql": mysql,
   "@lando/sdk/schema/services/php": php,
   "@lando/sdk/schema/services/adminer": adminer,
+  "@lando/sdk/schema/services/desktop": desktop,
   "@lando/sdk/schema/services/phpmyadmin": phpmyadmin,
   "@lando/sdk/schema/services/rabbitmq": rabbitmq,
   "@lando/sdk/schema/services/tomcat": tomcat,

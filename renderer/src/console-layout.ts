@@ -362,9 +362,6 @@ export const resolveSummaryWidth = (columns: number | undefined): number =>
     columns !== undefined && Number.isFinite(columns) && columns > 0 ? columns : DEFAULT_SUMMARY_WIDTH,
   );
 
-/** Minimum width below which box framing is skipped to stay readable. */
-export const MIN_BOX_WIDTH = 16 as const;
-
 const capLine = (left: string, title: string, right: string, width: number): string => {
   const innerBudget = Math.max(1, width - displayWidth(left) - displayWidth(right) - 2);
   const fitted = truncateToWidth(title, innerBudget);

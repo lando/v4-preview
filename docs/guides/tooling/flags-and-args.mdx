@@ -286,7 +286,7 @@ Run `lando build -- --help` or `lando build -- --format=csv`. Lando consumes onl
 `--format` after `build` is read by Lando. To pass it to the command, run `lando build -- --format=csv`, declare a `format` flag on the task, or set `wrapper: true` if the task wraps one CLI tool. Lando's own `--format` also works before the name: `lando --format=<value> build`.
 ```
 
-A lone `lando build --version` fails with `ToolingInputError` before execution because a project task has no version of its own. Run `lando version` for Lando's version, or `lando build -- --version` to pass the option to the command. A declared flag named `version` owns that input instead. `--version` with other tokens is ordinary input. `.bun.sh` scripts follow the same help and lone-version rules; `wrapper` is not a front-matter key.
+A lone `lando build --version` fails with `ToolingInputError` before execution because a project task has no version of its own. Run `lando version` for Lando's version, or `lando build -- --version` to pass the option to the command. If the task has one command, no declared flags or args, and accepts arguments, the error also suggests `wrapper: true`. Set it in your Landofile if the task wraps one CLI tool and you want `--version`, `--help`, and other flags to reach that tool. A declared flag named `version` owns that input instead. `--version` with other tokens is ordinary input. `.bun.sh` scripts follow the same help and lone-version rules; `wrapper` is not a front-matter key.
 
 ## Run a command through the project's toolchain
 
@@ -572,10 +572,17 @@ For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. Fr
   <Scenario id="raw-help-forwarding" render={false} reason="A wrapper owns every flag after its name; an undeclared plain task leaves Lando its flags and help">
     <Step name="prepare-forwarding">
       <UseFixture name="help-forwarding" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="show-task-help">
       <Verify command="lando plain --help --format=json" expect={{ stdout: { regex: "app:plain" } }} />
       <Verify command="lando check-marker --format=json" expect={{ stdout: { regex: "absent\\\\n" } }} />
+    </Step>
+    <Step name="refuse-lone-task-version-with-wrapper-hint">
+      <Verify command="lando plain --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"remediation\":\\s*\"[^\"]*wrapper: true[\\s\\S]*\"field\":\\s*\"version\"" } }} />
+    </Step>
+    <Step name="refuse-lone-version-without-suggesting-an-invalid-wrapper">
+      <Verify command="lando plain-with-flag --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"field\":\\s*\"version\"", not: { regex: "\"remediation\":\\s*\"[^\"]*wrapper" } } }} />
     </Step>
     <Step name="forward-wrapper-help">
       <Verify command="lando wrapped --help" expect={{ stdout: "forwarded --help\n" }} />
@@ -701,6 +708,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="declared-flag-shares-a-lando-flag-name" render={false} reason="Proves each row of the table in the section on flag names Lando also has">
     <Step name="prepare-shared-flag-names">
       <UseFixture name="shared-flag-names" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="declared-flags-go-to-the-task">
       <Verify command="lando --format=json summary --verbose" expect={{ stdout: { regex: "\"command\":\"app:summary\"[\\s\\S]*\"stdout\":\"verbose=true format=none\\\\n\"" } }} />
@@ -717,6 +725,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="ask-for-a-missing-value" render>
     <Step name="scaffold-prompts">
       <UseFixture name="prompt-demo" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-without-a-terminal">
       <Verify command="lando word --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=bird\\\\n\"" } }} />
@@ -743,6 +752,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="run-with-flag-alias-and-positional" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando start" />
     </Step>
     <Step name="greet-help">
@@ -846,6 +856,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="compute-var-with-sh" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-pkg-version">
       <Verify command="lando pkg-version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"version 1\\.4\\.2\\\\n\"" } }} />
@@ -882,6 +893,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="isolate-malformed-task" render>
     <Step name="scaffold-malformed-task">
       <UseFixture name="malformed-task" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-healthy-task">
       <Verify command="lando hello --format=json" expect={{ stdout: { regex: "healthy-task", not: { regex: "LANDO_TOOLING_INVALID" } } }} />
@@ -894,7 +906,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Verify command="lando broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\}" } }} />
     </Step>
     <Step name="lint-names-the-rule-and-skips-disabled">
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"reason\":\\s*\"alias-collision\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"broken\"", not: { regex: "\"tooling\",\\s*\"retired\"" } } }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expectExit={1} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"hello\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"retired\",\"cmd\"]},{\"rule\":\"landofile.tooling\",\"reason\":\"alias-collision\",\"severity\":\"error\",\"path\":[\"tooling\",\"broken\",\"flags\",\"note\",\"alias\"]}]\n" }} />
     </Step>
     <Step name="refuse-malformed-task-help">
       <Run command="lando broken --help --format=json" expectExit={1} />

@@ -24,27 +24,18 @@ import {
 } from "./catatonit-pins.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 
+export { isUsableManagedCatatonit, verifyManagedCatatonitNotices } from "./catatonit-installation.ts";
+export { verifyStaticCatatonit } from "./catatonit-payload.ts";
 export {
-  isUsableManagedCatatonit,
-  readInstalledRuntimeVersion,
-  verifyManagedCatatonitIdentity,
-  verifyManagedCatatonitNotices,
-} from "./catatonit-installation.ts";
-export { DebianArchiveError, extractCatatonit, verifyStaticCatatonit } from "./catatonit-payload.ts";
-export {
-  CATATONIT_IDENTITY_RECEIPT,
   CATATONIT_MANIFEST,
   type CatatonitPackage,
   LEGACY_NATIVE_INIT_BRIDGE_VERSION,
-  RUNTIME_INSTALLED_VERSION_MARKER,
-  buildCatatonitIdentity,
   catatonitPackageForArch,
   managedCatatonitIdentityPath,
   managedCatatonitNoticesDir,
   managedCatatonitPath,
   runtimeInstalledVersionPath,
   runtimeRecipeIncludesNativeInitHelper,
-  serializeCatatonitIdentity,
 } from "./catatonit-pins.ts";
 
 const provisionError = (message: string, cause?: unknown) =>

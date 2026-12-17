@@ -1,6 +1,7 @@
 import type {
   ComposeKeyRejectedError,
   ConfigExpressionError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileIncludeError,
@@ -31,7 +32,7 @@ import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { LandofileLoadScope } from "./pipeline/materialize.ts";
 import type { LandofileRuntimePorts } from "./ports.ts";
 import type { AuthoredDocument, AuthoredOrigin, LandofileProvenance } from "./provenance.ts";
-import type { LandofileSourceDigest } from "./source-file.ts";
+import type { LandofileSourceDigest, SourceFileSnapshot } from "./source-file.ts";
 import type { VersionConstraintEntry } from "./version-constraint.ts";
 
 /** Test-seam transport overrides merged over `ports.sources`. */
@@ -88,12 +89,14 @@ export interface RemoteIncludeOrigin {
   readonly kind: "git" | "npm";
   readonly identity: string;
   readonly acquisitionSource: string;
+  readonly authorizeHostAccess?: import("@lando/source-acquisition").GitHostAccessApproval;
   readonly resolved: string;
   readonly snapshotRoot: string;
   readonly key: SourceKey;
 }
 
 export interface ResolveContext {
+  readonly projectFiles?: ProjectIncludeReader;
   readonly observeInclude?: (
     request: { readonly entry: IncludeEntry; readonly origin: AuthoredOrigin; readonly source: string },
     acquired: { readonly fragment: FragmentResult; readonly parsed: AuthoredDocument } | undefined,
@@ -131,6 +134,11 @@ export interface ResolveContext {
   readonly readOnlyCache?: Effect.Effect<SourceCacheReader, SourceAcquisitionError>;
   readonly onRelaxedRead?: ResolveLandofileIncludesOptions["onRelaxedRead"];
 }
+
+export type ProjectIncludeReader = (
+  sourceRoot: string,
+  source: string,
+) => SourceFileSnapshot & { readonly filePath: string };
 
 export interface FragmentResult {
   readonly remoteOrigin?: RemoteIncludeOrigin;
@@ -174,6 +182,7 @@ export const resolveCacheRoot = (
   return Effect.fail(missingRuntimeInput("cache root"));
 };
 export type ResolveIncludesError =
+  | HostApprovalRequiredError
   | Lando3LandofileDetected
   | LandofileDialectMixError
   | LandofileLoadFailure

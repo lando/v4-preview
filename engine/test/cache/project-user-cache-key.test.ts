@@ -39,7 +39,8 @@ const base = (overrides: Partial<AppPlanCacheKeyInput> = {}): AppPlanCacheKeyInp
 
 describe("deriveAppPlanCacheKey project-user facts", () => {
   test("invalidates app plans from before generated nginx worker mapping", () => {
-    expect(APP_PLAN_CACHE_SCHEMA_VERSION).toBe(82n);
+    // Revision 71 introduced generated nginx worker mapping.
+    expect(APP_PLAN_CACHE_SCHEMA_VERSION).toBeGreaterThanOrEqual(71n);
   });
 
   test("mapping support changes the key", () => {

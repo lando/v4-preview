@@ -1,0 +1,7 @@
+name: build-steps-catalog-image
+primary: app
+services:
+  app:
+    type: "node:22"
+  cache:
+    type: redis

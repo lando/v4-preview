@@ -81,10 +81,10 @@ test.each([
   ["{{- vars.init -}}", true],
   ["{{ vars.init }}{{ env.INIT }}", true],
   ["{{# comment #}}{{ vars.init }}", true],
-  ["${INIT}", true],
-  ["${INIT:-false}", true],
-  ["${INIT-false}", true],
-  ["$INIT", true],
+  ["${INIT}", false],
+  ["${INIT:-false}", false],
+  ["${INIT-false}", false],
+  ["$INIT", false],
   ["${secret:INIT}", true],
   ["${secret:init-flag}", true],
   ["$${LITERAL}{{ vars.init }}", true],
@@ -132,7 +132,28 @@ test("bounds repeated-comment validation and still accepts a following expressio
         if (Result.isSuccess(result) !== accepted) process.exit(1);
       }
     }
-    process.stdout.write("16");
+    // Near misses at a text site: an unterminated quoted tag, deep braces, and many tags before a shell opener.
+    const dollar = "$";
+    for (const [text, accepted] of [
+      ["{{ '" + "a".repeat(20000), false],
+      // Past the tracked depth a tag matches no token.
+      ["{{ " + "{a:".repeat(5000) + "}".repeat(5000), false],
+      ["{{ a }}".repeat(5000) + dollar + "{HOME}", false],
+      ["{{ a }}".repeat(5000) + dollar + dollar + "{HOME}", true],
+    ]) {
+      const result = Schema.decodeUnknownResult(editor)({ name: "demo", services: { web: { environment: { TEXT: text } } } });
+      if (Result.isSuccess(result) !== accepted) process.exit(2);
+    }
+    // And at a typed site, whose expression arm reads the same tag token.
+    for (const [port, accepted] of [
+      ["{{ '" + "a".repeat(20000), false],
+      ["{{ length({a:" + "{".repeat(20000) + "}) }}", false],
+      ["{{ " + "'}}'".repeat(5000) + " }}", true],
+    ]) {
+      const result = Schema.decodeUnknownResult(editor)({ name: "demo", router: { httpPort: port } });
+      if (Result.isSuccess(result) !== accepted) process.exit(3);
+    }
+    process.stdout.write("23");
   `;
   // When the real editor decoder runs in a child with a generous hard deadline.
   const child = Bun.spawn([process.execPath, "--eval", script], {
@@ -147,7 +168,7 @@ test("bounds repeated-comment validation and still accepts a following expressio
     new Response(child.stderr).text(),
   ]);
   // Then both outcomes complete without runaway backtracking or lost acceptance.
-  expect({ exitCode, stdout, stderr }).toEqual({ exitCode: 0, stdout: "16", stderr: "" });
+  expect({ exitCode, stdout, stderr }).toEqual({ exitCode: 0, stdout: "23", stderr: "" });
 }, 10_000);
 
 test.each([
@@ -158,7 +179,7 @@ test.each([
   { endpoints: ["{{ env.EP }}"], accepted: true },
   { endpoints: [{ kind: "internal", protocol: "http", port: "{{ number(env.PORT) }}" }], accepted: true },
   { endpoints: ["http:0"], accepted: false },
-  { endpoints: ["${EP}"], accepted: true },
+  { endpoints: ["${EP}"], accepted: false },
   { endpoints: ["http:{{ env.PORT }}"], accepted: true },
   { endpoints: [{ _tag: "internal", protocol: "http", port: 80 }], accepted: false },
   { endpoints: [{ kind: "internal", _tag: "internal", protocol: "http", port: 80 }], accepted: false },
@@ -298,3 +319,32 @@ test("publishes condition descriptions that say when if and when are checked", (
   expect(text).toContain("Landofile load time");
   expect(text).toContain("recipe and env");
 });
+
+test.each(["{{ docs }}", "${HOME}/site", "$INIT", "{{{{ literal", ["{{ docs }}", 1, true]])(
+  "editor and authoring accept recorded recipe option %j as plain data",
+  (answer) => {
+    // Given
+    const input = {
+      name: "demo",
+      recipe: {
+        id: "demo",
+        version: "1.0.0",
+        producer: {
+          sourceKind: "bundled" as const,
+          packageName: "@lando/recipe-demo",
+          recipeId: "demo",
+          manifestVersion: "1.0.0",
+          contentDigest: `sha256:${"a".repeat(64)}`,
+        },
+        options: { answer },
+      },
+    };
+    const options = { onExcessProperty: "error", errors: "all" } as const;
+    // When
+    const editor = Schema.decodeUnknownResult(editorAuthoring)(input, options);
+    const authoring = Schema.decodeUnknownResult(LandofileAuthoringShape)(input, options);
+    // Then
+    expect(Result.isSuccess(editor)).toBe(true);
+    expect(Result.getOrUndefined(authoring)).toEqual(input);
+  },
+);

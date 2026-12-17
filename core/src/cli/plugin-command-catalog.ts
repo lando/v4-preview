@@ -61,14 +61,15 @@ export interface PluginCommandCatalogOptions {
 }
 
 /** One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. */
-export const createPluginCommandCatalog = ({
-  signal,
-  acquireGraph = acquirePluginCommandMetadata,
-  context,
-  globalAliasPolicy,
-  aliasPolicyFailure,
-}: PluginCommandCatalogOptions = {}) => {
+export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions = {}) => {
+  const {
+    signal,
+    acquireGraph = acquirePluginCommandMetadata,
+    globalAliasPolicy,
+    aliasPolicyFailure,
+  } = options;
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
+    const { context } = options;
     const operation =
       context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context));
     const exit = await Effect.runPromiseExit(interruptOnAbort(operation, signal));
@@ -105,6 +106,7 @@ export const createPluginCommandCatalog = ({
   let freshRead: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }> | undefined;
   const appIndexRead = async (): Promise<AppCommandCacheReadResult | undefined> => {
     if (freshRead !== undefined) return freshRead;
+    const { context } = options;
     const env = context?.env ?? process.env;
     let roots: ReturnType<typeof resolveLandoRoots>;
     try {
@@ -181,7 +183,9 @@ export const createPluginCommandCatalog = ({
     return pending;
   };
   return {
-    context,
+    get context() {
+      return options.context;
+    },
     globalAliasPolicy,
     aliasPolicyFailure,
     async list(namespace?: string): Promise<PluginCommandListing> {

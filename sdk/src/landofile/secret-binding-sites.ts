@@ -1,3 +1,5 @@
+import { type ExecutionSiteMatch, executionSiteAt } from "./execution-site-paths.ts";
+
 type ConfigPath = readonly (string | number)[];
 
 /** The authored value sites where `${secret:...}` creates a binding, in documentation order. */
@@ -45,9 +47,86 @@ export const SECRET_BINDING_SITES: ReadonlyArray<{
 export const eligibleBindingPath = (path: ConfigPath): boolean =>
   SECRET_BINDING_SITES.some((site) => site.matches(path));
 
-/** The remediation for a secret reference outside every binding site. */
-export const SECRET_BINDING_SITES_SUGGESTION = `Use \${secret:...} only in ${new Intl.ListFormat("en", {
-  type: "disjunction",
-}).format(
-  SECRET_BINDING_SITES.map((site) => site.label.replaceAll("`", "")),
-)}. Write $\${secret:...} to keep the text literal.`;
+/**
+ * Shell command strings Lando lowers itself when the task or step runs: the generated command
+ * reads each `${secret:...}` from a per-invocation variable. argv forms stay refused.
+ */
+export const SECRET_LOWERED_COMMAND_SITES: ReadonlyArray<{
+  readonly label: string;
+  readonly paths: ReadonlyArray<string>;
+  readonly matches: (match: ExecutionSiteMatch, path: ConfigPath) => boolean;
+  /** The env map that reaches the command, and whether a shorthand must become an object to hold it. */
+  readonly binding: (path: ConfigPath) => SecretCommandBinding;
+}> = [
+  {
+    label: "a tooling `cmd` string or string task shorthand",
+    paths: ["tooling.<task>.cmd", "tooling.<task>"],
+    matches: (match) =>
+      (match.site === "tooling-cmd" || match.site === "tooling-task") && match.relativePath.length === 0,
+    binding: (path) => ({ env: [...path.slice(0, 2), "env"], objectForm: path.length === 2 }),
+  },
+  {
+    label: "a tooling `cmds` step",
+    paths: ["tooling.<task>.cmds.<index>", "tooling.<task>.cmds.<index>.cmd"],
+    matches: ({ site, relativePath: [index, leaf, ...rest] }) =>
+      site === "tooling-cmds" &&
+      typeof index === "number" &&
+      (leaf === undefined || leaf === "cmd") &&
+      rest.length === 0,
+    // A step object's own env overlays the task env; a string step reads the task env.
+    binding: (path) => ({
+      env: path.at(-1) === "cmd" ? [...path.slice(0, -1), "env"] : [...path.slice(0, 2), "env"],
+      objectForm: false,
+    }),
+  },
+  {
+    label: "a tooling var `sh` command",
+    paths: ["tooling.<task>.vars.<name>.sh"],
+    matches: (match) => match.site === "tooling-var" && match.relativePath.length === 0,
+    binding: (path) => ({ env: [...path.slice(0, -1), "env"], objectForm: false }),
+  },
+  {
+    label: "an event step command",
+    paths: ["events.<event>.<index>", "events.<event>.<index>.cmd", "events.<event>.<index>.defer"],
+    matches: (match, path) => {
+      const leaf = path.at(-1);
+      return (
+        match.site === "event-step" &&
+        match.relativePath.length === 0 &&
+        (typeof leaf === "number" || leaf === "cmd" || leaf === "defer")
+      );
+    },
+    binding: (path) => ({ env: [...path.slice(0, 3), "env"], objectForm: path.length === 3 }),
+  },
+];
+
+/** Where to bind a secret for the command at a lowered command site. */
+interface SecretCommandBinding {
+  readonly env: ConfigPath;
+  readonly objectForm: boolean;
+}
+
+/** The env binding that reaches the command at `path`, or undefined when `path` is not a lowered command site. */
+export const secretCommandBinding = (path: ConfigPath): SecretCommandBinding | undefined => {
+  const match = executionSiteAt(path);
+  return match === undefined
+    ? undefined
+    : SECRET_LOWERED_COMMAND_SITES.find((site) => site.matches(match, path))?.binding(path);
+};
+
+/**
+ * Where a Landofile value admits a direct `${secret:...}` reference: a `binding` site turns it into
+ * a secret binding, a `lowered-command` site substitutes it when the command runs.
+ */
+export const secretReferenceSite = (path: ConfigPath): "binding" | "lowered-command" | undefined => {
+  if (eligibleBindingPath(path)) return "binding";
+  return secretCommandBinding(path) === undefined ? undefined : "lowered-command";
+};
+
+const disjunction = (sites: ReadonlyArray<{ readonly label: string }>) =>
+  new Intl.ListFormat("en", { type: "disjunction" }).format(
+    sites.map((site) => site.label.replaceAll("`", "")),
+  );
+
+/** The remediation for a secret reference at a site that admits none. */
+export const SECRET_BINDING_SITES_SUGGESTION = `Use \${secret:...} only in ${disjunction(SECRET_BINDING_SITES)}, or in the command text of ${disjunction(SECRET_LOWERED_COMMAND_SITES)}. Write $\${secret:...} to keep the text literal.`;

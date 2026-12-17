@@ -228,3 +228,12 @@ export const toolingVersionRequested = (route: ToolingRoute, argv: ReadonlyArray
       return route satisfies never;
   }
 };
+
+export const toolingCanBeWrapper = ({ _tag, availability }: NormalizedToolingRoute): boolean =>
+  _tag === "tooling" &&
+  availability._tag === "Ready" &&
+  availability.input.flags.length === 0 &&
+  availability.input.args.length === 0 &&
+  availability.input.acceptsArguments &&
+  availability.runs?.kind === "commands" &&
+  availability.runs.steps === 1;

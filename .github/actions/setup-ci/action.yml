@@ -125,5 +125,5 @@ runs:
         if [ "$COMPILE_ALL_OS" = "true" ]; then
           bun install --frozen-lockfile --os='*' --cpu='*'
         fi
-        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
+        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "4.0.0-dev")
         bun run scripts/build-compiled-binary.ts --target "$COMPILE_TARGET" --outfile "./$COMPILE_OUTFILE" --version "$VERSION" --minify --sourcemap=external

@@ -17,8 +17,6 @@ import { invalidRecipeMessage } from "../source-parse";
 import { mapSourceAcquisitionError } from "../source-session";
 import { recipeTsConsent } from "../ts-consent";
 
-export { RecipeManifestService } from "@lando/sdk/services";
-
 const UNSUPPORTED_REMEDIATION = "Remove the section; this surface is not supported.";
 
 // Forward-compat prompt-type gate: every published prompt type (including

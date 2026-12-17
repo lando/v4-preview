@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { PathsService, ProcessRunner, StateStore } from "@lando/sdk/services";
+import { PathsService, ProcessRunner, RuntimeCwd, StateStore } from "@lando/sdk/services";
 import {
   disposeTestSourceStore,
   makeTestProcessRunner,
@@ -72,6 +72,7 @@ test.each(["describe", "validate", "parse"] as const)("%s leases remote parents"
         Effect.provideService(StateStore, fixture.stateStore),
         Effect.provideService(PathsService, makeLandoPaths({ userCacheRoot: root })),
         Effect.provideService(ProcessRunner, runner),
+        Effect.provideService(RuntimeCwd, root),
       ),
     );
     expect(result).toBe("child");

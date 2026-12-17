@@ -12,7 +12,10 @@ import { flushPreparedFileSyncSessions, startFileSyncSessions } from "../operati
 import { withRoutesStartProgress } from "../operations/start-progress-phases.ts";
 import { withActivationObservations } from "../services/build-app-observation.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { routeOwnerFromPlan } from "./route-owner.ts";
 import { type PreparedRouteUrls, verifyPublishedRouteUrls } from "./route-url-bindings.ts";
+import { omittedRetainedRoutesWarning, partitionServableRetainedRoutes } from "./route-withdrawal.ts";
 import { reconcileRouterAppNetworks } from "./router-networks.ts";
 import { applyAppRoutes, publishAppRoutes } from "./routes.ts";
 import { completeGlobalGroups } from "./startup-completion-groups.ts";
@@ -136,17 +139,34 @@ const selected = Effect.fn("StartupCompletion.selected")(function* (request: Sel
   );
   yield* verifyGlobalConsumerAdmission;
   const routePlan = yield* publishedRoutePlan(request);
-  const routes = applyAppRoutes(request.router, routePlan, request.events, request.landofileRouter).pipe(
+  const selectedServices = new Set(Object.keys(request.selectedPlan.services));
+  const { servable, omitted } = partitionServableRetainedRoutes(routePlan.routes, selectedServices);
+  const publishedPlan = { ...routePlan, routes: servable };
+  const routes = applyAppRoutes(request.router, publishedPlan, request.events, request.landofileRouter).pipe(
     Effect.flatMap(({ authorities }) => verifyPublishedRouteUrls(request.routeUrls, authorities)),
   );
-  yield* routePlan.routes.length === 0
+  yield* servable.length === 0
     ? routes
-    : withRoutesStartProgress({ events: request.events, plan: routePlan, work: routes });
+    : withRoutesStartProgress({ events: request.events, plan: publishedPlan, work: routes });
   yield* reconcileRouterAppNetworks(request.router, {
     owner: String(request.routePlan.id),
     trigger: request.routePlan,
     events: request.events,
   });
+  if (omitted.length > 0) {
+    const services = [...selectedServices];
+    yield* publishCommandWarnings(
+      [
+        omittedRetainedRoutesWarning({
+          owner: routeOwnerFromPlan(routePlan),
+          omitted,
+          after: `${request.policy === "selected-start" ? "starting" : "relaunching"} ${services.join(", ")}`,
+          services,
+        }),
+      ],
+      { events: request.events },
+    );
+  }
   return yield* waitForServiceReadiness(request);
 });
 const scratch = Effect.fn("StartupCompletion.scratch")(function* (request: Scratch) {

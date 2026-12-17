@@ -7,14 +7,14 @@ import {
   parseTemplateSource,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import type { TemplateRenderContext } from "@lando/sdk/schema";
+import { TemplateQuestion, type TemplateRenderContext } from "@lando/sdk/schema";
 import { landoTemplateEngine } from "@lando/sdk/template";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Result, Schema } from "effect";
 import { readAuxiliaryScaffoldContent } from "../../recipes/init-pipeline/files";
 import { TemplateSourceError, policy } from "./files";
-import { checkDistinctOutputs, renderTemplateFile } from "./plan";
+import { checkDistinctOutputs, planFileOutput } from "./plan";
 
 const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
 export const GitTemplateQuestion = Schema.Struct({
@@ -24,6 +24,7 @@ export const GitTemplateQuestion = Schema.Struct({
   type: Schema.Literal("text"),
   message: label,
   default: Schema.optionalKey(label.check(Schema.isPattern(/^(?!.*\{\{)/u))),
+  flag: TemplateQuestion.fields.flag,
 });
 const manifestError = (issue: string, others: readonly string[] = []) =>
   new TemplateManifestError({
@@ -53,7 +54,7 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
     )
   )
     return yield* manifestError(
-      "Questions must declare only a name, text type, message, and optional literal default.",
+      "Questions must declare only a name, text type, message, and optional literal default or flag.",
     );
   if (
     steps.length > 1 ||
@@ -200,12 +201,13 @@ export const prepareTemplateFiles = Effect.fn("Template.prepareFiles")(function*
     inventory,
     Effect.fnUntraced(function* ({ source, path, rendered }: TemplateFile) {
       const bytes = yield* readFile(root, source);
-      const content = rendered
-        ? yield* renderTemplateFile(landoTemplateEngine, { path, bytes }, vars).pipe(
-            mapFailures((error) => manifestError(error.issues.join(" "))),
-          )
-        : bytes;
-      return { path, content, action: rendered ? ("render" as const) : ("copy" as const) };
+      return yield* planFileOutput(
+        path,
+        { path, bytes },
+        vars,
+        rendered ? landoTemplateEngine : undefined,
+        (error) => manifestError(error.issues.join(" ")),
+      );
     }),
   );
 });

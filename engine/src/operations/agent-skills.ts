@@ -14,7 +14,6 @@ import { AGENT_SKILLS_OWNER, AGENT_SKILLS_SKILL_PATH, agentSkillManagedFiles } f
 import { canonicalAppRoot } from "./app-root-identity.ts";
 
 export {
-  AGENT_SKILLS_OWNER,
   AGENT_SKILLS_SKILL_BODY,
   AGENT_SKILLS_SKILL_ID,
   AGENT_SKILLS_SKILL_PATH,

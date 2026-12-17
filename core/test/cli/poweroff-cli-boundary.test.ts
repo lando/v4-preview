@@ -32,6 +32,8 @@ const startWithHook = (
         ].join("\n"),
       ),
     );
+    const trusted = yield* context.runCli(["app:trust", "--format=json"]);
+    expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
     const started = yield* context.runCli(["start", "--format=json"]);
     expect(started.exitCode, started.stdout + started.stderr).toBe(0);
   });

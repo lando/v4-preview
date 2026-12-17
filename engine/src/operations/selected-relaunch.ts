@@ -167,7 +167,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       // Overlays first, then build, so build keys and cache hits match start.
-      const builtPlan: AppPlan = yield* withBuildProvider(
+      const { plan: builtPlan, artifacts } = yield* withBuildProvider(
         builds.build(applyPlan, operation === "rebuild" ? { refresh: true } : undefined),
         provider,
       );
@@ -260,6 +260,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
             const servicesStarted = startedServices(
               yield* collectPlanConnections(readinessPlan, ready),
               launch.applied.services,
+              artifacts,
             );
             // Check the relaunched services before the operation's post hook, as a whole relaunch does.
             const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });

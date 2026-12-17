@@ -12,6 +12,7 @@ export * from "./deprecation.ts";
 export * from "./downloader.ts";
 export * from "./environment-value-resolver.ts";
 export * from "./events.ts";
+export * from "./execution.ts";
 export * from "./features.ts";
 export * from "./file-sync.ts";
 export * from "./file-system.ts";

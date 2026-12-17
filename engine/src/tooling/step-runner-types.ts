@@ -2,7 +2,6 @@ import type {
   ConfigExpressionError,
   LandofileExpressionParseError,
   ToolingCompileError,
-  ToolingStepConditionError,
 } from "@lando/sdk/errors";
 import type { ExpressionContext, LandofileExpressionEvaluationError } from "@lando/sdk/expressions";
 import type { PortablePath } from "@lando/sdk/schema";
@@ -68,4 +67,3 @@ export type ToolingStepExpressionError =
   | ConfigExpressionError
   | LandofileExpressionParseError
   | LandofileExpressionEvaluationError;
-export type ToolingStepRunError<E> = E | ToolingStepConditionError | ToolingStepExpressionError;

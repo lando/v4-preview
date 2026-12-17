@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { GuideFixtureNotFoundError, GuideFixtureSymlinkError, NotImplementedError } from "@lando/core/errors";
 import { ScenarioContext, ScenarioContextFactory, withScenarioContext } from "@lando/core/testing";
+import { displayVersion } from "@lando/engine/version";
 import { Transcript } from "@lando/sdk/docs/components";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
@@ -65,7 +66,7 @@ describe("withScenarioContext", () => {
     );
 
     expect(result.run.exitCode).toBe(0);
-    expect(result.run.stdout).toContain("0.0.0");
+    expect(result.run.stdout).toBe(`${displayVersion()}\n`);
     expect(result.run.command).toEqual(["version"]);
     expect(result.transcriptFrames).toHaveLength(2);
     expect(result.processRunnerCalls).toBe(0);
@@ -103,7 +104,12 @@ describe("withScenarioContext", () => {
       exitStatus: "pass",
     });
     expect(transcript.frames).toEqual([
-      expect.objectContaining({ kind: "run", command: ["version"], stdout: "0.0.0\n", exit: 0 }),
+      expect.objectContaining({
+        kind: "run",
+        command: ["version"],
+        stdout: `${displayVersion()}\n`,
+        exit: 0,
+      }),
     ]);
   });
 
@@ -177,7 +183,7 @@ describe("withScenarioContext", () => {
 
     const inspectFrames = result.frames.filter((frame) => frame.kind === "inspect");
     expect(inspectFrames).toEqual([
-      { kind: "inspect", target: "output", value: "0.0.0\n" },
+      { kind: "inspect", target: "output", value: `${displayVersion()}\n` },
       {
         kind: "inspect",
         target: "events",
@@ -612,7 +618,7 @@ describe("ScenarioContextFactory", () => {
       ),
     );
 
-    expect(result.version.stdout).toContain("0.0.0");
+    expect(result.version.stdout).toBe(`${displayVersion()}\n`);
     expect(result.init.exitCode).toBe(0);
     expect(result.created).toBe(true);
   });

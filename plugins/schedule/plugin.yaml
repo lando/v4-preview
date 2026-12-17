@@ -1,5 +1,5 @@
 name: "@lando/schedule"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Bundled per-service scheduled jobs for Lando."
 enabled: true

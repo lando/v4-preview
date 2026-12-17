@@ -6,15 +6,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-
-import corePackage from "../../package.json";
 import { version } from "../../src/cli/commands/version.ts";
+import { displayVersion } from "../../src/version.ts";
 
 describe("version", () => {
   test("returns the current core + bun versions", async () => {
     const result = await Effect.runPromise(version);
 
-    expect(result.core).toBe(corePackage.version);
+    expect(result.core).toBe(displayVersion());
     expect(result.bun).toMatch(/^\d+\.\d+/);
     expect(["darwin", "linux", "win32"]).toContain(result.platform);
   });

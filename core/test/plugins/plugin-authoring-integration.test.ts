@@ -1,15 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "@lando/engine/operations/plugin-scaffold";
-import { Effect } from "effect";
+import { join, resolve } from "node:path";
+import { PLUGIN_SCAFFOLD_VARIANTS } from "@lando/engine/operations/plugin-scaffold";
+import { PluginManifest } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
-import {
-  authoringManifestPins,
-  loadAuthoringKitSource,
-  preparePluginAuthoring,
-} from "../../src/plugins/authoring-kit";
+import { loadAuthoringKitSource, preparePluginAuthoring } from "../../src/plugins/authoring-kit";
 
 /** The project runs with an empty PATH, so nothing may resolve a host toolchain. */
 const isolated = (): Record<string, string> => ({
@@ -19,10 +16,12 @@ const isolated = (): Record<string, string> => ({
   PATH: "",
 });
 
+const decodeManifest = Schema.decodeUnknownSync(PluginManifest);
+
 const run = async (
   argv: readonly string[],
   cwd: string,
-): Promise<{ readonly code: number; readonly output: string }> => {
+): Promise<{ readonly code: number; readonly stdout: string; readonly output: string }> => {
   const proc = Bun.spawn([process.execPath, ...argv], {
     cwd,
     env: isolated(),
@@ -34,34 +33,58 @@ const run = async (
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
   ]);
-  return { code, output: `${stdout}${stderr}` };
+  return { code, stdout, output: `${stdout}${stderr}` };
 };
 
+const scaffold = (root: string, variant: string) =>
+  run(
+    [
+      resolve(import.meta.dirname, "../../bin/lando.ts"),
+      "create",
+      "plugin",
+      ".",
+      "--package",
+      "@acme/lando-plugin-demo",
+      "--variant",
+      variant,
+      "--cspace",
+      "acme",
+      "--description",
+      "Authoring integration fixture",
+      "--yes",
+      "--format=json",
+    ],
+    root,
+  );
+
 describe("self-contained plugin authoring", () => {
-  test.each(PLUGIN_NEW_TEMPLATE_IDS)(
+  test.each(PLUGIN_SCAFFOLD_VARIANTS)(
     "%s compiles and tests with only the dependency tree Lando installs",
     async (template) => {
       // Given: a project scaffolded into a directory outside any workspace, with no host toolchain.
       const root = await mkdtemp(join(tmpdir(), "lando-authoring-e2e-"));
       try {
-        const source = await Effect.runPromise(loadAuthoringKitSource(root));
-        const descriptor = source.plan.descriptor;
-        await materializePluginScaffold({
-          name: "@acme/lando-plugin-demo",
-          destination: root,
-          template,
-          cspace: "acme",
-          description: "Authoring integration fixture",
-          authoring: authoringManifestPins(descriptor),
-        });
+        const created = await scaffold(root, template);
+        expect(created.code, created.output).toBe(0);
 
-        // When: Lando prepares the project and the author runs the generated scripts.
-        const prepared = await Effect.runPromise(preparePluginAuthoring(root, { source }));
+        // When: the author runs the generated scripts with only the local kit.
         const typecheck = await run(["run", "typecheck"], root);
         const tests = await run(["test", "./test/plugin.test.ts"], root);
 
+        const sourceManifest = await run(
+          ["--eval", 'import { manifest } from "./src/index.ts"; console.log(JSON.stringify(manifest));'],
+          root,
+        );
+        const { landoPlugin } = await Bun.file(join(root, "package.json")).json();
+        const yaml = Bun.YAML.parse(await Bun.file(join(root, "plugin.yaml")).text());
+
+        // All three manifest surfaces describe the same plugin after applying SDK defaults.
+        expect(landoPlugin).toEqual(decodeManifest(yaml));
+        expect(landoPlugin.bootstrap).toBe("app");
+        expect(sourceManifest.code, sourceManifest.output).toBe(0);
+        expect(JSON.parse(sourceManifest.stdout)).toEqual(landoPlugin);
+
         // Then
-        expect(prepared).toMatchObject({ kind: "managed", changed: true });
         expect(typecheck.code, typecheck.output).toBe(0);
         expect(tests.code).toBe(0);
         expect(tests.output).toContain("2 pass");
@@ -78,15 +101,8 @@ describe("self-contained plugin authoring", () => {
     try {
       const source = await Effect.runPromise(loadAuthoringKitSource(root));
       const descriptor = source.plan.descriptor;
-      await materializePluginScaffold({
-        name: "@acme/lando-plugin-demo",
-        destination: root,
-        template: "bare",
-        cspace: "acme",
-        description: "Authoring integration fixture",
-        authoring: authoringManifestPins(descriptor),
-      });
-      await Effect.runPromise(preparePluginAuthoring(root, { source }));
+      const created = await scaffold(root, "bare");
+      expect(created.code, created.output).toBe(0);
       const vendorBefore = await Bun.file(
         join(root, "vendor", `lando-sdk-${descriptor.sdkDigest}.tgz`),
       ).arrayBuffer();

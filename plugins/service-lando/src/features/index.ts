@@ -3,6 +3,7 @@ import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 import { adminerServiceFeature } from "../services/adminer.ts";
 import { apacheServiceFeature } from "../services/apache.ts";
 import { composeServiceFeature } from "../services/compose.ts";
+import { desktopServiceFeature } from "../services/desktop.ts";
 import { dotnetServiceFeature } from "../services/dotnet.ts";
 import { elasticsearchServiceFeature } from "../services/elasticsearch.ts";
 import { goServiceFeature } from "../services/go.ts";
@@ -34,7 +35,6 @@ import { tomcatServiceFeature } from "../services/tomcat.ts";
 import { valkeyServiceFeature } from "../services/valkey.ts";
 import { varnishServiceFeature } from "../services/varnish.ts";
 import { landoAppMountFeature } from "./app-mount.ts";
-import { landoBootFeature } from "./boot.ts";
 import { landoCertsFeature } from "./certs.ts";
 import { landoEnvFeature } from "./env.ts";
 import { landoGpgAgentFeature } from "./gpg-agent.ts";
@@ -48,7 +48,6 @@ import { landoUserIdFeature } from "./user-id.ts";
 
 export {
   landoAppMountFeature,
-  landoBootFeature,
   landoCertsFeature,
   landoEnvFeature,
   landoGpgAgentFeature,
@@ -62,7 +61,6 @@ export {
 };
 
 const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
-  landoBootFeature,
   landoUserIdFeature,
   landoGpgAgentFeature,
   landoStorageFeature,
@@ -76,6 +74,7 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   landoUserFeature,
   apacheServiceFeature,
   composeServiceFeature,
+  desktopServiceFeature,
   dotnetServiceFeature,
   elasticsearchServiceFeature,
   goServiceFeature,

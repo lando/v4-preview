@@ -1,0 +1,18 @@
+id: recipe-asks-docroot
+title: Asks for a docroot
+description: Has an option with no default.
+version: 0.1.0
+options:
+  docroot:
+    type:
+      kind: string
+    prompt:
+      message: Docroot
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+      environment:
+        DOCROOT: "{{ recipe.docroot }}"

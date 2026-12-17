@@ -24,9 +24,10 @@ import {
   resolveLogLevel,
 } from "./invocation-selections";
 
-export { type FailureMode, preCommandOutputMode, refusalOutputMode } from "./invocation-selections";
+export { type FailureMode, preCommandOutputMode } from "./invocation-selections";
 
 export interface InvocationFailureOutput {
+  readonly commandId?: string;
   readonly globals: ReadonlyArray<string>;
   /** After-name refusal selections choose the output mode but cannot tune diagnostics. */
   readonly outputArgv?: ReadonlyArray<string>;
@@ -52,6 +53,14 @@ export const staticCommandTailSplit = (
   if (head.commandId === undefined) return undefined;
   const metadata = staticCommandMetadata(head.commandId);
   if (metadata === undefined || specTailFor(metadata.spec) !== "command") return undefined;
+  return splitInvocation(argv, head, specOwnerPolicy(metadata.spec, metadata.flags));
+};
+
+/** Separate dispatcher flags from a known command's declared flags and payload before routing. */
+export const staticDispatcherSplit = (argv: ReadonlyArray<string>, head: InvocationHead) => {
+  if (head.commandId === undefined) return undefined;
+  const metadata = staticCommandMetadata(head.commandId);
+  if (metadata === undefined || specTailFor(metadata.spec) === "all") return undefined;
   return splitInvocation(argv, head, specOwnerPolicy(metadata.spec, metadata.flags));
 };
 
@@ -137,7 +146,7 @@ export const renderInvocationFailure = async (input: {
   await withCliOutputSelections(
     () =>
       runCompiledCommand(Effect.failCause(cause), Layer.empty, () => undefined, {
-        commandId: "cli:unknown",
+        commandId: failureOutput?.commandId ?? "cli:unknown",
         selections,
         context,
         preCommand: true,

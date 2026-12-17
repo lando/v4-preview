@@ -10,7 +10,10 @@ import {
   hostProxyContainerTargets,
   withPreservedPathVerdict,
 } from "@lando/container-runtime/capabilities";
-import { assembleContainerRuntimeProvider } from "@lando/container-runtime/container-provider";
+import {
+  assembleContainerRuntimeProvider,
+  makeAppliedPlanServiceList,
+} from "@lando/container-runtime/container-provider";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import {
   dockerLifecycleDialect,
@@ -19,17 +22,13 @@ import {
 } from "@lando/container-runtime/dialect";
 import {
   type DockerApiClient,
-  type DockerHttpRequest,
-  type DockerHttpResponse,
   isDockerApiVersionError,
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
 import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
 import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
-import { apiResponseFailure, parseEngineJson } from "@lando/container-runtime/engine-errors";
 import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
-import { APP_LABEL, APP_ROOT_LABEL, SCRATCH_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import {
   type BringUpOptions,
@@ -38,49 +37,28 @@ import {
 } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import {
-  mountObservationFromInspect,
-  publicationObservationFromInspect,
-  stopObservationFromInspect,
-} from "@lando/container-runtime/podman/inspect";
-import { containerConsoleLogs } from "@lando/container-runtime/podman/logs";
-import {
   makeResourceOwnershipStore,
-  notImplementedError,
+  noPlanErrorFactory,
   providerHostInputs,
 } from "@lando/container-runtime/provider-assembly";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
-import {
-  redactDetails,
-  redactString,
-  redactorFor,
-  runtimeDiagnosticContext,
-  standaloneSecretsRedactor,
-  withApiReason,
-} from "@lando/container-runtime/redact";
-import { parkedRunObservation, runObservationFromListState } from "@lando/container-runtime/run-observation";
+import { runtimeDiagnosticContext, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderCapabilityError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
 import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import {
-  AbsolutePath,
-  AppId,
   type AppPlanBase,
   type HostPlatform,
   PluginManifest,
   type ProviderCapabilities,
   ProviderId,
-  ServiceName,
   hostPlatformFamily,
 } from "@lando/sdk/schema";
-import {
-  PathsService,
-  RuntimeProvider,
-  type RuntimeProviderShape,
-  type ServiceRuntimeInfo,
-} from "@lando/sdk/services";
-import { Effect, Layer, Result, Schema, Stream } from "effect";
+import { PathsService, RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect, Layer, Result, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { AGENT_RELAY_IMAGE, makeDockerDesktopAgentSocketBridge } from "./agent-socket-relay.ts";
 import {
@@ -161,75 +139,6 @@ export interface ProviderLayerOptions {
   /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
   readonly fileModeStagingRoot?: string;
 }
-
-const unavailable = (
-  operation: string,
-  message: string,
-  details: unknown,
-  cause: unknown,
-  remediation: string | undefined,
-  ctx: ProviderErrorContext,
-) => {
-  const redactor = redactorFor(ctx);
-  return new ProviderUnavailableError({
-    providerId: PROVIDER_ID,
-    operation,
-    message: redactString(withApiReason(message, details, redactor), redactor),
-    ...(details === undefined ? {} : { details: redactDetails(details, redactor) }),
-    ...(cause === undefined ? {} : { cause }),
-    remediation:
-      remediation ??
-      `Install or start Docker and confirm it can perform \`${operation}\`, then re-run the command.`,
-  });
-};
-
-const internal = (
-  operation: string,
-  message: string,
-  details: unknown,
-  cause: unknown,
-  ctx: ProviderErrorContext,
-) => {
-  const redactor = redactorFor(ctx);
-  return new ProviderInternalError({
-    providerId: PROVIDER_ID,
-    operation,
-    message: redactString(message, redactor),
-    ...(details === undefined ? {} : { details: redactDetails(details, redactor) }),
-    ...(cause === undefined ? {} : { cause }),
-    remediation: `Re-run the command after checking Docker logs for the \`${operation}\` failure; if it persists, report the error with that operation name.`,
-  });
-};
-
-const missingApi = (operation: string, ctx: ProviderErrorContext) =>
-  unavailable(
-    operation,
-    `provider-docker ${operation} requires a Docker API client.`,
-    undefined,
-    undefined,
-    `Ensure the Docker engine API is reachable, then retry \`${operation}\`.`,
-    ctx,
-  );
-
-const parseJson = (
-  response: DockerHttpResponse,
-  operation: string,
-  ctx: ProviderErrorContext,
-): Effect.Effect<unknown, ProviderInternalError> =>
-  Effect.try({
-    try: () => (response.body.length === 0 ? {} : (JSON.parse(response.body) as unknown)),
-    catch: (cause) => internal(operation, "Docker API returned malformed JSON.", response, cause, ctx),
-  });
-
-const request = Effect.fn("DockerApi.request")(
-  (
-    api: DockerApiClient,
-    operation: string,
-    input: DockerHttpRequest,
-    ctx: ProviderErrorContext,
-  ): Effect.Effect<DockerHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
-    api.request === undefined ? Effect.fail(missingApi(operation, ctx)) : api.request(input),
-);
 
 export const isNpipeDockerHost = (dockerHost: string): boolean => dockerHost.startsWith("npipe:");
 
@@ -446,79 +355,11 @@ const isMissingImageDetails = (details: unknown): boolean => {
 const dockerStartFailureRemediation: StartFailureRemediation = ({ operation, details }) =>
   operation === "bringUp.create" && isMissingImageDetails(details) ? IMAGE_MISSING_REMEDIATION : undefined;
 
-interface DiscoveredContainer {
-  readonly id: string;
-  readonly name: string;
-  readonly labels: Readonly<Record<string, string>>;
-  readonly state: string;
-}
-
-const discoverContainers = Effect.fn("DockerApi.discoverContainers")(function* (
-  api: DockerApiClient,
-  labelFilter: string | undefined,
-  ctx: ProviderErrorContext,
-) {
-  const filters = labelFilter === undefined ? {} : { label: [labelFilter] };
-  const params = new URLSearchParams({
-    all: "true",
-    filters: JSON.stringify(filters),
-  });
-
-  const response = yield* request(
-    api,
-    "list",
-    {
-      method: "GET",
-      path: `/containers/json?${params}` as `/${string}`,
-    },
-    ctx,
-  );
-
-  if (response.status < 200 || response.status >= 300) {
-    yield* Effect.fail(
-      apiResponseFailure(ctx, "list", response, `Docker container list failed with HTTP ${response.status}.`),
-    );
-  }
-
-  const body = yield* parseEngineJson(response, ctx, "list", {
-    message: "Docker API returned malformed JSON.",
-    details: redactDetails(response, redactorFor(ctx)),
-  });
-  const containers = Array.isArray(body) ? body : [];
-
-  return containers
-    .map((container: unknown): DiscoveredContainer | undefined => {
-      if (typeof container !== "object" || container === null) return undefined;
-      const obj = container as {
-        Id?: unknown;
-        Names?: unknown;
-        Labels?: unknown;
-        State?: unknown;
-      };
-
-      if (typeof obj.Id !== "string" || !Array.isArray(obj.Names)) return undefined;
-      const name = obj.Names[0];
-      if (typeof name !== "string") return undefined;
-
-      const labels =
-        typeof obj.Labels === "object" && obj.Labels !== null ? (obj.Labels as Record<string, unknown>) : {};
-
-      // In /containers/json, State is a string like "running" or "exited"
-      const state = typeof obj.State === "string" ? obj.State : "unknown";
-
-      return {
-        id: obj.Id,
-        name: name.startsWith("/") ? name.slice(1) : name,
-        labels: Object.fromEntries(
-          Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-        ),
-        state,
-      };
-    })
-    .filter((container): container is DiscoveredContainer => container !== undefined);
+const makeNoPlanError = noPlanErrorFactory({
+  providerId: PROVIDER_ID,
+  implementer: "provider-docker",
+  remediation: "Run `lando start` (or `lando app:start`) to start the app, then retry.",
 });
-
-const makeUnavailable = (operation: string) => notImplementedError(PROVIDER_ID, operation);
 
 export const makeRuntimeProvider = Effect.fnUntraced(function* (options: ProviderLayerOptions = {}) {
   const ctx = yield* runtimeDiagnosticContext({
@@ -534,14 +375,12 @@ const makeRuntimeProviderWithContext = (
 ) => {
   if (options.platform === undefined) {
     return Effect.fail(
-      unavailable(
-        "select",
-        "provider-docker construction requires the resolved host platform.",
-        undefined,
-        undefined,
-        undefined,
-        diagnosticCtx,
-      ),
+      new ProviderUnavailableError({
+        providerId: PROVIDER_ID,
+        operation: "select",
+        message: "provider-docker construction requires the resolved host platform.",
+        remediation: "Install or start Docker and confirm it can perform `select`, then re-run the command.",
+      }),
     );
   }
   const platform = options.platform;
@@ -599,7 +438,7 @@ const makeRuntimeProviderWithContext = (
         load: loadAppliedPlanStrict,
         persist: persistAppliedPlan,
         remove: removeAppliedPlan,
-        noPlanError: (_app, operation) => makeUnavailable(operation),
+        noPlanError: makeNoPlanError,
       },
       endpointNamespace: resolvedDockerHost,
       daemonUrl: resolvedDockerHost,
@@ -612,39 +451,12 @@ const makeRuntimeProviderWithContext = (
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
-      fallbackLogs: (target, logOptions) =>
-        Stream.fromEffect(
-          discoverContainers(dockerApi, APP_LABEL, DOCKER_CTX).pipe(
-            Effect.flatMap((containers) => {
-              const container = containers.find(
-                (c) => c.labels[APP_LABEL] === target.app && c.labels[SERVICE_LABEL] === target.service,
-              );
-              if (container === undefined) {
-                return Effect.fail(
-                  unavailable(
-                    "logs",
-                    `Container for app ${target.app} service ${target.service} not found.`,
-                    undefined,
-                    undefined,
-                    undefined,
-                    DOCKER_CTX,
-                  ),
-                );
-              }
-              return Effect.succeed(container);
-            }),
-          ),
-        ).pipe(
-          Stream.flatMap((container) =>
-            containerConsoleLogs(dockerApi, DOCKER_CTX, container.name, target.service, logOptions),
-          ),
-        ),
     });
 
     return {
       id: PROVIDER_ID,
       displayName: "Docker Runtime Provider",
-      version: "0.0.0",
+      version: packageJson.version,
       platform,
       runtimeIdentity: resolvedDockerHost,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
@@ -678,79 +490,24 @@ const makeRuntimeProviderWithContext = (
           const runtime =
             typeof info === "object" && info !== null ? Reflect.get(info, "ServerVersion") : undefined;
           return typeof runtime === "string" && runtime.length > 0
-            ? { provider: "0.0.0", runtime }
-            : { provider: "0.0.0" };
+            ? { provider: packageJson.version, runtime }
+            : { provider: packageJson.version };
         }),
-        Effect.catch(() => Effect.succeed({ provider: "0.0.0" })),
+        Effect.catch(() => Effect.succeed({ provider: packageJson.version })),
       ),
       ...assembled.operations,
-      list: Effect.fn("RuntimeProvider.list")((filter) =>
-        discoverContainers(dockerApi, APP_LABEL, DOCKER_CTX).pipe(
-          Effect.flatMap((containers) =>
-            Effect.forEach(
-              containers.filter((container) => {
-                const appId = container.labels[APP_LABEL];
-                if (appId === undefined) return false;
-                if (filter.app !== undefined && appId !== filter.app) return false;
-                if (
-                  filter.includeScratch !== true &&
-                  filter.app === undefined &&
-                  container.labels[SCRATCH_LABEL] === "TRUE"
-                ) {
-                  return false;
-                }
-                return true;
-              }),
-              (container) =>
-                Effect.gen(function* () {
-                  const appId = container.labels[APP_LABEL] ?? "";
-                  const serviceName = container.labels[SERVICE_LABEL] ?? "";
-                  // Address the container the list row is about, not its name: a reused name
-                  // would attach another container's mount table to this row.
-                  const inspectResponse = yield* request(
-                    dockerApi,
-                    "list",
-                    {
-                      method: "GET",
-                      path: `/containers/${encodeURIComponent(container.id)}/json`,
-                    },
-                    DOCKER_CTX,
-                  );
-
-                  let publications: ServiceRuntimeInfo["publications"] = { status: "unknown" };
-                  let mounts: ServiceRuntimeInfo["mounts"];
-                  let stop: ServiceRuntimeInfo["stop"];
-                  if (inspectResponse.status >= 200 && inspectResponse.status < 300) {
-                    const inspected = yield* parseJson(inspectResponse, "list", DOCKER_CTX);
-                    publications = publicationObservationFromInspect(inspected);
-                    // The same inspection proves what the container still mounts, so a holder
-                    // check does not have to fall back to the applied plan on this provider.
-                    mounts = mountObservationFromInspect(inspected);
-                    stop = stopObservationFromInspect(inspected);
-                  } else if (inspectResponse.status === 404) {
-                    publications = { status: "missing" };
-                  }
-
-                  return {
-                    app: AppId.make(appId),
-                    ...(container.labels[APP_ROOT_LABEL] === undefined
-                      ? {}
-                      : { appRoot: AbsolutePath.make(container.labels[APP_ROOT_LABEL]) }),
-                    service: ServiceName.make(serviceName),
-                    providerId: ProviderId.make(PROVIDER_ID),
-                    ...parkedRunObservation(runObservationFromListState(container.state), container.labels),
-                    containerId: container.id,
-                    nativeName: container.name,
-                    labels: container.labels,
-                    publications,
-                    ...(mounts === undefined ? {} : { mounts }),
-                    ...(stop === undefined ? {} : { stop }),
-                  };
-                }),
-            ),
-          ),
-        ),
-      ),
+      list: makeAppliedPlanServiceList({
+        api: dockerApi,
+        ctx: DOCKER_CTX,
+        providerId: ProviderId.make(PROVIDER_ID),
+        loadPlans:
+          options.appliedPlanState === undefined || options.appliedPlanStateDir === undefined
+            ? Effect.sync(() => [...assembled.planState.appliedPlans.plans.values()])
+            : listAppliedPlans(options.appliedPlanState, options.appliedPlanStateDir).pipe(
+                Effect.map(({ plans }) => plans),
+              ),
+        probeWhenEmpty: true,
+      }),
     } satisfies RuntimeProviderShape;
   });
 };
@@ -762,7 +519,7 @@ export const layerDefault = layer();
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Reference Docker RuntimeProvider implementation.",

@@ -149,7 +149,7 @@ const applyEdits = (
   return next;
 };
 
-/** The `package.json` `meta:plugin:new` writes for this kit, with optional edits. */
+/** The `package.json` `lando create plugin` writes for this kit, with optional edits. */
 export const managedPackageJson = (kit: SourceKit, edit: ManifestEdit = {}): string => {
   const pins = authoringManifestPins(kit.descriptor);
   const devDependencies: Record<string, string> = { ...pins.devDependencies };

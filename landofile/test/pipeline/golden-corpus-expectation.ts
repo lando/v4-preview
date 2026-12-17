@@ -16,27 +16,17 @@ export const Golden = Schema.Struct({
       Schema.Struct({ fixture: Schema.String, ...Invalid.fields }),
     ]),
   ),
-  intended: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      before: Outcome,
-      after: Outcome,
-      reason: Schema.String.check(Schema.isMinLength(1)),
-    }),
-  ),
 });
-export type GoldenOutcome = typeof Outcome.Type;
+type GoldenOutcome = typeof Outcome.Type;
 
 export const readGoldenCorpus = async () =>
   Schema.decodeUnknownSync(Golden)(await Bun.file(goldenPath).json());
 
-/** The load outcome a guide fixture must produce now: an intended change's `after`, else its recorded entry. */
+/** The recorded load outcome a guide fixture must produce. */
 export const expectedGoldenOutcome = (
   golden: typeof Golden.Type,
   fixture: string,
 ): GoldenOutcome | undefined => {
-  const intended = golden.intended[fixture];
-  if (intended !== undefined) return intended.after;
   const recorded = golden.fixtures.find((entry) => entry.fixture === fixture);
   if (recorded === undefined) return undefined;
   const { fixture: _fixture, ...outcome } = recorded;

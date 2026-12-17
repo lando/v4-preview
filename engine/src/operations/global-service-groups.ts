@@ -6,12 +6,14 @@ import type {
   ServiceContainerChange,
   ServiceName,
   ServicePlan,
+  StartedServiceArtifact,
 } from "@lando/sdk/schema";
-import { type ApplyOptions, EnvironmentValueResolver } from "@lando/sdk/services";
+import { type ApplyOptions, type BuiltPlan, EnvironmentValueResolver } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import {
   type PreparedDebuggerOverlay,
@@ -78,17 +80,19 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     readonly beforeApply?: Effect.Effect<void, AdmissionE, AdmissionR>;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
   },
-  build: (plan: AppPlan) => Effect.Effect<AppPlan, E, R>,
+  build: (plan: AppPlan) => Effect.Effect<BuiltPlan<AppPlan>, E, R>,
 ) {
   const selectedPlan: AppPlan = {
     ...plan,
     services: Object.fromEntries(apply.services.map((service) => [service.name, service])),
   };
+  yield* recheckProjectExposure(selectedPlan);
   // Once before the group fan-out, so a failing group build still reports them.
   yield* publishStartWarnings(selectedPlan);
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const preparedOverlays = apply.preparedOverlays ?? (yield* prepareDebuggerOverlay(selectedPlan));
   let recordedPlan = apply.recordedPlan ?? plan;
+  const artifacts = new Map<string, StartedServiceArtifact>();
   const changes = new Map<string, ServiceContainerChange>();
   const credentialUnready = new Set<ServiceName>();
   const credentials: NonNullable<
@@ -104,14 +108,14 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
         );
         const result = yield* settleOrdinaryFailure(
           Effect.gen(function* () {
-            const { plan: builtPlan, certificates } = yield* prepareServiceCertificates(
-              yield* build({
-                ...plan,
-                services: Object.fromEntries(
-                  Object.entries(plan.services).filter(([, service]) => names.has(service.name)),
-                ),
-              }),
-            );
+            const built = yield* build({
+              ...plan,
+              services: Object.fromEntries(
+                Object.entries(plan.services).filter(([, service]) => names.has(service.name)),
+              ),
+            });
+            for (const [name, artifact] of built.artifacts) artifacts.set(name, artifact);
+            const { plan: builtPlan, certificates } = yield* prepareServiceCertificates(built.plan);
             if (apply.beforeApply !== undefined) yield* apply.beforeApply;
             const removalIds = removals.map(({ observation }) => String(observation.service));
             const candidateRecordedPlan =
@@ -171,6 +175,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     builtPlan: recordedPlan,
     services,
     failures,
+    artifacts,
     changes: Object.fromEntries(changes),
     credentialUnready,
     ...(credentials.length === 0 ? {} : { credentialChanges: credentials }),

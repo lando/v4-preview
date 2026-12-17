@@ -1,0 +1,8 @@
+{
+  "name": "prisma-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "prisma generate && prisma migrate deploy && node --watch server.ts"
+  }
+}

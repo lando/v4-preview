@@ -1,15 +1,16 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
 import { admitExpression, landofileFragmentPolicy } from "../expressions/admission.ts";
-import { type ExpressionAnalysis, ExpressionValueKind } from "../expressions/analysis.ts";
+import { ExpressionValueKind } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
-import { containsExpressionOpener, parseExpressionEither } from "../expressions/parser.ts";
+import { containsExpressionOpener, parseLandofileValueEither } from "../expressions/parser.ts";
 import {
   EXPRESSION_CAUSE,
   EXPRESSION_CAUSE_SUGGESTION,
   PLAIN_TEXT_SLOT_REJECTION,
 } from "./authoring-issue-metadata.ts";
+import { compositeTemplatePattern, wholeTagPattern } from "./authoring-text-pattern.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 // The published name for the expression value kinds, as an authoring site requires them.
@@ -57,7 +58,8 @@ export type AuthoringExpression = typeof AuthoringExpression.Type;
 // ==== Classification depends on parsed segments, including literal escapes.
 export type AuthoringSourceClass = "plain" | "expression" | "invalid";
 
-const parseAuthoringSource = (source: string) => parseExpressionEither(source, { filePath: "<authoring>" });
+const parseAuthoringSource = (source: string) =>
+  parseLandofileValueEither(source, { filePath: "<authoring>" });
 
 const hasExpression = (template: ExpressionTemplate): boolean =>
   template.segments.some((segment) => {
@@ -74,8 +76,7 @@ const hasExpression = (template: ExpressionTemplate): boolean =>
     }
   });
 
-// Bare `$NAME` stays an expression segment, but parsing fails exactly where the loader's
-// preserve-mode parse does, so a malformed `${...}` is invalid here too.
+// The loader's parse: bare `$NAME` is literal text, and a malformed `${...}` is invalid.
 export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
   Result.match(parseAuthoringSource(source), {
     onFailure: () => (containsExpressionOpener(source) ? "invalid" : "plain"),
@@ -85,23 +86,11 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
-/** Scope heads the template reads, counting shell parameters as env and secret references as secrets. */
-const templateScopes = (analysis: ExpressionAnalysis): readonly string[] =>
-  [
-    ...new Set([
-      ...analysis.scopes,
-      ...(analysis.shellParameters.length > 0 ? ["env"] : []),
-      ...(analysis.secretReferences.length > 0 ? ["secrets"] : []),
-    ]),
-  ].sort();
-
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
 const slots = new Map<AuthoringExpressionExpectedType, Schema.Codec<AuthoringExpression, string>>();
 
 // JSON Schema approximates syntax only; parsed scope/type checks remain authoritative.
-export const wholeTemplatePattern = /^\{\{(?!#)-?(?:(?!\{\{|\}\})[\s\S])+?-?\}\}(?![\s\S])/;
-const compositeTemplatePattern =
-  /^(?:\{\{\{\{|\$\$\{|\{\{#(?:(?!#\}\})[\s\S])*#\}\}|(?!\{\{|\$\$\{|\$\{|\$[A-Za-z_])[\s\S])*(?:\{\{(?!#)(?:(?!\{\{|\}\})[\s\S])+\}\}|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{(?:secret:[^}]+|[A-Za-z_][A-Za-z0-9_]*(?:(?::-|-|:\?|:\+)[^}]*)?)\}))/;
+export const wholeTemplatePattern = wholeTagPattern;
 
 export const authoringExpressionSlot = (
   expectedType: AuthoringExpressionExpectedType,
@@ -134,15 +123,20 @@ export const authoringExpressionSlot = (
             return fail(message, {
               [EXPRESSION_CAUSE]: JSON.stringify(cause),
               [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
+              // Lint uses the shared reason to attach site-specific advice.
+              ...(cause._tag === "ShellParameter" ? { "lando/issue-reason": "unsupported-expression" } : {}),
             });
           }
+          const { scopes, secretReferences } = admission.analysis;
+          const scopeHeads = new Set(scopes);
+          if (secretReferences.length > 0) scopeHeads.add("secrets");
           return Effect.succeed({
             _tag: "AuthoringExpression" as const,
             form: template.whole ? "whole" : "composite",
             expectedType,
             source,
             template,
-            scopes: templateScopes(admission.analysis),
+            scopes: [...scopeHeads].sort(),
           });
         },
         encode: (expression) => Effect.succeed(expression.source),

@@ -9,16 +9,21 @@ import { Effect, Schema } from "effect";
 
 import { ServiceConfigIssue } from "../src/services/_feature-helpers.ts";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
-import { LANDO_ERROR_PAGES_BUILD_STEP_ID } from "../src/services/http-errors.ts";
+import { LANDO_ERROR_PAGE_DIR } from "../src/services/http-errors.ts";
 import {
   NGINX_FEATURE_ID,
   nginxPhpFpmWireFeature,
   nginxServiceFeature,
   nginxServiceType,
 } from "../src/services/nginx.ts";
+import { NGINX_DEFAULT_CONF_CONTENT, NGINX_DEFAULT_CONF_PATH } from "../src/services/nginx-config.ts";
 import { uploadDirRegex } from "../src/services/upload-dirs.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
-import { expectSharedErrorPagesBuildStep } from "./support/error-pages.ts";
+import {
+  expectSharedErrorPagesInlineMounts,
+  inlineFileFrom,
+  inlineMountFrom,
+} from "./support/error-pages.ts";
 import { expectPhpFpmPathInfoWire } from "./support/php-fpm-path-info-wire.ts";
 
 const metadata = {
@@ -143,12 +148,8 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
     expect(command).not.toContain("fastcgi_pass");
     expect(command).not.toContain("client_max_body_size");
-    expectSharedErrorPagesBuildStep(plan);
-    expect(plan.extensions["@lando/core/service-features"]).toMatchObject({
-      buildSteps: expect.arrayContaining([
-        expect.objectContaining({ command: ["rm", "-f", "/etc/nginx/conf.d/default.conf"] }),
-      ]),
-    });
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
     expect(plan.dependsOn).toEqual([]);
   });
 
@@ -196,16 +197,9 @@ describe("nginx ServiceType", () => {
       // Then: image startup and its stock site remain the author's responsibility.
       expect(plan[field]).toEqual(authored);
       if (field === "entrypoint") expect(plan.command).toBeUndefined();
-      expect(plan.extensions["@lando/core/service-features"]).not.toMatchObject({
-        buildSteps: expect.arrayContaining([
-          expect.objectContaining({ command: ["rm", "-f", "/etc/nginx/conf.d/default.conf"] }),
-        ]),
-      });
-      expect(plan.extensions["@lando/core/service-features"]).not.toMatchObject({
-        buildSteps: expect.arrayContaining([
-          expect.objectContaining({ id: LANDO_ERROR_PAGES_BUILD_STEP_ID }),
-        ]),
-      });
+      expect(inlineMountFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+      expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+      expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
     },
   );
 
@@ -231,15 +225,61 @@ describe("nginx ServiceType", () => {
     expect(String(serviceAppMount(plan)?.target)).toBe("/app");
     expect(serviceAppMount(plan)?.readOnly).toBe(false);
     expect(
-      plan.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([]);
+      plan.mounts
+        .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+        .map((mount) => String(mount.target)),
+    ).toEqual([
+      NGINX_DEFAULT_CONF_PATH,
+      `${LANDO_ERROR_PAGE_DIR}/403.html`,
+      `${LANDO_ERROR_PAGE_DIR}/404.html`,
+    ]);
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck?.kind).toBe("command");
     expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
+  });
+
+  test("replaces only default.conf with comment-only content and keeps authored conf.d drop-ins", async () => {
+    const dropIn = "/etc/nginx/conf.d/zz-extra.conf";
+    const plan = await composeNginxPlan({
+      type: "nginx",
+      mounts: [{ source: "./extra.conf", target: dropIn, readOnly: true }],
+    });
+
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
+    expect(
+      NGINX_DEFAULT_CONF_CONTENT.trim()
+        .split("\n")
+        .every((line) => line.startsWith("#")),
+    ).toBe(true);
+    expect(inlineMountFrom(plan, dropIn)).toBeUndefined();
+    expect(plan.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: dropIn }),
+    );
+    expect(planCommandText(plan.command)).toContain("include /etc/nginx/conf.d/*.conf;");
+  });
+
+  test("an authored mount at or above default.conf replaces Lando's default-site file", async () => {
+    const exact = await composeNginxPlan({
+      type: "nginx",
+      mounts: [{ source: "./default.conf", target: NGINX_DEFAULT_CONF_PATH, readOnly: true }],
+    });
+    expect(inlineMountFrom(exact, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+    expect(exact.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: NGINX_DEFAULT_CONF_PATH }),
+    );
+    expectSharedErrorPagesInlineMounts(exact);
+
+    const ancestor = await composeNginxPlan({
+      type: "nginx",
+      mounts: [{ source: "./conf.d", target: "/etc/nginx/conf.d", readOnly: true }],
+    });
+    expect(inlineMountFrom(ancestor, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+    expect(ancestor.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: "/etc/nginx/conf.d" }),
+    );
+    expectSharedErrorPagesInlineMounts(ancestor);
   });
 
   test("uses the authored service name in endpoint and lando env", async () => {
@@ -294,7 +334,8 @@ describe("nginx PHP FastCGI preset", () => {
     expect(command).toContain("root /app/web");
     expect(command).not.toContain("location ~* ^/");
     expectPhpFpmPathInfoWire(command);
-    expectSharedErrorPagesBuildStep(plan);
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("error_page 403 /_lando/errors/403.html;");
     expect(command).toContain("error_page 404 /_lando/errors/404.html;");

@@ -1,0 +1,146 @@
+---
+id: derived-services
+provider: test
+timeout: 60000
+tags: [docs, services, workers]
+---
+
+# Run a worker with your web service's build
+
+Set `from: web` on a worker to reuse your web service's build, project files and mounted dependencies. The worker runs its own command in a separate container, even when `web` is stopped.
+
+## Add a worker
+
+Once you've run `lando setup`, save this as `.lando.yml` in an empty directory on your host. Run the commands below from that directory.
+
+```yaml fixture="alert-worker/.lando.yml"
+name: alert-worker
+primary: web
+services:
+  web:
+    type: "node:22"
+    endpoints: []
+    environment:
+      EVENT_LOG: events.txt
+    build:
+      artifact:
+        - echo ERROR > /opt/alert-levels
+  worker:
+    from: web
+    command: tail -f "$EVENT_LOG" | grep --line-buffered -f /opt/alert-levels
+```
+
+Here `web` is a [Node service](./node.mdx) with no server to start. Its [image build](./build-steps.mdx) puts the alert filter in `/opt/alert-levels`. The worker follows the file named by `EVENT_LOG` and prints matching lines to its own log.
+
+Save these two lines in `events.txt` beside `.lando.yml`:
+
+```text fixture="alert-worker/events.txt"
+INFO backup started
+ERROR backup failed
+```
+
+## Start only the worker
+
+```sh
+lando app:config:lint
+lando start -s worker
+lando info
+lando logs -s worker
+lando exec worker -- cat /opt/alert-levels
+```
+
+`lando info` should show `worker` running and `web` stopped. Look for the failed backup in the worker log, but not the start message. The last command reads `ERROR` from the image built for `web`.
+
+To restart the worker, then switch to `web` alone, run:
+
+```sh
+lando restart -s worker
+lando stop -s worker
+lando start -s web
+lando info
+```
+
+Now `web` is running and `worker` is stopped. `from` gives the worker the same prerequisites as `web`, but neither service needs the other running. A plain `lando start` starts both.
+
+When you're done, `lando destroy --volumes` removes this example's containers and volumes, including its `node_modules` volume.
+
+## Use your own worker command
+
+In an existing app, add only the `worker` block under `services`. Replace `web` with the name of your source service and the pipeline with your worker command. If Lando flags `services.worker.from`, point it directly at an existing service, not the worker itself or another service that uses `from`.
+
+Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a nonempty argument list such as `[node, worker.js]` to run without a shell. It replaces the whole process, including the image's entrypoint. The only other setting that changes how the worker runs is `restart`.
+
+When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source. The worker stops with its source's `stop_signal` and `stop_grace_period`, so set them on the source service. The worker can't set its own.
+
+Keep `environment` and `build` on the source service. The worker uses the same user, working directory and environment, including secrets, but its `LANDO_SERVICE_NAME` is `worker`. It joins the same networks without taking the source's aliases, ports, routes or health checks. If Lando warns about a shared setting, fix it on the source service, even if you started only the worker.
+
+Sharing a dependency directory like `node_modules` doesn't install packages or repeat the source's `build.app` steps. If a module is missing, run your project's usual install in the source service.
+
+You can't derive a worker from a service with [`build.prepare` steps](./build-steps.mdx). The [preparation job is tied to the original service](https://github.com/lando/v4-preview/issues/3593). If the setup only changes the image, move it to `build.artifact`. If it needs your project mounted, define the worker as a separate service with its own setup instead of using `from`.
+
+For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx). For a Node queue worker, see [Run a BullMQ worker on Node](./node-bullmq-worker.mdx).
+
+<Guide>
+  <Scenario id="worker-config" render={false} reason="Check the source reference and the worker's planned Node dependency volume before starting either service">
+    <Step name="inspect-worker">
+      <UseFixture name="alert-worker" />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.from" expect={{ stdout: "web\n" }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .mounts[] | select(.target == "/app/node_modules") | .type'`} expect={{ stdout: "volume\n" }} />
+    </Step>
+    <Hidden reason="Reject a non-string source at the field the author needs to fix">
+      <Step name="invalid-source">
+        <Verify command={`lando app:config set services.worker.from true --type yaml --dry-run --jq '.error.issues[0].path | join(".")'`} expectExit={1} expect={{ stdout: "services.worker.from\n" }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Supervise the worker command with the stop settings it inherits from its source">
+      <Step name="inherited-stop">
+        <Verify command={`lando app:config set services.worker.stop_grace_period 30s --dry-run --jq '.error.issues[0] | .reason + " " + (.path | join("."))'`} expectExit={1} expect={{ stdout: "derived-service.override services.worker.stop_grace_period\n" }} />
+        <Run command="lando app:config:set services.web.stop_grace_period 30s" />
+        <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | .createConfig | "\\(.entrypointSource) \\(.stop.signal) \\(.stop.gracePeriodSeconds) \\(.stop.enforcedBy)"'`} expect={{ stdout: "supervised SIGTERM 30 lando-service-run\n" }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Report inherited settings once at their editable paths, even on a worker-only start">
+      <Step name="shared-settings">
+        <Run command="lando app:config:set services.web.projectUser false --type boolean" />
+        <Run command="lando app:config:set services.web.environment.NODE_ENV development" />
+        <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.projectUser" or .rule == "service.framework-env") | .path | join(".")] | sort | join(",")'`} expect={{ stdout: "services.web.environment.NODE_ENV,services.web.projectUser\n" }} />
+        <Verify command={`lando start -s worker --jq '[.warnings[] | select(.code == "LANDO_FRAMEWORK_ENV_SHADOWED") | .context.service] | join(",")'`} expect={{ stdout: "web\n" }} />
+        <Run command="lando destroy -y" />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #3593: refuse a worker that would skip the source's preparation job">
+      <Step name="source-preparation">
+        <Run command="lando app:config:set services.web.build.prepare 'npm ci'" />
+        <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "derived-service.build-prepare") | .path | join(".")'`} expectExit={1} expect={{ stdout: "services.worker.from\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="independent-worker" layer="e2e" platforms={["linux"]} timeout={180000} render={false} reason="Start the worker first, then read its file from the same dependency volume in web">
+    <Step name="start-worker-first">
+      <UseFixture name="alert-worker" />
+      <Run command="lando start -s worker" />
+      <Verify command={`lando info --jq '[.result.services[] | .service + ":" + .status] | sort | join(",")'`} expect={{ stdout: "web:stopped,worker:running\n" }} />
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "ERROR backup failed", not: { regex: "INFO backup started" } } }} />
+      <Verify command="lando exec worker -- cat /opt/alert-levels" expect={{ stdout: "ERROR\n" }} />
+    </Step>
+    <Step name="restart-only-worker">
+      <Verify command={`lando restart -s worker --jq '[.result.servicesStarted[] | .name + ":" + .container.action] | join(",")'`} expect={{ stdout: "worker:started\n" }} />
+      <Verify command="lando exec worker -- sh -c 'printenv LANDO_SERVICE_NAME | tee node_modules/.writer'" expect={{ stdout: "worker\n" }} />
+    </Step>
+    <Step name="start-only-web">
+      <Run command="lando stop -s worker" />
+      <Run command="lando start -s web" />
+      <Verify command={`lando info --jq '[.result.services[] | .service + ":" + .status] | sort | join(",")'`} expect={{ stdout: "web:running,worker:stopped\n" }} />
+      <Verify command="lando exec web -- cat node_modules/.writer" expect={{ stdout: "worker\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>

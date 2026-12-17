@@ -289,6 +289,23 @@ export class ConfigWriteConflictError extends Schema.TaggedError<ConfigWriteConf
   },
 ) {}
 
+/** The project has covered host authority that the user has not approved. */
+export class HostApprovalRequiredError extends Schema.TaggedError<HostApprovalRequiredError>()(
+  "HostApprovalRequiredError",
+  {
+    appRoot: Schema.String.annotate({ description: "Canonical root of the project requesting host access." }),
+    items: Schema.NonEmptyArray(
+      Schema.Struct({
+        kind: Schema.String,
+        file: Schema.String,
+        path: ValidationIssuePath,
+      }),
+    ).annotate({ description: "Locations requiring approval, without command bodies or secrets." }),
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 /**
  * Programmatic `.lando.ts` Landofile violated the loader's sandbox policy
  * (forbidden module import, host shell-out, network fetch, or filesystem
@@ -347,7 +364,11 @@ export class LandofileIncludeError extends Schema.TaggedError<LandofileIncludeEr
       "subpath-invalid",
       "auth",
       "missing-executable",
-    ]),
+      "offline-miss",
+    ]).annotate({
+      description:
+        "Failure class. offline-miss means the include cache does not hold the source and this load may not fetch it.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     path: Schema.optional(ValidationIssuePath).annotate({
       description: "The failing include entry, as a path into the document that declares it.",

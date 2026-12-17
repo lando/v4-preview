@@ -150,7 +150,6 @@ export const TEST_SELECTIONS = [
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
       "core/test/build/plugin-authoring-compiled.integration.test.ts",
-      "core/test/cli/plugin-new-publish.test.ts",
       "core/test/plugins/authoring-kit-validation.test.ts",
       "paths/test/host-directory.test.ts",
     ],
@@ -548,9 +547,6 @@ export const TEST_PRESETS = [
     ],
   },
 ] as const satisfies readonly ContributorTestPreset[];
-
-export type TestSelectionId = (typeof TEST_SELECTIONS)[number]["id"];
-export const testSelectionCommand = (id: TestSelectionId): string => `bun run test:selection ${id}`;
 
 export const selectorMatches = (selector: string, path: string): boolean =>
   selector.endsWith("/") ? path.startsWith(selector) : new Bun.Glob(selector).match(path);

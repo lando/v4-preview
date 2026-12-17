@@ -2,11 +2,20 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { CORE_VERSION } from "@lando/engine/version";
+import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
+import {
+  TemplateChecks,
+  TemplateRequires,
+  incompatibleLandoVersion,
+  validateTemplateChecks,
+} from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
-import { InteractionRequiredError } from "@lando/sdk/errors";
+import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { PromptAnswer } from "@lando/sdk/schema";
+import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
+import { InteractionService } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
@@ -14,26 +23,53 @@ import { GitCreateResult, createGitProject, renderGitCreateResult } from "../com
 import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
-import { TemplateTargetError, checkDestination, loadTemplate, publish } from "../templates/files";
+import {
+  TemplateConflictError,
+  TemplateTargetError,
+  checkOutputPath,
+  conflict,
+  loadTemplate,
+  observeDestination,
+  publish,
+  sameDestination,
+  templateBatches,
+} from "../templates/files";
 import { planFiles } from "../templates/plan";
+import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
+import { templateProjectContext } from "../templates/project";
 import {
   DescribedQuestion,
-  describeQuestions,
+  describeTemplateQuestions,
   projectName,
-  resolvePrompts,
+  resolveTemplatePrompts,
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
 
-const identity = { id: Schema.String, version: Schema.String, source: Schema.Literals(["local", "bundled"]) };
+const identity = {
+  id: Schema.String,
+  version: Schema.String,
+  source: Schema.Literals(["local", "bundled"]),
+};
 const Description = Schema.Struct({
   ...identity,
   title: Schema.String,
   description: Schema.String,
   target: Schema.String,
+  extends: Schema.optionalKey(Schema.String),
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
-  steps: Schema.Array(Schema.Unknown),
+  checks: TemplateChecks,
+  requires: TemplateRequires,
+  landoCompatibility: Schema.optionalKey(
+    Schema.Struct({
+      runningVersion: Schema.String.annotate({ description: "Installed Lando core version." }),
+      satisfied: Schema.Boolean.annotate({ description: "Whether this Lando satisfies the required range." }),
+    }).annotate({ description: "Compatibility with the declared Lando version requirement." }),
+  ),
+  steps: TemplateSource.fields.steps.schema.annotate({
+    description: "Ordered template steps including implicit files steps and default directories.",
+  }),
 });
 const CreateResult = Schema.Struct({
   ...identity,
@@ -54,7 +90,7 @@ const CreateResult = Schema.Struct({
   steps: Schema.Array(
     Schema.Struct({
       id: Schema.String,
-      kind: Schema.String,
+      kind: Schema.Literals(["files", "message", "template"]),
       status: Schema.Literals(["planned", "completed", "skipped"]),
     }),
   ),
@@ -92,40 +128,182 @@ const request = (input: unknown) => {
       : typeof args.destination === "string"
         ? [args.destination]
         : [];
-  return { ref: stringFlag(args, "template"), tokens, flags: specFlagsOf(input) };
+  return {
+    ref: stringFlag(args, "template"),
+    tokens,
+    flags: specFlagsOf(input),
+    nativePrompt:
+      Predicate.isObject(input) &&
+      "hostIo" in input &&
+      input.hostIo === "cli" &&
+      !isMachineResultFormat(commandResultFormat(input)),
+  };
 };
 
+const missingTemplate = () =>
+  new InteractionRequiredError({
+    message: "Choose a template.",
+    promptName: "template",
+    remediation: "Run lando templates or pass a local directory such as ./starter.",
+  });
+
+const pickTemplate = Effect.fnUntraced(function* () {
+  const interaction = yield* InteractionService;
+  if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
+  const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
+  const templates = listBundledTemplates();
+  if (templates.length === 0) return yield* missingTemplate();
+  return yield* interaction.select({
+    name: "template",
+    message: "Pick a template",
+    choices: templates.map(({ id, title }) => ({ value: id, label: `${title} (${id})` })),
+  });
+});
+
+type OccupiedDestinationPolicy = "conflict" | "report-pending-update" | "bundled-plugin-retry";
+
+const resolveDestination = Effect.fnUntraced(function* (
+  cwd: string,
+  suppliedPath: string | undefined,
+  { picking, onOccupied }: { readonly picking: boolean; readonly onOccupied: OccupiedDestinationPolicy },
+) {
+  const inspect = Effect.fnUntraced(function* (requested: string) {
+    const original = yield* observeDestination(requested);
+    const destination = yield* canonicalMissingAppRoot(requested);
+    const canonical = requested === destination ? original : yield* observeDestination(destination);
+    if (
+      original.identity === undefined
+        ? canonical.identity !== undefined
+        : canonical.identity === undefined || !sameDestination(original.identity, canonical.identity)
+    )
+      return yield* conflict(requested);
+    const occupied =
+      original.status === "occupied" ? requested : canonical.status === "occupied" ? destination : undefined;
+    const recovering =
+      occupied !== undefined &&
+      onOccupied === "bundled-plugin-retry" &&
+      (yield* hasPendingPluginPublication(destination));
+    return {
+      destination,
+      identity: recovering ? undefined : canonical.identity,
+      conflictPath: recovering ? undefined : occupied,
+      recovering,
+    };
+  });
+  if (suppliedPath !== undefined || !picking) {
+    const result = yield* inspect(resolve(cwd, suppliedPath ?? "."));
+    if (result.conflictPath === undefined) return result;
+    if (onOccupied === "report-pending-update") {
+      const batches = yield* templateBatches();
+      // Unreadable private state leaves the ordinary occupancy diagnostic in place.
+      const journal = yield* batches.readJournal(result.destination).pipe(Effect.orElseSucceed(() => null));
+      if (journal?.state === "committing" && journal.root === result.destination)
+        return yield* new TemplateConflictError({
+          path: result.conflictPath,
+          message: "Lando recorded a pending file update for this path. The update may have written files.",
+          remediation:
+            "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
+        });
+    }
+    return yield* conflict(result.conflictPath);
+  }
+
+  const interaction = yield* InteractionService;
+  let message = "Where should Lando create the project? Enter a new or empty folder.";
+  while (true) {
+    const answer = yield* interaction.prompt({
+      name: "destination",
+      type: "text",
+      message,
+      validate: { pattern: "\\S", message: "Enter a destination directory." },
+    });
+    if (typeof answer !== "string" || !answer.trim())
+      return yield* new TemplateTargetError({
+        message: "A destination is required.",
+        remediation: "Enter a path to a missing or empty directory.",
+      });
+    const result = yield* inspect(resolve(cwd, answer));
+    if (result.conflictPath === undefined) return result;
+    message = "That folder is not empty. Enter a new or empty folder.";
+  }
+});
+
 const runTemplate = Effect.fn("Template.create")(function* (
-  { ref, tokens, flags }: ReturnType<typeof request>,
+  { ref, tokens, flags, nativePrompt }: ReturnType<typeof request>,
   operation: "create" | "describe" | "validate",
 ) {
   const { cwd } = yield* CliInvocation;
   if (flags.add === true) return yield* Effect.fail(targetError());
-  if (!ref)
-    return yield* Effect.fail(
-      new InteractionRequiredError({
-        message: "Choose a template.",
-        promptName: "template",
-        remediation: "Run lando templates or pass a local directory such as ./starter.",
-      }),
-    );
-  const template = yield* loadTemplate(ref, cwd, homedir());
+  if (ref === "") return yield* missingTemplate();
+  const picking = ref === undefined;
+  if (
+    picking &&
+    (operation !== "create" || !nativePrompt || flags.yes === true || flags["no-interactive"] === true)
+  )
+    return yield* missingTemplate();
+  const selected = ref ?? (yield* pickTemplate());
+  const template = yield* loadTemplate(selected, cwd, homedir());
   const { source } = template;
-  const { id, title, description, version, target, values } = source;
-  const { questions, known } = yield* describeQuestions(source);
+  const { id, title, description, version, target, values, requires } = source;
+  const describing = operation === "describe" || flags.describe === true;
+  const requirement =
+    requires === undefined
+      ? undefined
+      : {
+          requires,
+          landoCompatibility: {
+            runningVersion: CORE_VERSION,
+            satisfied: satisfiesRange(CORE_VERSION, requires.lando),
+          },
+        };
+  if (!describing && requirement?.landoCompatibility.satisfied === false)
+    return yield* incompatibleLandoVersion(
+      requirement.requires.lando,
+      requirement.landoCompatibility.runningVersion,
+    );
+  const { questions, known, mapped } = yield* describeTemplateQuestions(template);
   const identity = { id, version, source: template.kind };
-  if (operation === "describe" || flags.describe === true)
-    return { ...identity, title, description, target, questions, values, steps: source.steps };
+  if (describing)
+    return {
+      ...identity,
+      title,
+      description,
+      target,
+      ...(template.kind === "local" && template.parent ? { extends: template.parent.source.id } : {}),
+      questions,
+      values,
+      steps: source.steps,
+      ...(source.checks === undefined ? {} : { checks: source.checks }),
+      ...requirement,
+    };
   if (target === "existing") return yield* Effect.fail(targetError());
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
-  for (const answer of Object.keys(options.explicit))
-    if (!questions.some((question) => question.name === answer))
+  for (const answer of Object.keys(options.explicit)) {
+    const step = mapped.get(answer);
+    if (step !== undefined)
+      return yield* templateUsageError(
+        operation,
+        `Question ${answer} is mapped by template step ${step} and cannot be overridden.`,
+        `Supply the parent questions used by the mapping, or change the answers mapping on step ${step}.`,
+      );
+    if (!questions.some((question) => question.address === answer))
       return yield* templateUsageError(operation, `Unknown question ${answer}.`);
+  }
   const name = yield* projectName(flags);
-  const requested = resolve(cwd, options.destination ?? name ?? ".");
-  yield* checkDestination(requested);
-  const destination = yield* canonicalMissingAppRoot(requested);
-  if (requested !== destination) yield* checkDestination(destination);
+  const dryRun = operation === "validate" || flags["dry-run"] === true;
+  const bundledPlugin = template.kind === "bundled" && id === "plugin";
+  let onOccupied: OccupiedDestinationPolicy = "conflict";
+  if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
+  else if (operation === "create" && !picking && template.kind === "local")
+    onOccupied = "report-pending-update";
+  const {
+    destination,
+    recovering,
+    identity: destinationIdentity,
+  } = yield* resolveDestination(cwd, options.destination ?? name, {
+    picking,
+    onOccupied,
+  });
   const mode = "new" as const;
   const instance = name ?? basename(destination);
   if (!instance || /[\r\n]/u.test(instance))
@@ -136,21 +314,45 @@ const runTemplate = Effect.fn("Template.create")(function* (
       }),
     );
   yield* assertNoTemplateRun(destination);
-  const scopes = yield* resolvePrompts(
-    source,
+  const project = yield* templateProjectContext(destination, destinationIdentity);
+  const { root, children, answers } = yield* resolveTemplatePrompts(
+    template,
     {
       template: { id, version },
       mode,
       instance,
       destination: { path: destination, name: basename(destination) },
       host: { os: process.platform, arch: process.arch },
-      project: {},
+      ...project,
     },
-    options,
+    {
+      ...options,
+      ...(dryRun || flags["no-interactive"] === true || !nativePrompt ? {} : { editorCwd: cwd }),
+    },
   );
-  const { outputs, steps, messages } = yield* planFiles(template, scopes);
-  const dryRun = operation === "validate" || flags["dry-run"] === true;
-  const backups = dryRun ? [] : yield* publish(destination, outputs);
+  const verifyOutput = recovering ? checkOutputPath : undefined;
+  const ordinary = yield* planFiles(root, children, verifyOutput);
+  const plugin = bundledPlugin
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
+    : undefined;
+  const { steps } = ordinary;
+  const messages =
+    plugin === undefined
+      ? ordinary.messages
+      : [
+          ...ordinary.messages,
+          dryRun
+            ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
+            : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
+        ];
+  const outputs = plugin?.outputs ?? ordinary.outputs;
+  if (operation === "validate" || flags["dry-run"] !== true)
+    yield* validateTemplateChecks(root.template.source, root.scopes);
+  const backups = dryRun
+    ? []
+    : plugin === undefined
+      ? yield* publish(destination, outputs)
+      : yield* publishPluginFiles(destination, plugin);
   return {
     ...identity,
     mode,
@@ -158,7 +360,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     destination,
     dryRun,
     valid: true as const,
-    answers: scopes.answers,
+    answers,
     files: outputs.map(({ path, content, action, replaced }) => ({
       path,
       action,
@@ -182,9 +384,17 @@ function render(result: typeof ResultSchema.Type) {
       ? [
           `${result.title} (${result.id} ${result.version})`,
           result.description,
+          ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
+          ...(result.requires === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
+          ...(result.landoCompatibility === undefined
+            ? []
+            : [
+                `Running Lando: ${result.landoCompatibility.runningVersion} (${result.landoCompatibility.satisfied ? "compatible" : "incompatible"})`,
+              ]),
           ...result.questions.map(
             (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
           ),
+          ...(result.checks ?? []).map(({ message }) => `Check: ${message}`),
         ]
       : [
           `${result.dryRun ? "Planned" : "Applied"} ${result.id} at ${result.destination}`,
@@ -208,6 +418,15 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
     const options = request(input);
     const { ref, flags, tokens } = options;
+    if (flags.describe === true && flags["dry-run"] === true)
+      return yield* new CommandInputValidationError({
+        target: "apps:create",
+        kind: "flag",
+        field: "dry-run",
+        reason: "conflict",
+        message: "Choose either --describe or --dry-run.",
+        remediation: "Use --describe to see questions, then --dry-run to preview rendered files.",
+      });
     if (!ref || parseLocalSourceLocator(ref)) return yield* runTemplate(options, "create");
     if (flags.add === true) return yield* targetError();
     return yield* createGitProject({

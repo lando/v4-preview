@@ -5,9 +5,9 @@ import * as Schema from "effect/Schema";
 export const scaffoldSchema = Schema.Struct({
   ok: Schema.Literal(true),
   result: Schema.Struct({
-    name: Schema.String,
     destination: Schema.String,
-    files: Schema.Array(Schema.String),
+    id: Schema.Literal("plugin"),
+    files: Schema.Array(Schema.Struct({ path: Schema.String })),
   }),
 });
 export const testSchema = Schema.Struct({

@@ -152,6 +152,32 @@ The step's user is part of its build key. Change an app step's user and only tha
 
 For the image phase, Lando resolves every step's user during planning and only emits a `USER` switch when a step's user differs from the one currently active. After the last artifact step it restores the service's final user: `services.<name>.user` when you set it, otherwise the base image's own user. Two root steps in a row cost one switch, not two.
 
+## Services with no image build steps
+
+When a service uses a published image and has no image build steps, Lando uses that image directly. By default it pulls the image only if it is missing. In this example, Redis needs no build, but Node adds a step for its package cache:
+
+```yaml fixture="build-steps-catalog-image/.lando.yml"
+name: build-steps-catalog-image
+primary: app
+services:
+  app:
+    type: "node:22"
+  cache:
+    type: redis
+```
+
+On a fresh runtime, `lando start` reports `cache image ready` for Redis and `Built app` for Node. To see which Redis image Lando used, run `lando logs --build --service cache` and look for `Using image`. If you add a `build.artifact` step to `cache`, Lando builds that image too.
+
+With `--format=json`, look for `artifact` on each entry in `result.servicesStarted`. When Lando resolves the image during this command, it reports the image reference (`ref`), the content digest if known (`digest`), and the `outcome`:
+
+| Outcome | What Lando did |
+| --- | --- |
+| `built` | Built the image during this command. |
+| `reused` | Checked that an image Lando built earlier was still available and used it again. |
+| `referenced` | Used the supplied or published image without building it, whether it pulled the image or found it locally. |
+
+Start the app again with nothing changed, and a service Lando built reports `reused` while Redis still reports `referenced`.
+
 ## When a step runs again
 
 Lando doesn't repeat a step whose work is still there. What "still there" means depends on the phase.
@@ -599,10 +625,44 @@ expect(yield* Effect.promise(() => leaks(config.result.value))).toEqual([]);
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+  <Scenario id="catalog-image-runs-unbuilt" render={false} reason="A stock service with no image build steps runs its catalog image without a derived build">
+    <Step name="start-catalog-image">
+      <UseFixture name="build-steps-catalog-image" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "app") | .artifact.outcome] + [.result.servicesStarted[] | select(.name == "cache") | .artifact.outcome] | join(",")'`} expect={{ stdout: "built,referenced\n" }} />
+    </Step>
+    <Step name="inspect-catalog-image">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "app") | .artifact.ref'`} expect={{ stdout: { regex: "lando-build-" } }} />
+      <Verify command="lando logs --build --service cache" expect={{ stdout: { regex: "cache stdout \\[build\\]: Using image \\S*redis" } }} />
+    </Step>
+    <Step name="cleanup-catalog-image">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="catalog-image-runs-unbuilt-live" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Catalog image reuse and authored build output on a real runtime">
+    <Step name="start-catalog-image-live">
+      <UseFixture name="build-steps-catalog-image-live" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "cache") | .artifact.outcome] + [.result.servicesStarted[] | select(.name == "worker") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced,built\n" }} />
+    </Step>
+    <Step name="start-catalog-image-live-again">
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "cache") | .artifact.outcome] + [.result.servicesStarted[] | select(.name == "worker") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced,reused\n" }} />
+    </Step>
+    <Step name="inspect-catalog-image-live">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando logs --build --service cache" expect={{ stdout: { regex: "cache stdout \\[build\\]: Using image \\S*redis" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .artifact.ref'`} expect={{ stdout: { regex: "lando-build-" } }} />
+      <Verify command="lando exec worker -- cat /opt/built-marker" expect={{ stdout: { regex: "^built\\n$" } }} />
+    </Step>
+    <Step name="cleanup-catalog-image-live">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Next
 
 - Reading a build error and the full build output: [Recover from a failed build step](./php-build-failures.mdx)
-- What the bundled scaffold step adds to every `lando` service: [See what lando.boot adds](./lando-boot-scaffold.mdx)
 - Checking a plan without starting services: [Check that your app plans without starting it](../cli/cache-refresh.mdx)

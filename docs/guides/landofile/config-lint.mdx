@@ -48,6 +48,17 @@ An invalid value within an include declaration points at that value. For example
 
 Env-file findings point to the configuration entry that declared the file. Their messages name the resolved env-file path and, for syntax and literal warnings, its line number. Warnings stay in `violations` with `severity: "warning"`; they leave `valid` true when no errors exist. Env-file values are never interpolated. See [Quote env file values](./env-overrides.mdx#quote-env-file-values) for quoting rules and fixes.
 
+### Bare variables copied from Compose
+
+Compose expands `$NAME` anywhere in its file. Lando doesn't, so a value copied from a Compose file keeps the literal text. [`landofile.literal-shell-parameter`](../../reference/config-lint-rules.mdx#landofile-literal-shell-parameter) warns in two places:
+
+- **A free-form value that is exactly `$NAME`.** This covers a service `environment` or `labels` value or `KEY=value` entry, a tooling, tooling var, or event step `env` value, and a `build.args` entry. `DB_HOST: $DB_HOST` gets the fix `DB_HOST: "{{ env.DB_HOST }}"`, and `- DB_HOST=$DB_HOST` gets `- "DB_HOST={{ env.DB_HOST }}"`.
+- **A `$NAME` anywhere in a service field that names an image, a user, a path, a port, or a host.** The fix rewrites the whole value: `image: node:$NODE_VERSION` becomes `image: "node:{{ env.NODE_VERSION }}"`, and a `volumes` or `ports` entry gets the same kind of rewrite. A leading `$PWD` that starts an env file path or a bind mount's host path becomes the app directory: `- $PWD/data:/data` becomes `- "./data:/data"`.
+
+Include the quotes so YAML reads the expression as a string. When the field also rejects the text and the error's fix is the same rewrite, as for `user: "$UID:$GID"` or a `ports` entry such as `"$PORT:80"`, lint reports only the error. Another error at that field keeps the warning beside it.
+
+Lint checks locally authored Landofile YAML, including local Landofile fragments, but not Compose files, env files, TypeScript, YAML with a template directive, or user-profile and remote includes. It points to the value as written, even if another layer replaces it. It doesn't flag a command, which its shell expands (`command: echo $HOME`), Compose's `$$` escape, a value that already holds a `{{ }}` expression, a `$` inside a longer environment or label value, such as `GREETING: "hi $HOME"`, a password, or an htpasswd hash, or file content under `mounts`. This warning alone leaves `valid` true and exits `0`.
+
 ## Keep local overrides out of Git
 
 `lando app:config:lint` checks each `.lando.local.yml`, `.lando.local.ts`, `.lando.user.yml`, and `.lando.user.ts` in the app directory, even when the app is in a subdirectory of a repository. A `landofile.local-override-git` warning names the file in `source.file`. Use its `reason` to choose the fix:
@@ -372,6 +383,8 @@ Unlike a malformed declaration, a refused key or scope still fails the load. `la
 
 `lando doctor --app` runs the same lint in the `app-config` section. Each finding has its own check named after the lint rule, with the file and location in `subject`. When lint has no findings, the section reports one passing `app-config-lint` check.
 
+Host script notices are informational, not warnings or failures.
+
 A passing app-config check doesn't mean every check ran. Look for `app-config` entries in the doctor report's `skipped` list to see which checks weren't run.
 
 ## Validate as you type
@@ -379,6 +392,21 @@ A passing app-config check doesn't mean every check ran. Look for `app-config` e
 Your editor can catch the structural problems (unknown keys, wrong literal types, an expression where none belongs) before you run anything; lint still owns resolving expressions. See [Validate a Landofile in your editor](./editor-validation.mdx) for the one-line modeline.
 
 <Guide>
+  <Scenario id="doctor-host-script-info" render={false} reason="App doctor reports host script presence without warning or failing">
+    <Step name="report-host-script">
+      <Run runtime="library" displayCode="lando doctor --app --section app-config --format=json" code={`{
+const app = yield* context.fixtures.use("config-lint-demo");
+const script = join(app, ".lando", "scripts", "demo.bun.sh");
+yield* Effect.promise(() => Bun.write(script, "# ---\n# summary: Demo\n# ---\n# inert fixture\n"));
+const doctor = yield* context.runCli("lando doctor --app --section app-config --format=json");
+expect(doctor.exitCode).toBe(0);
+const checks = JSON.parse(doctor.stdout).result.checks.filter((check: { section: string }) => check.section === "app-config");
+expect(checks).toEqual([
+  expect.objectContaining({ name: "landofile.host-access", status: "pass", severity: "info", subject: script + "#(root)" }),
+]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="local-overrides-in-git" render={false} reason="Lint and app doctor identify each override in a nested app without changing the index or the files">
     <Step name="check-both-overrides">
       <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
@@ -398,11 +426,14 @@ const ignore = join(context.testDir, ".gitignore");
 yield* Effect.promise(() => Bun.write(ignore, ".lando.local.ts\n"));
 const index = Bun.file(join(context.testDir, ".git", "index"));
 const before = yield* Effect.promise(() => index.bytes());
+const approval = yield* context.runCli("lando app:trust --format=json", { env });
+expect(approval.exitCode, approval.stdout).toBe(0);
 const lint = yield* context.runCli("lando app:config:lint --format=json", { env });
 expect(lint.exitCode).toBe(0);
 expect(JSON.parse(lint.stdout).result.violations).toEqual([
   expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-tracked", source: { file: local, layer: "local", path: [] }, suggestion: expect.stringContaining("git rm --cached .lando.local.ts") }),
   expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-not-ignored", source: { file: user, layer: "user", path: [] }, suggestion: expect.stringContaining(".gitignore") }),
+  expect.objectContaining({ rule: "landofile.host-access", reason: "typescript", severity: "info", source: { file: local, layer: "local", path: [] } }),
 ]);
 const doctor = yield* context.runCli("lando doctor --app --section app-config --format=json", { env });
 expect(doctor.exitCode).toBe(0);
@@ -410,6 +441,7 @@ const checks = JSON.parse(doctor.stdout).result.checks.filter((check: { section:
 expect(checks).toEqual([
   expect.objectContaining({ status: "warn", subject: local + "#(root)", context: expect.objectContaining({ file: local, reason: "local-file-tracked" }) }),
   expect.objectContaining({ status: "warn", subject: user + "#(root)", context: expect.objectContaining({ file: user, reason: "local-file-not-ignored" }) }),
+  expect.objectContaining({ subject: local + "#(root)", context: expect.objectContaining({ reason: "typescript" }) }),
 ]);
 expect(yield* Effect.promise(() => index.bytes())).toEqual(before);
 expect(yield* Effect.promise(() => Bun.file(ignore).text())).toBe(".lando.local.ts\n");
@@ -776,9 +808,10 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"default-outside-choices\"[^}]*\"suggestion\":\\s*\"Choose a default from the declared choices" } }} />
     </Step>
     <Step name="lint-attributes-include-and-skips-disabled">
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"ops:sync\"[^{]*\\{[^}]*ops.{1,2}\\.lando\\.tasks\\.yml", not: { regex: "\"tooling\",\\s*\"retired\"" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"ops:sync\"[^{]*\\{[^}]*ops.{1,2}\\.lando\\.tasks\\.yml", not: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^{}]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"retired\"" } } }} />
     </Step>
     <Step name="refresh-keeps-healthy-tasks">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*LANDO_TOOLING_INVALID" } }} />
       <Verify command="lando ok --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"ok\\\\n\"" } }} />
@@ -815,6 +848,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"reason\":\\s*\"built-in-alias\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"version\"\\],\\s*\"message\":\\s*\"[^\"]*meta:version[^{}]*\"line\":\\s*6,\\s*\"column\":\\s*3" } }} />
     </Step>
     <Step name="refresh-warns-for-shadowed-tasks">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"logs\",\\s*\"command\":\\s*\"app:logs\",\\s*\"reason\":\\s*\"built-in-command-id\"\\s*\\}" } }} />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"version\",\\s*\"command\":\\s*\"meta:version\",\\s*\"reason\":\\s*\"built-in-alias\"\\s*\\}" } }} />
@@ -832,7 +866,8 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
     </Hidden>
     <Step name="rename-and-remap">
       <UseFixture name="config-lint-shadowed-tooling-fixed" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\]" } }} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"app-logs\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"version\",\"cmd\"]}]\n" }} />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
       <Verify command="lando meta:version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
@@ -841,6 +876,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
   <Scenario id="shadowed-tooling-alias-policy" render={false} reason="Disabled aliases clear only alias shadows, and start's refresh warns too">
     <Step name="lint-with-disabled-aliases">
       <UseFixture name="config-lint-shadowed-tooling-disabled" />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"built-in-command-id\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"logs\"\\]", not: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"version\"\\]" } } }} />
     </Step>
@@ -871,6 +907,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"custom-alias\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"hello\"\\]" } }} />
     </Step>
     <Step name="refresh-reports-each-reason">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"global\",\\s*\"command\":\\s*\"global\",\\s*\"reason\":\\s*\"namespace-head\"" } }} />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"db:export\",\\s*\"command\":\\s*\"db:export\",\\s*\"reason\":\\s*\"plugin-command-id\"" } }} />

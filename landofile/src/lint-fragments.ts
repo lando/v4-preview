@@ -1,14 +1,22 @@
+import { containsExpressionOpener } from "@lando/sdk/expressions";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeRejections } from "./compose/rejections.ts";
+import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
+import { loadIssueFinding } from "./lint-load-findings.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
+import { refusesOnlyLoadHelpers } from "./load-expression.ts";
+import { refusedValueError } from "./load-expression-refusal.ts";
 import type { SourceDocument } from "./provenance.ts";
 import {
   UNSUPPORTED_REMEDIATION,
   scanToolingForUnsupported,
   unsupportedToolingMessage,
 } from "./tooling-unsupported.ts";
+import { valueAtPath } from "./validation-suggestions.ts";
 
 const refusalViolation = (
   finding: ReturnType<typeof scanToolingForUnsupported>[number],
@@ -70,6 +78,52 @@ export const unreportedToolingRefusals = (
     )
     .map((finding) => attributeLintIssue(refusalViolation(finding), "effective", documents));
 
+// An include entry whose own `when` is literally false is never read, so neither is its payload.
+const unreadIncludePayload = (document: unknown, path: ConfigLintViolation["path"]): boolean => {
+  if (path.length < 3 || path[2] === "when" || !includeEntryPath(path.slice(0, 2))) return false;
+  const entry = valueAtPath(document, path.slice(0, 2));
+  return isPlainRecord(entry) && entry.when === false;
+};
+
+/**
+ * A fragment finding about expression text in a string value. Loading refuses or never reads that
+ * value; where it refuses, this is loading's finding at the same authored path so the two scopes
+ * merge, and in a payload loading never reads there is none. An unexpected key or a finding with its
+ * own reason is an independent defect and stays.
+ */
+const expressionFinding = (
+  issue: ReturnType<typeof violationsFromSchema>[number],
+  source: SourceDocument,
+): ConfigLintViolation | undefined => {
+  if (
+    issue.kind === "unexpected" ||
+    (issue.reason !== undefined && issue.reason !== "unsupported-expression")
+  )
+    return issue;
+  const value = valueAtPath(source.document, issue.path);
+  if (typeof value !== "string" || !containsExpressionOpener(value)) return issue;
+  if (unreadIncludePayload(source.document, issue.path)) return undefined;
+  const decision = decideAuthoredValue(value, issue.path, {
+    filePath: source.file,
+    loads: true,
+    document: source.document,
+    ...(source.include?.kind === "compose" ? { defaultServiceType: "compose" } : {}),
+  });
+  if (decision._tag !== "Refused") return issue;
+  const { refusal } = decision;
+  if (refusal.reason === "expression" && refusal.causes.every(refusesOnlyLoadHelpers)) return issue;
+  // Loading reports a deferred scope itself, at the source it visits; a copy here would only repeat it.
+  if (refusal.reason === "deferred-scope") return undefined;
+  const [loaded] = refusedValueError(
+    { sourcePath: source.file, layer: source.layer },
+    issue.path,
+    refusal,
+  ).issues;
+  if (loaded === undefined) return issue;
+  const finding = loadIssueFinding(loaded);
+  return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
+};
+
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(source.document, rejections);
@@ -78,21 +132,26 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
-  if (Result.isSuccess(decoded) && rejections.length === 0 && unsupported.length === 0) return [];
   const issues = [
     ...rejections.map(rejectionViolation),
     ...(Result.isSuccess(decoded)
       ? []
-      : violationsFromSchema(decoded.failure.issue, pruned.document, pruned.covered).filter(
-          (issue) => !unsupported.some(({ path }) => path.every((part, index) => part === issue.path[index])),
-        )),
+      : violationsFromSchema(decoded.failure.issue, pruned.document, pruned.covered)
+          .filter(
+            (issue) =>
+              !unsupported.some(({ path }) => path.every((part, index) => part === issue.path[index])),
+          )
+          .flatMap((issue) => expressionFinding(issue, source) ?? [])),
     ...unsupported.map(refusalViolation),
   ];
-  return issues.map((issue) =>
-    attributeLintIssue(
-      { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
-      "fragment",
-      [source],
+  return [
+    ...issues.map((issue) =>
+      attributeLintIssue(
+        { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
+        "fragment",
+        [source],
+      ),
     ),
-  );
+    ...literalShellParameterWarnings(source, issues),
+  ];
 };
