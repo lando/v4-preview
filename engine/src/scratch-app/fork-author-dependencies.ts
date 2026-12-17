@@ -44,7 +44,7 @@ export const prepareForkAuthorDependencies = Effect.fnUntraced(function* (
       });
     }),
   );
-  const { entries, edges } = yield* Effect.try({
+  const { entries, edges, copiedRelative } = yield* Effect.try({
     try: () => planForkAuthorProjection(options, closure),
     catch: (cause) => {
       if (cause instanceof ScratchAuthorLayoutError) return transferError(cause);
@@ -56,5 +56,5 @@ export const prepareForkAuthorDependencies = Effect.fnUntraced(function* (
     verify: verifyAuthorClosure(closure).pipe(mapFailures(transferError)),
     limits,
   };
-  return { projection, edges };
+  return { projection, edges, copiedRelative };
 });

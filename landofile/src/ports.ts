@@ -1,10 +1,24 @@
 import type { GitFileState } from "@lando/git/git-file-states";
 import type { SnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
+import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type { SourceTransports } from "@lando/source-acquisition";
-import type { Effect } from "effect";
+import { Context, type Effect } from "effect";
+import type { AuthoredOrigin } from "./provenance.ts";
+
+type AuthorizeProjectGit = (input: {
+  readonly appRoot: string;
+  readonly url: string;
+  readonly authentication: "ssh" | "https-challenge";
+  readonly origin: AuthoredOrigin;
+}) => Effect.Effect<void, HostApprovalRequiredError>;
+
+export const AuthorizeProjectGitHostAccess = Context.Reference<AuthorizeProjectGit | undefined>(
+  "@lando/landofile/AuthorizeProjectGitHostAccess",
+  { defaultValue: () => undefined },
+);
 
 /**
  * Runtime ports for Landofile resolution. Remote acquisition goes through

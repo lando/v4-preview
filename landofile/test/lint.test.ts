@@ -9,10 +9,11 @@ import {
   composeTopLevelDispositions,
 } from "@lando/sdk/landofile";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Layer } from "effect";
 import { lintLandofile } from "../src/lint.ts";
 import { loadLandofileFile } from "../src/service.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 describe("lintLandofile", () => {
   let dir: string;
@@ -25,7 +26,7 @@ describe("lintLandofile", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  const lint = (cwd: string) =>
+  const lint = (cwd: string, approved = false) =>
     Effect.runPromiseExit(
       lintLandofile(
         { cwd },
@@ -34,7 +35,7 @@ describe("lintLandofile", () => {
           stateStore: makeTestLandofileStateStore(),
           templates: { modules: [] },
         },
-      ),
+      ).pipe(Effect.provide(approved ? approvedTypeScriptFixture(cwd) : Layer.empty)),
     );
 
   const write = async (content: string) => writeFile(join(dir, ".lando.yml"), content, "utf8");
@@ -139,7 +140,7 @@ describe("lintLandofile", () => {
       "utf8",
     );
 
-    const exit = await lint(dir);
+    const exit = await lint(dir, true);
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
@@ -157,7 +158,7 @@ describe("lintLandofile", () => {
       "utf8",
     );
 
-    const exit = await lint(dir);
+    const exit = await lint(dir, true);
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {

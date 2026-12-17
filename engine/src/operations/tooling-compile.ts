@@ -10,6 +10,7 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   type AppPlacementError,
+  type HostApprovalRequiredError,
   ServiceExecError,
   ToolingCompileError,
   type ToolingExecError,
@@ -38,6 +39,7 @@ import {
 import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
+import { missingProjectApproval } from "../project-approval/authorize.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { runtimeProviderService } from "../runtime/bootstrap-layer-support.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
@@ -246,6 +248,7 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
 });
 
 export type ToolingExecutionError =
+  | HostApprovalRequiredError
   | AppPlacementError
   | ProviderSelectionError
   | ToolingCompileError
@@ -287,6 +290,7 @@ export interface ExecuteToolingInput<E = never> {
   readonly invocations: ReadonlyArray<CompiledToolingInvocation>;
   /** Whether any normalized step targets a container, so the provider is selected once. */
   readonly requiresProvider: boolean;
+  readonly authorizeHost?: Effect.Effect<void, HostApprovalRequiredError>;
   /** Explicit substring tokens (tooling inputs, caller overrides). Plan authorization is applied here. */
   readonly redactionTokens?: ReadonlyArray<string>;
   /** Prepares an idle container target. Each step runs after the previous step finishes. */
@@ -305,6 +309,18 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   ToolingExecutionError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver | Scope.Scope
 > {
+  const authorizeHost =
+    input.authorizeHost ??
+    Effect.fail(
+      missingProjectApproval(input.plan.root, [
+        {
+          kind: "tooling-command",
+          file: input.plan.metadata.source,
+          path: ["tooling", input.tool],
+        },
+      ]),
+    );
+  if (input.invocations.some(({ service }) => service === ":host")) yield* authorizeHost;
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   // Running-command defaults come from the applied plan: a container created
   // before the project user existed has no mapping, so its commands must keep
@@ -385,6 +401,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     > =
       invocation.service === ":host"
         ? Effect.gen(function* () {
+            yield* authorizeHost;
             const shell = yield* Effect.serviceOption(ShellRunner);
             if (Option.isNone(shell)) {
               return yield* Effect.fail(

@@ -216,29 +216,37 @@ includes:
     path: fragment.yml
 `,
       );
-      const proc = Bun.spawn({
-        cmd: [resolve(suppliedBinary), "app:config", "--format=json"],
-        cwd: root,
-        env: {
-          ...inheritedWithoutPath,
-          HOME: root,
-          PATH: bin,
-          LANDO_NETWORK_CA_CERTS: JSON.stringify([cert]),
-          GIT_SSL_NO_VERIFY: "1",
-          LANDO_USER_CACHE_ROOT: join(root, "cache"),
-          LANDO_USER_CONF_ROOT: join(root, "conf"),
-          LANDO_USER_DATA_ROOT: join(root, "data"),
-          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
-        },
-        timeout: 20_000,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [code, stdout, stderr] = await Promise.all([
-        proc.exited,
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-      ]);
+      const run = async (flags: readonly string[] = []) => {
+        const proc = Bun.spawn({
+          cmd: [resolve(suppliedBinary), "app:config", "--format=json", ...flags],
+          cwd: root,
+          env: {
+            ...inheritedWithoutPath,
+            HOME: root,
+            PATH: bin,
+            LANDO_NETWORK_CA_CERTS: JSON.stringify([cert]),
+            GIT_SSL_NO_VERIFY: "1",
+            LANDO_USER_CACHE_ROOT: join(root, "cache"),
+            LANDO_USER_CONF_ROOT: join(root, "conf"),
+            LANDO_USER_DATA_ROOT: join(root, "data"),
+            LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+          },
+          timeout: 20_000,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [code, stdout, stderr] = await Promise.all([
+          proc.exited,
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+        ]);
+        return { code, stdout, stderr };
+      };
+      const denied = await run();
+      expect(denied.code, denied.stdout + denied.stderr).not.toBe(0);
+      expect(denied.stdout).toContain("HostApprovalRequiredError");
+      await expect(access(join(root, "git.env"))).rejects.toMatchObject({ code: "ENOENT" });
+      const { code, stdout, stderr } = await run(["--trust-project"]);
       expect(code, stdout + stderr).not.toBe(0);
       expect(stdout + stderr).toContain("LandofileIncludeError");
       const env = await Bun.file(join(root, "git.env")).text();

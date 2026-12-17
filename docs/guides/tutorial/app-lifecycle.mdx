@@ -143,6 +143,8 @@ expect(yield* start("lando start --format=json")).toEqual([]);
 git("init", "-q");
 yield* Effect.promise(() => Bun.write(user, "export default {};\n"));
 git("add", "app-lifecycle-demo/.lando.user.ts");
+const approval = yield* context.runCli("lando app:trust --format=json", { env });
+expect(approval.exitCode, approval.stdout).toBe(0);
 yield* Effect.promise(() => Bun.write(join(app, ".gitignore"), ".lando.user.ts\n"));
 expect(yield* start("lando start --format=json")).toEqual([
   expect.objectContaining({ context: { file: local, layer: "local", reason: "local-file-not-ignored" } }),

@@ -1,5 +1,8 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { compileInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -26,9 +29,12 @@ import * as EnvSecretStore from "../../src/services/secret-store.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
 import { compileEventStepProgram } from "../../src/tooling/step-compiler.ts";
 import { resolveToolingTaskShape, runToolingStepProgram } from "../../src/tooling/step-runner.ts";
+import { withFixtureProcess } from "../_support/process-transport-fixture.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
-const ROOT = "/tmp/lando-secret-bindings";
+const ROOT = mkdtempSync(join(tmpdir(), "lando-secret-bindings-"));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const SOURCE = { path: `${ROOT}/.lando.yml`, task: "deploy" };
 const SECRET_A = "secret value with two  spaces *";
 const SECRET_B = "second secret *";
@@ -123,22 +129,27 @@ const prepare = (
   redaction = makeRedactionService(),
   task = taskOf(loaded.document, name),
   env?: import("@lando/sdk/schema").Environment,
-) =>
-  Effect.runPromise(
+  varOutput?: (env: Readonly<Record<string, string | undefined>>) => string,
+) => {
+  const prepared = prepareToolingInvocation({
+    plan,
+    options: {
+      name,
+      lookupKey: name,
+      task,
+      source: { ...SOURCE, task: name },
+      ...(env === undefined ? {} : { env }),
+    },
+    sites: sitesUnder(loaded.sites, ["tooling", name]),
+  }).pipe(Effect.provide(layers(engine, redaction)), Effect.provide(approvedToolingFixture(ROOT)));
+  return Effect.runPromise(
     Effect.result(
-      prepareToolingInvocation({
-        plan,
-        options: {
-          name,
-          lookupKey: name,
-          task,
-          source: { ...SOURCE, task: name },
-          ...(env === undefined ? {} : { env }),
-        },
-        sites: sitesUnder(loaded.sites, ["tooling", name]),
-      }).pipe(Effect.provide(layers(engine, redaction))),
+      varOutput === undefined
+        ? prepared
+        : withFixtureProcess(prepared, (_, env) => ({ stdout: varOutput(env) })),
     ),
   );
+};
 
 const compileResolved = async (loaded: Awaited<ReturnType<typeof load>>, name = "deploy") => {
   const resolved = await resolveTask(loaded, name);
@@ -255,16 +266,22 @@ test("an event cmd leaf receives its binding and its resolution registers redact
   );
   expect(prepared).toMatchObject({ _tag: "Success" });
   if (prepared._tag === "Failure") return;
-  await Effect.runPromise(
-    Effect.scoped(
+  const output = await Effect.runPromise(
+    withFixtureProcess(
       executeToolingInvocations({
         plan,
         tool: "post-start",
         invocations: prepared.success.invocations,
         requiresProvider: false,
+        authorizeHost: prepared.success.authorizeHost,
       }).pipe(Effect.provide(layers(hostEngine, redaction))),
+      (_, env) => {
+        expect(env[binding?.[0] ?? ""]).toBe(SECRET_A);
+        return { stdout: SECRET_A };
+      },
     ),
   );
+  expect(output.exitCode).toBe(0);
   const redactor = await Effect.runPromise(redaction.forProfile("secrets"));
   expect(redactor.redactString(SECRET_A)).toContain("[redacted]");
 });
@@ -282,7 +299,10 @@ test("a var sh with its own env reaches a host command with both bindings", asyn
     },
   });
   // When
-  const prepared = await prepare(loaded, "deploy", hostEngine);
+  const prepared = await prepare(loaded, "deploy", hostEngine, undefined, undefined, undefined, (env) => {
+    const generated = Object.keys(env).find((key) => key.startsWith("LANDO_BOUND_SECRET_"));
+    return `${env[generated ?? ""]}-${env.TOKEN}`;
+  });
   // Then
   expect(prepared).toMatchObject({ _tag: "Success" });
   if (prepared._tag === "Failure") return;

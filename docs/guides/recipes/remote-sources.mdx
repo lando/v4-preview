@@ -287,6 +287,8 @@ const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".l
 expect(landofile).toContain("echo deploy-" + ref + "-done");
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const run = yield* context.runCli("lando deploy", { env: { LANDO_SECRET_DEPLOY_TOKEN: "token-value" } });
 expect(run.exitCode, run.stdout + run.stderr).toBe(0);
 expect(run.stdout).toContain("deploy-");

@@ -8,6 +8,8 @@ import { Cause, Effect, Exit } from "effect";
 import { loadLandofileFile, loadLandofileLayers } from "../../src/services/landofile-live";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
+
 const withTempDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await mkdtemp(join(tmpdir(), "lando-compose-rejection-"));
   try {
@@ -164,7 +166,10 @@ describe("Landofile Compose rejection surface", () => {
       // When
       const error = failureOf(
         await Effect.runPromiseExit(
-          loadLandofileFile(source).pipe(Effect.provide(makeTestStateStore().layer)),
+          loadLandofileFile(source).pipe(
+            Effect.provide(makeTestStateStore().layer),
+            Effect.provide(approvedTypeScriptFixture(dir)),
+          ),
         ),
       );
 

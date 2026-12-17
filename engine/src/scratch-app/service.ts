@@ -87,6 +87,10 @@ import { publishStartWarnings } from "../operations/start-warnings.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
+import { type RootPin, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
+import { DeferFullForkExposureCheck } from "../project-approval/plan-exposure.ts";
+import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
@@ -326,9 +330,14 @@ const applyShareGlobalStorage = <P extends AppPlanBase>(plan: P): P => {
   };
 };
 
+type ScratchStartRequest = ScratchAcquireInput & {
+  readonly isolation: ScratchIsolation;
+  readonly cwdMountPin?: RootPin;
+};
+
 const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
-  input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
+  input: ScratchStartRequest,
   capabilities: ProviderCapabilities,
   hostCwd: string,
   sourceRoot: AbsolutePath,
@@ -375,7 +384,23 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
     }
     next = applyShareGlobalStorage(next);
   }
-  return yield* finalizeScratchPlan(next, projectRoot, input);
+  const final = yield* finalizeScratchPlan(next, projectRoot, input);
+  if (cwdTarget !== undefined) {
+    if (input.cwdMountPin === undefined)
+      return yield* scratchAppError(
+        "start",
+        "Unable to verify the original working directory for the scratch mount.",
+        undefined,
+        "Run the scratch command again from the directory you want to mount.",
+      );
+    yield* rememberExplicitScratchCwd(final, cwdTarget, hostCwd, input.cwdMountPin).pipe(
+      mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+    );
+  }
+  yield* recheckProjectExposure(final).pipe(
+    mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+  );
+  return final;
 });
 
 const finalizeScratchPlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
@@ -591,14 +616,22 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
     ),
   );
-  const planScratch = Effect.fnUntraced(function* (id: string, landofile: LoadScopedLandofile, cwd: string) {
+  const planScratch = Effect.fnUntraced(function* (
+    id: string,
+    landofile: LoadScopedLandofile,
+    cwd: string,
+    fullFork = false,
+  ) {
     const named = scratchNamedLandofile(landofile, id);
     const placement = yield* placeScratch(named);
     const plan = yield* withDiscoveryCwd(
       cwd,
       planner
         .plan(named, { kind: "scratch", capabilities: { placed: placement } })
-        .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
+        .pipe(
+          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
+          Effect.provideService(DeferFullForkExposureCheck, fullFork),
+        ),
     ).pipe(
       mapFailures((cause) =>
         cause instanceof ScratchAppError
@@ -987,7 +1020,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
   });
 
   const acquireFork = Effect.fn("ScratchAppService.acquireFork")(function* (
-    input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
+    input: ScratchStartRequest,
     hostCwd: string,
     source: Extract<ScratchAcquireInput["source"], { readonly kind: "fork" }>,
   ) {
@@ -1061,6 +1094,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           scratchId,
           landofile,
           landofile.context.appRoot,
+          isolate === "full",
         );
         if (isolate !== "full") yield* verify;
         const startPlan = yield* applyScratchStartFlags(
@@ -1081,7 +1115,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
   });
 
   const acquireRecipe = Effect.fn("ScratchAppService.acquireRecipe")(function* (
-    input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
+    input: ScratchStartRequest,
     recipeRef: string,
     hostCwd: string,
   ) {
@@ -1156,10 +1190,23 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
 
   const acquire = Effect.fn("ScratchAppService.acquire")(function* (input: ScratchAcquireInput) {
     const isolation = yield* Effect.fromResult(resolveScratchIsolation(input.source, input));
-    const request = { ...input, isolation };
     // The runtime's cwd is authoritative; an engine caller without one falls back to discovery.
     const runtimeCwd = yield* Effect.serviceOption(RuntimeCwd);
     const hostCwd = Option.isSome(runtimeCwd) ? runtimeCwd.value : yield* discoveryCwd();
+    const cwdMountPin =
+      isolation.cwdTarget === undefined
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: () => pinProjectApprovalRoot(hostCwd),
+            catch: (cause) =>
+              scratchAppError(
+                "acquire",
+                "Unable to verify the working directory for the requested scratch mount.",
+                cause,
+                "Run the scratch command from an existing directory you want to mount.",
+              ),
+          });
+    const request = { ...input, isolation, ...(cwdMountPin === undefined ? {} : { cwdMountPin }) };
     return yield* withDiscoveryCwd(
       hostCwd,
       input.source.kind === "fork"

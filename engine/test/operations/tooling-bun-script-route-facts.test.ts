@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { AppliedStateVersionError, type ToolingCompileError } from "@lando/sdk/errors";
@@ -13,7 +11,12 @@ import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
-import { scriptHostLayer } from "./tooling-bun-script-support.ts";
+import {
+  approvedScriptFixture,
+  scriptHostLayer,
+  withBunScript,
+  withScriptOutput,
+} from "./tooling-bun-script-support.ts";
 
 const route: RoutePlan = {
   hostname: "applied.test",
@@ -29,17 +32,6 @@ const desired: AppPlan = makeAppPlanFixture({
   primaryService: plan.primaryService,
 });
 
-const withScript = async <T>(content: string, run: (root: string) => Promise<T>): Promise<T> => {
-  const root = await mkdtemp(join(tmpdir(), "lando-script-route-"));
-  try {
-    await mkdir(join(root, ".lando/scripts"), { recursive: true });
-    await writeFile(join(root, ".lando/scripts/probe.bun.sh"), content);
-    return await run(root);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-};
-
 const envScript = (value: string) =>
   ["# ---", "# env:", `#   SITE_URL: "${value}"`, "# ---", 'printf "[%s]\\n" "$SITE_URL"', ""].join("\n");
 
@@ -53,6 +45,7 @@ interface RunOptions {
   readonly appliedFailure?: AppliedStateVersionError;
   readonly withRuntime?: boolean;
   readonly plan?: AppPlan;
+  readonly output?: (env: Readonly<Record<string, string | undefined>>) => string;
 }
 
 const scriptRun = (root: string, options: RunOptions = {}) => {
@@ -85,7 +78,11 @@ const scriptRun = (root: string, options: RunOptions = {}) => {
               }),
           }),
         );
-  const effect = runBunShellTooling({ name: "probe", plan: options.plan ?? desired }, root).pipe(
+  const effect = withScriptOutput(
+    runBunShellTooling({ name: "probe", plan: options.plan ?? desired }, root),
+    (env) => ({ stdout: options.output?.(env) ?? `[${env.SITE_URL}]\n` }),
+  ).pipe(
+    Effect.provide(approvedScriptFixture(root)),
     Effect.map((result: ToolingResult | undefined) =>
       result === undefined ? undefined : { exitCode: result.exitCode, stdout: result.stdout },
     ),
@@ -104,7 +101,7 @@ const scriptRun = (root: string, options: RunOptions = {}) => {
 const outcome = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect));
 
 test("binds the applied route's URL into a script's env", async () => {
-  await withScript(envScript("{{ services.web.url }}"), async (root) => {
+  await withBunScript(envScript("{{ services.web.url }}"), async (root) => {
     // When
     const { calls, effect } = scriptRun(root);
     // Then
@@ -116,7 +113,7 @@ test("binds the applied route's URL into a script's env", async () => {
 });
 
 test("resolves every route fact to the same applied route", async () => {
-  await withScript(
+  await withBunScript(
     [
       "# ---",
       "# env:",
@@ -130,7 +127,9 @@ test("resolves every route fact to the same applied route", async () => {
       "",
     ].join("\n"),
     async (root) => {
-      const { effect } = scriptRun(root);
+      const { effect } = scriptRun(root, {
+        output: (env) => `${env.URL}|${env.HOST}|${env.ORIGIN}|${env.PORT}|${env.SCHEME}\n`,
+      });
       expect(await outcome(effect)).toMatchObject({
         _tag: "Success",
         success: {
@@ -142,7 +141,7 @@ test("resolves every route fact to the same applied route", async () => {
 });
 
 test("refuses before the script body when the app has not been started", async () => {
-  await withScript(envScript("{{ services.web.url }}"), async (root) => {
+  await withBunScript(envScript("{{ services.web.url }}"), async (root) => {
     // When
     const { effect } = scriptRun(root, { applied: undefined });
     // Then
@@ -172,7 +171,7 @@ test("refuses before the script body when the app has not been started", async (
 
 test("reports newer applied state with the provider's remediation", async () => {
   const remediation = "Upgrade Lando.";
-  await withScript(envScript("{{ services.web.publicPort }}"), async (root) => {
+  await withBunScript(envScript("{{ services.web.publicPort }}"), async (root) => {
     // When
     const { effect } = scriptRun(root, {
       appliedFailure: new AppliedStateVersionError({
@@ -199,7 +198,7 @@ test("reports newer applied state with the provider's remediation", async () => 
 test.each(["{{ 443 }}", "{{ [services.web.url] }}"])(
   "refuses a resolved env value that is not text: %s",
   async (value) => {
-    await withScript(envScript(value), async (root) => {
+    await withBunScript(envScript(value), async (root) => {
       // When
       const { effect } = scriptRun(root);
       // Then
@@ -222,7 +221,7 @@ test.each(["{{ 443 }}", "{{ [services.web.url] }}"])(
 );
 
 test("refuses an event-phase step that reads a route fact", async () => {
-  await withScript(envScript("{{ services.web.url }}"), async (root) => {
+  await withBunScript(envScript("{{ services.web.url }}"), async (root) => {
     // When the script runs as a pre-start event step
     const { effect } = scriptRun(root);
     const result = await outcome(
@@ -237,7 +236,7 @@ test("refuses an event-phase step that reads a route fact", async () => {
 });
 
 test("needs no applied state or router for a script that reads no route fact", async () => {
-  await withScript(envScript("literal"), async (root) => {
+  await withBunScript(envScript("literal"), async (root) => {
     // When the runtime has no provider registry and no router
     const { calls, effect } = scriptRun(root, { withRuntime: false });
     // Then

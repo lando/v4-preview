@@ -214,6 +214,16 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "app",
   },
   {
+    id: "app:trust",
+    namespace: "app",
+    summary: "Approve or revoke host access for the current project.",
+    bootstrap: "plugins",
+    topLevelAlias: false,
+    flags: {
+      revoke: Flags.boolean({ description: "Remove the project's saved host approvals.", default: false }),
+    },
+  },
+  {
     id: "app:check",
     namespace: "app",
     summary: "Re-run the URL checks for the running app.",

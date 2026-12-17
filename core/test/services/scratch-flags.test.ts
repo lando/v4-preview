@@ -49,6 +49,7 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { approvedScratchFixtureLayer } from "../_support/project-approval.ts";
 import { scratchGlobalAdmissionFixture } from "../_support/scratch-global-admission.ts";
 
 const providerId = ProviderId.make("lando");
@@ -200,6 +201,7 @@ const makeLayer = (
   );
   const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(provider);
   const scratchDeps = Layer.mergeAll(
+    approvedScratchFixtureLayer(process.cwd(), makeLandoPaths().scratchDir),
     stateStoreLayer,
     admissionLayer,
     environmentResolverLayer(),

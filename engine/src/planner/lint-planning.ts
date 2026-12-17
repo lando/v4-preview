@@ -19,6 +19,9 @@ export const planningLintFindings = (
   const locatedFinding = (issue: ValidationIssue & { readonly rule: ConfigLintViolation["rule"] }) =>
     attributeLintIssue(issue, "effective", resolution.provenance?.documents ?? []);
   return Match.value(error).pipe(
+    Match.tag("HostApprovalRequiredError", () =>
+      finding({ ...details, rule: "landofile.host-access", path: [] }),
+    ),
     Match.tag("AppDataIdentityError", () => finding({ ...details, rule: "landofile.validation", path: [] })),
     Match.tag("LandofileValidationError", (failure) =>
       failure.issues.length === 0

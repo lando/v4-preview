@@ -1,5 +1,9 @@
 import { Context, type Effect } from "effect";
-import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "../errors/index.ts";
+import type {
+  HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
+  ServiceNotReadyError,
+} from "../errors/index.ts";
 import type { AppPlanBase, ServiceName } from "../schema/index.ts";
 import type { RuntimeProviderShape } from "./provider.ts";
 
@@ -11,6 +15,9 @@ export class ServiceReadiness extends Context.Service<
       readonly provider: RuntimeProviderShape;
       readonly plan: AppPlanBase;
       readonly services: ReadonlyArray<ServiceName>;
-    }) => Effect.Effect<void, ServiceNotReadyError | HealthcheckTargetUnsupportedError>;
+    }) => Effect.Effect<
+      void,
+      ServiceNotReadyError | HealthcheckTargetUnsupportedError | HostApprovalRequiredError
+    >;
   }
 >()("@lando/core/ServiceReadiness") {}

@@ -7,6 +7,7 @@ import { validateLandofileReplacement } from "../src/service.ts";
 import * as TsLoader from "../src/ts-loader.ts";
 import * as Validation from "../src/validation.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -81,7 +82,11 @@ test("evaluates untouched TypeScript once and performs one normal effective fina
   const evaluate = spyOn(TsLoader, "loadLandofileTs");
   const finalize = spyOn(Validation, "validateLandofile");
   try {
-    await Effect.runPromise(replace("primary: web\nservices:\n  web:\n    image: nginx\n"));
+    await Effect.runPromise(
+      replace("primary: web\nservices:\n  web:\n    image: nginx\n").pipe(
+        Effect.provide(approvedTypeScriptFixture(root)),
+      ),
+    );
     expect(evaluate).toHaveBeenCalledTimes(1);
     expect(finalize).toHaveBeenCalledTimes(1);
     expect(await Bun.file(join(root, ".lando.yml")).exists()).toBe(false);

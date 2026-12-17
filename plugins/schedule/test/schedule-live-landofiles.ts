@@ -105,7 +105,7 @@ const APP_HEADER = (appName: string): ReadonlyArray<string> => [
   "runtime: 4",
   "agentEnv: false",
   "sshAgent:",
-  "  sidecar: false",
+  "  sidecar: true",
   "gpgAgent:",
   "  forward: false",
   "router:",

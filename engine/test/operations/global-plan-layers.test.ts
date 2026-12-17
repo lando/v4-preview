@@ -26,6 +26,7 @@ import {
 import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import { appRootOf, documentsOf } from "../provenance-support.ts";
 
 const withGlobalFiles = async <A>(
@@ -71,6 +72,7 @@ const withGlobalFiles = async <A>(
   });
   const layer = Layer.mergeAll(
     makeTestStateStore().layer,
+    approvedTypeScriptFixture(root),
     BunFileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
     Layer.succeed(

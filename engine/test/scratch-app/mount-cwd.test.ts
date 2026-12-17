@@ -74,6 +74,7 @@ test.each([
       source: "/cwd",
       target: PortablePath.make(target),
       readOnly: false,
+      createHostPath: false,
       realization: "passthrough",
     });
     expect(result?.services[worker]).toEqual(input.services[worker]);
@@ -159,6 +160,7 @@ test("mount cwd uses the planned primary and replaces an occupied target", () =>
       target: PortablePath.make("/work/app"),
       origin: "authored",
       readOnly: false,
+      createHostPath: false,
       realization: "passthrough",
     },
   ]);
@@ -201,6 +203,7 @@ test("mount cwd at another target adds a bind there and leaves the app mount alo
       target: PortablePath.make("/occupied"),
       origin: "authored",
       readOnly: false,
+      createHostPath: false,
       realization: "passthrough",
     },
   ]);

@@ -8,6 +8,7 @@ const SHA256_HEX = "a".repeat(64);
 const UUID = "00000000-0000-0000-0000-000000000000";
 
 const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
+  "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
   "template-run": {
     runId: UUID,
     revision: 0,

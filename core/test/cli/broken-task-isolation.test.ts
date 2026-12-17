@@ -155,7 +155,8 @@ test.each([
   "healthy sibling succeeds with a quiet implicit rebuild for $argv",
   async ({ argv, output }) => {
     await withApp(async (_root, call) => {
-      const result = await call([...argv, "--format=json"]);
+      const trust = output === undefined ? [] : ["--trust-project"];
+      const result = await call([...trust, ...argv, "--format=json"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({
         ok: true,
@@ -290,8 +291,8 @@ test(
         join(root, ".lando.yml"),
         "name: task-isolation\ntooling:\n  broken:\n    service: :host\n    cmd: echo repaired\n",
       );
-      const result = await call(["broken", "--format=json"]);
-      expect(result.exitCode, result.stderr).toBe(0);
+      const result = await call(["--trust-project", "broken", "--format=json"]);
+      expect(result.exitCode, result.stderr || result.stdout).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({
         ok: true,
         result: { stdout: "repaired\n" },

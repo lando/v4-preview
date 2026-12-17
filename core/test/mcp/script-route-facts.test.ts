@@ -10,9 +10,11 @@ import {
   RouterService,
   RuntimeProvider,
   RuntimeProviderRegistry,
+  StateStore,
 } from "@lando/core/services";
 import { compileInspectedAppCommands } from "@lando/engine/cache/command-compiler";
 import { loadUserLandofileAt } from "@lando/engine/landofile/app-resolution";
+import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import { makeNestedExecute } from "@lando/mcp/execute";
@@ -60,7 +62,7 @@ const withApps = async (run: (session: string, called: string) => Promise<void>)
     await writeFile(join(session, ".lando.yml"), "name: session-app\n");
     await writeFile(join(called, ".lando.yml"), landofile);
     await writeFile(join(called, ".lando/scripts/smoke.bun.sh"), script);
-    await run(session, called);
+    await withEnvVar("LANDO_USER_CONF_ROOT", join(session, "conf"), () => run(session, called));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -170,7 +172,17 @@ test("an MCP tool call for another app resolves that app's script route fact", a
                 },
               ),
             };
-            return yield* dispatchTool({ toolId: entry.spec.id, input: { appPath: called } }, deps);
+            const call = { toolId: entry.spec.id, input: { appPath: called } };
+            const refused = yield* dispatchTool(call, deps);
+            expect(refused.envelope).toMatchObject({
+              ok: false,
+              error: { _tag: "HostApprovalRequiredError" },
+            });
+            expect(frames).toEqual([]);
+            yield* admitProjectScripts(called, () => Effect.succeed(true)).pipe(
+              Effect.provideService(StateStore, Context.get(context, StateStore)),
+            );
+            return yield* dispatchTool(call, deps);
           }).pipe(Effect.scoped),
         ),
       ),

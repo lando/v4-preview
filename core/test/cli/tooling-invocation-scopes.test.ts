@@ -26,7 +26,13 @@ const invoke = async (declaration: string, args: readonly string[]) => {
       `name: scopes\ntooling:\n  inspect:\n    service: ':host'\n${declaration}\n`,
     );
     const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "../../bin/lando.ts"), ...args, "--format=json"],
+      [
+        process.execPath,
+        join(import.meta.dir, "../../bin/lando.ts"),
+        "--trust-project",
+        ...args,
+        "--format=json",
+      ],
       { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
     );
     const [stdout, stderr, exitCode] = await Promise.all([

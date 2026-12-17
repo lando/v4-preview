@@ -5,8 +5,15 @@ import { parseScriptFile } from "@lando/landofile/bun-sh-discovery";
 import { EnvironmentValueResolver, EventService, type LandoEvent } from "@lando/sdk/services";
 import { Effect, Layer, Result } from "effect";
 import { runBunShellScript, runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
-import { recordingScriptEvents, scriptHostLayer, withBunScript } from "./tooling-bun-script-support.ts";
+import {
+  approvedScriptFixture,
+  recordingScriptEvents,
+  scriptHostLayer,
+  withBunScript,
+  withScriptOutput,
+} from "./tooling-bun-script-support.ts";
 
 test("executes declared flags and positionals using original argv and named input values", async () => {
   // Given
@@ -30,14 +37,30 @@ test("executes declared flags and positionals using original argv and named inpu
   await withBunScript(script, async (root) => {
     // When
     const result = await Effect.runPromise(
-      runBunShellTooling(
-        {
-          name: "probe",
-          input: { _tag: "RawArgv", argv: ["-t", "hello", "two words"] },
-          env: { LANDO_FLAG_TONE: "spoof", LANDO_ARG_NAME: "spoof", LANDO_INPUT: "spoof" },
-        },
-        root,
-      ).pipe(Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer))),
+      withScriptOutput(
+        runBunShellTooling(
+          {
+            name: "probe",
+            input: { _tag: "RawArgv", argv: ["-t", "hello", "two words"] },
+            env: { LANDO_FLAG_TONE: "spoof", LANDO_ARG_NAME: "spoof", LANDO_INPUT: "spoof" },
+          },
+          root,
+        ),
+        (env, args) => ({
+          stdout: JSON.stringify({
+            argv: args.slice(0, 2),
+            input: JSON.parse(env.LANDO_INPUT ?? ""),
+            tone: env.LANDO_FLAG_TONE,
+            dry: env.LANDO_FLAG_DRY_RUN,
+            absent: env.LANDO_FLAG_ABSENT ?? "",
+            optional: env.LANDO_ARG_OPTIONAL ?? "",
+            name: env.LANDO_ARG_NAME,
+          }),
+        }),
+      ).pipe(
+        Effect.provide(approvedScriptFixture(root)),
+        Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
+      ),
     );
     // Then
     expect(result?.exitCode).toBe(0);
@@ -85,7 +108,14 @@ test("keeps input defaults literal while resolving caller environment in one ses
     });
     // When
     const result = await Effect.runPromise(
-      runBunShellTooling({ name: "probe", env: { EXPLICIT: "authored" } }, root).pipe(
+      withScriptOutput(runBunShellTooling({ name: "probe", env: { EXPLICIT: "authored" } }, root), (env) => ({
+        stdout: JSON.stringify({
+          literal: env.LANDO_FLAG_LITERAL,
+          explicit: env.EXPLICIT,
+          input: JSON.parse(env.LANDO_INPUT ?? ""),
+        }),
+      })).pipe(
+        Effect.provide(approvedScriptFixture(root)),
         Effect.provide(scriptHostLayer),
         Effect.provideService(EnvironmentValueResolver, resolver),
       ),
@@ -107,7 +137,11 @@ test("exports supplied boolean switches as literal true", async () => {
     async (root) => {
       // When
       const result = await Effect.runPromise(
-        runBunShellTooling({ name: "probe", input: { _tag: "RawArgv", argv: ["--verbose"] } }, root).pipe(
+        withScriptOutput(
+          runBunShellTooling({ name: "probe", input: { _tag: "RawArgv", argv: ["--verbose"] } }, root),
+          (env, args) => ({ stdout: `${env.LANDO_FLAG_VERBOSE}:${args[0]}\n` }),
+        ).pipe(
+          Effect.provide(approvedScriptFixture(root)),
           Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
         ),
       );
@@ -189,33 +223,46 @@ test("shadows inherited and caller input namespaces without changing the parent 
   const script =
     "# ---\n# ---\nbun -e 'console.log(JSON.stringify({input: JSON.parse(process.env.LANDO_INPUT), inherited: process.env.LANDO_FLAG_STALE, caller: process.env.LANDO_ARG_EXTRA, ordinary: process.env.ORDINARY}))'\n";
   await withBunScript(script, async (root) => {
-    const operation = join(import.meta.dirname, "../../src/operations/tooling-bun-script.ts");
-    const resolver = join(import.meta.dirname, "../environment-values.ts");
-    const helper = `
-      import { Effect, Layer } from "effect";
-      import { scriptHostLayer } from ${JSON.stringify(join(import.meta.dirname, "tooling-bun-script-support.ts"))};
-      import { testEnvironmentResolverLayer } from ${JSON.stringify(resolver)};
-      import { runBunShellTooling } from ${JSON.stringify(operation)};
-      const result = await Effect.runPromise(runBunShellTooling({name: "probe", input: {_tag: "RawArgv", argv: ["--raw", "two words"]}, env: {LANDO_INPUT: "spoof", LANDO_FLAG_STALE: "caller-stale", LANDO_ARG_EXTRA: "caller-extra", ORDINARY: "kept"}}, ${JSON.stringify(root)}).pipe(Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer))));
-      console.log(JSON.stringify({result, inheritedAfter: process.env.LANDO_FLAG_STALE, inputAfter: process.env.LANDO_INPUT}));
-    `;
+    const inherited = Object.freeze({ LANDO_FLAG_STALE: "parent-stale", LANDO_INPUT: "parent-input" });
+    const originalProcessInputs = [process.env.LANDO_FLAG_STALE, process.env.LANDO_INPUT];
     // When
-    const child = Bun.spawn([process.execPath, "-e", helper], {
-      env: { ...process.env, LANDO_FLAG_STALE: "parent-stale", LANDO_INPUT: "parent-input" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const result = await Effect.runPromise(
+      withScriptOutput(
+        runBunShellTooling(
+          {
+            name: "probe",
+            input: { _tag: "RawArgv", argv: ["--raw", "two words"] },
+            env: {
+              LANDO_INPUT: "spoof",
+              LANDO_FLAG_STALE: "caller-stale",
+              LANDO_ARG_EXTRA: "caller-extra",
+              ORDINARY: "kept",
+            },
+          },
+          root,
+        ),
+        (env) => ({
+          stdout: JSON.stringify({
+            input: JSON.parse(env.LANDO_INPUT ?? ""),
+            inherited: env.LANDO_FLAG_STALE ?? "",
+            caller: env.LANDO_ARG_EXTRA ?? "",
+            ordinary: env.ORDINARY,
+          }),
+        }),
+      ).pipe(
+        Effect.provide(approvedScriptFixture(root)),
+        Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
+        Effect.provideService(HostExecutionDefaults, {
+          cwd: root,
+          env: inherited,
+          platform: process.platform,
+        }),
+      ),
+    );
     // Then
-    expect(code, stderr).toBe(0);
-    const output = JSON.parse(stdout);
-    expect(output.inheritedAfter).toBe("parent-stale");
-    expect(output.inputAfter).toBe("parent-input");
-    expect(JSON.parse(output.result.stdout)).toEqual({
+    expect([process.env.LANDO_FLAG_STALE, process.env.LANDO_INPUT]).toEqual(originalProcessInputs);
+    expect(inherited).toEqual({ LANDO_FLAG_STALE: "parent-stale", LANDO_INPUT: "parent-input" });
+    expect(JSON.parse(result?.stdout ?? "")).toEqual({
       input: { flags: {}, args: {} },
       inherited: "",
       caller: "",

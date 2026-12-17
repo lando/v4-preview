@@ -1,4 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { mapFailures } from "@lando/sdk/command-result";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 import type { FragmentResult, NormalizedInclude, ResolveContext } from "./include-context.ts";
 import { assertUnderRoot, includeError, realpathOrSelf } from "./include-guard.ts";
 import { readPinnedFragment } from "./include-pinned.ts";
@@ -49,12 +52,26 @@ export const fetchRemoteRelative = async (
       acquire: async (_resolved, options) => {
         const session = await requiredSourceSession(ctx, signal);
         if (origin.key.kind === "git") {
-          return runSource(
-            session.materializeGit({
-              url: origin.acquisitionSource,
-              commit: origin.key.commit,
-            }),
-            signal,
+          return Effect.runPromise(
+            session
+              .materializeGit(
+                { url: origin.acquisitionSource, commit: origin.key.commit },
+                {
+                  authorizeHostAccess:
+                    origin.authorizeHostAccess ??
+                    (() =>
+                      Promise.reject(
+                        new HostApprovalRequiredError({
+                          appRoot: ctx.appRoot,
+                          items: [{ kind: "git-credentials", file: ctx.sourceRoot, path: [] }],
+                          message: "Lando cannot verify project approval for Git credentials.",
+                          remediation: "Review the original Git include from the project and retry.",
+                        }),
+                      )),
+                },
+              )
+              .pipe(mapFailures((error) => error.hostApproval ?? error)),
+            { signal },
           );
         }
         const opened = await runSource(session.openArchive(origin.key.sha256), signal);

@@ -186,6 +186,7 @@ test.skipIf(!liveEnabled)(
     const prepare = async (fixture: typeof a, options: Parameters<typeof writeLandofile>[1]) => {
       await mkdir(fixture.root);
       await writeLandofile(fixture, options);
+      if (options?.hook !== undefined) await cli(fixture.root, ["app:trust"]);
       cleanup.push(() => cli(fixture.root, ["destroy", "--yes", "--volumes"]));
     };
     const start = async (fixture: typeof a) => decodeStart(await cli(fixture.root, ["start"]));

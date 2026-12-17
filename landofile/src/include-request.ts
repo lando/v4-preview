@@ -1,6 +1,11 @@
 import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileIncludeError, LandofileLockMismatchError, causeMessage } from "@lando/sdk/errors";
+import {
+  HostApprovalRequiredError,
+  LandofileIncludeError,
+  LandofileLockMismatchError,
+  causeMessage,
+} from "@lando/sdk/errors";
 import type { IncludeEntry } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
 import { mountedEntry } from "./candidate-root.ts";
@@ -13,6 +18,7 @@ import { stageFragmentLock } from "./include-lockfile.ts";
 import { fetchGit, fetchNpm } from "./include-remote.ts";
 import { fetchRemoteRelative } from "./include-remote-relative.ts";
 import { classify, normalizeInclude } from "./include-source.ts";
+import { AuthorizeProjectGitHostAccess } from "./ports.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
 
 export const acquireIncludeRequest = Effect.fnUntraced(
@@ -29,8 +35,12 @@ export const acquireIncludeRequest = Effect.fnUntraced(
         kind: "outside-root",
       });
     if (ctx.lockAvailable === false && (kind === "git" || kind === "npm")) return;
+    const authorize = kind === "git" ? yield* AuthorizeProjectGitHostAccess : undefined;
+    const approvalContext = yield* Effect.context<never>();
     const acquisitionFailure = (cause: unknown) =>
-      cause instanceof LandofileIncludeError || cause instanceof LandofileLockMismatchError
+      cause instanceof LandofileIncludeError ||
+      cause instanceof LandofileLockMismatchError ||
+      cause instanceof HostApprovalRequiredError
         ? cause
         : includeError({ message: causeMessage(cause), source: entry.source, kind: "fetch-failed" });
     // Join the aborted acquisition so its staging cleanup finishes before the walk's lease closes.
@@ -62,7 +72,25 @@ export const acquireIncludeRequest = Effect.fnUntraced(
           case "user":
             return fetchUser(entry, ctx);
           case "git":
-            return fetchGit(entry, ctx, signal);
+            return fetchGit(entry, ctx, signal, (credentials) =>
+              Effect.runPromise(
+                authorize === undefined
+                  ? Effect.fail(
+                      new HostApprovalRequiredError({
+                        appRoot: ctx.appRoot,
+                        items: [
+                          { kind: "git-credentials", file: request.origin.file, path: request.origin.path },
+                        ],
+                        message: "Lando cannot verify project approval for Git credentials.",
+                        remediation: "Use a runtime with project host approval configured.",
+                      }),
+                    )
+                  : authorize({ ...credentials, appRoot: ctx.appRoot, origin: request.origin }).pipe(
+                      Effect.provide(approvalContext),
+                    ),
+                { signal },
+              ),
+            );
           case "npm":
             return fetchNpm(entry, ctx, signal);
           default: {

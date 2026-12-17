@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -48,6 +51,7 @@ import { EventCommandExecutor } from "../../src/services/event-command-executor.
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
@@ -72,10 +76,13 @@ const harness = (input: {
   readonly abortOn?: { readonly label: string; readonly controller: AbortController };
   readonly waitForAbort?: string;
   readonly omitEventRuntime?: boolean;
+  readonly omitApproval?: boolean;
   readonly live?: boolean;
   readonly failureOutput?: ReadonlyArray<string | Uint8Array>;
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
 }) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const executed: string[] = [];
   const targets: string[] = [];
   const frames: StreamFrameSinkFrame[] = [];
@@ -86,7 +93,7 @@ const harness = (input: {
     id: AppId.make("tooling-events"),
     name: "tooling-events",
     slug: "tooling-events",
-    root: AbsolutePath.make(process.cwd()),
+    root: AbsolutePath.make(root),
     provider: service.provider,
     primaryService: service.name,
     services: {
@@ -132,6 +139,7 @@ const harness = (input: {
     BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
+    input.omitApproval === true ? Layer.empty : approvedToolingFixture(root),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ToolingEngine,
@@ -173,11 +181,14 @@ const harness = (input: {
     Layer.succeed(
       LandofileService,
       LandofileService.of({
-        discover: compileTestLandofile({
-          name: "tooling-events",
-          tooling: input.tooling,
-          ...(input.events === undefined ? {} : { events: input.events }),
-        }),
+        discover: compileTestLandofile(
+          {
+            name: "tooling-events",
+            tooling: input.tooling,
+            ...(input.events === undefined ? {} : { events: input.events }),
+          },
+          root,
+        ),
       }),
     ),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
@@ -263,6 +274,25 @@ const harness = (input: {
       ),
   };
 };
+
+test("an unapproved canonical host event refuses before the shell or provider", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: "web", cmd: "container-fixture" },
+      child: { service: ":host", cmd: "echo inert" },
+    },
+    events: { "pre-build": [{ command: "app:child" }] },
+    omitApproval: true,
+  });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
+  expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+    _tag: "Some",
+    value: { _tag: "HostApprovalRequiredError" },
+  });
+  expect(h.executed).toEqual([]);
+  expect(h.selections).toEqual([]);
+});
 
 test.each(["nested-var", "nested-body"] as const)(
   "interrupts a canonical post-hook while running %s",

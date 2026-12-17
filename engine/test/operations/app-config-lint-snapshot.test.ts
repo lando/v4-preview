@@ -6,6 +6,7 @@ import * as TsLoader from "@lando/landofile/ts-loader";
 import { Effect } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
 test("event validation reuses the retained TypeScript snapshot", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-event-lint-snapshot-"));
@@ -16,7 +17,10 @@ test("event validation reuses the retained TypeScript snapshot", async () => {
       'export default { name: "once", tooling: { check: { cmd: "echo checked" } }, events: { "pre-check": ["echo ready"] } };\n',
     );
     const result = await Effect.runPromise(
-      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+      appConfigLint({ cwd: root }).pipe(
+        Effect.provide(approvedTypeScriptFixture(root)),
+        Effect.provide(PluginRegistryLayer.layer),
+      ),
     );
     expect(result.valid).toBe(true);
     expect(evaluate).toHaveBeenCalledTimes(1);

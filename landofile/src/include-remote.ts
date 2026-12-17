@@ -1,5 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileLockMismatchError } from "@lando/sdk/errors";
+import type { GitHostAccessApproval } from "@lando/source-acquisition";
 import { displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect } from "effect";
@@ -19,6 +20,7 @@ export const fetchGit = async (
   entry: NormalizedInclude,
   ctx: ResolveContext,
   signal: AbortSignal,
+  authorizeHostAccess: GitHostAccessApproval,
 ): Promise<FragmentResult | undefined> => {
   const parsed = parseGitInclude(entry);
   // The lock parser preserves authored spellings. Only a credential-free repository may reach the store.
@@ -29,6 +31,7 @@ export const fetchGit = async (
       kind: "source-unresolved",
       remediation: "Use a Git URL without credentials or a github:owner/repo reference.",
     });
+  const authorization = { authorizeHostAccess };
   const cache = await requiredSourceCache(ctx, signal);
   const fragment = await readPinnedFragment(entry, ctx, {
     sourceId: parsed.sourceId,
@@ -40,8 +43,9 @@ export const fetchGit = async (
       const session = await requiredSourceSession(ctx, signal);
       if (resolved !== undefined) {
         return Effect.runPromise(
-          session.materializeGit({ url: parsed.cloneUrl, commit: resolved }).pipe(
+          session.materializeGit({ url: parsed.cloneUrl, commit: resolved }, authorization).pipe(
             mapFailures((error) => {
+              if (error.hostApproval !== undefined) return error.hostApproval;
               if (error.expected === undefined || error.actual === undefined)
                 return mapSourceAcquisitionError(error);
               return new LandofileLockMismatchError({
@@ -59,12 +63,14 @@ export const fetchGit = async (
           { signal },
         );
       }
-      return runSource(
-        session.acquireGit(
-          { url: parsed.cloneUrl, ...(parsed.ref === undefined ? {} : { ref: parsed.ref }) },
-          { repair: options.repair },
-        ),
-        signal,
+      return Effect.runPromise(
+        session
+          .acquireGit(
+            { url: parsed.cloneUrl, ...(parsed.ref === undefined ? {} : { ref: parsed.ref }) },
+            { repair: options.repair, ...authorization },
+          )
+          .pipe(mapFailures((error) => error.hostApproval ?? mapSourceAcquisitionError(error))),
+        { signal },
       );
     },
   });
@@ -76,6 +82,7 @@ export const fetchGit = async (
           kind: "git",
           identity: parsed.sourceId.slice(0, -(parsed.path.length + 1)),
           acquisitionSource: parsed.cloneUrl,
+          authorizeHostAccess,
           resolved: fragment.resolved ?? "",
           snapshotRoot: fragment.snapshotRoot,
           key: fragment.key,

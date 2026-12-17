@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import type { LandoEvent } from "@lando/sdk/events";
@@ -39,12 +40,15 @@ import {
   PathsService,
   RouterService,
   RuntimeProviderRegistry,
+  ShellRunner,
   StateStore,
+  ToolingEngine,
 } from "@lando/sdk/services";
 import {
   TestFileSyncEngine,
   TestRuntimeProvider,
   makeAppliedAppPlanFixture,
+  makeExecutableAppPlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -56,11 +60,20 @@ import {
 } from "../../src/operations/accelerated-start-journal.ts";
 import { HeldAppLockKeys, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { stopAppAtRoot } from "../../src/operations/stop.ts";
+import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
+import {
+  ProjectApprovalRootPin,
+  ReserveProjectApprovalPrompt,
+  pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
+} from "../../src/project-approval/authorize.ts";
+import { admitProjectEvents, projectEventApprovalLayer } from "../../src/project-approval/events.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
+import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
@@ -332,6 +345,78 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 };
 
 describe("stopAppAtRoot", () => {
+  test("poweroff finds the recorded project's receipt before its host hook", async () => {
+    await withTempRoot(async (invocationRoot) => {
+      await withTempRoot(async (root) => {
+        const file = join(root, ".lando.yml");
+        await Bun.write(
+          file,
+          'name: stop-at-root\nevents:\n  pre-stop:\n    - service: ":host"\n      cmd: echo inert\n',
+        );
+        const landofile = await Effect.runPromise(loadLandofileFile(file));
+        const base = planAt(root);
+        const config = {
+          ...base,
+          metadata: { ...base.metadata, source: file },
+          services: { [web.name]: web },
+        };
+        const plan = withProjectEvents(makeExecutableAppPlanFixture(config), landofile.document.events ?? {});
+        const harness = makeHarness({ appliedPlan: makeAppliedAppPlanFixture(config) });
+        const store = makeTestStateStore().service;
+        const invocation = await pinProjectApprovalRoot(invocationRoot);
+        const reads: Array<{ readonly root: string; readonly mayPrompt: boolean | undefined }> = [];
+        const discover = Effect.gen(function* () {
+          const pin = yield* ProjectApprovalRootPin;
+          if (pin === undefined) return yield* Effect.die("Missing recorded project pin");
+          const selected = yield* Effect.promise(() => verifyNativeProjectRootPin(pin));
+          const reserve = yield* ReserveProjectApprovalPrompt;
+          reads.push({ root: selected.root, mayPrompt: reserve?.() });
+          return landofile;
+        });
+        const shellCalls: string[] = [];
+        const invalidCall = () => Effect.die("Unexpected host dispatch");
+        const stop = stopAppAtRoot(root, { providerId }, "poweroff").pipe(
+          Effect.provide(projectEventApprovalLayer()),
+          Effect.provideService(StateStore, store),
+          Effect.provideService(LandofileService, LandofileService.of({ discover })),
+          Effect.provideService(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
+          Effect.provideService(ProjectApprovalRootPin, invocation),
+          Effect.provideService(ReserveProjectApprovalPrompt, () => true),
+          Effect.provideService(ToolingEngine, ToolingEngine.of({ id: "sentry", run: invalidCall })),
+          Effect.provideService(
+            ShellRunner,
+            ShellRunner.of({
+              exec: (command) =>
+                Effect.sync(() => {
+                  shellCalls.push(command);
+                  return { exitCode: 0, stdout: "", stderr: "" };
+                }),
+              run: invalidCall,
+              runScript: invalidCall,
+              interactive: invalidCall,
+            }),
+          ),
+          Effect.provide(testEnvironmentResolverLayer),
+          Effect.provide(harness.layer),
+        );
+
+        const refusal = await Effect.runPromise(Effect.flip(stop));
+        expect(refusal._tag).toBe("HostApprovalRequiredError");
+        expect(shellCalls).toEqual([]);
+        expect(harness.calls).not.toContain("stop");
+
+        await Effect.runPromise(admitProjectEvents(landofile).pipe(Effect.provideService(StateStore, store)));
+        expect((await Effect.runPromise(stop)).outcome).toBe("stopped");
+        expect(shellCalls).toEqual(["echo inert"]);
+        expect(reads).toEqual([
+          { root, mayPrompt: false },
+          { root, mayPrompt: false },
+        ]);
+        expect((await verifyNativeProjectRootPin(invocation)).root).toBe(invocationRoot);
+      });
+    });
+  });
+
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
       const base = planAt(root);

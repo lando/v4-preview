@@ -12,7 +12,13 @@ import {
 import { Effect, Layer } from "effect";
 import { runBunShellScript, runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
-import { recordingScriptEvents, scriptHostLayer, withBunScript } from "./tooling-bun-script-support.ts";
+import {
+  approvedScriptFixture,
+  recordingScriptEvents,
+  scriptHostLayer,
+  withBunScript,
+  withScriptOutput,
+} from "./tooling-bun-script-support.ts";
 
 for (const entry of ["direct", "discovery"] as const) {
   test.each(
@@ -72,7 +78,14 @@ for (const entry of ["direct", "discovery"] as const) {
             : runBunShellTooling(options, root);
         // When
         const result = await Effect.runPromise(
-          (mode === "live" ? execution.pipe(Effect.provideService(StreamFrameSink, sink)) : execution).pipe(
+          withScriptOutput(
+            mode === "live" ? execution.pipe(Effect.provideService(StreamFrameSink, sink)) : execution,
+            (env) => ({
+              stdout: `${env[`LANDO_FLAG_${flagName.toUpperCase()}`]}\n${env[`LANDO_ARG_${argName.toUpperCase()}`]}\n${env.LANDO_INPUT}\n`,
+              stderr: `${env.LANDO_INPUT}\n`,
+            }),
+          ).pipe(
+            Effect.provide(approvedScriptFixture(root)),
             Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayerFor(redaction))),
             Effect.provideService(RedactionService, redaction),
             Effect.provideService(EventService, recordingScriptEvents(events)),
@@ -152,10 +165,13 @@ for (const entry of ["direct", "discovery"] as const) {
         );
         // When
         const result = await Effect.runPromise(
-          (entry === "direct"
-            ? runBunShellScript(discovered, root, options)
-            : runBunShellTooling(options, root)
+          withScriptOutput(
+            entry === "direct"
+              ? runBunShellScript(discovered, root, options)
+              : runBunShellTooling(options, root),
+            (env) => ({ stdout: `${env.LANDO_FLAG_TOKEN}|${env.LANDO_ARG_PATH}|true|false\n` }),
           ).pipe(
+            Effect.provide(approvedScriptFixture(root)),
             Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayerFor(redaction))),
             Effect.provideService(RedactionService, redaction),
             Effect.provide(mode === "live" ? Layer.succeed(StreamFrameSink, sink) : Layer.empty),
@@ -202,10 +218,13 @@ for (const entry of ["direct", "discovery"] as const) {
       );
       // When
       const result = await Effect.runPromise(
-        (entry === "direct"
-          ? runBunShellScript(discovered, root, options)
-          : runBunShellTooling(options, root)
+        withScriptOutput(
+          entry === "direct"
+            ? runBunShellScript(discovered, root, options)
+            : runBunShellTooling(options, root),
+          (env) => ({ stdout: `${env.LANDO_FLAG_TOKEN}|true|false\n` }),
         ).pipe(
+          Effect.provide(approvedScriptFixture(root)),
           Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayerFor(redaction))),
           Effect.provideService(RedactionService, redaction),
         ),

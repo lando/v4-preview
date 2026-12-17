@@ -23,9 +23,9 @@ const base: TemplateConsentScope = {
   },
 };
 
-const bindingFor = ({ source, target, authority }: TemplateConsentScope) => {
+const bindingFor = ({ source, target, authority, actions }: TemplateConsentScope) => {
   if (authority.kind !== "resolved") throw new Error("expected resolved authority");
-  return { source, target, actionFingerprint: authority.fingerprint };
+  return { source, target, actionFingerprint: authority.fingerprint, hostExposures: actions.hostExposures };
 };
 
 const withSteps = (...steps: TemplateConsentScope["actions"]["steps"]): TemplateConsentScope => ({

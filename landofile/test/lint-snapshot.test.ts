@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServiceName } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
 import type { TemplateEngineInputs } from "../src/ports.ts";
 import { loadLandofileLayers } from "../src/service.ts";
@@ -11,6 +11,7 @@ import * as TsLoader from "../src/ts-loader.ts";
 import * as Validation from "../src/validation.ts";
 import { provenanceIn } from "./provenance-support.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -20,7 +21,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 const write = (file: string, content: string) => writeFile(join(root, file), content);
-const lint = () =>
+const lint = (approved = false) =>
   Effect.runPromise(
     lintLandofileSnapshot(
       { cwd: root },
@@ -29,7 +30,7 @@ const lint = () =>
         stateStore: makeTestLandofileStateStore(),
         templates: { modules: [] },
       },
-    ),
+    ).pipe(Effect.provide(approved ? approvedTypeScriptFixture(root) : Layer.empty)),
   );
 
 describe("retained lint snapshot", () => {
@@ -463,7 +464,7 @@ describe("retained lint snapshot", () => {
     const evaluate = spyOn(TsLoader, "loadLandofileTs");
     const finalize = spyOn(Validation, "validateLandofile");
     try {
-      const snapshot = await lint();
+      const snapshot = await lint(true);
       expect(snapshot.result.valid).toBe(true);
       expect(snapshot.resolved?.document.name).toBe("snapshot");
       expect(evaluate).toHaveBeenCalledTimes(1);

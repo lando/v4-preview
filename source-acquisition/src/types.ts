@@ -1,11 +1,11 @@
-import type { GitTransport } from "@lando/git/transport";
+import type { GitHostAccessApproval, GitTransport } from "@lando/git/transport";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type { Effect, Scope } from "effect";
 import type { SourceAcquisitionError } from "./errors.ts";
 import type { GcOptions, SourceGcReport } from "./gc-schema.ts";
 import type { NpmPackageDist, NpmPackument } from "./npm.ts";
 
-export type { GitTransport } from "@lando/git/transport";
+export type { GitHostAccessApproval, GitTransport } from "@lando/git/transport";
 export type { NpmPackageDist, NpmPackument } from "./npm.ts";
 
 export type GitPin = { readonly kind: "git"; readonly url: string; readonly commit: string };
@@ -81,6 +81,7 @@ export interface AcquisitionOptions {
   readonly repair?: boolean;
 }
 export interface GitAcquisitionOptions extends AcquisitionOptions {
+  readonly authorizeHostAccess?: GitHostAccessApproval;
   readonly onStaleFallback?: (commit: string) => void | Promise<void>;
 }
 export interface ArchiveAcquisitionOptions extends AcquisitionOptions {
@@ -90,6 +91,10 @@ export interface ArchiveAcquisitionOptions extends AcquisitionOptions {
 export interface MaterializeOptions {
   readonly repair?: boolean;
   readonly network?: boolean;
+}
+
+export interface GitMaterializeOptions extends MaterializeOptions {
+  readonly authorizeHostAccess?: GitHostAccessApproval;
 }
 
 export interface SourceSession {
@@ -105,7 +110,7 @@ export interface SourceSession {
   ) => Effect.Effect<SourceSnapshot<GitPin>, SourceAcquisitionError>;
   readonly materializeGit: (
     pin: { readonly url: string; readonly commit: string },
-    options?: MaterializeOptions,
+    options?: GitMaterializeOptions,
   ) => Effect.Effect<SourceSnapshot<GitPin>, SourceAcquisitionError>;
   readonly registerRoot: (lockfile: string) => Effect.Effect<void, SourceAcquisitionError>;
   readonly resolveNpm: (locator: {

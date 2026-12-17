@@ -1,4 +1,5 @@
 import { displaySource } from "@lando/redaction/source-url";
+import type { GitInput } from "./git-host.ts";
 import type { GitNetworkProjection } from "./git-trust.ts";
 import { httpsOrigin } from "./git-url.ts";
 import { GitTransportError } from "./transport-error.ts";
@@ -36,7 +37,7 @@ const sshHost = (url: string): string | undefined => {
  * own way of signing in there, so it runs over SSH with their keys.
  */
 export const credentialNetwork = async (
-  input: { readonly url: string },
+  input: GitInput,
   run: GitRun,
   local: readonly string[],
   args: readonly string[],
@@ -48,10 +49,14 @@ export const credentialNetwork = async (
   };
   // --get-url evaluates insteadOf without opening a connection or invoking a helper.
   const expanded = await run([...local, "ls-remote", "--get-url", "--", input.url], guarded);
-  if (sshHost(expanded) === bare(new URL(input.url).hostname))
+  if (sshHost(expanded) === bare(new URL(input.url).hostname)) {
+    await input.authorizeHostAccess?.({ url: expanded, authentication: "ssh" });
     return run([...local, ...args], { args: [], env: { GIT_ALLOW_PROTOCOL: "ssh" } });
+  }
   if (httpsOrigin(expanded) !== httpsOrigin(input.url))
     throw credentialScope(input.url, "Host Git rewrites this source to a different origin or protocol.");
+  if (expanded !== input.url)
+    await input.authorizeHostAccess?.({ url: expanded, authentication: "https-challenge" });
   const scopedSettings = [
     "followRedirects=false",
     "sslVerify=true",

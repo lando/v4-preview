@@ -13,6 +13,7 @@ import type { HostProxyRunLandoSession } from "../../src/subsystems/host-proxy/t
 import * as worker from "../../src/subsystems/host-proxy/worker.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
 import { stubContainerHelper } from "../../src/testing/container-helper.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -42,12 +43,15 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
       plan: desired,
       root: desired.root,
       app: { kind: "user" as const, id: desired.id, root: desired.root },
-      landofile: literalTestLandofile({
-        name: desired.name,
-        services: {},
-        sshAgent: { sidecar: false },
-        gpgAgent: { forward: true },
-      }),
+      landofile: literalTestLandofile(
+        {
+          name: desired.name,
+          services: {},
+          sshAgent: { sidecar: false },
+          gpgAgent: { forward: true },
+        },
+        desired.root,
+      ),
     };
     const session = (kind: "ssh" | "gpg"): AgentRelaySession => ({
       appId: desired.id,
@@ -162,6 +166,7 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
                 }),
             }),
           ),
+          Effect.provide(approvedAgentFixture(desired.root)),
           Effect.provide(harness.layer),
         ),
       );

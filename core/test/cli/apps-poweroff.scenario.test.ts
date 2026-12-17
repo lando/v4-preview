@@ -70,6 +70,8 @@ describe("apps:poweroff command", () => {
               `${await file.text()}\nevents:\n  post-stop:\n    - service: ':host'\n      cmd: exit 7\n`,
             );
           });
+          const approved = yield* context.runCli(["app:trust"]);
+          expect(approved.exitCode).toBe(0);
           const started = yield* context.runCli(["start"]);
           expect(started.exitCode).toBe(0);
           return yield* context.runCli(["poweroff", "--format=json"]);

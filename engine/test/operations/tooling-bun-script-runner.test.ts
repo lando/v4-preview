@@ -4,13 +4,14 @@ import { ShellRunner } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
-import { withBunScript } from "./tooling-bun-script-support.ts";
+import { approvedScriptFixture, withBunScript } from "./tooling-bun-script-support.ts";
 
 test("script-backed tooling reports remediation when the selected ShellRunner is absent", async () => {
   await withBunScript("# ---\n# desc: Runner probe\n# ---\nprintf should-not-run\n", async (root) => {
     const result = await Effect.runPromise(
       runBunShellTooling({ name: "probe" }, root).pipe(
         Effect.provide(testEnvironmentResolverLayer),
+        Effect.provide(approvedScriptFixture(root)),
         Effect.result,
       ),
     );
@@ -46,6 +47,7 @@ test.each(["observed", "typed failure", "mixed cause"] as const)(
       const exit = await Effect.runPromiseExit(
         runBunShellTooling({ name: "probe", signal: controller.signal }, root).pipe(
           Effect.provide(testEnvironmentResolverLayer),
+          Effect.provide(approvedScriptFixture(root)),
           Effect.provideService(ShellRunner, {
             run: () => run,
             exec: () => run,

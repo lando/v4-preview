@@ -61,12 +61,13 @@ export const assertContainedImports = async (input: {
   readonly appRoot: string;
   readonly filePath: string;
   readonly content: string;
+  readonly scanOnly?: true;
 }): Promise<void> => {
   const root = await realpath(input.appRoot);
   const host = await hostSpecifiers();
   const seen = new Set([input.filePath]);
   const visit = async (filePath: string, content: string): Promise<void> => {
-    for (const entry of scanAuthorImports(filePath, content)) {
+    for (const entry of scanAuthorImports(filePath, content, input.scanOnly === true)) {
       if (isAuthorImportTerminal(entry.specifier, host)) continue;
       const physical = await resolveCopiedImport(root, filePath, entry);
       if (seen.has(physical)) continue;

@@ -72,7 +72,7 @@ for (const execution of ["source", "compiled"] as const)
             if (payload === null) throw new TypeError(`Invalid command cache: ${path}`);
             await writeFile(path, encodeAppCommandIndex({ ...payload, landoVersion: version }));
           }
-          const child = Bun.spawn([...launch, "slow", "--format=json"], {
+          const child = Bun.spawn([...launch, "--trust-project", "slow", "--format=json"], {
             cwd: root,
             env,
             stdin: "ignore",

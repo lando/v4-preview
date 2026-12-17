@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 import type { ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { makeHostGitTransport } from "../src/transport.ts";
+import { makeGitTransport, makeHostGitTransport } from "../src/transport.ts";
 import { hostGitRunner } from "./support.ts";
 
 const commit = "a".repeat(40);
@@ -66,6 +66,32 @@ test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
     expect(observed[0]?.env).not.toHaveProperty("NO_PROXY");
   },
 );
+
+test("project Git resolves an additional approval before using a rewritten SSH repository", async () => {
+  const original = "git@original.test:team/fixtures.git";
+  const rewritten = "git@resolved.test:team/fixtures.git";
+  const checks: string[] = [];
+  const transport = makeGitTransport({
+    ...hostGitRunner(),
+    run: ({ args }) => {
+      if (args.includes("init")) return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
+      if (args.includes("--get-url")) return Effect.succeed({ exitCode: 0, stdout: rewritten, stderr: "" });
+      return Effect.die("SSH network dispatch must wait for repository approval");
+    },
+  });
+  const resolve = transport.resolve;
+  if (resolve === undefined) throw new Error("Git resolve is unavailable");
+  await expect(
+    resolve({
+      url: original,
+      authorizeHostAccess: async ({ url, authentication }) => {
+        checks.push(`${authentication} ${url}`);
+        if (url === rewritten) throw new Error("synthetic approval refusal");
+      },
+    }),
+  ).rejects.toThrow("synthetic approval refusal");
+  expect(checks).toEqual([`ssh ${original}`, `ssh ${rewritten}`]);
+});
 
 test("undefined trust leaves inherited proxy and CA behavior unchanged", async () => {
   const observed: ProcessSpawnOptions[] = [];

@@ -228,6 +228,7 @@ export const planForkAuthorProjection = (options: LayoutOptions, closure: Closur
   const managed = (path: string) => join(options.destinationRoot, copiedRelative(path));
   return {
     entries: [...entries.values()],
+    copiedRelative,
     edges: closure.edges.map((edge) => ({
       ...edge,
       importer: managed(edge.importer),

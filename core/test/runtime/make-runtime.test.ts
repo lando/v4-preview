@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
 import { defaultInterruptSignals } from "@lando/engine/runtime/process-signals";
 import { normalizePluginPolicy } from "@lando/engine/runtime/runtime-options";
-import { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
+import { HostApprovalRequiredError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import {
@@ -101,6 +104,41 @@ describe("makeLandoRuntime", () => {
     expect(renderer.id).toBe("json");
     expect(telemetry.enabled).toBe(false);
     await expect(Effect.runPromise(registry.list)).resolves.toEqual([]);
+  });
+
+  test("asks the embedding host before evaluating a project TypeScript Landofile", async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "lando-embedded-approval-")));
+    try {
+      const file = join(cwd, ".lando.ts");
+      await Bun.write(file, 'export default { name: "approved-project", services: {} };');
+      const discover = (projectHostApproval?: LandoRuntimeOptions["projectHostApproval"]) =>
+        withDiscoveryCwd(
+          cwd,
+          Effect.flatMap(LandofileService, (service) => service.discover),
+        ).pipe(
+          Effect.provide(
+            makeLandoRuntime({
+              bootstrap: "tooling",
+              cwd,
+              ...(projectHostApproval === undefined ? {} : { projectHostApproval }),
+            }),
+          ),
+        );
+      const error = await Effect.runPromise(Effect.flip(discover()));
+      expect(error).toBeInstanceOf(HostApprovalRequiredError);
+      const requested: string[] = [];
+      const config = await Effect.runPromise(
+        discover(async ({ appRoot, items }) => {
+          expect(appRoot).toBe(cwd);
+          requested.push(...items.map((item) => item.file));
+          return true;
+        }),
+      );
+      expect(config.document.name).toBe("approved-project");
+      expect(requested).toEqual([file]);
+    } finally {
+      await rm(cwd, { force: true, recursive: true });
+    }
   });
 
   test("honors explicit library-mode default overrides", async () => {

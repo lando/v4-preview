@@ -118,7 +118,7 @@ for (const variant of variants.flatMap((entry) =>
               "provider: docker",
               "agentEnv: false",
               "sshAgent:",
-              "  sidecar: false",
+              "  sidecar: true",
               "gpgAgent:",
               "  forward: false",
               "router:",

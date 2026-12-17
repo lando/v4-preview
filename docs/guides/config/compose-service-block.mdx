@@ -228,6 +228,7 @@ the Lando feature stack entirely.
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="plan-resource-limits">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: compose-resource-limits" } }} />
     </Step>

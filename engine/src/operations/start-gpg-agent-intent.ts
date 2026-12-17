@@ -5,6 +5,8 @@ import { resolveStartAgentIntent } from "./start-agent-intent.ts";
 
 export const resolveStartGpgAgentIntent = resolveStartAgentIntent({
   label: "GPG",
+  agent: "gpg",
+  usesHost: (intent) => intent.forward,
   error: GpgAgentTransportError,
   eligibleServices: gpgAgentEligibleServices,
   planExtension: gpgAgentPlanExtension,

@@ -34,6 +34,8 @@ lando scratch:start --fork --detach --mount-cwd=/srv/site
 
 `--mount-cwd` adds one bind and changes nothing else. The scratch keeps its [isolation](#isolation), so the fork above still works on its own copy at the app mount and sees your directory only at `/srv/site`. The bind replaces any mount already at that path and removes that mount's file-sync session. `--source` picks the app to fork, not the directory to bind.
 
+Passing `--mount-cwd` authorizes that one bind from your current directory. Lando verifies the directory identity again before applying the plan. Any separate host access declared by the Landofile needs its own project approval.
+
 Attach the path to the flag with `=`. A bare `--mount-cwd`, a path after a space, and an empty `--mount-cwd=` all fail with `MalformedCliFlagValueError` and exit code 2 before Lando creates anything. The path must be an absolute container path other than `/`; anything else fails with `ScratchAppError`, also before Lando creates anything.
 
 Mounting a directory doesn't make it part of the scratch. Destroying the scratch doesn't remove the host directory or roll back edits the scratch made through the bind.

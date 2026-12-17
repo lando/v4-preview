@@ -3,7 +3,7 @@ import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { makeDiagnosticTail } from "@lando/redaction";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
+import { type HostApprovalRequiredError, ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
 import { type RuntimeProvider, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
@@ -16,6 +16,7 @@ export const makeDynamicToolingVarResolver = (input: {
   readonly plan: AppPlan;
   readonly options: Omit<CompileToolingInput, "admitted">;
   readonly admitted: AdmittedToolingInput;
+  readonly authorizeHost?: () => Effect.Effect<void, HostApprovalRequiredError>;
 }) => {
   let provider: RuntimeProvider["Service"] | undefined;
   return Effect.fnUntraced(function* (variable: Parameters<DynamicToolingVarResolver<never, never>>[0]) {
@@ -102,6 +103,7 @@ export const makeDynamicToolingVarResolver = (input: {
       invocations: [invocation],
       requiresProvider: needsProvider,
       redactionTokens: input.admitted.redactionTokens,
+      ...(input.authorizeHost === undefined ? {} : { authorizeHost: input.authorizeHost() }),
       ...(provider === undefined ? {} : { provider }),
     }).pipe(
       Effect.provideService(StreamFrameSink, {
@@ -119,8 +121,9 @@ export const makeDynamicToolingVarResolver = (input: {
           }
         }),
       }),
-      mapFailures((error) =>
-        error._tag === "ToolingCompileError"
+      mapFailures((error) => {
+        if (error._tag === "HostApprovalRequiredError") return error;
+        return error._tag === "ToolingCompileError"
           ? new ToolingCompileError({
               issues: error.issues,
               omittedIssueCount: error.omittedIssueCount,
@@ -142,8 +145,8 @@ export const makeDynamicToolingVarResolver = (input: {
               ...(error instanceof ToolingExecError && error.exitCode !== undefined
                 ? { exitCode: error.exitCode }
                 : {}),
-            }),
-      ),
+            });
+      }),
       Effect.raceFirst(Deferred.await(overflow).pipe(Effect.andThen(Effect.fail(overflowError())))),
     );
     const decode = (parts: readonly Uint8Array[]) => {

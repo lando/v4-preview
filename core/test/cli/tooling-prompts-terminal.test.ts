@@ -80,7 +80,7 @@ const converse = async (args: ReadonlyArray<string>, steps: ReadonlyArray<Step>,
     terminal.write(step.send);
   };
   const child = Bun.spawn({
-    cmd: [process.execPath, "--no-env-file", lando, ...args],
+    cmd: [process.execPath, "--no-env-file", lando, "--trust-project", ...args],
     cwd: app,
     env: environment,
     terminal: {

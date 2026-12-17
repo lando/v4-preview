@@ -8,6 +8,7 @@ import { composeLandofileRootLayers, loadLandofileLayers } from "../../src/servi
 import * as validation from "../../src/validation.ts";
 import { provenanceIn } from "../provenance-support.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "../support.ts";
+import { approvedTypeScriptFixture } from "../typescript-approval-fixture.ts";
 
 const withApp = async <T>(files: Readonly<Record<string, string>>, use: (root: string) => Promise<T>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-authored-pipeline-"));
@@ -23,7 +24,10 @@ const inputs = (root: string) => ({
   stateStore: makeTestLandofileStateStore(),
   templates: { modules: [] },
 });
-const load = (root: string) => loadLandofileLayers(root, join(root, ".lando.yml"), inputs(root));
+const load = (root: string) =>
+  loadLandofileLayers(root, join(root, ".lando.yml"), inputs(root)).pipe(
+    Effect.provide(approvedTypeScriptFixture(root)),
+  );
 
 test.each([
   ["false", { disabled: true }],
@@ -53,7 +57,9 @@ test("TypeScript Landofiles accept tooling shorthands", async () => {
     async (root) => {
       // When
       const result = await Effect.runPromise(
-        loadLandofileLayers(root, join(root, ".lando.ts"), inputs(root)),
+        loadLandofileLayers(root, join(root, ".lando.ts"), inputs(root)).pipe(
+          Effect.provide(approvedTypeScriptFixture(root)),
+        ),
       );
       // Then
       expect(result.document.tooling).toEqual({

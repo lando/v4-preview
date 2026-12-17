@@ -9,6 +9,7 @@ import type { GitFileState, LandofileRuntimePorts } from "../src/ports.ts";
 import type { SourceDocument } from "../src/provenance.ts";
 import { landofileSourceDigest } from "../src/source-file.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 const CANARY = "canary-secret-value";
 const FIRE_KEYS = [
@@ -401,7 +402,7 @@ describe("app config lint", () => {
           stateStore: makeTestLandofileStateStore(),
           templates: { modules: [] },
         },
-      ),
+      ).pipe(Effect.provide(approvedTypeScriptFixture(root))),
     );
     return {
       valid: result.valid,

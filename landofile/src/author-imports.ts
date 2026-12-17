@@ -25,16 +25,35 @@ export const authorTranspiler = (filePath: string): Bun.Transpiler => {
   return new Bun.Transpiler({ loader });
 };
 
-export const scanAuthorImports = (file: string, content: string): readonly AuthorImport[] => {
+export const scanAuthorImports = (
+  file: string,
+  content: string,
+  scanOnly = false,
+): readonly AuthorImport[] => {
   const transpiler = authorTranspiler(file);
-  // Bun's fast JSX scan reports synthetic React requires even for a local classic factory.
-  const imports = /\.[jt]sx$/iu.test(file)
-    ? new Bun.Transpiler({ loader: "js" }).scanImports(transpiler.transformSync(content))
-    : transpiler.scanImports(content);
-  return imports.map(({ path, kind }) => ({
-    specifier: path,
-    mode: kind === "require-call" || kind === "require-resolve" ? "require" : "import",
-  }));
+  const imports =
+    !scanOnly && /\.[jt]sx$/iu.test(file)
+      ? new Bun.Transpiler({ loader: "js" }).scanImports(transpiler.transformSync(content))
+      : transpiler.scanImports(content);
+  // The fast scan injects React requires even when a classic factory is specified.
+  // Preserve literal references. Snapshot compilation checks all remaining requests
+  // against the reviewed graph, including imports the fast scan cannot identify.
+  const classicFactory =
+    scanOnly && /\.[jt]sx$/iu.test(file) && /\/\*\*\s*@jsxRuntime\s+classic\s*\*\//u.test(content);
+  return imports
+    .filter(
+      ({ path, kind }) =>
+        !classicFactory ||
+        kind !== "require-call" ||
+        (path !== "react" && path !== "react/jsx-dev-runtime") ||
+        content.includes(`"${path}"`) ||
+        content.includes(`'${path}'`) ||
+        content.includes(`\`${path}\``),
+    )
+    .map(({ path, kind }) => ({
+      specifier: path,
+      mode: kind === "require-call" || kind === "require-resolve" ? "require" : "import",
+    }));
 };
 
 export const isAuthorImportTerminal = (specifier: string, host: ReadonlySet<string>): boolean =>
