@@ -7,6 +7,8 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionCancelledError } from "@lando/sdk/errors";
 import { InteractionService, type SelectSpec } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { createSpec } from "../../src/cli/command-specs/templates.ts";
 import * as templateFiles from "../../src/cli/templates/files.ts";
@@ -65,6 +67,12 @@ const fixture = async () => {
               return service.prompt(spec);
             },
           }),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
+            ),
+          ),
           Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
           Effect.provideService(CliInvocation, {
             cwd,

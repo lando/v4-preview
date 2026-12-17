@@ -80,3 +80,22 @@ test("allows a cold first matching line past 20 seconds but keeps the later line
     ).pipe(Effect.provide(TestClock.layer())),
   );
 });
+
+test("host-only scenario children preserve Windows ACL launcher env vars and drop unrelated vars", () => {
+  const child = scenarioChild(["lando", "mcp"], {
+    cwd: process.cwd(),
+    env: {
+      SystemRoot: "C:\\Windows",
+      ProgramFiles: "C:\\Program Files",
+      PROGRAMFILES: "C:\\Program Files",
+      UNRELATED_SECRET: "should-not-pass",
+    },
+    mode: "host-only",
+  });
+  expect(child.env).toMatchObject({
+    SystemRoot: "C:\\Windows",
+    ProgramFiles: "C:\\Program Files",
+    PROGRAMFILES: "C:\\Program Files",
+  });
+  expect("UNRELATED_SECRET" in child.env).toBe(false);
+});

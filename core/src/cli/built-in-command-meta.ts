@@ -168,7 +168,11 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
   ),
 });
 
+const indexUrlFlag = () =>
+  Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
+
 const TEMPLATE_FLAGS = {
+  "index-url": indexUrlFlag(),
   add: Flags.boolean({ description: "Reserved for existing projects. Currently unsupported." }),
   name: Flags.string({ description: "Name the project instance." }),
   answer: Flags.string({ description: "Supply a question answer as key=value.", multiple: true }),
@@ -1857,7 +1861,8 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:list",
     namespace: "meta",
-    summary: "List bundled templates.",
+    summary: "List bundled and reviewed templates.",
+    flags: { "index-url": indexUrlFlag() },
     bootstrap: "plugins",
     topLevelAlias: ["templates", "templates:list"],
     aliases: ["templates", "templates:list"],
@@ -1866,7 +1871,8 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:describe",
     namespace: "meta",
-    summary: "Describe a bundled or local template and its questions.",
+    summary: "Describe a bundled, local, or reviewed template and its questions.",
+    flags: { "index-url": indexUrlFlag() },
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:describe"],

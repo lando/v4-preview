@@ -691,6 +691,7 @@ Flags:
 | `--answers` | Read string answers from a JSON file. |
 | `--describe` | Show the template questions without applying it. |
 | `--dry-run` | Plan the output files without writing them. |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
@@ -1661,7 +1662,7 @@ Flags:
 
 ## `lando meta:templates:describe`
 
-Describe a bundled or local template and its questions.
+Describe a bundled, local, or reviewed template and its questions.
 
 Aliases: `lando templates:describe`
 
@@ -1671,11 +1672,23 @@ Arguments:
 | --- | --- |
 | `template` | Bundled template ID or local template directory. |
 
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+
 ## `lando meta:templates:list`
 
-List bundled templates.
+List bundled and reviewed templates.
 
 Aliases: `lando templates`, `lando templates:list`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
 
 ## `lando meta:templates:validate`
 
@@ -1697,6 +1710,7 @@ Flags:
 | `--add` | Reserved for existing projects. Currently unsupported. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
