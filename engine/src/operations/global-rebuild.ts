@@ -48,6 +48,7 @@ import {
 import { DateTime, Effect, Schema } from "effect";
 import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
 import { selectPreparedProvider } from "../providers/prepared.ts";
+import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
 
@@ -147,7 +148,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
               timestamp: now(),
             }),
           ),
-        post: ({ builtPlan, servicesRebuilt }) =>
+        post: ({ servicesRebuilt }) =>
           events.publish(
             PostGlobalRebuildEvent.make({
               scope: "global",
@@ -203,6 +204,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
         const servicesRebuilt = startedServices(
           yield* collectObservedConnections(builtPlan, outcome.ready),
           applied.changes,
+          applied.artifacts,
         );
 
         return { builtPlan, servicesRebuilt, credentialChanges: applied.credentialChanges };
@@ -215,5 +217,5 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
       ...(credentialChanges === undefined ? {} : { credentialChanges }),
     };
   },
-  (effect, _options: GlobalRebuildOptions = {}) => withGlobalMutation(effect),
+  (effect, _options: GlobalRebuildOptions = {}) => withGlobalMutation(withArtifactOutcomes(effect)),
 );

@@ -4,8 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openLandoRuntime } from "@lando/core";
 import { ProviderId, ServiceName } from "@lando/core/schema";
-import { EventService, RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
+import {
+  EventService,
+  LandofileService,
+  RouterService,
+  RuntimeProvider,
+  RuntimeProviderRegistry,
+} from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { admitProjectEvents } from "@lando/engine/project-approval/events";
 import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
@@ -52,6 +59,13 @@ events:
     const result = await Effect.runPromise(
       Effect.scoped(
         openLandoRuntime({ plugins: { policy: "bundled-only", layers: providerLayers } }).pipe(
+          Effect.tap((runtime) =>
+            runtime.run(
+              Effect.flatMap(LandofileService, (service) => service.discover).pipe(
+                Effect.flatMap(admitProjectEvents),
+              ),
+            ),
+          ),
           Effect.flatMap((runtime) => runtime.app()),
           Effect.flatMap((app) => app.rebuild({ services: [ServiceName.make("cache")] })),
         ),
@@ -150,6 +164,13 @@ events:
     await Effect.runPromise(
       Effect.scoped(
         openLandoRuntime({ plugins: { policy: "bundled-only", layers: providerLayers } }).pipe(
+          Effect.tap((runtime) =>
+            runtime.run(
+              Effect.flatMap(LandofileService, (service) => service.discover).pipe(
+                Effect.flatMap(admitProjectEvents),
+              ),
+            ),
+          ),
           Effect.flatMap((runtime) => runtime.app()),
           Effect.flatMap((app) => app.start()),
         ),

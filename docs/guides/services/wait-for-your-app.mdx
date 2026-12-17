@@ -395,6 +395,7 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"host\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"test\",\\s*\"-f\",\\s*\".ready\"\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"intervalSeconds\":\\s*2" } }} />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>

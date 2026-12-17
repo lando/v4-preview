@@ -1,49 +1,94 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ProcessExecError } from "@lando/sdk/errors";
-import type { ProcessRunner } from "@lando/sdk/services";
-import { Effect, Stream } from "effect";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 import {
   discoverAuthorClosure,
   verifyAuthorClosure,
   withVerifiedAuthorEdges,
 } from "../src/author-dependency-closure.ts";
+import { scanAuthorImports } from "../src/author-imports.ts";
+import { prepareLandofileSource } from "../src/source.ts";
+import { readSourceFile } from "../src/source-file.ts";
 import { loadLandofileTs } from "../src/ts-loader.ts";
+import {
+  AuthorizeProjectTypeScript,
+  prepareTypeScriptApprovalContent,
+} from "../src/typescript-approval-content.ts";
+import {
+  type ApprovedTypeScriptEvaluation,
+  mintTypeScriptEvaluation,
+  pinTypeScriptEvaluationRoot,
+} from "../src/typescript-evaluation.ts";
 
-const runner: typeof ProcessRunner.Service = {
-  run: (options) =>
-    Effect.tryPromise({
-      try: async (signal) => {
-        const child = Bun.spawn([options.cmd, ...options.args], {
-          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-          ...(options.env === undefined ? {} : { env: options.env }),
-          stdin:
-            typeof options.stdin === "string"
-              ? new TextEncoder().encode(options.stdin)
-              : (options.stdin ?? "ignore"),
-          stdout: "pipe",
-          stderr: "pipe",
-          signal,
-        });
-        const [exitCode, stdout, stderr] = await Promise.all([
-          child.exited,
-          child.stdout.text(),
-          child.stderr.text(),
-        ]);
-        return { exitCode, stdout, stderr };
-      },
-      catch: () =>
-        new ProcessExecError({
-          cmd: options.cmd,
-          message: "Could not run the test child",
-          remediation: "Check the Bun executable",
+import { fixtureAuthorRunner as runner } from "./typescript-approval-fixture.ts";
+
+test("the low-level loader refuses unminted and mismatched snapshots before evaluation", async () => {
+  const root = await fixture({ ".lando.ts": "export default {};" });
+  const symbol = Symbol.for(`lando.test.snapshot-${crypto.randomUUID()}`);
+  let calls = 0;
+  Reflect.set(globalThis, symbol, () => calls++);
+  try {
+    const input = { appRoot: root, filePath: join(root, ".lando.ts"), content: "export default {};" };
+    const code = `Reflect.get(globalThis, Symbol.for(${JSON.stringify(Symbol.keyFor(symbol))}))(); export default {};`;
+    const fabricated = code as unknown as ApprovedTypeScriptEvaluation;
+    const real = await mintTypeScriptEvaluation(input, code, await pinTypeScriptEvaluationRoot(root));
+    const unminted = await Effect.runPromise(
+      Effect.flip(loadLandofileTs({ ...input, approvedSnapshot: fabricated })),
+    );
+    const mismatched = await Effect.runPromise(
+      Effect.flip(
+        loadLandofileTs({
+          ...input,
+          content: "export default { name: 'different-source' };",
+          approvedSnapshot: real,
         }),
-    }),
-  stream: () => Stream.empty,
-  streamWithExit: () => Stream.empty,
-};
+      ),
+    );
+    expect(unminted._tag).toBe("HostApprovalRequiredError");
+    expect(mismatched._tag).toBe("HostApprovalRequiredError");
+    expect(calls).toBe(0);
+    await Effect.runPromise(loadLandofileTs({ ...input, approvedSnapshot: real }));
+    expect(calls).toBe(1);
+    const suppliedVerifier = (() => Promise.resolve(true)) as unknown as Awaited<
+      ReturnType<typeof pinTypeScriptEvaluationRoot>
+    >;
+    await expect(mintTypeScriptEvaluation(input, code, suppliedVerifier)).rejects.toThrow();
+    const stale = await mintTypeScriptEvaluation(input, code, await pinTypeScriptEvaluationRoot(root));
+    const displaced = await fixture({});
+    await rename(root, join(displaced, "original"));
+    await mkdir(root);
+    const changedRoot = await Effect.runPromise(
+      Effect.flip(loadLandofileTs({ ...input, approvedSnapshot: stale })),
+    );
+    expect(changedRoot._tag).toBe("HostApprovalRequiredError");
+    expect(calls).toBe(1);
+  } finally {
+    Reflect.deleteProperty(globalThis, symbol);
+  }
+});
+
+test("pre-approval JSX discovery scans without transforming the source", () => {
+  const transform = spyOn(Bun.Transpiler.prototype, "transformSync").mockImplementation(() => {
+    throw new Error("Pre-approval discovery invoked the transformer");
+  });
+  try {
+    const imports = scanAuthorImports("fixture.tsx", 'import "./inert.ts"; export default <div />;', true);
+    expect(imports).toContainEqual({ specifier: "./inert.ts", mode: "import" });
+
+    const classic = "/** @jsxRuntime classic */\n/** @jsx make */\nexport default <div />;";
+    expect(scanAuthorImports("fixture.tsx", classic, true)).toEqual([]);
+    expect(scanAuthorImports("fixture.tsx", `${classic}\nrequire("react");`, true)).toContainEqual({
+      specifier: "react",
+      mode: "require",
+    });
+    expect(transform).not.toHaveBeenCalled();
+  } finally {
+    transform.mockRestore();
+  }
+});
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -138,11 +183,16 @@ test("replays both import and require branches of an installed nested package", 
     edge.mode === "require" ? { ...edge, target: join(branch, "import.js") } : edge,
   );
   const content = await Bun.file(filePath).text();
+  const approvedSnapshot = await mintTypeScriptEvaluation(
+    { filePath, appRoot: root, content },
+    "export default {};",
+    await pinTypeScriptEvaluationRoot(root),
+  );
   await expect(
     Effect.runPromise(
       withVerifiedAuthorEdges(
         { root, edges: wrong, tsLayers: [filePath] },
-        loadLandofileTs({ filePath, appRoot: root, content, contained: true }),
+        loadLandofileTs({ filePath, appRoot: root, content, contained: true, approvedSnapshot }),
       ),
     ),
   ).rejects.toMatchObject({ _tag: "LandofileSandboxError" });
@@ -261,4 +311,53 @@ test("rejects oversized inputs before scanning their bytes", async () => {
   const error = await Effect.runPromise(Effect.flip(discover(root)));
 
   expect(error).toMatchObject({ reason: "limit", metric: "bytes per input", limit, path: file });
+});
+
+test("TypeScript approval preparation identifies imports without evaluating either source", async () => {
+  const root = await fixture({
+    ".lando.ts": 'import "./settings.ts"; throw new Error("the evaluator must remain idle");',
+    "settings.ts": 'export const version = "first";',
+  });
+  const filePath = join(root, ".lando.ts");
+  const { digest } = await readSourceFile(filePath);
+  const prepare = prepareTypeScriptApprovalContent(root, [{ filePath, digest }], runner);
+  const before = await Effect.runPromise(prepare);
+  expect(before.canonicalRoot).toBe(root);
+  expect((await Effect.runPromise(prepare)).digest).toBe(before.digest);
+  await Bun.write(join(root, "settings.ts"), 'export const version = "second";');
+  expect((await Effect.runPromise(Effect.flip(before.verifyUnchanged))).reason).toBe("changed");
+  expect((await Effect.runPromise(prepare)).digest).not.toBe(before.digest);
+});
+
+test("project source loading preserves approval refusal and leaves declarative sources readable", async () => {
+  const root = await fixture({
+    ".lando.ts": 'throw new Error("the source evaluator must remain idle");',
+    ".lando.yml": "name: plain-project",
+  });
+  const typed = join(root, ".lando.ts");
+  const attempts: string[] = [];
+  const denied = new HostApprovalRequiredError({
+    appRoot: root,
+    items: [{ kind: "typescript", file: typed, path: [] }],
+    message: "Approval required.",
+    remediation: "Review project host access.",
+  });
+  const authorization = (appRoot: string, { filePath }: { readonly filePath: string }) => {
+    expect(appRoot).toBe(root);
+    attempts.push(filePath);
+    return Effect.fail(denied);
+  };
+  const result = await Effect.runPromise(
+    Effect.flip(
+      prepareLandofileSource(typed).pipe(Effect.provideService(AuthorizeProjectTypeScript, authorization)),
+    ),
+  );
+  expect(result).toBe(denied);
+  const yaml = await Effect.runPromise(
+    prepareLandofileSource(join(root, ".lando.yml")).pipe(
+      Effect.provideService(AuthorizeProjectTypeScript, authorization),
+    ),
+  );
+  expect(yaml.value).toEqual({ name: "plain-project" });
+  expect(attempts).toEqual([typed]);
 });

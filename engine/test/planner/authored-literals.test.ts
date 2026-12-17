@@ -20,6 +20,7 @@ import * as Registry from "../../src/plugins/registry.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
 const withRoot = async (run: (root: string) => Promise<void>) => {
@@ -60,6 +61,7 @@ const runPlan = (
         artifactBuild: true,
       });
     }).pipe(
+      Effect.provide(options.ts === true ? approvedTypeScriptFixture(root) : Layer.empty),
       Effect.provide(
         Planner.layer.pipe(
           Layer.provide(

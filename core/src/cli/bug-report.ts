@@ -3,7 +3,7 @@ import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
-import { RouterPortFailure, RouterPortHolder } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, RouterPortFailure, RouterPortHolder } from "@lando/sdk/errors";
 import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
 import {
   type FailureRole,
@@ -41,6 +41,7 @@ export interface BugReportEnvelope {
   readonly issues?: ReadonlyArray<ValidationIssue>;
   /** Structured members of an aggregate error, redacted; the text renderer uses the `failures` extra instead. */
   readonly failures?: ReadonlyArray<unknown>;
+  readonly items?: HostApprovalRequiredError["items"];
   /** Structured router port holders, redacted; the text renderer uses the `holders` extra instead. */
   readonly holders?: ReadonlyArray<RouterPortHolder>;
   /** Structured router port failure reasons, redacted; the text renderer uses the `portReasons` extra instead. */
@@ -198,6 +199,16 @@ const diagnosticFields = (
     } else if (key === "issues") {
       const text = description.ownIssueLines.join("\n");
       if (text) out.push([key, `\n${text}`]);
+    } else if (
+      key === "items" &&
+      error._tag === "HostApprovalRequiredError" &&
+      Schema.is(HostApprovalRequiredError.fields.items)(value)
+    ) {
+      const entries = value.map(({ kind, file, path }) => {
+        const location = path.length === 0 ? file : `${file}#${formatDiagnosticPath(path)}`;
+        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}`;
+      });
+      push(key, `\n${entries.join("\n")}`);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
       const ports = [...new Set(value.listening.map((binding) => binding.port))];
       push(
@@ -259,6 +270,7 @@ export const renderJsonBugReport = (envelope: BugReportEnvelope): string => {
       ([key]) =>
         key !== "issues" &&
         key !== "failures" &&
+        !(key === "items" && envelope.items !== undefined) &&
         !(key === "holders" && envelope.holders !== undefined) &&
         !(key === "portReasons" && envelope.portReasons !== undefined),
     ),
@@ -377,6 +389,11 @@ export const buildBugReport = (input: {
     }
   }
   const diagnostics = [error, ...causes];
+  const items = diagnostics
+    .map((diagnostic) =>
+      diagnostic._tag === "HostApprovalRequiredError" ? redactor.redactValue(diagnostic.items) : undefined,
+    )
+    .find(Schema.is(HostApprovalRequiredError.fields.items));
   const holders = diagnostics
     .map((diagnostic) => redactedRouterPortHolders(diagnostic.holders, redactor))
     .find((value) => value !== undefined);
@@ -440,6 +457,7 @@ export const buildBugReport = (input: {
       ? {}
       : { issues: Schema.decodeUnknownSync(Schema.Array(ValidationIssue))(redactor.redactValue(issues)) }),
     ...(Array.isArray(failures) && failures.length > 0 ? { failures } : {}),
+    ...(items === undefined ? {} : { items }),
     ...(holders === undefined ? {} : { holders }),
     ...(portReasons === undefined ? {} : { portReasons }),
     extra,

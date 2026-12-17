@@ -62,7 +62,7 @@ test.each([
   "runs $name through a silent implicit rebuild despite a broken script",
   async ({ name, output }) => {
     await withApp(async (_root, call) => {
-      const result = await call([name, "--format=json"]);
+      const result = await call(["--trust-project", name, "--format=json"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, result: { stdout: output }, warnings: [] });
     });
@@ -90,7 +90,7 @@ test(
   "a broken script added after the index was built answers as its own command",
   async () => {
     await withApp(async (root, call) => {
-      expect((await call(["ping", "--format=json"])).exitCode).toBe(0);
+      expect((await call(["--trust-project", "ping", "--format=json"])).exitCode).toBe(0);
       await writeFile(join(root, ".lando/scripts/late.bun.sh"), "echo late\n");
       for (const argv of [["late"], ["late", "--help"], ["help", "late"]]) {
         const result = await call([...argv, "--format=json"]);
@@ -109,7 +109,7 @@ test(
   "help refuses a healthy script once a collision appears after indexing",
   async () => {
     await withApp(async (root, call) => {
-      expect((await call(["good", "--format=json"])).exitCode).toBe(0);
+      expect((await call(["--trust-project", "good", "--format=json"])).exitCode).toBe(0);
       await writeFile(join(root, ".lando/scripts/good-.bun.sh"), "# ---\n# desc: Twin\n# ---\necho twin\n");
       for (const argv of [["good"], ["good", "--help"], ["help", "good"]]) {
         const result = await call([...argv, "--format=json"]);
@@ -149,7 +149,7 @@ test(
     await withApp(async (root, call) => {
       await call(["app:cache:refresh", "--format=json"]);
       await writeFile(join(root, ".lando/scripts/bad.bun.sh"), "# ---\n# ---\necho fixed\n");
-      const result = await call(["bad", "--format=json"]);
+      const result = await call(["--trust-project", "bad", "--format=json"]);
       expect(result.exitCode).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, result: { stdout: "fixed\n" } });
     });
@@ -180,7 +180,7 @@ test(
     await withApp(async (root, call) => {
       await writeFile(join(root, ".lando/scripts/ping.bun.sh"), "broken\n");
       await writeFile(join(root, ".lando/scripts/PING.bun.sh"), "also broken\n");
-      const result = await call(["ping", "--format=json"]);
+      const result = await call(["--trust-project", "ping", "--format=json"]);
       expect(result.exitCode).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, result: { stdout: "landofile-ok\n" } });
     });
@@ -196,7 +196,7 @@ test(
         join(root, ".lando.yml"),
         "name: script-isolation\ntooling:\n  ping:\n    service: :host\n    cmd: echo should-not-run\nevents:\n  pre-ping:\n    - task: bad\n",
       );
-      const result = await call(["ping", "--format=json"]);
+      const result = await call(["--trust-project", "ping", "--format=json"]);
       expect(result.exitCode).toBe(1);
       expect(result.stdout).not.toContain("should-not-run");
       expect(JSON.parse(result.stdout)).toMatchObject({

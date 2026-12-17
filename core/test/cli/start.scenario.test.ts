@@ -391,7 +391,7 @@ const unusedGlobalServicesLayer = Layer.mergeAll(
   Layer.succeed(
     BuildOrchestrator,
     BuildOrchestrator.of({
-      build: (appPlan) => Effect.succeed(appPlan),
+      build: (appPlan) => Effect.succeed({ plan: appPlan, artifacts: new Map() }),
       buildApp: () => Effect.void,
     }),
   ),
@@ -796,7 +796,7 @@ const makeStartLayer = (
         build: (appPlan) =>
           Effect.sync(() => {
             if (appPlan.id !== "global") buildOrder.push("artifact");
-          }).pipe(Effect.as(appPlan)),
+          }).pipe(Effect.as({ plan: appPlan, artifacts: new Map() })),
         buildApp: () =>
           Effect.sync(() => void buildOrder.push("app")).pipe(
             Effect.andThen(options.buildAppEffect ?? Effect.void),
@@ -1085,7 +1085,7 @@ const makeAutoStartLayer = async (options: {
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (appPlan) => Effect.succeed(appPlan),
+        build: (appPlan) => Effect.succeed({ plan: appPlan, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),

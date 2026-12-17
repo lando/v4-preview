@@ -243,6 +243,7 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
       <UseFixture name="project-script" />
     </Step>
     <Step name="capture-script-json">
+      <Run command="lando app:trust --format=json" />
       <Run command="lando stamp abc1234 --format=json" />
       <Verify command="lando stamp abc1234 --format=json" expect={{ stdout: { regex: "\"exitCode\":\\s*0.*\"stdout\":\\s*\"stamped abc1234" } }} />
     </Step>

@@ -109,6 +109,8 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled host execution"
       join(app, ".lando/scripts/host-script.bun.sh"),
       `# ---\n# desc: Inspect native host execution\n# ---\n${hostDirectoryProbe}\n`,
     );
+    const consent = await runCli(["app:trust", "--format=json"]);
+    expect(consent.exitCode, consent.stderr + consent.stdout).toBe(0);
     const refresh = await runCli(["app:cache:refresh", "--format=json"]);
     expect(refresh.exitCode, refresh.stderr + refresh.stdout).toBe(0);
   }, 60_000);

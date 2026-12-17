@@ -78,7 +78,7 @@ for (const providerId of ["lando", "docker", "custom-runtime"]) {
             build: (appPlan) =>
               Effect.sync(() => {
                 trace.push("build");
-                return appPlan;
+                return { plan: appPlan, artifacts: new Map() };
               }),
             buildApp: () =>
               Effect.sync(() => {

@@ -14,6 +14,7 @@
   "landofileServiceErrorTags": [
     "ComposeKeyRejectedError",
     "ConfigExpressionError",
+    "HostApprovalRequiredError",
     "Lando3LandofileDetected",
     "LandofileDialectMixError",
     "LandofileFormConflictError",
@@ -140,7 +141,7 @@
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
-      "build:<P extends AppPlanBase>(plan:P,options?:BuildOptions) => Effect.Effect<P,BuildError>",
+      "build:<P extends AppPlanBase>(plan:P,options?:BuildOptions) => Effect.Effect<BuiltPlan<P>,BuildError>",
       "buildApp:<P extends AppPlanBase>(plan:P,options?:BuildAppOptions) => Effect.Effect<void,BuildAppError>"
     ],
     "CacheService": [
@@ -520,7 +521,7 @@
       "schemes?:ReadonlyArray<string>"
     ],
     "ServiceReadiness": [
-      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError>"
+      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError>"
     ],
     "ShellRunner": [
       "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
@@ -846,6 +847,7 @@
       "HealthcheckError",
       "HealthcheckTargetUnsupportedError",
       "HealthcheckTimeoutError",
+      "HostApprovalRequiredError",
       "HostChangeConsentRequiredError",
       "HostChangeContractError",
       "HostChangeDeclinedError",

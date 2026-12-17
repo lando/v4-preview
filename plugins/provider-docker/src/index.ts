@@ -58,6 +58,7 @@ import {
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Layer, Result, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { AGENT_RELAY_IMAGE, makeDockerDesktopAgentSocketBridge } from "./agent-socket-relay.ts";
 import {
@@ -455,7 +456,7 @@ const makeRuntimeProviderWithContext = (
     return {
       id: PROVIDER_ID,
       displayName: "Docker Runtime Provider",
-      version: "0.0.0",
+      version: packageJson.version,
       platform,
       runtimeIdentity: resolvedDockerHost,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
@@ -489,10 +490,10 @@ const makeRuntimeProviderWithContext = (
           const runtime =
             typeof info === "object" && info !== null ? Reflect.get(info, "ServerVersion") : undefined;
           return typeof runtime === "string" && runtime.length > 0
-            ? { provider: "0.0.0", runtime }
-            : { provider: "0.0.0" };
+            ? { provider: packageJson.version, runtime }
+            : { provider: packageJson.version };
         }),
-        Effect.catch(() => Effect.succeed({ provider: "0.0.0" })),
+        Effect.catch(() => Effect.succeed({ provider: packageJson.version })),
       ),
       ...assembled.operations,
       list: makeAppliedPlanServiceList({
@@ -518,7 +519,7 @@ export const layerDefault = layer();
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Reference Docker RuntimeProvider implementation.",

@@ -8,7 +8,7 @@
  * plugin layers. No layer composition happens here.
  */
 
-import { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import { type HostApprovalRequiredError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import {
   EmbeddingPluginPolicy,
   type GlobalConfig,
@@ -96,6 +96,15 @@ export const resolveRuntimeLogging = (
   return { loggerMode: "pretty", logLevel, structured };
 };
 
+/** The host receives verified source locations, with no authored command text or secrets. */
+export type HostProjectApproval = (
+  request: Pick<HostApprovalRequiredError, "appRoot" | "items">,
+) => boolean | Promise<boolean>;
+
+const HostProjectApproval = Schema.declare<HostProjectApproval>(
+  (input): input is HostProjectApproval => typeof input === "function",
+);
+
 /** Runtime options bag. */
 export const LandoRuntimeOptions = Schema.Struct({
   /** Bootstrap depth. Default `"app"` for embedding. */
@@ -120,6 +129,8 @@ export const LandoRuntimeOptions = Schema.Struct({
   telemetry: Schema.optionalKey(Schema.Boolean),
   /** Default prompt interactivity. Library mode defaults to `non-interactive`. */
   interaction: Schema.optionalKey(Schema.Literals(["auto", "interactive", "non-interactive"])),
+  /** Optional decision callback for project host access. */
+  projectHostApproval: Schema.optionalKey(HostProjectApproval),
   /** Cache root override. Defaults to `<userCacheRoot>/lando`. */
   cacheRoot: Schema.optionalKey(Schema.String),
   /** Signal handling: the host owns SIGINT/SIGTERM by default. Set true to install the same handler the CLI uses. */

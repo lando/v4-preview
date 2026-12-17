@@ -12,7 +12,7 @@ import { Effect } from "effect";
 import { adminerPlugin } from "./_adminer-plugin.ts";
 import { UNSUPPORTED_LAUNCHER_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import { serviceFeatureApply, serviceTypeResolve } from "./_feature-helpers.ts";
-import { landoImageFilesBuildStep } from "./_image-files.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
 import {
   assertListenerConfig,
   launcherAuthority,
@@ -66,14 +66,7 @@ export const adminerServiceFeature: ServiceFeatureDefinition = {
       ctx.setListenerAuthority(launcherAuthority(ADMINER_LISTENER, port));
     }
     applyAuthoredProcessFields(ctx);
-    ctx.addBuildStep(
-      landoImageFilesBuildStep(FEATURE_ID, [
-        {
-          path: PLUGIN_PATH,
-          content: adminerPlugin,
-        },
-      ]),
-    );
+    addInlineFileMounts(ctx, [{ target: PLUGIN_PATH, content: adminerPlugin }]);
   }),
 };
 

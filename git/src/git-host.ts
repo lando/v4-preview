@@ -13,7 +13,17 @@ import { gitRefCandidates, isLiteralGitRef } from "./ref.ts";
 import { gitRepositorySelectors } from "./repository-request.ts";
 import { GitTransportError, gitProcessFailure } from "./transport-error.ts";
 
-export type GitInput = { readonly url: string; readonly ref?: string; readonly signal?: AbortSignal };
+export type GitHostAccessApproval = (input: {
+  readonly url: string;
+  readonly authentication: "ssh" | "https-challenge";
+}) => Promise<void>;
+
+export type GitInput = {
+  readonly url: string;
+  readonly ref?: string;
+  readonly signal?: AbortSignal;
+  readonly authorizeHostAccess?: GitHostAccessApproval;
+};
 
 /** Lets one run of host Git use the user's stored credentials for an HTTPS origin that challenged. */
 type CredentialHelper = { readonly credentialHelper?: true };
@@ -41,7 +51,7 @@ export const requireLiteralRef = (input: GitInput): void => {
  * the same list to redirects. Remote-helper syntax such as `ext::` names none and never
  * reaches Git.
  */
-const gitProtocols = (url: string): string | undefined => {
+export const gitProtocols = (url: string): string | undefined => {
   const scheme = /^([a-z][a-z\d+.-]*):\/\//iu.exec(url)?.[1]?.toLowerCase();
   switch (scheme) {
     case undefined:
@@ -149,6 +159,18 @@ export const makeHostGitTransport = (
       return result.stdout.trim();
     };
   };
+  const verifySshRepository = async (input: GitInput, run: GitRun, local: readonly string[]) => {
+    if (input.authorizeHostAccess === undefined || gitProtocols(input.url) !== "ssh") return;
+    const expanded = await run([...local, "ls-remote", "--get-url", "--", input.url]);
+    if (gitProtocols(expanded) !== "ssh")
+      throw new GitTransportError({
+        kind: "auth",
+        source: displaySource(input.url),
+        message: "Host Git rewrites this source to a different protocol.",
+        remediation: "Use the repository's canonical SSH URL.",
+      });
+    if (expanded !== input.url) await input.authorizeHostAccess({ url: expanded, authentication: "ssh" });
+  };
   return {
     resolve: async (input) => {
       const run = command(input);
@@ -157,7 +179,19 @@ export const makeHostGitTransport = (
       const patterns = names.flatMap((name) => [name, `${name}^{}`]);
       const args = ["ls-remote", "--", input.url, ...patterns];
       const output = await withGitTrust(input.url, options, async (projection) => {
-        if (input.credentialHelper !== true) return run(args, projection);
+        if (input.credentialHelper !== true) {
+          if (input.authorizeHostAccess === undefined || gitProtocols(input.url) !== "ssh")
+            return run(args, projection);
+          const temp = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
+          try {
+            const local = ["--git-dir", join(temp, ".git")];
+            await run([...local, "init", "-q", "--template="]);
+            await verifySshRepository(input, run, local);
+            return await run([...local, ...args], projection);
+          } finally {
+            await rm(temp, { recursive: true, force: true });
+          }
+        }
         const temp = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
         try {
           // Scope config discovery to this operation, not the caller's current project.
@@ -191,6 +225,7 @@ export const makeHostGitTransport = (
       }
       const local = [...location, "-c", `core.hooksPath=${join(gitdir, "lando-no-hooks")}`];
       const args = ["fetch", "-q", "--depth", "1", "--no-tags", "--", url, ref ?? "HEAD"];
+      if (input.credentialHelper !== true) await verifySshRepository(input, run, local);
       await withGitTrust(url, options, (projection) =>
         input.credentialHelper !== true
           ? run([...local, ...args], projection)

@@ -1,7 +1,7 @@
 {
   "name": "@lando/landofile",
   "description": "Private Landofile implementation for Lando runtimes.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",
@@ -75,6 +75,7 @@
     "./tooling-include-entries": "./src/tooling-include-entries.ts",
     "./tooling-includes": "./src/tooling-includes.ts",
     "./ts-loader": "./src/ts-loader.ts",
+    "./typescript-approval-content": "./src/typescript-approval-content.ts",
     "./version-constraint": "./src/version-constraint.ts",
     "./validation": "./src/validation.ts"
   },

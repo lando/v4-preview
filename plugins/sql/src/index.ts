@@ -1,12 +1,13 @@
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import packageJson from "../package.json";
 
 export const PLUGIN_NAME = "@lando/sql" as const;
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Bundled database import, export, snapshot, restore, and reset commands.",

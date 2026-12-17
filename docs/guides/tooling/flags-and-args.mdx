@@ -572,6 +572,7 @@ For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. Fr
   <Scenario id="raw-help-forwarding" render={false} reason="A wrapper owns every flag after its name; an undeclared plain task leaves Lando its flags and help">
     <Step name="prepare-forwarding">
       <UseFixture name="help-forwarding" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="show-task-help">
       <Verify command="lando plain --help --format=json" expect={{ stdout: { regex: "app:plain" } }} />
@@ -707,6 +708,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="declared-flag-shares-a-lando-flag-name" render={false} reason="Proves each row of the table in the section on flag names Lando also has">
     <Step name="prepare-shared-flag-names">
       <UseFixture name="shared-flag-names" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="declared-flags-go-to-the-task">
       <Verify command="lando --format=json summary --verbose" expect={{ stdout: { regex: "\"command\":\"app:summary\"[\\s\\S]*\"stdout\":\"verbose=true format=none\\\\n\"" } }} />
@@ -723,6 +725,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="ask-for-a-missing-value" render>
     <Step name="scaffold-prompts">
       <UseFixture name="prompt-demo" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-without-a-terminal">
       <Verify command="lando word --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=bird\\\\n\"" } }} />
@@ -749,6 +752,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="run-with-flag-alias-and-positional" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
+      <Run command="lando app:trust --format=json" />
       <Run command="lando start" />
     </Step>
     <Step name="greet-help">
@@ -852,6 +856,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="compute-var-with-sh" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-pkg-version">
       <Verify command="lando pkg-version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"version 1\\.4\\.2\\\\n\"" } }} />
@@ -888,6 +893,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
   <Scenario id="isolate-malformed-task" render>
     <Step name="scaffold-malformed-task">
       <UseFixture name="malformed-task" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-healthy-task">
       <Verify command="lando hello --format=json" expect={{ stdout: { regex: "healthy-task", not: { regex: "LANDO_TOOLING_INVALID" } } }} />
@@ -900,7 +906,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Verify command="lando broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\}" } }} />
     </Step>
     <Step name="lint-names-the-rule-and-skips-disabled">
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"reason\":\\s*\"alias-collision\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"broken\"", not: { regex: "\"tooling\",\\s*\"retired\"" } } }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expectExit={1} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"hello\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"retired\",\"cmd\"]},{\"rule\":\"landofile.tooling\",\"reason\":\"alias-collision\",\"severity\":\"error\",\"path\":[\"tooling\",\"broken\",\"flags\",\"note\",\"alias\"]}]\n" }} />
     </Step>
     <Step name="refuse-malformed-task-help">
       <Run command="lando broken --help --format=json" expectExit={1} />

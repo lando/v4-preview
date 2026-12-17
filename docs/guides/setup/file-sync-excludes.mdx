@@ -281,6 +281,7 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
     </Step>
     <Step name="read-on-the-host">
       <Verify file="vendor-on-host/vendor/acme/marker.txt" expect={{ regex: "^from-service\\s*$" }} />
+      <Run command="lando app:trust --format=json" />
       <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
     </Step>
     <Step name="cleanup">

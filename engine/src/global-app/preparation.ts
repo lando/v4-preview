@@ -2,6 +2,7 @@ import { withAppRootProvenance } from "@lando/landofile/provenance";
 import { ProviderId } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { pinManagedGlobalRoot } from "../project-approval/global-defaults.ts";
 import {
   type GlobalResolution,
   assertEffectiveGlobalServices,
@@ -38,6 +39,7 @@ export const prepareGlobalConfiguration = Effect.fn("GlobalApp.prepareConfigurat
     resolution: GlobalResolution,
     services?: ReadonlyArray<string>,
   ) {
+    const rootPin = yield* pinManagedGlobalRoot(paths.root, true);
     const content = renderGlobalDist(resolution.composableServices);
     const replacement = yield* acquireLandofileReplacement(
       { appRoot: paths.root, targetFile: paths.distLandofile, content },
@@ -74,6 +76,7 @@ export const prepareGlobalConfiguration = Effect.fn("GlobalApp.prepareConfigurat
       paths,
       content,
       resolution: effective,
+      rootPin,
       landofile: admitted,
       verify: replacement.verify,
       publishIncludes: replacement.publishIncludes,

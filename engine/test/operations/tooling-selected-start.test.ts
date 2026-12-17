@@ -20,6 +20,7 @@ import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { recoveryHarness, target as recoveryTarget } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -162,6 +163,7 @@ const run = (
         ...shell,
         exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       })),
+      Effect.provide(approvedToolingFixture(appPlan.root)),
       Effect.provide(f.layer),
       Effect.result,
     ),

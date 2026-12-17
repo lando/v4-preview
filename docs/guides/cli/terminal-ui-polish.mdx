@@ -61,7 +61,7 @@ The CLI resolves the mode once and carries it as `RendererNarrationIO.colorMode`
 
 Under `never`, the task tree, notices, result summaries, OSC 8 hyperlinks, help, and interactive prompts drop every foreground and background color. Bold, dim, and default-color resets may stay, and the glyphs, text, and layout must match the colored frame once escape sequences are stripped. That is why status is never color-only. `TERM=dumb` also omits the terminal stream, so the tree falls back to one line per event. Tool payload bytes pass through untouched.
 
-Painters take a palette from `@lando/renderer/palette` as a required argument, so a new call site cannot forget the mode. Only the public summary facades keep a default. The shared renderer contract suite fails any renderer whose narration emits color while its IO reports `colorMode: "never"`. Prompts receive the fact through `loadInteractivePromptDriver({ noColor })` and use default foreground and background intents. The `▶` selection marker carries state, inline confirmations stay plain text, and the driver suppresses OpenTUI's cursor-color (OSC 12) writes.
+Painters take a palette from `@lando/renderer/palette` as a required argument, so a new call site cannot forget the mode. Only the public summary facades keep a default. The shared renderer contract suite fails any renderer whose narration emits color while its IO reports `colorMode: "never"`. Prompts receive the fact through `loadInteractivePromptDriver({ noColor })` and use default foreground and background intents. The `▶` selection marker and `▬` tab underline carry state, standalone contextual confirmations stay inline as plain text, and the driver suppresses OpenTUI's cursor-color (OSC 12) writes.
 
 ### Color force
 
@@ -114,6 +114,7 @@ Only the outer invocation (`parentInvocationId` absent) may publish one success 
   <Scenario id="tree-start-declares-child-labels" render={false} reason="A task tree declares each child label before the child starts">
     <Step name="declare-labelled-children">
       <UseFixture name="task-tree-labels" />
+      <Run command="lando app:trust --format=json" />
       <Verify command="lando gen --renderer=verbose" expect={{ stdout: "done\n", stderr: { regex: ".id.:.tooling:app:gen:exec.,.label.:.executing." } }} />
     </Step>
     <Step name="cleanup-labelled-children">

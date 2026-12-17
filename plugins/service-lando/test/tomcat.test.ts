@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { composeService } from "@lando/engine/services/feature";
-import { LandofileShape, ProviderId, ServiceName, TomcatServiceConfig } from "@lando/sdk/schema";
+import {
+  LandofileShape,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+  TomcatServiceConfig,
+} from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
@@ -8,6 +14,8 @@ import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
 import {
   TOMCAT_FEATURE_ID,
+  TOMCAT_ROOT_CONTEXT_PATH,
+  TOMCAT_SERVER_XML_PATH,
   tomcat10ServiceType,
   tomcat11ServiceType,
   tomcat9ServiceType,
@@ -15,6 +23,7 @@ import {
   tomcatServiceType,
 } from "../src/services/tomcat.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { buildStepsOf } from "./support/error-pages.ts";
 
 const metadata = {
   resolvedAt: "2026-08-19T00:00:00Z",
@@ -23,19 +32,6 @@ const metadata = {
 };
 
 const featureOverrides = new Map([[TOMCAT_FEATURE_ID, tomcatServiceFeature]]);
-const BuildSteps = Schema.Struct({
-  buildSteps: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        phase: Schema.String,
-        user: Schema.optionalKey(Schema.String),
-        command: Schema.Unknown,
-      }),
-    ),
-  ),
-});
-
 const serviceConfig = (serviceDefinition: Record<string, unknown>) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "myapp",
@@ -56,6 +52,9 @@ const planTomcatService = async (serviceType: ServiceType, serviceDefinition: Re
     metadata,
     featureOverrides,
   });
+
+const inlineMountTargets = (plan: ServicePlan): ReadonlyArray<string> =>
+  plan.mounts.filter((mount) => mount.type === "inline").map((mount) => mount.target);
 
 const resolveTomcatService = (serviceType: ServiceType, serviceDefinition: Record<string, unknown>) =>
   Effect.runPromise(
@@ -124,10 +123,14 @@ describe("tomcat ServiceType", () => {
         ]);
         expect(String(serviceAppMount(plan)?.target)).toBe("/app");
         expect(
-          plan.mounts.filter(
-            (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-          ),
-        ).toEqual([]);
+          plan.mounts
+            .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+            .map((mount) => [mount.type, String(mount.target)]),
+        ).toEqual([
+          ["inline", TOMCAT_SERVER_XML_PATH],
+          ["inline", TOMCAT_ROOT_CONTEXT_PATH],
+        ]);
+        expect(buildStepsOf(plan)).toEqual([]);
         expect(plan.environment.LANDO_APP_ROOT).toBe("/app");
         expect(plan.environment.LANDO_PROJECT_MOUNT).toBe("/app");
         expect(plan.environment.LANDO_WEBROOT).toBe("/app");
@@ -187,46 +190,6 @@ describe("tomcat ServiceType", () => {
     });
   });
 
-  test.each([
-    [{}, "/app"],
-    [{ webroot: "target/myapp" }, "/app/target/myapp"],
-    [{ appMount: { target: "/site" } }, "/site"],
-    [{ webroot: "/srv/www" }, "/srv/www"],
-    [{ command: ["catalina.sh", "jpda", "run"] }, "/app"],
-    [{ appMount: false, webroot: "/srv/www" }, "/srv/www"],
-  ])("writes the ROOT context for %j", async (definition, docBase) => {
-    // Given: a Tomcat service using the catalog image.
-    // When: its runtime plan is composed.
-    const plan = await planTomcatService(tomcatServiceType, { type: "tomcat", ...definition });
-    // Then: the build configures ROOT without replacing the server configuration or command.
-    const features = Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]);
-    const step = (features.buildSteps ?? []).find(({ id }) => id === "service-lando.tomcat:root-context");
-    const command = Schema.decodeUnknownSync(Schema.Array(Schema.String))(step?.command).join(" ");
-    expect(step).toMatchObject({ phase: "build", user: "root" });
-    expect(command).toContain(`<Context docBase="${docBase}"/>`);
-    expect(command).toContain("/conf/Catalina/localhost");
-    expect(command).toContain("ROOT.xml");
-    expect(command).not.toContain("server.xml");
-    if ("appMount" in definition && definition.appMount === false) {
-      expect(plan.environment.LANDO_WEBROOT).toBeUndefined();
-    } else {
-      expect(plan.environment.LANDO_WEBROOT).toBe(docBase);
-    }
-    if ("command" in definition) expect(plan.command).toEqual(definition.command);
-  });
-
-  test("leaves configuration in an authored custom image untouched", async () => {
-    // Given: an image outside the catalog.
-    // When: its Tomcat service is planned.
-    const plan = await planTomcatService(tomcatServiceType, { type: "tomcat", image: "acme/tomcat:custom" });
-    // Then: Lando does not assume ownership of the image's configuration.
-    expect(plan.extensions["@lando/core/service-features"]).not.toMatchObject({
-      buildSteps: expect.arrayContaining([
-        expect.objectContaining({ id: "service-lando.tomcat:root-context" }),
-      ]),
-    });
-  });
-
   test.each([{ image: "acme/tomcat:custom" }, { build: { context: "." } }])(
     "plans %j without an app mount or webroot",
     async (definition) => {
@@ -237,10 +200,10 @@ describe("tomcat ServiceType", () => {
         appMount: false,
         ...definition,
       });
-      // Then: Lando neither exports a webroot nor writes Tomcat configuration into the image.
+      // Then: Lando neither exports a webroot nor writes Tomcat configuration.
       expect(plan.environment.LANDO_WEBROOT).toBeUndefined();
-      const features = Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]);
-      expect((features.buildSteps ?? []).filter(({ id }) => id.startsWith("service-lando.tomcat:"))).toEqual(
+      expect(inlineMountTargets(plan)).toEqual([]);
+      expect(buildStepsOf(plan).filter(({ id }) => id?.startsWith("service-lando.tomcat:") === true)).toEqual(
         [],
       );
     },
@@ -266,20 +229,6 @@ describe("tomcat ServiceType", () => {
     await expect(
       resolveTomcatService(tomcatServiceType, { type: "tomcat", webroot: "../x" }),
     ).rejects.toThrow("tomcat webroot ../x leaves the app mount (/app).");
-  });
-
-  test("configures ROOT when the catalog image is explicitly authored", async () => {
-    // Given / When: an explicitly authored image equal to the selected catalog image.
-    const plan = await planTomcatService(tomcat10ServiceType, {
-      type: "tomcat:10",
-      image: TOMCAT_CATALOG["10"].image,
-    });
-    // Then: the image retains Lando-owned configuration.
-    expect(plan.extensions["@lando/core/service-features"]).toMatchObject({
-      buildSteps: expect.arrayContaining([
-        expect.objectContaining({ id: "service-lando.tomcat:root-context" }),
-      ]),
-    });
   });
 });
 

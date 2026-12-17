@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { Effect, Exit, type Layer, Schema } from "effect";
-
 import {
   appConfigEdit,
   appConfigSet,
@@ -14,6 +13,7 @@ import {
 } from "../../../src/cli/commands/app-config.ts";
 import type { EditorRunner } from "../../../src/recipes/prompts/editor-command.ts";
 import { appConfigWriteTestLayer } from "../../_support/landofile-layer.ts";
+import { approvedTypeScriptFixtureLayer } from "../../_support/project-approval.ts";
 
 let dir = "";
 const landofilePath = (): string => join(dir, ".lando.yml");
@@ -310,7 +310,10 @@ describe("app config canonical write target", () => {
     ] as const;
     for (const [file, content] of layers) await writeFile(join(dir, file), content, "utf8");
 
-    const result = await run(appConfigSet({ subcommand: "set", key: "name", value: "canonical", cwd: dir }));
+    const set = appConfigSet({ subcommand: "set", key: "name", value: "canonical", cwd: dir });
+    expect(await run(Effect.flip(set))).toMatchObject({ _tag: "HostApprovalRequiredError" });
+    expect(await Bun.file(landofilePath()).exists()).toBe(false);
+    const result = await run(set.pipe(Effect.provide(approvedTypeScriptFixtureLayer(dir))));
 
     expect(result.filePath).toBe(landofilePath());
     expect(await readLandofile()).toContain("name: canonical");

@@ -15,6 +15,7 @@ import * as CommandRegistryLayer from "@lando/engine/services/command-registry";
 import { Effect, Layer } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 
 const writeScript = async (appRoot: string, relativePath: string, contents: string): Promise<void> => {
   const target = join(appRoot, ".lando", "scripts", relativePath);
@@ -48,9 +49,12 @@ const withTempCacheRoot = async <T>(run: (cacheRoot: string) => Promise<T>): Pro
 
 const registryLayer = Layer.provide(CommandRegistryLayer.layer, TestLandofileServiceLayer.layer);
 
-const listFromLive = () =>
+const listFromLive = (approvedRoot?: string) =>
   Effect.runPromise(
-    Effect.flatMap(CommandRegistry, (registry) => registry.list).pipe(Effect.provide(registryLayer)),
+    Effect.flatMap(CommandRegistry, (registry) => registry.list).pipe(
+      Effect.provide(registryLayer),
+      Effect.provide(approvedRoot === undefined ? Layer.empty : approvedTypeScriptFixtureLayer(approvedRoot)),
+    ),
   );
 
 const listFromBootstrap = () =>
@@ -340,11 +344,11 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           process.chdir(dir);
           process.env[envKey] = "first";
 
-          const cold = await listFromLive();
+          const cold = await listFromLive(dir);
           expect(cold.map((command) => command.id)).toEqual(["app:first"]);
 
           process.env[envKey] = "second";
-          const rebuilt = await listFromLive();
+          const rebuilt = await listFromLive(dir);
           expect(rebuilt.map((command) => command.id)).toEqual(["app:second"]);
 
           const freshAfterRead = await Effect.runPromise(

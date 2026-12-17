@@ -32,6 +32,7 @@ import {
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../interaction/service";
+import { getInteractionServiceOverride } from "../interaction/testing-override";
 import {
   makeGenerationAppBootstrapLayer,
   makeGenerationHostBootstrapLayer,
@@ -190,6 +191,21 @@ export const prepareRuntime = (
       pluginManifests: pluginPolicy.manifests,
       externalImports: pluginPolicy.externalImports,
       cwd: capturedCwd,
+      ...(decoded.success.projectHostApproval === undefined
+        ? {}
+        : { projectHostApproval: decoded.success.projectHostApproval }),
+      ...(invocation.reserveProjectApprovalPrompt === undefined
+        ? {}
+        : { reserveProjectApprovalPrompt: invocation.reserveProjectApprovalPrompt }),
+      ...(invocation.explicitlyTrustedProjectRoot === undefined
+        ? {}
+        : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      ...(invocation.projectApprovalRootPin === undefined
+        ? {}
+        : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
+      ...(invocation.observeProjectApprovalWrite === undefined
+        ? {}
+        : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
       configInputs:
         snapshot === undefined
           ? requested
@@ -210,10 +226,11 @@ export const prepareRuntime = (
 export const interactionServiceFor = (options: LandoRuntimeOptions) =>
   Layer.succeed(
     InteractionServiceTag,
-    makeInteractionService({
-      defaultMode: options.interaction ?? "non-interactive",
-      resolveDriver: makeDefaultResolveInteractionDriver(),
-    }),
+    getInteractionServiceOverride() ??
+      makeInteractionService({
+        defaultMode: options.interaction ?? "non-interactive",
+        resolveDriver: makeDefaultResolveInteractionDriver(),
+      }),
   );
 
 const signalHandlersLayer = Layer.effectDiscard(

@@ -1,39 +1,20 @@
 import { renderHttpStatusPage } from "@lando/container-runtime/http-status-page";
-import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 
-import { type LandoBuildFile, landoImageFilesBuildStep } from "./_image-files.ts";
+import type { InlineFileMount } from "./_inline-mounts.ts";
 
 export const LANDO_ERROR_PAGE_DIR = "/usr/share/lando/errors" as const;
-
-export const LANDO_ERROR_PAGES_BUILD_STEP_ID = "service-lando.http-errors:pages" as const;
 
 const LANDO_ERROR_PAGE_STATUSES = [403, 404] as const;
 
 /** The exact bytes a server sends for a Lando-owned error page. */
 export const landoErrorPageBytes = (status: 403 | 404): string => renderHttpStatusPage(`server-${status}`);
 
-/**
- * The shared 403/404 pages, plus any caller-owned image files, installed by
- * one root build step.
- *
- * The pages and a generated server configuration are image content, produced
- * once during the image build as root, rather than written by a launcher as
- * PID 1. That is what lets a service keep serving them under a non-root
- * `user:`: a start command that writes nothing needs no write permission
- * anywhere.
- */
-export const landoErrorPagesBuildStep = (
-  options: { readonly files?: ReadonlyArray<LandoBuildFile> } = {},
-): ServiceBuildStepIntent => {
-  const files = [
-    ...LANDO_ERROR_PAGE_STATUSES.map((status) => ({
-      path: `${LANDO_ERROR_PAGE_DIR}/${String(status)}.html`,
-      content: landoErrorPageBytes(status),
-    })),
-    ...(options.files ?? []),
-  ];
-  return landoImageFilesBuildStep(LANDO_ERROR_PAGES_BUILD_STEP_ID, files);
-};
+/** The shared 403/404 pages, delivered as read-only inline mounts. */
+export const landoErrorPageFiles = (): ReadonlyArray<InlineFileMount> =>
+  LANDO_ERROR_PAGE_STATUSES.map((status) => ({
+    target: `${LANDO_ERROR_PAGE_DIR}/${String(status)}.html`,
+    content: landoErrorPageBytes(status),
+  }));
 
 export const nginxErrorPageConfigLines = (): ReadonlyArray<string> => [
   "  error_page 403 /_lando/errors/403.html;",

@@ -9,6 +9,7 @@ import { compileInspectedAppCommands } from "../../src/cache/command-compiler.ts
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "../../src/cache/command-index.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import { provenanceIn } from "../provenance-support.ts";
 import { app } from "./fixtures/command-index-codec.ts";
 
@@ -25,7 +26,10 @@ test("uses real TypeScript and include sources for disabled commands without inv
     );
     await writeFile(included, "tooling:\n  included: false\n");
     const loaded = await Effect.runPromise(
-      loadLandofileLayers(root, file).pipe(Effect.provide(makeTestStateStore().layer)),
+      loadLandofileLayers(root, file).pipe(
+        Effect.provide(approvedTypeScriptFixture(root)),
+        Effect.provide(makeTestStateStore().layer),
+      ),
     );
     const entries = compileInspectedAppCommands({
       landofile: loaded.document,

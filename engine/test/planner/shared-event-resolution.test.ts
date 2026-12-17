@@ -241,7 +241,8 @@ test("lint and the planner report one identical known event set for the same app
     // Then
     const planError = validationErrorFrom(planExit);
     expect(lintResult.valid).toBe(false);
-    expect(lintResult.violations).toEqual([
+    const diagnostics = lintResult.violations.filter(({ rule }) => rule !== "landofile.host-access");
+    expect(diagnostics).toEqual([
       expect.objectContaining({
         rule: "landofile.event",
         path: ["events", "pre-typo"],
@@ -249,7 +250,7 @@ test("lint and the planner report one identical known event set for the same app
       }),
     ]);
     expect(planError.issues).toEqual(
-      lintResult.violations.map(
+      diagnostics.map(
         ({ scopes: _scopes, line: _line, column: _column, severity: _severity, ...issue }) => issue,
       ),
     );
@@ -306,9 +307,12 @@ test("lint accepts a service-contributed task bracket and rejects an internal in
 
     // Then
     expect(accepted.valid).toBe(true);
-    expect(accepted.violations).toEqual([]);
+    expect(accepted.violations.every(({ rule }) => rule === "landofile.host-access")).toBe(true);
+    expect(accepted.violations).toContainEqual(
+      expect.objectContaining({ rule: "landofile.host-access", path: ["events", "pre-inspect", 0, "cmd"] }),
+    );
     expect(rejected.valid).toBe(false);
-    expect(rejected.violations).toEqual([
+    expect(rejected.violations.filter(({ rule }) => rule !== "landofile.host-access")).toEqual([
       expect.objectContaining({ rule: "landofile.event", path: ["events", "pre-ops:migrate"] }),
     ]);
   });

@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 import { ServiceConfig } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { serviceTypes } from "../src/index.ts";
 import { listenerContracts } from "../src/service-type-facts.ts";
+import { CADDY_CONFIG_PATH } from "../src/services/caddy-config.ts";
 import { SUPPORTED_GO_FRAMEWORKS } from "../src/services/go.ts";
-import { LANDO_ERROR_PAGES_BUILD_STEP_ID } from "../src/services/http-errors.ts";
 import { PYTHON_LISTENERS, SUPPORTED_PYTHON_FRAMEWORKS } from "../src/services/python.ts";
 import { RUBY_LISTENERS, SUPPORTED_RUBY_FRAMEWORKS } from "../src/services/ruby.ts";
+import { TOMCAT_SERVER_XML_PATH } from "../src/services/tomcat.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { inlineFileFrom } from "./support/error-pages.ts";
 
 const PORT = 43210;
 const metadata = {
@@ -23,8 +24,7 @@ const mechanisms: Readonly<
       readonly env?: string;
       readonly value?: string;
       readonly command?: string;
-      readonly build?: string;
-      readonly generatedFile?: { readonly stepId: string; readonly contains: string };
+      readonly inlineFile?: { readonly target: string; readonly contains: string };
     }
   >
 > = {
@@ -63,9 +63,9 @@ const mechanisms: Readonly<
   nginx: { command: `listen ${PORT};` },
   php: { command: `Listen ${PORT}` },
   static: { command: String(PORT) },
-  tomcat: { build: `port="${PORT}"` },
+  tomcat: { inlineFile: { target: TOMCAT_SERVER_XML_PATH, contains: `port="${PORT}"` } },
   "static:caddy": {
-    generatedFile: { stepId: LANDO_ERROR_PAGES_BUILD_STEP_ID, contains: `http://:${PORT} {` },
+    inlineFile: { target: CADDY_CONFIG_PATH, contains: `http://:${PORT} {` },
   },
 };
 const exemptions: Readonly<Record<string, string>> = {
@@ -206,31 +206,8 @@ describe("bundled catalog listen-port conformance", () => {
       if (mechanism.env !== undefined)
         expect(plan.environment[mechanism.env]).toBe(mechanism.value ?? String(PORT));
       if (mechanism.command !== undefined) expect(commandText(plan.command)).toContain(mechanism.command);
-      if (mechanism.build !== undefined) {
-        const features = Schema.decodeUnknownSync(
-          Schema.Struct({
-            buildSteps: Schema.Array(Schema.Struct({ id: Schema.String, command: Schema.Unknown })),
-          }),
-        )(plan.extensions["@lando/core/service-features"]);
-        const step = features.buildSteps.find((step) => step.id === "service-lando.tomcat:server-config");
-        expect(commandText(Schema.decodeUnknownSync(Schema.Array(Schema.String))(step?.command))).toContain(
-          mechanism.build,
-        );
-      }
-      if (mechanism.generatedFile !== undefined) {
-        const features = Schema.decodeUnknownSync(
-          Schema.Struct({
-            buildSteps: Schema.Array(Schema.Struct({ id: Schema.String, command: Schema.Unknown })),
-          }),
-        )(plan.extensions["@lando/core/service-features"]);
-        const step = features.buildSteps.find(
-          (candidate) => candidate.id === mechanism.generatedFile?.stepId,
-        );
-        const command = commandText(Schema.decodeUnknownSync(Schema.Array(Schema.String))(step?.command));
-        const written = [...command.matchAll(/'([A-Za-z0-9+/=]{16,})'/gu)]
-          .map((match) => Buffer.from(match[1] ?? "", "base64").toString("utf8"))
-          .join("\n");
-        expect(written).toContain(mechanism.generatedFile.contains);
+      if (mechanism.inlineFile !== undefined) {
+        expect(inlineFileFrom(plan, mechanism.inlineFile.target)).toContain(mechanism.inlineFile.contains);
       }
     });
   }

@@ -12,6 +12,8 @@ import {
   type PromptChrome,
   type PromptDriver,
   type PromptDriverMode,
+  PromptGoBackError,
+  type PromptStepContext,
 } from "./driver.ts";
 import type { EditorRunner } from "./editor-command.ts";
 import type { PromptIO } from "./io.ts";
@@ -61,6 +63,9 @@ export const runDriverPrompt = async (
     readonly coerce: (raw: string) => Promise<CoerceResult> | CoerceResult;
     readonly choices?: readonly RecipePromptChoice[];
     readonly chrome?: PromptChrome;
+    readonly initialRaw?: string;
+    readonly omittable?: boolean;
+    readonly step?: PromptStepContext;
   },
 ): Promise<PromptAnswer | undefined> => {
   const def = promptDefaultRaw(prompt);
@@ -70,10 +75,13 @@ export const runDriverPrompt = async (
       prompt,
       mode: options.mode,
       ...(def.hasDefault ? { defaultRaw: def.raw } : {}),
+      ...(options.initialRaw === undefined ? {} : { initialRaw: options.initialRaw }),
       ...(issue === undefined ? {} : { issue }),
       ...(options.choices === undefined ? {} : { choices: options.choices }),
       ...(options.chrome?.help === undefined ? {} : { help: options.chrome.help }),
       ...(options.chrome?.footer === undefined ? {} : { footer: options.chrome.footer }),
+      ...(options.omittable === true ? { omittable: true } : {}),
+      ...(options.step === undefined ? {} : { step: options.step }),
     });
     if (raw === "" && canOmitAnswer(prompt)) return undefined;
     if (raw === "" && prompt.validate?.valueType !== undefined && prompt.default !== undefined) {
@@ -105,7 +113,7 @@ export const tryDriverPrompt = async (
   try {
     return { ok: true, value: await run() };
   } catch (cause) {
-    if (cause instanceof PromptCancelledError) throw cause;
+    if (cause instanceof PromptCancelledError || cause instanceof PromptGoBackError) throw cause;
     return { ok: false };
   }
 };
@@ -116,6 +124,9 @@ type PromptSession = {
   readonly driver?: PromptDriver | undefined;
   readonly editorRunner?: EditorRunner | undefined;
   readonly chrome?: PromptChrome | undefined;
+  readonly initialRaw?: string | undefined;
+  readonly mode?: PromptDriverMode | undefined;
+  readonly step?: PromptStepContext | undefined;
 };
 
 const runEditorPrompt = async (
@@ -124,7 +135,7 @@ const runEditorPrompt = async (
   editorRunner: EditorRunner,
 ): Promise<{ readonly value: PromptAnswer | undefined } | undefined> => {
   const def = promptDefaultRaw(prompt);
-  let seed = def.hasDefault ? def.raw : "";
+  let seed = session.initialRaw ?? (def.hasDefault ? def.raw : "");
   while (true) {
     const result = await editorRunner({ name: prompt.name, content: seed, cwd: session.cwd });
     switch (result.kind) {
@@ -159,20 +170,26 @@ export const runInteractivePrompt = async (
   prompt: RecipePrompt,
   session: PromptSession,
 ): Promise<PromptAnswer | undefined> => {
-  const { io, cwd, driver, editorRunner, chrome } = session;
+  const { io, cwd, driver, editorRunner, chrome, initialRaw, mode, step } = session;
   if (prompt.type === "editor" && editorRunner !== undefined && io.isTTY) {
     const edited = await runEditorPrompt(prompt, session, editorRunner);
     if (edited !== undefined) return edited.value;
   }
-  // Select/confirm widgets always choose a value; line input can represent omission.
-  const needsOmissionInput = canOmitAnswer(prompt) && (prompt.type === "select" || prompt.type === "confirm");
+  const omittable = canOmitAnswer(prompt);
+  // Select/confirm widgets without omission support always choose a value; line input can omit.
+  const needsOmissionInput =
+    omittable && (prompt.type === "select" || prompt.type === "confirm") && driver?.supportsOmission !== true;
   if (driver !== undefined && io.isTTY && !needsOmissionInput) {
+    const effectiveMode = mode ?? (prompt.validate?.items === undefined ? "normal" : "manual-choice");
     const outcome = await tryDriverPrompt(() =>
       runDriverPrompt(prompt, driver, {
-        mode: prompt.validate?.items === undefined ? "normal" : "manual-choice",
+        mode: effectiveMode,
         coerce: (raw) => coerceAnswer(prompt, raw, cwd),
         ...(prompt.choices === undefined ? {} : { choices: prompt.choices }),
         ...(chrome === undefined ? {} : { chrome }),
+        ...(initialRaw === undefined ? {} : { initialRaw }),
+        ...(omittable ? { omittable: true } : {}),
+        ...(step === undefined ? {} : { step }),
       }),
     );
     if (outcome.ok) return outcome.value;

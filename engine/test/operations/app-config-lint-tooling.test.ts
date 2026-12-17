@@ -161,7 +161,7 @@ test.each([
       );
       // Then
       expect(result.valid).toBe(false);
-      expect(result.violations).toEqual([
+      expect(result.violations.filter(({ rule }) => rule !== "landofile.host-access")).toEqual([
         expect.objectContaining({
           rule: "landofile.tooling",
           path: ["tooling", "run"],
@@ -326,7 +326,11 @@ test.each([true, false])("reserved scratch include task with internal=%s", async
     expect(snapshot.resolved?.document.tooling).toHaveProperty(["scratch:check"]);
     expect(internalToolingTasksOf(snapshot.resolved ?? {}).includes("scratch:check")).toBe(internal);
     expect(result.valid).toBe(internal);
-    expect(result.violations.map(({ rule, path, source }) => ({ rule, path, source }))).toEqual(
+    expect(
+      result.violations
+        .filter(({ rule }) => rule !== "landofile.host-access")
+        .map(({ rule, path, source }) => ({ rule, path, source })),
+    ).toEqual(
       internal
         ? []
         : [

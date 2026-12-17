@@ -1,3 +1,4 @@
+import { compileAuthoredMounts } from "@lando/engine/planner/authored-mounts";
 import { prepareServiceMounts } from "@lando/engine/planner/mounts";
 import { normalizeAppSlug } from "@lando/engine/planner/naming";
 import { L337_BASE_DEFAULT_FEATURE_IDS } from "@lando/engine/services/base/l337";
@@ -83,6 +84,17 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
     composeFeatureFor(featureRef, args.featureOverrides),
   );
 
+  const mountContext = {
+    appRoot: args.appRoot,
+    appSlug: args.appName ?? "myapp",
+    serviceName,
+  };
+  const authoredMounts =
+    args.applyAuthoredWrappers === false
+      ? undefined
+      : compileAuthoredMounts(mountContext, resolution.normalizedConfig, args.service.storage);
+  if (authoredMounts instanceof Error) throw authoredMounts;
+
   const rawPlan = await Effect.runPromise(
     composeService({
       base: {
@@ -103,6 +115,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       ...(args.dataName === undefined ? {} : { dataName: args.dataName }),
       appSlug: normalizeAppSlug(appNameFor(args), args.appRoot),
       appRoot: args.appRoot,
+      ...(authoredMounts === undefined ? {} : { authoredMounts: authoredMounts.mounts }),
       normalizedConfig: resolution.normalizedConfig,
       resolutionMetadata: resolution.metadata,
       features,
@@ -116,7 +129,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
   const planned = prepareServiceMounts({
-    context: { appRoot: args.appRoot, appSlug: args.appName ?? "myapp", serviceName },
+    context: mountContext,
     servicePlan: rawPlan,
     normalizedConfig: resolution.normalizedConfig,
     storage: args.service.storage,

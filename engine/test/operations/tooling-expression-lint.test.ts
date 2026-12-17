@@ -16,17 +16,14 @@ test("unknown flag references load successfully and lint at the executable site 
     const result = await Effect.runPromise(
       appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
     );
-    expect(result).toMatchObject({
-      valid: false,
-      violations: [
-        {
-          rule: "landofile.tooling",
-          path: ["tooling", "inspect", "cmd"],
-          suggestion: expect.stringContaining('Did you mean "name"?'),
-        },
-      ],
-    });
-    expect(result.violations.filter((issue) => issue.rule === "landofile.load")).toEqual([]);
+    expect(result.valid).toBe(false);
+    expect(result.violations.filter(({ rule }) => rule !== "landofile.host-access")).toMatchObject([
+      {
+        rule: "landofile.tooling",
+        path: ["tooling", "inspect", "cmd"],
+        suggestion: expect.stringContaining('Did you mean "name"?'),
+      },
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

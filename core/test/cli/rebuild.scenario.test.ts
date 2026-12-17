@@ -301,18 +301,21 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
       BuildOrchestrator.of({
         build: (appPlan) =>
           Effect.succeed({
-            ...appPlan,
-            services: {
-              ...appPlan.services,
-              ...(appPlan.services[api.name] === undefined
-                ? {}
-                : {
-                    [api.name]: {
-                      ...appPlan.services[api.name],
-                      artifact: { kind: "ref" as const, ref: "api:new-built-artifact" },
-                    },
-                  }),
+            plan: {
+              ...appPlan,
+              services: {
+                ...appPlan.services,
+                ...(appPlan.services[api.name] === undefined
+                  ? {}
+                  : {
+                      [api.name]: {
+                        ...appPlan.services[api.name],
+                        artifact: { kind: "ref" as const, ref: "api:new-built-artifact" },
+                      },
+                    }),
+              },
             },
+            artifacts: new Map(),
           }),
         buildApp: (appPlan, options) =>
           Effect.sync(() => {

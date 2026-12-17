@@ -17,6 +17,7 @@ import type { ConfigTranslatorLoader } from "@lando/sdk/plugins";
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import packageJson from "../package.json";
 
 export const PLUGIN_NAME = "@lando/lando4" as const;
 
@@ -28,7 +29,7 @@ export const configTranslators: ReadonlyMap<string, ConfigTranslatorLoader> = ne
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Expression-aware canonical v4 Landofile config translator for Lando v4.",

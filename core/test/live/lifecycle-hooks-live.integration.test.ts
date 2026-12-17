@@ -92,6 +92,8 @@ test.skipIf(!liveEnabled)(
       (await lando(root, ["exec", id, "--", "test", "-e", "/tmp/kept"])).exitCode === 0;
     try {
       await writeFile(join(root, ".lando.yml"), landofile);
+      const approval = await lando(root, ["app:trust", "--format=json"]);
+      expect(approval.exitCode, approval.stdout + approval.stderr).toBe(0);
 
       expect(await hooksOf(["start"])).toEqual([...init, "pre-start", "post-start"]);
       await mark("web");

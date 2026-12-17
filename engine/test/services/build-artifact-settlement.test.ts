@@ -260,7 +260,7 @@ test("success still publishes exactly one successful terminal per task and tree"
         }),
       ).pipe(Effect.provide(dependencies(TestRuntimeProvider, root))),
     );
-    expect(Object.values(result.built.services).map((service) => service.artifact?.kind)).toEqual([
+    expect(Object.values(result.built.plan.services).map((service) => service.artifact?.kind)).toEqual([
       "ref",
       "ref",
       "ref",

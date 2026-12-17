@@ -5,6 +5,7 @@ import type {
   ServiceContainerChange,
   ServiceState,
   StartedService,
+  StartedServiceArtifact,
 } from "@lando/sdk/schema";
 import {
   RouterService,
@@ -143,13 +144,16 @@ export const collectPlanConnections = Effect.fn("Connections.collectPlan")(funct
 export const startedServices = (
   rows: readonly CollectedService[],
   containers?: Readonly<Record<string, ServiceContainerChange>>,
+  artifacts?: ReadonlyMap<string, StartedServiceArtifact>,
 ): readonly StartedService[] =>
   rows.map(({ name, state, parked, connections, routes }) => {
     const container = containers?.[name];
+    const artifact = artifacts?.get(name);
     return {
       name,
       state,
       ...(parked === undefined ? {} : { parked }),
+      ...(artifact === undefined ? {} : { artifact }),
       connections,
       routes,
       ...(container === undefined ? {} : { container }),

@@ -40,6 +40,7 @@ export const LANDO_FLAGS = [
   { spelling: "--verbose", arity: "none", role: "selection", footer: "--verbose", diagnostic: true },
   { spelling: "--log-level", arity: "value", role: "selection", footer: "--log-level", diagnostic: true },
   { spelling: "--debug", arity: "none", role: "selection", footer: "--debug", diagnostic: true },
+  { spelling: "--trust-project", arity: "none", role: "selection" },
   { spelling: "--trace", arity: "none", role: "selection", footer: "--trace" },
   { spelling: "--no-deprecation-warnings", arity: "none", role: "selection" },
   { spelling: "--help", arity: "none", role: "help" },

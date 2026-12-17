@@ -1,7 +1,7 @@
 {
   "name": "@lando/file-sync-mutagen",
   "description": "Mutagen-backed FileSyncEngine for accelerated bind mounts on slow-bind-mount providers.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",

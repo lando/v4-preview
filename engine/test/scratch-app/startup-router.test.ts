@@ -22,7 +22,8 @@ test("#2138 a routed scratch start without a selectable router refuses before pl
   const builder = Layer.succeed(
     BuildOrchestrator,
     BuildOrchestrator.of({
-      build: (plan) => Effect.sync(() => void builds.push("build")).pipe(Effect.as(plan)),
+      build: (plan) =>
+        Effect.sync(() => void builds.push("build")).pipe(Effect.as({ plan, artifacts: new Map() })),
       buildApp: () => Effect.sync(() => void builds.push("buildApp")),
     }),
   );

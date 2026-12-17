@@ -6,6 +6,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
@@ -91,9 +92,11 @@ export const applyActivation = Effect.fn("Activation.apply")(
             // user-namespace mapping is not the host user. Create them as the host user first; a host
             // that injects the service (tests, embedding hosts) supplies its own implementation.
             if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
+            yield* recheckProjectExposure(plan);
             if (Option.isSome(hostMountPoints)) yield* hostMountPoints.value.prepare(plan);
             else yield* prepareHostMountPoints(plan);
             if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
+            yield* recheckProjectExposure(plan);
             const apply = request.provider.apply(plan, {
               reconcile: request.reconcile,
               ...(request.complete === undefined ? {} : { complete: request.complete }),

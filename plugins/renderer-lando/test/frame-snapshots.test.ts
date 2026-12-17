@@ -152,26 +152,34 @@ describe("renderer frame snapshots — declined surfaces have no frame", () => {
   test.each([
     { type: "secret", mode: "normal" },
     { type: "confirm", mode: "confirm" },
-  ] as const)("$type is declined before native loading or frame creation", async ({ type, mode }) => {
-    let loaded = false;
-    let created = false;
-    const driver = createOpenTuiPromptDriver<CliRenderer>({
-      loadModule: async () => {
-        loaded = true;
-        return openTui;
-      },
-      createRenderer: async () => {
-        created = true;
-        throw new Error("should not create renderer");
-      },
-    });
-    await expect(
-      driver.readRaw({ prompt: { name: "declined", type, message: "Declined control" }, mode }),
-    ).rejects.toBeInstanceOf(Error);
-    expect(loaded).toBe(false);
-    expect(created).toBe(false);
-    expect(PROMPT_FIXTURES.some((fixture) => fixture.id === `prompt.${type}`)).toBe(false);
-  });
+  ] as const)(
+    "$type (mode=$mode) is declined before native loading or frame creation",
+    async ({ type, mode }) => {
+      let loaded = false;
+      let created = false;
+      const driver = createOpenTuiPromptDriver<CliRenderer>({
+        loadModule: async () => {
+          loaded = true;
+          return openTui;
+        },
+        createRenderer: async () => {
+          created = true;
+          throw new Error("should not create renderer");
+        },
+      });
+      await expect(
+        driver.readRaw({
+          prompt: { name: "declined", type, message: "Declined control" },
+          mode,
+        }),
+      ).rejects.toBeInstanceOf(Error);
+      expect(loaded).toBe(false);
+      expect(created).toBe(false);
+      if (type === "secret") {
+        expect(PROMPT_FIXTURES.some((fixture) => fixture.id === "prompt.secret")).toBe(false);
+      }
+    },
+  );
 });
 
 describe("renderer frame gate discipline", () => {

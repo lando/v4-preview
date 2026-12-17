@@ -3,10 +3,30 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseScriptFile } from "@lando/landofile/bun-sh-discovery";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
-import { EnvironmentValueResolver, EventService, type LandoEvent } from "@lando/sdk/services";
+import { EnvironmentValueResolver, EventService, type LandoEvent, ShellRunner } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { runBunShellScript, runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
 import { recordingScriptEvents, scriptHostLayer, withBunScript } from "./tooling-bun-script-support.ts";
+
+test("missing project script approval refuses before invoking the shell", async () => {
+  await withBunScript("# ---\n# desc: Inert test script\n# ---\necho inert-script\n", async (root) => {
+    const unexpected = () => Effect.die("Script reached the shell");
+    const result = await Effect.runPromise(
+      Effect.flip(runBunShellTooling({ name: "probe" }, root)).pipe(
+        Effect.provideService(EnvironmentValueResolver, {
+          openSession: () => Effect.die("Unexpected environment resolution"),
+        }),
+        Effect.provideService(ShellRunner, {
+          exec: unexpected,
+          run: unexpected,
+          runScript: unexpected,
+          interactive: unexpected,
+        }),
+      ),
+    );
+    expect(result._tag).toBe("HostApprovalRequiredError");
+  });
+});
 
 test.each(["direct", "discovery"])(
   "%s refuses stale declarations before resolver, progress, or body",

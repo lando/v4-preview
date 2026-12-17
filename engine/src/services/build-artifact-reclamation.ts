@@ -57,48 +57,64 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
           Effect.gen(function* () {
             const providerId = ProviderId.make(id);
             const provider = yield* registry.select(providerId);
-            const images = yield* provider.listArtifacts({
-              labels: { [BUILT_ARTIFACT_STORE_LABEL]: storeKey },
-            });
-            for (const image of images) {
-              const refs = image.refs.map(normalizeImageRef);
-              if (
-                namedIds.has(bareId(image.id)) ||
-                refs.some((ref) => named.has(ref) || !ref.startsWith(`lando-build-${storeKey}-`))
-              )
-                continue;
-              if (refs.length === 0 && claims.length > 0) continue;
-              let removed = false;
-              let inUse = false;
-              for (const ref of refs.length === 0 ? [image.id] : refs) {
-                const removal = yield* provider.removeArtifact({
-                  providerId,
-                  ref,
-                  pruneParents: claims.length === 0,
-                });
-                switch (removal.kind) {
-                  case "removed":
-                    removed = true;
-                    break;
-                  case "absent":
-                    break;
-                  case "in-use":
-                    inUse = true;
-                    result.inUse.push({
-                      ref: redact(ref),
-                      containers: removal.containers.map(redact),
-                      reason: redact(removal.reason),
-                    });
-                    break;
-                  default:
-                    return removal satisfies never;
+            const attemptedRefs = new Map<string, Set<string>>();
+            let madeProgress: boolean;
+            do {
+              madeProgress = false;
+              // The provider hides untagged parents until their children are gone. Re-list instead
+              // of letting native pruning remove parents outside the build store.
+              const images = yield* provider.listArtifacts({
+                labels: { [BUILT_ARTIFACT_STORE_LABEL]: storeKey },
+              });
+              for (const image of images) {
+                const key = bareId(image.id);
+                const refs = image.refs.map(normalizeImageRef);
+                if (
+                  namedIds.has(key) ||
+                  refs.some((ref) => named.has(ref) || !ref.startsWith(`lando-build-${storeKey}-`))
+                )
+                  continue;
+                if (refs.length === 0 && claims.length > 0) continue;
+                const attempted = attemptedRefs.get(key) ?? new Set<string>();
+                const targets = (refs.length === 0 ? [image.id] : refs).filter((ref) => !attempted.has(ref));
+                if (targets.length === 0) continue;
+                attemptedRefs.set(key, attempted);
+                let removed = false;
+                let inUse = false;
+                for (const ref of targets) {
+                  attempted.add(ref);
+                  const removal = yield* provider.removeArtifact({
+                    providerId,
+                    ref,
+                    pruneParents: false,
+                  });
+                  switch (removal.kind) {
+                    case "removed":
+                      removed = true;
+                      break;
+                    case "absent":
+                      break;
+                    case "in-use":
+                      inUse = true;
+                      result.inUse.push({
+                        ref: redact(ref),
+                        containers: removal.containers.map(redact),
+                        reason: redact(removal.reason),
+                      });
+                      break;
+                    default:
+                      return removal satisfies never;
+                  }
+                }
+                if (!inUse) {
+                  madeProgress = true;
+                  if (removed && !counted.has(image.id)) {
+                    counted.add(image.id);
+                    result.removed += 1;
+                  }
                 }
               }
-              if (removed && !inUse && !counted.has(image.id)) {
-                counted.add(image.id);
-                result.removed += 1;
-              }
-            }
+            } while (madeProgress);
           }).pipe(
             Effect.catchCause((cause) =>
               publishCommandWarnings([

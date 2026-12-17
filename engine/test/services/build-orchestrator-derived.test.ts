@@ -75,12 +75,19 @@ test("a cold worker-only build records the source image without adding the sourc
     expect(events.filter((event) => event._tag === "task.complete").map((event) => event.taskId)).toEqual([
       "web",
     ]);
-    expect(Object.keys(built.services)).toEqual(["worker"]);
-    expect(built.services[worker.name]).toMatchObject({
+    expect(Object.keys(built.plan.services)).toEqual(["worker"]);
+    expect(built.plan.services[worker.name]).toMatchObject({
       name: "worker",
       command: ["bin/jobs"],
       provenance: { derivedFrom: "web" },
       artifact: { kind: "ref", origin: "build", ref: requests[0]?.ref, digest: "sha256:build-1" },
+    });
+    const builtRef = requests[0]?.ref;
+    if (builtRef === undefined) throw new TypeError("expected a build request");
+    expect(built.artifacts.get(String(worker.name))).toEqual({
+      ref: builtRef,
+      digest: "sha256:build-1",
+      outcome: "built",
     });
   }));
 
@@ -98,12 +105,12 @@ test("refresh builds the selected source once for every worker, even when listed
 
     expect(requests.map(({ service }) => service)).toEqual([web.name, web.name]);
     expect(requests[1]?.plan.services[web.name]?.command).toEqual(web.command);
-    expect(built.services[web.name]?.artifact).toMatchObject({ digest: "sha256:build-2" });
+    expect(built.plan.services[web.name]?.artifact).toMatchObject({ digest: "sha256:build-2" });
     for (const service of [worker, mail]) {
-      expect(built.services[service.name]).toMatchObject({
+      expect(built.plan.services[service.name]).toMatchObject({
         command: service.command,
         extensions: service.extensions,
-        artifact: built.services[web.name]?.artifact,
+        artifact: built.plan.services[web.name]?.artifact,
       });
     }
   }));
@@ -132,9 +139,9 @@ test.each([
         }).pipe(Effect.provide(layer)),
       );
 
-      expect(main.services[web.name]?.artifact).toEqual(early.services[worker.name]?.artifact);
+      expect(main.plan.services[web.name]?.artifact).toEqual(early.plan.services[worker.name]?.artifact);
       expect(requests).toHaveLength(generations);
-      expect(later.services[worker.name]).toMatchObject({
+      expect(later.plan.services[worker.name]).toMatchObject({
         command: edited.command,
         artifact: { ref: requests[0]?.ref, digest: `sha256:build-${generations}` },
       });
@@ -156,5 +163,7 @@ test("a generated companion retains its own build even when it inherits the work
     );
 
     expect(requests.map(({ service }) => service)).toEqual([web.name, scheduler.name]);
-    expect(built.services[scheduler.name]?.artifact).not.toEqual(built.services[worker.name]?.artifact);
+    expect(built.plan.services[scheduler.name]?.artifact).not.toEqual(
+      built.plan.services[worker.name]?.artifact,
+    );
   }));

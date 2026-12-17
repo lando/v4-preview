@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan, StartedServiceArtifact } from "@lando/sdk/schema";
 import {
   type EventService,
   PathsService,
@@ -10,8 +10,8 @@ import {
 import { Cause, type Context, DateTime, Effect, Exit, type Option } from "effect";
 import {
   buildStepFor,
+  cachedArtifact,
   producedImagePresent,
-  serviceWithCachedArtifact,
   serviceWithResolvedDigest,
   sourceArtifactReceipt,
   sourceIdentityMatches,
@@ -24,6 +24,11 @@ import {
 import { artifactBuildFailure } from "./build-artifact-failure.ts";
 import { withBuiltArtifactsLock } from "./build-artifact-lock.ts";
 import { BUILT_ARTIFACT_STORE_LABEL, artifactBuildName } from "./build-artifact-name.ts";
+import {
+  artifactProgressSummary,
+  cachedArtifactOutcome,
+  resolvedArtifactOutcome,
+} from "./build-artifact-outcomes.ts";
 import { openArtifactBuildRecording } from "./build-artifact-recording.ts";
 import {
   type ArtifactBuildResult,
@@ -67,6 +72,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
   readonly cachedArtifacts: readonly ArtifactBuildResult[];
   readonly previousBuildKey: string | undefined;
   readonly activity: { dispatched: boolean; dropped: boolean };
+  readonly artifacts: ReadonlyMap<string, StartedServiceArtifact>;
 }) {
   const { events, paths, progress, provider, plan, redaction, service, stateStore } = input;
   return yield* Effect.scoped(
@@ -80,6 +86,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       });
       const resolvedService = serviceWithResolvedDigest(service, sourceArtifact);
       const step = yield* buildStepFor(provider, resolvedService);
+      const { buildKey } = step;
       const resolvedPlan =
         plan.services[service.name] === resolvedService
           ? plan
@@ -91,19 +98,19 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       );
       // A forced build applies once per operation, including an early ephemeral step.
       if (
-        (step.buildKey === input.previousBuildKey || (!input.refresh && service.pullPolicy !== "build")) &&
+        (buildKey === input.previousBuildKey || (!input.refresh && service.pullPolicy !== "build")) &&
         input.cachedArtifacts.some(
           (entry) =>
             entry.providerId === provider.id &&
             entry.service === service.name &&
-            entry.buildKey === step.buildKey &&
+            entry.buildKey === buildKey &&
             entry.outcome === "complete",
         )
       ) {
         const hit = yield* withBuiltArtifactsLock(
           useArtifactBuildResult(
             bucket,
-            { owner, providerId: String(provider.id), buildKey: step.buildKey, service: service.name },
+            { owner, providerId: String(provider.id), buildKey, service: service.name },
             (candidate) =>
               sourceIdentityMatches(candidate, service, sourceArtifact)
                 ? producedImagePresent(provider, candidate)
@@ -116,29 +123,27 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         if (hit !== undefined) {
           const complete = hit.entry;
           input.activity.dropped ||= hit.dropped.length > 0;
+          const artifact = cachedArtifact(service, complete);
+          const outcome = cachedArtifactOutcome(artifact, input.artifacts.get(service.name));
           // A cache hit advertises the transcript recorded by the run that produced it and opens nothing.
           const recordedTranscript = (yield* buildTranscriptExists(complete.transcriptPath))
             ? complete.transcriptPath
             : undefined;
           yield* progress.startTask(service, recordedTranscript);
           yield* publishArtifactBuildStepSkip(events, context, step);
-          yield* progress.completeTask(service, `${String(service.name)} cached`);
-          return {
-            service: serviceWithCachedArtifact(service, complete),
-            buildKey: step.buildKey,
-            dispatched: false,
-          };
+          yield* progress.completeTask(service, artifactProgressSummary(service.name, outcome));
+          return { service: serviceWithArtifact(service, artifact), buildKey, dispatched: false, outcome };
         }
       }
 
       const builds = dispatchesArtifactBuild(resolvedService);
-      const ref = artifactBuildName(input.storeKey, provider.id, service.name, step.buildKey);
+      const ref = artifactBuildName(input.storeKey, provider.id, service.name, buildKey);
       const intendedRef =
         !builds && resolvedService.artifact?.kind === "ref" ? resolvedService.artifact.ref : ref;
       const receipt = {
         owner,
         providerId: String(provider.id),
-        buildKey: step.buildKey,
+        buildKey,
         service: service.name,
         phase: "artifact" as const,
         artifactRef: intendedRef,
@@ -189,7 +194,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         provider,
         plan: resolvedPlan,
         service: resolvedService,
-        buildKey: step.buildKey,
+        buildKey,
         ref,
         ...(inputs.trees.length === 0 ? {} : { contextTrees: inputs.trees }),
         ...(inputs.files.length === 0 ? {} : { contextFiles: inputs.files }),
@@ -244,11 +249,9 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         providerId: context.providerId,
         timestamp: yield* timestamp,
       });
-      yield* progress.completeTask(
-        service,
-        builds ? `Built ${String(service.name)}` : `${String(service.name)} image ready`,
-      );
-      return { service: serviceWithArtifact(service, artifact), buildKey: step.buildKey, dispatched: true };
+      const outcome = resolvedArtifactOutcome(artifact, builds);
+      yield* progress.completeTask(service, artifactProgressSummary(service.name, outcome));
+      return { service: serviceWithArtifact(service, artifact), buildKey, dispatched: true, outcome };
     }),
   ).pipe(
     Effect.onExit((exit) => {

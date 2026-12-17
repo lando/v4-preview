@@ -6,7 +6,6 @@ import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
-import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import {
@@ -38,6 +37,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Context, Effect, Layer, Queue, Stream } from "effect";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { approvedScriptFixtureLayer } from "../_support/project-approval.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
 
 const providerId = ProviderId.make("test");
@@ -82,7 +82,7 @@ const eventService: EventServiceShape = {
   query: () => Effect.succeed([]),
 };
 
-const harness = (root: string) => {
+const harness = (root: string, onScript: (site: string | undefined) => void) => {
   const redaction = makeRedactionService();
   const runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer)));
   const environment = Effect.runSync(
@@ -112,13 +112,16 @@ const harness = (root: string) => {
       Context.add(ProcessRunner, runner),
       Context.add(
         ShellRunner,
-        makeShellRunnerService(
-          () => {
-            throw new TypeError("Interactive shell IO was not expected in this test.");
-          },
-          ownerOnlyFileAccess,
-          runner,
-        ),
+        ShellRunner.of({
+          exec: () => Effect.die("Unexpected shell execution"),
+          run: () => Effect.die("Unexpected shell execution"),
+          interactive: () => Effect.die("Unexpected interactive shell"),
+          runScript: (_path, options) =>
+            Effect.sync(() => {
+              onScript(options?.env?.SITE);
+              return { exitCode: 0, stdout: "", stderr: "" };
+            }),
+        }),
       ),
       Context.add(
         RouterService,
@@ -139,37 +142,36 @@ const harness = (root: string) => {
   };
 };
 
-const script = (marker: string) =>
-  [
-    "# ---",
-    "# env:",
-    '#   SITE: "{{ services.web.url }}"',
-    "# ---",
-    `printf "%s" "$SITE" > ${marker}`,
-    "",
-  ].join("\n");
+const script = ["# ---", "# env:", '#   SITE: "{{ services.web.url }}"', "# ---", "true", ""].join("\n");
 
-const withApp = async (run: (root: string, marker: string) => Promise<void>) => {
+const withApp = async (run: (root: string) => Promise<void>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-event-script-route-"));
-  const marker = join(root, "url");
   try {
     await mkdir(join(root, ".lando/scripts"), { recursive: true });
     await writeFile(join(root, ".lando.yml"), "name: event-script-route-facts\n");
-    await writeFile(join(root, ".lando/scripts/smoke.bun.sh"), script(marker));
-    await run(root, marker);
+    await writeFile(join(root, ".lando/scripts/smoke.bun.sh"), script);
+    await run(root);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 };
 
-const runCanonical = async (root: string, event: "pre-start" | "post-start") => {
-  const { context, redaction } = harness(root);
+const runCanonical = async (
+  root: string,
+  event: "pre-start" | "post-start",
+  onScript: (site: string | undefined) => void,
+) => {
+  const { context, redaction } = harness(root, onScript);
+  const approvals = await Effect.runPromise(Effect.scoped(Layer.build(approvedScriptFixtureLayer(root))));
   const target = withProjectEvents(plan(root), {
     [event]: [{ command: "app:smoke", ignoreError: true }],
   });
   return Effect.runPromise(
     runAppEvent(target, event).pipe(
-      Effect.provideService(EventCommandExecutor, makeEventCommandExecutor(context)),
+      Effect.provideService(
+        EventCommandExecutor,
+        makeEventCommandExecutor(Context.merge(context, approvals)),
+      ),
       Effect.provide(context),
       Effect.provideService(RedactionService, redaction),
       Effect.result,
@@ -180,7 +182,9 @@ const runCanonical = async (root: string, event: "pre-start" | "post-start") => 
 test("a canonical command: script step cannot be excused from an event-phase refusal", async () => {
   await withApp(async (root) => {
     // When
-    const result = await runCanonical(root, "pre-start");
+    const result = await runCanonical(root, "pre-start", () => {
+      throw new Error("Unexpected host script dispatch");
+    });
     // Then
     expect(result).toMatchObject({
       _tag: "Failure",
@@ -195,11 +199,10 @@ test("a canonical command: script step cannot be excused from an event-phase ref
 });
 
 test("a canonical command: script step resolves the applied route in a post-start step", async () => {
-  await withApp(async (root, marker) => {
-    // When
-    const result = await runCanonical(root, "post-start");
-    // Then
+  await withApp(async (root) => {
+    const sites: Array<string | undefined> = [];
+    const result = await runCanonical(root, "post-start", (site) => sites.push(site));
     expect(result._tag).toBe("Success");
-    expect(await Bun.file(marker).text()).toBe("https://applied.test:8443");
+    expect(sites).toEqual(["https://applied.test:8443"]);
   });
 });

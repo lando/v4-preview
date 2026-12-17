@@ -96,7 +96,11 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
       );
       if (Result.isFailure(classified)) {
         const error = classified.failure;
-        if (error._tag === "Lando3LandofileDetected" || error._tag === "LandofileDialectMixError")
+        if (
+          error._tag === "HostApprovalRequiredError" ||
+          error._tag === "Lando3LandofileDetected" ||
+          error._tag === "LandofileDialectMixError"
+        )
           return yield* Effect.fail(error);
         runtime.recorder?.record(error, { kind: "missing-content" });
         if (runtime.recorder !== undefined) runtime.recorder.recipeAvailable = false;

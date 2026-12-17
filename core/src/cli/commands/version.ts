@@ -7,7 +7,7 @@
  * < 50ms hot.
  */
 
-import { CORE_VERSION } from "@lando/engine/version";
+import { displayVersion } from "@lando/engine/version";
 import { Effect, Schema } from "effect";
 
 export const VersionResultSchema = Schema.Struct({
@@ -18,7 +18,7 @@ export const VersionResultSchema = Schema.Struct({
 export type VersionResult = typeof VersionResultSchema.Type;
 
 export const version: Effect.Effect<VersionResult, never, never> = Effect.sync(() => ({
-  core: CORE_VERSION,
+  core: displayVersion(),
   bun: Bun.version,
   platform: process.platform,
 }));

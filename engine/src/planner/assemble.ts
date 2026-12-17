@@ -34,6 +34,8 @@ import {
 } from "../plugins/certificate-authority-resolver.ts";
 import { PluginContributionGraph, loadedPluginImplementations } from "../plugins/contribution-graph.ts";
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
+import type { ExposureInput } from "../project-approval/exposure-facts.ts";
+import { planExposureGate } from "../project-approval/plan-exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
@@ -89,6 +91,7 @@ import { authoredStorageScopes } from "./storage.ts";
 
 interface AssembleInput {
   readonly identity?: AppIdentity;
+  readonly scratchOwner?: ExposureInput["scratchOwner"];
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
@@ -384,6 +387,7 @@ function* assemblePlan(
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
+  const authorizeExposure = yield* planExposureGate(input, known);
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
       cacheRoot,
@@ -409,6 +413,7 @@ function* assemblePlan(
         activations: preparedApp.activations,
         routerEnabled,
       });
+      yield* authorizeExposure(cached);
       const proven = withCommittedLiteralDigests(cached, authoredLandofile);
       return attachProjectFileSnapshot(
         attachCompiledInvocationPlan(
@@ -546,6 +551,7 @@ function* assemblePlan(
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
   yield* validateServiceProbes(plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
+  yield* authorizeExposure(plan);
   if (
     planCache !== undefined &&
     input.readOnly !== true &&

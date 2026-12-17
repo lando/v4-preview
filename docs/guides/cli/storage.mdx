@@ -83,6 +83,7 @@ Lando leaves an incompatible cache root unchanged. If you see a fallback notice,
   <Scenario id="share-storage-across-apps" render={false} reason="The offered cache and host-bind alternatives lint clean and plan a shared cache">
     <Step name="lint-offered-alternatives">
       <UseFixture name="share-storage" />
+      <Run command="lando app:trust --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"lando-cache-npm-cache\"" } }} />
     </Step>

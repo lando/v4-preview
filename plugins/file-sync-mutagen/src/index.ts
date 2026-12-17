@@ -36,6 +36,7 @@ import {
 } from "@lando/sdk/services";
 import type { ToolError } from "@lando/sdk/tool-provisioning";
 import { Effect, Layer, Schema, type Scope, type Stream } from "effect";
+import packageJson from "../package.json";
 
 import {
   dockerCliConfigDir,
@@ -407,7 +408,7 @@ export const layerWith = (options: MakeFileSyncEngineOptions = {}) =>
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Mutagen-backed FileSyncEngine for accelerated bind mounts on slow-bind-mount providers.",

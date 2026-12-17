@@ -1,0 +1,10 @@
+Drupal CMS · Step 7 of 8
+App name: my-site · PHP version: 8.4 · Web server: nginx
+╭─Add PHPUnit and browser testing?───────────────────────╮
+│                                                        │
+│  Yes       No                                          │
+│           ▬▬▬▬▬▬▬▬▬▬                                   │
+│                                                        │
+│ ←/→ toggle · y/n · Enter confirm · Shift+Tab back      │
+│                                                        │
+╰────────────────────────────────────────────────────────╯

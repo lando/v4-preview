@@ -99,6 +99,7 @@ const defaultInitPrompter = (signal?: AbortSignal): InteractionPrompter =>
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly chrome?: ReturnType<typeof chromeForInitNamePrompt>;
+  readonly header?: string;
 };
 
 export const prepareInitApp = async (
@@ -158,6 +159,7 @@ export const prepareInitApp = async (
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     interactive: options.nonInteractive !== true,
     chrome: chromeForInitNamePrompt({ appRoot: options.destination ?? cwd }),
+    header: manifest.title,
   } satisfies InternalPromptBatchOptions;
   const prompted = await prompter.promptAll(prompts, promptOptions);
   options.signal?.throwIfAborted();

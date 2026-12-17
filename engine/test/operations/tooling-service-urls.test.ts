@@ -11,23 +11,16 @@ import {
   ServiceName,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
-import {
-  ProcessRunner,
-  RouterService,
-  RuntimeProviderRegistry,
-  ShellRunner,
-  ToolingEngine,
-} from "@lando/sdk/services";
+import { RouterService, RuntimeProviderRegistry, ShellRunner, ToolingEngine } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { resolveInvocationServiceUrls } from "../../src/operations/invocation-service-urls.ts";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
 import { serviceCredsScopeForPlan } from "../../src/planner/landofile-scopes.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
 const route = (hostname: string, scheme: RoutePlan["scheme"], pathPrefix?: string): RoutePlan => ({
@@ -86,21 +79,21 @@ const run = async (
                   }),
               }),
         };
-  const runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer)));
+  const unavailable = () => Effect.die("URL preparation invoked the shell");
   const applied = "applied" in options ? options.applied : appliedPlan;
   const layer = Layer.mergeAll(
     BunProcessRunner.layer,
+    approvedToolingFixture(target.root),
     testEnvironmentResolverLayer,
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(
       ShellRunner,
-      makeShellRunnerService(
-        () => {
-          throw new Error("unused REPL");
-        },
-        ownerOnlyFileAccess,
-        runner,
-      ),
+      ShellRunner.of({
+        exec: unavailable,
+        run: unavailable,
+        runScript: unavailable,
+        interactive: unavailable,
+      }),
     ),
     Layer.succeed(ToolingEngine, ToolingEngine.of({ id: "unused", run: () => Effect.die("host only") })),
     Layer.succeed(

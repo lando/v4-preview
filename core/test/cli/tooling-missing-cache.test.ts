@@ -15,7 +15,7 @@ test.each(["plain", "lando", "json"])(
         "# ---\n# desc: Check the cache\n# ---\necho cache-healed\n",
       );
 
-      const result = await runSource(fixture, ["probe", `--renderer=${renderer}`]);
+      const result = await runSource(fixture, ["--trust-project", "probe", `--renderer=${renderer}`]);
 
       expect(result.exitCode, result.stdout + result.stderr).toBe(0);
       if (renderer === "json") {
@@ -49,13 +49,19 @@ test.each(["stale", "invalid"])(
       `name: router-rebuild-${state}\ntooling:\n  hello:\n    service: ":host"\n    cmd: echo ${word}\n`;
     try {
       await writeFile(join(fixture.root, ".lando.yml"), landofile("one"));
-      const first = await runSource(fixture, ["hello", "--format=json"]);
+      const first = await runSource(fixture, ["--trust-project", "hello", "--format=json"]);
       expect(first.exitCode, first.stdout + first.stderr).toBe(0);
       // When the Landofile changes (stale) or the index bytes are corrupted (invalid)
       await writeFile(join(fixture.root, ".lando.yml"), landofile("two"));
       if (state === "invalid")
         await writeFile(appToolingCompilationCachePath(fixture.cacheRoot, fixture.root), "\u0000garbage");
-      const result = await runSource(fixture, ["hello", "--format=json"]);
+      const denied = await runSource(fixture, ["hello", "--format=json"]);
+      expect(denied.exitCode, denied.stdout + denied.stderr).toBe(1);
+      expect(JSON.parse(denied.stdout)).toMatchObject({
+        ok: false,
+        error: { _tag: "HostApprovalRequiredError" },
+      });
+      const result = await runSource(fixture, ["--trust-project", "hello", "--format=json"]);
       // Then the task runs from the rebuilt index
       expect(result.exitCode, result.stdout + result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, result: { stdout: "two\n" } });
@@ -101,7 +107,7 @@ test("help for a built-in leaves a stale index untouched", async () => {
     `name: router-stale-builtin-help\ntooling:\n  hello:\n    service: ":host"\n    cmd: echo ${word}\n`;
   try {
     await writeFile(join(fixture.root, ".lando.yml"), landofile("one"));
-    expect((await runSource(fixture, ["hello", "--format=json"])).exitCode).toBe(0);
+    expect((await runSource(fixture, ["--trust-project", "hello", "--format=json"])).exitCode).toBe(0);
     const index = appToolingCompilationCachePath(fixture.cacheRoot, fixture.root);
     const before = await Bun.file(index).bytes();
     await writeFile(join(fixture.root, ".lando.yml"), landofile("two"));
@@ -153,7 +159,7 @@ test.skipIf(process.platform === "win32").each([
       await mkdir(fixture.env.LANDO_USER_CONF_ROOT ?? "", { recursive: true });
       await writeFile(join(fixture.env.LANDO_USER_CONF_ROOT ?? "", "config.yml"), config);
       // When the task runs on a terminal
-      const result = await runInTerminal(fixture, ["hello"]);
+      const result = await runInTerminal(fixture, ["--trust-project", "hello"]);
       // Then the task runs, and only human output gains the one-line notice
       expect(result.exitCode, result.output).toBe(0);
       expect(result.output).toContain("slow");

@@ -17,6 +17,7 @@ import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.t
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
+import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
@@ -443,8 +444,10 @@ export const withAppActivation = <A, E, R>(
   request: OrdinaryActivation,
   body: ActivationBody<A, E, R, AdmittedApp | AdmittedStartServices>,
 ) =>
-  activate(Effect.succeed(request.target), request, body).pipe(
-    Effect.catchTag("ServiceStorageResetError", (refusal) => Effect.die(refusal)),
+  withArtifactOutcomes(
+    activate(Effect.succeed(request.target), request, body).pipe(
+      Effect.catchTag("ServiceStorageResetError", (refusal) => Effect.die(refusal)),
+    ),
   );
 
 /** Revalidate reviewed selections under the lock; an unreviewed reset uses its caller's plan. */
@@ -452,12 +455,14 @@ export const withStorageResetActivation = <A, E, R>(
   request: StorageResetActivation,
   body: ActivationBody<A, E, R, AdmittedStorageResetServices>,
 ) =>
-  activate(
-    request.reviewed === undefined
-      ? Effect.succeed(request.target)
-      : reloadAppTarget(request.reviewed.target, { readOnly: false, capabilities: "live" }),
-    request,
-    body,
+  withArtifactOutcomes(
+    activate(
+      request.reviewed === undefined
+        ? Effect.succeed(request.target)
+        : reloadAppTarget(request.reviewed.target, { readOnly: false, capabilities: "live" }),
+      request,
+      body,
+    ),
   );
 
 export interface StartExecution {

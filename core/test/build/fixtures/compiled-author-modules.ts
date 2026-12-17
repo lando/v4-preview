@@ -107,7 +107,14 @@ export const expectCompiledAuthorModulesLoad = async (
       `export default () => Effect.succeed(defineLandofile({ services: { web: { environment: { EXTRA: "host-modules" } } } }));`,
     ),
   );
-  const config = await runJson([binary, "app:config", "--format=json"], tsApp, env);
+  const unapproved = await runJson([binary, "app:config", "--format=json"], tsApp, env);
+  expect(unapproved.exitCode).toBe(1);
+  expect(unapproved.envelope).toMatchObject({
+    command: "app:config",
+    ok: false,
+    error: { _tag: "HostApprovalRequiredError", items: [{ kind: "typescript" }] },
+  });
+  const config = await runJson([binary, "app:config", "--trust-project", "--format=json"], tsApp, env);
   expect(config.exitCode, config.output).toBe(0);
   expect(config.envelope).toMatchObject({
     ok: true,
@@ -123,7 +130,7 @@ export const expectCompiledAuthorModulesLoad = async (
       export default () => Effect.succeed(defineLandofile({ services: { web: { environment: { EXTRA: generated } } } }));`,
     ),
   );
-  const refused = await runJson([binary, "app:config", "--format=json"], codegenApp, env);
+  const refused = await runJson([binary, "app:config", "--trust-project", "--format=json"], codegenApp, env);
   expect(refused.exitCode).toBe(1);
   expect(refused.envelope).toMatchObject({
     ok: false,

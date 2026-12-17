@@ -1,0 +1,6 @@
+id: static-site
+title: Static website
+description: Create a dependency-free website with a responsive stylesheet.
+version: 1.0.0
+steps:
+  - files: {}
