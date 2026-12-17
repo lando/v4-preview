@@ -218,8 +218,16 @@ test("default reviewed index admits only pinned files and preserves source prece
                 prompts.push("destination");
                 return destination;
               }),
-            confirm: () =>
+            confirm: ({ message, default: defaultAnswer }) =>
               Effect.sync(() => {
+                assert.equal(defaultAnswer, false);
+                assert.ok(
+                  message.includes(
+                    "Accepting saves approval for future runs with this exact source revision, destination, and file plan.",
+                  ),
+                );
+                assert.ok(message.includes(join(root, destination)));
+                assert.ok(message.includes(commit));
                 prompts.push("consent");
                 return approve;
               }),
@@ -395,11 +403,20 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(afterRevoke.error.reason, "consent-required");
     await assert.rejects(access(join(root, "picker-approved")), { code: "ENOENT" });
 
-    const runWithReceiptFault = (destination: string, fault: "write" | "publish") =>
+    const runWithReceiptFault = (
+      destination: string,
+      fault: "read" | "write" | "publish",
+      ...approvalFlags: string[]
+    ) =>
       Effect.runPromise(
         createSpec
           .run(
-            compiledCommandInputFromArgv("apps:create", [input, destination, "--trust", "--no-interactive"]),
+            compiledCommandInputFromArgv("apps:create", [
+              input,
+              destination,
+              ...approvalFlags,
+              "--no-interactive",
+            ]),
           )
           .pipe(
             Effect.updateService(StateStore, (store) => ({
@@ -408,6 +425,17 @@ test("default reviewed index admits only pinned files and preserves source prece
                 store.open(spec).pipe(
                   Effect.map((bucket) => {
                     if (spec.key !== "template-consents.json") return bucket;
+                    if (fault === "read")
+                      return {
+                        ...bucket,
+                        get: Effect.fail(
+                          new StateStoreError({
+                            reason: "io",
+                            operation: "get",
+                            remediation: "Retry after restoring the fixture receipt store.",
+                          }),
+                        ),
+                      };
                     if (fault === "write")
                       return {
                         ...bucket,
@@ -441,7 +469,7 @@ test("default reviewed index admits only pinned files and preserves source prece
           ),
       );
 
-    const failedWrite = await runWithReceiptFault("failed-receipt", "write");
+    const failedWrite = await runWithReceiptFault("failed-receipt", "write", "--trust", "--yes");
     assert.equal(failedWrite._tag, "Failure");
     assert.equal((failedWrite.failure as { _tag: string })._tag, "StateStoreError");
     await assert.rejects(access(join(root, "failed-receipt")), { code: "ENOENT" });
@@ -449,7 +477,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal((await run(1, "create", input, "failed-receipt")).error.reason, "consent-required");
 
     // A new empty leaf appears after the receipt commits. Publication must refuse the changed target.
-    const failedPublication = await runWithReceiptFault("failed-publication", "publish");
+    const failedPublication = await runWithReceiptFault("failed-publication", "publish", "--trust");
     assert.equal(failedPublication._tag, "Failure");
     assert.equal((failedPublication.failure as { _tag: string })._tag, "TemplateTargetError");
     assert.deepEqual(await readdir(join(root, "failed-publication")), []);
@@ -461,11 +489,22 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.deepEqual(retry.result.files, nativeCreate.result.files);
     assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
 
-    const oneTime = await run(0, "create", input, "one-time", "--yes");
-    assert.equal(oneTime.result.consent, "yes");
+    const failedRead = await runWithReceiptFault("failed-read", "read");
+    assert.equal(failedRead._tag, "Failure");
+    assert.equal((failedRead.failure as { _tag: string })._tag, "StateStoreError");
+    await assert.rejects(access(join(root, "failed-read")), { code: "ENOENT" });
+    const oneTime = await runWithReceiptFault("one-time", "read", "--yes");
+    assert.equal(oneTime._tag, "Success");
+    assert.ok("consent" in oneTime.success);
+    assert.equal(oneTime.success.consent, "yes");
     assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
     await rm(join(root, "one-time"), { recursive: true });
     assert.equal((await run(1, "create", input, "one-time")).error.reason, "consent-required");
+
+    await rm(join(root, "failed-publication"), { recursive: true });
+    const exactReceiptWithYes = await run(0, "create", input, "failed-publication", "--yes");
+    assert.equal(exactReceiptWithYes.result.consent, "yes");
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
 
     // Listing exposes a shadow while winning bundled creation never requests an index.
     const shadow = JSON.parse(document);

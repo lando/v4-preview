@@ -106,6 +106,15 @@ const consentRequired = (reason: string, trustReasons: readonly string[] = []) =
   });
 
 const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, options: ConsentOptions) {
+  if (options.yes && !options.trust) {
+    const decision = decideTemplateConsent(scope, { request: { kind: "yes" } });
+    if (decision.kind === "allow") return decision.via;
+    return yield* consentRequired(
+      decision.kind === "deny" ? decision.reason : "consent-required",
+      decision.trustReasons,
+    );
+  }
+
   const interaction = yield* InteractionService;
   const receipts = yield* listTemplateConsents();
   const decision = decideTemplateConsent(scope, {
@@ -116,11 +125,7 @@ const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, opti
       );
     },
     canPrompt: !options.nonInteractive && (yield* interaction.isInteractive),
-    ...(options.trust
-      ? { request: { kind: "trust" as const } }
-      : options.yes
-        ? { request: { kind: "yes" as const } }
-        : {}),
+    ...(options.trust ? { request: { kind: "trust" as const } } : {}),
   });
   switch (decision.kind) {
     case "allow":
@@ -131,7 +136,7 @@ const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, opti
     case "prompt": {
       const response = yield* confirmThroughInteraction(
         interaction,
-        `Create files in ${escapeDiagnosticText(scope.target.canonicalDestination)} from ${escapeDiagnosticText(scope.source.locator)} at ${scope.source.revision}?`,
+        `Create files in ${escapeDiagnosticText(scope.target.canonicalDestination)} from ${escapeDiagnosticText(scope.source.locator)} at ${scope.source.revision}? Accepting saves approval for future runs with this exact source revision, destination, and file plan.`,
       );
       const review = decideTemplateConsent(scope, {
         request: { kind: "review", binding: decision.binding, accepted: response === "accepted" },
