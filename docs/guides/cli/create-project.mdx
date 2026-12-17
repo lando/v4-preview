@@ -10,8 +10,13 @@ tags: [docs, cli, template, git]
 
 `lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires your approval each time.
 
-Run `lando create` in a terminal to pick a bundled template and enter a path to a new or empty folder.
-In a script, run `lando templates` to list bundled IDs and pass one to `lando create`.
+Run `lando create` in a terminal to choose a bundled or reviewed Git template and enter a path to a new or empty folder. If you choose a reviewed Git template, Lando asks for approval before writing files.
+In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
+In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
+Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
+The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
+For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation to approve writing to a new or empty folder.
+The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.

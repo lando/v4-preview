@@ -9,7 +9,7 @@ const subdirSegment = /^[a-zA-Z0-9._-]+$/u;
 const reservedDeviceSegment = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu;
 const hex = /^[a-f0-9]+$/u;
 
-const maxDocumentBytes = 1024 * 1024;
+export const SOURCE_INDEX_MAX_BYTES = 1024 * 1024;
 const maxEntries = 512;
 const maxSummaryLength = 512;
 const maxMemberNameLength = 64;
@@ -217,10 +217,10 @@ export interface SourceIndex {
 
 /** Decode the whole index before exposing any coordinates. Lookup accepts a bare name. */
 export const decodeSourceIndex = Effect.fnUntraced(function* (json: string) {
-  if (json.length > maxDocumentBytes || Buffer.byteLength(json, "utf8") > maxDocumentBytes) {
+  if (json.length > SOURCE_INDEX_MAX_BYTES || Buffer.byteLength(json, "utf8") > SOURCE_INDEX_MAX_BYTES) {
     return yield* invalid("invalid-index", {
       path: [],
-      message: `Expected a JSON document of at most ${maxDocumentBytes} UTF-8 bytes.`,
+      message: `Expected a JSON document of at most ${SOURCE_INDEX_MAX_BYTES} UTF-8 bytes.`,
     });
   }
   const value = yield* Effect.try({
