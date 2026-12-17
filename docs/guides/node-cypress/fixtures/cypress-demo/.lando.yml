@@ -1,0 +1,22 @@
+name: cypress-demo
+primary: web
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    command: [node, server.mjs]
+  e2e:
+    type: "node:22"
+    image: cypress/included:16.6.0
+    entrypoint: []
+    scanner: false
+    environment:
+      DISPLAY: desktop:0
+  desktop:
+    type: desktop
+tooling:
+  cypress:
+    service: e2e
+    dir: /app
+    cmd: [cypress]
+    wrapper: true
