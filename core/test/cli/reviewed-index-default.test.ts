@@ -161,10 +161,12 @@ test("default reviewed index admits only pinned files and preserves source prece
             isInteractive: Effect.succeed(true),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
               Effect.sync(() => {
-                const selected = spec.choices.find(({ value }) => value === "index:static-site");
+                const selected = spec.choices
+                  .map((choice) => (typeof choice === "object" ? choice.value : choice))
+                  .find((value) => value === "index:static-site");
                 assert.ok(selected, "The actual reviewed index choice is offered");
                 prompts.push("template");
-                return selected.value;
+                return selected;
               }),
             prompt: (spec) =>
               Effect.sync(() => {
