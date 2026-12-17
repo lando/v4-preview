@@ -31,8 +31,8 @@ export const cases: readonly GuideCase[] = [
         const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
         const send = (frame: Schema.JsonObject) =>
           child.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
-        const receive = (id: number) =>
-          child.stdoutLine((line) => decodeFrame(line).id === id).pipe(Effect.map(decodeFrame));
+        const receive = (id: number, options?: { readonly timeoutMs?: number }) =>
+          child.stdoutLine((line) => decodeFrame(line).id === id, options).pipe(Effect.map(decodeFrame));
         yield* send({
           id: 1,
           method: "initialize",
@@ -56,8 +56,8 @@ export const cases: readonly GuideCase[] = [
         });
 
         yield* send({ id: 3, method: "tools/call", params: { name: toolName, arguments: {} } });
-        const call = decodeCall((yield* receive(3)).result);
-        expect(call.isError).toBe(false);
+        const call = decodeCall((yield* receive(3, { timeoutMs: 60_000 })).result);
+        expect(call.isError, JSON.stringify(call.structuredContent)).toBe(false);
         expect(call.structuredContent).toMatchObject({ command: toolName, ok: true });
         expect(call.structuredContent.result).toEqual(expected);
         yield* child.closeInput;

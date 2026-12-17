@@ -72,6 +72,10 @@ export const mcpRegistryFromBuiltIns = (
       const { web: _web, ...flags } = spec.flags;
       return [{ spec: { ...spec, flags }, kind: "command" }];
     }
+    if (spec.id === "meta:templates:list") {
+      const { "index-url": _indexUrl, ...flags } = spec.flags ?? {};
+      return [{ spec: { ...spec, flags }, kind: "command" }];
+    }
     return [{ spec: spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec, kind: "command" }];
   }),
 });

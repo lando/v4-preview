@@ -464,7 +464,9 @@ describe("PHP dbClient option", () => {
 
   test("Given mariadb:11.8 and stock PHP auto selection, when planning an app, then it installs the 11.8 client", async () => {
     const step = await planPhpDbClientStep({ type: "mariadb:11.8" }, "mariadb");
-    expect(String(step?.command)).toContain("mariadb-server/11.8/repo/debian");
+    expect(String(step?.command)).toContain("https://deb.mariadb.org/11.8/debian bookworm main");
+    expect(String(step?.command)).toContain("APT::Update::Error-Mode=any");
+    expect(String(step?.command)).toContain("'mariadb-client=1:11.8.*'");
     expect(step?.buildKeyInputs).toMatchObject({
       dbClient: { family: "mariadb", version: "11.8", source: { package: "mariadb-client" } },
     });
@@ -472,7 +474,8 @@ describe("PHP dbClient option", () => {
 
   test("Given an uncataloged official MariaDB image, when planning an app, then PHP auto selection falls back to default", async () => {
     const step = await planPhpDbClientStep({ type: "mariadb", image: "mariadb:10.3" }, "mariadb");
-    expect(String(step?.command)).toContain("mariadb-server/11.4/repo/debian");
+    expect(String(step?.command)).toContain("https://deb.mariadb.org/11.4/debian bookworm main");
+    expect(String(step?.command)).toContain("'mariadb-client=1:11.4.*'");
     expect(step?.buildKeyInputs).toMatchObject({
       dbClient: { family: "mariadb", version: "11.4", source: { package: "mariadb-client" } },
     });
