@@ -17,6 +17,7 @@ Use `index:static-site` to select the reviewed static website starter explicitly
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation to approve writing to a new or empty folder.
 An accepted terminal confirmation or `--trust` saves approval for the exact source revision, runnable digest, destination, and planned files. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.
+If the destination changes after approval, Lando refuses to publish. The saved approval is still available when you retry the same plan at the same missing or empty destination. Use `--yes` for approval that applies only to the current invocation.
 The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)

@@ -1,10 +1,11 @@
 import { test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { InteractionService, type SelectSpec } from "@lando/sdk/services";
+import { StateStoreError } from "@lando/sdk/errors";
+import { InteractionService, type SelectSpec, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -387,6 +388,78 @@ test("default reviewed index admits only pinned files and preserves source prece
     const afterRevoke = await run(1, "create", "index:static-site", "picker-approved");
     assert.equal(afterRevoke.error.reason, "consent-required");
     await assert.rejects(access(join(root, "picker-approved")), { code: "ENOENT" });
+
+    const runWithReceiptFault = (destination: string, fault: "write" | "publish") =>
+      Effect.runPromise(
+        createSpec
+          .run(
+            compiledCommandInputFromArgv("apps:create", [input, destination, "--trust", "--no-interactive"]),
+          )
+          .pipe(
+            Effect.updateService(StateStore, (store) => ({
+              ...store,
+              open: (spec) =>
+                store.open(spec).pipe(
+                  Effect.map((bucket) => {
+                    if (spec.key !== "template-consents.json") return bucket;
+                    if (fault === "write")
+                      return {
+                        ...bucket,
+                        mutate: () =>
+                          Effect.fail(
+                            new StateStoreError({
+                              reason: "io",
+                              operation: "mutate",
+                              remediation: "Retry after restoring the fixture receipt store.",
+                            }),
+                          ),
+                      };
+                    return {
+                      ...bucket,
+                      mutate: (update) =>
+                        bucket
+                          .mutate(update)
+                          .pipe(Effect.tap(() => Effect.promise(() => mkdir(join(root, destination))))),
+                    };
+                  }),
+                ),
+            })),
+            Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
+            Effect.provideService(CliInvocation, {
+              cwd: root,
+              env,
+              io: createBufferedRendererIO(),
+              setExitCode: () => undefined,
+            }),
+            Effect.result,
+          ),
+      );
+
+    const failedWrite = await runWithReceiptFault("failed-receipt", "write");
+    assert.equal(failedWrite._tag, "Failure");
+    assert.equal((failedWrite.failure as { _tag: string })._tag, "StateStoreError");
+    await assert.rejects(access(join(root, "failed-receipt")), { code: "ENOENT" });
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
+    assert.equal((await run(1, "create", input, "failed-receipt")).error.reason, "consent-required");
+
+    // A new empty leaf appears after the receipt commits. Publication must refuse the changed target.
+    const failedPublication = await runWithReceiptFault("failed-publication", "publish");
+    assert.equal(failedPublication._tag, "Failure");
+    assert.equal((failedPublication.failure as { _tag: string })._tag, "TemplateTargetError");
+    assert.deepEqual(await readdir(join(root, "failed-publication")), []);
+    const persisted = (await run(0, "templates:trust")).result.receipts;
+    assert.equal(persisted.length, 1);
+    await rmdir(join(root, "failed-publication"));
+    const retry = await run(0, "create", input, "failed-publication");
+    assert.equal(retry.result.consent, "stored");
+    assert.deepEqual(retry.result.files, nativeCreate.result.files);
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
+
+    const oneTime = await run(0, "create", input, "one-time", "--yes");
+    assert.equal(oneTime.result.consent, "yes");
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
+    await rm(join(root, "one-time"), { recursive: true });
+    assert.equal((await run(1, "create", input, "one-time")).error.reason, "consent-required");
 
     // Listing exposes a shadow while winning bundled creation never requests an index.
     const shadow = JSON.parse(document);
