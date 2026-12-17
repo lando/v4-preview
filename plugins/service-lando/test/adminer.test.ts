@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
-import { PortNumber, ServiceName } from "@lando/sdk/schema";
+import { artifactBuildStepsFor } from "@lando/engine/services/build-key";
+import { PortNumber, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { adminerPlugin } from "../src/services/_adminer-plugin.ts";
 import { adminer6ServiceType } from "../src/services/adminer.ts";
+import { inlineMountFrom } from "./support/error-pages.ts";
 import { planMysqlApp } from "./support/mysql-planner.ts";
 
 const adminer = ServiceName.make("adminer");
 const db = ServiceName.make("db");
+const PLUGIN_PATH = "/var/www/html/plugins-enabled/000-lando.php";
 
 test("declares the stock image identity used for SQLite project-user mapping", () => {
   expect(adminer6ServiceType.identity).toMatchObject({
@@ -25,8 +29,49 @@ test.each(["adminer", "adminer:6"])(
     expect(plan.routes).toContainEqual(expect.objectContaining({ service: adminer }));
     expect(service?.mounts.filter((mount) => mount.type === "bind" && mount.role === "app")).toEqual([]);
     expect(service?.dependsOn).toEqual([]);
+    expect(service === undefined ? undefined : inlineMountFrom(service, PLUGIN_PATH)).toEqual({
+      type: "inline",
+      target: PortablePath.make(PLUGIN_PATH),
+      content: adminerPlugin,
+      mode: 0o444,
+      readOnly: true,
+      origin: "service",
+    });
+    expect(service === undefined ? [] : artifactBuildStepsFor(service)).toEqual([]);
+    expect(service?.command).toContain(`auto_prepend_file=${PLUGIN_PATH}`);
   },
 );
+
+test("an authored mount at the Adminer plugin path replaces Lando's inline plugin mount", async () => {
+  const exact = await planMysqlApp({
+    [adminer]: {
+      type: "adminer",
+      mounts: [{ source: "./plugin.php", target: PLUGIN_PATH, readOnly: true }],
+    },
+    [db]: { type: "postgres" },
+  });
+  const service = exact.services[adminer];
+  expect(service === undefined ? undefined : inlineMountFrom(service, PLUGIN_PATH)).toBeUndefined();
+  expect(service?.mounts).toContainEqual(
+    expect.objectContaining({ type: "bind", origin: "authored", target: PLUGIN_PATH }),
+  );
+  expect(service?.command).toContain(`auto_prepend_file=${PLUGIN_PATH}`);
+
+  const ancestor = await planMysqlApp({
+    [adminer]: {
+      type: "adminer",
+      mounts: [{ source: "./plugins", target: "/var/www/html/plugins-enabled", readOnly: true }],
+    },
+    [db]: { type: "postgres" },
+  });
+  const ancestorService = ancestor.services[adminer];
+  expect(
+    ancestorService === undefined ? undefined : inlineMountFrom(ancestorService, PLUGIN_PATH),
+  ).toBeUndefined();
+  expect(ancestorService?.mounts).toContainEqual(
+    expect.objectContaining({ type: "bind", origin: "authored", target: "/var/www/html/plugins-enabled" }),
+  );
+});
 
 test("plans a custom image and orders discovered targets with their own connection facts", async () => {
   const password = { _tag: "SecretRef", reference: "ANALYTICS_PASSWORD" } as const;

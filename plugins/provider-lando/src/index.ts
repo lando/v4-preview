@@ -69,6 +69,7 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { type Context, Effect, Layer, Schema, Stream } from "effect";
+import packageJson from "../package.json";
 import {
   appliedStateInspectError,
   inspectAppliedPlan,
@@ -783,7 +784,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       ...RuntimeProvider.of({
         id: "lando",
         displayName: "Lando Runtime Provider",
-        version: "0.0.0",
+        version: packageJson.version,
         platform,
         runtimeIdentity: socketPath ?? `lando:${platform}`,
         ...(engineIdentity === undefined ? {} : { engineIdentity }),
@@ -897,7 +898,7 @@ export const layer = (options: ProviderLayerOptions) =>
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Reference Lando-managed RuntimeProvider implementation.",

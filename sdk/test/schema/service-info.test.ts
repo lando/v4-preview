@@ -60,6 +60,33 @@ test("rejects unknown lifecycle strings instead of accepting arbitrary startup s
   ).toThrow();
 });
 
+test.each(["built", "reused", "referenced"] as const)(
+  "round trips a started service artifact outcome %s with and without a digest",
+  (outcome) => {
+    for (const artifact of [
+      { ref: "node:22", outcome },
+      { ref: "node:22", digest: "sha256:web", outcome },
+    ] as const) {
+      const input = { name: "web", state: "running", artifact, connections: [], routes: [] } as const;
+      expect(Schema.encodeSync(StartedService)(Schema.decodeUnknownSync(StartedService)(input))).toEqual(
+        input,
+      );
+    }
+  },
+);
+
+test("rejects an unknown started service artifact outcome", () => {
+  expect(() =>
+    Schema.decodeUnknownSync(StartedService)({
+      name: "web",
+      state: "running",
+      artifact: { ref: "node:22", outcome: "published" },
+      connections: [],
+      routes: [],
+    }),
+  ).toThrow();
+});
+
 test("preserves connections and routes when info crosses the SDK boundary", () => {
   // Given
   const input = {

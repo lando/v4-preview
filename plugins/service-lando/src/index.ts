@@ -2,6 +2,7 @@ import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, type ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { type Effect, Layer, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { appFeatures } from "./app-features/index.ts";
 import { SERVICE_FEATURE_IDS, serviceFeatures as bundledServiceFeatures } from "./features/index.ts";
@@ -168,7 +169,7 @@ export { appFeatures };
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "The opinionated `lando` service base.",

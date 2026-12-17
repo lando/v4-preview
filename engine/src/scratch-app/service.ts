@@ -759,6 +759,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       onNone: () => Effect.succeed(markedPlan),
       onSome: (orchestrator) =>
         withBuildProvider(orchestrator.build(markedPlan), provider).pipe(
+          Effect.map((built) => built.plan),
           mapFailures((cause) =>
             scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
           ),

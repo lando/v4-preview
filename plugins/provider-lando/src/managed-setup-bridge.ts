@@ -5,6 +5,7 @@ import type { RetryPolicy } from "@lando/sdk/probe";
 import { type HostPlatform, type ProviderCapabilities, hostPlatformFamily } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
+import packageJson from "../package.json";
 import { readRuntimePid } from "./linux-runtime-reaper.ts";
 import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth, serviceSchedulesNativeHealth } from "./native-health-runtime.ts";
@@ -264,7 +265,7 @@ export const makeManagedSetupOperations = (
     }),
     getVersions: Ref.get(versionsRef).pipe(
       Effect.map(({ runtimeVersion, bundleVersion }) => ({
-        provider: "0.0.0",
+        provider: packageJson.version,
         ...(runtimeVersion === undefined ? {} : { runtime: runtimeVersion }),
         ...(bundleVersion === undefined ? {} : { bundle: bundleVersion }),
       })),

@@ -13,7 +13,7 @@ const recordingBuilder = (calls: Array<BuildOptions | undefined>) =>
     build: (builtPlan, options) =>
       Effect.sync(() => {
         calls.push(options);
-        return builtPlan;
+        return { plan: builtPlan, artifacts: new Map() };
       }),
     buildApp: () => Effect.void,
   });

@@ -217,3 +217,16 @@ test("fails closed when a valid recorded recipe is absent from the injected sour
   // Then
   expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "unknown-recipe" } });
 });
+
+test("omits target when blocked before a recipe identity resolves", async () => {
+  // Given an opaque TypeScript app with no mappable recipe target
+  const input = await setup();
+  await Bun.write(join(input.cwd, ".lando.ts"), "throw new Error('opaque');\n");
+  // When
+  const result = await Effect.runPromise(appConfigMigrate({ ...input, dryRun: true }));
+  // Then
+  expect(result.status).toBe("blocked");
+  expect(result.blocked?.reason).toBe("programmatic-landofile");
+  expect("target" in result).toBe(false);
+  expect(Schema.is(AppConfigMigrateResultSchema)(result)).toBe(true);
+});

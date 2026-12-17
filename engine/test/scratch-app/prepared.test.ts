@@ -681,7 +681,7 @@ test.each([
                           },
                         ]),
                       ),
-                    }),
+                    }).pipe(Effect.map((built) => ({ plan: built, artifacts: new Map() }))),
                 }),
               )
             : scratch;
@@ -852,7 +852,7 @@ test.each([
                           },
                         },
                       };
-                    }),
+                    }).pipe(Effect.map((built) => ({ plan: built, artifacts: new Map() }))),
                 }),
               )
             : runtime;

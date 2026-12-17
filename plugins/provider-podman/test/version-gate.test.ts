@@ -5,6 +5,7 @@ import { layer as makeProviderLayer } from "@lando/provider-podman";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
+import packageJson from "../package.json";
 import { withPing } from "./podman-api-fixtures.ts";
 
 const recordingApi = (info: unknown): { readonly api: PodmanApiClient; readonly calls: string[] } => {
@@ -72,7 +73,8 @@ describe("provider-podman server version gate", () => {
       expect(Exit.isSuccess(exit)).toBe(true);
       if (!Exit.isSuccess(exit)) return;
       const versions = await Effect.runPromise(exit.value.getVersions);
-      expect(versions).toEqual({ provider: "0.0.0", runtime: "6.0.0" });
+      expect(exit.value.version).toBe(packageJson.version);
+      expect(versions).toEqual({ provider: packageJson.version, runtime: "6.0.0" });
       expect(calls).toContain("info");
       expect(spawnSpy).not.toHaveBeenCalled();
     } finally {
@@ -87,7 +89,7 @@ describe("provider-podman server version gate", () => {
     expect(Exit.isSuccess(exit)).toBe(true);
     if (!Exit.isSuccess(exit)) return;
     const versions = await Effect.runPromise(exit.value.getVersions);
-    expect(versions).toEqual({ provider: "0.0.0", runtime: "6.1.0-rc1" });
+    expect(versions).toEqual({ provider: packageJson.version, runtime: "6.1.0-rc1" });
   });
 
   test("fails closed when /libpod/info reports no server version", async () => {

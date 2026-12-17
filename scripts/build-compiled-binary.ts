@@ -15,6 +15,9 @@ import {
 import { Effect } from "effect";
 
 import { preservedSymlinksMessage } from "../core/bin/preserve-symlinks.ts";
+import { fingerprintCompiledDecoderAsts } from "../core/src/cli/compiled-decoder-fingerprint.ts";
+import { COMPILED_DECODER_ASTS } from "../core/src/cli/compiled-decoder-targets.ts";
+import * as generatedCompiledDecoders from "../core/src/cli/generated/compiled-decoders.mjs";
 import { packAuthoringKit } from "../core/src/plugins/authoring-kit/pack.ts";
 import { loadWorkspaceAuthoringKit } from "../core/src/plugins/authoring-kit/plan-source.ts";
 import { CI_PLATFORMS, type CiPlatform, isWindowsCiPlatform } from "./ci-platforms.ts";
@@ -52,7 +55,20 @@ export interface CompiledBinaryDependencies {
   readonly prepareAuthoringKit?: PluginAuthoringKitAssetBuilder;
   /** Release target id of the machine running the build. */
   readonly host?: string;
+  /** Fingerprint recorded in the generated decoder module; tests inject a stale value. */
+  readonly compiledDecoderFingerprint?: string;
 }
+
+class CompiledDecoderStaleError extends Error {
+  override readonly name = "CompiledDecoderStaleError";
+}
+
+const assertCompiledDecodersCurrent = (recorded: string | undefined): void => {
+  if (recorded === fingerprintCompiledDecoderAsts(COMPILED_DECODER_ASTS)) return;
+  throw new CompiledDecoderStaleError(
+    "Generated schema decoders in core/src/cli/generated/ were built from different schemas than this checkout. Run `bun run codegen`, then retry.",
+  );
+};
 
 /**
  * A helper directory written by `build:container-helper` records the source digest it was built
@@ -174,6 +190,9 @@ export const buildCompiledBinary = async (
   const prepareHelperAssets = dependencies.prepareHelperAssets ?? buildContainerHelperAssets;
   const prepareAuthoringKit = dependencies.prepareAuthoringKit ?? buildPluginAuthoringKitAssets;
   const host = dependencies.host ?? hostTarget();
+  assertCompiledDecodersCurrent(
+    dependencies.compiledDecoderFingerprint ?? generatedCompiledDecoders.fingerprint,
+  );
   const platform = platformFor(options.target ?? hostTarget());
   const version = resolveCompiledBinaryVersion({
     ...(options.version === undefined ? {} : { explicit: options.version }),
@@ -292,7 +311,13 @@ if (import.meta.main) {
   try {
     await buildCompiledBinary(parseCompiledBinaryArgs(Bun.argv.slice(2)));
   } catch (error) {
-    if (!(error instanceof CompiledBinaryBuildError || error instanceof CompiledBinaryVersionError)) {
+    if (
+      !(
+        error instanceof CompiledBinaryBuildError ||
+        error instanceof CompiledBinaryVersionError ||
+        error instanceof CompiledDecoderStaleError
+      )
+    ) {
       throw error;
     }
     console.error(error.message);

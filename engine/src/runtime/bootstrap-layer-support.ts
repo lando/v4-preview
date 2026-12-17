@@ -4,6 +4,7 @@ import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
 import type { LoggerMode } from "../logging/service.ts";
 import type { ObserveProjectApprovalWrite, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
+import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
 import type { HostProjectApproval } from "./runtime-options.ts";
@@ -89,7 +90,7 @@ const unsupportedProviderOperation = (operation: string) =>
 export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvider> = RuntimeProvider.of({
   id: "stub",
   displayName: "Stub Runtime Provider",
-  version: "0.0.0",
+  version: CORE_VERSION,
   platform: "linux",
   capabilities: providerCapabilities,
   isAvailable: Effect.succeed(false),

@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { displayVersion } from "@lando/engine/version";
 
-import corePackage from "../../package.json";
 import { buildCliBundle } from "../build/cli-bundle.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -107,7 +107,7 @@ describe("CLI version fast path", () => {
     const result = await runCli(argv);
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(corePackage.version);
+    expect(result.stdout.trim()).toBe(displayVersion());
     expect(result.stderr).toBe("");
   });
 
@@ -117,7 +117,7 @@ describe("CLI version fast path", () => {
 
     expect(result.stderr).not.toContain("FAST_PATH_CANARY");
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(corePackage.version);
+    expect(result.stdout.trim()).toBe(displayVersion());
   });
 
   test("documents the wall-clock budget without enforcing it", () => {
@@ -211,7 +211,7 @@ describe("exhaustive level-none fast paths", () => {
           expect(result.stdout).toContain("COMMON");
           break;
         case "meta-version":
-          expect(result.stdout.trim()).toBe(corePackage.version);
+          expect(result.stdout.trim()).toBe(displayVersion());
           break;
         case "shellenv":
           await expectShellenvOutput(result.stdout);
@@ -322,10 +322,10 @@ describe("exhaustive level-none fast paths", () => {
       expect(recipes.stderr).toContain('Unknown command "recipes"');
       expect({ exitCode: shellenv.exitCode, stdout: shellenv.stdout.trim() }).toEqual({
         exitCode: 0,
-        stdout: corePackage.version,
+        stdout: displayVersion(),
       });
       // Control flags and canonical ids never consult alias policy.
-      expect(control.stdout.trim()).toBe(corePackage.version);
+      expect(control.stdout.trim()).toBe(displayVersion());
       expect(canonical.stdout).toStartWith("Bundled recipes (");
     } finally {
       await rm(confRoot, { recursive: true, force: true });
@@ -362,7 +362,7 @@ describe("exhaustive level-none fast paths", () => {
       // Tokens Lando owns still run, as they do with a malformed config.yml.
       expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
         exitCode: 0,
-        stdout: corePackage.version,
+        stdout: displayVersion(),
       });
       expect(canonical.exitCode).toBe(0);
     } finally {
@@ -393,7 +393,7 @@ describe("exhaustive level-none fast paths", () => {
       });
       expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
         exitCode: 0,
-        stdout: corePackage.version,
+        stdout: displayVersion(),
       });
     } finally {
       await rm(confRoot, { recursive: true, force: true });
@@ -428,7 +428,7 @@ describe("exhaustive level-none fast paths", () => {
       }
       expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
         exitCode: 0,
-        stdout: corePackage.version,
+        stdout: displayVersion(),
       });
     } finally {
       await rm(confRoot, { recursive: true, force: true });
@@ -458,7 +458,7 @@ describe("exhaustive level-none fast paths", () => {
         run(["version"], tmpdir(), { LANDO_LOG_LEVEL: "debug" }),
       ]);
       for (const result of results) {
-        expect(result).toEqual({ exitCode: 0, stdout: corePackage.version });
+        expect(result).toEqual({ exitCode: 0, stdout: displayVersion() });
       }
     } finally {
       await rm(appRoot, { recursive: true, force: true });

@@ -89,7 +89,7 @@ const ephemeralServicePlan = Effect.fnUntraced(function* <P extends AppPlanBase>
     builds.value.build(narrowed, { refresh: operation?.refresh ?? false }),
     provider,
   );
-  const builtService = built.services[service.name] ?? service;
+  const builtService = built.plan.services[service.name] ?? service;
   const oneOff: ServicePlan = {
     ...builtService,
     mounts: [...oneOffMounts(builtService.mounts, join(yield* resolveCertsDir(), "services"))],

@@ -17,6 +17,7 @@ import {
   flagDefinitionsForCommand,
   parseBuiltInCommandInput,
 } from "./command-input";
+import { installCurrentCompiledDecoders } from "./compiled-decoder-gate";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import {
   commandErrorMessage,
@@ -38,7 +39,7 @@ import {
   staticCommandTailGlobals,
 } from "./failure-output";
 import { isEnvelopeResultFormat } from "./format-flags";
-import { install as installCompiledDecoders } from "./generated/compiled-decoders.mjs";
+import * as generatedCompiledDecoders from "./generated/compiled-decoders.mjs";
 import {
   dispatchHelpTarget,
   hostProxyAliasPolicy,
@@ -187,7 +188,11 @@ const runCompiledCli = async (
     },
   };
   if (signal?.aborted) return;
-  installCompiledDecoders(COMPILED_DECODER_ASTS);
+  installCurrentCompiledDecoders({
+    generated: generatedCompiledDecoders,
+    asts: COMPILED_DECODER_ASTS,
+    compiledEntry: Bun.isStandaloneExecutable,
+  });
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
     throw hostProxyDenied("cli:internal");
   if (hostProxy === undefined && rawArgv[0] === HOST_PROXY_CALL_COMMAND) {

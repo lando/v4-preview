@@ -13,7 +13,13 @@ import {
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
 import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
-import type { AppPlan, AppPlanBase, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  AppPlanBase,
+  PreparedFileSyncTarget,
+  ServiceName,
+  StartedServiceArtifact,
+} from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -465,6 +471,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
   readonly applyOutcome: Effect.Success<ReturnType<typeof applyActivation>> | undefined;
   readonly routeUrls: PreparedRouteUrls | undefined;
   readonly forceAppBuild?: boolean;
+  readonly artifacts: ReadonlyMap<string, StartedServiceArtifact>;
 }) {
   const { admitted, plan, runtimePlan, options, initial, applyOutcome } = input;
   const { target, provider } = admitted;
@@ -492,6 +499,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
   const servicesStarted = startedServices(
     yield* collectPlanConnections(runtimePlan, ready),
     applyOutcome?.services,
+    input.artifacts,
   );
 
   yield* publishAppLaunchComplete({ target, plan });
@@ -553,7 +561,10 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
     reusePolicy: "exact",
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
-      const builtPlan = yield* withBuildProvider(builds.build(applyPlan, execution.buildOptions), provider);
+      const { plan: builtPlan, artifacts } = yield* withBuildProvider(
+        builds.build(applyPlan, execution.buildOptions),
+        provider,
+      );
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       return yield* withGlobalConsumerAdmission(
         {
@@ -601,6 +612,7 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
               options,
               initial: launch.initial,
               applyOutcome: launch.applyOutcome,
+              artifacts,
               ...(execution.forceAppBuild === undefined ? {} : { forceAppBuild: execution.forceAppBuild }),
             });
             return {

@@ -21,11 +21,11 @@ import { makeAppliedPlanStore } from "../src/applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "../src/data-root-purge.ts";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
 import { dockerEngineIdentity } from "../src/engine-identity.ts";
-import { BUILT_ARTIFACT_STORE_LABEL } from "../src/image-build.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { preflightRecordedPurge } from "../src/purge-placement.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 import { plan } from "./fixtures/environment-values.ts";
+import { purgeImages } from "./fixtures/purge-images.ts";
 
 const dataRoot = "/installation/a";
 const appRoot = "/project/web";
@@ -102,7 +102,9 @@ const fixture = ({
     const legacyDb = volumes.get("legacy-db") ?? {};
     volumes.set("recreated-db", { ...legacyDb, "dev.lando.store": "recreated-db" });
   }
-  const imageTags = new Set(foreign ? [...tags, "my-project:latest"] : tags);
+  const imageEngine = purgeImages([
+    { id: "sha256:image", tags: foreign ? [...tags, "my-project:latest"] : tags, store: options.buildStore },
+  ]);
   const actions: string[] = [];
   let volumeReads = 0;
   const json = (value: unknown, status = 200): EngineHttpResponse => ({
@@ -140,8 +142,10 @@ const fixture = ({
           return json({
             Volumes: [...volumes].filter(([, labels]) => matches(labels)).map(([Name]) => ({ Name })),
           });
-        if (kind === "images" && ref === "json")
-          return json(imageTags.size ? [{ Id: "sha256:image", RepoTags: [...imageTags] }] : []);
+        if (kind === "images") {
+          if (method === "DELETE") actions.push(`${kind}:${ref}`);
+          return imageEngine.request(method, ref, url.searchParams, values("label"));
+        }
         if (method === "POST" && kind === "containers" && verb === "stop") {
           actions.push(`stop:${ref}`);
           return containers.has(ref) ? json(null, 204) : missing;
@@ -153,7 +157,6 @@ const fixture = ({
           if (kind === "networks" && networks.delete(ref)) return json(null, 204);
           if (kind === "volumes" && !url.searchParams.has("force") && volumes.delete(ref))
             return json(null, 204);
-          if (kind === "images" && !url.searchParams.has("force") && imageTags.delete(ref)) return json([]);
           return json(null, 500);
         }
         if (kind === "containers" && containers.has(ref))
@@ -175,12 +178,6 @@ const fixture = ({
               ...volumes.get(ref),
               "dev.lando.volume-instance": changed && ++volumeReads >= 3 ? "replacement" : "original",
             },
-          });
-        if (kind === "images" && (ref === "sha256:image" || imageTags.has(ref)))
-          return json({
-            Id: "image",
-            RepoTags: [...imageTags],
-            Config: { Labels: { [BUILT_ARTIFACT_STORE_LABEL]: options.buildStore } },
           });
         return missing;
       }),

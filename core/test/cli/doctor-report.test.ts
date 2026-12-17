@@ -11,6 +11,7 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { normalizePluginPolicy } from "@lando/engine/runtime/runtime-options";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import { CORE_VERSION } from "@lando/engine/version";
 import { makeLandoPaths } from "@lando/paths";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -685,7 +686,7 @@ describe("meta:doctor combined report", () => {
         status: "fail",
         severity: "error",
         context: {
-          runningVersion: "0.0.0",
+          runningVersion: CORE_VERSION,
           declared: [">=99 (canonical#3: .lando.yml)"],
           unsatisfied: [">=99 (canonical#3: .lando.yml)"],
           skipped: "false",
@@ -724,7 +725,7 @@ describe("meta:doctor combined report", () => {
         status: "fail",
         severity: "error",
         context: {
-          runningVersion: "0.0.0",
+          runningVersion: CORE_VERSION,
           declared: [">=99 (canonical#3: .lando.ts)"],
           unsatisfied: [">=99 (canonical#3: .lando.ts)"],
           skipped: "false",

@@ -15,6 +15,7 @@ import {
 import { PluginManifest } from "@lando/sdk/schema";
 import { Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
+import packageJson from "../package.json";
 
 import { advertisedProxyPortsCheck } from "./advertised-proxy-ports.ts";
 import { routerBindAddressCheck } from "./doctor-bind-address.ts";
@@ -75,7 +76,7 @@ export const globalServices: ReadonlyMap<string, GlobalServiceContributionEffect
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Traefik-backed `RouterService` contributing routerServices: [traefik].",

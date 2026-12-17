@@ -107,7 +107,7 @@ Run migrate again after it completes and the file doesn't change by a byte. The 
 lando app:config:migrate --dry-run --format=json
 ```
 
-The `result` object carries `mode` (`write` or `dry-run`), `status` (`committed`, `partial`, `blocked`, or `no-op`), `landofilePath`, `target`, optional `recorded` and `committed` producers, `noMutation` when nothing changed, an `edges` array with per-hunk `classification`, `reason`, and `remediation`, and `next`. Agents should read that instead of scraping the text.
+The `result` object carries `mode` (`write` or `dry-run`), `status` (`committed`, `partial`, `blocked`, or `no-op`), `landofilePath`, `target` when a recipe target resolves, optional `recorded` and `committed` producers, `noMutation` when nothing changed, an `edges` array with per-hunk `classification`, `reason`, and `remediation`, and `next`. Agents should read that instead of scraping the text.
 
 ## When migration is blocked before any edge runs
 

@@ -89,6 +89,12 @@ lando info
 
 Open Adminer, select `notes`, and check that the imported row appears. On Linux with the default provider, the `podman` provider, or a local rootful Docker engine, Adminer saves your edits as your host user, the same way your app's own writes land. Elsewhere, run `lando info`, read the `project user` row for `adminer`, and see [Who owns your app files](./file-ownership.mdx).
 
+## Customize the Adminer plugin
+
+Lando mounts Adminer's login plugin read-only at `/var/www/html/plugins-enabled/000-lando.php`. To use your own plugin, mount your file at that path or at a directory above it; Lando skips its mount there and the default launcher loads yours. A `build.artifact` step can't change the plugin because it's a read-only mount.
+
+With no `build.artifact` steps, Adminer runs the published `adminer:6` image unbuilt, unless your provider has to renumber the Adminer project account. Changing the discovered database targets recreates the container without rebuilding an image.
+
 ## Remove it
 
 Remove the service from your Landofile and apply the change:
@@ -216,6 +222,27 @@ lando start
     <Step name="scaffold"><UseFixture name="adminer-sqlite" /></Step>
     <Step name="plan"><Run command="lando app:cache:refresh --format=json" /></Step>
     <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="unbuilt-adminer" layer="e2e" platforms={["linux"]} timeout={600000} render={false} reason="A default Adminer service runs its stock image unbuilt, serves the Lando login plugin, and an authored mount at the plugin path replaces Lando's file">
+    <Step name="start-stock">
+      <UseFixture name="adminer-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="verify-stock-config">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "adminer") | .artifact.ref'`} expect={{ stdout: { regex: "adminer:6", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando exec adminer -- cat /var/www/html/plugins-enabled/000-lando.php" expect={{ stdout: { regex: "lando-managed-target" } }} />
+      <Verify command="lando exec adminer -- curl -fsSL -c /tmp/j -b /tmp/j http://127.0.0.1:8080/" expect={{ stdout: { regex: "Schema: .* - db - Adminer" } }} />
+    </Step>
+    <Step name="override-plugin">
+      <Run command={`lando app:config:set 'services.adminer.mounts[+]' '{"source":"./override-plugin.php","target":"/var/www/html/plugins-enabled/000-lando.php","readOnly":true}' --type json`} />
+      <Run command="lando start" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "adminer") | .artifact.ref'`} expect={{ stdout: { regex: "adminer:6", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando exec adminer -- cat /var/www/html/plugins-enabled/000-lando.php" expect={{ stdout: { regex: "adminer override ok" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
   </Scenario>
 </Guide>
 

@@ -1,7 +1,7 @@
 {
   "name": "@lando/lando3",
   "description": "Source-preserving Lando 3 Landofile document-set frontend for Lando v4.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
   "homepage": "https://github.com/lando/v4-preview",

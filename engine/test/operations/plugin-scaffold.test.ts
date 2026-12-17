@@ -27,6 +27,9 @@ describe("plugin scaffold", () => {
     });
     const manifest = files["plugin.yaml"];
     const pkg = JSON.parse(files["package.json"]);
+    expect(pkg.version).toBe("0.1.0");
+    expect(pkg.landoPlugin.version).toBe("0.1.0");
+    expect(Bun.YAML.parse(manifest)).toHaveProperty("version", "0.1.0");
     expect(pkg.landoPlugin.description).toBe(description);
     expect(manifest).not.toMatch(/[\u007f\u0085\u2028]/u);
     expect(Bun.YAML.parse(manifest)).toHaveProperty("description", description);

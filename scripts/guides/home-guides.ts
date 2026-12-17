@@ -835,7 +835,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-php",
     guide: "docs/guides/services/php.mdx",
-    sources: ["plugins/service-lando/src/services/php.ts"],
+    sources: [
+      "plugins/service-lando/src/services/php.ts",
+      "plugins/service-lando/src/services/php-feature.ts",
+    ],
   },
   {
     feature: "service-phpmyadmin",

@@ -379,7 +379,7 @@ const makeFixture = async (directory: string) => {
         build: (plan) =>
           Effect.sync(() => {
             calls.build++;
-            return plan;
+            return { plan, artifacts: new Map() };
           }),
         buildApp: () => Effect.void,
       }),

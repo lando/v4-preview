@@ -37,11 +37,14 @@ export const addSelectList = <R extends RendererLike>(
   request: PromptDriverRequestLike,
   done: (value: string) => void,
   hasPreview: boolean,
+  extraChromeRows: () => number = () => 0,
 ): PromptDisposer => {
   const choices = request.choices ?? request.prompt.choices ?? [];
   const defaultRaw =
-    request.defaultRaw ?? (request.prompt.default === undefined ? undefined : String(request.prompt.default));
-  let state = createSelectFilterState(choices, defaultRaw);
+    request.initialRaw ??
+    request.defaultRaw ??
+    (request.prompt.default === undefined ? undefined : String(request.prompt.default));
+  let state = createSelectFilterState(choices, defaultRaw, request.omittable === true);
   const catalog = state.catalog;
   const panelCols = () => selectPanelWidth(renderer, hasPreview ? SELECT_PREVIEW_LAYOUT.PANEL_MAX : 72);
   let previewChoice: string | undefined;
@@ -53,7 +56,7 @@ export const addSelectList = <R extends RendererLike>(
       hasPreview,
       optionCount: catalog.length,
       issueRows,
-      searchRows: 0,
+      searchRows: extraChromeRows(),
     });
   let layout = resolveLayout(0);
 
@@ -109,6 +112,7 @@ export const addSelectList = <R extends RendererLike>(
 
   const descriptionFor = (option: SelectOptionLike | undefined): string => {
     if (option === undefined) return "";
+    if (option.value === "") return "Leave this option unset.";
     const original = Number(option.value) - 1;
     const choice = choices[original];
     return choice === undefined ? "" : (choiceDescription(choice) ?? "");
@@ -134,7 +138,9 @@ export const addSelectList = <R extends RendererLike>(
 
   const applyLayout = (): void => {
     const issueRows = issueChromeRows(request, panelCols() - SELECT_PREVIEW_LAYOUT.INNER_PAD);
-    const compact = issueRows > 0 && renderer.height < SELECT_PREVIEW_LAYOUT.CHROME_ROWS + issueRows + 2;
+    const outerRows = extraChromeRows();
+    const compact =
+      issueRows > 0 && renderer.height < SELECT_PREVIEW_LAYOUT.CHROME_ROWS + issueRows + outerRows + 2;
     // Three panel children normally have two gap rows. Reclaim them before
     // sacrificing validation, filter feedback, or the last two choice rows.
     const budgetedIssueRows = compact ? issueRows - 2 : issueRows;
@@ -149,7 +155,7 @@ export const addSelectList = <R extends RendererLike>(
         listRows: Math.max(
           2,
           Math.min(
-            renderer.height - SELECT_PREVIEW_LAYOUT.CHROME_ROWS - budgetedIssueRows,
+            renderer.height - SELECT_PREVIEW_LAYOUT.CHROME_ROWS - budgetedIssueRows - outerRows,
             catalog.length + 1,
           ),
         ),
@@ -198,6 +204,7 @@ export const addSelectList = <R extends RendererLike>(
   });
 
   const onKey = (key: KeyEventLike): void => {
+    if (key.defaultPrevented === true) return;
     if (key.name === "pageup" || key.name === "pagedown") {
       if (previewWindow !== undefined && previewWindow.maxOffset > 0) {
         key.preventDefault?.();

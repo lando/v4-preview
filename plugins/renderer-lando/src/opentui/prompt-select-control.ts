@@ -17,7 +17,8 @@ export const addSelectControl = <R extends RendererLike>(
   panel: RenderableLike,
   request: PromptDriverRequestLike,
   done: (value: string) => void,
+  extraChromeRows?: () => number,
 ): PromptDisposer => {
   const choices = request.choices ?? request.prompt.choices ?? [];
-  return addSelectList(mod, renderer, panel, request, done, hasDescribedChoices(choices));
+  return addSelectList(mod, renderer, panel, request, done, hasDescribedChoices(choices), extraChromeRows);
 };

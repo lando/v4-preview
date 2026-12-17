@@ -152,7 +152,7 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
             build: (value) =>
               Effect.sync(() => {
                 calls.push("build");
-                return value;
+                return { plan: value, artifacts: new Map() };
               }),
           }),
           Effect.provideService(

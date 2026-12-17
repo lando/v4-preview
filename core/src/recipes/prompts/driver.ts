@@ -32,6 +32,34 @@ export class PromptCancelledError extends Error {
 }
 
 /**
+ * Thrown by a {@link PromptDriver} when the user steps back to the previous
+ * question in an interactive wizard (Shift+Tab). Handled by the prompt runtime
+ * rather than degrading to line input.
+ */
+export class PromptGoBackError extends Error {
+  readonly _tag = "PromptGoBackError";
+  constructor(message = "Navigate to previous prompt.") {
+    super(message);
+    this.name = "PromptGoBackError";
+  }
+}
+
+/** One previously answered step displayed in wizard breadcrumbs. */
+export interface PromptStepSummaryItem {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** Position and prior-answer context for a prompt inside an interactive wizard batch. */
+export interface PromptStepContext {
+  readonly index: number;
+  readonly total: number;
+  readonly canGoBack: boolean;
+  readonly header?: string;
+  readonly summary: ReadonlyArray<PromptStepSummaryItem>;
+}
+
+/**
  * Rendering mode for a single prompt request.
  *
  * - `normal`: the standard prompt for its type (text/secret/number/path/
@@ -54,6 +82,12 @@ export interface PromptDriverRequest {
    */
   readonly defaultRaw?: string;
   /**
+   * Prior answer pre-filled visually when the user steps back to revisit a
+   * prompt. Unlike `defaultRaw`, clearing it and submitting empty does not
+   * silently restore the previous answer.
+   */
+  readonly initialRaw?: string;
+  /**
    * Validation issue from the previous attempt, shown inline so the user can
    * correct their input without losing the prompt context.
    */
@@ -69,6 +103,10 @@ export interface PromptDriverRequest {
   readonly help?: string;
   /** Live footer lines derived from the current raw value. TTY chrome only. */
   readonly footer?: ReadonlyArray<PromptFooterLine>;
+  /** True when the user may omit an answer (submit `""`) instead of choosing a value. */
+  readonly omittable?: boolean;
+  /** Wizard progress, back-navigation availability, and prior answered steps. */
+  readonly step?: PromptStepContext;
 }
 
 /** One live-updating footer line owned by the caller, rendered by the driver. */
@@ -83,6 +121,12 @@ export interface PromptChrome {
   readonly footer?: ReadonlyArray<PromptFooterLine>;
 }
 
+/** One live renderer session shared across consecutive prompts in a batch. */
+export interface PromptDriverSession {
+  readonly readRaw: (request: PromptDriverRequest, signal?: AbortSignal) => Promise<string>;
+  readonly close: () => Promise<void>;
+}
+
 /**
  * A pluggable interactive prompt surface. Implementations render a single
  * control and resolve to the RAW answer string the runtime will coerce.
@@ -94,11 +138,17 @@ export interface PromptChrome {
  *   (e.g. `"y"` / `"n"`).
  * - For `secret`, never echo, log, or persist the typed value.
  * - Throw {@link PromptCancelledError} on Ctrl-C / Esc to abort the command.
+ * - Throw {@link PromptGoBackError} on Shift+Tab when `request.step?.canGoBack`
+ *   is true to revisit the previous question.
  * - Throw any OTHER error to signal the driver is unusable; the runtime then
  *   falls back to the line-based {@link PromptIO}.
  */
 export interface PromptDriver {
   readonly readRaw: (request: PromptDriverRequest, signal?: AbortSignal) => Promise<string>;
-  /** Prompt types the driver never renders; a batch holding one is asked through line input. */
-  readonly declines?: (type: string) => boolean;
+  /** Prompt types (or contextual modes) the driver never renders; a batch holding one uses line input. */
+  readonly declines?: (type: string, mode?: PromptDriverMode) => boolean;
+  /** True when the driver can represent omitted optional answers for select and confirm prompts. */
+  readonly supportsOmission?: boolean;
+  /** Open one renderer session shared across all prompts in a batch. */
+  readonly openSession?: (signal?: AbortSignal) => Promise<PromptDriverSession>;
 }

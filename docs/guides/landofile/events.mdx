@@ -95,7 +95,7 @@ recursion checks.
     <Step name="start-and-stop">
       <UseFixture name="events-ephemeral" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "container-step-unavailable" } } }} />
-      <Run command="lando start" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "web") | .artifact.outcome] | join(",")'`} expect={{ stdout: "built\n" }} />
       <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"landofileEvents\":\\s*\\{\"status\":\"ran\"\\}" } }} />
     </Step>
     <Step name="destroy-skips-post-stop">
