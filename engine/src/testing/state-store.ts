@@ -1,4 +1,5 @@
 export * from "@lando/state-store/testing";
+export { recordCreatedVolume } from "../lifecycle/volume-initialization.ts";
 
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";

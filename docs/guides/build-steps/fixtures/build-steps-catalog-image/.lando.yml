@@ -2,6 +2,8 @@ name: build-steps-catalog-image
 primary: app
 services:
   app:
+    type: "php:8.4"
+  frontend:
     type: "node:22"
   cache:
     type: redis

@@ -37,10 +37,13 @@ import { validateServiceDependencies } from "../services/dependency-validation.t
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
-import { isAuthoredBuildStep } from "./authored-build-step.ts";
 import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
-import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
+import {
+  applyVolumeRootInitializations,
+  projectUserVolumeTrees,
+  resolveDataTreeOwnership,
+} from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
 import { derivedServiceSource } from "./derived-source.ts";
@@ -319,45 +322,46 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       if (storageInfo !== undefined) storageByTarget.set(mount.target, storageInfo);
       if (storageInfo?.kind === "cache") cacheStores.add(mount.store);
     }
-    // Data-tree ownership resolves here, where the composed `draft.user` and
-    // the service type's image identity are both final. The step it produces
-    // prepares the tree during the image build, so the planned user owns the
-    // named volume the runtime seeds from that path.
-    const ownedTrees = resolveDataTreeOwnership({
-      serviceName: name,
-      serviceType: homeIntent.serviceType,
-      identity: homeIntent.identity,
-      hasCustomImage: homeIntent.customImage === true,
-      trees: storageOwnership,
-      plannedUser: draft.user,
-    });
-    if (ownedTrees instanceof DataTreeOwnershipCapabilityError) {
-      return yield* Effect.fail(ownedTrees);
-    }
-    const ownershipTrees = [...ownedTrees];
-    const home = homePlan.home;
-    const catalogPreparesHome =
-      home?.state === "persisted" &&
-      home.user !== undefined &&
-      !homeIntent.customImage &&
-      homeIntent.identity?.preparedHomes?.includes(home.user) === true;
-    if (catalogPreparesHome) {
-      const preparedHome = resolveDataTreeOwnership({
+    // Data-tree ownership validates here, where the composed `draft.user` and
+    // the service type's image identity are both final. Eligible writable
+    // whole-volume mounts receive declarative `VolumeRootInitialization` intent
+    // that the provider applies once on fresh creation before any consumer starts.
+    // Generated companions (`clonedBy`) always apply alongside their parent and
+    // leave initialization ownership to the parent; authored `from:` workers can
+    // start cold without their source and therefore stamp matching intent.
+    const isGeneratedCompanion = clonedServiceParent(draft) !== undefined;
+    let mountsWithInitialization = homePlan.mounts;
+    if (!isGeneratedCompanion) {
+      const ownedTrees = resolveDataTreeOwnership({
         serviceName: name,
         serviceType: homeIntent.serviceType,
         identity: homeIntent.identity,
-        hasCustomImage: false,
-        trees: [{ target: home.target, owner: "planned-user", seededOwners: [] }],
-        plannedUser: home.user,
+        hasCustomImage: homeIntent.customImage === true,
+        trees: storageOwnership,
+        plannedUser: draft.user,
       });
-      if (preparedHome instanceof DataTreeOwnershipCapabilityError) return yield* Effect.fail(preparedHome);
-      ownershipTrees.push(...preparedHome);
-    }
-    // A clone seeds no data of its own: it shares the parent's stores, and the
-    // parent's derived image already prepares their ownership. Only an ordinary
-    // service prepares the fresh volume trees its project user writes, including
-    // a persisted home the catalog does not prepare (a numeric project user's).
-    if (clonedFrom === undefined) {
+      if (ownedTrees instanceof DataTreeOwnershipCapabilityError) {
+        return yield* Effect.fail(ownedTrees);
+      }
+      const ownershipTrees = [...ownedTrees];
+      const home = homePlan.home;
+      const catalogPreparesHome =
+        home?.state === "persisted" &&
+        home.user !== undefined &&
+        !homeIntent.customImage &&
+        homeIntent.identity?.preparedHomes?.includes(home.user) === true;
+      if (catalogPreparesHome) {
+        const preparedHome = resolveDataTreeOwnership({
+          serviceName: name,
+          serviceType: homeIntent.serviceType,
+          identity: homeIntent.identity,
+          hasCustomImage: false,
+          trees: [{ target: home.target, owner: "planned-user", seededOwners: [] }],
+          plannedUser: home.user,
+        });
+        if (preparedHome instanceof DataTreeOwnershipCapabilityError) return yield* Effect.fail(preparedHome);
+        ownershipTrees.push(...preparedHome);
+      }
       ownershipTrees.push(
         ...projectUserVolumeTrees({
           mounts: homePlan.mounts,
@@ -370,19 +374,17 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
           ...(catalogPreparesHome ? { homeStore: home.store } : {}),
         }),
       );
+      const homeTarget = home?.state === "persisted" ? home.target : undefined;
+      const homeStore = home?.state === "persisted" ? home.store : undefined;
+      mountsWithInitialization = applyVolumeRootInitializations({
+        mounts: homePlan.mounts,
+        ownedTrees: ownershipTrees,
+        declaredOwnership: storageOwnership,
+        homeStore,
+        homeTarget,
+      });
     }
-    const homeTarget = home?.state === "persisted" ? home.target : undefined;
-    const ownershipStep = dataTreeOwnershipStep(
-      ownershipTrees.map((tree) =>
-        tree.target === homeTarget ? { ...tree, access: "home" as const } : tree,
-      ),
-      storageOwnership,
-    );
-    // Features seed the image trees before ownership is prepared for authored build steps.
-    const firstAuthoredStep = draft.buildSteps.findIndex(isAuthoredBuildStep);
-    const ownershipIndex = firstAuthoredStep === -1 ? draft.buildSteps.length : firstAuthoredStep;
-    // Renumber before anything gives a tree to the account by name, so a
-    // prepared home and every owned data tree resolve to the host ids.
+    // Renumber before feature/authored build steps so named accounts resolve to host ids.
     const renumberStep = projectUserRenumberStep({
       identity: homeIntent.identity,
       mapping: input.providerCapabilities.projectUserMapping,
@@ -394,9 +396,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       storageOwnership,
       buildSteps: [
         ...(renumberStep === undefined ? [] : [renumberStep]),
-        ...draft.buildSteps.slice(0, ownershipIndex),
-        ...(ownershipStep === undefined ? [] : [ownershipStep]),
-        ...draft.buildSteps.slice(ownershipIndex),
+        ...draft.buildSteps,
         ...redirectSteps,
       ],
     };
@@ -410,7 +410,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const planned = applyHostReachability(
       {
         ...servicePlanFromDraft({ ...draftForPlan, endpoints }, [], input.metadata, extensionsForService),
-        mounts: homePlan.mounts,
+        mounts: mountsWithInitialization,
         environment: withEnvironment.environment,
         home: homePlan.home,
         ...projectUserFields,
@@ -529,7 +529,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
 
     serviceHostnames[name] = hostnames;
     environments.consumers.set(name, routedServicePlan);
-    services[name] = yield* encodeServicePlan(input.appRoot, name, routedServicePlan);
     for (const mount of routedServicePlan.mounts) {
       if (mount.type !== "volume") continue;
       const storageInfo = storageByTarget.get(mount.target);
@@ -556,6 +555,49 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         }),
       );
     }
+  }
+
+  // Propagate `each-writer` store ownership across every non-companion service
+  // mounting that store, so a cold selected start of any consumer initializes
+  // the shared cache as 0:0 mode 1777 instead of giving it to one user.
+  const eachWriterStores = new Set<string>();
+  for (const service of environments.consumers.values()) {
+    if (clonedServiceParent(service) !== undefined) continue;
+    for (const mount of service.mounts) {
+      if (
+        mount.type === "volume" &&
+        !mount.readOnly &&
+        mount.subpath === undefined &&
+        mount.initialization?.owner === "each-writer"
+      ) {
+        eachWriterStores.add(mount.store);
+      }
+    }
+  }
+  if (eachWriterStores.size > 0) {
+    for (const [name, service] of environments.consumers) {
+      if (clonedServiceParent(service) !== undefined) continue;
+      let changed = false;
+      const mounts = service.mounts.map((mount) => {
+        if (
+          mount.type !== "volume" ||
+          mount.readOnly ||
+          mount.subpath !== undefined ||
+          !eachWriterStores.has(mount.store) ||
+          mount.initialization?.owner === "each-writer"
+        ) {
+          return mount;
+        }
+        changed = true;
+        return { ...mount, initialization: { owner: "each-writer" as const } };
+      });
+      if (changed) {
+        environments.consumers.set(name, { ...service, mounts });
+      }
+    }
+  }
+  for (const [name, service] of environments.consumers) {
+    services[name] = yield* encodeServicePlan(input.appRoot, name, service);
   }
 
   const dependencyServices = environments.finish();

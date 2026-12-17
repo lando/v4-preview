@@ -11,8 +11,6 @@ import {
   assertComposeKnobsSupported,
   providerSatisfiesCapability,
 } from "./compose-capabilities.ts";
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "./data-tree.ts";
-import { serviceFeatureBuildSteps } from "./extensions.ts";
 import { creationOnly, creationOnlyFailures } from "./plan-purpose.ts";
 import {
   agentSocketCapabilityErrors,
@@ -30,9 +28,7 @@ import {
  */
 const serviceResourceIntent = (service: ServicePlan) => ({
   name: String(service.name),
-  artifactBuild:
-    service.artifact?.kind === "build" ||
-    serviceFeatureBuildSteps(service.extensions).some((step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID),
+  artifactBuild: service.artifact?.kind === "build",
   ...(service.pullPolicy === undefined ? {} : { pullPolicy: service.pullPolicy }),
   ...mountResourceIntent(service.mounts),
 });

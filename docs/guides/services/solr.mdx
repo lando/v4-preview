@@ -64,7 +64,7 @@ services.search.cores[0]: "../escape" is not a usable Solr core directory name. 
 
 The image ships `/var/solr` owned by `solr` (uid `8983`), so `user: solr`, `user: "8983"`, `user: root`, and no `user:` at all just work. Nothing changes for those.
 
-For any other user, Lando prepares the tree in the image before the volume exists: one root build step creates `/var/solr` and chowns it to your user. A container runtime seeds a fresh named volume from the image directory at that path, ownership included, so your user owns the data tree from the first start.
+For any other user, Lando initializes the fresh `/var/solr` volume for your planned user before starting the container, preserving the files the Solr image copies into the volume. No derived image build is needed, so stock Solr runs its published image directly.
 
 ```yaml
 services:

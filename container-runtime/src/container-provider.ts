@@ -476,6 +476,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               : { resolveServiceEnvironment: applyOptions.resolveServiceEnvironment }),
             reconcile: applyOptions.reconcile,
             onVolumeCreated: applyOptions.onVolumeCreated,
+            ...(options.endpointNamespace === undefined
+              ? {}
+              : { endpointNamespace: options.endpointNamespace }),
+            ...(planState.dataPlane === undefined ? {} : { locateVolume: planState.dataPlane.locateVolume }),
             continueHealthyDependency: applyOptions.continueHealthyDependency,
             completionPlan,
           });
@@ -511,6 +515,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 ? {}
                 : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
               ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
+              ...(options.endpointNamespace === undefined
+                ? {}
+                : { endpointNamespace: options.endpointNamespace }),
+              locateVolume: dataPlane.locateVolume,
             },
           );
           return dataPlane.runServiceStream(spec, create);

@@ -52,8 +52,8 @@ section below.
 | `nginx` with `backend:` | `src/services/nginx.ts` `phpFastcgiCommand` | `/tmp/lando-nginx.conf` | works | **fixed** |
 | `nginx` without `backend:` | `src/services/nginx.ts` via `src/services/static.ts` `defaultStaticCommand` | `/tmp/lando-nginx.conf` | works | **fixed** |
 | `static` / `static:nginx` | `src/services/static.ts` `defaultStaticCommand` | `/tmp/lando-nginx.conf` | works | **fixed** |
-| `solr` with `cores:` | `src/services/solr.ts` | `/var/solr/data/<core>/conf`, under a `/var/solr` tree prepared in the image for the planned user | works | **fixed** |
-| `minio` | `src/services/minio.ts` | `mkdir` under `/data`, a tree prepared in the image for the planned user | works | **fixed** |
+| `solr` with `cores:` | `src/services/solr.ts` | `/var/solr/data/<core>/conf`, under a `/var/solr` fresh volume initialized by the provider for the planned user | works | **fixed** |
+| `minio` | `src/services/minio.ts` | `mkdir` under `/data`, a fresh volume initialized by the provider for the planned user | works | **fixed** |
 | `varnish` without a VCL bind | `src/services/varnish.ts` | `/tmp/lando-backend.vcl` | write works; the daemon still needs root for its default `:80` | safe write, privileged port |
 | `redis` with `password:` | `src/services/redis.ts` | `/tmp/lando-redis.conf` | works | safe |
 | `php:*` via `cli` | `src/services/php-via.ts` `PHP_CLI_KEEP_ALIVE` | none | works | safe |
@@ -92,8 +92,8 @@ The same two moves do not transfer verbatim to every row. Nginx and php-fpm
 took a different shape, described below: neither accepts arbitrary
 command-line directives, so each is pointed at a whole file under `/tmp`
 instead. Solr and MinIO write into data trees that live on named volumes, so
-moving the write was never an option there; the tree's ownership is set in the
-image instead, described in its own section below.
+moving the write was never an option there; the provider initializes the fresh
+volume root for the planned user instead, described in its own section below.
 
 ## How the Apache-served PHP launcher was fixed
 
@@ -234,16 +234,21 @@ the `config.dir` overlay copy under `/var/solr`, MinIO's bucket `mkdir` under
 fix changes who owns the tree rather than where the write goes.
 
 When a service plans a `user:` that the image does not already seed ownership
-for, the service type adds one root build step that creates the data tree and
-chowns it to that user. A container runtime seeds a fresh named volume from the
-image directory at the mount path, ownership included, so the planned user
-owns the tree from the first start and the launcher's write succeeds.
+for, the planner stamps `VolumeMountPlan.initialization` (`planned-user`) on
+the volume mount instead of emitting an image build step. When the provider
+creates a fresh volume, it runs Lando's static `init-volume-roots` helper
+against the service's image with the volume mounted at its planned target
+before starting the service, so image copy-up runs first and the planned user
+owns the tree from the first start without rebuilding the image.
 
-The step is emitted only when it is needed. Solr's image ships `/var/solr`
+Initialization is stamped only when it is needed. Solr's image ships `/var/solr`
 owned by `solr` (uid `8983`), so `solr`, `8983`, `root`, `0`, and the default
-plan get no build step and no rebuild. MinIO's image runs as root and declares
-only `root`; its `/data` is a bare `VOLUME` with nothing behind it, so any
-non-root user gets the step and `root` or the default plan gets nothing.
+plan get no initialization on `/var/solr` (while `/home/solr` gets
+`planned-user` initialization instead of a build step, letting stock Solr run
+its published image directly). MinIO's image runs as root and declares only
+`root`; its `/data` is a bare `VOLUME` with nothing behind it, so any non-root
+user gets `planned-user` initialization and `root` or the default plan gets
+nothing.
 
 A numeric uid is always accepted, because a uid can always be given ownership.
 A user name is accepted only when the service type declares it for its image.
@@ -254,17 +259,15 @@ identity no longer describes the container, it refuses during planning with a
 data tree (`target`), and the fully qualified Landofile option that has to
 change, and it fires before any provider action.
 
-Two limits:
+One limit:
 
-- An existing volume is not repaired. The runtime seeds ownership only when it
-  creates the volume, so a volume left by an earlier start keeps whatever
-  ownership it already has until it is removed.
-- MinIO's `/data` sits under the base image's own `VOLUME` declaration, so the
-  fix relies on the builder preserving writes beneath an inherited `VOLUME`.
-  Verified preserved on the Lando-managed Podman provider through its `/build`
-  endpoint, with byte-identical image ids with and without
-  `compatvolumes=false`. Docker's classic builder discards such writes, so a
-  derived build there would need BuildKit.
+- An existing volume is not repaired. The provider initializes ownership only
+  for volumes whose current generation carries an uninitialized creation
+  receipt, so a volume left by an earlier start keeps whatever ownership it
+  already has until it is removed. Because initialization runs against the
+  volume itself rather than through an image build step, inherited `VOLUME`
+  declarations (such as MinIO's `/data`) work uniformly across both Podman and
+  Docker builders.
 
 Verified against the real images on Podman 6.0.1: as uid `10001`, Solr
 precreates its cores and applies a `config.dir` overlay, and MinIO creates its

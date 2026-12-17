@@ -68,7 +68,7 @@ Catalog service types declare the users inside the image they ship and where eac
 | A catalog type with a `user:` it does not document | No home store; set `home.path` to keep one |
 | Anything with `home: false` | No automatic home store; storage and mounts you declare still apply |
 
-The php image ships `/var/www` owned by root. Lando creates it for `www-data` in a root build step, so the fresh volume starts owned by `www-data` and the account can write to it from the first start.
+The php image ships `/var/www` owned by root. When Lando creates that fresh home volume, it initializes `/var/www` for `www-data` before starting the container, so the account can write to it from the first start without adding a build step.
 
 ### One volume per user
 

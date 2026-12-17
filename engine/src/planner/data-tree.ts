@@ -2,40 +2,45 @@
  * Ownership of the volume-backed data trees a service writes to at start.
  *
  * A service that mounts a named volume over a tree it writes to — Solr's
- * `/var/solr`, MinIO's `/data` — can only write there when the planned user
- * owns that tree. A container runtime seeds a fresh named volume from the
- * image directory at the mount point, ownership included, so ownership is
- * decided in the image and not at start: one root build step creates the tree
- * and gives it to the planned user, and the runtime carries that onto the
- * volume the first time it is created.
+ * `/var/solr`, MinIO's `/data`, a catalog prepared home, a project-user volume,
+ * or a derived exclude shadow — can only write there when its effective user
+ * owns that tree (or, for `each-writer` shared caches, when the root is `0:0`
+ * mode `1777`). Planning validates capability requirements up front and stamps
+ * each writable whole-volume mount with a declarative `VolumeRootInitialization`
+ * intent, which the provider applies once on creation before any consumer
+ * starts, without requiring an image build step.
  *
  * When the planner cannot know that the planned user exists inside the image,
- * planning fails before any provider action rather than shipping an image
- * whose build would fail, or a container that would exit on its own launcher.
+ * planning fails before any provider action rather than letting a container
+ * fail at startup.
  */
 import { posix } from "node:path";
 import { DataTreeOwnershipCapabilityError } from "@lando/sdk/errors";
 import {
   type MountPlan,
+  PortablePath,
   type ServiceProjectUser,
+  type VolumeRootInitialization,
   formatValidationIssuePath,
   parseContainerDestination,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import type { ServiceBuildStepIntent, ServiceImageIdentity } from "@lando/sdk/services";
+import type { ServiceImageIdentity } from "@lando/sdk/services";
 import type { StorageOwnership } from "../services/draft.ts";
-import { quoteShellPath } from "../services/shell-quote.ts";
 
 /**
- * The mode of a prepared tree's root. The planned user and its group write a
- * data tree; an app tree another service may serve, such as an nginx edge,
- * stays readable to it; a home is writable by its user alone, because sshd's
- * `StrictModes` refuses keys under a group-writable home.
+ * The mode of an initialized volume's root. The planned user and its group
+ * write a data tree; an app tree another service may serve, such as an nginx
+ * edge, stays readable to it; a home is writable by its user alone, because
+ * sshd's `StrictModes` refuses keys under a group-writable home.
  */
-const TREE_ROOT_MODES = { data: "0770", shared: "0775", home: "0755" } as const;
+export const TREE_ROOT_MODES = { data: 0o770, shared: 0o775, home: 0o755 } as const;
 
-/** A tree that has to be prepared in the image, and the principal to give it to. */
-interface DataTreeOwnership {
+/** Default mode for a derived exclude shadow owned by the service's effective non-root user. */
+export const SHADOW_ROOT_MODE = 0o755 as const;
+
+/** A tree that has to be initialized on a fresh volume, and the principal to give it to. */
+export interface DataTreeOwnership {
   readonly target: string;
   readonly owner: string;
   readonly mountParents?: ReadonlyArray<string>;
@@ -71,7 +76,8 @@ const refusal = (input: {
   });
 
 /**
- * Resolves which data trees this service needs prepared in its image.
+ * Resolves which planned-user data trees this service needs initialized on
+ * fresh volumes.
  *
  * Resolve only planned-user claims. A shared root takes precedence before
  * principal validation, even if another feature claimed the same target first.
@@ -147,10 +153,22 @@ const nestedTarget = (tree: string, target: string): string | undefined => {
   return parent.ok && child.ok && child.value.startsWith(`${parent.value}/`) ? child.value : undefined;
 };
 
+const mountParentsUnder = (target: string, mounts: ReadonlyArray<MountPlan>): ReadonlyArray<PortablePath> => {
+  const parents = new Set<string>();
+  for (const other of mounts) {
+    const child = nestedTarget(target, other.target);
+    if (child !== undefined) {
+      const parent = posix.dirname(child);
+      if (parent !== target) parents.add(parent);
+    }
+  }
+  return [...parents].sort().map((parent) => PortablePath.make(parent));
+};
+
 /**
- * A fresh volume copies up the image tree with ownership intact. Prepare
- * nested mount parents there so the runtime does not create them as root.
- * Each-writer roots are prepared by their features, never by the project user.
+ * Volume trees a realized project user writes to on fresh volumes, including
+ * nested mount parents so the container runtime does not create them as root.
+ * Each-writer roots stay open to every writer instead of one project user.
  */
 export const projectUserVolumeTrees = (input: {
   readonly mounts: ReadonlyArray<MountPlan>;
@@ -182,71 +200,80 @@ export const projectUserVolumeTrees = (input: {
       (input.cacheStores?.has(mount.store) === true ||
         input.dependencyEnvironmentStores?.has(mount.store) === true);
     if (mount.origin !== "derived" && !enclosesApp && !insideApp && !serviceStore) return [];
-    const parents = new Set<string>();
-    for (const other of mounts) {
-      const child = nestedTarget(mount.target, other.target);
-      if (child !== undefined) parents.add(posix.dirname(child));
-    }
+    const parents = mountParentsUnder(mount.target, mounts);
     return [
       {
         target: mount.target,
         owner,
-        ...(parents.size === 0 ? {} : { mountParents: [...parents] }),
+        ...(parents.length === 0 ? {} : { mountParents: parents }),
         ...(enclosesApp ? { access: "shared" as const } : {}),
       },
     ];
   });
 };
 
-export const DATA_TREE_OWNERSHIP_STEP_ID = "lando.storage:own-data-trees" as const;
-
 /**
- * Prepare resolved trees and restore feature-owned roots affected by a recursive chown.
+ * Attach declarative fresh-volume root initialization intent onto every
+ * eligible writable whole-volume mount of a service.
  *
- * It runs during the image build, not as PID 1, so the planned user never
- * needs write permission anywhere to get it. Both the path and the principal
- * are single-quoted: a container path and a container user are validated
- * shapes, and quoting keeps the rendered `RUN` a single shell word each.
- *
- * `phase` is `"build"` because derived-image materialization (`parseStep` in
- * `@lando/container-runtime`) drops every other phase.
+ * Precedence per target:
+ * 1. `each-writer` shared roots (0:0 mode 1777, never given to one user)
+ * 2. Explicit user claims (feature `planned-user`, catalog `preparedHomes`,
+ *    or realized `projectUser` volume trees) — first owner wins, keeping
+ *    nested mount parents from any matching claim (`{ owner: "user", user, mode, mountParents? }`)
+ * 3. Remaining derived exclude shadows (`origin: "derived"`, excluding the
+ *    persisted home store) — initialized for the service container's effective
+ *    non-root process identity at runtime (`{ owner: "user", mode, mountParents? }` with `user` omitted)
  */
-export const dataTreeOwnershipStep = (
-  trees: ReadonlyArray<DataTreeOwnership>,
-  declaredOwnership: ReadonlyArray<StorageOwnership> = [],
-): ServiceBuildStepIntent | undefined => {
-  if (trees.length === 0) return undefined;
-  const sharedRoots = eachWriterRoots(declaredOwnership);
-  // A feature and project-user intent can claim the same target. The first
-  // owner wins, but its mkdir still needs the project-user mount parents.
-  const parentsByTarget = new Map(
-    trees.flatMap((tree) =>
-      tree.mountParents === undefined ? [] : [[tree.target, tree.mountParents] as const],
-    ),
-  );
-  const chowned = new Set<string>();
-  const commands = trees.flatMap((tree) => {
-    if (sharedRoots.has(tree.target) || chowned.has(tree.target)) return [];
-    chowned.add(tree.target);
-    const target = quoteShellPath(tree.target);
-    const parents = (parentsByTarget.get(tree.target) ?? []).filter((parent) => parent !== tree.target);
-    const directories = [target, ...parents.map(quoteShellPath)];
-    return [
-      `mkdir -p ${directories.join(" ")}`,
-      `chown -R '${tree.owner}' ${target}`,
-      `chmod ${TREE_ROOT_MODES[tree.access ?? "data"]} ${target}`,
-    ];
-  });
-  for (const target of sharedRoots) {
-    if (![...chowned].some((parent) => nestedTarget(parent, target) !== undefined)) continue;
-    const quoted = quoteShellPath(target);
-    commands.push(`chown 0:0 ${quoted}`, `chmod 1777 ${quoted}`);
+export const applyVolumeRootInitializations = (input: {
+  readonly mounts: ReadonlyArray<MountPlan>;
+  readonly ownedTrees: ReadonlyArray<DataTreeOwnership>;
+  readonly declaredOwnership?: ReadonlyArray<StorageOwnership>;
+  readonly homeStore?: string | undefined;
+  readonly homeTarget?: string | undefined;
+}): ReadonlyArray<MountPlan> => {
+  const sharedRoots = eachWriterRoots(input.declaredOwnership);
+  const ownedByTarget = new Map<string, DataTreeOwnership>();
+  const extraParentsByTarget = new Map<string, Set<string>>();
+  for (const tree of input.ownedTrees) {
+    if (sharedRoots.has(tree.target)) continue;
+    if (!ownedByTarget.has(tree.target)) ownedByTarget.set(tree.target, tree);
+    if (tree.mountParents !== undefined && tree.mountParents.length > 0) {
+      const existing = extraParentsByTarget.get(tree.target) ?? new Set<string>();
+      for (const parent of tree.mountParents) existing.add(parent);
+      extraParentsByTarget.set(tree.target, existing);
+    }
   }
-  if (commands.length === 0) return undefined;
-  return {
-    id: DATA_TREE_OWNERSHIP_STEP_ID,
-    phase: "build",
-    user: "root",
-    command: ["sh", "-c", ["set -eu", ...commands].join("; ")],
-  };
+  return input.mounts.map((mount) => {
+    if (mount.type !== "volume" || mount.readOnly || mount.subpath !== undefined) return mount;
+    let initialization: VolumeRootInitialization | undefined;
+    if (sharedRoots.has(mount.target)) {
+      initialization = { owner: "each-writer" };
+    } else {
+      const owned = ownedByTarget.get(mount.target);
+      if (owned !== undefined) {
+        const mode =
+          mount.target === input.homeTarget ? TREE_ROOT_MODES.home : TREE_ROOT_MODES[owned.access ?? "data"];
+        const mergedParents = new Set<string>(mountParentsUnder(mount.target, input.mounts));
+        for (const parent of extraParentsByTarget.get(mount.target) ?? []) {
+          if (parent !== mount.target) mergedParents.add(parent);
+        }
+        const mountParents = [...mergedParents].sort().map((parent) => PortablePath.make(parent));
+        initialization = {
+          owner: "user",
+          user: owned.owner,
+          mode,
+          ...(mountParents.length === 0 ? {} : { mountParents }),
+        };
+      } else if (mount.origin === "derived" && mount.store !== input.homeStore) {
+        const mountParents = mountParentsUnder(mount.target, input.mounts);
+        initialization = {
+          owner: "user",
+          mode: SHADOW_ROOT_MODE,
+          ...(mountParents.length === 0 ? {} : { mountParents }),
+        };
+      }
+    }
+    return initialization === undefined ? mount : { ...mount, initialization };
+  });
 };

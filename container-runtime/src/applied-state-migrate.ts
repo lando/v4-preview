@@ -23,8 +23,9 @@ import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
  * v19 adds optional parked services.
  * v20 adds an optional bind syncOwner (a generated job's bind realized by another service's sync volume)
  * and the generated-job file-sync policy reason.
+ * v21 adds optional fresh-volume root initialization intent on volume mounts.
  */
-export const APPLIED_STATE_VERSION = 20;
+export const APPLIED_STATE_VERSION = 21;
 
 const APP_MOUNT_KEY = "app-mount";
 

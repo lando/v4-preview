@@ -114,7 +114,7 @@ Excludes create volume overlays at literal paths relative to the mount target; t
 
 An excluded directory gets an empty volume overlay, one per service, so two services never share an excluded directory. When a second service needs the same `node_modules/`, include it on both.
 
-On the managed `lando` provider and on `podman`, a fresh overlay volume belongs to the service's process user the first time it is mounted, unless the image already has a directory at that path; then the volume takes that directory's owner. A service that runs as a non-root user, such as `user: node` or a `type: compose` service with `user: "1001"`, can write to its `node_modules` without a `chown` step.
+When Lando creates a fresh overlay volume for a non-root service, it initializes the volume for the service's effective user before starting the container, including on Docker and when the image already has a root-owned directory at that path. Any files the image copies into the fresh volume stay in place under the service's user, so a service running as `user: node`, a `type: compose` service with `user: "1001"`, or an image whose own `USER` is non-root can write to its excluded directories without a `chown` step. Existing volumes keep their current ownership until you remove them.
 
 `storage: [/app/node_modules]` and `excludes: [node_modules]` both mount a volume over the host directory, but they use different volumes. Use `storage` when you want to name the volume or share it across services with `scope: app`. A `tmpfs` mount at the same path, under `mounts:` or the service's `tmpfs:` list, is the throwaway version: it replaces the overlay with an in-memory directory that starts empty every time the container starts.
 
@@ -283,6 +283,20 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
       <Verify file="vendor-on-host/vendor/acme/marker.txt" expect={{ regex: "^from-service\\s*$" }} />
       <Run command="lando app:trust --format=json" />
       <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="non-root-exclude-shadow-writable" layer="e2e" platforms={["linux"]} tags={["@smoke"]} timeout={300000} render={false} reason="A non-root service writes both a root-owned image directory and an absent directory shadowed by excludes">
+    <Step name="start">
+      <UseFixture name="non-root-shadow" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="write-shadows">
+      <Run command="lando exec app -- sh -c 'echo ok > /var/cache/written.txt && echo ok > /var/custom/written.txt'" />
+      <Verify command="lando exec app -- sh -c 'cat /var/cache/written.txt && cat /var/custom/written.txt'" expect={{ stdout: "ok\nok\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

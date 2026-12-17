@@ -83,12 +83,13 @@ export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
  * Who owns a mounted data tree. Filesystem-free: it names principals, never
  * paths on the host.
  *
- * - `planned-user`: the planned service user owns the tree. `seededOwners`
- *   names the principals the type's own image already gives the target to,
- *   which a fresh volume inherits and which therefore need no preparation.
- * - `each-writer`: the feature provides the image directory as `0:0`, mode
- *   `1777`, so each writer can create its own directory. The planner restores
- *   the root only after recursively changing ownership of an enclosing tree.
+ * - `planned-user`: the planned service user owns the fresh volume tree.
+ *   `seededOwners` names the principals the type's own image already gives the
+ *   target to, which a fresh volume inherits and which therefore need no
+ *   initialization.
+ * - `each-writer`: the provider initializes a fresh volume root as `0:0`, mode
+ *   `1777`, so each writer can create its own directory without requiring an
+ *   image build step.
  */
 export const DataStoreOwnershipIntent = Schema.Union([
   Schema.Struct({ owner: Schema.Literal("planned-user"), seededOwners: Schema.Array(Schema.String) }),
@@ -252,11 +253,15 @@ export interface ServiceFeatureContext {
   /**
    * Add a data-store mount, optionally declaring who owns the mounted tree.
    *
-   * For `each-writer`, the feature prepares the shared root in its image.
-   * For `planned-user`, planning decides whether the planned user can be given
-   * that ownership and refuses before any provider action when it cannot.
+   * For `each-writer`, the provider initializes the fresh volume root as `0:0`
+   * mode `1777` before any consumer starts. For `planned-user`, planning
+   * decides whether the planned user can be given that ownership and refuses
+   * before any provider action when it cannot.
    */
-  addStorage(storage: Omit<VolumeMountPlan, "type" | "origin">, ownership?: DataStoreOwnershipIntent): void;
+  addStorage(
+    storage: Omit<VolumeMountPlan, "type" | "origin" | "initialization">,
+    ownership?: DataStoreOwnershipIntent,
+  ): void;
   /** Add a service dependency. */
   addDependency(dependency: DependencyPlan): void;
   /** Add a host alias. */

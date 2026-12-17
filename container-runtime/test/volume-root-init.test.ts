@@ -1,0 +1,1012 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  CLONED_SERVICE_PROVENANCE_KEY,
+  type ContainerHelperArtifact,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+  type VolumeIdentity,
+  type VolumeMountPlan,
+  appIdentityKey,
+} from "@lando/sdk/schema";
+import { StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import * as StateStoreLayer from "@lando/state-store/service";
+import { volumeInitialization } from "@lando/state-store/volume-initialization";
+import { Effect, Schema } from "effect";
+import { CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
+import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
+import { DATA_HELPER_ROLE, ROLE_LABEL } from "../src/labels.ts";
+import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
+import { redactorFor } from "../src/redact.ts";
+import { initializeFreshVolumeRoots } from "../src/volume-root-init.ts";
+import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
+import { bringUp } from "./support/service-creation.ts";
+
+const endpointNamespace = "test-engine";
+const providerId = ProviderId.make("podman");
+const ctx = { providerId: "podman", remediation: "Run `lando setup`.", env: {} } as const;
+
+const helperTarget = { os: "linux" as const, arch: "x64" as const };
+const helperArtifact: ContainerHelperArtifact = {
+  target: helperTarget,
+  digest: "a".repeat(64),
+  path: AbsolutePath.make(
+    "/opt/lando/helpers/linux-x64/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lando-container-helper",
+  ),
+};
+
+const resolveContainerHelper = () => Effect.succeed(helperArtifact);
+
+interface CapturedCreate {
+  readonly name: string;
+  readonly body: Record<string, unknown>;
+}
+
+const CreatePayload = Schema.Struct({
+  Image: Schema.String,
+  User: Schema.String,
+  Entrypoint: Schema.Array(Schema.String),
+  Cmd: Schema.Array(Schema.String),
+  Labels: Schema.Record(Schema.String, Schema.String),
+  HostConfig: Schema.Struct({
+    NetworkMode: Schema.String,
+    UsernsMode: Schema.optionalKey(Schema.String),
+    Binds: Schema.optionalKey(Schema.Array(Schema.String)),
+    Mounts: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+});
+
+const TargetSpec = Schema.Struct({
+  targets: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      user: Schema.String,
+      mode: Schema.String,
+      recursive: Schema.Boolean,
+      mountParents: Schema.optionalKey(Schema.Array(Schema.String)),
+      settleMarker: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+
+const withLiveStateStore = async <A>(body: (store: StateStoreShape) => Promise<A>): Promise<A> => {
+  const root = await mkdtemp(join(tmpdir(), "lando-vol-root-init-"));
+  try {
+    const live = await Effect.runPromise(StateStore.pipe(Effect.provide(StateStoreLayer.layer)));
+    const scoped: StateStoreShape = {
+      open: (spec) => live.open({ ...spec, root: { path: AbsolutePath.make(root) } }),
+      withLock: (_key, effect) => effect,
+    };
+    return await body(scoped);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+const identityFor = (
+  store: string,
+  ownerRoot = "/owner",
+  origin: VolumeIdentity["origin"] = "created",
+  generation = "gen-1",
+): VolumeIdentity => ({
+  coordinationKey: JSON.stringify([`endpoint:${endpointNamespace}`, store]),
+  nativeName: store,
+  generation,
+  ownerRoot: AbsolutePath.make(ownerRoot),
+  origin,
+});
+
+const makePlan = (stores: AppPlan["stores"], services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: AppId.make("rootinit-app"),
+    name: "rootinit-app",
+    slug: "rootinit-app",
+    root: AbsolutePath.make("/owner"),
+    provider: providerId,
+    identity: { appRoot: AbsolutePath.make("/owner"), ownerKey: appIdentityKey("owner", "/owner") },
+    stores,
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+  });
+
+const decodeTargets = (payload: { readonly Cmd: ReadonlyArray<string> } | undefined) =>
+  Schema.decodeUnknownSync(TargetSpec)(JSON.parse(payload?.Cmd[0] ?? ""));
+
+const makeHelperEngine = (
+  options: {
+    readonly dialect?: typeof libpodLifecycleDialect | typeof dockerLifecycleDialect;
+    readonly exitCode?: number;
+    readonly exitCodes?: ReadonlyArray<number>;
+    readonly stderr?: string;
+    readonly imageUsers?: Readonly<Record<string, string>>;
+    readonly volumes?: Readonly<Record<string, VolumeIdentity>>;
+    readonly onCreate?: (name: string) => void;
+  } = {},
+) => {
+  const dialect = options.dialect ?? libpodLifecycleDialect;
+  const creates: CapturedCreate[] = [];
+  const started: string[] = [];
+  const waited: string[] = [];
+  const removed: string[] = [];
+  const requests: string[] = [];
+  let failOnce = false;
+  let waitIndex = 0;
+
+  const api: EngineHttpApi = {
+    request: (req: EngineHttpRequest) =>
+      Effect.sync(() => {
+        requests.push(`${req.method} ${req.path}`);
+        if (req.method === "GET" && req.path.startsWith("/volumes/")) {
+          const name = decodeURIComponent(req.path.slice("/volumes/".length));
+          const vol = options.volumes?.[name];
+          if (vol === undefined) return { status: 404, body: "{}" };
+          return {
+            status: 200,
+            body: JSON.stringify({
+              Name: vol.nativeName,
+              Labels: {
+                "dev.lando.volume-owner": vol.ownerRoot,
+                "dev.lando.volume-instance": vol.generation,
+                ...(vol.origin === "adopted" ? { "dev.lando.volume-origin": "adopted" } : {}),
+              },
+            }),
+          };
+        }
+        if (req.method === "GET" && req.path.startsWith("/images/") && req.path.endsWith("/json")) {
+          const ref = decodeURIComponent(req.path.slice("/images/".length, -"/json".length));
+          const user = options.imageUsers?.[ref] ?? "";
+          return {
+            status: 200,
+            body: JSON.stringify({ Id: `sha256:${ref}`, Config: { User: user } }),
+          };
+        }
+        if (req.method === "POST" && req.path.startsWith("/containers/create?name=")) {
+          const name = decodeURIComponent(req.path.slice("/containers/create?name=".length));
+          creates.push({ name, body: req.body as Record<string, unknown> });
+          options.onCreate?.(name);
+          return { status: 201, body: JSON.stringify({ Id: `id-${name}` }) };
+        }
+        if (req.method === "POST" && req.path.endsWith("/start")) {
+          const match = req.path.match(/^\/containers\/([^/?]+)\/start$/u);
+          if (match?.[1] !== undefined) started.push(decodeURIComponent(match[1]));
+          return { status: 204, body: "" };
+        }
+        if (
+          req.method === "POST" &&
+          req.path.endsWith("/wait") &&
+          (dialect.engine === "libpod"
+            ? req.path.startsWith("/libpod/")
+            : req.path.startsWith("/containers/"))
+        ) {
+          const match = req.path.match(/\/containers\/([^/?]+)\/wait$/u);
+          if (match?.[1] !== undefined) waited.push(decodeURIComponent(match[1]));
+          const scripted = options.exitCodes?.[waitIndex];
+          waitIndex += 1;
+          const code = failOnce ? 1 : (scripted ?? options.exitCode ?? 0);
+          failOnce = false;
+          return {
+            status: 200,
+            body: dialect.engine === "libpod" ? String(code) : JSON.stringify({ StatusCode: code }),
+          };
+        }
+        if (req.method === "GET" && req.path.includes("/logs?")) {
+          return { status: 200, body: options.stderr ?? "permission denied" };
+        }
+        if (req.method === "DELETE" && req.path.startsWith("/containers/")) {
+          const match = req.path.match(/^\/containers\/([^/?]+)/u);
+          if (match?.[1] !== undefined) removed.push(decodeURIComponent(match[1]));
+          return { status: 204, body: "" };
+        }
+        return { status: 404, body: "{}" };
+      }),
+  };
+
+  return {
+    api,
+    creates,
+    started,
+    waited,
+    removed,
+    requests,
+    setFailNext: () => {
+      failOnce = true;
+    },
+  };
+};
+
+describe("initializeFreshVolumeRoots", () => {
+  test("initializes each-writer caches without keep-id and user-owned volumes with keep-id in separate batches", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const cacheId = identityFor("lando-cache-node-packages", "/.lando/global-cache");
+      const homeId = identityFor("volinit-app--home");
+      const dataId = identityFor("volinit-app--data");
+
+      for (const id of [cacheId, homeId, dataId]) {
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, id));
+        await Effect.runPromise(handle.recordCreation);
+      }
+
+      const mounts: ReadonlyArray<VolumeMountPlan> = [
+        {
+          type: "volume",
+          origin: "service",
+          store: cacheId.nativeName,
+          target: PortablePath.make("/var/lib/lando/node-cache"),
+          readOnly: false,
+          initialization: { owner: "each-writer" },
+        },
+        {
+          type: "volume",
+          origin: "derived",
+          store: homeId.nativeName,
+          target: PortablePath.make("/home/node"),
+          readOnly: false,
+          initialization: { owner: "user", user: "node", mode: 0o755 },
+        },
+        {
+          type: "volume",
+          origin: "derived",
+          store: dataId.nativeName,
+          target: PortablePath.make("/app/node_modules"),
+          readOnly: false,
+          initialization: {
+            owner: "user",
+            user: "1000:1000",
+            mode: 0o770,
+            mountParents: [PortablePath.make("/app/node_modules/pkg")],
+          },
+        },
+      ];
+      const web = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "node:22",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "docker.io/library/node:22" },
+        projectUser: { name: "node", uid: 1000, gid: 1000 },
+        mounts,
+      });
+      const plan = makePlan(
+        [
+          { name: cacheId.nativeName, scope: "global", kind: "cache", key: "node-packages" },
+          { name: homeId.nativeName, scope: "service", kind: "data" },
+          { name: dataId.nativeName, scope: "service", kind: "data" },
+        ],
+        [web],
+      );
+      const engine = makeHelperEngine({
+        volumes: {
+          [cacheId.nativeName]: cacheId,
+          [homeId.nativeName]: homeId,
+          [dataId.nativeName]: dataId,
+        },
+      });
+
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      // Two batches: each-writer runs without UsernsMode; home + data share the keep-id batch.
+      expect(engine.creates).toHaveLength(2);
+      expect(engine.started).toHaveLength(2);
+      expect(engine.waited).toHaveLength(2);
+      expect(engine.removed).toHaveLength(2);
+
+      const payloads = engine.creates.map((entry) => Schema.decodeUnknownSync(CreatePayload)(entry.body));
+      const eachWriter = payloads.find((p) => p.HostConfig.UsernsMode === undefined);
+      const keepId = payloads.find((p) => p.HostConfig.UsernsMode === "keep-id:uid=1000,gid=1000");
+
+      expect(eachWriter).toBeDefined();
+      expect(eachWriter?.User).toBe("0:0");
+      expect(eachWriter?.HostConfig.NetworkMode).toBe("none");
+      expect(eachWriter?.Labels[ROLE_LABEL]).toBe(DATA_HELPER_ROLE);
+      expect(eachWriter?.HostConfig.Mounts).toContainEqual({
+        Type: "bind",
+        Source: "/opt/lando/helpers/linux-x64",
+        Target: CONTAINER_HELPER_TARGET,
+        ReadOnly: true,
+      });
+      expect(eachWriter?.Entrypoint).toEqual([
+        `${CONTAINER_HELPER_TARGET}/${"a".repeat(64)}/lando-container-helper`,
+        "init-volume-roots",
+      ]);
+      expect(decodeTargets(eachWriter)).toEqual({
+        targets: [
+          {
+            path: "/var/lib/lando/node-cache",
+            user: "0:0",
+            mode: "1777",
+            recursive: false,
+            settleMarker: expect.stringMatching(/^\.lando-volinit-[0-9a-f]{12}-[0-9a-f]{12}$/),
+          },
+        ],
+      });
+
+      expect(keepId).toBeDefined();
+      expect(keepId?.User).toBe("0:0");
+      expect(decodeTargets(keepId)).toEqual({
+        targets: [
+          {
+            path: "/app/node_modules",
+            user: "1000:1000",
+            mode: "0770",
+            recursive: true,
+            mountParents: ["/app/node_modules/pkg"],
+            settleMarker: expect.stringMatching(/^\.lando-volinit-[0-9a-f]{12}-[0-9a-f]{12}$/),
+          },
+          {
+            path: "/home/node",
+            user: "node",
+            mode: "0755",
+            recursive: true,
+            settleMarker: expect.stringMatching(/^\.lando-volinit-[0-9a-f]{12}-[0-9a-f]{12}$/),
+          },
+        ],
+      });
+
+      // Every volume transitions to root: "initialized" while keeping state: "fresh" for db:seed.
+      for (const id of [cacheId, homeId, dataId]) {
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, id));
+        const record = await Effect.runPromise(handle.read);
+        expect(record?.root).toBe("initialized");
+        expect(record?.state._tag).toBe("fresh");
+      }
+
+      // A second call hits the local fast path with ZERO daemon HTTP requests.
+      const before = engine.requests.length;
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+      expect(engine.requests.length).toBe(before);
+    });
+  });
+
+  test("resolves effective user from image USER when initialization omits user, and skips root services via skipRoot", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const nonRootShadow = identityFor("volinit-app--shadow--cache");
+      const rootShadow = identityFor("volinit-app--shadow--root");
+      for (const id of [nonRootShadow, rootShadow]) {
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, id));
+        await Effect.runPromise(handle.recordCreation);
+      }
+
+      const nonRootService = makeServicePlanFixture({
+        name: ServiceName.make("app"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "my/nonroot:1" },
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: nonRootShadow.nativeName,
+            target: PortablePath.make("/var/cache"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const rootService = makeServicePlanFixture({
+        name: ServiceName.make("admin"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.22" },
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: rootShadow.nativeName,
+            target: PortablePath.make("/var/tmp-data"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const plan = makePlan(
+        [
+          { name: nonRootShadow.nativeName, scope: "service", kind: "data" },
+          { name: rootShadow.nativeName, scope: "service", kind: "data" },
+        ],
+        [nonRootService, rootService],
+      );
+      const engine = makeHelperEngine({
+        dialect: dockerLifecycleDialect,
+        imageUsers: { "my/nonroot:1": "1001:50", "alpine:3.22": "" },
+        volumes: {
+          [nonRootShadow.nativeName]: nonRootShadow,
+          [rootShadow.nativeName]: rootShadow,
+        },
+      });
+
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: dockerLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      expect(engine.creates).toHaveLength(1);
+      const payload = Schema.decodeUnknownSync(CreatePayload)(engine.creates[0]?.body);
+      expect(decodeTargets(payload)).toEqual({
+        targets: [
+          {
+            path: "/var/cache",
+            user: "1001:50",
+            mode: "0755",
+            recursive: true,
+          },
+        ],
+      });
+
+      const rootRecord = await Effect.runPromise(
+        Effect.flatMap(volumeInitialization(stateStore, rootShadow), (h) => h.read),
+      );
+      expect(rootRecord?.root).toBe("initialized");
+    });
+  });
+
+  test("splits ancestor and descendant fresh volumes into separate shallow-to-deep batches", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const parentId = identityFor("volinit-app--parent");
+      const childId = identityFor("volinit-app--child");
+      for (const id of [parentId, childId]) {
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, id));
+        await Effect.runPromise(handle.recordCreation);
+      }
+
+      const web = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.22" },
+        user: "1001",
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: childId.nativeName,
+            target: PortablePath.make("/var/data/nested"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+          {
+            type: "volume",
+            origin: "derived",
+            store: parentId.nativeName,
+            target: PortablePath.make("/var/data"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const plan = makePlan(
+        [
+          { name: childId.nativeName, scope: "service", kind: "data" },
+          { name: parentId.nativeName, scope: "service", kind: "data" },
+        ],
+        [web],
+      );
+      const engine = makeHelperEngine({
+        volumes: { [parentId.nativeName]: parentId, [childId.nativeName]: childId },
+      });
+
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      expect(engine.creates).toHaveLength(2);
+      const batchTargets = engine.creates.map((entry) => {
+        const payload = Schema.decodeUnknownSync(CreatePayload)(entry.body);
+        return decodeTargets(payload).targets.map((t) => t.path);
+      });
+      expect(batchTargets).toEqual([["/var/data"], ["/var/data/nested"]]);
+    });
+  });
+
+  test("marks receipt failed and cleans up helper on non-zero exit, then succeeds on retry", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const volId = identityFor("volinit-app--shadow");
+      const handle = await Effect.runPromise(volumeInitialization(stateStore, volId));
+      await Effect.runPromise(handle.recordCreation);
+
+      const web = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.22" },
+        user: "1001",
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: volId.nativeName,
+            target: PortablePath.make("/var/cache"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const plan = makePlan([{ name: volId.nativeName, scope: "service", kind: "data" }], [web]);
+      const engine = makeHelperEngine({
+        volumes: { [volId.nativeName]: volId },
+        stderr: "init-volume-roots: cannot resolve user",
+      });
+      engine.setFailNext();
+
+      const failure = await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore), Effect.flip),
+      );
+
+      expect(failure).toMatchObject({
+        _tag: "ProviderInternalError",
+        operation: "bringUp.volumeRootInit",
+      });
+      expect(failure.message).toContain("exit code 1");
+      expect(failure.message).toContain("cannot resolve user");
+      expect(engine.removed).toHaveLength(1);
+      expect((await Effect.runPromise(handle.read))?.root).toBe("failed");
+
+      // Retry succeeds and settles root to initialized.
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+      expect(engine.creates).toHaveLength(2);
+      expect(engine.removed).toHaveLength(2);
+      const firstPayload = Schema.decodeUnknownSync(CreatePayload)(engine.creates[0]?.body);
+      const retryPayload = Schema.decodeUnknownSync(CreatePayload)(engine.creates[1]?.body);
+      const firstMarker = decodeTargets(firstPayload).targets[0]?.settleMarker;
+      const retryMarker = decodeTargets(retryPayload).targets[0]?.settleMarker;
+      expect(firstMarker).toMatch(/^\.lando-volinit-[0-9a-f]{12}-[0-9a-f]{12}$/);
+      expect(retryMarker).toMatch(/^\.lando-volinit-[0-9a-f]{12}-[0-9a-f]{12}$/);
+      expect(retryMarker).not.toBe(firstMarker);
+      expect(retryMarker?.slice(0, 28)).toBe(firstMarker?.slice(0, 28));
+      expect((await Effect.runPromise(handle.read))?.root).toBe("initialized");
+    });
+  });
+
+  test("runs a second start pass on the same libpod helper container when pass 1 exits 10 to settle NeedsChown", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const volId = identityFor("rootinit-app--solr");
+      const handle = await Effect.runPromise(volumeInitialization(stateStore, volId));
+      await Effect.runPromise(handle.recordCreation);
+
+      const solr = makeServicePlanFixture({
+        name: ServiceName.make("search"),
+        type: "solr:9",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "solr:9" },
+        user: "10001",
+        mounts: [
+          {
+            type: "volume",
+            origin: "service",
+            store: volId.nativeName,
+            target: PortablePath.make("/var/solr"),
+            readOnly: false,
+            initialization: { owner: "user", user: "10001", mode: 0o770 },
+          },
+        ],
+      });
+      const plan = makePlan([{ name: volId.nativeName, scope: "service", kind: "data" }], [solr]);
+      const engine = makeHelperEngine({
+        dialect: libpodLifecycleDialect,
+        exitCodes: [10, 0],
+        volumes: { [volId.nativeName]: volId },
+      });
+
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      expect(engine.creates).toHaveLength(1);
+      expect(engine.started).toHaveLength(2);
+      expect(engine.started[0]).toBe(engine.started[1]);
+      expect(engine.waited).toHaveLength(2);
+      expect(engine.removed).toHaveLength(1);
+      expect((await Effect.runPromise(handle.read))?.root).toBe("initialized");
+    });
+  });
+
+  test("never runs helpers for adopted or untracked existing volumes", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const untracked = identityFor("volinit-app--existing");
+      const web = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.22" },
+        user: "1001",
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: untracked.nativeName,
+            target: PortablePath.make("/var/cache"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const plan = makePlan([{ name: untracked.nativeName, scope: "service", kind: "data" }], [web]);
+      const engine = makeHelperEngine({ volumes: { [untracked.nativeName]: untracked } });
+
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: libpodLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      expect(engine.requests).toEqual([]);
+      expect(engine.creates).toHaveLength(0);
+    });
+  });
+
+  test("runs root initialization before consumer container creation in bringUp and prepareEphemeralServiceRun", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const storeName = "lando-cache-node-packages";
+      const web = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "node:22",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "docker.io/library/node:22" },
+        mounts: [
+          {
+            type: "volume",
+            origin: "service",
+            store: storeName,
+            target: PortablePath.make("/var/lib/lando/node-cache"),
+            readOnly: false,
+            initialization: { owner: "each-writer" },
+          },
+        ],
+      });
+      const plan = makePlan(
+        [{ name: storeName, scope: "global", kind: "cache", key: "node-packages" }],
+        [web],
+      );
+
+      const order: string[] = [];
+      let volumeGeneration: string | undefined;
+      const createdContainers = new Map<string, boolean>();
+      const api: EngineHttpApi = {
+        request: (req: EngineHttpRequest) =>
+          Effect.sync(() => {
+            if (req.method === "POST" && req.path === "/volumes/create") {
+              const body = req.body as { Name: string; Labels: Record<string, string> };
+              if (volumeGeneration !== undefined) return { status: 409, body: "{}" };
+              volumeGeneration = body.Labels["dev.lando.volume-instance"];
+              order.push(`volume.create:${body.Name}`);
+              return { status: 201, body: JSON.stringify({ Name: body.Name, Labels: body.Labels }) };
+            }
+            if (req.method === "GET" && req.path === `/volumes/${encodeURIComponent(storeName)}`) {
+              if (volumeGeneration === undefined) return { status: 404, body: "{}" };
+              return {
+                status: 200,
+                body: JSON.stringify({
+                  Name: storeName,
+                  Labels: {
+                    "dev.lando.volume-owner": "/.lando/global-cache",
+                    "dev.lando.volume-instance": volumeGeneration,
+                  },
+                }),
+              };
+            }
+            if (req.method === "GET" && req.path.startsWith("/networks/")) {
+              const network = decodeURIComponent(req.path.slice("/networks/".length));
+              return { status: 200, body: JSON.stringify(ownedNetworkInspection(plan, network)) };
+            }
+            if (req.method === "GET" && req.path.startsWith("/containers/json")) {
+              return { status: 200, body: "[]" };
+            }
+            if (req.method === "POST" && req.path.startsWith("/containers/create?name=")) {
+              const name = decodeURIComponent(req.path.slice("/containers/create?name=".length));
+              createdContainers.set(name, false);
+              order.push(`container.create:${name.startsWith("lando-volinit-") ? "helper" : name}`);
+              return { status: 201, body: JSON.stringify({ Id: `id-${name}` }) };
+            }
+            if (req.method === "POST" && req.path.endsWith("/start")) {
+              const match = req.path.match(/^\/containers\/([^/?]+)\/start$/u);
+              const name = decodeURIComponent(match?.[1] ?? "");
+              createdContainers.set(name, true);
+              order.push(`container.start:${name.startsWith("lando-volinit-") ? "helper" : name}`);
+              return { status: 204, body: "" };
+            }
+            if (req.method === "POST" && req.path.endsWith("/wait")) {
+              return { status: 200, body: "0" };
+            }
+            if (req.method === "GET" && req.path.endsWith("/json")) {
+              if (req.path.startsWith("/images/")) {
+                return { status: 200, body: JSON.stringify({ Id: "sha256:node", Config: { User: "" } }) };
+              }
+              const match = req.path.match(/^\/containers\/([^/?]+)\/json$/u);
+              const ref = decodeURIComponent(match?.[1] ?? "");
+              const found = [...createdContainers.entries()].find(
+                ([name]) => name === ref || `id-${name}` === ref,
+              );
+              if (found !== undefined) {
+                const [name, running] = found;
+                return {
+                  status: 200,
+                  body: JSON.stringify({
+                    Id: `id-${name}`,
+                    Config: { Env: [], Labels: {} },
+                    State: running
+                      ? { Running: true, Status: "running" }
+                      : { Running: false, Status: "created" },
+                  }),
+                };
+              }
+              return { status: 404, body: "{}" };
+            }
+            if (req.method === "PUT" && req.path.includes("/archive")) {
+              return { status: 200, body: "" };
+            }
+            if (req.method === "DELETE" && req.path.startsWith("/containers/")) {
+              const match = req.path.match(/^\/containers\/([^/?]+)/u);
+              if (match?.[1] !== undefined) createdContainers.delete(decodeURIComponent(match[1]));
+              return { status: 204, body: "" };
+            }
+            return { status: 200, body: "{}" };
+          }),
+      };
+
+      const recordCreation = (fact: {
+        readonly nativeName: string;
+        readonly generation: string;
+        readonly ownerRoot: AbsolutePath;
+      }) =>
+        volumeInitialization(stateStore, {
+          coordinationKey: JSON.stringify([`endpoint:${endpointNamespace}`, fact.nativeName]),
+          nativeName: fact.nativeName,
+          generation: fact.generation,
+          ownerRoot: fact.ownerRoot,
+          origin: "created",
+        }).pipe(
+          Effect.flatMap((handle) => handle.recordCreation),
+          Effect.asVoid,
+          Effect.orDie,
+        );
+
+      // First exercise prepareEphemeralServiceRun (creates volume + runs helper before ephemeral container).
+      await Effect.runPromise(
+        prepareEphemeralServiceRun(
+          plan,
+          { service: web.name },
+          { command: ["npm", "ci"] },
+          {
+            ctx,
+            api,
+            endpointNamespace,
+            resolveContainerHelper,
+            helperTarget,
+            onVolumeCreated: recordCreation,
+          },
+        ).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      expect(order).toEqual([
+        `volume.create:${storeName}`,
+        "container.create:helper",
+        "container.start:helper",
+      ]);
+
+      // Subsequent bringUp sees the cache already initialized and creates the service without another helper.
+      order.length = 0;
+      await Effect.runPromise(
+        bringUp(plan, {
+          ctx,
+          api,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          onVolumeCreated: recordCreation,
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+      expect(order).toEqual([
+        "container.create:lando-rootinit-app--web",
+        "container.start:lando-rootinit-app--web",
+      ]);
+    });
+  });
+
+  test("deprioritizes clonedBy companions behind their parent even when sorted alphabetically first", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const shadowId = identityFor("volinit-app--shadow--cache");
+      const handle = await Effect.runPromise(volumeInitialization(stateStore, shadowId));
+      await Effect.runPromise(handle.recordCreation);
+
+      const companion = makeServicePlanFixture({
+        name: ServiceName.make("aaa-companion"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.21" },
+        user: "root",
+        provenance: { [CLONED_SERVICE_PROVENANCE_KEY]: { feature: "test.companion", from: "web" } },
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: shadowId.nativeName,
+            target: PortablePath.make("/var/cache"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const parent = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.21" },
+        user: "1001",
+        mounts: [
+          {
+            type: "volume",
+            origin: "derived",
+            store: shadowId.nativeName,
+            target: PortablePath.make("/var/cache"),
+            readOnly: false,
+            initialization: { owner: "user", mode: 0o755 },
+          },
+        ],
+      });
+      const plan = makePlan(
+        [{ name: shadowId.nativeName, scope: "service", kind: "data" }],
+        [companion, parent],
+      );
+      const engine = makeHelperEngine({
+        dialect: dockerLifecycleDialect,
+        volumes: { [shadowId.nativeName]: shadowId },
+      });
+
+      await Effect.runPromise(
+        initializeFreshVolumeRoots({
+          plan,
+          stores: plan.stores,
+          api: engine.api,
+          ctx,
+          dialect: dockerLifecycleDialect,
+          endpointNamespace,
+          resolveContainerHelper,
+          helperTarget,
+          redactor: redactorFor(ctx),
+        }).pipe(Effect.provideService(StateStore, stateStore)),
+      );
+
+      expect(engine.creates).toHaveLength(1);
+      const payload = Schema.decodeUnknownSync(CreatePayload)(engine.creates[0]?.body);
+      expect(decodeTargets(payload)).toEqual({
+        targets: [{ path: "/var/cache", user: "1001", mode: "0755", recursive: true }],
+      });
+    });
+  });
+
+  test("preserves StateStoreError newer-version upgrade remediation when reading receipts", async () => {
+    await withLiveStateStore(async (stateStore) => {
+      const storeName = "volinit-app--future-receipt";
+      const key = JSON.stringify([`endpoint:${endpointNamespace}`, storeName]);
+      const futureBucket = await Effect.runPromise(
+        stateStore.open({
+          root: "userData",
+          namespace: "volume-initialization",
+          key: `${physicalVolumeLockKey(key)}.json`,
+          schema: Schema.Unknown,
+          version: 99,
+          lock: "advisory",
+          onCorrupt: "fail",
+        }),
+      );
+      await Effect.runPromise(futureBucket.set({ future: true }));
+
+      const web = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        type: "generic",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "alpine:3.21" },
+      });
+      const plan = makePlan([{ name: storeName, scope: "service", kind: "data" }], [web]);
+      const engine = makeHelperEngine({ dialect: dockerLifecycleDialect });
+
+      const failure = await Effect.runPromise(
+        Effect.flip(
+          initializeFreshVolumeRoots({
+            plan,
+            stores: plan.stores,
+            api: engine.api,
+            ctx,
+            dialect: dockerLifecycleDialect,
+            endpointNamespace,
+            resolveContainerHelper,
+            helperTarget,
+            redactor: redactorFor(ctx),
+          }).pipe(Effect.provideService(StateStore, stateStore)),
+        ),
+      );
+
+      expect(failure._tag).toBe("ProviderInternalError");
+      expect(failure.remediation).toContain("newer Lando");
+    });
+  });
+});

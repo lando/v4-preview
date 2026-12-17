@@ -16,7 +16,6 @@ import {
   NODE_PACKAGE_CACHE,
   NODE_PACKAGE_CACHE_PRELOAD,
   NODE_PACKAGE_CACHE_PRELOAD_SOURCE,
-  NODE_PACKAGE_CACHE_STEP_ID,
   NODE_PACKAGE_CACHE_TARGET,
   withNodePackageCachePreload,
 } from "../src/services/node-package-cache.ts";
@@ -76,16 +75,17 @@ const composeNodePlan = (
     projectFiles,
   });
 
-const cacheStep = (plan: ServicePlan) =>
-  (
-    Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? []
-  ).find((step) => step.id === NODE_PACKAGE_CACHE_STEP_ID);
+const buildStepsFor = (plan: ServicePlan) =>
+  Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [];
 
 const cacheMount = (plan: ServicePlan) =>
   plan.mounts.filter((mount) => mount.target === NODE_PACKAGE_CACHE_TARGET);
 
+const preloadMount = (plan: ServicePlan) =>
+  plan.mounts.filter((mount) => mount.target === NODE_PACKAGE_CACHE_PRELOAD);
+
 describe("shared Node package cache plan", () => {
-  test("mounts the shared cache, loads the preload, and installs it in the image", async () => {
+  test("mounts the shared cache and delivers the preload as a read-only inline mount without building an image", async () => {
     const plan = await composeNodePlan({});
 
     expect(cacheMount(plan)).toEqual([
@@ -97,10 +97,18 @@ describe("shared Node package cache plan", () => {
         readOnly: false,
       },
     ]);
+    expect(preloadMount(plan)).toEqual([
+      {
+        type: "inline",
+        origin: "service",
+        target: PortablePath.make(NODE_PACKAGE_CACHE_PRELOAD),
+        content: NODE_PACKAGE_CACHE_PRELOAD_SOURCE,
+        mode: 0o444,
+        readOnly: true,
+      },
+    ]);
     expect(plan.environment.NODE_OPTIONS).toBe(PRELOAD_OPTION);
-    expect(cacheStep(plan)).toMatchObject({ phase: "build", user: "root" });
-    // The preload bytes ride in the step argv, so changing them changes the image build key.
-    expect(cacheStep(plan)?.command).toContain(NODE_PACKAGE_CACHE_PRELOAD_SOURCE);
+    expect(buildStepsFor(plan)).toEqual([]);
     for (const name of ["npm_config_cache", "npm_config_store_dir", "pnpm_config_store_dir"]) {
       expect(plan.environment[name]).toBeUndefined();
     }
@@ -119,8 +127,9 @@ describe("shared Node package cache plan", () => {
     const plan = await composeNodePlan(raw, files);
 
     expect(cacheMount(plan)).toEqual([]);
+    expect(preloadMount(plan)).toEqual([]);
     expect(plan.environment.NODE_OPTIONS).toBeUndefined();
-    expect(cacheStep(plan)).toBeUndefined();
+    expect(buildStepsFor(plan)).toEqual([]);
   });
 
   test("lets an authored mount at the cache target replace the shared volume", async () => {
@@ -136,12 +145,20 @@ describe("shared Node package cache plan", () => {
         realization: "passthrough",
       },
     ]);
+    expect(preloadMount(plan)).toHaveLength(1);
     expect(plan.environment.NODE_OPTIONS).toBe(PRELOAD_OPTION);
+  });
+
+  test("skips the inline preload and NODE_OPTIONS when an authored mount covers the preload path", async () => {
+    const plan = await composeNodePlan({ mounts: ["/tmp/custom-lib:/usr/local/lib/lando"] });
+
+    expect(preloadMount(plan)).toEqual([]);
+    expect(plan.environment.NODE_OPTIONS).toBeUndefined();
   });
 });
 
 describe("shared Node package cache ownership", () => {
-  test("keeps the cache root open to every writer when the service has a project user", async () => {
+  test("stamps each-writer root initialization on the cache volume and planned-user on node_modules without a build step", async () => {
     const app = await Effect.runPromise(
       Effect.scoped(
         Effect.flatMap(acquireTempAppRoot("node-cache-owner-"), (root) =>
@@ -154,18 +171,28 @@ describe("shared Node package cache ownership", () => {
       ),
     );
     const web = requireWeb(app);
-    const steps =
-      Schema.decodeUnknownSync(BuildSteps)(web.extensions["@lando/core/service-features"]).buildSteps ?? [];
+    const steps = buildStepsFor(web);
 
     expect(web.projectUser).toEqual({ name: "1000", uid: 1000, gid: 1000 });
-    expect(cacheStep(web)?.command).toContainEqual(
-      expect.stringContaining(`install -d -o 0 -g 0 -m 1777 ${NODE_PACKAGE_CACHE_TARGET}`),
-    );
-    const prepare = steps.find((step) => step.id === "lando.storage:own-data-trees");
-    expect(prepare?.command).toContainEqual(
-      expect.stringContaining("chown -R '1000:1000' '/app/node_modules'"),
-    );
-    expect(prepare?.command).not.toContainEqual(expect.stringContaining(NODE_PACKAGE_CACHE_TARGET));
+    expect(web.artifact).toEqual({ kind: "ref", ref: "node:22" });
+    expect(steps).toEqual([]);
+    expect(cacheMount(web)).toEqual([
+      {
+        type: "volume",
+        origin: "service",
+        store: NODE_PACKAGE_CACHE.store,
+        target: PortablePath.make(NODE_PACKAGE_CACHE_TARGET),
+        readOnly: false,
+        initialization: { owner: "each-writer" },
+      },
+    ]);
+    expect(
+      web.mounts.find((mount) => mount.type === "volume" && mount.target === "/app/node_modules"),
+    ).toMatchObject({
+      type: "volume",
+      target: "/app/node_modules",
+      initialization: { owner: "user", user: "1000:1000", mode: 0o770 },
+    });
   });
 });
 

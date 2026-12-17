@@ -1,3 +1,4 @@
+import { GLOBAL_CACHE_OWNER } from "@lando/container-runtime/volume-ownership";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import type { AppPlanBase, VolumeCreationFact, VolumeIdentity } from "@lando/sdk/schema";
@@ -28,9 +29,13 @@ export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
     fact: VolumeCreationFact,
   ) {
     const store = yield* Effect.serviceOption(StateStore);
-    if (Option.isNone(store) || fact.ownerRoot !== (plan.identity?.appRoot ?? plan.root)) return;
+    if (Option.isNone(store)) return;
+    const appOwnerRoot = plan.identity?.appRoot ?? plan.root;
     for (const plannedStore of plan.stores) {
       if (plannedStore.name !== fact.nativeName) continue;
+      const expectedOwnerRoot =
+        plannedStore.scope === "global" && plannedStore.kind === "cache" ? GLOBAL_CACHE_OWNER : appOwnerRoot;
+      if (fact.ownerRoot !== expectedOwnerRoot) continue;
       const ref = { app: planDataId(plan), store: plannedStore.name, scope: plannedStore.scope };
       const observed = yield* provider.locateVolume(ref);
       const identity = observed.identity;

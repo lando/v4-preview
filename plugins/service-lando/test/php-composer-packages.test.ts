@@ -104,18 +104,16 @@ describe("shared Composer cache", () => {
         store: "lando-cache-composer",
         target: PortablePath.make("/var/lib/lando/composer-cache"),
         readOnly: false,
+        initialization: { owner: "each-writer" },
       },
     ]);
     expect(plan.environment.COMPOSER_CACHE_DIR).toBe(cacheDir);
     expect(plan.projectUser).toEqual({ name: "www-data", uid: 33, gid: 33 });
     const steps = buildStepsFor(plan);
-    expect(steps.find((step) => step.id === PHP_COMPOSER_STEP_ID)?.command).toContainEqual(
+    expect(steps.find((step) => step.id === PHP_COMPOSER_STEP_ID)?.command).not.toContainEqual(
       expect.stringContaining("install -d -o 0 -g 0 -m 1777 /var/lib/lando/composer-cache"),
     );
-    const prepare = steps.find((step) => step.id === "lando.storage:own-data-trees");
-    expect(prepare?.command ?? []).not.toContainEqual(
-      expect.stringContaining("/var/lib/lando/composer-cache"),
-    );
+    expect(steps.some((step) => step.id === "lando.storage:own-data-trees")).toBe(false);
   });
 
   test.each([

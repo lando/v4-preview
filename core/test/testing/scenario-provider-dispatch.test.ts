@@ -85,16 +85,19 @@ test.each([
         // When: the fixture is planned and applied.
         yield* Effect.tryPromise(() => planAndApply(provider, root));
 
-        // Then: applied-state observation retains the home and its ownership build intent.
+        // Then: applied-state observation retains the home and its fresh-volume initialization intent.
         const registry = yield* RuntimeProviderRegistry.pipe(Effect.provide(provider.layer));
         const applied = yield* registry.resolveAppliedPlan(AbsolutePath.make(root));
         const search = applied?.services[ServiceName.make("search")];
         expect(search?.home).toMatchObject({ state: "persisted", target: homeTarget, user: guideId });
-        expect(search?.extensions["@lando/core/service-features"]).toMatchObject({
-          buildSteps: expect.arrayContaining([
-            expect.objectContaining({ id: "lando.storage:own-data-trees", phase: "build", user: "root" }),
-          ]),
+        expect(
+          search?.mounts.find((mount) => mount.type === "volume" && mount.target === homeTarget),
+        ).toMatchObject({
+          type: "volume",
+          target: homeTarget,
+          initialization: { owner: "user", user: guideId, mode: 0o755 },
         });
+        expect(search?.artifact?.kind).toBe("ref");
         const selected = yield* registry.select(applied);
         expect(selected.capabilities).toBe(provider.provider.capabilities);
       }),

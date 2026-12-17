@@ -1293,7 +1293,6 @@ describe("AppPlannerLayer.layer", () => {
       const extension = web?.extensions["@lando/core/service-features"];
       expect(extension).toMatchObject({
         buildSteps: [
-          { id: "service-lando.node-package-cache:preload", phase: "build", user: "root" },
           // The service trusts the local root before the authored app steps run.
           { id: "lando.security:local-ca-trust", phase: "app", user: "root" },
           { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "npm ci"] } },
@@ -3423,7 +3422,7 @@ describe("AppPlannerLayer.layer", () => {
         readOnly: false,
         realization: "passthrough",
       });
-      // The default HTTPS route makes the service trust the local root, which is its only other bind.
+      // The default HTTPS route mounts the local CA bind, and stock Node delivers its package-cache preload inline.
       expect(
         web?.mounts.filter(
           (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
@@ -3433,6 +3432,12 @@ describe("AppPlannerLayer.layer", () => {
           type: "bind",
           origin: "derived",
           target: "/etc/lando/certs/lando-local-ca.pem",
+        }),
+        expect.objectContaining({
+          type: "inline",
+          origin: "service",
+          target: "/usr/local/lib/lando/node-package-cache.cjs",
+          readOnly: true,
         }),
       ]);
 

@@ -2,12 +2,13 @@ import {
   type VolumeIdentity,
   VolumeInitializationPhase,
   VolumeInitializationRecord,
+  type VolumeRootInitializationPhase,
 } from "@lando/sdk/schema";
 import { type StateStoreShape, type StateWrite, physicalVolumeLockKey } from "@lando/sdk/services";
 import { type TransitionEdge, defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { Effect, Schema, absurd } from "effect";
 
-export const VOLUME_INITIALIZATION_VERSION = 1 as const;
+export const VOLUME_INITIALIZATION_VERSION = 2 as const;
 
 const edges = {
   "record-creation": {
@@ -27,10 +28,23 @@ const edges = {
 
 export const transitions = defineTransitions<VolumeInitializationPhase | "absent">()(edges);
 
+const rootEdges = {
+  "begin-root": { from: ["pending", "in-progress", "failed"], to: "in-progress" },
+  "finish-root": { from: ["in-progress"], to: "initialized", settledIn: ["initialized"] },
+  "fail-root": { from: ["in-progress"], to: "failed" },
+  "skip-root": { from: ["pending", "in-progress", "failed"], to: "initialized", settledIn: ["initialized"] },
+} as const satisfies Record<string, TransitionEdge<VolumeRootInitializationPhase>>;
+
+export const rootTransitions = defineTransitions<VolumeRootInitializationPhase>()(rootEdges);
+
 export type VolumeInitializationWrite =
   | { readonly operation: "record-creation"; readonly baseline: VolumeInitializationRecord | null }
   | { readonly operation: "begin" | "finish-seeded" | "finish-failed"; readonly operationId: string }
   | { readonly operation: "retire" };
+
+export type VolumeRootInitializationWrite = {
+  readonly operation: "begin-root" | "finish-root" | "fail-root" | "skip-root";
+};
 
 const matchesIdentity = (current: VolumeInitializationRecord | null, identity: VolumeIdentity) =>
   current !== null &&
@@ -39,6 +53,23 @@ const matchesIdentity = (current: VolumeInitializationRecord | null, identity: V
   current.identity.origin === identity.origin &&
   current.identity.generation === identity.generation &&
   current.identity.ownerRoot === identity.ownerRoot;
+
+/**
+ * True when `record` proves this Lando-created volume generation still needs
+ * fresh-volume root initialization (including retry after interruption or
+ * failure). Absent records, adopted volumes, and v1 records without `root`
+ * return false.
+ */
+export const volumeNeedsRootInitialization = (
+  record: VolumeInitializationRecord | null,
+  identity: VolumeIdentity | undefined,
+): boolean =>
+  identity !== undefined &&
+  identity.origin === "created" &&
+  matchesIdentity(record, identity) &&
+  record !== null &&
+  record.root !== undefined &&
+  record.root !== "initialized";
 
 type Write = StateWrite<VolumeInitializationRecord | null, boolean>;
 const refused: Write = { _tag: "Keep", result: false };
@@ -99,18 +130,31 @@ export const planVolumeInitializationWrite = (
     transitions,
     write.operation,
     phase,
-    (_to): VolumeInitializationRecord | null => {
-      switch (write.operation) {
-        case "record-creation":
-          return { identity, state: { _tag: "fresh" } };
-        case "begin":
-        case "finish-seeded":
-        case "finish-failed":
-          return { identity, state: { _tag: edges[write.operation].to, operationId: write.operationId } };
-        case "retire":
+    (to): VolumeInitializationRecord | null => {
+      switch (to) {
+        case "absent":
           return null;
+        case "fresh":
+          return { identity, state: { _tag: to }, root: "pending" };
+        case "in-progress":
+        case "seeded":
+        case "failed":
+          if (
+            write.operation !== "begin" &&
+            write.operation !== "finish-seeded" &&
+            write.operation !== "finish-failed"
+          ) {
+            throw new Error(
+              `Unreachable volume initialization target "${to}" for operation "${write.operation}".`,
+            );
+          }
+          return {
+            identity,
+            state: { _tag: to, operationId: write.operationId },
+            ...(current?.root === undefined ? {} : { root: current.root }),
+          };
         default:
-          return absurd(write);
+          return absurd(to);
       }
     },
   );
@@ -126,6 +170,49 @@ export const planVolumeInitializationWrite = (
   }
 };
 
+/**
+ * Pure planner for fresh-volume root initialization transitions. Preserves the
+ * data-seeding `state` untouched, requires an existing verified `created`
+ * record for the same generation, and treats earlier v1 records without `root`
+ * as already `"initialized"`.
+ */
+export const planVolumeRootInitializationWrite = (
+  current: VolumeInitializationRecord | null,
+  identity: VolumeIdentity,
+  write: VolumeRootInitializationWrite,
+): Write => {
+  if (identity.origin !== "created" || !matchesIdentity(current, identity) || current === null) {
+    return refused;
+  }
+  const rootPhase: VolumeRootInitializationPhase = current.root ?? "initialized";
+  const plan = planTransition(rootTransitions, write.operation, rootPhase, (to) => ({
+    ...current,
+    root: to,
+  }));
+  switch (plan._tag) {
+    case "Illegal":
+      return refused;
+    case "Keep":
+      return { _tag: "Keep", result: true };
+    case "Write":
+      return plan.value === null
+        ? { _tag: "Remove", result: true }
+        : { _tag: "Set", value: plan.value, result: true };
+  }
+};
+
+const migrateVolumeInitialization = (
+  raw: unknown,
+  fromVersion: number,
+): VolumeInitializationRecord | null => {
+  if (fromVersion !== 1) {
+    throw new Error(`Unsupported volume-initialization envelope version ${fromVersion}.`);
+  }
+  // v1 records predate root-initialization tracking; keep `root` absent so
+  // existing volumes are treated as already initialized and never re-owned.
+  return Schema.decodeUnknownSync(Schema.NullOr(VolumeInitializationRecord))(raw);
+};
+
 const openInitialization = (store: StateStoreShape, coordinationKey: string) =>
   store.open({
     root: "userData",
@@ -133,6 +220,7 @@ const openInitialization = (store: StateStoreShape, coordinationKey: string) =>
     key: `${physicalVolumeLockKey(coordinationKey)}.json`,
     schema: Schema.NullOr(VolumeInitializationRecord),
     version: VOLUME_INITIALIZATION_VERSION,
+    onVersionMismatch: migrateVolumeInitialization,
     lock: "advisory",
     onCorrupt: "fail",
   });
@@ -171,6 +259,18 @@ export const volumeInitialization = Effect.fn("StateStore.volumeInitialization")
           }),
         ),
       ),
+    beginRoot: bucket.mutate((current) =>
+      Effect.succeed(planVolumeRootInitializationWrite(current, identity, { operation: "begin-root" })),
+    ),
+    finishRoot: bucket.mutate((current) =>
+      Effect.succeed(planVolumeRootInitializationWrite(current, identity, { operation: "finish-root" })),
+    ),
+    failRoot: bucket.mutate((current) =>
+      Effect.succeed(planVolumeRootInitializationWrite(current, identity, { operation: "fail-root" })),
+    ),
+    skipRoot: bucket.mutate((current) =>
+      Effect.succeed(planVolumeRootInitializationWrite(current, identity, { operation: "skip-root" })),
+    ),
     retire: bucket.mutate((current) =>
       Effect.succeed(planVolumeInitializationWrite(current, identity, { operation: "retire" })),
     ),

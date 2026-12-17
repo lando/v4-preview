@@ -1474,4 +1474,71 @@ describe("held volume removal", () => {
     expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
     expect((await Effect.runPromise(provider.locateVolume(refFor("zeta")))).presence).toBe("present");
   });
+
+  test("holds an exclusive lock on a present global cache whose root initialization is still pending", async () => {
+    const store = await liveStore();
+    const nativeName = "lando-cache-node-packages";
+    const key = coordinationKey(nativeName);
+    const cacheIdentity = {
+      coordinationKey: key,
+      nativeName,
+      generation: "gen-pending",
+      ownerRoot: AbsolutePath.make("/.lando/global-cache"),
+      origin: "created" as const,
+    };
+    const handle = await Effect.runPromise(volumeInitialization(store, cacheIdentity));
+    await Effect.runPromise(handle.recordCreation);
+
+    const cachePlan = {
+      ...plan,
+      stores: [{ name: nativeName, kind: "cache" as const, scope: "global" as const, key: "node-packages" }],
+    };
+    const modes: Array<string | undefined> = [];
+    const stateStore: StateStoreShape = {
+      ...store,
+      withLock: (lockKey, body, options) =>
+        Effect.sync(() => {
+          if (lockKey === physicalVolumeLockKey(key)) modes.push(options?.mode);
+        }).pipe(Effect.andThen(store.withLock(lockKey, body, options))),
+    };
+    const provider = {
+      id: "podman",
+      capabilities: { serializesVolumeCopyUp: true },
+      locateVolume: () =>
+        Effect.succeed({
+          nativeName,
+          coordinationKey: key,
+          presence: "present" as const,
+          identity: cacheIdentity,
+        }),
+    };
+
+    // Pending root initialization forces exclusive mode even though the cache volume is already present.
+    await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: cachePlan,
+        provider,
+        stateStore,
+        cachePolicy: "apply",
+        body: () =>
+          Effect.gen(function* () {
+            yield* handle.beginRoot;
+            yield* handle.finishRoot;
+          }),
+      }),
+    );
+
+    // Once root initialization settles, subsequent applies share the cache lock.
+    await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: cachePlan,
+        provider,
+        stateStore,
+        cachePolicy: "apply",
+        body: () => Effect.void,
+      }),
+    );
+
+    expect(modes).toEqual(["exclusive", "shared"]);
+  });
 });

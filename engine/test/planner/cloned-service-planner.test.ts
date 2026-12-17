@@ -21,7 +21,6 @@ import type {
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Option, Predicate, Schema } from "effect";
 
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { LOG_SOURCES_EXTENSION_KEY, SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
@@ -253,6 +252,10 @@ describe("cloned services in a planned app", () => {
     expect(stores.some((store) => store.includes("--web--shadow--"))).toBe(true);
     expect(stores.some((store) => store.includes("--web--storage--"))).toBe(true);
     expect(homeStore(clone)).toBe(homeStore(parent));
+    // Generated companions share the parent's stores without claiming root initialization.
+    expect(
+      clone.mounts.filter((mount) => mount.type === "volume" && mount.initialization !== undefined),
+    ).toEqual([]);
 
     expect(buildSteps(parent).map((step) => step.phase)).toEqual(["build", "app"]);
     expect(buildSteps(clone).map((step) => step.phase)).toEqual(["build"]);
@@ -359,14 +362,23 @@ describe("cloned services in a planned app", () => {
     if (parent === undefined || shared === undefined || own === undefined)
       throw new Error("expected all three services");
 
-    expect(buildSteps(parent)[0]?.id).toBe(DATA_TREE_OWNERSHIP_STEP_ID);
-    expect(buildSteps(shared)[0]).toEqual(buildSteps(parent)[0]);
+    const homeMount = (service: ServicePlan) =>
+      service.mounts.find(
+        (mount): mount is Extract<ServicePlan["mounts"][number], { readonly type: "volume" }> =>
+          mount.type === "volume" && mount.store === homeStore(service),
+      );
+    expect(homeMount(parent)).toMatchObject({
+      initialization: { owner: "user", user: "node", mode: 0o755 },
+    });
+    expect(homeMount(shared)).toMatchObject({
+      store: homeStore(parent),
+      target: homeMount(parent)?.target,
+    });
+    expect(homeMount(shared)?.initialization).toBeUndefined();
     expect(buildSteps(shared)).toEqual(buildSteps(parent));
     expect(homeStore(shared)).toBe(homeStore(parent));
 
-    const parentImageSteps = buildSteps(parent).filter(
-      (step) => step.id !== DATA_TREE_OWNERSHIP_STEP_ID && step.phase !== "app",
-    );
+    const parentImageSteps = buildSteps(parent).filter((step) => step.phase !== "app");
     const imageShape = (step: ServiceBuildStepIntent) => ({
       id: step.id,
       phase: step.phase,
@@ -376,7 +388,6 @@ describe("cloned services in a planned app", () => {
       ...parentImageSteps.map(imageShape),
       imageShape(extraStep),
     ]);
-    expect(buildSteps(own).some((step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID)).toBe(false);
     expect(own.home).toEqual({ state: "disabled" });
     expect(homeStore(own)).toBeUndefined();
     const parentHomeStore = homeStore(parent);
@@ -557,10 +568,7 @@ describe("cloned services in a planned app", () => {
     expect(clone.logSources).toBeUndefined();
     expect(clone.extensions).not.toHaveProperty(LOG_SOURCES_EXTENSION_KEY);
     const inheritedIds = buildSteps(parent)
-      .filter(
-        (step) =>
-          step.id !== DATA_TREE_OWNERSHIP_STEP_ID && !(step.id ?? "").startsWith("lando-log-redirect"),
-      )
+      .filter((step) => !(step.id ?? "").startsWith("lando-log-redirect"))
       .map((step) => step.id);
     expect(buildSteps(clone).map((step) => step.id)).toEqual([...inheritedIds, extraStep.id]);
   });
@@ -650,10 +658,11 @@ describe("project-user home preparation", () => {
     if (service === undefined) throw new Error("expected the web service");
     expect(service.projectUser).toEqual({ name: "1000", uid: 1000, gid: 1001 });
     expect(service.home).toMatchObject({ state: "persisted", target: "/home/project", user: "1000" });
-    const ownership = buildSteps(service).find((step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID);
-    const command = ownership?.command;
-    if (!Array.isArray(command)) throw new TypeError("expected an argv ownership step");
-    expect(command.join(" ")).toContain("chown -R '1000:1001' '/home/project'; chmod 0755 '/home/project'");
+    expect(
+      service.mounts.find((mount) => mount.type === "volume" && mount.target === "/home/project"),
+    ).toMatchObject({
+      initialization: { owner: "user", user: "1000:1001", mode: 0o755 },
+    });
   });
 });
 
@@ -687,7 +696,7 @@ describe("build step users", () => {
     if (service === undefined) throw new Error("expected the web service");
     expect(service.projectUser).toEqual({ name: "www-data", uid: 33, gid: 33 });
     const steps = buildSteps(service);
-    const artifact = steps.find((step) => step.phase === "build" && step.id !== DATA_TREE_OWNERSHIP_STEP_ID);
+    const artifact = steps.find((step) => step.phase === "build");
     const appStep = steps.find((step) => step.phase === "app");
     expect(artifact?.user).toBe("root");
     expect(appStep).toBeDefined();

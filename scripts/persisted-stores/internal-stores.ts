@@ -83,6 +83,7 @@ import { VolumeInitializationRecord } from "../../sdk/src/schema/volume-initiali
 import {
   VOLUME_INITIALIZATION_VERSION,
   transitions as volumeInitializationTransitions,
+  rootTransitions as volumeRootInitializationTransitions,
 } from "../../state-store/src/volume-initialization.ts";
 
 /** A `defineTransitions` table: every state an edge leaves, enters, or settles in. */
@@ -275,7 +276,12 @@ export const INTERNAL_PERSISTED_STORES = [
       file: "state-store/src/volume-initialization.ts",
       schema: "Schema.NullOr(VolumeInitializationRecord)",
     },
-    lifecycle: volumeInitializationTransitions,
+    lifecycle: {
+      fields: {
+        state: volumeInitializationTransitions,
+        root: volumeRootInitializationTransitions,
+      },
+    },
   },
   {
     id: "windows-sync-helper-receipt",

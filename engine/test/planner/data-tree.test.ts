@@ -4,7 +4,9 @@ import { DataTreeOwnershipCapabilityError } from "@lando/sdk/errors";
 import { PortablePath, type VolumeMountPlan } from "@lando/sdk/schema";
 
 import {
-  dataTreeOwnershipStep,
+  SHADOW_ROOT_MODE,
+  TREE_ROOT_MODES,
+  applyVolumeRootInitializations,
   projectUserVolumeTrees,
   resolveDataTreeOwnership,
 } from "../../src/planner/data-tree.ts";
@@ -104,55 +106,151 @@ describe("resolveDataTreeOwnership", () => {
   });
 });
 
-describe("dataTreeOwnershipStep", () => {
-  test("restores shared root ownership after a recursive chown of its parent", () => {
-    const step = dataTreeOwnershipStep(
-      [{ target: "/data", owner: "1000" }],
-      [{ target: "/data/cache", owner: "each-writer" }],
-    );
-    expect(step?.command).toEqual([
-      "sh",
-      "-c",
-      expect.stringMatching(
-        /chown -R '1000' '\/data'.*chown 0:0 '\/data\/cache'.*chmod 1777 '\/data\/cache'/,
-      ),
+describe("applyVolumeRootInitializations", () => {
+  test("keeps each-writer roots open even beneath a planned-user parent volume", () => {
+    const dataMount: VolumeMountPlan = {
+      type: "volume",
+      store: "data",
+      target: PortablePath.make("/data"),
+      readOnly: false,
+      origin: "service",
+    };
+    const cacheMount: VolumeMountPlan = {
+      type: "volume",
+      store: "cache",
+      target: PortablePath.make("/data/cache"),
+      readOnly: false,
+      origin: "service",
+    };
+    const initialized = applyVolumeRootInitializations({
+      mounts: [dataMount, cacheMount],
+      ownedTrees: [{ target: "/data", owner: "1000" }],
+      declaredOwnership: [{ target: "/data/cache", owner: "each-writer" }],
+    });
+    expect(initialized).toEqual([
+      {
+        ...dataMount,
+        initialization: { owner: "user", user: "1000", mode: TREE_ROOT_MODES.data },
+      },
+      {
+        ...cacheMount,
+        initialization: { owner: "each-writer" },
+      },
     ]);
   });
 
-  test("does not restore a root when its only enclosing ownership claim was suppressed", () => {
-    const step = dataTreeOwnershipStep(
-      [
+  test("does not override an each-writer root with a planned-user claim", () => {
+    const dataMount: VolumeMountPlan = {
+      type: "volume",
+      store: "data",
+      target: PortablePath.make("/data"),
+      readOnly: false,
+      origin: "service",
+    };
+    const dbMount: VolumeMountPlan = {
+      type: "volume",
+      store: "db",
+      target: PortablePath.make("/database"),
+      readOnly: false,
+      origin: "service",
+    };
+    const initialized = applyVolumeRootInitializations({
+      mounts: [dataMount, dbMount],
+      ownedTrees: [
         { target: "/data", owner: "1000" },
         { target: "/database", owner: "1001" },
       ],
-      [
-        { target: "/data", owner: "each-writer" },
-        { target: "/data/cache", owner: "each-writer" },
-      ],
-    );
-    expect(step?.command).toEqual([
-      "sh",
-      "-c",
-      "set -eu; mkdir -p '/database'; chown -R '1001' '/database'; chmod 0770 '/database'",
+      declaredOwnership: [{ target: "/data", owner: "each-writer" }],
+    });
+    expect(initialized).toEqual([
+      { ...dataMount, initialization: { owner: "each-writer" } },
+      {
+        ...dbMount,
+        initialization: { owner: "user", user: "1001", mode: TREE_ROOT_MODES.data },
+      },
     ]);
   });
 
-  test("Given resolved trees, When a step is built, Then it runs as root during the derived image build and prepares every tree once", () => {
-    const step = dataTreeOwnershipStep([
-      { target: "/var/solr", owner: "10001" },
-      { target: "/data", owner: "10001" },
+  test("marks derived exclude shadows for effective-user initialization while leaving persisted homes and binds alone", () => {
+    const shadowMount: VolumeMountPlan = {
+      type: "volume",
+      store: "shadow",
+      target: PortablePath.make("/app/node_modules"),
+      readOnly: false,
+      origin: "derived",
+    };
+    const homeMount: VolumeMountPlan = {
+      type: "volume",
+      store: "home",
+      target: PortablePath.make("/home/node"),
+      readOnly: false,
+      origin: "derived",
+    };
+    const subBind = {
+      type: "bind" as const,
+      source: "/host/sub",
+      target: PortablePath.make("/app/node_modules/pkg/sub"),
+      readOnly: false,
+      realization: "passthrough" as const,
+      origin: "derived" as const,
+    };
+    const initialized = applyVolumeRootInitializations({
+      mounts: [shadowMount, homeMount, subBind],
+      ownedTrees: [],
+      homeStore: "home",
+      homeTarget: "/home/node",
+    });
+    expect(initialized).toEqual([
+      {
+        ...shadowMount,
+        initialization: {
+          owner: "user",
+          mode: SHADOW_ROOT_MODE,
+          mountParents: [PortablePath.make("/app/node_modules/pkg")],
+        },
+      },
+      homeMount,
+      subBind,
     ]);
-    expect(step?.user).toBe("root");
-    expect(step?.phase).toBe("build");
-    expect(step?.id).toBe("lando.storage:own-data-trees");
-    const command = Array.isArray(step?.command) ? step.command.join(" ") : String(step?.command);
-    expect(command).toContain("mkdir -p '/var/solr'");
-    expect(command).toContain("chown -R '10001' '/var/solr'");
-    expect(command).toContain("chmod 0770 '/data'");
   });
 
-  test("Given no resolved trees, When a step is built, Then nothing is emitted", () => {
-    expect(dataTreeOwnershipStep([])).toBeUndefined();
+  test("uses home mode 0755 for prepared persisted homes and ignores read-only or subpath mounts", () => {
+    const homeMount: VolumeMountPlan = {
+      type: "volume",
+      store: "home",
+      target: PortablePath.make("/home/solr"),
+      readOnly: false,
+      origin: "derived",
+    };
+    const roMount: VolumeMountPlan = {
+      type: "volume",
+      store: "ro",
+      target: PortablePath.make("/ro"),
+      readOnly: true,
+      origin: "derived",
+    };
+    const subMount: VolumeMountPlan = {
+      type: "volume",
+      store: "sub",
+      target: PortablePath.make("/sub"),
+      readOnly: false,
+      subpath: "nested",
+      origin: "derived",
+    };
+    const initialized = applyVolumeRootInitializations({
+      mounts: [homeMount, roMount, subMount],
+      ownedTrees: [{ target: "/home/solr", owner: "solr" }],
+      homeStore: "home",
+      homeTarget: "/home/solr",
+    });
+    expect(initialized).toEqual([
+      {
+        ...homeMount,
+        initialization: { owner: "user", user: "solr", mode: TREE_ROOT_MODES.home },
+      },
+      roMount,
+      subMount,
+    ]);
   });
 });
 

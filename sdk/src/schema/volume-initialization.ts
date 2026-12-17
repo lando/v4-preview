@@ -11,6 +11,14 @@ export type VolumeCreationFact = typeof VolumeCreationFact.Type;
 export const VolumeInitializationPhase = Schema.Literals(["fresh", "in-progress", "seeded", "failed"]);
 export type VolumeInitializationPhase = typeof VolumeInitializationPhase.Type;
 
+export const VolumeRootInitializationPhase = Schema.Literals([
+  "pending",
+  "in-progress",
+  "initialized",
+  "failed",
+]);
+export type VolumeRootInitializationPhase = typeof VolumeRootInitializationPhase.Type;
+
 export const VolumeInitializationRecord = Schema.Struct({
   identity: VolumeIdentity.annotate({
     description: "Physical generation and canonical owner of this record.",
@@ -25,6 +33,10 @@ export const VolumeInitializationRecord = Schema.Struct({
     }),
   ]).annotate({
     description: "Creation evidence or the durable outcome of its single initialization claim.",
+  }),
+  root: Schema.optionalKey(VolumeRootInitializationPhase).annotate({
+    description:
+      "Fresh-volume root ownership preparation state for this generation; absence on an earlier record means no root initialization is pending.",
   }),
 });
 export type VolumeInitializationRecord = typeof VolumeInitializationRecord.Type;
