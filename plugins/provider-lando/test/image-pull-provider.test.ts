@@ -189,7 +189,8 @@ describe("provider pullArtifact", () => {
   });
 
   test("provider pullArtifact redacts registry credentials from progress events", async () => {
-    const reference = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
+    const reference = "registry.internal/team/img:1.0";
+    const credentialUrl = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
     const events: ImagePullProgressEvent[] = [];
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(
@@ -200,7 +201,7 @@ describe("provider pullArtifact", () => {
             podmanApi: {
               info: Effect.succeed({ host: { arch: "x64" } }),
               ping: Effect.succeed(undefined),
-              stream: () => Stream.fromIterable([bytes(`{"stream":"Trying to pull ${reference}..."}\n`)]),
+              stream: () => Stream.fromIterable([bytes(`{"stream":"Trying to pull ${credentialUrl}..."}\n`)]),
               request: () => Effect.succeed({ status: 200, body: "{}" }),
             },
             eventService: {
