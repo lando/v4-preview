@@ -15,6 +15,7 @@ const index = process.argv.at(-1);
 if (input === undefined || index === undefined)
   throw new Error("Pass the local pinned source and index file.");
 const document = await readFile(index, "utf8");
+let responseText = document;
 const root = await mkdtemp(join(tmpdir(), "lando-default-index-"));
 const env = {
   PATH: process.env.PATH,
@@ -34,7 +35,7 @@ const client = HttpClient.make((request, url) => {
         reason: new HttpClientError.TransportError({ request, cause: "Fixture offline" }),
       }),
     );
-  return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(document)));
+  return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(responseText)));
 });
 
 const run = async (code: number, ...argv: string[]) => {
@@ -68,6 +69,13 @@ try {
   const denied = await run(1, "create", "index:static-site", "denied");
   assert.equal(denied.error._tag, "TemplateConsentRequiredError");
   await assert.rejects(access(join(root, "denied")), { code: "ENOENT" });
+  const wrong = JSON.parse(document);
+  wrong.entries[0].runnableDigest = "a".repeat(64);
+  responseText = JSON.stringify(wrong);
+  const mismatch = await run(1, "create", "index:static-site", "mismatch", "--trust");
+  assert.equal(mismatch.error.kind, "index-mismatch");
+  await assert.rejects(access(join(root, "mismatch")), { code: "ENOENT" });
+  responseText = document;
   const described = await run(0, "templates:describe", "static-site");
   assert.equal(described.result.source.kind, "index");
   const applied = await run(0, "create", "index:static-site", "online", "--yes");

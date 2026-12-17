@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { acquirePluginSourceMetadata } from "../plugin-source-metadata";
 import { TemplateSourceError } from "./files";
-import { inspectTemplate } from "./git-source";
+import { type TemplateFile, inspectTemplate } from "./git-source";
 
 const invalid = () =>
   new TemplateSourceError({
@@ -30,8 +30,11 @@ export const acquirePluginTemplate = Effect.fn("Template.acquirePlugin")(functio
     return yield* invalid();
   const root = candidate.plugin.packageRoot.canonical;
   const { manifest } = candidate.plugin;
+  const { template, inventory } = yield* inspectTemplate(root, candidate.entry.path);
+  const files: readonly TemplateFile[] = inventory;
   return {
-    ...(yield* inspectTemplate(root, candidate.entry.path)),
+    template,
+    inventory: files,
     root,
     source: {
       kind: "plugin" as const,

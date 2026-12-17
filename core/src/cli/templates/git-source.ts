@@ -107,7 +107,7 @@ const readFile = (root: string, src: string) =>
     Effect.map((content) => (typeof content === "string" ? new TextEncoder().encode(content) : content)),
   );
 
-interface TemplateFile {
+export interface TemplateFile {
   readonly path: string;
   readonly rendered: boolean;
   readonly source: string;
