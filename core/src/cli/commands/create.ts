@@ -9,15 +9,22 @@ import { Effect, Schema } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { confirmThroughInteraction } from "../require-confirmation";
-import { checkOutput, publish } from "../templates/files";
+import { TemplateSourceError, checkOutput, publish } from "../templates/files";
 import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
-import { GitTemplateQuestion, acquireTemplate, prepareTemplateFiles } from "../templates/git-source";
+import {
+  GitTemplateQuestion,
+  acquireTemplate,
+  inspectTemplate,
+  prepareTemplateFiles,
+} from "../templates/git-source";
+import { acquirePluginTemplate } from "../templates/plugin-source";
 import {
   bindTemplateTokens,
   describeQuestions,
   projectName,
   readTemplateAnswers,
 } from "../templates/questions";
+import { loadReviewedIndex } from "../templates/reviewed-index";
 
 const DescribedGitQuestion = GitTemplateQuestion.mapFields((fields) => ({
   ...fields,
@@ -30,12 +37,20 @@ const summary = {
     title: Schema.String,
     description: Schema.String,
   }),
-  source: Schema.Struct({
-    kind: Schema.Literal("git"),
-    url: Schema.String,
-    commit: Schema.String,
-    subdir: Schema.optionalKey(Schema.String),
-  }),
+  source: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literals(["git", "index"]),
+      url: Schema.String,
+      commit: Schema.String,
+      subdir: Schema.optionalKey(Schema.String),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("plugin"),
+      name: Schema.String,
+      id: Schema.String,
+      revision: Schema.String,
+    }),
+  ]),
   mode: Schema.Literal("new"),
   destination: Schema.String,
   questions: Schema.Array(DescribedGitQuestion),
@@ -60,6 +75,7 @@ interface GitCreateInput {
   readonly tokens: readonly string[];
   readonly flags: Readonly<Record<string, unknown>>;
   readonly cli: boolean;
+  readonly readOnly?: true;
   readonly machine: boolean;
 }
 
@@ -118,16 +134,68 @@ const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, opti
 });
 
 export const createGitProject = Effect.fn("Template.createGit")(function* (input: GitCreateInput) {
-  if (!input.cli) return yield* consentRequired("caller-not-authorized");
+  if (!input.cli && !input.readOnly) return yield* consentRequired("caller-not-authorized");
   const { flags } = input;
   const describe = flags.describe === true;
-  const dryRun = flags["dry-run"] === true;
+  const dryRun = input.readOnly === true || flags["dry-run"] === true;
   const { cwd } = yield* CliInvocation;
   const answerSources = yield* readTemplateAnswers({ flags, cwd, operation: "create-git" });
   const name = yield* projectName(flags);
   const { store } = yield* retainedRecipeSourceStore();
   const session = yield* store.session;
-  const { root, source, template, inventory } = yield* acquireTemplate(session, input.locator);
+  const explicitIndex = input.locator.startsWith("index:");
+  const indexName = explicitIndex
+    ? input.locator.slice("index:".length)
+    : /^[a-z0-9][a-z0-9-]*$/u.test(input.locator)
+      ? input.locator
+      : undefined;
+  const plugin =
+    input.locator.startsWith("plugin:") || (!explicitIndex && indexName !== undefined)
+      ? yield* acquirePluginTemplate(input.locator)
+      : undefined;
+  const acquired =
+    plugin ??
+    (indexName === undefined
+      ? yield* acquireTemplate(session, input.locator)
+      : yield* Effect.gen(function* () {
+          const entry = (yield* loadReviewedIndex()).lookup(indexName);
+          if (
+            entry.status !== "found" ||
+            entry.entry.kind !== "template" ||
+            entry.entry.locator.kind !== "git"
+          )
+            return yield* new TemplateSourceError({
+              kind: "index-missing",
+              message: "No reviewed Git template matches this name.",
+              remediation: "Check the reviewed index or choose an explicit Git template locator.",
+            });
+          const { locator, runnableDigest } = entry.entry;
+          const snapshot = yield* session.materializeGit(
+            { url: locator.url, commit: locator.commit },
+            { repair: true },
+          );
+          const inspected = yield* inspectTemplate(snapshot.root, locator.subdir);
+          if (
+            snapshot.pin.commit !== locator.commit ||
+            sha256Hex(canonicalJson(inspected.template)) !== runnableDigest
+          )
+            return yield* new TemplateSourceError({
+              kind: "index-mismatch",
+              message: "The acquired template does not match its reviewed pin and digest.",
+              remediation: "Check the index entry and published source.",
+            });
+          return {
+            ...inspected,
+            root: snapshot.root,
+            source: {
+              kind: "index" as const,
+              url: locator.url,
+              commit: locator.commit,
+              ...(locator.subdir === undefined ? {} : { subdir: locator.subdir }),
+            },
+          };
+        }));
+  const { root, source, template, inventory } = acquired;
   const { id, version, title, description, questions } = template;
   const { questions: described, known } = yield* describeQuestions(questions);
   const { destination: suppliedDestination, named } = yield* bindTemplateTokens(known, {
@@ -186,8 +254,13 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
     {
       source: {
         provenance: ["remote"],
-        locator: source.subdir ? `${source.url}#${source.subdir}` : source.url,
-        revision: source.commit,
+        locator:
+          source.kind === "plugin"
+            ? `plugin:${source.name}/${source.id}`
+            : source.subdir
+              ? `${source.url}#${source.subdir}`
+              : source.url,
+        revision: source.kind === "plugin" ? source.revision : source.commit,
         runnableDigest: sha256Hex(canonicalJson(template)),
       },
       target: { canonicalDestination: target.root, mode: common.mode, occupancy: "missing-or-empty" },
@@ -203,7 +276,9 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
 export const renderGitCreateResult = (result: typeof GitCreateResult.Type) =>
   [
     `${result.template.title} (${result.template.id}@${result.template.version})`,
-    `${result.source.url} at ${result.source.commit}`,
+    result.source.kind === "plugin"
+      ? `plugin:${result.source.name}/${result.source.id} at ${result.source.revision}`
+      : `${result.source.url} at ${result.source.commit}`,
     ...(result.status === "described"
       ? result.questions.map((q) => {
           const argument = q.flag ? `--${q.flag}` : `--answer ${q.address}=…`;

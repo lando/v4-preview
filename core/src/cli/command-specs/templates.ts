@@ -36,6 +36,7 @@ import {
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
 import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
+import { listPluginTemplateMetadata } from "../templates/plugin-source";
 import { templateProjectContext } from "../templates/project";
 import {
   DescribedQuestion,
@@ -45,6 +46,7 @@ import {
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
+import { loadReviewedIndex } from "../templates/reviewed-index";
 
 const identity = {
   id: Schema.String,
@@ -100,6 +102,30 @@ const CreateResult = Schema.Struct({
 });
 const ResultSchema = Schema.Union([Description, CreateResult]);
 const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult]);
+const templateCatalog = Effect.fnUntraced(function* () {
+  const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
+  const bundled = listBundledTemplates();
+  const plugins = yield* listPluginTemplateMetadata();
+  const indexed = yield* loadReviewedIndex().pipe(
+    Effect.catchTag("TemplateSourceError", (error) =>
+      error.kind === "index-unavailable" ? Effect.succeed(undefined) : Effect.fail(error),
+    ),
+  );
+  const claimed = new Set([...bundled.map(({ id }) => id), ...plugins.map(({ entry }) => entry.id)]);
+  return [
+    ...bundled,
+    ...plugins.map(({ plugin, entry }) => ({
+      id: `plugin:${plugin.manifest.name}/${entry.id}`,
+      title: entry.summary,
+    })),
+    ...(indexed?.entries ?? []).flatMap(({ kind, name, summary, locator }) =>
+      kind === "template" && locator.kind === "git" && !claimed.has(name)
+        ? [{ id: name, title: summary }]
+        : [],
+    ),
+  ];
+});
+
 const List = Schema.Struct({
   templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
 });
@@ -107,10 +133,10 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
   run: () =>
-    Effect.promise(async () => {
-      const { listBundledTemplates } = await import("@lando/scaffold/bundled-templates");
-      return { templates: listBundledTemplates() };
-    }),
+    templateCatalog().pipe(
+      Effect.map((templates) => ({ templates })),
+      Effect.scoped,
+    ),
   render: ({ templates }) => templates.map(({ id, title }) => `${id}  ${title}`).join("\n"),
 };
 const targetError = () =>
@@ -150,8 +176,7 @@ const missingTemplate = () =>
 const pickTemplate = Effect.fnUntraced(function* () {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
-  const templates = listBundledTemplates();
+  const templates = yield* templateCatalog();
   if (templates.length === 0) return yield* missingTemplate();
   return yield* interaction.select({
     name: "template",
@@ -403,21 +428,44 @@ function render(result: typeof ResultSchema.Type) {
         ];
   return lines.map((line) => escapeDiagnosticText(line)).join("\n");
 }
+const routeTemplate = Effect.fnUntraced(function* (
+  input: unknown,
+  operation: "create" | "describe" | "validate",
+) {
+  const options = request(input);
+  const { ref, flags, tokens } = options;
+  const local = ref === undefined ? undefined : parseLocalSourceLocator(ref);
+  if (!ref || local?.kind === "local") return yield* runTemplate(options, operation);
+  if (local?.kind === "bare") {
+    const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
+    if (findBundledTemplate(local.name)) return yield* runTemplate(options, operation);
+  }
+  if (flags.add === true) return yield* targetError();
+  return yield* createGitProject({
+    locator: ref,
+    flags: { ...flags, ...(operation === "describe" ? { describe: true } : {}) },
+    tokens,
+    cli: Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli",
+    machine: isMachineResultFormat(commandResultFormat(input)),
+    ...(operation === "create" ? {} : { readOnly: true as const }),
+  });
+});
+
 const templateSpec = (
   id: "meta:templates:describe" | "meta:templates:validate",
   operation: "describe" | "validate",
-): LandoCommandSpec<typeof ResultSchema.Type> => ({
+): LandoCommandSpec<typeof CreateCommandResult.Type> => ({
   ...builtInMeta(id),
-  resultSchema: ResultSchema,
-  run: (input) => runTemplate(request(input), operation).pipe(Effect.scoped),
-  render,
+  resultSchema: CreateCommandResult,
+  run: (input) => routeTemplate(input, operation).pipe(Effect.scoped),
+  render: (result) => ("status" in result ? renderGitCreateResult(result) : render(result)),
 });
 export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   ...builtInMeta("apps:create"),
   resultSchema: CreateCommandResult,
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
     const options = request(input);
-    const { ref, flags, tokens } = options;
+    const { flags } = options;
     if (flags.describe === true && flags["dry-run"] === true)
       return yield* new CommandInputValidationError({
         target: "apps:create",
@@ -427,15 +475,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
         message: "Choose either --describe or --dry-run.",
         remediation: "Use --describe to see questions, then --dry-run to preview rendered files.",
       });
-    if (!ref || parseLocalSourceLocator(ref)) return yield* runTemplate(options, "create");
-    if (flags.add === true) return yield* targetError();
-    return yield* createGitProject({
-      locator: ref,
-      flags,
-      tokens,
-      cli: Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli",
-      machine: isMachineResultFormat(commandResultFormat(input)),
-    });
+    return yield* routeTemplate(input, "create");
   }, Effect.scoped),
   render: (result) => ("status" in result ? renderGitCreateResult(result) : render(result)),
 };
