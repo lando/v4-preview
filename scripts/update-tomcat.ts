@@ -106,7 +106,7 @@ export const reportTomcatUpdate = (previous: TomcatSnapshot, candidate: TomcatSn
     "",
     "## Lando customization (unchanged)",
     "",
-    "Lando parameterizes the reviewed active HTTP connector's port, which defaults to 8080, and adds a RemoteIpValve that reads X-Forwarded-Proto and X-Forwarded-Port. ROOT.xml is a separate build step. Everything else, including the Apache notices, comes from the paired baseline. No whitespace-normalized semantic-equivalence claim is made.",
+    "Lando parameterizes the reviewed active HTTP connector's port, which defaults to 8080, and adds a RemoteIpValve that reads X-Forwarded-Proto and X-Forwarded-Port. ROOT.xml is a separate read-only mount. Everything else, including the Apache notices, comes from the paired baseline. No whitespace-normalized semantic-equivalence claim is made.",
     "",
   );
   return lines.join("\n");
