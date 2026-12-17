@@ -19,8 +19,10 @@ import { DataTreeOwnershipCapabilityError } from "@lando/sdk/errors";
 import {
   type MountPlan,
   PortablePath,
+  type ServicePlan,
   type ServiceProjectUser,
   type VolumeRootInitialization,
+  clonedServiceParent,
   formatValidationIssuePath,
   parseContainerDestination,
   serviceAppMount,
@@ -276,4 +278,45 @@ export const applyVolumeRootInitializations = (input: {
     }
     return initialization === undefined ? mount : { ...mount, initialization };
   });
+};
+
+/**
+ * Propagate `each-writer` store ownership across every non-companion service
+ * mounting that store, so a cold selected start of any consumer initializes
+ * the shared cache as 0:0 mode 1777 instead of giving it to one user.
+ */
+export const reconcileEachWriterStoreInitializations = (consumers: Map<string, ServicePlan>): void => {
+  const eachWriterStores = new Set<string>();
+  for (const service of consumers.values()) {
+    if (clonedServiceParent(service) !== undefined) continue;
+    for (const mount of service.mounts) {
+      if (
+        mount.type === "volume" &&
+        !mount.readOnly &&
+        mount.subpath === undefined &&
+        mount.initialization?.owner === "each-writer"
+      ) {
+        eachWriterStores.add(mount.store);
+      }
+    }
+  }
+  if (eachWriterStores.size === 0) return;
+  for (const [name, service] of consumers) {
+    if (clonedServiceParent(service) !== undefined) continue;
+    let changed = false;
+    const mounts = service.mounts.map((mount) => {
+      if (
+        mount.type !== "volume" ||
+        mount.readOnly ||
+        mount.subpath !== undefined ||
+        !eachWriterStores.has(mount.store) ||
+        mount.initialization?.owner === "each-writer"
+      ) {
+        return mount;
+      }
+      changed = true;
+      return { ...mount, initialization: { owner: "each-writer" as const } };
+    });
+    if (changed) consumers.set(name, { ...service, mounts });
+  }
 };
