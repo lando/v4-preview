@@ -1,6 +1,6 @@
 import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import type { Spelling } from "@lando/engine/commands/ownership";
-import { CORE_VERSION } from "@lando/engine/version";
+import { displayVersion } from "@lando/engine/version";
 import { getRecipeCatalog } from "../recipes/catalog";
 import { renderRecipeCatalog } from "../recipes/catalog-render";
 import { builtInCommandNamespace } from "./built-in-command-facts";
@@ -325,7 +325,7 @@ const formatSection = (rows: readonly ThisAppHelpRow[], style: StyleFns): readon
 };
 
 const titleLine = (style: StyleFns): string =>
-  style.bold(`Lando  ${CORE_VERSION}  ${process.platform}-${process.arch}`);
+  style.bold(`Lando  ${displayVersion()}  ${process.platform}-${process.arch}`);
 
 const usageBlock = (usage: string, style: StyleFns): readonly string[] => [
   style.bold("USAGE"),

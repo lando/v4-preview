@@ -4,25 +4,22 @@ import { ProviderId } from "@lando/sdk/schema";
 import type { ProviderArtifactRef, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Cause, Effect } from "effect";
 import type { ArtifactBuildStep } from "./build-artifact-events.ts";
-import { serviceWithArtifact } from "./build-artifact-runner.ts";
+import type { RealizedArtifact } from "./build-artifact-runner.ts";
 import { buildKeyForService } from "./build-key.ts";
 import type { ArtifactBuildResult } from "./build-results.ts";
 
-export const serviceWithCachedArtifact = (
-  service: ServicePlan,
-  complete: ArtifactBuildResult,
-): ServicePlan => {
+export const cachedArtifact = (service: ServicePlan, complete: ArtifactBuildResult): RealizedArtifact => {
   const digest =
     complete.artifactDigest ??
     (service.artifact?.kind === "ref" && service.artifact.ref === complete.artifactRef
       ? service.artifact.digest
       : undefined);
-  return serviceWithArtifact(service, {
+  return {
     providerId: ProviderId.make(complete.providerId),
     ref: complete.artifactRef,
     ...(digest === undefined ? {} : { digest }),
     ...(complete.artifactOrigin === undefined ? {} : { origin: complete.artifactOrigin }),
-  });
+  };
 };
 
 export const buildStepFor = (

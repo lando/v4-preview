@@ -1,23 +1,20 @@
 /**
  * Resolve the version stamped into compiled `lando` binaries.
  *
- * Working-tree `package.json` stays at `0.0.0` until publish. Compiled artifacts
- * that users download must never report that placeholder: `--version` and
- * `lando doctor` share this stamp.
+ * The stamp comes from an explicit value, the environment, or git, never the
+ * working-tree `package.json` version: `--version` and `lando doctor` share it.
  *
  * Tags are optional. Existing CI checkouts already use `fetch-depth: 0`; if tags
  * were not fetched, this resolver still derives a real 4.x prerelease from the
  * commit SHA instead of requiring `fetch-tags: true`.
  */
-const PLACEHOLDER_CORE_VERSION = "0.0.0";
-const DEFAULT_DEV_SERIES = "4.0.0-dev";
-const GIT_DESCRIBE_ARGS = ["describe", "--tags", "--always", "--dirty", "--match", "v[0-9]*"] as const;
-const BARE_SHA_PATTERN = /^(?:g)?([0-9a-f]{7,40})$/i;
-const SEMVER_LIKE_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+import { isPlaceholderCoreVersion, normalizeDescribedVersion } from "@lando/engine/version";
 
 export class CompiledBinaryVersionError extends Error {
   override readonly name = "CompiledBinaryVersionError";
 }
+
+const GIT_DESCRIBE_ARGS = ["describe", "--tags", "--always", "--dirty", "--match", "v[0-9]*"] as const;
 
 export interface ResolveCompiledBinaryVersionInput {
   readonly explicit?: string;
@@ -29,66 +26,12 @@ export interface ResolveCompiledBinaryVersionInput {
 
 const trimVersion = (value: string): string => value.trim().replace(/\r/g, "");
 
-export const isPlaceholderCoreVersion = (version: string): boolean => {
-  const normalized = trimVersion(version).replace(/^v/i, "");
-  return (
-    normalized === PLACEHOLDER_CORE_VERSION ||
-    normalized.startsWith(`${PLACEHOLDER_CORE_VERSION}-`) ||
-    normalized.startsWith(`${PLACEHOLDER_CORE_VERSION}+`)
-  );
-};
-
-const describeSuffix = (
-  value: string,
-): { readonly rest: string; readonly commits?: string; readonly sha?: string; readonly dirty: boolean } => {
-  let rest = value;
-  let dirty = false;
-  if (rest.endsWith("-dirty")) {
-    dirty = true;
-    rest = rest.slice(0, -"-dirty".length);
-  }
-  const match = /-(\d+)-g([0-9a-f]+)$/i.exec(rest);
-  if (match?.index === undefined) return { rest, dirty };
-  const commits = match[1];
-  const sha = match[2];
-  if (commits === undefined || sha === undefined) return { rest, dirty };
-  return {
-    rest: rest.slice(0, match.index),
-    commits,
-    sha,
-    dirty,
-  };
-};
-
-const withMetadata = (base: string, parts: ReadonlyArray<string | undefined>): string => {
-  const metadata = parts.filter((part): part is string => part !== undefined && part.length > 0);
-  return metadata.length === 0 ? base : `${base}+${metadata.join(".")}`;
-};
-
-export const normalizeCompiledBinaryVersion = (raw: string): string => {
-  const trimmed = trimVersion(raw);
-  if (trimmed === "") {
+const normalizeOrThrow = (raw: string): string => {
+  const normalized = normalizeDescribedVersion(raw);
+  if (normalized === undefined) {
     throw new CompiledBinaryVersionError("Compiled binary version must not be empty.");
   }
-
-  const described = describeSuffix(trimmed);
-  const base = described.rest.replace(/^v/, "");
-  if (SEMVER_LIKE_PATTERN.test(base)) {
-    return withMetadata(base, [
-      described.commits === undefined || described.sha === undefined
-        ? undefined
-        : `${described.commits}.g${described.sha}`,
-      described.dirty ? "dirty" : undefined,
-    ]);
-  }
-
-  const shaSource = described.rest.replace(/^g/i, "");
-  const sha = BARE_SHA_PATTERN.exec(shaSource)?.[1];
-  if (sha !== undefined) {
-    return withMetadata(DEFAULT_DEV_SERIES, [sha, described.dirty ? "dirty" : undefined]);
-  }
-
-  return trimmed.replace(/^v/, "");
+  return normalized;
 };
 
 const readEnvVersion = (env: NodeJS.ProcessEnv): string | undefined => {
@@ -128,7 +71,7 @@ const spawnGitRevParse = (cwd: string): string | undefined => {
 
 const acceptResolved = (raw: string | undefined): string | undefined => {
   if (raw === undefined) return undefined;
-  const normalized = normalizeCompiledBinaryVersion(raw);
+  const normalized = normalizeOrThrow(raw);
   return isPlaceholderCoreVersion(normalized) ? undefined : normalized;
 };
 
@@ -137,7 +80,7 @@ export const resolveCompiledBinaryVersion = (input: ResolveCompiledBinaryVersion
   const candidates = [input.explicit, readEnvVersion(env)];
   for (const candidate of candidates) {
     if (candidate === undefined) continue;
-    const normalized = normalizeCompiledBinaryVersion(candidate);
+    const normalized = normalizeOrThrow(candidate);
     if (isPlaceholderCoreVersion(normalized)) {
       throw new CompiledBinaryVersionError(
         `Refusing to stamp compiled binary with placeholder version ${normalized}.`,
@@ -155,7 +98,7 @@ export const resolveCompiledBinaryVersion = (input: ResolveCompiledBinaryVersion
   if (described !== undefined) return described;
 
   // No matching tag (shallow CI checkout without fetch-tags, or describe failed).
-  // Stamp a real 4.x prerelease from the commit SHA instead of 0.0.0.
+  // Stamp a real 4.x prerelease from the commit SHA instead of the workspace placeholder.
   const shaRaw = input.revParse !== undefined ? input.revParse() : spawnGitRevParse(cwd);
   const sha = acceptResolved(shaRaw);
   if (sha !== undefined) return sha;

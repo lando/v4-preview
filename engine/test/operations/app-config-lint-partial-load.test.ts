@@ -22,7 +22,9 @@ type Finding = readonly [ConfigLintViolation["rule"], ConfigLintViolation["path"
 const missingEnv: Finding = ["landofile.load", ["services", "other", "environment", "FOO"]];
 const unsupportedType: Finding = ["landofile.service", ["services", "web", "type"]];
 const findings = (result: ConfigLintResult): readonly Finding[] =>
-  result.violations.map(({ rule, path }) => [rule, path]);
+  result.violations
+    .filter(({ rule }) => rule !== "landofile.host-access")
+    .map(({ rule, path }) => [rule, path]);
 
 const lint = async (
   yaml: string,

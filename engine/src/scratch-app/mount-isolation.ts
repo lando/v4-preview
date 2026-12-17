@@ -51,6 +51,7 @@ export const addScratchCwdMount = <P extends AppPlanBase>(
             source: hostCwd,
             target: containerTarget,
             readOnly: false,
+            createHostPath: false,
             realization: "passthrough",
             ...(replaced?.type === "bind" && replaced.role === "app" ? { role: "app" as const } : {}),
           },

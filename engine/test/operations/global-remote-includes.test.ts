@@ -15,6 +15,7 @@ import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts"
 import { globalEnable, globalReconcile } from "../../src/operations/global-policy.ts";
 import { withReadOnlyLandofile } from "../../src/services/landofile-live.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
 const previous = globalThis.__landoEngineCompositionInputs;
 const revision = "a".repeat(40);
@@ -32,7 +33,13 @@ let store = makeStateStore({
   privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
 });
 const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof fixture.layer>>) =>
-  Effect.runPromise(effect.pipe(Effect.provideService(StateStore, store), Effect.provide(fixture.layer)));
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(approvedTypeScriptFixture(fixture.root)),
+      Effect.provideService(StateStore, store),
+      Effect.provide(fixture.layer),
+    ),
+  );
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "lando-global-remote-"));

@@ -7,6 +7,7 @@ import {
   PromptCancelledError,
   type PromptDriver,
   type PromptDriverRequest,
+  PromptGoBackError,
 } from "../../../src/recipes/prompts/driver.ts";
 import { collectPrompts, createBufferedPromptIO } from "../../../src/recipes/prompts/index.ts";
 
@@ -193,5 +194,352 @@ describe("collectPrompts — cancellation propagates (S4)", () => {
       interactiveDriver: driver,
     });
     await expect(promise).rejects.toBeInstanceOf(PromptCancelledError);
+  });
+});
+
+describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5)", () => {
+  test("opens one session across a multi-prompt batch, records breadcrumbs, and supports Back with PHP/Composer recomputation", async () => {
+    const io = createBufferedPromptIO({ inputs: [], isTTY: true });
+    const requests: PromptDriverRequest[] = [];
+    let opens = 0;
+    let closes = 0;
+    // Script:
+    // 1. name -> "my-site"
+    // 2. php -> "8.4"
+    // 3. composer -> "2.7.7"
+    // 4. testing -> Back (to composer)
+    // 5. composer -> Back (to php)
+    // 6. php -> "8.5" (now composer 2.7.7 is incompatible and filtered out!)
+    // 7. composer -> "2"
+    // 8. testing -> "y"
+    const script: ReadonlyArray<string | Error> = [
+      "my-site",
+      "8.4",
+      "2.7.7",
+      new PromptGoBackError(),
+      new PromptGoBackError(),
+      "8.5",
+      "2",
+      "y",
+    ];
+    let cursor = 0;
+    const readRaw = async (request: PromptDriverRequest): Promise<string> => {
+      requests.push(request);
+      const next = script[cursor++];
+      if (next === undefined) throw new Error("Ran out of scripted answers");
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    const driver: PromptDriver = {
+      supportsOmission: true,
+      readRaw,
+      openSession: async () => {
+        opens += 1;
+        return {
+          readRaw,
+          close: async () => {
+            closes += 1;
+          },
+        };
+      },
+    };
+
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({ name: "name", type: "text", message: "App name" }),
+        prompt({ name: "php", type: "select", message: "PHP version", choices: ["8.4", "8.5"] }),
+        prompt({ name: "composer", type: "select", message: "Composer version", choices: ["2", "2.7.7"] }),
+        prompt({
+          name: "testing",
+          type: "confirm",
+          message: "Add PHPUnit and browser testing?",
+          default: false,
+        }),
+      ],
+      header: "Drupal CMS",
+      io,
+      interactiveDriver: driver,
+    });
+
+    expect(answers).toEqual({ name: "my-site", php: "8.5", composer: "2", testing: true });
+    expect({ opens, closes }).toEqual({ opens: 1, closes: 1 });
+    // Step 1 cannot go back; step 2+ can
+    expect(requests[0]?.step).toEqual({
+      index: 1,
+      total: 4,
+      canGoBack: false,
+      header: "Drupal CMS",
+      summary: [],
+    });
+    // On step 4 (before going back), breadcrumbs hold the three prior answers
+    expect(requests[3]?.step).toEqual({
+      index: 4,
+      total: 4,
+      canGoBack: true,
+      header: "Drupal CMS",
+      summary: [
+        { label: "App name", value: "my-site" },
+        { label: "PHP version", value: "8.4" },
+        { label: "Composer version", value: "2.7.7" },
+      ],
+    });
+    // Stepping back to php pre-populates previous answer "8.4" via initialRaw (not defaultRaw)
+    expect(requests[5]?.prompt.name).toBe("php");
+    expect(requests[5]?.initialRaw).toBe("8.4");
+    expect(requests[5]?.defaultRaw).toBeUndefined();
+    // After switching PHP to 8.5, composer choices drop 2.7.7 and drop stale seed "2.7.7"
+    expect(requests[6]?.prompt.name).toBe("composer");
+    expect(requests[6]?.choices).toEqual(["2"]);
+    expect(requests[6]?.initialRaw).toBeUndefined();
+    expect(requests[6]?.defaultRaw).toBeUndefined();
+    // Final step sees updated breadcrumbs
+    expect(requests[7]?.step?.summary).toEqual([
+      { label: "App name", value: "my-site" },
+      { label: "PHP version", value: "8.5" },
+      { label: "Composer version", value: "2" },
+    ]);
+  });
+
+  test("revisiting a prompt allows unchecking every multiselect item and clearing a required text prompt", async () => {
+    const io = createBufferedPromptIO({ inputs: [], isTTY: true });
+    const requests: PromptDriverRequest[] = [];
+    // 1. name -> "alpha"
+    // 2. addons -> "1,2" (["redis", "search"])
+    // 3. confirm -> Back to addons
+    // 4. addons -> "" (user unchecked all items -> must yield [], not resubmit "1,2")
+    // 5. confirm -> Back to addons -> Back to name
+    // 6. name -> "" (cleared required field -> must re-prompt with "Value is required.")
+    // 7. name -> "beta"
+    // 8. addons -> "" ([])
+    // 9. confirm -> "n"
+    const script: ReadonlyArray<string | Error> = [
+      "alpha",
+      "1,2",
+      new PromptGoBackError(),
+      "",
+      new PromptGoBackError(),
+      new PromptGoBackError(),
+      "",
+      "beta",
+      "",
+      "n",
+    ];
+    let cursor = 0;
+    const driver: PromptDriver = {
+      readRaw: async (request) => {
+        requests.push(request);
+        const next = script[cursor++];
+        if (next === undefined) throw new Error("Ran out of scripted answers");
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    };
+
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({ name: "name", type: "text", message: "App name" }),
+        prompt({
+          name: "addons",
+          type: "multiselect",
+          message: "Addons",
+          choices: ["redis", "search"],
+        }),
+        prompt({ name: "cron", type: "confirm", message: "Cron?", default: false }),
+      ],
+      io,
+      interactiveDriver: driver,
+    });
+
+    expect(answers).toEqual({ name: "beta", addons: [], cron: false });
+    // After clearing required text on revisit, runtime re-prompts with validation issue instead of resubmitting "alpha"
+    expect(requests[6]?.prompt.name).toBe("name");
+    expect(requests[7]?.prompt.name).toBe("name");
+    expect(requests[7]?.issue).toBe("Value is required.");
+  });
+
+  test("revisiting an editor prompt pre-seeds the editor with the previously edited content", async () => {
+    const io = createBufferedPromptIO({ inputs: [], isTTY: true });
+    const editorSeeds: string[] = [];
+    let confirmCalls = 0;
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({ name: "notes", type: "editor", message: "Notes" }),
+        prompt({ name: "cron", type: "confirm", message: "Cron?", default: false }),
+      ],
+      io,
+      interactiveDriver: {
+        readRaw: async () => {
+          confirmCalls += 1;
+          if (confirmCalls === 1) throw new PromptGoBackError();
+          return "y";
+        },
+      },
+      editorRunner: async ({ content }) => {
+        editorSeeds.push(content);
+        return { kind: "edited", content: editorSeeds.length === 1 ? "first draft" : `${content} + edit` };
+      },
+    });
+
+    expect(editorSeeds).toEqual(["", "first draft"]);
+    expect(answers).toEqual({ notes: "first draft + edit", cron: true });
+  });
+
+  test("an unexpected mid-batch driver error latches line input for the remainder of the batch", async () => {
+    const io = createBufferedPromptIO({ inputs: ["line-one", "line-two"], isTTY: true });
+    let opens = 0;
+    let driverReads = 0;
+    const driver: PromptDriver = {
+      readRaw: async () => {
+        driverReads += 1;
+        throw new Error("unexpected driver failure");
+      },
+      openSession: async () => {
+        opens += 1;
+        return {
+          readRaw: async () => {
+            driverReads += 1;
+            throw new Error("unexpected driver failure");
+          },
+          close: async () => {},
+        };
+      },
+    };
+
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({ name: "first", type: "text", message: "First" }),
+        prompt({ name: "second", type: "text", message: "Second" }),
+      ],
+      io,
+      interactiveDriver: driver,
+    });
+
+    expect(answers).toEqual({ first: "line-one", second: "line-two" });
+    expect({ opens, driverReads }).toEqual({ opens: 1, driverReads: 1 });
+  });
+
+  test("contextualConfirm consults driver.declines with mode='confirm' so inline-capable drivers still participate", async () => {
+    const io = createBufferedPromptIO({ inputs: ["n"], isTTY: true });
+    const declinedCalls: Array<{ readonly type: string; readonly mode: string | undefined }> = [];
+    const inlineDriverCalls: Array<{ readonly name: string; readonly mode: string }> = [];
+
+    // Driver that declines contextual confirm (like OpenTUI main-screen) falls back to line input
+    const declinedResult = await collectPrompts({
+      prompts: [prompt({ name: "confirm", type: "confirm", message: "Proceed?", default: false })],
+      io,
+      contextualConfirm: true,
+      interactiveDriver: {
+        declines: (type, mode) => {
+          declinedCalls.push({ type, mode });
+          return mode === "confirm";
+        },
+        readRaw: async () => {
+          throw new Error("should not be called");
+        },
+      },
+    });
+    expect(declinedResult).toEqual({ confirm: false });
+    expect(declinedCalls).toEqual([{ type: "confirm", mode: "confirm" }]);
+
+    // Driver that supports inline contextual confirm receives mode='confirm'
+    const acceptedResult = await collectPrompts({
+      prompts: [prompt({ name: "confirm", type: "confirm", message: "Proceed?", default: false })],
+      io: createBufferedPromptIO({ inputs: [], isTTY: true }),
+      contextualConfirm: true,
+      interactiveDriver: {
+        declines: () => false,
+        readRaw: async (request) => {
+          inlineDriverCalls.push({ name: request.prompt.name, mode: request.mode });
+          return "y";
+        },
+      },
+    });
+    expect(acceptedResult).toEqual({ confirm: true });
+    expect(inlineDriverCalls).toEqual([{ name: "confirm", mode: "confirm" }]);
+  });
+
+  test("omittable select and confirm stay on a driver that advertises supportsOmission", async () => {
+    const io = createBufferedPromptIO({ inputs: [], isTTY: true });
+    const requests: PromptDriverRequest[] = [];
+    const driver: PromptDriver = {
+      supportsOmission: true,
+      readRaw: async (request) => {
+        requests.push(request);
+        return "";
+      },
+    };
+
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({
+          name: "tier",
+          type: "select",
+          message: "Tier",
+          choices: ["free", "pro"],
+          validate: { optional: true },
+        }),
+        prompt({
+          name: "cron",
+          type: "confirm",
+          message: "Enable cron?",
+          validate: { optional: true },
+        }),
+      ],
+      io,
+      interactiveDriver: driver,
+    });
+
+    expect(answers).toEqual({});
+    expect(requests.map((r) => ({ name: r.prompt.name, omittable: r.omittable }))).toEqual([
+      { name: "tier", omittable: true },
+      { name: "cron", omittable: true },
+    ]);
+    expect(requests[1]?.step?.summary).toEqual([{ label: "Tier", value: "Skipped" }]);
+    expect(io.stdout()).toBe("");
+  });
+
+  test("closes an open driver session before launching an external editor prompt", async () => {
+    const io = createBufferedPromptIO({ inputs: [], isTTY: true });
+    const timeline: string[] = [];
+    const driver: PromptDriver = {
+      readRaw: async () => "my-site",
+      openSession: async () => {
+        timeline.push("session:open");
+        return {
+          readRaw: async (request) => {
+            timeline.push(`prompt:${request.prompt.name}`);
+            return request.prompt.name === "name" ? "my-site" : "y";
+          },
+          close: async () => {
+            timeline.push("session:close");
+          },
+        };
+      },
+    };
+
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({ name: "name", type: "text", message: "App name" }),
+        prompt({ name: "notes", type: "editor", message: "Notes" }),
+        prompt({ name: "cron", type: "confirm", message: "Cron?", default: false }),
+      ],
+      io,
+      interactiveDriver: driver,
+      editorRunner: async () => {
+        timeline.push("editor:run");
+        return { kind: "edited", content: "hello" };
+      },
+    });
+
+    expect(answers).toEqual({ name: "my-site", notes: "hello", cron: true });
+    expect(timeline).toEqual([
+      "session:open",
+      "prompt:name",
+      "session:close",
+      "editor:run",
+      "session:open",
+      "prompt:cron",
+      "session:close",
+    ]);
   });
 });

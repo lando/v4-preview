@@ -1,4 +1,4 @@
-import { CORE_VERSION } from "@lando/engine/version";
+import { displayVersion } from "@lando/engine/version";
 import { RedactionService } from "@lando/redaction/service";
 import { type CommandResultEnvelopeFormat, encodeCommandResult } from "@lando/sdk/command-result";
 import { ToolingCommandUnavailableError } from "@lando/sdk/errors";
@@ -258,7 +258,7 @@ export const buildHelpCatalog = (
     source: "built-in" as const,
   }));
   return {
-    version: CORE_VERSION,
+    version: displayVersion(),
     platform: process.platform,
     arch: process.arch,
     toolingMetadata: metadata ?? { status: view == null ? "not-app" : "fresh" },
@@ -341,7 +341,7 @@ export const printMachineHelpTarget = (
         outcome: {
           _tag: "success",
           value: {
-            version: CORE_VERSION,
+            version: displayVersion(),
             platform: process.platform,
             arch: process.arch,
             target: publishHelpDescriptor(target, redactor),

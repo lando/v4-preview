@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { TS_TIMEOUT_ENV } from "@lando/landofile/ts-loader";
 
 import {
+  HostApprovalRequiredError,
   LandofileFormConflictError,
-  LandofileParseError,
   LandofileSandboxError,
   LandofileTimeoutError,
   LandofileValidationError,
@@ -15,6 +15,7 @@ import {
 import { ServiceName, defineLandofile, formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import * as TestLandofileServiceLayer from "./landofile-layer.ts";
 
 const withTempCwd = async <T>(
@@ -52,19 +53,21 @@ const withEnv = async <T>(
   }
 };
 
-const discover = () =>
+const discover = (root = process.cwd()) =>
   Effect.runPromise(
     Effect.flatMap(LandofileService, (service) => service.discover).pipe(
       Effect.map((compiled) => compiled.document),
       Effect.provide(TestLandofileServiceLayer.layer),
+      Effect.provide(approvedTypeScriptFixture(root)),
     ),
   );
 
-const discoverExit = () =>
+const discoverExit = (root = process.cwd()) =>
   Effect.runPromiseExit(
     Effect.flatMap(LandofileService, (service) => service.discover).pipe(
       Effect.map((compiled) => compiled.document),
       Effect.provide(TestLandofileServiceLayer.layer),
+      Effect.provide(approvedTypeScriptFixture(root)),
     ),
   );
 
@@ -72,6 +75,15 @@ const failureFromExit = <A, E>(exit: Exit.Exit<A, E>): E | undefined => {
   if (!Exit.isFailure(exit)) return undefined;
   const failure = Cause.findErrorOption(exit.cause);
   return failure._tag === "Some" ? failure.value : undefined;
+};
+
+const expectTypeScriptRefusal = (error: unknown, root: string, message?: string) => {
+  expect(error).toBeInstanceOf(HostApprovalRequiredError);
+  expect(error).toMatchObject({
+    appRoot: root,
+    items: [{ kind: "typescript", file: join(root, ".lando.ts"), path: [] }],
+    ...(message === undefined ? {} : { message: expect.stringContaining(message) }),
+  });
 };
 
 describe("LandofileService layer — TS form value export", () => {
@@ -91,7 +103,7 @@ describe("LandofileService layer — TS form value export", () => {
     });
   });
 
-  test("missing bare packages retain parse failure with installation guidance", async () => {
+  test("an unresolved author package refuses approval with installation guidance", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -99,12 +111,8 @@ describe("LandofileService layer — TS form value export", () => {
       );
       process.chdir(dir);
       const failure = failureFromExit(await discoverExit());
-      expect(failure).toBeInstanceOf(LandofileParseError);
-      if (!(failure instanceof LandofileParseError)) throw new Error("expected parse failure");
-      expect(failure.message).toContain("lando-missing-author-package");
-      expect(failure.remediation).toContain("lando-missing-author-package");
-      expect(failure.remediation).toContain("node_modules");
-      expect(failure.remediation).toContain("@lando/sdk");
+      expectTypeScriptRefusal(failure, dir, "lando-missing-author-package");
+      expect(failure).toMatchObject({ remediation: expect.stringContaining("installed package tree") });
     });
   });
   test("loads a `.lando.ts` value-form export and matches an equivalent YAML Landofile", async () => {
@@ -251,15 +259,7 @@ describe("LandofileService layer — TS form value export", () => {
 });
 
 describe("LandofileService layer — TS form sandbox violations", () => {
-  const assertSandboxRejection = (error: unknown, violationFragment: string): void => {
-    expect(error).toBeInstanceOf(LandofileSandboxError);
-    if (!(error instanceof LandofileSandboxError)) return;
-    expect(error._tag).toBe("LandofileSandboxError");
-    expect(error.remediation).toContain("Remove the disallowed");
-    expect(error.violation).toContain(violationFragment);
-  };
-
-  test("rejects import of node:fs with LandofileSandboxError", async () => {
+  test("rejects import of node:fs before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -271,11 +271,11 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       );
       process.chdir(dir);
       const exit = await discoverExit();
-      assertSandboxRejection(failureFromExit(exit), "node:fs");
+      expectTypeScriptRefusal(failureFromExit(exit), dir, "node:fs");
     });
   });
 
-  test("rejects import of node:child_process with LandofileSandboxError", async () => {
+  test("rejects import of node:child_process before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -287,11 +287,11 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       );
       process.chdir(dir);
       const exit = await discoverExit();
-      assertSandboxRejection(failureFromExit(exit), "child_process");
+      expectTypeScriptRefusal(failureFromExit(exit), dir, "child_process");
     });
   });
 
-  test("rejects import of unprefixed `fs` builtin with LandofileSandboxError", async () => {
+  test("rejects import of unprefixed `fs` builtin before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -303,11 +303,11 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       );
       process.chdir(dir);
       const exit = await discoverExit();
-      assertSandboxRejection(failureFromExit(exit), "fs");
+      expectTypeScriptRefusal(failureFromExit(exit), dir, "fs");
     });
   });
 
-  test("rejects remote https import with LandofileSandboxError", async () => {
+  test("rejects remote https import before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -319,7 +319,7 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       );
       process.chdir(dir);
       const exit = await discoverExit();
-      assertSandboxRejection(failureFromExit(exit), "https://");
+      expectTypeScriptRefusal(failureFromExit(exit), dir, "https://");
     });
   });
 
@@ -338,7 +338,7 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       );
       process.chdir(appDir);
       const exit = await discoverExit();
-      assertSandboxRejection(failureFromExit(exit), "../outside.ts");
+      expectTypeScriptRefusal(failureFromExit(exit), appDir, "../outside.ts");
     });
   });
 
@@ -354,11 +354,11 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       );
       process.chdir(dir);
       const exit = await discoverExit();
-      assertSandboxRejection(failureFromExit(exit), "node:fs");
+      expectTypeScriptRefusal(failureFromExit(exit), dir, "node:fs");
     });
   });
 
-  test("rejects require() usage with LandofileSandboxError", async () => {
+  test("rejects require() usage before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -371,24 +371,18 @@ describe("LandofileService layer — TS form sandbox violations", () => {
       process.chdir(dir);
       const exit = await discoverExit();
       const failure = failureFromExit(exit);
-      expect(failure).toBeInstanceOf(LandofileSandboxError);
-      if (failure instanceof LandofileSandboxError) {
-        expect(failure.violation).toContain("node:fs");
-      }
+      expectTypeScriptRefusal(failure, dir, "node:fs");
     });
   });
 });
 
 describe("LandofileService layer — TS form syntax errors", () => {
-  test("a TypeScript syntax error surfaces LandofileParseError, not a sandbox violation", async () => {
+  test("syntax errors refuse snapshot approval before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(join(dir, ".lando.ts"), "export default {;\n");
       process.chdir(dir);
       const failure = failureFromExit(await discoverExit());
-      expect(failure).toBeInstanceOf(LandofileParseError);
-      if (!(failure instanceof LandofileParseError)) throw new Error("expected parse failure");
-      expect(failure.filePath).toBe(join(dir, ".lando.ts"));
-      expect(failure.remediation).toContain("syntax");
+      expectTypeScriptRefusal(failure, dir);
     });
   });
 });
@@ -491,7 +485,7 @@ describe("LandofileService layer — TS form discovery edge cases", () => {
         ['export default { name: "nested-ts", services: { web: { image: "node:lts" } } };', ""].join("\n"),
       );
       process.chdir(join(appDir, "src"));
-      const landofile = await discover();
+      const landofile = await discover(appDir);
       expect(landofile.name).toBe("nested-ts");
     });
   });
@@ -558,10 +552,7 @@ describe("LandofileService layer — TS form appRoot boundary (PR #106 regressio
       process.chdir(appDir);
       const exit = await discoverExit();
       const failure = failureFromExit(exit);
-      expect(failure).toBeInstanceOf(LandofileSandboxError);
-      if (failure instanceof LandofileSandboxError) {
-        expect(failure.violation).toContain("../secret.ts");
-      }
+      expectTypeScriptRefusal(failure, appDir, "../secret.ts");
     });
   });
 
@@ -578,10 +569,7 @@ describe("LandofileService layer — TS form appRoot boundary (PR #106 regressio
       process.chdir(dir);
       const exit = await discoverExit();
       const failure = failureFromExit(exit);
-      expect(failure).toBeInstanceOf(LandofileSandboxError);
-      if (failure instanceof LandofileSandboxError) {
-        expect(failure.violation).toBe("..");
-      }
+      expectTypeScriptRefusal(failure, dir, "..");
     });
   });
 });
@@ -636,7 +624,7 @@ describe("LandofileService layer — TS form unsupported-field rejection parity"
 });
 
 describe("LandofileService layer — TS form sandbox tightening for require() variants", () => {
-  test("rejects template-literal `require(`node:fs`)` with LandofileSandboxError", async () => {
+  test("rejects template-literal `require(`node:fs`)` before evaluation", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -649,14 +637,11 @@ describe("LandofileService layer — TS form sandbox tightening for require() va
       process.chdir(dir);
       const exit = await discoverExit();
       const failure = failureFromExit(exit);
-      expect(failure).toBeInstanceOf(LandofileSandboxError);
-      if (failure instanceof LandofileSandboxError) {
-        expect(failure.violation).toContain("node:fs");
-      }
+      expectTypeScriptRefusal(failure, dir, "node:fs");
     });
   });
 
-  test('rejects parenthesized `(require)("node:fs")` with LandofileSandboxError', async () => {
+  test('rejects parenthesized `(require)("node:fs")` before evaluation', async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -669,14 +654,11 @@ describe("LandofileService layer — TS form sandbox tightening for require() va
       process.chdir(dir);
       const exit = await discoverExit();
       const failure = failureFromExit(exit);
-      expect(failure).toBeInstanceOf(LandofileSandboxError);
-      if (failure instanceof LandofileSandboxError) {
-        expect(failure.violation).toContain("node:fs");
-      }
+      expectTypeScriptRefusal(failure, dir, "node:fs");
     });
   });
 
-  test("checks later require() calls after a harmless first require()", async () => {
+  test("refuses unsupported require() at the first call", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.ts"),
@@ -690,10 +672,7 @@ describe("LandofileService layer — TS form sandbox tightening for require() va
       process.chdir(dir);
       const exit = await discoverExit();
       const failure = failureFromExit(exit);
-      expect(failure).toBeInstanceOf(LandofileSandboxError);
-      if (failure instanceof LandofileSandboxError) {
-        expect(failure.violation).toContain("node:fs");
-      }
+      expectTypeScriptRefusal(failure, dir, "node:path");
     });
   });
 });

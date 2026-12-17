@@ -12,6 +12,7 @@ import {
   LandofileEventsSkippedError,
   LandofileValidationError,
   ProviderUnavailableError,
+  ShellExecError,
 } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import {
@@ -38,6 +39,7 @@ import {
   LandofileService,
   PathsService,
   RuntimeProviderRegistry,
+  ShellRunner,
   StateStore,
   ToolingEngine,
 } from "@lando/sdk/services";
@@ -74,10 +76,10 @@ import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
-import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
@@ -1607,7 +1609,10 @@ describe("Landofile events on applied-state teardown", () => {
           eventRuntime([]),
           Layer.succeed(
             BuildOrchestrator,
-            BuildOrchestrator.of({ build: (plan) => Effect.succeed(plan), buildApp: () => Effect.void }),
+            BuildOrchestrator.of({
+              build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
+              buildApp: () => Effect.void,
+            }),
           ),
           Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
         );
@@ -1669,20 +1674,40 @@ describe("Landofile events on applied-state teardown", () => {
           [event]: [{ service: ":host", cmd: "exit 7" }],
         });
         const harness = makeLayer({ appliedPlan, desiredPlan });
-        const shell = BunShellRunner.layer(() => {
-          throw new TypeError("Interactive shell IO was not expected in this test.");
+        const executed: string[] = [];
+        const shell = Layer.succeed(ShellRunner, {
+          exec: (command) =>
+            Effect.suspend(() => {
+              executed.push(command);
+              return Effect.fail(
+                new ShellExecError({
+                  message: "Fixture command failed",
+                  command,
+                  exitCode: 7,
+                  remediation: "Inspect the fixture command.",
+                }),
+              );
+            }),
+          run: () => Effect.die("Unexpected shell run"),
+          runScript: () => Effect.die("Unexpected script"),
+          interactive: () => Effect.die("Unexpected interactive shell"),
         });
 
         // When
         const result = await Effect.runPromise(
           withResolvedCwd(
             root,
-            teardown(operation).pipe(Effect.provide(Layer.mergeAll(eventRuntime([]), harness.layer, shell))),
+            teardown(operation).pipe(
+              Effect.provide(
+                Layer.mergeAll(eventRuntime([]), harness.layer, shell, approvedToolingFixture(root)),
+              ),
+            ),
           ),
         );
 
         // Then
         expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(executed).toEqual(["exit 7"]);
         const outcome = result.landofileEvents;
         expect(outcome).toEqual({
           status: "failed",

@@ -45,7 +45,7 @@ const landofile = (name: string, type: string, password: string) =>
     "runtime: 4",
     "agentEnv: false",
     "sshAgent:",
-    "  sidecar: false",
+    "  sidecar: true",
     "gpgAgent:",
     "  forward: false",
     "router:",

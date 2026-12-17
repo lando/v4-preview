@@ -244,7 +244,7 @@ for (const failBuild of [false, true]) {
         Effect.provideService(BuildOrchestrator, {
           build: (built) =>
             built.id === globalPlan.id
-              ? Effect.succeed(built)
+              ? Effect.succeed({ plan: built, artifacts: new Map() })
               : Effect.gen(function* () {
                   steps.push("app:build");
                   expect(running.has(diagnostics)).toBe(true);
@@ -258,7 +258,7 @@ for (const failBuild of [false, true]) {
                           "Install or start the `lando` provider and confirm it can perform `build`.",
                       }),
                     );
-                  return built;
+                  return { plan: built, artifacts: new Map() };
                 }),
           buildApp: () => Effect.void,
         }),

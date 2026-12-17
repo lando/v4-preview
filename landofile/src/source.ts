@@ -29,6 +29,12 @@ import {
 } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { loadLandofileTs } from "./ts-loader.ts";
+import { AuthorizeProjectTypeScript } from "./typescript-approval-content.ts";
+import {
+  mintTypeScriptEvaluation,
+  pinTypeScriptEvaluationRoot,
+  typeScriptApprovalRequired,
+} from "./typescript-evaluation.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
 export const readFileContent = (filePath: string): Effect.Effect<SourceFileSnapshot, LandofileParseError> =>
@@ -101,11 +107,28 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
       : { content: replacement, digest: landofileSourceDigest(new TextEncoder().encode(replacement)) };
   const form = filePath.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const);
   const templateContext = inputs?.templates.context;
+  const approvedSnapshot = yield* Effect.gen(function* () {
+    if (form !== "typescript") return undefined;
+    const source = { appRoot: resolvedContext.appRoot, filePath, content };
+    const refusal = typeScriptApprovalRequired(source);
+    const authorize = yield* AuthorizeProjectTypeScript;
+    if (authorize === undefined) return yield* refusal;
+    const rootPin = yield* Effect.tryPromise({
+      try: () => pinTypeScriptEvaluationRoot(source.appRoot),
+      catch: () => refusal,
+    });
+    const javascript = yield* authorize(source.appRoot, { filePath, digest });
+    return yield* Effect.tryPromise({
+      try: () => mintTypeScriptEvaluation(source, javascript, rootPin),
+      catch: () => refusal,
+    });
+  });
   const parsed = yield* form === "typescript"
     ? loadLandofileTs({
         filePath,
         appRoot: resolvedContext.appRoot,
         content,
+        ...(approvedSnapshot === undefined ? {} : { approvedSnapshot }),
         env: capturedEnv,
         environmentRecorder,
         ...(resolvedContext.contained === true ? { contained: true } : {}),

@@ -151,7 +151,7 @@ test.each([
       Layer.succeed(
         BuildOrchestrator,
         BuildOrchestrator.of({
-          build: (appPlan) => Effect.succeed(appPlan),
+          build: (appPlan) => Effect.succeed({ plan: appPlan, artifacts: new Map() }),
           buildApp: () => Effect.void,
         }),
       ),

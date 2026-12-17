@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { tempPodmanRootEnv } from "@lando/engine/testing/temp-root-retirement";
+import { resolveLandoRoots } from "@lando/paths";
 import { withRunnerOwnedTestRoots } from "../../../scripts/test-preload-roots.ts";
 
 const rootEnvKeys = [
@@ -149,6 +150,65 @@ describe("test preload roots", () => {
       expect(roots.slice(4)).toEqual(parentRoots);
     });
   }
+
+  describe("roots supplied at their platform default", () => {
+    const fakeHome = () => {
+      const home = mkdtempSync(join(tmpdir(), "lando-preload-home-"));
+      tempRoots.add(home);
+      const env = {
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, "config"),
+        XDG_CACHE_HOME: join(home, "cache"),
+        XDG_DATA_HOME: join(home, "data"),
+        APPDATA: join(home, "roaming"),
+        LOCALAPPDATA: join(home, "local"),
+      };
+      const defaults = resolveLandoRoots({
+        env: { ...process.env, ...env },
+        sources: { user: false, env: false },
+      });
+      return { home, env, defaults };
+    };
+    const slots = {
+      LANDO_USER_DATA_ROOT: "userDataRoot",
+      LANDO_USER_CACHE_ROOT: "userCacheRoot",
+      LANDO_USER_CONF_ROOT: "userConfRoot",
+      LANDO_SYSTEM_PLUGIN_ROOT: "systemPluginRoot",
+    } as const;
+    const expectIsolated = (roots: readonly string[]) => {
+      const parentRoots = roots.slice(0, 4);
+      expect(parentRoots.every((root) => root.startsWith(join(tmpdir(), "lando-test-roots-")))).toBe(true);
+      expect(new Set(parentRoots.map(dirname)).size).toBe(1);
+      expect(roots.slice(4)).toEqual(parentRoots);
+    };
+
+    for (const key of rootEnvKeys) {
+      test(`isolates ${key} when it names the platform default`, () => {
+        const { env, defaults } = fakeHome();
+        expectIsolated(runPreload({ ...env, [key]: defaults[slots[key]] }));
+      });
+    }
+
+    test("isolates a symlinked spelling of the default data root", async () => {
+      const { home, env, defaults } = fakeHome();
+      mkdirSync(defaults.userDataRoot, { recursive: true });
+      const alias = join(home, "alias");
+      await symlink(dirname(defaults.userDataRoot), alias, "junction");
+      const spelled = join(alias, basename(defaults.userDataRoot));
+      expectIsolated(runPreload({ ...env, LANDO_USER_DATA_ROOT: spelled }));
+    });
+
+    test("keeps the default data root when real roots are explicitly requested", () => {
+      const { env, defaults } = fakeHome();
+      const roots = runPreload({
+        ...env,
+        LANDO_USER_DATA_ROOT: defaults.userDataRoot,
+        LANDO_TEST_USE_REAL_ROOTS: "1",
+      });
+      expect(roots[rootEnvKeys.indexOf("LANDO_USER_DATA_ROOT")]).toBe(defaults.userDataRoot);
+    });
+  });
 
   test("preserves default resolution when real roots are explicitly requested", () => {
     expect(runPreload({ LANDO_TEST_USE_REAL_ROOTS: "1" })).toEqual(Array(8).fill("<unset>"));

@@ -3,34 +3,10 @@ import { describe, expect, test } from "bun:test";
 import {
   CompiledBinaryVersionError,
   assertCompiledBinaryVersion,
-  isPlaceholderCoreVersion,
-  normalizeCompiledBinaryVersion,
   resolveCompiledBinaryVersion,
 } from "../../../scripts/compiled-binary-version.ts";
 
 describe("compiled binary version", () => {
-  test("treats 0.0.0 and 0.0.0 prereleases as placeholders", () => {
-    expect(isPlaceholderCoreVersion("0.0.0")).toBe(true);
-    expect(isPlaceholderCoreVersion("v0.0.0")).toBe(true);
-    expect(isPlaceholderCoreVersion("0.0.0-dev")).toBe(true);
-    expect(isPlaceholderCoreVersion("0.0.0+deadbeef")).toBe(true);
-    expect(isPlaceholderCoreVersion("4.0.0-dev.821")).toBe(false);
-  });
-
-  test("normalizes git describe tags into a 4.x prerelease", () => {
-    expect(normalizeCompiledBinaryVersion("v4.0.0-dev.821")).toBe("4.0.0-dev.821");
-    expect(normalizeCompiledBinaryVersion("v4.0.0-dev.821-3-g2c29d89")).toBe("4.0.0-dev.821+3.g2c29d89");
-    expect(normalizeCompiledBinaryVersion("v4.0.0-dev.821-3-g2c29d89-dirty")).toBe(
-      "4.0.0-dev.821+3.g2c29d89.dirty",
-    );
-    expect(normalizeCompiledBinaryVersion("4.0.0-beta.1")).toBe("4.0.0-beta.1");
-  });
-
-  test("promotes a bare SHA to a 4.x dev build", () => {
-    expect(normalizeCompiledBinaryVersion("2c29d89")).toBe("4.0.0-dev+2c29d89");
-    expect(normalizeCompiledBinaryVersion("2c29d89-dirty")).toBe("4.0.0-dev+2c29d89.dirty");
-  });
-
   test("resolves explicit and env versions before git describe", () => {
     expect(
       resolveCompiledBinaryVersion({
@@ -87,6 +63,12 @@ describe("compiled binary version", () => {
     ).toThrow(CompiledBinaryVersionError);
     expect(() => assertCompiledBinaryVersion("0.0.0")).toThrow(CompiledBinaryVersionError);
     expect(assertCompiledBinaryVersion("4.0.0-dev.821")).toBe("4.0.0-dev.821");
+  });
+
+  test("rejects an empty explicit version", () => {
+    expect(() => resolveCompiledBinaryVersion({ explicit: "   " })).toThrow(
+      "Compiled binary version must not be empty.",
+    );
   });
 
   test("skips a placeholder describe and uses the commit SHA", () => {

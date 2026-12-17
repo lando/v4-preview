@@ -30,6 +30,8 @@ Before starting this example, build your site into `dist/` so that `dist/index.h
 
 On Linux providers that support [project-user mapping](./file-ownership.mdx), the generated `static` and `static:nginx` launchers use the [stock nginx worker mapping](./nginx.mdx#serve-files-only-you-can-read). They can serve private files you own without changing their permissions, and the app mount stays read-only. The master still starts as root. This mapping doesn't apply to `static:caddy`.
 
+Lando mounts its server files read-only instead of building them into an image: the shared 403 and 404 pages, the `static:caddy` Caddyfile, and for `static` and `static:nginx` a comment-only `/etc/nginx/conf.d/default.conf` that turns off the image's default site. `lando info` lists them as read-only mounts. With no `build.artifact` steps, each variant runs its published image unbuilt, unless your provider has to renumber the nginx project account. To replace one of these files, mount your own at the same path or at a directory above it; Lando skips its mount there and the launcher reads yours. A `build.artifact` step can't change them because they're read-only mounts.
+
 ## Read missing paths and directories
 
 On a matched host with default `static:nginx`:
@@ -107,7 +109,7 @@ services:
     type: static:caddy
 ```
 
-Lando generates a Caddyfile during the image build and starts `caddy run --config /usr/share/lando/caddy/Caddyfile --adapter caddyfile`. The site listens on plain HTTP only: automatic HTTPS and the admin API are off, so the router or a published host port owns TLS. Caddy serves the same shared 403 and 404 pages as the nginx variants, and it returns 403 for hidden path segments such as `/.git/config` and `/.env`. Only a segment named exactly `.well-known` is exempt, so `/.well-known/acme-challenge/token` stays reachable. Caddy answers a directory URL without its trailing slash with a relative 308, so the browser keeps the proxy's scheme, host, and port. `port:` moves the baked site address, the endpoint, and the healthcheck together.
+Lando mounts a generated Caddyfile read-only at `/usr/share/lando/caddy/Caddyfile` and starts `caddy run --config /usr/share/lando/caddy/Caddyfile --adapter caddyfile`. The site listens on plain HTTP only: automatic HTTPS and the admin API are off, so the router or a published host port owns TLS. Caddy serves the same shared 403 and 404 pages as the nginx variants, and it returns 403 for hidden path segments such as `/.git/config` and `/.env`. Only a segment named exactly `.well-known` is exempt, so `/.well-known/acme-challenge/token` stays reachable. Caddy answers a directory URL without its trailing slash with a relative 308, so the browser keeps the proxy's scheme, host, and port. `port:` moves the generated site address, the endpoint, and the healthcheck together. Changing `port:` or `webroot` recreates the container without rebuilding an image.
 
 ## Run as a non-root user
 
@@ -135,11 +137,11 @@ naming that setting. An authored `entrypoint:` alone still receives Lando's
 generated nginx command. Either override stops Lando from selecting the catalog
 worker automatically.
 
-`static:caddy` reads its baked Caddyfile at start and writes nothing, so it also
+`static:caddy` reads its read-only Caddyfile mount at start and writes nothing, so it also
 works under a non-root `user:`. It still listens on `80` by default, so the same
 port rule applies. An authored `command:` or `entrypoint:`, a different `image:`
 reference, or a replacement `build:` takes over server configuration instead:
-Lando bakes no Caddyfile for that service, so your configuration must serve the
+Lando generates no Caddyfile for that service, so your configuration must serve the
 planned port.
 
 ## Pin a version
@@ -155,10 +157,10 @@ services:
     image: nginx:1.27-alpine
 ```
 
-Caddy's generated configuration is baked for the bundled `caddy:2-alpine` image.
+Caddy's generated configuration is for the bundled `caddy:2-alpine` image.
 Writing a different `image:` reference, including a pinned Caddy tag, a
 replacement `build:`, or an authored `command:` or `entrypoint:` means you own
-the server configuration. Lando then bakes no Caddyfile and runs no generated
+the server configuration. Lando then generates no Caddyfile and runs no generated
 launcher:
 
 ```yaml
@@ -168,5 +170,65 @@ services:
     image: caddy:2.8-alpine
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 ```
+
+  <Scenario id="unbuilt-static" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="A default static service runs its stock nginx image unbuilt, lists its read-only inline mounts, serves Lando's 404 page, recreates without rebuilding when the webroot changes, and replaces Lando's error page with an authored mount">
+    <Step name="start-stock">
+      <UseFixture name="static-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="verify-stock-config">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "nginx:1\\.30-alpine", not: { regex: "lando-build-" } } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "web") | .mounts[] | select(.origin == "planned" and .provenance == "service" and .type == "bind" and .readOnly == true and (.target == "/etc/nginx/conf.d/default.conf" or (.target | startswith("/usr/share/lando/errors/")))) | .target] | sort | join(",")'`} expect={{ stdout: "/etc/nginx/conf.d/default.conf,/usr/share/lando/errors/403.html,/usr/share/lando/errors/404.html\n" }} />
+      <Verify command="lando curl index.html" expect={{ stdout: { regex: "hello from lando static" } }} />
+      <Fetch url="{{route:web}}/missing.html" expect={{ status: 404, body: { regex: "404 · Lando web server" } }} />
+      <Verify command={`lando exec web -- cat /etc/nginx/conf.d/default.conf`} expect={{ stdout: { regex: "^# " } }} />
+    </Step>
+    <Step name="change-webroot">
+      <Run command="lando app:config:set services.web.webroot alt --type string" />
+      <Run command="lando start" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "nginx:1\\.30-alpine", not: { regex: "lando-build-" } } }} />
+      <Verify command="lando curl index.html" expect={{ stdout: { regex: "hello from alternate static" } }} />
+    </Step>
+    <Step name="override-error-page">
+      <Run command={`lando app:config:set 'services.web.mounts[+]' '{"source":"./dist/index.html","target":"/usr/share/lando/errors/404.html","readOnly":true}' --type json`} />
+      <Run command="lando start" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "nginx:1\\.30-alpine", not: { regex: "lando-build-" } } }} />
+      <Fetch url="{{route:web}}/missing.html" expect={{ status: 404, body: { regex: "hello from lando static" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="unbuilt-static-caddy" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="A default static:caddy service runs its stock caddy image unbuilt, lists its read-only inline mounts, serves Lando's Caddyfile and error page, recreates without rebuilding when the webroot changes, and replaces Lando's Caddyfile with an authored mount">
+    <Step name="start-stock">
+      <UseFixture name="static-caddy-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="verify-stock-config">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "caddy:2-alpine", not: { regex: "lando-build-" } } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "web") | .mounts[] | select(.origin == "planned" and .provenance == "service" and .type == "bind" and .readOnly == true and (.target == "/usr/share/lando/caddy/Caddyfile" or (.target | startswith("/usr/share/lando/errors/")))) | .target] | sort | join(",")'`} expect={{ stdout: "/usr/share/lando/caddy/Caddyfile,/usr/share/lando/errors/403.html,/usr/share/lando/errors/404.html\n" }} />
+      <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "hello from lando caddy" } }} />
+      <Fetch url="{{route:web}}/missing.html" expect={{ status: 404, body: { regex: "404 · Lando web server" } }} />
+      <Verify command={`lando exec web -- cat /usr/share/lando/caddy/Caddyfile`} expect={{ stdout: { regex: "auto_https off" } }} />
+    </Step>
+    <Step name="change-webroot">
+      <Run command="lando app:config:set services.web.webroot alt --type string" />
+      <Run command="lando start" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "caddy:2-alpine", not: { regex: "lando-build-" } } }} />
+      <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "hello from alternate caddy" } }} />
+    </Step>
+    <Step name="override-caddyfile">
+      <Run command={`lando app:config:set 'services.web.mounts[+]' '{"source":"./override-Caddyfile","target":"/usr/share/lando/caddy/Caddyfile","readOnly":true}' --type json`} />
+      <Run command="lando start" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "caddy:2-alpine", not: { regex: "lando-build-" } } }} />
+      <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "caddy override ok" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 </Guide>

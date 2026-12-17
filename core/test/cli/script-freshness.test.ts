@@ -58,8 +58,8 @@ const cache = (
     }),
   );
 
-const invoke = async (root: string, cacheRoot: string, name: string) => {
-  const child = Bun.spawn([process.execPath, cli, name, "-j"], {
+const invoke = async (root: string, cacheRoot: string, name: string, trust = false) => {
+  const child = Bun.spawn([process.execPath, cli, ...(trust ? ["--trust-project"] : []), name, "-j"], {
     cwd: root,
     env: invocationEnv(root, cacheRoot),
     stdout: "pipe",
@@ -80,7 +80,7 @@ test("a fresh-index miss runs only the newly added nested script without parsing
     await mkdir(join(root, ".lando/scripts/ops"));
     await writeFile(join(root, ".lando/scripts/ops/probe.bun.sh"), script);
     await writeFile(join(root, ".lando/scripts/unrelated.bun.sh"), "invalid front-matter");
-    const result = await invoke(root, cacheRoot, "app:ops:probe");
+    const result = await invoke(root, cacheRoot, "app:ops:probe", true);
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, result: { stdout: "probe-output" } });
   });
@@ -102,8 +102,12 @@ test("an indexed mixed-case script runs its edited body without refresh", async 
         },
       ],
     });
+    expect((await invoke(root, cacheRoot, "probe", true)).code).toBe(0);
     await writeFile(path, script.replace("probe-output", "edited-output"));
-    const result = await invoke(root, cacheRoot, "probe");
+    const denied = await invoke(root, cacheRoot, "probe");
+    expect(denied.code).toBe(1);
+    expect(JSON.parse(denied.stdout)).toMatchObject({ error: { _tag: "HostApprovalRequiredError" } });
+    const result = await invoke(root, cacheRoot, "probe", true);
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, result: { stdout: "edited-output" } });
   });
@@ -218,7 +222,7 @@ test("a new script still runs after the Landofile changes", async () => {
       _tag: "bun-script",
     });
     await writeFile(join(root, ".lando.yml"), "name: freshness\n# changed\n");
-    const result = await invoke(root, cacheRoot, "probe");
+    const result = await invoke(root, cacheRoot, "probe", true);
     expect(result.code, result.stderr + result.stdout).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: true,

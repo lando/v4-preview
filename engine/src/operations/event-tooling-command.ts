@@ -65,6 +65,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
         lookupKey: name,
         bracketService: compiled.bracketService,
         invocations: compiled.invocations,
+        authorizeHost: compiled.authorizeHost,
         requiresProvider: requiresProvider(compiled.normalized),
         redactionTokens: compiled.redactionTokens,
         ...(signal === undefined ? {} : { signal }),

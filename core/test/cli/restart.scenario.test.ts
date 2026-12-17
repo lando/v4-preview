@@ -281,7 +281,9 @@ const makeRestartLayer = (
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (appPlan) => options.buildEffect ?? Effect.succeed(appPlan),
+        build: (appPlan) =>
+          options.buildEffect?.pipe(Effect.map((plan) => ({ plan, artifacts: new Map() }))) ??
+          Effect.succeed({ plan: appPlan, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),

@@ -31,6 +31,7 @@ import type {
   GlobalAutoStartError,
   GpgAgentTransportError,
   GpgAgentUnavailableError,
+  HostApprovalRequiredError,
   HostProxySocketStaleError,
   HostProxyTransportUnavailableError,
   Lando3LandofileDetected,
@@ -351,6 +352,7 @@ export type StopAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileIncludeError
   | LandofileLoadError
   | LandofileLockMismatchError
@@ -508,6 +510,7 @@ export type ToolingError =
   | ProviderError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
+  | HostApprovalRequiredError
   | ShellExecError
   | ShellScriptOutsideRootError
   | ToolingDisabledError
@@ -542,6 +545,7 @@ export type LogsAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileIncludeError
   | LandofileLoadError
   | LandofileLockMismatchError
@@ -588,6 +592,7 @@ export type RemoteSyncError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError

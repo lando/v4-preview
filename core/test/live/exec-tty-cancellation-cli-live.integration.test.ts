@@ -121,7 +121,7 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
         `provider: ${target?.provider ?? "lando"}`,
         "agentEnv: false",
         "sshAgent:",
-        "  sidecar: false",
+        "  sidecar: true",
         "gpgAgent:",
         "  forward: false",
         "router:",

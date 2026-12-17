@@ -140,7 +140,7 @@ const renderStartFailure = async (reference: string) => {
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (value) => Effect.succeed(value),
+        build: (value) => Effect.succeed({ plan: value, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),

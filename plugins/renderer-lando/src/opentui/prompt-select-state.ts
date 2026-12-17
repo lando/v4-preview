@@ -14,13 +14,17 @@ export type SelectFilterState = {
 export const createSelectFilterState = (
   choices: readonly unknown[],
   defaultRaw: string | undefined,
+  omittable = false,
 ): SelectFilterState => {
-  const catalog = choices.map((choice, index) => ({
+  const mapped = choices.map((choice, index) => ({
     name: choiceLabel(choice),
     description: "",
     value: String(index + 1),
   }));
-  const selectedIndex = selectedChoiceIndex(choices, defaultRaw);
+  const catalog = omittable
+    ? [{ name: "Skip (leave unset)", description: "", value: "" }, ...mapped]
+    : mapped;
+  const selectedIndex = selectedChoiceIndex(choices, defaultRaw, omittable);
   return { catalog, options: catalog, query: "", selectedIndex, catalogHighlight: selectedIndex };
 };
 

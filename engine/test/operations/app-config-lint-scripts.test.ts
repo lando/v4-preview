@@ -194,7 +194,9 @@ test.each([
   const { result } = await lint({ "bad.bun.sh": `# ---\n${metadata}\n# ---\necho \${NAME}` }, landofile);
   expect(result.valid).toBe(true);
   expect(defects(result)).toEqual([]);
-  expect(result.violations).toMatchObject([{ rule: "landofile.host-access", severity: "info" }]);
+  expect(result.violations.filter(({ reason }) => reason === "script")).toMatchObject([
+    { rule: "landofile.host-access", severity: "info" },
+  ]);
 });
 
 test("retains script metadata and body findings when the Landofile cannot load", async () => {

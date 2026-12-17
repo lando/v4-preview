@@ -88,6 +88,7 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunne
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { approvedScratchFixtureLayer } from "../_support/project-approval.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const providerId = ProviderId.make("lando");
@@ -259,6 +260,7 @@ const makeScratchForkLayer = (
   appliedPlans: AppPlan[],
   destroyCalls: DestroyCall[] = [],
   options: {
+    readonly approvalRoot?: string;
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
     readonly onSelect?: (target: AppPlanBase | ProviderId | undefined) => void;
@@ -477,6 +479,7 @@ const makeScratchForkLayer = (
     ),
   ];
   const scratchDeps = Layer.mergeAll(
+    approvedScratchFixtureLayer(options.approvalRoot ?? cwd, makeLandoPaths().scratchDir),
     stateStoreLayer,
     options.onProcessRun === undefined
       ? BunProcessRunner.layer
@@ -499,7 +502,7 @@ const makeScratchForkLayer = (
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (plan) => Effect.succeed(plan),
+        build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),
@@ -884,7 +887,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const sub = join(dir, "sub");
       await mkdir(sub);
       const appliedPlans: AppPlan[] = [];
-      const layer = makeScratchForkLayer(sub, appliedPlans);
+      const layer = makeScratchForkLayer(sub, appliedPlans, [], { approvalRoot: dir });
       const acquire = () =>
         Effect.runPromise(
           Effect.flatMap(ScratchAppService, (service) =>
@@ -958,7 +961,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
                   isolate,
                 }),
               ),
-            ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans))),
+            ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans, [], { approvalRoot: dir }))),
           );
           const applied = appliedPlans.at(0);
           const name = applied?.primaryService;

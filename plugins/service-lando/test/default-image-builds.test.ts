@@ -27,15 +27,9 @@ const PHP = [
   "service-lando.php:prerequisites", // pinned apt packages and common extensions
   "service-lando.php:composer", // verified Composer phar
   "service-lando.php:apache-default-site", // Apache vhost serving the webroot
-  "service-lando.http-errors:pages", // Lando error pages
   "service-lando.apache:ssl-ports", // HTTPS listener ports
   "lando.storage:own-data-trees", // ownership of the project user's persisted trees
 ] as const;
-const TOMCAT = [
-  "service-lando.tomcat:server-config", // server.xml with the planned HTTP port
-  "service-lando.tomcat:root-context", // ROOT context pointing at the webroot
-] as const;
-const STATIC_NGINX = ["service-lando.http-errors:pages", "service-lando.nginx:default-site"] as const;
 const OWN_DATA_TREES = ["lando.storage:own-data-trees"] as const; // Prepare persisted data for the service user.
 const NODE = ["service-lando.node-package-cache:preload"] as const; // Shared cache permissions and per-user cache selection (#3654).
 
@@ -44,8 +38,6 @@ const NODE = ["service-lando.node-package-cache:preload"] as const; // Shared ca
  * as well as the types so an already-building service cannot grow unnoticed.
  */
 const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>> = {
-  adminer: ["service-lando.adminer"], // Adminer login plugin file
-  "adminer:6": ["service-lando.adminer"],
   apache: ["service-lando.apache:ssl-module", ...LOG_REDIRECTS], // mod_ssl, logs to stdout/stderr
   desktop: ["service-lando.desktop:packages", "service-lando.desktop:viewer", "service-lando.desktop:files"], // X stack, noVNC, launcher
   elasticsearch: OWN_DATA_TREES,
@@ -53,7 +45,7 @@ const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>
   mssql: OWN_DATA_TREES,
   "mssql:2019": OWN_DATA_TREES,
   "mssql:2022": OWN_DATA_TREES,
-  nginx: [...STATIC_NGINX, ...LOG_REDIRECTS],
+  nginx: [...LOG_REDIRECTS],
   node: NODE,
   "node:22": NODE,
   "node:24": NODE,
@@ -68,13 +60,6 @@ const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>
   "python:3.12": ["service-lando.python:uv"], // pinned uv toolchain
   solr: OWN_DATA_TREES,
   "solr:9": OWN_DATA_TREES,
-  static: STATIC_NGINX, // error pages and default site
-  "static:caddy": ["service-lando.http-errors:pages"], // error pages
-  "static:nginx": STATIC_NGINX,
-  tomcat: TOMCAT,
-  "tomcat:9": TOMCAT,
-  "tomcat:10": TOMCAT,
-  "tomcat:11": TOMCAT,
 };
 
 // The default managed `lando` provider on Linux maps the project user with a user

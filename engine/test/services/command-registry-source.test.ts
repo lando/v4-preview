@@ -15,6 +15,8 @@ import { HostExecutionDefaults } from "../../src/services/host-execution-context
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
+
 test("live registry retains TypeScript and included disable sources in its command cache", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-registry-source-"));
   const file = join(root, ".lando.ts");
@@ -26,7 +28,10 @@ test("live registry retains TypeScript and included disable sources in its comma
     );
     await writeFile(included, "tooling:\n  included: false\n");
     const loaded = await Effect.runPromise(
-      loadLandofileLayers(root, file).pipe(Effect.provide(makeTestStateStore().layer)),
+      loadLandofileLayers(root, file).pipe(
+        Effect.provide(makeTestStateStore().layer),
+        Effect.provide(approvedTypeScriptFixture(root)),
+      ),
     );
     const cached = await Effect.runPromise(
       withResolvedCwd(

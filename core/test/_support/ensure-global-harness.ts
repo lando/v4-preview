@@ -273,7 +273,7 @@ export const makeHarness = async (
         build: (plan) =>
           Effect.sync(() => {
             operations.push("build");
-            return plan;
+            return { plan, artifacts: new Map() };
           }),
         buildApp: () => Effect.void,
       }),

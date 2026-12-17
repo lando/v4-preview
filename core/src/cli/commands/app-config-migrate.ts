@@ -60,14 +60,6 @@ export interface AppConfigMigrateOptions {
 const bundledRecipes = new Map(
   [...BUILTIN_RECIPE_SNAPSHOTS].map(([id, snapshot]) => [id, { snapshot, migrations: [] }]),
 );
-// Opaque input has no resolvable target. Never claim it belongs to a bundled recipe.
-const unresolvedTarget: RecipeProducer = {
-  sourceKind: "local",
-  packageName: "unresolved",
-  recipeId: "unresolved",
-  manifestVersion: "0.0.0",
-  contentDigest: `sha256:${"0".repeat(64)}`,
-};
 
 export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   function* (
@@ -92,12 +84,12 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     const blocked = (
       reason: MigrateBlockedReason,
       detail: string,
-      target = unresolvedTarget,
+      target?: RecipeProducer,
     ): AppConfigMigrateResult => ({
       mode,
       status: "blocked",
       landofilePath,
-      target,
+      ...(target === undefined ? {} : { target }),
       edges: [],
       next: "",
       blocked: {
@@ -127,7 +119,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     const validated = validateLandofileRecipeProvenance(document.recipe);
     const facts = provenanceWithoutServiceMap(document.recipe);
     const target =
-      facts === undefined ? unresolvedTarget : (recipes.get(facts.id)?.snapshot.identity ?? facts.producer);
+      facts === undefined ? undefined : (recipes.get(facts.id)?.snapshot.identity ?? facts.producer);
     if (document.includes !== undefined)
       return blocked("includes-present", "Included documents are never followed for migration.", target);
     if (Result.isFailure(validated))

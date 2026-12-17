@@ -1061,7 +1061,7 @@ const compileReleaseBinaries = async (context: ReleaseStageContext): Promise<voi
       new Error("Windows release binaries require a Windows compile host."),
     );
   }
-  // Omit --version when unset so the stamp resolver derives a real 4.x instead of 0.0.0.
+  // Omit --version when unset so the stamp resolver derives the version from git.
   const version = configuredReleaseVersion(context.env);
 
   await context.runner.spawn({

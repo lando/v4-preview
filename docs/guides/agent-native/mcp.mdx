@@ -786,7 +786,9 @@ expect(result.exitCode, result.stderr).toBe(0);`} />
   <Scenario id="named-script-sparse-boolean-input" render={false} reason="MCP preserves explicit false and a later named argument without synthesizing argv">
     <Step name="call-script-through-mcp">
       <UseFixture name="named-inputs" />
-      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp --tooling", { stdin: "pipe" });
+      <Run runtime="library" displayCode="" code={`const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
+const child = yield* context.startCli("lando mcp --tooling", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}\n');
 yield* child.stdoutLine((line) => decode(line).id === 1);
@@ -1047,6 +1049,8 @@ const waitForChangeAfter = (after: number) => {
 };
 const beforeRepair = id;
 yield* write(landofile, repaired);
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
 const refreshed = yield* read;
 yield* waitForChangeAfter(beforeRepair);
 expect(refreshed.diagnostics.map(({ commandId }) => commandId)).toEqual(["fixture:broken"]);

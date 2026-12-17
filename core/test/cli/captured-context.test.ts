@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -9,17 +9,19 @@ const cliRoot = resolve(import.meta.dirname, "../../src");
 test.each(["read", "rebuild", "override"] as const)(
   "%s tooling rebuild loads TypeScript from the captured environment and roots",
   async (mode) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-captured-rebuild-"));
-    const cacheRoot = join(root, "cache");
+    const fixture = await mkdtemp(join(tmpdir(), "lando-captured-rebuild-"));
+    const root = join(fixture, "project");
+    const cacheRoot = join(fixture, "cache");
     const sourcePath = join(root, ".lando.ts");
     const env = {
       ...process.env,
       LANDO_USER_CACHE_ROOT: cacheRoot,
-      LANDO_USER_DATA_ROOT: join(root, "data"),
-      LANDO_USER_CONF_ROOT: join(root, "conf"),
+      LANDO_USER_DATA_ROOT: join(fixture, "data"),
+      LANDO_USER_CONF_ROOT: join(fixture, "conf"),
       LANDO_TRACK_A_TASK: "captured",
     };
     try {
+      await mkdir(root);
       await writeFile(
         sourcePath,
         `export default (ctx) => ({
@@ -36,6 +38,15 @@ test.each(["read", "rebuild", "override"] as const)(
         const mode = ${JSON.stringify(mode)};
         const env = ${JSON.stringify(env)};
         const options = { cwd: ${JSON.stringify(root)}, cacheRoot: ${JSON.stringify(cacheRoot)}, rebuildNotice: false };
+        const { runCli } = await import(${JSON.stringify(resolve(cliRoot, "cli/run.ts"))});
+        const io = createBufferedRendererIO();
+        let trustExit = 0;
+        await runCli({
+          argv: ["app:trust", "--format=json"],
+          rootUrl: "",
+          context: { cwd: options.cwd, env, io, setExitCode: (code) => { trustExit = code; } },
+        });
+        if (trustExit !== 0) throw new Error(io.stderr() + io.stdout());
         const read = mode === "read"
           ? readCliAppCommandCache(options)
           : rebuildToolingCache(
@@ -51,6 +62,7 @@ test.each(["read", "rebuild", "override"] as const)(
       `;
       const child = Bun.spawn([process.execPath, "--eval", script], {
         cwd: resolve(import.meta.dirname, "../.."),
+        env: { ...process.env },
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -67,7 +79,7 @@ test.each(["read", "rebuild", "override"] as const)(
         sourceEnvironment: { _tag: "Names", names: ["LANDO_TRACK_A_TASK"] },
       });
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(fixture, { recursive: true, force: true });
     }
   },
   90_000,

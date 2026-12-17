@@ -1,6 +1,7 @@
 import type {
   ComposeKeyRejectedError,
   ConfigExpressionError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileIncludeError,
@@ -88,6 +89,7 @@ export interface RemoteIncludeOrigin {
   readonly kind: "git" | "npm";
   readonly identity: string;
   readonly acquisitionSource: string;
+  readonly authorizeHostAccess?: import("@lando/source-acquisition").GitHostAccessApproval;
   readonly resolved: string;
   readonly snapshotRoot: string;
   readonly key: SourceKey;
@@ -180,6 +182,7 @@ export const resolveCacheRoot = (
   return Effect.fail(missingRuntimeInput("cache root"));
 };
 export type ResolveIncludesError =
+  | HostApprovalRequiredError
   | Lando3LandofileDetected
   | LandofileDialectMixError
   | LandofileLoadFailure

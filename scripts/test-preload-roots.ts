@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
+import { resolveLandoRoots, sameRealpath } from "@lando/paths";
 import { ROOT_ENV_VARIABLES, suppliedRootEnvVariables } from "@lando/paths/overlay";
 
 const rootEnvKeys = [
@@ -67,12 +68,31 @@ const usableSystemTemp = (problem: string): string => {
 };
 
 /**
- * Fills unset Lando roots and isolates Git config under one `lando-test-roots-*`
- * tree. Ownership is the returned path only; never remove a path read from env.
+ * Root slots that carry caller intent. `lando shellenv` exports the data root even at its
+ * platform default, so a root at the location `@lando/paths` resolves with no root variable
+ * set counts as unset rather than sending tests to the developer's real roots.
+ */
+export const intendedRootEnvVariables = (env: TestEnv): readonly string[] => {
+  const defaults: Readonly<Record<string, string>> = {
+    ...resolveLandoRoots({ env: { ...env }, sources: { user: false, env: false } }),
+  };
+  const intended = { ...env };
+  for (const [slot, variable] of Object.entries(ROOT_ENV_VARIABLES)) {
+    const value = env[variable];
+    const fallback = defaults[slot];
+    if (value && fallback !== undefined && sameRealpath(resolve(value), resolve(fallback)))
+      delete intended[variable];
+  }
+  return suppliedRootEnvVariables(intended);
+};
+
+/**
+ * Fills unset or default-located Lando roots and isolates Git config under one
+ * `lando-test-roots-*` tree. Ownership is the returned path only; never remove a path read from env.
  */
 const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): string | undefined => {
   if (env.LANDO_TEST_USE_REAL_ROOTS === "1") return undefined;
-  const supplied = suppliedRootEnvVariables(env);
+  const supplied = intendedRootEnvVariables(env);
   const unsetKeys = rootEnvKeys.filter((key) =>
     key === "LANDO_SHELL_PROFILE" ? env[key] === undefined : !supplied.includes(key),
   );

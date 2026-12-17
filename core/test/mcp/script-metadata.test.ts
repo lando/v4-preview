@@ -3,14 +3,16 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileInspectedAppCommands } from "@lando/engine/cache/command-compiler";
+import { admitProjectScripts, projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import type { McpCommandEntry, McpToolInput } from "@lando/mcp/registry";
 import { createRedactor } from "@lando/sdk/secrets";
-import { LandofileService } from "@lando/sdk/services";
+import { LandofileService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Layer } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
@@ -60,11 +62,24 @@ const project = async (root: string) =>
     }),
   );
 
-const retainedDispatch = (root: string, entry: McpCommandEntry, input: McpToolInput) =>
+const approveScript = async (root: string, state = makeTestStateStore().service) => {
+  await Effect.runPromise(
+    admitProjectScripts(root, () => Effect.succeed(true)).pipe(Effect.provideService(StateStore, state)),
+  );
+  return state;
+};
+
+const retainedDispatch = (
+  root: string,
+  entry: McpCommandEntry,
+  input: McpToolInput,
+  state = makeTestStateStore().service,
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const context = yield* Layer.build(
         Layer.mergeAll(
+          projectScriptApprovalLayer().pipe(Layer.provide(Layer.succeed(StateStore, state))),
           BunProcessRunner.layer,
           BunShellRunner.layer(() => {
             throw new TypeError("Interactive host tooling is unavailable in tests.");
@@ -210,13 +225,10 @@ test("dispatches named flags and args through the existing script fallback witho
   await withScript(async (root) => {
     const entry = (await project(root)).toolingEntries?.[0];
     if (entry === undefined) throw new Error("Missing script projection");
+    const state = await approveScript(root);
+    const input = { flags: { mode: "two words", loud: true }, args: { target: "--literal" } };
     // When
-    const result = await Effect.runPromise(
-      retainedDispatch(root, entry, {
-        flags: { mode: "two words", loud: true },
-        args: { target: "--literal" },
-      }),
-    );
+    const result = await Effect.runPromise(retainedDispatch(root, entry, input, state));
     // Then
     expect(result.envelope).toMatchObject({
       ok: true,
@@ -242,13 +254,10 @@ test.each([
           ? source.replace("#   mode:", "#   renamed:")
           : source;
     await writeFile(path, `${edited}\necho executed > ${marker}\n`);
+    const state = change === "false-default" ? await approveScript(root) : undefined;
+    const input = { flags: { mode: "dev", loud: change !== "false-default" }, args: { target: "target" } };
     // When
-    const result = await Effect.runPromise(
-      retainedDispatch(root, entry, {
-        flags: { mode: "dev", loud: change !== "false-default" },
-        args: { target: "target" },
-      }),
-    );
+    const result = await Effect.runPromise(retainedDispatch(root, entry, input, state));
     // Then
     if (change === "false-default") {
       expect(result.envelope).toMatchObject({
@@ -332,11 +341,12 @@ test.each([
   });
 });
 
-test.each(["body", "description"])("allows retained %s-only script edits", async (change) => {
+test.each(["body", "description"])("reauthorizes retained %s-only script edits", async (change) => {
   // Given
   await withScript(async (root, path) => {
     const entry = (await project(root)).toolingEntries?.[0];
     if (entry === undefined) throw new Error("Missing script projection");
+    const state = await approveScript(root);
     await writeFile(
       path,
       change === "body"
@@ -347,12 +357,11 @@ test.each(["body", "description"])("allows retained %s-only script edits", async
         : source.replace("Inspect inputs", "Updated description"),
     );
     // When
-    const result = await Effect.runPromise(
-      retainedDispatch(root, entry, {
-        flags: { mode: "dev", loud: true },
-        args: { target: "target" },
-      }),
-    );
+    const input = { flags: { mode: "dev", loud: true }, args: { target: "target" } };
+    const refused = await Effect.runPromise(retainedDispatch(root, entry, input, state));
+    expect(refused.envelope).toMatchObject({ ok: false, error: { _tag: "HostApprovalRequiredError" } });
+    await approveScript(root, state);
+    const result = await Effect.runPromise(retainedDispatch(root, entry, input, state));
     // Then
     expect(result.envelope).toMatchObject({
       ok: true,

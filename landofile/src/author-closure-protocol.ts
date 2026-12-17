@@ -35,6 +35,7 @@ export const AuthorRequest = Schema.Struct({
   explicitExcludes: Schema.Array(Schema.String),
   omittedLayers: Schema.Array(portablePath),
   hostSpecifiers: Schema.Array(Schema.String),
+  scanOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type AuthorRequest = typeof AuthorRequest.Type;
 

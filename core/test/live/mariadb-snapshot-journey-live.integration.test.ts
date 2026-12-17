@@ -88,7 +88,7 @@ for (const provider of providers) {
               `provider: ${provider.id}`,
               "agentEnv: false",
               "sshAgent:",
-              "  sidecar: false",
+              "  sidecar: true",
               "gpgAgent:",
               "  forward: false",
               "router:",

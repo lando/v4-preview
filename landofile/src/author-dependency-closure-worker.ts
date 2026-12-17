@@ -45,9 +45,9 @@ const sourceTarget = (importer: string, entry: AuthorImport): string => {
   return canonicalAuthorPath(resolved);
 };
 
-const scan = (visit: Visit, contents: string): readonly AuthorImport[] => {
+const scan = (visit: Visit, contents: string, scanOnly: boolean): readonly AuthorImport[] => {
   try {
-    return scanAuthorImports(visit.file, contents);
+    return scanAuthorImports(visit.file, contents, scanOnly);
   } catch {
     throw new DiscoveryRefusal({ ...visit.requiredBy, reason: "parse", path: visit.file });
   }
@@ -90,7 +90,7 @@ const discover = (request: AuthorRequest): AuthorClosure => {
         rule: "require() is not supported in programmatic Landofiles",
       });
     }
-    for (const entry of scan(visit, contents)) {
+    for (const entry of scan(visit, contents, request.scanOnly === true)) {
       const { specifier, mode } = entry;
       const at = { importer: file, specifier };
       checkAuthorLimit("literal edges", ++edgeCount, at);

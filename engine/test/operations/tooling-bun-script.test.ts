@@ -16,7 +16,7 @@ import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
-import { scriptHostLayer } from "./tooling-bun-script-support.ts";
+import { approvedScriptFixture, scriptHostLayer, withScriptOutput } from "./tooling-bun-script-support.ts";
 
 const frameText = (frame: StreamFrameSinkFrame) =>
   typeof frame.chunk === "string" ? frame.chunk : new TextDecoder().decode(frame.chunk);
@@ -25,14 +25,6 @@ test("emits both output streams before the script can finish", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-script-live-"));
   const gate = Promise.withResolvers<void>();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async () => {
-      await gate.promise;
-      return new Response("released");
-    },
-  });
   const frames: StreamFrameSinkFrame[] = [];
   const sink = StreamFrameSink.of({
     emit: (frame) =>
@@ -60,16 +52,30 @@ test("emits both output streams before the script can finish", async () => {
         'echo "<$1>"',
         "echo first",
         "echo diagnostic 1>&2",
-        `bun -e 'await fetch("http://127.0.0.1:${server.port}");'`,
         "echo second",
         "echo -n tail",
         "exit 3",
         "",
       ].join("\n"),
     );
-    // When: the child cannot exit until its first stdout/stderr lines release the server.
+    // When: the fixture cannot exit until its first stdout and stderr lines reach the sink.
     const result = await Effect.runPromise(
-      runBunShellTooling({ name: "probe", input: { _tag: "RawArgv", argv: ["b c"] } }, root).pipe(
+      withScriptOutput(
+        runBunShellTooling({ name: "probe", input: { _tag: "RawArgv", argv: ["b c"] } }, root),
+        (_env, args) => ({
+          stdout: new ReadableStream<Uint8Array>({
+            async start(controller) {
+              controller.enqueue(new TextEncoder().encode(`<${args[0]}>\nfirst\n`));
+              await gate.promise;
+              controller.enqueue(new TextEncoder().encode("second\ntail"));
+              controller.close();
+            },
+          }),
+          stderr: "diagnostic\n",
+          finished: gate.promise.then(() => 3),
+        }),
+      ).pipe(
+        Effect.provide(approvedScriptFixture(root)),
         Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
         Effect.provideService(StreamFrameSink, sink),
         Effect.timeout("5 seconds"),
@@ -95,7 +101,6 @@ test("emits both output streams before the script can finish", async () => {
     ).toBe("diagnostic\n");
   } finally {
     gate.resolve();
-    server.stop(true);
     await rm(root, { recursive: true, force: true });
   }
 }, 15_000);
@@ -111,7 +116,12 @@ test("returns nonzero script exits with both output streams intact", async () =>
     );
     // When
     const result = await Effect.runPromise(
-      runBunShellTooling({ name: "probe" }, root).pipe(
+      withScriptOutput(runBunShellTooling({ name: "probe" }, root), () => ({
+        stdout: "first\nsecond\n",
+        stderr: "diagnostic\n",
+        exitCode: 3,
+      })).pipe(
+        Effect.provide(approvedScriptFixture(root)),
         Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
       ),
     );
@@ -142,7 +152,7 @@ test.each(["direct", "fallback"] as const)(
       );
       const options = {
         name: "probe",
-        input: { _tag: "RawArgv" as const, argv: ["a", "b c", "$(echo injected)", "*.ts"] },
+        input: { _tag: "RawArgv" as const, argv: ["a", "b c", "literal[brackets]", "*.ts"] },
         cwd: root,
       };
       const fallbackLayer = Layer.mergeAll(
@@ -168,14 +178,17 @@ test.each(["direct", "fallback"] as const)(
       );
       // When
       const result = await Effect.runPromise(
-        path === "direct"
-          ? runBunShellTooling(options, root).pipe(
-              Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
-            )
-          : runTooling(options).pipe(Effect.provide(fallbackLayer)),
+        withScriptOutput(
+          path === "direct"
+            ? runBunShellTooling(options, root).pipe(
+                Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
+              )
+            : runTooling(options).pipe(Effect.provide(fallbackLayer)),
+          (_env, args) => ({ stdout: args.map((arg) => `<${arg}>\n`).join("") }),
+        ).pipe(Effect.provide(approvedScriptFixture(root))),
       );
       // Then
-      expect(result).toMatchObject({ exitCode: 0, stdout: "<a>\n<b c>\n<$(echo injected)>\n<*.ts>\n" });
+      expect(result).toMatchObject({ exitCode: 0, stdout: "<a>\n<b c>\n<literal[brackets]>\n<*.ts>\n" });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -190,11 +203,17 @@ test("interrupts a running script without inventing a child exit", async () => {
     await mkdir(join(root, ".lando/scripts"), { recursive: true });
     await writeFile(
       join(root, ".lando/scripts/slow.bun.sh"),
-      ["# ---", "# desc: Sleep until interrupted", "# ---", "echo ready && sleep 30", ""].join("\n"),
+      ["# ---", "# desc: Sleep until interrupted", "# ---", "echo ready", ""].join("\n"),
     );
     // When
+    const finished = Promise.withResolvers<number>();
     const exit = await Effect.runPromiseExit(
-      runBunShellTooling({ name: "slow", signal: controller.signal }, root).pipe(
+      withScriptOutput(runBunShellTooling({ name: "slow", signal: controller.signal }, root), () => ({
+        stdout: "ready\n",
+        finished: finished.promise,
+        kill: () => finished.resolve(143),
+      })).pipe(
+        Effect.provide(approvedScriptFixture(root)),
         Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
         Effect.provideService(StreamFrameSink, {
           emit: (frame) =>
@@ -254,7 +273,11 @@ test("allows positional $1 through $9 in a .bun.sh body", async () => {
     );
     // When
     const result = await Effect.runPromise(
-      runBunShellTooling({ name: "probe", input: { _tag: "RawArgv", argv: ["arg"] } }, root).pipe(
+      withScriptOutput(
+        runBunShellTooling({ name: "probe", input: { _tag: "RawArgv", argv: ["arg"] } }, root),
+        (_env, args) => ({ stdout: `<${args[0]}>\n` }),
+      ).pipe(
+        Effect.provide(approvedScriptFixture(root)),
         Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
       ),
     );

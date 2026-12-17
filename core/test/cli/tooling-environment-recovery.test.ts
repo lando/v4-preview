@@ -68,7 +68,7 @@ test.each(["source", "include"] as const)(
           target: { canonicalId: "app:deploy", input: { flags: [{ name: "target", default: "dev" }] } },
         },
       });
-      const executed = await run("dev", ["deploy"]);
+      const executed = await run("dev", ["--trust-project", "deploy"]);
       expect(executed.exitCode, executed.stdout + executed.stderr).toBe(0);
       expect(JSON.parse(executed.stdout)).toMatchObject({
         ok: true,

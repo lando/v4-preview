@@ -1765,8 +1765,6 @@ describe("AppPlannerLayer.layer", () => {
           | undefined
       )?.buildSteps;
       expect(buildSteps?.map(({ id }) => id)).toEqual([
-        "service-lando.http-errors:pages",
-        "service-lando.nginx:default-site",
         "lando.security:local-ca-trust",
         "lando-log-redirect-mkdir:access",
         "lando-log-redirect:access",

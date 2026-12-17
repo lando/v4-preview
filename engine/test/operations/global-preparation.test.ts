@@ -10,6 +10,7 @@ import { readGlobalPolicy } from "../../src/global-app/enablement.ts";
 import { prepareGlobalConfiguration } from "../../src/global-app/preparation.ts";
 import { renderGlobalDist } from "../../src/global-app/service.ts";
 import { makeGlobalLifecycleFixture } from "../../src/testing/global-lifecycle.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
 const withFixture = async (
   use: (fixture: ReturnType<typeof makeGlobalLifecycleFixture>) => Promise<void>,
@@ -51,7 +52,12 @@ test("startup plans the compiled candidate without reevaluating authored TypeScr
       `let evaluations = 0;
 export default () => ({ services: { custom: { type: "compose", image: "authored:" + (++evaluations) } } });\n`,
     );
-    const loaded = await Effect.runPromise(installAndLoadGlobalPlan().pipe(Effect.provide(f.layer)));
+    const loaded = await Effect.runPromise(
+      installAndLoadGlobalPlan().pipe(
+        Effect.provide(approvedTypeScriptFixture(f.root)),
+        Effect.provide(f.layer),
+      ),
+    );
     expect(loaded.landofile.document.services?.custom?.image).toBe("authored:1");
     expect(f.planned).toHaveLength(1);
     expect(f.planned[0]).toBe(loaded.landofile);

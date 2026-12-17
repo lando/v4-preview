@@ -15,7 +15,12 @@ import {
   admitToolingTask,
 } from "../../src/operations/tooling-input-admission.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
-import { scriptHostLayer, withBunScript } from "./tooling-bun-script-support.ts";
+import {
+  approvedScriptFixture,
+  scriptHostLayer,
+  withBunScript,
+  withScriptOutput,
+} from "./tooling-bun-script-support.ts";
 
 const WORD: ToolingTaskShape = {
   cmd: "/app/word.sh",
@@ -200,14 +205,26 @@ test("a script that declares a prompt receives the answer by name and keeps its 
   await withBunScript(script, async (root) => {
     const run = (askMissingInput?: AskMissingToolingInput) =>
       Effect.runPromise(
-        runBunShellTooling(
-          {
-            name: "probe",
-            input: { _tag: "RawArgv", argv: ["Ada"] },
-            ...(askMissingInput === undefined ? {} : { askMissingInput }),
-          },
-          root,
-        ).pipe(Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer))),
+        withScriptOutput(
+          runBunShellTooling(
+            {
+              name: "probe",
+              input: { _tag: "RawArgv", argv: ["Ada"] },
+              ...(askMissingInput === undefined ? {} : { askMissingInput }),
+            },
+            root,
+          ),
+          (env, args) => ({
+            stdout: JSON.stringify({
+              argv: args,
+              input: JSON.parse(env.LANDO_INPUT ?? ""),
+              tone: env.LANDO_FLAG_TONE,
+            }),
+          }),
+        ).pipe(
+          Effect.provide(approvedScriptFixture(root)),
+          Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
+        ),
       );
     // When
     const answered = await run(ask);

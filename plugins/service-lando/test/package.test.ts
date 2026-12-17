@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { Layer } from "effect";
+import packageJson from "../package.json";
 
 const expectedServiceTypes = [
   "apache",
@@ -81,7 +82,7 @@ describe("@lando/service-lando package", () => {
     expect(Layer.isLayer(plugin.services)).toBe(true);
     expect(plugin.manifest).toMatchObject({
       name: "@lando/service-lando",
-      version: "0.0.0",
+      version: packageJson.version,
       api: 4,
       contributes: {
         serviceTypes: expectedServiceTypes,

@@ -9,6 +9,7 @@ import { AppPlanSanitizer, ContainerHelperAssets, Downloader, PathsService } fro
 import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import packageJson from "../package.json";
 import { manifest, plugin } from "../src/index.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -104,6 +105,8 @@ describe("provider-lando plugin descriptor", () => {
 
     // Then: it exposes the same available provider and setup entry points as makeRuntimeProvider.
     expect(provider.id).toBe("lando");
+    expect(provider.version).toBe(packageJson.version);
+    expect(await Effect.runPromise(provider.getVersions)).toEqual({ provider: packageJson.version });
     expect(available).toBe(true);
     expect(typeof provider.planHostChanges).toBe("function");
     expect(typeof provider.setup).toBe("function");

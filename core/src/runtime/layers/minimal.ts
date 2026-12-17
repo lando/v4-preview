@@ -6,6 +6,17 @@ import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
 import {
+  ProjectApprovalRootPin,
+  ProjectApprovalWrites,
+  ReserveProjectApprovalPrompt,
+} from "@lando/engine/project-approval/authorize";
+import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
+import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
+import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
+import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
+import { projectToolingApprovalLayer } from "@lando/engine/project-approval/tooling";
+import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
+import {
   type BootstrapLayerInputs,
   makeLibraryRenderer,
 } from "@lando/engine/runtime/bootstrap-layer-support";
@@ -60,6 +71,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   }).pipe(Layer.provide(Layer.mergeAll(configLayer, eventServiceLayer)));
 
   const minimalRuntimeLayer = Layer.mergeAll(
+    Layer.succeed(ReserveProjectApprovalPrompt, inputs.reserveProjectApprovalPrompt),
     noneRuntimeLayer,
     LandoLogger.layer({
       mode: inputs.loggerMode,
@@ -101,7 +113,26 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     httpClientLayer,
     VerifiedDownloader.layer.pipe(Layer.provide(Layer.mergeAll(httpClientLayer, eventServiceLayer))),
   );
-  return minimalRuntimeLayer.pipe(
+  const callback = inputs.projectHostApproval;
+  const decide: Parameters<typeof projectTypeScriptApprovalLayer>[0] =
+    callback === undefined
+      ? undefined
+      : (request) =>
+          Effect.tryPromise(async () => (await callback(request)) === true).pipe(
+            Effect.orElseSucceed(() => false),
+          );
+  const explicitRoot = inputs.explicitlyTrustedProjectRoot;
+  const reviewedRuntimeLayer = Layer.mergeAll(
+    Layer.succeed(ProjectApprovalRootPin, inputs.projectApprovalRootPin),
+    Layer.succeed(ProjectApprovalWrites, inputs.observeProjectApprovalWrite),
+    projectTypeScriptApprovalLayer(decide),
+    projectScriptApprovalLayer(decide),
+    projectEventApprovalLayer(explicitRoot, decide),
+    projectGitApprovalLayer(explicitRoot, decide),
+    projectExposureApprovalLayer(explicitRoot, decide),
+    projectToolingApprovalLayer(explicitRoot, decide),
+  ).pipe(Layer.provideMerge(minimalRuntimeLayer));
+  return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),
   );
 };

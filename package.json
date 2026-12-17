@@ -1,6 +1,6 @@
 {
   "name": "@lando/monorepo",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "description": "Lando v4 monorepo: @lando/core, @lando/sdk, and bundled plugins.",
   "private": true,
   "type": "module",

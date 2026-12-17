@@ -79,6 +79,18 @@ export const ServiceContainerChange = Schema.Struct({
 });
 export type ServiceContainerChange = typeof ServiceContainerChange.Type;
 
+const StartedServiceArtifact = Schema.Struct({
+  ref: Schema.String.annotate({ description: "Resolved image reference the service runs." }),
+  digest: Schema.optionalKey(Schema.String).annotate({
+    description: "Content digest of the resolved image, when the provider or a recorded pull reported one.",
+  }),
+  outcome: Schema.Literals(["built", "reused", "referenced"]).annotate({
+    description:
+      "How this invocation resolved the image: `built` when it dispatched a successful image build, `reused` when it validated an image Lando built earlier, or `referenced` when the service runs a supplied or published image with no image build.",
+  }),
+});
+export type StartedServiceArtifact = typeof StartedServiceArtifact.Type;
+
 export const StartedService = Schema.Struct({
   name: Schema.String.annotate({ description: "Service name in the app plan." }),
   state: ServiceState.annotate({
@@ -90,6 +102,10 @@ export const StartedService = Schema.Struct({
   parked: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
+  }),
+  artifact: Schema.optionalKey(StartedServiceArtifact).annotate({
+    description:
+      "Image resolution this invocation recorded for the service; absent when the operation did not resolve this service's artifact.",
   }),
   ...addressFields,
 }).annotate({

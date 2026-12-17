@@ -29,6 +29,7 @@ export interface DiscoverAuthorClosureInput {
   readonly tsLayers: readonly string[];
   readonly explicitExcludes: readonly string[];
   readonly omittedLayers: readonly string[];
+  readonly scanOnly?: true;
 }
 
 const prepareRequest = async (input: DiscoverAuthorClosureInput): Promise<AuthorRequest> => {
@@ -47,6 +48,7 @@ const prepareRequest = async (input: DiscoverAuthorClosureInput): Promise<Author
     explicitExcludes: input.explicitExcludes,
     omittedLayers: input.omittedLayers,
     hostSpecifiers: Object.keys(hostModules),
+    ...(input.scanOnly === true ? { scanOnly: true } : {}),
   };
 };
 

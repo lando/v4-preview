@@ -10,6 +10,8 @@ import { DataTransferError, ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
 import type { DataMover, EventService, ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import { withScratchTypeScriptApproval } from "../project-approval/scratch-typescript.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { AdmittedScratchConfigSource } from "./config-source.ts";
 import type { prepareForkAuthorDependencies } from "./fork-author-dependencies.ts";
@@ -172,7 +174,7 @@ const copyScratchFork = Effect.fnUntraced(function* (
       if (alias !== undefined) return alias;
     }
   };
-  return { edges: prepared?.edges, findRule, result };
+  return { edges: prepared?.edges, copiedRelative: prepared?.copiedRelative, findRule, result };
 });
 
 export const materializeScratchConfig = Effect.fnUntraced(function* (
@@ -227,7 +229,22 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
   },
 ) {
   const { source, copy, inputs } = request;
-  const { edges, findRule, result } = yield* copyScratchFork(source, copy, services);
+  const sourceFiles = source.layers.flatMap(({ filePath }) => (filePath.endsWith(".ts") ? [filePath] : []));
+  const runner = services.runner;
+  const pins =
+    sourceFiles.length === 0 || runner === undefined
+      ? undefined
+      : yield* Effect.tryPromise({
+          try: () => Promise.all([pinProjectApprovalRoot(source.appRoot), pinProjectApprovalRoot(copy.root)]),
+          catch: (cause) =>
+            new ScratchAppError({
+              operation: "materialize",
+              message: "Unable to verify both roots for the copied TypeScript configuration.",
+              remediation: "Check that the source and managed scratch workspace are readable.",
+              cause,
+            }),
+        });
+  const { edges, copiedRelative, findRule, result } = yield* copyScratchFork(source, copy, services);
   yield* publishCommandWarnings(scratchForkCopyWarnings(result), { events: services.events });
   const copied = yield* selectCopiedScratchRoot({
     source,
@@ -235,9 +252,24 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     inputs,
     omitLocalOverrides: copy.omitLocalOverrides,
   });
-  const compile = compileScratchForkRoot(copied, inputs, "publish").pipe(
+  const compileCopied = compileScratchForkRoot(copied, inputs, "publish").pipe(
     mapFailures((error) => explainExcludedForkInputs(error, copied.appRoot, findRule)),
   );
+  const compile =
+    pins === undefined || runner === undefined
+      ? compileCopied
+      : withScratchTypeScriptApproval(
+          {
+            sourceRoot: source.appRoot,
+            copiedRoot: copied.appRoot,
+            sourcePin: pins[0],
+            copiedPin: pins[1],
+            sourceFiles,
+            ...(copiedRelative === undefined ? {} : { copiedRelative }),
+            runner,
+          },
+          compileCopied,
+        );
   if (edges === undefined) return yield* compile;
   const { withVerifiedAuthorEdges } = yield* Effect.promise(
     () => import("@lando/landofile/author-dependency-closure"),

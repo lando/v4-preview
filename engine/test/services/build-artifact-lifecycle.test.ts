@@ -247,8 +247,8 @@ test("another app with different container settings reuses the same image while 
     // Then one image serves both apps and each keeps its own container settings.
     expect(calls).toBe(1);
     expect(sweeps).toBe(2);
-    const firstService = result.firstBuilt.services[web.name];
-    const otherService = result.otherBuilt.services[web.name];
+    const firstService = result.firstBuilt.plan.services[web.name];
+    const otherService = result.otherBuilt.plan.services[web.name];
     expect(otherService?.artifact).toEqual(firstService?.artifact);
     expect(firstService).toMatchObject({ environment: { ALLOWED_HOSTS: "web.first.lndo.site" } });
     expect(otherService).toMatchObject({

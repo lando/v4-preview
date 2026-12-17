@@ -1,9 +1,6 @@
-import type {
-  LauncherCommandOptions,
-  ServiceBuildStepIntent,
-  ServiceImageIdentity,
-} from "@lando/sdk/services";
+import type { LauncherCommandOptions, ServiceImageIdentity } from "@lando/sdk/services";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import type { InlineFileMount } from "./_inline-mounts.ts";
 import { NGINX_DEFAULT_IMAGE } from "./default-images.ts";
 
 export const stockNginxLauncherOptions = { projectUser: true } as const satisfies LauncherCommandOptions;
@@ -46,22 +43,24 @@ const NGINX_TEMP_PATHS: ReadonlyArray<readonly [directive: string, path: string]
   ["scgi_temp_path", "/tmp/lando-nginx-scgi"],
 ];
 
-export const NGINX_DEFAULT_SITE_BUILD_STEP_ID = "service-lando.nginx:default-site" as const;
+/** The image's own default site, replaced by a comment-only inline mount. */
+export const NGINX_DEFAULT_CONF_PATH = "/etc/nginx/conf.d/default.conf" as const;
 
 /**
- * Retires the image's own `conf.d/default.conf` during the image build.
+ * Comment-only content that neutralizes the image's own `default.conf`.
  *
  * A generated launcher owns the main configuration and declares its server
  * block there, but it still includes the rest of `conf.d` so an author's own
  * drop-in keeps working. The stock file would otherwise claim `localhost` on
  * the same port and answer requests from `/usr/share/nginx/html`.
  */
-export const nginxDefaultSiteRemovalBuildStep = (): ServiceBuildStepIntent => ({
-  id: NGINX_DEFAULT_SITE_BUILD_STEP_ID,
-  phase: "build",
-  user: "root",
-  command: ["rm", "-f", "/etc/nginx/conf.d/default.conf"],
-});
+export const NGINX_DEFAULT_CONF_CONTENT =
+  "# Lando replaces the image default site with its generated server block.\n" as const;
+
+export const nginxDefaultSiteFile: InlineFileMount = {
+  target: NGINX_DEFAULT_CONF_PATH,
+  content: NGINX_DEFAULT_CONF_CONTENT,
+};
 
 /**
  * Whether the planned identity is the superuser, and so whether nginx can act
@@ -98,7 +97,7 @@ const rejectUnquotableLine = (line: string): void => {
  * differs from it in four places: the pid path and the temp paths move under
  * `/tmp`, nginx-generated redirects are relative, and the caller's http-level
  * lines (its server block plus anything that block depends on, such as a
- * `map`) are declared here instead of arriving through the retired stock
+ * `map`) are declared here instead of arriving through the replaced stock
  * `default.conf`. The rest of `conf.d` is still included. `-c` makes this
  * file's own directory the configuration prefix, so every `include` here names
  * an absolute path; a bare

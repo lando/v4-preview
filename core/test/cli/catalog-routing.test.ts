@@ -81,7 +81,7 @@ test("scenario 5: tooling keeps a plugin alias without failing refresh", async (
     await f.landofile('tooling:\n  inspect:\n    service: ":host"\n    cmd: echo tooling-owner\n');
     const refresh = await f.invoke(["app:cache:refresh"]);
     expect(refresh.exit, refresh.stderr).toBe(0);
-    const run = await f.invoke(["inspect"]);
+    const run = await f.invoke(["--trust-project", "inspect"]);
     expect(run.exit, run.stderr).toBe(0);
     expect(run.stdout).toContain("tooling-owner");
     const help = JSON.parse((await f.invoke(["help", "--format=json"])).stdout).result;

@@ -1,18 +1,24 @@
 import {
   AppliedStateVersionError,
+  HostApprovalRequiredError,
   LandofileEventInvocationDepthError,
   LandofileEventLifecycleReentryError,
   LandofileEventStepFailedError,
 } from "@lando/sdk/errors";
 
 export type EventBoundaryError = LandofileEventInvocationDepthError | LandofileEventLifecycleReentryError;
-export type EventRuntimeError = EventBoundaryError | LandofileEventStepFailedError;
+export type EventRuntimeError =
+  | EventBoundaryError
+  | LandofileEventStepFailedError
+  | HostApprovalRequiredError;
 
 export const isEventBoundaryError = (error: unknown): error is EventBoundaryError =>
   error instanceof LandofileEventInvocationDepthError || error instanceof LandofileEventLifecycleReentryError;
 
 export const isEventRuntimeError = (error: unknown): error is EventRuntimeError =>
-  isEventBoundaryError(error) || error instanceof LandofileEventStepFailedError;
+  isEventBoundaryError(error) ||
+  error instanceof LandofileEventStepFailedError ||
+  error instanceof HostApprovalRequiredError;
 
 /** Stable reasons on located issues for refused public route-fact reads. */
 export type ServiceUrlFailureReason =
@@ -41,6 +47,7 @@ export const markInvocationRefusal = <A extends object>(error: A): A => {
  */
 export const isInvocationRefusal = (error: unknown): boolean =>
   error instanceof AppliedStateVersionError ||
+  error instanceof HostApprovalRequiredError ||
   (typeof error === "object" && error !== null && invocationRefusals.has(error));
 
 export const preserveInvocationRefusal = <A extends object>(original: unknown, projected: A): A =>

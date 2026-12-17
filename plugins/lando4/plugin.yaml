@@ -1,7 +1,7 @@
 # @lando/lando4 — canonical v4 Landofile config translator.
 
 name: "@lando/lando4"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Expression-aware canonical v4 Landofile config translator for Lando v4."
 enabled: true

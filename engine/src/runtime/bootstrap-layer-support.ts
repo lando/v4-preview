@@ -2,10 +2,12 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogLevel, ProviderCapabilities, type ResolvedPluginInput } from "@lando/sdk/schema";
 import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
-
 import type { LoggerMode } from "../logging/service.ts";
+import type { ObserveProjectApprovalWrite, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
+import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
+import type { HostProjectApproval } from "./runtime-options.ts";
 
 export type LibraryRendererMode = "json" | "plain" | "verbose" | "lando";
 
@@ -34,6 +36,11 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly pluginManifests: ReadonlyArray<ResolvedPluginInput>;
   readonly externalImports: boolean;
   readonly cwd: string;
+  readonly projectHostApproval?: HostProjectApproval;
+  readonly reserveProjectApprovalPrompt?: () => boolean;
+  readonly explicitlyTrustedProjectRoot?: string;
+  readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
+  readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 
@@ -83,7 +90,7 @@ const unsupportedProviderOperation = (operation: string) =>
 export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvider> = RuntimeProvider.of({
   id: "stub",
   displayName: "Stub Runtime Provider",
-  version: "0.0.0",
+  version: CORE_VERSION,
   platform: "linux",
   capabilities: providerCapabilities,
   isAvailable: Effect.succeed(false),

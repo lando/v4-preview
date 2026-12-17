@@ -66,7 +66,8 @@ test.each([
         '# ---\n# desc: Record arguments\n# ---\nprintf "%s\\n" "first=$1" "second=$2" > marker\n',
       );
       // When
-      const child = Bun.spawn([process.execPath, cli, "wipe", ...argv], {
+      const approval = marker === null ? [] : ["--trust-project"];
+      const child = Bun.spawn([process.execPath, cli, ...approval, "wipe", ...argv], {
         cwd: root,
         stdout: "pipe",
         stderr: "pipe",

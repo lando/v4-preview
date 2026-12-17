@@ -15,7 +15,13 @@ const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResu
   const proc = Bun.spawn({
     cmd: [process.execPath, cliEntry, ...args],
     cwd,
-    env: { ...process.env, LANDO_PROVIDER: "lando" },
+    env: {
+      ...process.env,
+      LANDO_PROVIDER: "lando",
+      LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
+      LANDO_USER_DATA_ROOT: join(cwd, "data"),
+      LANDO_USER_CONF_ROOT: join(cwd, "conf"),
+    },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -49,13 +55,13 @@ const withApp = async <T>(run: (root: string, scriptPath: string) => Promise<T>)
 test("an env edit to an indexed script rebuilds the entry and refuses before start", async () => {
   await withApp(async (root, scriptPath) => {
     // Given the script is indexed without env and already ran on the minimal path
-    expect(await runCli(["smoke", "--format=json"], root)).toMatchObject({
+    expect(await runCli(["--trust-project", "smoke", "--format=json"], root)).toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining('"stdout":"[]\\n"'),
     });
     // When env is added and the script runs before any explicit refresh
     await writeFile(scriptPath, script(true));
-    const result = await runCli(["smoke", "--format=json"], root);
+    const result = await runCli(["--trust-project", "smoke", "--format=json"], root);
     // Then the recompiled entry routes through the app tier and locates the refusal
     expect(result.exitCode).toBe(1);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -78,11 +84,11 @@ test("removing env from an indexed script returns it to the minimal path", async
   await withApp(async (root, scriptPath) => {
     // Given the script reads a route fact and its index entry needs the app tier
     await writeFile(scriptPath, script(true));
-    expect((await runCli(["smoke", "--format=json"], root)).exitCode).toBe(1);
+    expect((await runCli(["--trust-project", "smoke", "--format=json"], root)).exitCode).toBe(1);
     // When env is removed and the script runs before any explicit refresh
     await writeFile(scriptPath, script(false));
     // Then the recompiled entry drops the app tier without an error
-    expect(await runCli(["smoke", "--format=json"], root)).toMatchObject({
+    expect(await runCli(["--trust-project", "smoke", "--format=json"], root)).toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining('"stdout":"[]\\n"'),
     });

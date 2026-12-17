@@ -51,7 +51,7 @@ const authoredManifest = (input: PluginScaffoldPlanInput) => {
   const contributes = contributionForTemplate(input.template, input.cspace);
   return {
     name: input.name,
-    version: "0.0.0",
+    version: "0.1.0",
     api: 4 as const,
     description: input.description,
     entry: "./src/index.ts",

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { displayVersion } from "@lando/engine/version";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AppRef } from "@lando/sdk/schema";
 import { Cause, Effect, Schema } from "effect";
@@ -232,7 +233,7 @@ test("a plugin module is not loaded for --version", async () => {
     const result = await f.invoke(["--version", "fixture:run"]);
     // Then
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toContain("0.0.0");
+    expect(result.stdout.trim()).toBe(displayVersion());
     expect(await imported(f)).toBe(false);
   } finally {
     await f.cleanup();

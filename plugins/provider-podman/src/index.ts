@@ -75,6 +75,7 @@ import {
 } from "@lando/sdk/schema";
 import { AppPlanSanitizer, RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
+import packageJson from "../package.json";
 
 import {
   listAppliedPlans,
@@ -788,7 +789,7 @@ const assembleRuntimeProvider = (
     return {
       id: PROVIDER_ID,
       displayName: "Podman Runtime Provider (user-installed)",
-      version: "0.0.0",
+      version: packageJson.version,
       platform,
       runtimeIdentity: endpoint,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
@@ -813,7 +814,7 @@ const assembleRuntimeProvider = (
           error instanceof ProviderUnavailableError ? unreachablePodman(error) : error,
         ),
       ),
-      getVersions: Effect.succeed({ provider: "0.0.0", runtime: serverVersion }),
+      getVersions: Effect.succeed({ provider: packageJson.version, runtime: serverVersion }),
       getContainerDiedEvents: getContainerDiedEvents(podmanApi, PODMAN_CTX),
       ...assembled.operations,
       list: makeAppliedPlanServiceList({
@@ -854,7 +855,7 @@ export const layerDefault = layer();
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Opt-in user-installed Podman RuntimeProvider implementation.",

@@ -23,7 +23,7 @@
     },
     "container-runtime": {
       "name": "@lando/container-runtime",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
@@ -34,7 +34,7 @@
     },
     "core": {
       "name": "@lando/core",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "bin": {
         "lando": "./bin/lando.ts",
       },
@@ -72,7 +72,7 @@
     },
     "data-mover": {
       "name": "@lando/data-mover",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/landofile": "workspace:*",
@@ -85,7 +85,7 @@
     },
     "docs": {
       "name": "@lando/docs",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "devDependencies": {
         "@astrojs/check": "0.9.12",
         "@astrojs/markdown-remark": "7.3.9",
@@ -114,7 +114,7 @@
     },
     "engine": {
       "name": "@lando/engine",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/data-mover": "workspace:*",
@@ -140,7 +140,7 @@
     },
     "git": {
       "name": "@lando/git",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
@@ -150,7 +150,7 @@
     },
     "http-client": {
       "name": "@lando/http-client",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
@@ -159,7 +159,7 @@
     },
     "landofile": {
       "name": "@lando/landofile",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/git": "workspace:*",
         "@lando/managed-file": "workspace:*",
@@ -176,7 +176,7 @@
     },
     "managed-file": {
       "name": "@lando/managed-file",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
@@ -188,7 +188,7 @@
     },
     "mcp": {
       "name": "@lando/mcp",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/engine": "workspace:*",
         "@lando/landofile": "workspace:*",
@@ -203,14 +203,14 @@
     },
     "paths": {
       "name": "@lando/paths",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
       },
     },
     "plugins/ca-mkcert": {
       "name": "@lando/ca-mkcert",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "@lando/state-store": "workspace:*",
@@ -219,7 +219,7 @@
     },
     "plugins/file-sync-mutagen": {
       "name": "@lando/file-sync-mutagen",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
@@ -232,7 +232,7 @@
     },
     "plugins/github-actions": {
       "name": "@lando/github-actions",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@actions/expressions": "0.3.61",
         "@actions/workflow-parser": "0.3.61",
@@ -247,7 +247,7 @@
     },
     "plugins/lando3": {
       "name": "@lando/lando3",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -255,7 +255,7 @@
     },
     "plugins/lando4": {
       "name": "@lando/lando4",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -263,7 +263,7 @@
     },
     "plugins/notify-lando": {
       "name": "@lando/notify-lando",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -271,7 +271,7 @@
     },
     "plugins/provider-docker": {
       "name": "@lando/provider-docker",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/sdk": "workspace:*",
@@ -283,7 +283,7 @@
     },
     "plugins/provider-lando": {
       "name": "@lando/provider-lando",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/paths": "workspace:*",
@@ -301,7 +301,7 @@
     },
     "plugins/provider-podman": {
       "name": "@lando/provider-podman",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/sdk": "workspace:*",
@@ -313,7 +313,7 @@
     },
     "plugins/proxy-traefik": {
       "name": "@lando/proxy-traefik",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/http-client": "workspace:*",
@@ -328,7 +328,7 @@
     },
     "plugins/renderer-lando": {
       "name": "@lando/renderer-lando",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/renderer": "workspace:*",
         "@lando/sdk": "workspace:*",
@@ -342,7 +342,7 @@
     },
     "plugins/schedule": {
       "name": "@lando/schedule",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/redaction": "workspace:*",
@@ -352,7 +352,7 @@
     },
     "plugins/secret-store-1password": {
       "name": "@lando/secret-store-1password",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -360,7 +360,7 @@
     },
     "plugins/service-lando": {
       "name": "@lando/service-lando",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "effect": "catalog:",
@@ -378,7 +378,7 @@
     },
     "plugins/sql": {
       "name": "@lando/sql",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/data-mover": "workspace:*",
@@ -391,7 +391,7 @@
     },
     "plugins/ssh-agent": {
       "name": "@lando/ssh-agent",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/container-runtime": "workspace:*",
         "@lando/paths": "workspace:*",
@@ -401,7 +401,7 @@
     },
     "plugins/template-mustache": {
       "name": "@lando/template-mustache",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -413,7 +413,7 @@
     },
     "redaction": {
       "name": "@lando/redaction",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -421,7 +421,7 @@
     },
     "renderer": {
       "name": "@lando/renderer",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/engine": "workspace:*",
         "@lando/redaction": "workspace:*",
@@ -431,7 +431,7 @@
     },
     "scaffold": {
       "name": "@lando/scaffold",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",
@@ -439,7 +439,7 @@
     },
     "sdk": {
       "name": "@lando/sdk",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "effect": "catalog:",
         "semver": "^7.8.6",
@@ -458,7 +458,7 @@
     },
     "source-acquisition": {
       "name": "@lando/source-acquisition",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/git": "workspace:*",
         "@lando/paths": "workspace:*",
@@ -470,7 +470,7 @@
     },
     "state-store": {
       "name": "@lando/state-store",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/paths": "workspace:*",
         "@lando/sdk": "workspace:*",
@@ -479,7 +479,7 @@
     },
     "telemetry": {
       "name": "@lando/telemetry",
-      "version": "0.0.0",
+      "version": "4.0.0-dev",
       "dependencies": {
         "@lando/sdk": "workspace:*",
         "effect": "catalog:",

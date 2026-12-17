@@ -251,6 +251,43 @@ describe("askMissingToolingInput with a rich prompt driver", () => {
     expect(driverAsked).toEqual(["flags.word", "args.target"]);
     expect(String(stdin.read())).toBe("unrelated\n");
   });
+
+  test("a tooling batch with a boolean switch and no secret stays on a confirm-capable rich driver", async () => {
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(mode: boolean) {
+        stdin.isRaw = mode;
+        return stdin;
+      },
+    });
+    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    const driverAsked: string[] = [];
+    const driver: PromptDriver = {
+      declines: (type) => type === "secret",
+      supportsOmission: true,
+      readRaw: async (request) => {
+        driverAsked.push(request.prompt.name);
+        return request.prompt.type === "confirm" ? "y" : "owl";
+      },
+    };
+    const interaction = makeInteractionService({
+      stdin,
+      stderr,
+      defaultMode: "auto",
+      resolveDriver: async () => driver,
+    });
+    const authored = {
+      cmd: "deploy",
+      flags: {
+        word: { default: "bird", prompt: { message: "What is the word?" } },
+        force: { boolean: true, default: false, prompt: { message: "Force it?" } },
+      },
+    };
+    const answers = await Effect.runPromise(askMissingToolingInput(interaction)(request(authored)));
+    expect(answers).toEqual({ flags: { word: "owl", force: true }, args: {} });
+    expect(driverAsked).toEqual(["flags.word", "flags.force"]);
+  });
 });
 
 describe("withToolingInputPrompts", () => {

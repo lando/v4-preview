@@ -9,8 +9,8 @@ import { acquireTransport } from "./transport.ts";
 import { containedPath } from "./tree.ts";
 import type {
   GitAcquisitionOptions,
+  GitMaterializeOptions,
   GitPin,
-  MaterializeOptions,
   SourceSnapshot,
   SourceStoreOptions,
 } from "./types.ts";
@@ -52,6 +52,10 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
           remediation: "Enable a Git source transport and retry.",
         }),
       );
+    const hostApproval =
+      acquisition.authorizeHostAccess === undefined
+        ? {}
+        : { authorizeHostAccess: acquisition.authorizeHostAccess };
     const refs = yield* sourceRecords(options.stateStore).ref(locator.url, locator.ref ?? "HEAD");
     const resolve = transport.resolve;
     if (pinned === undefined && resolve !== undefined) {
@@ -61,6 +65,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
             resolve({
               url: locator.url,
               ...(locator.ref === undefined ? {} : { ref: locator.ref }),
+              ...hostApproval,
               signal,
             }),
           );
@@ -87,7 +92,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
       Effect.gen(function* () {
         const tree = containedPath(stage, "tree");
         const result = yield* acquireTransport(locator.url, (signal) =>
-          transport.fetch({ ...locator, dest: tree, signal }),
+          transport.fetch({ ...locator, ...hostApproval, dest: tree, signal }),
         );
         const commit = result.commit.toLowerCase();
         if (!/^[a-f\d]{40}$/u.test(commit) || (pinned !== undefined && commit !== pinned))
@@ -137,7 +142,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
   });
   const materializeGit = Effect.fn("SourceSession.materializeGit")(function* (
     pin: { readonly url: string; readonly commit: string },
-    acquisition: MaterializeOptions = {},
+    acquisition: GitMaterializeOptions = {},
   ) {
     const cached = yield* storage.open(
       { kind: "git", commit: pin.commit },

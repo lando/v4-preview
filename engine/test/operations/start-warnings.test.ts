@@ -82,7 +82,9 @@ const relaunch = (input: {
       build: (appPlan) =>
         Effect.suspend(() => {
           trace.push("build");
-          return input.failBuild === true ? Effect.fail(buildFailure) : Effect.succeed(appPlan);
+          return input.failBuild === true
+            ? Effect.fail(buildFailure)
+            : Effect.succeed({ plan: appPlan, artifacts: new Map() });
         }),
       buildApp: () => Effect.void,
     }),

@@ -54,7 +54,7 @@ Embedders consume the same structured diagnostic coordinates: route conflict pat
 
 ### 16.3 The `LandoRuntime` factory
 
-`makeLandoRuntime(options)` returns one scoped Layer satisfying the requested runtime services. Its options name `bootstrap`, `cwd`, `plugins`, `config`, `configSources`, `overrides`, `logger`, `renderer`, `interaction`, `telemetry`, `cacheRoot`, `installSignalHandlers`, and optional `scratch` acquisition (§21).
+`makeLandoRuntime(options)` returns one scoped Layer satisfying the requested runtime services. Its options name `bootstrap`, `cwd`, `plugins`, `config`, `configSources`, `overrides`, `logger`, `renderer`, `interaction`, `projectHostApproval`, `telemetry`, `cacheRoot`, `installSignalHandlers`, and optional `scratch` acquisition (§21).
 
 Required behavior:
 
@@ -64,6 +64,7 @@ Required behavior:
 - Bootstrap MUST follow §3.2 through the selected level and emit the same lifecycle events as the CLI. Both runtime factories guarantee only the services shared by every possible selection when the tier is dynamic.
 - The outer `Scope` owns all runtime resources and teardown.
 - Host overrides MAY replace only §4 pluggable abstractions and take precedence over defaults.
+- An embedder MAY provide `projectHostApproval` to review host access (§7.9). The callback receives the canonical project root and the covered item locations. It may return a boolean or a promise of a boolean. Only `true` grants approval for the reviewed content.
 - Scratch bootstrap MUST construct scratch services against the already acquired host overrides. A routed scratch MUST use the same selected `RouterService` instance for global-consumer admission, publication, and withdrawal on destroy or failed acquisition. The runtime MUST NOT reacquire the host router layer for the scratch tier.
 - Library defaults are `bootstrap: app`, `silent` logging, `json` rendering, non-interactive prompts, host-provided plugins only, telemetry enabled unless disabled, and no signal handlers. App bootstrap requires an authoritative cwd. Unanswered non-interactive prompts fail fast (§8.10.3).
 

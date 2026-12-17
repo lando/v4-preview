@@ -290,6 +290,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
         lookupKey: toolingLookupKey,
         bracketService: compiled.bracketService,
         invocations,
+        authorizeHost: compiled.authorizeHost,
         requiresProvider: usesContainer,
         ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),
         redactionTokens,

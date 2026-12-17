@@ -1,4 +1,5 @@
-import type { PromptAnswer, RecipePrompt } from "@lando/sdk/schema";
+import { choiceLabel } from "@lando/scaffold/prompt-validation";
+import type { PromptAnswer, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import {
   composerChoicesForPhp,
   phpComposerIncompatibleRemediation,
@@ -12,7 +13,16 @@ import {
   resolveSupplied,
   validationFail,
 } from "./answer-resolution.ts";
-import type { PromptChrome, PromptDriver } from "./driver";
+import {
+  PromptCancelledError,
+  type PromptChrome,
+  type PromptDriver,
+  type PromptDriverMode,
+  type PromptDriverSession,
+  PromptGoBackError,
+  type PromptStepContext,
+  type PromptStepSummaryItem,
+} from "./driver";
 import { type EditorRunner, createDefaultEditorRunner } from "./editor-command";
 import { runInteractivePrompt } from "./interactive.ts";
 import type { PromptIO } from "./io";
@@ -30,6 +40,10 @@ export interface CollectPromptsOptions {
   readonly interactiveDriver?: PromptDriver;
   readonly editorRunner?: EditorRunner;
   readonly chrome?: Readonly<Record<string, PromptChrome>>;
+  readonly header?: string;
+  readonly context?: ReadonlyArray<PromptStepSummaryItem>;
+  /** Mark `confirm` prompts in this batch as contextual confirmations (`mode: "confirm"`). */
+  readonly contextualConfirm?: boolean;
 }
 
 const applyPhpComposerCompat = (
@@ -50,10 +64,16 @@ const applyPhpComposerCompat = (
   return effectivePrompt;
 };
 
+const promptMode = (prompt: RecipePrompt, contextualConfirm: boolean | undefined): PromptDriverMode => {
+  if (contextualConfirm === true && prompt.type === "confirm") return "confirm";
+  if (prompt.validate?.items !== undefined) return "manual-choice";
+  return "normal";
+};
+
 /**
  * The driver for every question of the batch, or none. The driver and line input each read stdin,
- * so a batch that line input must ask in part (a declined type, or a select or confirm that may be
- * left unanswered) is asked through line input as a whole.
+ * so a batch that line input must ask in part (a declined type/mode, or an omittable select/confirm
+ * on a driver without omission support) is asked through line input as a whole.
  */
 const batchDriver = (options: CollectPromptsOptions, asks: boolean): PromptDriver | undefined => {
   const driver = options.interactiveDriver;
@@ -65,10 +85,56 @@ const batchDriver = (options: CollectPromptsOptions, asks: boolean): PromptDrive
   );
   const lineOnly = asked.some(
     (prompt) =>
-      driver.declines?.(prompt.type) === true ||
-      (canOmitAnswer(prompt) && (prompt.type === "select" || prompt.type === "confirm")),
+      driver.declines?.(prompt.type, promptMode(prompt, options.contextualConfirm)) === true ||
+      (driver.supportsOmission !== true &&
+        canOmitAnswer(prompt) &&
+        (prompt.type === "select" || prompt.type === "confirm")),
   );
   return lineOnly ? undefined : driver;
+};
+
+const choiceValue = (choice: RecipePromptChoice): string | number | boolean =>
+  typeof choice === "object" ? choice.value : choice;
+
+const summaryLabelFor = (prompt: RecipePrompt): string => {
+  const compact = prompt.message
+    .replace(/\s*\([^)]*\)\s*$/u, "")
+    .replace(/\?$/u, "")
+    .trim();
+  return compact === "" ? prompt.name : compact;
+};
+
+const labelForChoiceValue = (
+  choices: ReadonlyArray<RecipePromptChoice> | undefined,
+  value: unknown,
+): string => {
+  const match = choices?.find((choice) => choiceValue(choice) === value);
+  return match === undefined ? String(value) : choiceLabel(match);
+};
+
+const formatAnswerSummary = (prompt: RecipePrompt, answer: PromptAnswer | undefined): string => {
+  if (answer === undefined) return "Skipped";
+  if (prompt.type === "confirm") return answer === true ? "Yes" : "No";
+  if (prompt.type === "select") return labelForChoiceValue(prompt.choices, answer);
+  if (prompt.type === "multiselect" && Array.isArray(answer)) {
+    return answer.length === 0
+      ? "None"
+      : answer.map((item) => labelForChoiceValue(prompt.choices, item)).join(", ");
+  }
+  return String(answer);
+};
+
+const rawSeedForAnswer = (answer: PromptAnswer | undefined): string | undefined => {
+  if (answer === undefined) return undefined;
+  return Array.isArray(answer) ? answer.map(String).join(",") : String(answer);
+};
+
+const usablePreviousSeed = (prompt: RecipePrompt, seed: string | undefined): string | undefined => {
+  if (seed === undefined || prompt.type !== "select" || prompt.choices === undefined) return seed;
+  const valid = prompt.choices.some(
+    (choice) => String(choiceValue(choice)) === seed || choiceLabel(choice) === seed,
+  );
+  return valid ? seed : undefined;
 };
 
 export const collectPrompts = async (options: CollectPromptsOptions): Promise<PromptAnswers> => {
@@ -76,31 +142,137 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
   const interactive = !nonInteractive && io !== undefined;
   const editorRunner = options.editorRunner ?? createDefaultEditorRunner();
   const driver = batchDriver(options, interactive && !yes);
+  const interactiveIndices =
+    interactive && !yes
+      ? prompts.flatMap((prompt, index) => (Object.hasOwn(answers, prompt.name) ? [] : [index]))
+      : [];
+  const interactivePosition = new Map(
+    interactiveIndices.map((promptIndex, position) => [promptIndex, position + 1]),
+  );
+  const showWizardStep =
+    driver !== undefined &&
+    (interactiveIndices.length > 1 || options.header !== undefined || (options.context?.length ?? 0) > 0);
+
+  let activeSession: PromptDriverSession | undefined;
+  let driverDisabled = false;
+  const closeSession = async (): Promise<void> => {
+    if (activeSession === undefined) return;
+    const session = activeSession;
+    activeSession = undefined;
+    await session.close();
+  };
+  const stepDriver: PromptDriver | undefined =
+    driver === undefined
+      ? undefined
+      : {
+          ...(driver.declines === undefined ? {} : { declines: driver.declines }),
+          ...(driver.supportsOmission === true ? { supportsOmission: true } : {}),
+          readRaw: async (request, signal) => {
+            if (driverDisabled) throw new Error("Prompt driver disabled for the remainder of this batch.");
+            try {
+              if (driver.openSession === undefined) {
+                return await driver.readRaw(request, signal);
+              }
+              activeSession ??= await driver.openSession(signal);
+              return await activeSession.readRaw(request, signal);
+            } catch (cause) {
+              if (!(cause instanceof PromptGoBackError) && !(cause instanceof PromptCancelledError)) {
+                // Once line input reads stdin for this batch, do not reopen the driver on later steps.
+                driverDisabled = true;
+                await closeSession().catch(() => undefined);
+              }
+              throw cause;
+            }
+          },
+        };
+
   const resolved = new Map<string, PromptAnswer>();
-  for (const prompt of prompts) {
-    const supplied = Object.hasOwn(answers, prompt.name) ? answers[prompt.name] : undefined;
-    const effectivePrompt = applyPhpComposerCompat(prompt, supplied, resolved.get("php"));
-    if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) continue;
-    if (supplied !== undefined) {
-      resolved.set(effectivePrompt.name, await resolveSupplied(effectivePrompt, supplied, cwd));
-      continue;
-    }
-    const def = promptDefaultRaw(effectivePrompt);
-    if (yes || !interactive || io === undefined) {
-      if (def.hasDefault) {
-        resolved.set(effectivePrompt.name, await resolveDefault(effectivePrompt, def.raw, cwd));
+  const visitedOrder: number[] = [];
+  const previousSeeds = new Map<string, string | undefined>();
+  const summaryByIndex = new Map<number, PromptStepSummaryItem>();
+  let cursor = 0;
+
+  try {
+    while (cursor < prompts.length) {
+      const prompt = prompts[cursor] as RecipePrompt;
+      const supplied = Object.hasOwn(answers, prompt.name) ? answers[prompt.name] : undefined;
+      const effectivePrompt = applyPhpComposerCompat(prompt, supplied, resolved.get("php"));
+      if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) {
+        cursor += 1;
         continue;
       }
-      throw missingAnswer(effectivePrompt);
+      if (supplied !== undefined) {
+        resolved.set(effectivePrompt.name, await resolveSupplied(effectivePrompt, supplied, cwd));
+        cursor += 1;
+        continue;
+      }
+      const def = promptDefaultRaw(effectivePrompt);
+      if (yes || !interactive || io === undefined) {
+        if (def.hasDefault) {
+          resolved.set(effectivePrompt.name, await resolveDefault(effectivePrompt, def.raw, cwd));
+          cursor += 1;
+          continue;
+        }
+        throw missingAnswer(effectivePrompt);
+      }
+
+      if (effectivePrompt.type === "editor" && io.isTTY) {
+        await closeSession();
+      }
+      const position = interactivePosition.get(cursor) ?? 1;
+      const step: PromptStepContext | undefined = !showWizardStep
+        ? undefined
+        : {
+            index: position,
+            total: Math.max(interactiveIndices.length, position),
+            canGoBack: visitedOrder.length > 0,
+            ...(options.header === undefined ? {} : { header: options.header }),
+            summary: [
+              ...(options.context ?? []),
+              ...visitedOrder.flatMap((idx) => {
+                const item = summaryByIndex.get(idx);
+                return item === undefined ? [] : [item];
+              }),
+            ],
+          };
+      const initialRaw = usablePreviousSeed(effectivePrompt, previousSeeds.get(effectivePrompt.name));
+      const mode = promptMode(effectivePrompt, options.contextualConfirm);
+      try {
+        const answer = await runInteractivePrompt(effectivePrompt, {
+          io,
+          cwd,
+          driver: driverDisabled ? undefined : stepDriver,
+          editorRunner,
+          chrome: options.chrome?.[effectivePrompt.name],
+          mode,
+          ...(initialRaw === undefined ? {} : { initialRaw }),
+          ...(step === undefined ? {} : { step }),
+        });
+        if (answer !== undefined) resolved.set(effectivePrompt.name, answer);
+        else resolved.delete(effectivePrompt.name);
+        if (effectivePrompt.type !== "secret") {
+          previousSeeds.set(effectivePrompt.name, rawSeedForAnswer(answer));
+          summaryByIndex.set(cursor, {
+            label: summaryLabelFor(effectivePrompt),
+            value: formatAnswerSummary(effectivePrompt, answer),
+          });
+        }
+        visitedOrder.push(cursor);
+        cursor += 1;
+      } catch (cause) {
+        if (!(cause instanceof PromptGoBackError)) throw cause;
+        const backTo = visitedOrder.pop();
+        if (backTo === undefined) continue;
+        for (let idx = backTo; idx < prompts.length; idx += 1) {
+          const target = prompts[idx];
+          if (target !== undefined) resolved.delete(target.name);
+          summaryByIndex.delete(idx);
+        }
+        cursor = backTo;
+      }
     }
-    const answer = await runInteractivePrompt(effectivePrompt, {
-      io,
-      cwd,
-      driver,
-      editorRunner,
-      chrome: options.chrome?.[effectivePrompt.name],
-    });
-    if (answer !== undefined) resolved.set(effectivePrompt.name, answer);
+  } finally {
+    await closeSession();
   }
   return Object.fromEntries(resolved);
 };
