@@ -3,7 +3,8 @@ import { createHash as createNodeHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { containerHostConfigFragment } from "@lando/container-runtime/plan";
+import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
+import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
@@ -29,7 +30,7 @@ import {
   planWithCapabilities,
   testCaPem,
 } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { localCaCertificatePath } from "../../src/lifecycle/service-certificate-paths.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -235,12 +236,11 @@ test("creates a CA-injected service from the image's combined bundle, with no ho
   const root = await mkdtemp(join(tmpdir(), "lando-planner-network-create-"));
   const appRoot = join(root, "app");
   const cacheRoot = join(root, "cache");
-  const bundleBind = (bind: unknown) => String(bind).includes(":/etc/lando/certs/ca-bundle.pem");
-  const binds = (plan: AppPlan) => {
+  const bundleMounts = (plan: AppPlan) => {
     const service = plan.services[ServiceName.make("web")];
     if (service === undefined) throw new Error("expected the web service");
-    const binds = Result.getOrThrow(containerHostConfigFragment(plan, service)).Binds;
-    return Array.isArray(binds) ? binds : [];
+    expect(describeServiceCreate(plan, service, libpodLifecycleDialect).status).toBe("described");
+    return service.mounts.filter((mount) => mount.target === "/etc/lando/certs/ca-bundle.pem");
   };
 
   try {
@@ -301,8 +301,8 @@ test("creates a CA-injected service from the image's combined bundle, with no ho
     expect(built.plan.services[ServiceName.make("web")]?.environment.SSL_CERT_FILE).toBe(
       "/etc/lando/certs/ca-bundle.pem",
     );
-    expect(binds(built.plan).filter(bundleBind)).toEqual([]);
-    expect(binds(desired).filter(bundleBind)).toEqual([]);
+    expect(bundleMounts(built.plan)).toEqual([]);
+    expect(bundleMounts(desired)).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

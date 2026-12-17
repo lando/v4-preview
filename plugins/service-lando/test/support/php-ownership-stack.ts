@@ -1,13 +1,14 @@
 import { expect } from "bun:test";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import * as Registry from "@lando/engine/plugins/registry";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import * as FileSystem from "@lando/engine/services/file-system";
 import * as Planner from "@lando/engine/services/planner";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
-import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { makeTestStateStore, recordCreatedVolume } from "@lando/engine/testing/state-store";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { bringDown, bringUp, layer as providerLayer } from "@lando/provider-lando";
@@ -111,9 +112,18 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
   yield* writeFixture(root, "index.php", phpPage);
   if (fixture.dockerfile !== undefined) yield* writeFixture(root, "Dockerfile", fixture.dockerfile);
   const api = makeLiveBuildApi(socketPath);
+  const stateStore = makeTestStateStore();
+  const endpointNamespace = socketPath.startsWith("/") ? `unix://${socketPath}` : socketPath;
+  const pathsLayer = Layer.succeed(PathsService, makeLandoPaths());
   const provider = yield* RuntimeProvider.pipe(
     Effect.provide(
-      providerLayer({ platform: "linux", podmanApi: api, sanitizeAppliedPlan: stripHostProxyRunLando }),
+      providerLayer({
+        platform: "linux",
+        socketPath,
+        podmanApi: api,
+        resolveContainerHelper: (target) => resolveContainerHelper(target).pipe(Effect.provide(pathsLayer)),
+        sanitizeAppliedPlan: stripHostProxyRunLando,
+      }),
     ),
   );
   const authoredPlan = yield* planPhpFixture(
@@ -173,7 +183,15 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
     primaryService: isolatedPlan.primaryService,
   });
   evidence.phase = "start";
-  const started = yield* bringUp(plan, { api });
+  const started = yield* bringUp(plan, {
+    api,
+    endpointNamespace,
+    locateVolume: provider.locateVolume,
+    onVolumeCreated: (fact) =>
+      recordCreatedVolume(provider, plan, fact).pipe(Effect.provide(stateStore.layer)),
+    resolveContainerHelper: (target) => resolveContainerHelper(target).pipe(Effect.provide(pathsLayer)),
+    helperTarget: { os: "linux", arch: process.arch === "arm64" ? "arm64" : "x64" },
+  }).pipe(Effect.provide(stateStore.layer));
   expect(started.changed).toBe(true);
   return { plan, authoredPlan, api } satisfies PhpStack;
 });

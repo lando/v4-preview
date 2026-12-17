@@ -201,12 +201,14 @@ test.each([[], ["python-env:/app/.venv"]])(
   async (...mounts) => {
     const service = await planPython({ mounts, projectUser: "1000:1000" });
     const steps = buildStepsFor(service);
-    const uv = steps.findIndex((step) => step.id === "service-lando.python:uv");
-    const ownership = steps.findIndex((step) => step.id === "lando.storage:own-data-trees");
-    expect(ownership).toBeGreaterThan(uv);
-    expect(steps[ownership]?.command).toEqual(
-      expect.arrayContaining([expect.stringContaining("chown -R '1000:1000' '/app/.venv'")]),
-    );
+    expect(steps.some((step) => step.id === "lando.storage:own-data-trees")).toBe(false);
+    expect(
+      service.mounts.find((mount) => mount.type === "volume" && mount.target === "/app/.venv"),
+    ).toMatchObject({
+      type: "volume",
+      target: "/app/.venv",
+      initialization: { owner: "user", user: "1000:1000", mode: 0o770 },
+    });
   },
 );
 

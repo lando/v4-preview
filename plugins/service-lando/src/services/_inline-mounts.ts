@@ -20,12 +20,13 @@ export interface InlineFileMount {
 export const addInlineFileMounts = (
   ctx: Pick<ServiceFeatureContext, "addMount" | "authoredMounts" | "normalizedConfig">,
   files: ReadonlyArray<InlineFileMount>,
-): void => {
+): ReadonlyArray<string> => {
   const appMount = ctx.normalizedConfig.appMount;
   const appMountTarget =
     appMount !== undefined && appMount !== false && typeof appMount === "object"
       ? appMount.target
       : undefined;
+  const added: string[] = [];
   for (const file of files) {
     if (
       ctx.authoredMounts.some((mount) => mountTargetCovers(mount.target, file.target)) ||
@@ -39,5 +40,7 @@ export const addInlineFileMounts = (
       mode: 0o444,
       readOnly: true,
     });
+    added.push(file.target);
   }
+  return added;
 };

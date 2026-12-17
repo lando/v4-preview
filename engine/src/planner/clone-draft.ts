@@ -167,8 +167,10 @@ export const clonePlannedDraft = (
     },
     extensions: "inherit",
     storage: { replace: parentDraft.storage.map((entry) => ({ ...entry })) },
-    // The parent seeds the mounted trees shared with its clones.
-    storageOwnership: "drop",
+    // Derived `from:` workers can start cold without their source, so they inherit
+    // its storage-ownership intents. Generated companions always apply alongside
+    // their parent, which owns initialization of shared stores.
+    storageOwnership: derived === undefined ? "drop" : "inherit",
     endpoints: { replace: [] },
     dependsOn: {
       replace: [

@@ -50,6 +50,7 @@ import type {
   EphemeralRunSpec,
   EventService,
   ProviderError,
+  RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
 import { serviceProcessIntent } from "../command-supervision.ts";
@@ -140,6 +141,7 @@ import { type ShutdownIdentity, observeShutdown } from "../shutdown-observation.
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
 import { coherentVolumeOwnership, isGlobalCacheStore, volumeOwnershipLabels } from "../volume-ownership.ts";
+import { initializeFreshVolumeRoots } from "../volume-root-init.ts";
 import { waitNativeContainer } from "../wait-for-exit.ts";
 import {
   ensureAuthoredNetwork,
@@ -320,6 +322,8 @@ export interface BringUpOptions {
   readonly startFailureRemediation?: StartFailureRemediation;
   readonly resolveServiceEnvironment?: ApplyOptions["resolveServiceEnvironment"];
   readonly onVolumeCreated?: ApplyOptions["onVolumeCreated"];
+  readonly endpointNamespace?: string;
+  readonly locateVolume?: RuntimeProviderShape["locateVolume"];
   readonly platform?: HostPlatform;
   readonly daemonUrl?: string;
   readonly probeBind?: ServicePublishProbe;
@@ -338,6 +342,8 @@ interface BringUpDeps {
   readonly startExits: Map<string, DependencyExit>;
   /** Cached once per bringUp; never construct per failure/inspect line. */
   readonly redactor: ReturnType<typeof redactorFor>;
+  /** Services whose artifact image has already been ensured during this bringUp. */
+  readonly ensuredImages: Set<string>;
 }
 
 const creationEligibility = (plan: AppPlanBase, service?: ServicePlan) =>
@@ -784,8 +790,13 @@ const prepareCreateImage = (
   service: ServicePlan,
 ): Effect.Effect<PreparedCreateImage, ProviderError> =>
   Effect.gen(function* () {
-    if (service.artifact?.kind === "ref" && deps.options.ensureImage !== undefined) {
+    if (
+      service.artifact?.kind === "ref" &&
+      deps.options.ensureImage !== undefined &&
+      !deps.ensuredImages.has(service.name)
+    ) {
       yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false });
+      deps.ensuredImages.add(service.name);
     }
     return { config: yield* createImageConfig(deps, service) };
   });
@@ -1743,6 +1754,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
+    ensuredImages: new Set(),
   };
 
   const networkNames = new Set(
@@ -1809,6 +1821,23 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       createdVolumes.push(fact);
     }
   }
+  yield* initializeFreshVolumeRoots({
+    plan,
+    stores: plan.stores,
+    api,
+    ctx: options.ctx,
+    dialect: options.dialect ?? libpodLifecycleDialect,
+    ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
+    ...(options.locateVolume === undefined ? {} : { locateVolume: options.locateVolume }),
+    ...(options.resolveContainerHelper === undefined
+      ? {}
+      : { resolveContainerHelper: options.resolveContainerHelper }),
+    ...(options.helperTarget === undefined ? {} : { helperTarget: options.helperTarget }),
+    ...(options.ensureImage === undefined ? {} : { ensureImage: options.ensureImage }),
+    ensuredImages: deps.ensuredImages,
+    redactor: deps.redactor,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  });
   const startedIds = new Map<ServiceName, string>();
   const inspectedConsumers = new Map<ServiceName, InspectResult>();
   const idleJobs = new Set<ServiceName>();
@@ -2274,14 +2303,33 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
+    ensuredImages: new Set(),
   };
   const mounted = new Set(service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
-  for (const store of plan.stores) {
-    if (!mounted.has(store.name)) continue;
+  const mountedStores = plan.stores.filter((store) => mounted.has(store.name));
+  for (const store of mountedStores) {
     for (const fact of yield* ensureVolume(deps, plan, store)) {
       if (options.onVolumeCreated !== undefined) yield* options.onVolumeCreated(fact);
     }
   }
+  yield* initializeFreshVolumeRoots({
+    plan,
+    stores: mountedStores,
+    services: [service],
+    api,
+    ctx: options.ctx,
+    dialect: options.dialect ?? libpodLifecycleDialect,
+    ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
+    ...(options.locateVolume === undefined ? {} : { locateVolume: options.locateVolume }),
+    ...(options.resolveContainerHelper === undefined
+      ? {}
+      : { resolveContainerHelper: options.resolveContainerHelper }),
+    ...(options.helperTarget === undefined ? {} : { helperTarget: options.helperTarget }),
+    ...(options.ensureImage === undefined ? {} : { ensureImage: options.ensureImage }),
+    ensuredImages: deps.ensuredImages,
+    redactor: deps.redactor,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  });
   const serviceEnvironment = yield* prepareCreationEnvironment(deps, plan, service);
   const image = yield* prepareCreateImage(deps, service);
   const lowering = lowerServiceCreate(plan, service, deps.options.dialect ?? libpodLifecycleDialect, {

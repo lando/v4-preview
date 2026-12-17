@@ -15,8 +15,6 @@ import {
 import { PathsService } from "@lando/sdk/services";
 import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
-import { SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
@@ -109,7 +107,7 @@ test("an authored mount above the certificate leaf directory keeps certificate l
   expect(service.environment.LANDO_SERVICE_KEY).toBe("/etc/lando/certs/leaf/web.key");
 });
 
-test("#2461 prepares authored storage and the nested app bind's parents in the image", async () => {
+test("#2461 records fresh-volume root initialization for authored storage and nested app bind parents", async () => {
   const app = await plan(
     {
       type: "php:8.4",
@@ -121,19 +119,17 @@ test("#2461 prepares authored storage and the nested app bind's parents in the i
     false,
     true,
   );
-  expect(web(app).extensions[SERVICE_FEATURES_EXTENSION_KEY]).toMatchObject({
-    buildSteps: expect.arrayContaining([
-      {
-        id: DATA_TREE_OWNERSHIP_STEP_ID,
-        user: "root",
-        phase: "build",
-        command: [
-          "sh",
-          "-c",
-          "set -eu; mkdir -p '/var/www'; chown -R 'www-data' '/var/www'; chmod 0755 '/var/www'; mkdir -p '/app' '/app/web/modules/custom'; chown -R '33:33' '/app'; chmod 0775 '/app'",
-        ],
-      },
-    ]),
+  const mounts = web(app).mounts;
+  expect(mounts.find((mount) => mount.type === "volume" && mount.target === "/var/www")).toMatchObject({
+    initialization: { owner: "user", user: "www-data", mode: 0o755 },
+  });
+  expect(mounts.find((mount) => mount.type === "volume" && mount.target === "/app")).toMatchObject({
+    initialization: {
+      owner: "user",
+      user: "33:33",
+      mode: 0o775,
+      mountParents: ["/app/web/modules/custom"],
+    },
   });
 });
 
@@ -245,6 +241,7 @@ test("every authored bind can create exclude shadows", async () => {
       target: "/packages/vendor",
       readOnly: false,
       origin: "derived",
+      initialization: { owner: "user", mode: 0o755 },
     },
     {
       type: "bind",

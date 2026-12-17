@@ -13,7 +13,6 @@ import {
 import { PathsService, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -90,18 +89,15 @@ describe("AppPlanner home persistence and host reachability", () => {
         user: "elasticsearch",
       });
       expect(
-        serviceFeatureBuildSteps(search?.extensions ?? {}).find(
-          (step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID,
+        search?.mounts.find(
+          (mount) => mount.type === "volume" && mount.target === "/usr/share/elasticsearch",
         ),
       ).toMatchObject({
-        user: "root",
-        phase: "build",
-        command: [
-          "sh",
-          "-c",
-          "set -eu; mkdir -p '/usr/share/elasticsearch'; chown -R 'elasticsearch' '/usr/share/elasticsearch'; chmod 0755 '/usr/share/elasticsearch'",
-        ],
+        initialization: { owner: "user", user: "elasticsearch", mode: 0o755 },
       });
+      expect(
+        serviceFeatureBuildSteps(search?.extensions ?? {}).filter((step) => step.phase === "build"),
+      ).toEqual([]);
     });
   });
   test.each([
@@ -115,19 +111,12 @@ describe("AppPlanner home persistence and host reachability", () => {
       const result = await plan(appRoot, landofile({ web: { type } }));
       const web = result.services[ServiceName.make("web")];
       expect(web?.home).toMatchObject({ state: "persisted", target, user });
-      expect(
-        serviceFeatureBuildSteps(web?.extensions ?? {}).find(
-          (step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID,
-        ),
-      ).toMatchObject({
-        user: "root",
-        phase: "build",
-        command: [
-          "sh",
-          "-c",
-          `set -eu; mkdir -p '${target}'; chown -R '${user}' '${target}'; chmod 0755 '${target}'`,
-        ],
+      expect(web?.mounts.find((mount) => mount.type === "volume" && mount.target === target)).toMatchObject({
+        initialization: { owner: "user", user, mode: 0o755 },
       });
+      expect(
+        serviceFeatureBuildSteps(web?.extensions ?? {}).filter((step) => step.phase === "build"),
+      ).toEqual([]);
       expect(
         web?.mounts.some((mount) => mount.target === (user === "mssql" ? "/var/opt/mssql" : "/var/solr")),
       ).toBe(true);
@@ -144,11 +133,9 @@ describe("AppPlanner home persistence and host reachability", () => {
         const web = result.services[ServiceName.make("web")];
         expect(web?.user).toBe("root");
         expect(web?.home).toMatchObject({ state: "persisted", target: "/root", user: "root" });
-        expect(
-          serviceFeatureBuildSteps(web?.extensions ?? {}).some(
-            (step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID,
-          ),
-        ).toBe(false);
+        const homeMount = web?.mounts.find((mount) => mount.type === "volume" && mount.target === "/root");
+        expect(homeMount).toBeDefined();
+        expect(homeMount?.type === "volume" ? homeMount.initialization : undefined).toBeUndefined();
       });
     },
   );
@@ -168,10 +155,8 @@ describe("AppPlanner home persistence and host reachability", () => {
         expect(web?.home).toEqual({ state: "unknown", reason: "undeclared-user", user: "varnish" });
         expect(web?.mounts.some((mount) => mount.target === "/nonexistent")).toBe(false);
         expect(
-          serviceFeatureBuildSteps(web?.extensions ?? {}).some(
-            (step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID,
-          ),
-        ).toBe(false);
+          serviceFeatureBuildSteps(web?.extensions ?? {}).filter((step) => step.phase === "build"),
+        ).toEqual([]);
       });
     },
   );
@@ -216,14 +201,10 @@ describe("AppPlanner home persistence and host reachability", () => {
       const web = result.services[ServiceName.make("web")];
       expect(web?.home).toMatchObject({ state: "persisted", user: "node", target: "/home/node" });
       expect(
-        serviceFeatureBuildSteps(web?.extensions ?? {}).find(
-          (step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID,
-        )?.command,
-      ).toEqual([
-        "sh",
-        "-c",
-        "set -eu; mkdir -p '/home/node'; chown -R 'node' '/home/node'; chmod 0755 '/home/node'",
-      ]);
+        web?.mounts.find((mount) => mount.type === "volume" && mount.target === "/home/node"),
+      ).toMatchObject({
+        initialization: { owner: "user", user: "node", mode: 0o755 },
+      });
     });
   });
   test.each([
@@ -240,17 +221,14 @@ describe("AppPlanner home persistence and host reachability", () => {
         const store = homeStoreName(result.slug, "web", user);
         expect(web?.home).toEqual({ state: "persisted", target, store, user });
         expect(result.stores).toContainEqual({ name: store, scope: "service", kind: "data" });
-        const step = serviceFeatureBuildSteps(web?.extensions ?? {}).find(
-          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
-        );
+        const mount = web?.mounts.find((entry) => entry.type === "volume" && entry.target === target);
         if (prepared) {
-          expect(step).toMatchObject({ user: "root", phase: "build" });
-          expect(step?.command).toEqual([
-            "sh",
-            "-c",
-            "set -eu; mkdir -p '/var/www'; chown -R 'www-data' '/var/www'; chmod 0755 '/var/www'",
-          ]);
-        } else expect(step).toBeUndefined();
+          expect(mount).toMatchObject({
+            initialization: { owner: "user", user, mode: 0o755 },
+          });
+        } else {
+          expect(mount?.type === "volume" ? mount.initialization : undefined).toBeUndefined();
+        }
       });
     },
   );
@@ -269,43 +247,51 @@ describe("AppPlanner home persistence and host reachability", () => {
       );
       const web = result.services[ServiceName.make("web")];
       expect(web?.home?.state).toBe(overrides.home === false ? "disabled" : "authored");
-      expect(
-        serviceFeatureBuildSteps(web?.extensions ?? {}).some(
-          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
-        ),
-      ).toBe(false);
+      const mount = web?.mounts.find((entry) => entry.type === "volume" && entry.target === "/var/www");
+      expect(mount?.type === "volume" ? mount.initialization : undefined).toBeUndefined();
     });
   });
 
-  test("a feature-seeded cache alone does not require an ownership build", async () => {
+  test("a feature-seeded cache and prepared home do not require an artifact build", async () => {
     await withAppRoot(async (appRoot) => {
-      const result = await plan(appRoot, landofile({ web: { type: "node:22" } }), {
+      const result = await plan(
+        appRoot,
+        landofile({ web: { type: "node:22" }, search: { type: "solr:9" } }),
+        {
+          ...capabilities,
+          artifactBuild: false,
+        },
+      );
+      const web = result.services[ServiceName.make("web")];
+      const search = result.services[ServiceName.make("search")];
+      expect(
+        serviceFeatureBuildSteps(web?.extensions ?? {}).filter((step) => step.phase === "build"),
+      ).toEqual([]);
+      expect(
+        serviceFeatureBuildSteps(search?.extensions ?? {}).filter((step) => step.phase === "build"),
+      ).toEqual([]);
+      expect(
+        web?.mounts.find((mount) => mount.type === "volume" && mount.target === "/var/lib/lando/node-cache"),
+      ).toMatchObject({ initialization: { owner: "each-writer" } });
+      expect(
+        search?.mounts.find((mount) => mount.type === "volume" && mount.target === "/home/solr"),
+      ).toMatchObject({ initialization: { owner: "user", user: "solr", mode: 0o755 } });
+    });
+  });
+
+  test("allows prepared-home planning on a stock unbuilt type when the provider cannot build artifacts", async () => {
+    await withAppRoot(async (appRoot) => {
+      const result = await plan(appRoot, landofile({ search: { type: "elasticsearch:8" } }), {
         ...capabilities,
         artifactBuild: false,
       });
-      const web = result.services[ServiceName.make("web")];
+      const search = result.services[ServiceName.make("search")];
+      expect(search?.artifact?.kind).toBe("ref");
       expect(
-        serviceFeatureBuildSteps(web?.extensions ?? {}).some(
-          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
+        search?.mounts.find(
+          (mount) => mount.type === "volume" && mount.target === "/usr/share/elasticsearch",
         ),
-      ).toBe(false);
-    });
-  });
-
-  test("rejects prepared-home planning when the provider cannot build artifacts", async () => {
-    await withAppRoot(async (appRoot) => {
-      const result = await Effect.runPromiseExit(
-        planEffect(appRoot, landofile({ web: { type: "php:8.3", user: "www-data" } }), {
-          ...capabilities,
-          artifactBuild: false,
-        }),
-      );
-      expect(Exit.isFailure(result)).toBe(true);
-      if (Exit.isFailure(result))
-        expect(Option.getOrThrow(Cause.findErrorOption(result.cause))).toMatchObject({
-          _tag: "CapabilityError",
-          capability: "artifactBuild",
-        });
+      ).toMatchObject({ initialization: { owner: "user", user: "elasticsearch", mode: 0o755 } });
     });
   });
 

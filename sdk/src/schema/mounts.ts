@@ -69,6 +69,41 @@ export const BindMountPlan = Schema.Struct({
 });
 export type BindMountPlan = typeof BindMountPlan.Type;
 
+/**
+ * Fresh-volume root ownership and permission intent applied once by the
+ * provider when a Lando-created volume is fresh.
+ */
+export const VolumeRootInitialization = Schema.Union([
+  Schema.Struct({
+    owner: Schema.Literal("each-writer").annotate({
+      description: "Initialize the root as 0:0 mode 1777 so every writer creates its own subdirectory.",
+    }),
+  }),
+  Schema.Struct({
+    owner: Schema.Literal("user").annotate({
+      description:
+        "Give the fresh volume tree to a container user (explicit when `user` is set, otherwise the service container's effective non-root process identity).",
+    }),
+    user: Schema.optionalKey(Schema.NonEmptyString).annotate({
+      description:
+        "Explicit container user name or numeric uid[:gid] principal. When omitted, the provider resolves the service container's effective user (and skips root services).",
+    }),
+    mode: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o7777 })).annotate({
+      description:
+        "POSIX permission bits applied to the volume root directory (for example 0770, 0775, or 0755).",
+    }),
+    mountParents: Schema.optionalKey(Schema.Array(PortablePath)).annotate({
+      description:
+        "Canonical parent directories of nested mounts strictly below this volume target, created before ownership is applied.",
+    }),
+  }),
+]).annotate({
+  identifier: "VolumeRootInitialization",
+  description:
+    "Fresh-volume root ownership and permission intent applied once by the provider when a Lando-created volume is fresh.",
+});
+export type VolumeRootInitialization = typeof VolumeRootInitialization.Type;
+
 /** A named data store mounted into the container. */
 export const VolumeMountPlan = Schema.Struct({
   type: Schema.Literal("volume").annotate({ description: "Mount kind." }),
@@ -77,6 +112,10 @@ export const VolumeMountPlan = Schema.Struct({
   readOnly: Schema.Boolean.annotate({ description: "Whether the container sees the mount read-only." }),
   subpath: Schema.optionalKey(Schema.String).annotate({
     description: "Path within the data store to mount instead of its root.",
+  }),
+  initialization: Schema.optionalKey(VolumeRootInitialization).annotate({
+    description:
+      "Fresh-volume root ownership and permission intent applied once by the provider on creation.",
   }),
   origin: originField,
 });

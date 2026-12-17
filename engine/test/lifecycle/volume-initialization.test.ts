@@ -376,3 +376,43 @@ test("retiring a verified scratch deletion removes that generation and ignores k
   ).toBe(false);
   expect((await Effect.runPromise(next.read))?.identity.generation).toBe("two");
 });
+
+test("recordCreatedVolume persists verified creation receipts for global cache stores", async () => {
+  const stateStore = makeTestStateStore();
+  const cacheIdentity: VolumeIdentity = {
+    coordinationKey: "daemon/lando-cache-node-packages",
+    nativeName: "lando-cache-node-packages",
+    generation: "cache-gen-1",
+    ownerRoot: AbsolutePath.make("/.lando/global-cache"),
+    origin: "created",
+  };
+  const cachePlan: AppPlan = makeAppPlanFixture({
+    ...plan,
+    stores: [
+      ...plan.stores,
+      { name: cacheIdentity.nativeName, scope: "global", kind: "cache", key: "node-packages" },
+    ],
+  });
+  const provider = {
+    id: "test",
+    locateVolume: (ref: VolumeRef) =>
+      Effect.succeed({
+        coordinationKey:
+          ref.store === cacheIdentity.nativeName ? cacheIdentity.coordinationKey : `daemon/${ref.store}`,
+        nativeName: ref.store,
+        identity: ref.store === cacheIdentity.nativeName ? cacheIdentity : identity,
+      }),
+  };
+
+  await Effect.runPromise(
+    recordCreatedVolume(provider, cachePlan, cacheIdentity).pipe(
+      Effect.provideService(StateStore, stateStore.service),
+    ),
+  );
+
+  const handle = await Effect.runPromise(volumeInitialization(stateStore.service, cacheIdentity));
+  const record = await Effect.runPromise(handle.read);
+  expect(record?.identity).toEqual(cacheIdentity);
+  expect(record?.state._tag).toBe("fresh");
+  expect(record?.root).toBe("pending");
+});

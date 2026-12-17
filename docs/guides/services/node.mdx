@@ -540,9 +540,12 @@ before the service's `command` can; see
 ### Share package downloads across apps
 
 Stock Node services share the `lando-cache-node-packages` volume on the same
-provider by default. Apps can reuse npm downloads or pnpm store files when
-the commands run with the same container UID and the same mapping of container
-UIDs to host UIDs. An install may still need network access.
+provider by default. Lando mounts the cache loader read-only and initializes the
+fresh cache volume before starting the service, so stock Node runs its published
+image without an image build unless you add `build.artifact` steps or a package
+manager install. Apps can reuse npm downloads or pnpm store files when the
+commands run with the same container UID and the same mapping of container UIDs
+to host UIDs. An install may still need network access.
 
 Lando gives each UID and mapping its own folder under `/var/lib/lando/node-cache`
 for npm and the pnpm release Lando installed. To see the folder npm uses,
@@ -618,14 +621,14 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
     <Hidden reason="A project user in its own user namespace gets its own cache folder and leaves the cache open to every other writer">
       <Step name="project-user-app">
         <UseFixture name="node-cache-keep-id" />
-        <Run command="lando start" />
+        <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "app") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced\n" }} />
         <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
         <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
       </Step>
     </Hidden>
     <Step name="first-app-downloads">
       <UseFixture name="node-cache-first" />
-      <Run command="lando start" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "app") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced\n" }} />
       <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: '"store":"lando-cache-node-packages"(?=[^\\]]*"role":"cache")[^\\]]*\\][^}]*"presence":"present"' } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: '\\{(?=[^}]*"source":"lando-cache-node-packages")(?=[^}]*"target":"/var/lib/lando/node-cache")(?=[^}]*"readOnly":false)[^}]*"observation":"present"' } }} />
       <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />

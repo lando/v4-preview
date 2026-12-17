@@ -761,7 +761,7 @@ Plain `lando info` doesn't build this view. With `--create-config`, info still m
       <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.healthcheck | "\\(.source) \\(.interval.seconds) \\(.interval.nanoseconds)"'`} expect={{ stdout: { regex: "^\\s*plan 1[.]001 1001000000\\s*$" } }} />
       <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.ports[0] | "\\(.bindAddress) \\(.containerPort) \\(.hostPort)"'`} expect={{ stdout: { regex: "^\\s*::1 3000 assigned-at-start\\s*$" } }} />
       <Verify command={`lando info --create-config --jq '[.result.services[0].createConfig.environment[] | select(.name == "GREETING" or .name == "API_TOKEN") | "\\(.name)=\\(.kind)"] | join(",")'`} expect={{ stdout: { regex: "^\\s*API_TOKEN=secret,GREETING=literal\\s*$" } }} />
-      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.completedAtStart | join(",")'`} expect={{ stdout: { regex: "^\\s*image-entrypoint,environment-values,helper-bind,assigned-host-ports\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.completedAtStart | join(",")'`} expect={{ stdout: { regex: "^\\s*image-entrypoint,environment-values,helper-bind,assigned-host-ports,private-file-copies\\s*$" } }} />
     </Step>
     <Hidden reason="Values never reach the view, and plain info does not build it">
       <Step name="values-and-default">

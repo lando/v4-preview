@@ -2,11 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, type VolumeIdentity, type VolumeInitializationRecord } from "@lando/sdk/schema";
-import { StateStore, type StateStoreShape } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { AbsolutePath, type VolumeIdentity, VolumeInitializationRecord } from "@lando/sdk/schema";
+import { StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 import * as StateStoreLayer from "../src/service.ts";
-import { planVolumeInitializationWrite, volumeInitialization } from "../src/volume-initialization.ts";
+import {
+  planVolumeInitializationWrite,
+  planVolumeRootInitializationWrite,
+  readVolumeInitialization,
+  volumeInitialization,
+  volumeNeedsRootInitialization,
+} from "../src/volume-initialization.ts";
 
 const identity: VolumeIdentity = {
   coordinationKey: "socket/data",
@@ -181,4 +187,100 @@ test("retire refuses a replacement generation at the same coordination key", () 
     expect(await Effect.runPromise(next.recordCreation)).toBe(true);
     expect(await Effect.runPromise(original.retire)).toBe(false);
     expect((await Effect.runPromise(next.read))?.identity.generation).toBe("two");
+  }));
+
+test("root initialization retries interruption and failure, settles once initialized, and keeps data seeding fresh", () =>
+  isolated(async (store) => {
+    const state = await Effect.runPromise(volumeInitialization(store, identity));
+    expect(await Effect.runPromise(state.recordCreation)).toBe(true);
+    const created = await Effect.runPromise(state.read);
+    expect(created).toEqual({ identity, state: { _tag: "fresh" }, root: "pending" });
+    expect(volumeNeedsRootInitialization(created, identity)).toBe(true);
+
+    // Begin -> interrupted (stays in-progress) -> retry begin succeeds
+    expect(await Effect.runPromise(state.beginRoot)).toBe(true);
+    expect((await Effect.runPromise(state.read))?.root).toBe("in-progress");
+    expect(await Effect.runPromise(state.beginRoot)).toBe(true);
+
+    // Fail -> retry begin -> finish
+    expect(await Effect.runPromise(state.failRoot)).toBe(true);
+    expect((await Effect.runPromise(state.read))?.root).toBe("failed");
+    expect(volumeNeedsRootInitialization(await Effect.runPromise(state.read), identity)).toBe(true);
+    expect(await Effect.runPromise(state.beginRoot)).toBe(true);
+    expect(await Effect.runPromise(state.finishRoot)).toBe(true);
+
+    // Settled: root cannot be re-initialized, and data seeding stays fresh for db:seed
+    const settled = await Effect.runPromise(state.read);
+    expect(settled).toEqual({ identity, state: { _tag: "fresh" }, root: "initialized" });
+    expect(volumeNeedsRootInitialization(settled, identity)).toBe(false);
+    expect(await Effect.runPromise(state.beginRoot)).toBe(false);
+    expect(await Effect.runPromise(state.finishRoot)).toBe(true);
+    expect(await Effect.runPromise(state.begin("db-seed"))).toBe(true);
+    expect(await Effect.runPromise(state.finish({ operationId: "db-seed", outcome: "seeded" }))).toBe(true);
+    expect(await Effect.runPromise(state.read)).toEqual({
+      identity,
+      state: { _tag: "seeded", operationId: "db-seed" },
+      root: "initialized",
+    });
+  }));
+
+test("skipRoot settles pending, in-progress, and failed volumes without allowing later root initialization", () =>
+  isolated(async (store) => {
+    const state = await Effect.runPromise(volumeInitialization(store, identity));
+    await Effect.runPromise(state.recordCreation);
+    expect(await Effect.runPromise(state.skipRoot)).toBe(true);
+    expect((await Effect.runPromise(state.read))?.root).toBe("initialized");
+    expect(await Effect.runPromise(state.skipRoot)).toBe(true);
+    expect(await Effect.runPromise(state.beginRoot)).toBe(false);
+
+    const failedId = {
+      ...identity,
+      coordinationKey: '["endpoint:unix:///run/podman.sock","lando-demo--failed-skip"]',
+      nativeName: "lando-demo--failed-skip",
+      generation: "gen-failed-skip",
+    };
+    const failedState = await Effect.runPromise(volumeInitialization(store, failedId));
+    await Effect.runPromise(failedState.recordCreation);
+    expect(await Effect.runPromise(failedState.beginRoot)).toBe(true);
+    expect(await Effect.runPromise(failedState.failRoot)).toBe(true);
+    expect(await Effect.runPromise(failedState.skipRoot)).toBe(true);
+    expect((await Effect.runPromise(failedState.read))?.root).toBe("initialized");
+
+    const inProgressId = {
+      ...identity,
+      coordinationKey: '["endpoint:unix:///run/podman.sock","lando-demo--inprogress-skip"]',
+      nativeName: "lando-demo--inprogress-skip",
+      generation: "gen-inprogress-skip",
+    };
+    const inProgressState = await Effect.runPromise(volumeInitialization(store, inProgressId));
+    await Effect.runPromise(inProgressState.recordCreation);
+    expect(await Effect.runPromise(inProgressState.beginRoot)).toBe(true);
+    expect(await Effect.runPromise(inProgressState.skipRoot)).toBe(true);
+    expect((await Effect.runPromise(inProgressState.read))?.root).toBe("initialized");
+  }));
+
+test("v1 receipt without root migrates as already initialized and refuses root re-ownership", () =>
+  isolated(async (store) => {
+    const v1Bucket = await Effect.runPromise(
+      store.open({
+        root: "userData",
+        namespace: "volume-initialization",
+        key: `${physicalVolumeLockKey(identity.coordinationKey)}.json`,
+        schema: Schema.NullOr(VolumeInitializationRecord),
+        version: 1,
+        lock: "advisory",
+        onCorrupt: "fail",
+      }),
+    );
+    await Effect.runPromise(v1Bucket.set({ identity, state: { _tag: "fresh" } }));
+
+    const migrated = await Effect.runPromise(readVolumeInitialization(store, identity.coordinationKey));
+    expect(migrated).toEqual({ identity, state: { _tag: "fresh" } });
+    expect(volumeNeedsRootInitialization(migrated, identity)).toBe(false);
+    const state = await Effect.runPromise(volumeInitialization(store, identity));
+    expect(await Effect.runPromise(state.beginRoot)).toBe(false);
+    expect(planVolumeRootInitializationWrite(migrated, identity, { operation: "begin-root" })).toEqual({
+      _tag: "Keep",
+      result: false,
+    });
   }));

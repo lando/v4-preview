@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { BindMountPlan, ServiceProjectUser, TmpfsMountPlan, VolumeMountPlan } from "@lando/sdk/schema";
 import { PortablePath } from "@lando/sdk/schema";
 
-import { dataTreeOwnershipStep, projectUserVolumeTrees } from "../../src/planner/data-tree.ts";
+import { applyVolumeRootInitializations, projectUserVolumeTrees } from "../../src/planner/data-tree.ts";
 import { projectUserTmpfsMounts } from "../../src/planner/project-user.ts";
 
 const projectUser: ServiceProjectUser = { name: "www-data", uid: 33, gid: 33 };
@@ -52,7 +52,9 @@ describe("projectUserVolumeTrees", () => {
     });
 
     expect(trees).toEqual([]);
-    expect(dataTreeOwnershipStep(trees, declaredOwnership)).toBeUndefined();
+    expect(applyVolumeRootInitializations({ mounts: [cache], ownedTrees: trees, declaredOwnership })).toEqual(
+      [{ ...cache, initialization: { owner: "each-writer" } }],
+    );
   });
 
   test("seeds writable service caches with the realized project user ids", () => {
@@ -60,26 +62,29 @@ describe("projectUserVolumeTrees", () => {
       ...volume("/var/cache/packages", "lando-cache-packages"),
       origin: "service",
     } as const satisfies VolumeMountPlan;
+    const roCache: VolumeMountPlan = { ...cache, target: target("/var/cache/read-only"), readOnly: true };
+    const authoredCache: VolumeMountPlan = {
+      ...cache,
+      target: target("/var/cache/authored"),
+      origin: "authored",
+    };
+    const serviceData: VolumeMountPlan = { ...volume("/var/lib/data", "service-data"), origin: "service" };
+    const mounts = [cache, roCache, authoredCache, serviceData];
     const trees = projectUserVolumeTrees({
-      mounts: [
-        cache,
-        { ...cache, target: target("/var/cache/read-only"), readOnly: true },
-        { ...cache, target: target("/var/cache/authored"), origin: "authored" },
-        { ...volume("/var/lib/data", "service-data"), origin: "service" },
-      ],
+      mounts,
       cacheStores: new Set(["lando-cache-packages"]),
       projectUser: { name: "app", uid: 1001, gid: 1002 },
     });
 
-    expect(dataTreeOwnershipStep(trees)).toMatchObject({
-      phase: "build",
-      user: "root",
-      command: [
-        "sh",
-        "-c",
-        "set -eu; mkdir -p '/var/cache/packages'; chown -R '1001:1002' '/var/cache/packages'; chmod 0770 '/var/cache/packages'",
-      ],
-    });
+    expect(applyVolumeRootInitializations({ mounts, ownedTrees: trees })).toEqual([
+      {
+        ...cache,
+        initialization: { owner: "user", user: "1001:1002", mode: 0o770 },
+      },
+      roCache,
+      authoredCache,
+      serviceData,
+    ]);
   });
 
   test("prepares a fresh derived volume for the project user ids", () => {
@@ -92,22 +97,32 @@ describe("projectUserVolumeTrees", () => {
   });
 
   test("leaves the persisted home, authored storage, and binds alone while owning an empty shadow", () => {
+    const homeVolume = volume("/home/www-data", "lando-app--home");
+    const shadowVolume = volume("/app/vendor", "lando-app--shadow--vendor");
+    const authoredVolume = volume("/data", "lando-app--storage--data", "authored");
+    const mounts = [
+      homeVolume,
+      shadowVolume,
+      authoredVolume,
+      bind("/app", "app"),
+      bind("/data/local/source"),
+    ];
     const trees = projectUserVolumeTrees({
-      mounts: [
-        volume("/home/www-data", "lando-app--home"),
-        volume("/app/vendor", "lando-app--shadow--vendor"),
-        volume("/data", "lando-app--storage--data", "authored"),
-        bind("/app", "app"),
-        bind("/data/local/source"),
-      ],
+      mounts,
       projectUser,
       homeStore: "lando-app--home",
     });
-    expect(dataTreeOwnershipStep(trees)?.command).toEqual([
-      "sh",
-      "-c",
-      "set -eu; mkdir -p '/app/vendor'; chown -R '33:33' '/app/vendor'; chmod 0770 '/app/vendor'",
-    ]);
+    const initialized = applyVolumeRootInitializations({
+      mounts,
+      ownedTrees: trees,
+      homeStore: "lando-app--home",
+    });
+    expect(initialized.find((mount) => mount.target === "/app/vendor")).toEqual({
+      ...shadowVolume,
+      initialization: { owner: "user", user: "33:33", mode: 0o770 },
+    });
+    expect(initialized.find((mount) => mount.target === "/home/www-data")).toEqual(homeVolume);
+    expect(initialized.find((mount) => mount.target === "/data")).toEqual(authoredVolume);
   });
 
   test.each(["/app/./", "/application/project", "/app/../outside/project"])(
@@ -123,29 +138,39 @@ describe("projectUserVolumeTrees", () => {
   );
 
   test("creates only normalized, contained mount parents before chowning a derived tree", () => {
+    const shadowVolume = volume("/app/vendor", "shadow");
+    const mounts = [
+      shadowVolume,
+      bind("/app/vendor/./acme/old/../config.ini"),
+      bind("/app/vendor/acme/other.ini"),
+      bind("/app/vendor/../outside/dir/config.ini"),
+      { ...tmpfs(), target: target("/app/vendor/build's cache/tmp") },
+      volume("/app/vendor/another/cache", "cache", "authored"),
+    ];
     const trees = projectUserVolumeTrees({
-      mounts: [
-        volume("/app/vendor", "shadow"),
-        bind("/app/vendor/./acme/old/../config.ini"),
-        bind("/app/vendor/acme/other.ini"),
-        bind("/app/vendor/../outside/dir/config.ini"),
-        { ...tmpfs(), target: target("/app/vendor/build's cache/tmp") },
-        volume("/app/vendor/another/cache", "cache", "authored"),
-      ],
+      mounts,
       projectUser,
     });
-    expect(dataTreeOwnershipStep(trees)?.command).toEqual([
-      "sh",
-      "-c",
-      "set -eu; mkdir -p '/app/vendor' '/app/vendor/acme' '/app/vendor/build'\\''s cache' '/app/vendor/another'; chown -R '33:33' '/app/vendor'; chmod 0770 '/app/vendor'",
-    ]);
+    const initialized = applyVolumeRootInitializations({ mounts, ownedTrees: trees });
+    expect(initialized[0]).toEqual({
+      ...shadowVolume,
+      initialization: {
+        owner: "user",
+        user: "33:33",
+        mode: 0o770,
+        mountParents: [
+          target("/app/vendor/acme"),
+          target("/app/vendor/another"),
+          target("/app/vendor/build's cache"),
+        ],
+      },
+    });
   });
 
-  test("emits no ownership step for enclosing storage without a realized project user", () => {
-    const trees = projectUserVolumeTrees({
-      mounts: [volume("/app", "store", "authored"), bind("/app/web/main", "app")],
-    });
-    expect(dataTreeOwnershipStep(trees)).toBeUndefined();
+  test("emits no ownership intent for enclosing storage without a realized project user", () => {
+    const mounts = [volume("/app", "store", "authored"), bind("/app/web/main", "app")];
+    const trees = projectUserVolumeTrees({ mounts });
+    expect(applyVolumeRootInitializations({ mounts, ownedTrees: trees })).toEqual(mounts);
   });
 });
 

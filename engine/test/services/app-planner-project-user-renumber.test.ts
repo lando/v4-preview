@@ -7,7 +7,6 @@ import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
 import { projectUserRenumberStepId } from "../../src/planner/project-user.ts";
 import { resolveHostFacts } from "../../src/planner/service-types.ts";
@@ -84,8 +83,11 @@ describe("AppPlanner image-renumber realization", () => {
       const steps = serviceFeatureBuildSteps(web.extensions);
       expect(steps[0]?.id).toBe(projectUserRenumberStepId);
       expect(steps[0]?.user).toBe("root");
-      const ownership = steps.findIndex((step) => step.id === DATA_TREE_OWNERSHIP_STEP_ID);
-      expect(ownership).toBeGreaterThan(0);
+      expect(
+        web.mounts.find((mount) => mount.type === "volume" && mount.target === "/var/www"),
+      ).toMatchObject({
+        initialization: { owner: "user", user: "www-data", mode: 0o755 },
+      });
     });
   });
 

@@ -2,7 +2,6 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import {
-  PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
   PHP_COMPOSER_LAUNCHER_SOURCE,
   PHP_COMPOSER_PHAR,
@@ -102,7 +101,7 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
 export const PHP_COMPOSER_COMMAND = [
   "sh",
   "-ec",
-  `install -d -o 0 -g 0 -m 1777 ${PHP_COMPOSER_CACHE_TARGET}; printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
+  `printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
   "install-composer",
   PHP_COMPOSER_LAUNCHER_SOURCE,
   PHP_COMPOSER_LAUNCHER,

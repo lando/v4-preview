@@ -6,7 +6,6 @@ import { DEPENDENCY_ENVIRONMENT_EXTENSION_KEY, ServiceName, clonedServiceParent 
 import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { selectRebuildPlan } from "../../src/operations/service-selection.ts";
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { serviceFeatureBuildSteps, serviceFeatureExtension } from "../../src/planner/extensions.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
@@ -119,7 +118,6 @@ test("reuses finalized ownership, log-redirect and config build inputs without f
     const derived = app.services[worker];
     if (source === undefined || derived === undefined) throw new Error("Missing plan service");
     const steps = serviceFeatureBuildSteps(source.extensions);
-    expect(steps.map(({ id }) => id)).toContain(DATA_TREE_OWNERSHIP_STEP_ID);
     expect(steps.map(({ id }) => id)).toContain("lando-log-redirect:access");
     expect(derived.logSources).toBeUndefined();
     expect(serviceFeatureBuildSteps(derived.extensions)).toEqual(
@@ -130,6 +128,9 @@ test("reuses finalized ownership, log-redirect and config build inputs without f
     ]);
     const volumes = derived.mounts.filter(({ type }) => type === "volume");
     expect(volumes).toEqual(source.mounts.filter(({ type }) => type === "volume"));
+    expect(volumes.find(({ target }) => target === "/app/vendor")).toMatchObject({
+      initialization: { owner: "user", user: "101:101", mode: 0o770 },
+    });
     expect(volumes.map(({ target }) => target)).toEqual(
       expect.arrayContaining(["/home/nginx", "/app/vendor"]),
     );
@@ -250,4 +251,59 @@ test("refuses a source with build.prepare without adding a source runtime depend
     _tag: "LandofileValidationError",
     issues: [{ path: ["services", "worker", "from"], reason: "derived-service.build-prepare" }],
   });
+});
+
+test("derived worker preserves each-writer cache and planned-user data-tree initialization for cold starts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-derived-init-"));
+  try {
+    const nodeApp = await Effect.runPromise(
+      compileTestLandofile(
+        {
+          name: "derived",
+          services: {
+            web: { type: "node:22" },
+            worker: { from: "web", command: ["node", "worker.js"] },
+          },
+        },
+        root,
+      ).pipe(
+        Effect.flatMap((landofile) =>
+          planApp(
+            {
+              landofile,
+              providerCapabilities: {
+                ...TestRuntimeProvider.capabilities,
+                artifactBuild: true,
+                projectUserMapping: "userns-keep-id",
+              },
+            },
+            Layer.merge(Registry.layer, FileSystem.layer),
+          ),
+        ),
+      ),
+    );
+    const nodeWorker = nodeApp.services[worker];
+    expect(
+      nodeWorker?.mounts.find(
+        (mount) => mount.type === "volume" && mount.target === "/var/lib/lando/node-cache",
+      ),
+    ).toMatchObject({
+      initialization: { owner: "each-writer" },
+    });
+
+    const solrApp = await Effect.runPromise(
+      plan({
+        web: { type: "solr:9", user: "10001" },
+        worker: { from: "web", command: ["sleep", "infinity"] },
+      }),
+    );
+    const solrWorker = solrApp.services[worker];
+    expect(
+      solrWorker?.mounts.find((mount) => mount.type === "volume" && mount.target === "/var/solr"),
+    ).toMatchObject({
+      initialization: { owner: "user", user: "10001", mode: 0o770 },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

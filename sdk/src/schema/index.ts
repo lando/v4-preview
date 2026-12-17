@@ -240,5 +240,6 @@ export {
   VolumeCreationFact,
   VolumeInitializationPhase,
   VolumeInitializationRecord,
+  VolumeRootInitializationPhase,
 } from "./volume-initialization.ts";
 export * from "./volume-removal.ts";

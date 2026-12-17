@@ -13,7 +13,10 @@ import {
   type StateStoreShape,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
-import { readVolumeInitialization } from "@lando/state-store/volume-initialization";
+import {
+  readVolumeInitialization,
+  volumeNeedsRootInitialization,
+} from "@lando/state-store/volume-initialization";
 import {
   type VolumeLockMode,
   type VolumeLockRequest,
@@ -64,10 +67,40 @@ const volumeLockModeFor = (
   store: Pick<DataStorePlan, "scope" | "kind">,
   locator: VolumeLocator,
   sharedCaches: boolean,
+  pendingRootInit: ReadonlySet<string>,
 ): VolumeLockMode => {
-  if (sharedCaches && isGlobalCache(store) && locatorIsPresent(locator)) return "shared";
+  if (
+    sharedCaches &&
+    isGlobalCache(store) &&
+    locatorIsPresent(locator) &&
+    !pendingRootInit.has(locator.coordinationKey)
+  )
+    return "shared";
   return "exclusive";
 };
+
+/** Global caches whose current generation still needs root initialization require an exclusive hold. */
+const pendingGlobalCacheRootInitKeys = Effect.fnUntraced(function* (
+  volumes: ReadonlyArray<LocatedPlanVolume>,
+  stateStore: StateStoreShape,
+  sharedCaches: boolean,
+) {
+  const pending = new Set<string>();
+  if (!sharedCaches) return pending;
+  for (const volume of volumes) {
+    if (
+      !isGlobalCache(volume.store) ||
+      !locatorIsPresent(volume.locator) ||
+      volume.locator.identity === undefined
+    )
+      continue;
+    const record = yield* readVolumeInitialization(stateStore, volume.locator.coordinationKey);
+    if (volumeNeedsRootInitialization(record, volume.locator.identity)) {
+      pending.add(volume.locator.coordinationKey);
+    }
+  }
+  return pending;
+});
 
 /**
  * Destroy and superseded retirement only coordinate global caches when deleting them.
@@ -78,12 +111,13 @@ export const cachePolicyForTeardown = (options: { readonly purgeCaches?: boolean
 const lockRequestsFor = (
   volumes: ReadonlyArray<LocatedPlanVolume>,
   sharedCaches: boolean,
+  pendingRootInit: ReadonlySet<string>,
 ): ReadonlyArray<VolumeLockRequest> =>
   volumes.map((volume) => ({
     key: volume.locator.coordinationKey,
     name: volume.locator.nativeName,
     ...(volume.tier === undefined ? {} : { tier: volume.tier }),
-    mode: volumeLockModeFor(volume.store, volume.locator, sharedCaches),
+    mode: volumeLockModeFor(volume.store, volume.locator, sharedCaches, pendingRootInit),
     resource: `volume ${volume.locator.nativeName}`,
   }));
 
@@ -316,7 +350,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
         }
       }
     }
-    const requests = lockRequestsFor(located, sharedCaches);
+    const pendingRootInit = yield* pendingGlobalCacheRootInitKeys(located, input.stateStore, sharedCaches);
+    const requests = lockRequestsFor(located, sharedCaches, pendingRootInit);
     const coordination = (volumes: ReadonlyArray<LocatedPlanVolume>): VolumeCoordination => ({
       locators: volumes.map((volume) => volume.locator),
       verify: verifyLocatedVolumes(
@@ -346,10 +381,15 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
       requests,
       Effect.gen(function* () {
         const fresh = yield* locateCoordinatedVolumes(input, input.provider);
+        const freshPendingRootInit = yield* pendingGlobalCacheRootInitKeys(
+          fresh,
+          input.stateStore,
+          sharedCaches,
+        );
         const currentHolds = yield* heldVolumeLocks;
         if (
           !sameKeySet(keySetOf(located), keySetOf(fresh)) ||
-          !lockRequestsFor(fresh, sharedCaches).every(
+          !lockRequestsFor(fresh, sharedCaches, freshPendingRootInit).every(
             (request) =>
               holdsVolumeLock(currentHolds, request) &&
               (held.has(request.key) ||

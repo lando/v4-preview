@@ -62,7 +62,7 @@ lando es-cli /_cat/indices
       <UseFixture name="elasticsearch-demo" />
     </Step>
     <Step name="start">
-      <Run command="lando start --format=json" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "search") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced\n" }} />
     </Step>
     <Step name="query">
       <Verify command="lando es-cli /_cluster/health" expect={{ stdout: { regex: "\"status\"\\s*:\\s*\"(green|yellow)\"" } }} />

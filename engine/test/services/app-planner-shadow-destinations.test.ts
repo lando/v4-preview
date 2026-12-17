@@ -63,7 +63,14 @@ test.each([
   expect(
     appPlan.services[ServiceName.make("web")]?.mounts.filter((mount) => mount.type === "volume"),
   ).toEqual([
-    { type: "volume", store, target: PortablePath.make("/app/vendor"), readOnly: false, origin: "derived" },
+    {
+      type: "volume",
+      store,
+      target: PortablePath.make("/app/vendor"),
+      readOnly: false,
+      origin: "derived",
+      initialization: { owner: "user", mode: 0o755 },
+    },
   ]);
 });
 

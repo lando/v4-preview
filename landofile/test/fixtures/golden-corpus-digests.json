@@ -92,7 +92,7 @@
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-catalog-image",
-      "digest": "2015885e0c247576d863f25e1289a50c4e307a449727b3331a0e3349d1608b46"
+      "digest": "62d009c64924ba6c3922e4d6faec8ae324de122d8dd450e2fa80fc9ef638e182"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-compose-ssh",
@@ -983,6 +983,10 @@
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/no-presets",
       "digest": "680e3947537fb4d713b57ca9caffb66e8cb0859916385d676d05d0cf32d96e7f"
+    },
+    {
+      "fixture": "docs/guides/file-sync-excludes/fixtures/non-root-shadow",
+      "digest": "01d85b5d126d71a6d4b244ffbc685917664fcdf1dfa3c148cbc9b8be8dcf8e62"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/vendor-on-host",

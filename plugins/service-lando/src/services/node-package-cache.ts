@@ -1,11 +1,11 @@
 import { type EnvironmentValue, PortablePath, landoCacheStoreName } from "@lando/sdk/schema";
-import type { ServiceBuildStepIntent, ServiceFeatureDefinition } from "@lando/sdk/services";
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Schema } from "effect";
 import { serviceFeatureApply } from "./_feature-helpers.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
 import { PACKAGE_MANAGER_INSTALL_ROOT } from "./node-package-manager-install.ts";
 
 export const NODE_PACKAGE_CACHE_FEATURE_ID = "service-lando.node-package-cache" as const;
-export const NODE_PACKAGE_CACHE_STEP_ID = `${NODE_PACKAGE_CACHE_FEATURE_ID}:preload` as const;
 export const NODE_PACKAGE_CACHE_TARGET = "/var/lib/lando/node-cache" as const;
 const PRELOAD_DIR = "/usr/local/lib/lando";
 export const NODE_PACKAGE_CACHE_PRELOAD = `${PRELOAD_DIR}/node-package-cache.cjs` as const;
@@ -25,8 +25,9 @@ export const NODE_PACKAGE_CACHE = {
  * Lando-installed pnpm act on it: each writer gets its own directory, keyed by
  * its effective uid and its user-namespace map, because managers create cache
  * entries owned by the writer and no other uid can add to them. A writer whose
- * directory is not writable keeps the manager's default cache. The source is a
- * build-step argument, so it is part of the image build key.
+ * directory is not writable keeps the manager's default cache. The source is
+ * delivered as a read-only inline mount, so stock Node runs without an image
+ * build and its content digest participates in the container create fingerprint.
  */
 const PRELOAD_BODY = String.raw`(() => {
   try {
@@ -160,19 +161,6 @@ export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = nodePackageCachePreloadSource(
   `${PACKAGE_MANAGER_INSTALL_ROOT}/pnpm/`,
 );
 
-const nodePackageCacheBuildStep: ServiceBuildStepIntent = {
-  id: NODE_PACKAGE_CACHE_STEP_ID,
-  phase: "build",
-  user: "root",
-  command: [
-    "sh",
-    "-ec",
-    `install -d -o 0 -g 0 -m 1777 ${NODE_PACKAGE_CACHE_TARGET}; mkdir -p ${PRELOAD_DIR}; printf "%s" "$1" > ${NODE_PACKAGE_CACHE_PRELOAD}; chmod 0644 ${NODE_PACKAGE_CACHE_PRELOAD}`,
-    "install-preload",
-    NODE_PACKAGE_CACHE_PRELOAD_SOURCE,
-  ],
-};
-
 const PRELOAD_OPTION = `--require=${NODE_PACKAGE_CACHE_PRELOAD}`;
 
 /** NODE_OPTIONS that loads the cache preload ahead of whatever the author set. */
@@ -201,8 +189,15 @@ export const nodePackageCacheFeature: ServiceFeatureDefinition = {
     (ctx) => {
       const { store, target, readOnly } = NODE_PACKAGE_CACHE;
       ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
-      ctx.addEnv("NODE_OPTIONS", withNodePackageCachePreload(ctx.normalizedConfig.environment?.NODE_OPTIONS));
-      ctx.addBuildStep(nodePackageCacheBuildStep);
+      const mounted = addInlineFileMounts(ctx, [
+        { target: NODE_PACKAGE_CACHE_PRELOAD, content: NODE_PACKAGE_CACHE_PRELOAD_SOURCE },
+      ]);
+      if (mounted.includes(NODE_PACKAGE_CACHE_PRELOAD)) {
+        ctx.addEnv(
+          "NODE_OPTIONS",
+          withNodePackageCachePreload(ctx.normalizedConfig.environment?.NODE_OPTIONS),
+        );
+      }
     },
   ),
 };

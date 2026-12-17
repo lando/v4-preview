@@ -28,10 +28,7 @@ const PHP = [
   "service-lando.php:composer", // verified Composer phar
   "service-lando.php:apache-default-site", // Apache vhost serving the webroot
   "service-lando.apache:ssl-ports", // HTTPS listener ports
-  "lando.storage:own-data-trees", // ownership of the project user's persisted trees
 ] as const;
-const OWN_DATA_TREES = ["lando.storage:own-data-trees"] as const; // Prepare persisted data for the service user.
-const NODE = ["service-lando.node-package-cache:preload"] as const; // Shared cache permissions and per-user cache selection (#3654).
 
 /**
  * Only these types may build a derived image at default config. Budget the steps
@@ -40,17 +37,7 @@ const NODE = ["service-lando.node-package-cache:preload"] as const; // Shared ca
 const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>> = {
   apache: ["service-lando.apache:ssl-module", ...LOG_REDIRECTS], // mod_ssl, logs to stdout/stderr
   desktop: ["service-lando.desktop:packages", "service-lando.desktop:viewer", "service-lando.desktop:files"], // X stack, noVNC, launcher
-  elasticsearch: OWN_DATA_TREES,
-  "elasticsearch:8": OWN_DATA_TREES,
-  mssql: OWN_DATA_TREES,
-  "mssql:2019": OWN_DATA_TREES,
-  "mssql:2022": OWN_DATA_TREES,
   nginx: [...LOG_REDIRECTS],
-  node: NODE,
-  "node:22": NODE,
-  "node:24": NODE,
-  "node:26": NODE,
-  "node:lts": NODE,
   "php:8.1": PHP,
   "php:8.2": PHP,
   "php:8.3": PHP,
@@ -58,8 +45,6 @@ const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>
   "php:8.5": PHP,
   "php:8.6": PHP,
   "python:3.12": ["service-lando.python:uv"], // pinned uv toolchain
-  solr: OWN_DATA_TREES,
-  "solr:9": OWN_DATA_TREES,
 };
 
 // The default managed `lando` provider on Linux maps the project user with a user
