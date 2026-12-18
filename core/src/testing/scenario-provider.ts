@@ -10,13 +10,20 @@ import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { isPathWithin } from "@lando/paths";
 import type { ScenarioProps } from "@lando/sdk/docs/components";
-import { ProxyApplyError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, ProxyApplyError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, type AppPlanBase, ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppId,
+  type AppliedAppPlan,
+  type AppPlanBase,
+  ProviderId,
+} from "@lando/sdk/schema";
 import {
   RouterService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
+  type ServiceRuntimeInfo,
   UrlScanner,
 } from "@lando/sdk/services";
 import {
@@ -26,7 +33,7 @@ import {
   makeTestRuntimeProviderRegistry,
   makeTestUrlScanner,
 } from "@lando/sdk/test";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Ref } from "effect";
 
 const canonicalPath = (path: string): Effect.Effect<string> =>
   Effect.tryPromise(() => realpath(path)).pipe(
@@ -57,6 +64,34 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
     }),
   });
   const stateStore = makeTestStateStore().service;
+  const idleFault = faults.includes("provider.idle-when-stopped");
+  const idle = Ref.makeUnsafe(false);
+  const pendingIdle = Ref.makeUnsafe(false);
+  const settleIdle = (app: AppId) =>
+    testProvider.list({ includeUnplanned: true, includeScratch: true }).pipe(
+      Effect.flatMap((services) =>
+        services.some((service) => service.app === app && service.status === "running")
+          ? Effect.void
+          : Ref.set(pendingIdle, true),
+      ),
+    );
+  const consumeIdle = () =>
+    Ref.get(idle).pipe(
+      Effect.flatMap((isIdle) =>
+        isIdle
+          ? Effect.succeed(true)
+          : Ref.get(pendingIdle).pipe(
+              Effect.flatMap((pending) =>
+                pending
+                  ? Ref.set(idle, true).pipe(
+                      Effect.tap(() => Ref.set(pendingIdle, false)),
+                      Effect.as(true),
+                    )
+                  : Effect.succeed(false),
+              ),
+            ),
+      ),
+    );
   const appliedState: PluginStateStore = {
     open: (spec) => stateStore.open({ ...spec, root: { path: appliedPlanStateRoot } }),
     withLock: (key, body) => stateStore.withLock(key, body),
@@ -108,39 +143,88 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
     appliedPlans,
     // The default `lando` provider speaks libpod; guides read its create requests through the same lowering.
     describeCreateConfig: (plan, service) => describeServiceCreate(plan, service, libpodLifecycleDialect),
-    apply: (plan, options) =>
-      testProvider
+    apply: (plan, options) => {
+      const effect = testProvider
         .apply(plan, options)
-        .pipe(Effect.tap(() => rememberAppliedPlan(appliedPlanCache, plan, options))),
-    bringDown: (target, options) =>
-      testProvider
+        .pipe(Effect.tap(() => rememberAppliedPlan(appliedPlanCache, plan, options)));
+      return idleFault
+        ? effect.pipe(
+            Effect.tap(() => Ref.set(idle, false)),
+            Effect.tap(() => Ref.set(pendingIdle, false)),
+          )
+        : effect;
+    },
+    bringDown: (target, options) => {
+      const effect = testProvider
         .bringDown(target, options)
-        .pipe(Effect.tap(() => forgetAppliedPlanUnlessKept(appliedPlanCache, target.app, options))),
+        .pipe(Effect.tap(() => forgetAppliedPlanUnlessKept(appliedPlanCache, target.app, options)));
+      return idleFault ? effect.pipe(Effect.tap(() => settleIdle(target.app))) : effect;
+    },
+    ...(idleFault
+      ? {
+          bringDownObserved: (observed, containers) =>
+            testProvider
+              .bringDownObserved(observed, containers)
+              .pipe(Effect.tap(() => settleIdle(observed.app))),
+          ensureReady: Ref.set(idle, false).pipe(Effect.tap(() => Ref.set(pendingIdle, false))),
+          getStatus: consumeIdle().pipe(
+            Effect.flatMap((isIdle) =>
+              isIdle
+                ? Effect.succeed({ state: "idle" as const, message: "idle (starts on demand)" })
+                : testProvider.getStatus,
+            ),
+          ),
+          list: (filter) =>
+            Ref.get(idle).pipe(
+              Effect.flatMap((isIdle) =>
+                isIdle
+                  ? Effect.fail(
+                      new ProviderUnavailableError({
+                        providerId: testProvider.id,
+                        operation: "list",
+                        message: "The scenario provider is idle; its containers are not being listed.",
+                        remediation: "Run `lando start` to start the app again.",
+                      }),
+                    )
+                  : testProvider.list(filter),
+              ),
+            ),
+        }
+      : {}),
   };
+  const runtimeSnapshot = (
+    plans: ReadonlyArray<AppliedAppPlan>,
+    services: ReadonlyArray<ServiceRuntimeInfo>,
+    state: "running" | "idle",
+  ) => [
+    {
+      providerId: ProviderId.make(provider.id),
+      runtimeObservation: { state },
+      appliedPlans: plans,
+      services: services.map((service) => {
+        const plan = plans.find((plan) => plan.id === service.app && planAppRoot(plan) === service.appRoot);
+        return plan === undefined
+          ? service
+          : { ...service, labels: { ...service.labels, ...scratchLabelsForPlan(plan) } };
+      }),
+      volumes: [],
+    },
+  ];
   const registry = makeTestRuntimeProviderRegistry({
     readAppliedPlanStrict: ({ id }) => store.loadAppliedPlanStrict(appliedState, id),
     appliedStateInventory: () => store.listAppliedPlans(appliedState),
-    observeRuntime: Effect.all({
-      appliedPlans,
-      services: provider.list({ includeUnplanned: true, includeScratch: true }),
-    }).pipe(
-      Effect.map(({ appliedPlans, services }) => [
-        {
-          providerId: ProviderId.make(provider.id),
-          runtimeObservation: { state: "running" as const },
+    observeRuntime: idleFault
+      ? Effect.gen(function* () {
+          const isIdle = yield* consumeIdle();
+          const plans = yield* appliedPlans;
+          if (isIdle) return runtimeSnapshot(plans, [], "idle");
+          const services = yield* provider.list({ includeUnplanned: true, includeScratch: true });
+          return runtimeSnapshot(plans, services, "running");
+        })
+      : Effect.all({
           appliedPlans,
-          services: services.map((service) => {
-            const plan = appliedPlans.find(
-              (plan) => plan.id === service.app && planAppRoot(plan) === service.appRoot,
-            );
-            return plan === undefined
-              ? service
-              : { ...service, labels: { ...service.labels, ...scratchLabelsForPlan(plan) } };
-          }),
-          volumes: [],
-        },
-      ]),
-    ),
+          services: provider.list({ includeUnplanned: true, includeScratch: true }),
+        }).pipe(Effect.map(({ appliedPlans: plans, services }) => runtimeSnapshot(plans, services, "running"))),
     appliedPlansFor: (root) =>
       resolveExactPlan(root).pipe(Effect.map((plan) => (plan === undefined ? [] : [plan]))),
     resolveAppliedPlan: (root, _app, lookup) =>

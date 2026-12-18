@@ -232,6 +232,19 @@ lando start
     </Step>
   </Scenario>
 
+  <Scenario id="idle-stop-unchanged" render={false} faults={["provider.idle-when-stopped"]}
+    reason="Stop against an idle runtime reports unchanged and runs no container work">
+    <Step name="start-then-stop">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando start" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Step name="stop-while-idle">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"runtimeState\":\\s*\"idle\"" } }} />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+    </Step>
+  </Scenario>
+
 
 ## Restart and rebuild
 
