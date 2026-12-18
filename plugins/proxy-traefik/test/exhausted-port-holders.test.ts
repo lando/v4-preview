@@ -348,7 +348,8 @@ describe("enrichRouterPortsExhausted", () => {
     });
     expect(enriched.message).toContain("lando-global-abc--traefik");
     expect(enriched.remediation).toContain("Orphaned Lando container");
-    expect(enriched.remediation).toContain("remove only the ones you no longer need");
+    expect(enriched.remediation).toContain("lando apps:gc --prune");
+    expect(enriched.remediation).not.toContain("container runtime");
     expect(enriched.remediation).not.toContain("rm -f");
     expect(enriched.remediation).toContain("router.httpPort");
     expect(enriched.portReasons).toEqual(stamped.portReasons);
