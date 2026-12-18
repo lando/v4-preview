@@ -480,7 +480,10 @@ test("prune retains a row whose root reappears or whose token no longer matches"
     );
     await mkdir(f.root, { recursive: true });
     const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
-    expect(result.orphans[0]).toMatchObject({ outcome: "retained" });
+    expect(result.orphans[0]).toMatchObject({
+      outcome: "retained",
+      reason: "The data root exists again.",
+    });
     const list = f.provider.listDataRootResources;
     if (list === undefined) throw new Error("Expected listDataRootResources");
     expect(await Effect.runPromise(list)).toHaveLength(1);

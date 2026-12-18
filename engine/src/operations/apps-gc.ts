@@ -1,4 +1,5 @@
 import type { DestroyAppOptions } from "@lando/sdk/app";
+import { dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import { AppResolveError } from "@lando/sdk/errors";
 import { BuiltImageCleanup, ProviderId } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -305,12 +306,16 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   for (const row of approvedRows) {
     const freshRow = freshRows.find((candidate) => candidate.approval === row.approval);
     if (freshRow === undefined) {
+      const state = yield* dataRootStateOf(row.dataRoot, paths.platform);
       orphans.push({
         dataRoot: row.dataRoot,
         provider: row.provider,
         approval: row.approval,
         outcome: "retained",
-        reason: "Evidence changed after confirmation; run apps:gc again.",
+        reason:
+          state === "present"
+            ? "The data root exists again."
+            : "Evidence changed after confirmation; run apps:gc again.",
         resources: [],
       });
       continue;
