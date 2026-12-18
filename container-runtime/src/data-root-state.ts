@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute as hostAbsolute, posix, win32 } from "node:path";
 import { errnoCode } from "@lando/sdk/errors";
@@ -38,7 +39,7 @@ const ownedByCurrentUser = (uid: number, platform: HostPlatform): boolean => {
 const classifyExpiredPath = async (dataRoot: string, platform: HostPlatform): Promise<DataRootState> => {
   let candidate = dataRoot;
   while (true) {
-    let info: Awaited<ReturnType<typeof lstat>>;
+    let info: Stats;
     try {
       info = await lstat(candidate);
     } catch (error) {
@@ -51,7 +52,7 @@ const classifyExpiredPath = async (dataRoot: string, platform: HostPlatform): Pr
     }
     if (info.isSymbolicLink()) {
       let resolved: string;
-      let target: Awaited<ReturnType<typeof stat>>;
+      let target: Stats;
       try {
         resolved = await realpath(candidate);
         target = await stat(resolved);
