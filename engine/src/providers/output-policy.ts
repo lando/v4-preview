@@ -38,6 +38,8 @@ export const providerMemberPolicy = {
   isAvailable: ["lifecycle", "effect"],
   appliedPlans: ["metadata", "effect"],
   cleanupOwnedResources: ["lifecycle", "effect"],
+  listDataRootResources: ["metadata", "effect"],
+  removeDataRootResource: ["lifecycle", "effect"],
   planHostChanges: ["lifecycle", "effect"],
   setup: ["lifecycle", "effect"],
   ensureReady: ["lifecycle", "effect"],

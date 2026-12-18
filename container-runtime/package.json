@@ -19,6 +19,7 @@
   "types": "./src/index.ts",
   "exports": {
     "./data-root-purge": "./src/data-root-purge.ts",
+    "./data-root-resources": "./src/data-root-resources.ts",
     "./data-root-state": "./src/data-root-state.ts",
     ".": "./src/index.ts",
     "./command-output": "./src/command-output.ts",

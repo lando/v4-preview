@@ -44,6 +44,7 @@ import {
   LandofileAuthoringShapeWire,
 } from "./landofile-authoring.ts";
 import { CommandResultEnvelope, StreamFrame } from "./machine-output.ts";
+import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { CheckResult } from "./networking.ts";
 import { PluginManifest } from "./plugin.ts";
 import { RecipeManifest } from "./recipe.ts";
@@ -163,6 +164,8 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ServiceInfo,
   StartedService,
   CheckResult,
+  DataRootResource,
+  DataRootResourceRemoval,
   InfoAppResult,
   ExecAppResult,
   ShareStopAppResult,

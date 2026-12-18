@@ -5,6 +5,7 @@ import type {
   AppId,
   AppPlanBase,
   AppliedAppPlan,
+  DataRootResource,
   EngineIdentity,
   HostPlatform,
   ProviderCapabilities,
@@ -29,6 +30,7 @@ import type {
 import { Effect, type Scope, Stream } from "effect";
 import type { AppliedPlanCacheOptions } from "./applied-plan-cache.ts";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
+import { type EngineDataRootResource, makeDataRootResources } from "./data-root-resources.ts";
 import {
   type LifecycleDialect,
   type PullDialect,
@@ -249,6 +251,54 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const beforeArtifactWrite =
     lifecycle?.beforeArtifactWrite ?? (<A, E, R>(effect: Effect.Effect<A, E, R>) => effect);
   const unavailable = (operation: string) => notImplementedError(ctx.providerId, operation);
+  const dataRootResources = makeDataRootResources(api ?? {}, ctx);
+  const narrowDataRootResource = (resource: EngineDataRootResource): DataRootResource | undefined => {
+    switch (resource.kind) {
+      case "container":
+        return {
+          kind: "container",
+          id: resource.id,
+          name: resource.name,
+          dataRoot: resource.dataRoot,
+          ...(resource.app === undefined ? {} : { app: resource.app }),
+          ...(resource.service === undefined ? {} : { service: resource.service }),
+          ...(resource.running === undefined ? {} : { running: resource.running }),
+        };
+      case "network":
+        return {
+          kind: "network",
+          id: resource.id,
+          name: resource.name,
+          dataRoot: resource.dataRoot,
+          ...(resource.app === undefined ? {} : { app: resource.app }),
+          ...(resource.service === undefined ? {} : { service: resource.service }),
+          ...(resource.running === undefined ? {} : { running: resource.running }),
+        };
+      case "volume":
+        return undefined;
+      default: {
+        const exhaustive: never = resource;
+        return exhaustive;
+      }
+    }
+  };
+  const narrowDataRootResources = (
+    resources: ReadonlyArray<EngineDataRootResource>,
+  ): ReadonlyArray<DataRootResource> =>
+    resources.flatMap((resource): ReadonlyArray<DataRootResource> => {
+      const narrowed = narrowDataRootResource(resource);
+      return narrowed === undefined ? [] : [narrowed];
+    });
+  const engineDataRootResource = (resource: DataRootResource): EngineDataRootResource => {
+    switch (resource.kind) {
+      case "container":
+        return { ...resource, kind: "container" };
+      case "network":
+        return { ...resource, kind: "network" };
+      default:
+        return resource.kind satisfies never;
+    }
+  };
 
   const baseRestart = (plan: AppPlanBase, target: ServiceSelector) =>
     postServiceLifecycle(plan, target, "restart", { ...apiOptions, ctx });
@@ -525,6 +575,11 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         }),
       ),
     cleanupOwnedResources: planState.cleanupOwnedResources,
+    listDataRootResources: dataRootResources.list(["container", "network"]).pipe(
+      Effect.map(narrowDataRootResources),
+    ),
+    removeDataRootResource: (resource, stillOrphaned) =>
+      dataRootResources.remove(engineDataRootResource(resource), stillOrphaned),
     bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (
       target: Parameters<RuntimeProviderShape["bringDown"]>[0],
       bringDownOptions: Parameters<RuntimeProviderShape["bringDown"]>[1],
@@ -612,6 +667,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "apply"
     | "runEphemeralService"
     | "cleanupOwnedResources"
+    | "listDataRootResources"
+    | "removeDataRootResource"
     | "bringDown"
     | "bringDownObserved"
     | "logs"

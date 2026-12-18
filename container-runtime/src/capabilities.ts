@@ -163,6 +163,7 @@ export interface ProviderCapabilityConstants {
   readonly bindMounts: ProviderCapabilitiesShape["bindMounts"];
   readonly bindMountPerformance: ProviderCapabilitiesShape["bindMountPerformance"];
   readonly volumeSnapshot?: ProviderCapabilitiesShape["volumeSnapshot"];
+  readonly dataRootResources?: ProviderCapabilitiesShape["dataRootResources"];
   readonly volumeArchive?: ProviderCapabilitiesShape["volumeArchive"];
   readonly serviceFileCopy?: ProviderCapabilitiesShape["serviceFileCopy"];
   readonly serviceHealth: ProviderCapabilitiesShape["serviceHealth"];
@@ -216,6 +217,9 @@ export const buildProviderCapabilities = (
     copyOnWriteAppRoot: false,
     serializesVolumeCopyUp: constants.serializesVolumeCopyUp ?? false,
     volumeSnapshot: constants.volumeSnapshot ?? "none",
+    ...(constants.dataRootResources === undefined
+      ? {}
+      : { dataRootResources: constants.dataRootResources }),
     volumeArchive: constants.volumeArchive ?? true,
     serviceFileCopy: constants.serviceFileCopy ?? "exec",
     artifactExport: constants.artifactExport ?? false,
