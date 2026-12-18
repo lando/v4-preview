@@ -12,8 +12,8 @@ import {
   matchesSharedCache,
   skippedVolume,
   snapshotVolumeDeletion,
-  teardownVolumeFailure,
 } from "../teardown-volumes.ts";
+import { teardownVolumeFailure } from "../volume-removal.ts";
 import {
   STORAGE_SCOPE_LABEL,
   type TeardownVolumeSelection,
