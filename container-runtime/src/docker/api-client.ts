@@ -62,6 +62,7 @@ export type DockerHttpResponse = EngineHttpResponse;
 
 export interface DockerApiClientOptions {
   readonly spawn?: typeof Bun.spawn;
+  /** Invocation environment for API-version negotiation; TLS policy is resolved before construction. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly tls?: DockerTlsMaterial;
 }
@@ -255,14 +256,22 @@ export const makeNamedPipeTransportClient = (
     },
   });
 
+/**
+ * TCP transport for a Docker engine. TLS is always verified: against `tls` material when given,
+ * else the system CA roots for an `https://` base URL. No environment variable can turn
+ * verification off; endpoint policy (which material, or refusal) is resolved before this client
+ * is constructed.
+ */
 export const makeTcpTransportClient = (
   baseUrl: string,
   connect?: (target: ConnectionOptions) => Promise<SocketHttpConnection>,
   apiPrefix?: string,
-  env?: Readonly<Record<string, string | undefined>>,
   tls?: DockerTlsMaterial,
 ) => {
   const parsed = new URL(baseUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Docker TCP transport cannot connect to a ${parsed.protocol}// endpoint.`);
+  }
   const secure = tls !== undefined || parsed.protocol === "https:";
   const fromPath = parsed.pathname.replace(/\/+$/u, "");
   return makeSocketHttpClient({
@@ -284,9 +293,8 @@ export const makeTcpTransportClient = (
       const target: ConnectionOptions = {
         ...address,
         ...(isIP(hostname) === 0 ? { servername: hostname } : {}),
-        ...(tls === undefined
-          ? { rejectUnauthorized: (env ?? process.env).DOCKER_TLS_VERIFY !== "0" }
-          : { ca: tls.ca, cert: tls.cert, key: Redacted.value(tls.key), rejectUnauthorized: true }),
+        rejectUnauthorized: true,
+        ...(tls === undefined ? {} : { ca: tls.ca, cert: tls.cert, key: Redacted.value(tls.key) }),
       };
       if (connect !== undefined) return connect(target);
       return openTlsConnection(target, signal);
@@ -367,12 +375,11 @@ async function* streamHttpRequest(
   request: DockerHttpRequest,
   ctx: ProviderErrorContext,
   apiPrefix?: string,
-  env?: Readonly<Record<string, string | undefined>>,
   tls?: DockerTlsMaterial,
 ): AsyncGenerator<Uint8Array> {
   const parsed = new URL(baseUrl);
   if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-    const client = makeTcpTransportClient(baseUrl, undefined, apiPrefix, env, tls);
+    const client = makeTcpTransportClient(baseUrl, undefined, apiPrefix, tls);
     yield* client.stream(request);
     return;
   }
@@ -579,19 +586,17 @@ export const makeHttpDockerApiClient = (
   options?: DockerApiClientOptions,
 ): DockerApiClient => {
   const session = prefixSessionForHost(baseUrl, options);
-  const env = options?.env ?? ctx.env;
   const tls = options?.tls;
-  const clientFor = (prefix: string) => makeTcpTransportClient(baseUrl, undefined, prefix, env, tls);
+  const clientFor = (prefix: string) => makeTcpTransportClient(baseUrl, undefined, prefix, tls);
   const failure = (request: DockerHttpRequest, cause: unknown) =>
-    (tls === undefined ? undefined : dockerTlsFailure(ctx, tls, request, cause)) ??
-    dockerApiFailure(ctx)(request, cause);
+    dockerTlsFailure(ctx, tls, request, cause) ?? dockerApiFailure(ctx)(request, cause);
   return {
     stream: (input) =>
       engineByteStream(
         input,
         async function* (input) {
           const used = initialPrefix(session, ctx);
-          yield* streamHttpRequest(baseUrl, input, ctx, used.prefix, env, tls);
+          yield* streamHttpRequest(baseUrl, input, ctx, used.prefix, tls);
         },
         (cause) => failure(input, cause),
       ),

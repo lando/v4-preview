@@ -270,7 +270,6 @@ describe("Docker TCP endpoint ports", () => {
         };
       },
       undefined,
-      {},
       tls,
     );
 

@@ -43,6 +43,14 @@ describe("docker-endpoint doctor check", () => {
     expect(decodes(report)).toBe(true);
   });
 
+  test("never reports endpoint credentials or a secret proxy prefix", async () => {
+    const [report] = await run({ DOCKER_HOST: "https://alice:secret@remote.example:2376/proxy-prefix" });
+    expect(report?.status).toBe("pass");
+    expect(JSON.stringify(report)).not.toContain("secret");
+    expect(JSON.stringify(report)).not.toContain("proxy-prefix");
+    expect(report?.context.endpoint).toMatch(/^https:\/\/remote\.example:2376#prefix=[a-f0-9]{64}$/u);
+  });
+
   test("names the active Docker context", async () => {
     const config = dockerConfig()
       .context("colima", { Host: "unix:///home/alice/.colima/default/docker.sock" })
