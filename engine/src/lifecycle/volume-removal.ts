@@ -1,5 +1,5 @@
 import { volumeInUseMessage, volumeInUseRemediation } from "@lando/container-runtime/ephemeral-data-helpers";
-import { ProviderUnavailableError, type StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import type { AbsolutePath, VolumeIdentity, VolumeRef, VolumeRemovalOutcome } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
@@ -105,39 +105,40 @@ const removeVolumeGeneration = (
     );
 
 /** Lock, then remove each volume in order. For callers with no coordination of their own. */
-export const removeExactVolumes = <T extends { readonly ref: VolumeRef; readonly identity: VolumeIdentity }>(
+export const removeExactVolumes = Effect.fnUntraced(function* <
+  T extends { readonly ref: VolumeRef; readonly identity: VolumeIdentity },
+>(
   provider: Pick<RuntimeProviderShape, "id" | "removeVolume">,
   operation: string,
   volumes: ReadonlyArray<T>,
   each: (volume: T, outcome: VolumeRemovalOutcome) => Effect.Effect<void, ProviderError>,
-): Effect.Effect<void, ProviderError | StateStoreError> =>
-  Effect.gen(function* () {
-    const state = yield* Effect.serviceOption(StateStore);
-    if (Option.isNone(state))
-      return yield* Effect.fail(
-        new ProviderUnavailableError({
-          providerId: provider.id,
-          operation,
-          message: "Volume removal requires the physical volume lock service.",
-          remediation: "Retry with the normal Lando runtime bootstrap.",
-        }),
-      );
-    yield* withPhysicalVolumeLocks(
-      state.value,
-      volumes.map(({ identity }) => ({
-        key: identity.coordinationKey,
-        name: identity.nativeName,
-        mode: "exclusive" as const,
-        resource: `volume ${identity.nativeName}`,
-      })),
-      Effect.forEach(
-        volumes,
-        (volume) =>
-          removeVolumeGeneration(provider, volume).pipe(Effect.flatMap((outcome) => each(volume, outcome))),
-        { discard: true },
-      ),
+) {
+  const state = yield* Effect.serviceOption(StateStore);
+  if (Option.isNone(state))
+    return yield* Effect.fail(
+      new ProviderUnavailableError({
+        providerId: provider.id,
+        operation,
+        message: "Volume removal requires the physical volume lock service.",
+        remediation: "Retry with the normal Lando runtime bootstrap.",
+      }),
     );
-  });
+  yield* withPhysicalVolumeLocks(
+    state.value,
+    volumes.map(({ identity }) => ({
+      key: identity.coordinationKey,
+      name: identity.nativeName,
+      mode: "exclusive" as const,
+      resource: `volume ${identity.nativeName}`,
+    })),
+    Effect.forEach(
+      volumes,
+      (volume) =>
+        removeVolumeGeneration(provider, volume).pipe(Effect.flatMap((outcome) => each(volume, outcome))),
+      { discard: true },
+    ),
+  );
+});
 
 const removalFailure = (
   providerId: string,

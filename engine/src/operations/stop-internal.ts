@@ -424,19 +424,18 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   yield* beforeStop ?? Effect.void;
   const stopped = yield* runStopPlan(target, preflight, {
     foreignRoot: plan.identity?.appRoot ?? plan.root,
-    onForeignGroupsStopped: (owners) =>
-      Effect.gen(function* () {
-        const [owner, ...others] = owners;
-        yield* events.publish(
-          MessageInfoEvent.make({
-            body:
-              others.length === 0
-                ? `Also stopped containers at this root that belong to ${owner}. They stay until that app is started or destroyed.`
-                : `Also stopped containers at this root that belong to ${owners.join(", ")}. They stay until each app is started or destroyed.`,
-            timestamp: now(),
-          }),
-        );
-      }),
+    onForeignGroupsStopped: Effect.fnUntraced(function* (owners) {
+      const [owner, ...others] = owners;
+      yield* events.publish(
+        MessageInfoEvent.make({
+          body:
+            others.length === 0
+              ? `Also stopped containers at this root that belong to ${owner}. They stay until that app is started or destroyed.`
+              : `Also stopped containers at this root that belong to ${owners.join(", ")}. They stay until each app is started or destroyed.`,
+          timestamp: now(),
+        }),
+      );
+    }),
   });
   const { servicesStopped, containers: receipts, shutdownObservations } = stopped;
 
