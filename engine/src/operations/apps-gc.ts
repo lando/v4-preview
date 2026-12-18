@@ -132,7 +132,6 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   const fs = yield* FileSystem;
   const paths = yield* PathsService;
   const registry = yield* RuntimeProviderRegistry;
-  const sweep = yield* sweepCompletedAcceleratedStarts(options.providerId);
   const approvedTokens = new Set<string>(
     intent.orphansConfirmed === true
       ? confirmed.orphanedDataRoots.map((row) => row.approval)
@@ -143,6 +142,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     if (!confirmed.orphanedDataRoots.some((row) => row.approval === token)) unmatched.add(token);
   }
   const pruneMissingRoots = intent.approved === undefined || options.yes === true;
+  const sweep = pruneMissingRoots
+    ? yield* sweepCompletedAcceleratedStarts(options.providerId)
+    : { removed: 0, unreadable: [] };
   if (pruneMissingRoots)
     for (const candidate of confirmed.candidates) {
       const result = yield* withAppMutationLock(

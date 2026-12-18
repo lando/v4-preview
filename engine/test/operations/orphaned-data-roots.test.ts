@@ -13,7 +13,12 @@ import {
   appIdentityKey,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  PathsService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  StateStore,
+} from "@lando/sdk/services";
 import {
   makeAppliedAppPlanFixture,
   makeExecutableAppPlanFixture,
@@ -21,7 +26,9 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
+import { pendingStartBucketSpec } from "../../src/operations/accelerated-start-record.ts";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import {
   OrphanScan,
@@ -509,5 +516,59 @@ test("prune reports an unknown approval token and still reclaims the matching ro
     const result = await Effect.runPromise(approved.prune.pipe(Effect.provide(f.layer)));
     expect(result.unmatchedApprovals).toEqual([unknown]);
     expect(result.orphans).toMatchObject([{ approval, outcome: "reclaimed" }]);
+  });
+});
+
+test("prune with --approve does not sweep completed accelerated-start journals", async () => {
+  await withTemp(async (base) => {
+    const f = await prepareFixture(base);
+    const layer = Layer.merge(f.layer, DiskStateStore.layerAt(f.paths.roots));
+    const journalKey = `${"a".repeat(64)}.json`;
+    const prepared = await Effect.runPromise(
+      prepareAppsGc({}, { prune: true, orphansConfirmed: true }).pipe(Effect.provide(layer)),
+    );
+    const approval = prepared.report.orphanedDataRoots[0]?.approval;
+    if (approval === undefined) throw new Error("Expected an orphan row");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* StateStore;
+        const bucket = yield* store.open(pendingStartBucketSpec(journalKey));
+        yield* bucket.set({
+          attemptId: "attempt",
+          appId: "missing",
+          appRoot: String(f.missing.root),
+          providerId: String(providerId),
+          engineId: "mutagen",
+          mountPlanDigest: "digest",
+          phase: "completed",
+          targets: [],
+          sessions: [],
+        });
+      }).pipe(Effect.provide(layer)),
+    );
+    const approved = await Effect.runPromise(
+      prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }).pipe(
+        Effect.provide(layer),
+      ),
+    );
+    const result = await Effect.runPromise(approved.prune.pipe(Effect.provide(layer)));
+    expect(result.completedJournalsRemoved).toBe(0);
+    const kept = await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* StateStore;
+        const bucket = yield* store.open(pendingStartBucketSpec(journalKey));
+        return yield* bucket.get;
+      }).pipe(Effect.provide(layer)),
+    );
+    expect(kept).toMatchObject({ phase: "completed" });
+    expect(f.destroyed).toEqual([]);
+
+    const withRootConsent = await Effect.runPromise(
+      prepareAppsGc({ yes: true }, { prune: true, orphansConfirmed: false }).pipe(
+        Effect.provide(layer),
+      ),
+    );
+    const swept = await Effect.runPromise(withRootConsent.prune.pipe(Effect.provide(layer)));
+    expect(swept.completedJournalsRemoved).toBe(1);
   });
 });
