@@ -234,16 +234,29 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       // An ownership inventory with no observed container has nothing left to stop.
       case "owned":
       case "absent": {
-        if (runtimeState === "idle") {
-          const plan = yield* preflightStopApp(validatedTarget, {
-            evidence: execution.evidence ?? "teardown",
-            observedState: runtimeState,
-          });
-          yield* runStopPlan(validatedTarget, plan, { foreignRoot: validatedTarget.root });
-        }
+        const stopped =
+          runtimeState === "idle"
+            ? yield* runStopPlan(
+                validatedTarget,
+                yield* preflightStopApp(validatedTarget, {
+                  evidence: execution.evidence ?? "teardown",
+                  observedState: runtimeState,
+                }),
+                { foreignRoot: validatedTarget.root },
+              )
+            : undefined;
         return {
           result: withSuperseded(
-            { app: validatedTarget.plan.name, outcome: "unchanged", servicesStopped: [], runtimeState },
+            {
+              app: validatedTarget.plan.name,
+              outcome: stopped !== undefined && stopped.servicesStopped.length > 0 ? "stopped" : "unchanged",
+              servicesStopped: stopped?.servicesStopped ?? [],
+              runtimeState,
+              ...(stopped?.containers === undefined ? {} : { containers: stopped.containers }),
+              ...(stopped?.shutdownObservations === undefined
+                ? {}
+                : { shutdownObservations: stopped.shutdownObservations }),
+            },
             superseded,
           ),
           plan: validatedTarget.plan,
