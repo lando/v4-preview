@@ -453,6 +453,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "orphaned-data-root-reclaim",
+    guide: "docs/guides/cli/everyday-commands.mdx",
+    sources: [
+      "engine/src/operations/orphaned-data-roots.ts",
+      "container-runtime/src/data-root-resources.ts",
+      "container-runtime/src/data-root-state.ts",
+    ],
+  },
+  {
     feature: "parked-services",
     guide: "docs/guides/services/park-a-service.mdx",
     sources: [
