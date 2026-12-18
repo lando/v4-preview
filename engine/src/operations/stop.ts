@@ -41,7 +41,6 @@ import {
   verifyNativeProjectRootPin,
 } from "../project-approval/authorize.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
-import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import {
@@ -91,7 +90,6 @@ type StopExecution<E = never> = {
 type StopScope = {
   readonly root: AbsolutePath;
   readonly rootExists: boolean;
-  readonly retryCommand: string;
   readonly options: StopAppOptions;
   readonly desired: Effect.Effect<ResolvedAppTarget, StopAppError, StopAppServices>;
   /** The cwd command keeps its missing-Landofile error; an explicit root reports unchanged. */
@@ -232,14 +230,15 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       // An ownership inventory with no observed container has nothing left to stop.
       case "owned":
       case "absent": {
-        if (runtimeState === "idle")
-          yield* stopIdleApp(
-            validatedTarget,
-            yield* preflightStopApp(validatedTarget, {
-              evidence: execution.evidence ?? "teardown",
-              observedState: runtimeState,
-            }),
-          );
+        if (runtimeState === "idle") {
+          const { orphanGroups, ...idlePreflight } = yield* preflightStopApp(validatedTarget, {
+            evidence: execution.evidence ?? "teardown",
+            observedState: runtimeState,
+          });
+          yield* stopIdleApp(validatedTarget, idlePreflight);
+          if (orphanGroups !== undefined)
+            yield* stopOrphans({ root: validatedTarget.root, groups: orphanGroups });
+        }
         return {
           result: withSuperseded(
             { app: validatedTarget.plan.name, outcome: "unchanged", servicesStopped: [], runtimeState },
@@ -518,7 +517,6 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
           {
             root,
             rootExists,
-            retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
             options,
             desired:
               mode === "cwd"

@@ -4,6 +4,7 @@ import {
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
   addVolumeRemovalCounts,
+  isIdleRunStatus,
   noVolumesRemoved,
   volumesRemovedAny,
 } from "@lando/sdk/schema";
@@ -165,6 +166,7 @@ export const stopGlobalResources = Effect.fn("GlobalApp.stopResources")(function
       for (const group of resolved.evidence.groups) {
         const provider = yield* registry.select(group.providerId);
         for (const service of group.services) {
+          if (isIdleRunStatus(service.status)) continue;
           const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(service, "stop");
           containers.push(receipt);
           observations.push(shutdownObservations);

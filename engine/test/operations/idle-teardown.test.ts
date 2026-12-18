@@ -323,7 +323,7 @@ test("destroy at root with a provider that stays idle names no command in its re
       },
     });
     const result = await Effect.runPromise(
-      destroyAppAtRoot(root, { yes: true }, "lando apps:gc --prune").pipe(
+      destroyAppAtRoot(root, { yes: true }).pipe(
         Effect.provide(harness.layer),
         Effect.provide(BunFileSystem.layer),
         Effect.result,

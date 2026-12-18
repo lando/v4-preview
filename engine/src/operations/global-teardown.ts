@@ -32,6 +32,7 @@ import { removeGlobalResources, stopGlobalResources } from "./global-teardown-re
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { stopIdleApp } from "./stop-idle.ts";
 import { preflightStopApp } from "./stop-internal.ts";
+import { stopOrphans } from "./stop-realizations.ts";
 import { unknownPlanServiceError } from "./unknown-service.ts";
 
 export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(function* (
@@ -278,24 +279,29 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
       root: resolved.paths.root,
       app: globalTeardownAppRef(resolved),
     };
-    yield* stopIdleApp(
-      target,
-      yield* preflightStopApp(target, {
-        evidence: options.intent === "halt" ? "applied" : "teardown",
-        observedState: "idle",
-      }),
-    );
+    const { orphanGroups, ...idlePreflight } = yield* preflightStopApp(target, {
+      evidence: options.intent === "halt" ? "applied" : "teardown",
+      observedState: "idle",
+    });
+    yield* stopIdleApp(target, idlePreflight);
+    const orphanStopped =
+      orphanGroups === undefined
+        ? undefined
+        : yield* stopOrphans({ root: resolved.paths.root, groups: orphanGroups });
     const routes =
       options.intent === "stop"
         ? (yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolved.evidence.plan))).kind
         : undefined;
-    return withShutdownObservations({
-      changed: true,
-      services: [],
-      volumesRemoved: { ...noVolumesRemoved },
-      containers: [],
-      ...(routes === undefined ? {} : { routes }),
-    });
+    return withShutdownObservations(
+      {
+        changed: true,
+        services: orphanStopped?.servicesStopped ?? [],
+        volumesRemoved: { ...noVolumesRemoved },
+        containers: orphanStopped?.containers ?? [],
+        ...(routes === undefined ? {} : { routes }),
+      },
+      orphanStopped?.shutdownObservations,
+    );
   }
   switch (options.intent) {
     case "halt":

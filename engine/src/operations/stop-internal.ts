@@ -10,13 +10,14 @@ import {
   PreServiceStopEvent,
   PreStopEvent,
 } from "@lando/sdk/events";
-import type {
-  AbsolutePath,
-  AppPlanBase,
-  AppRef,
-  ContainerBringDownReceipt,
-  FileSyncSessionInfo,
-  ServiceShutdownObservation,
+import {
+  type AbsolutePath,
+  type AppPlanBase,
+  type AppRef,
+  type ContainerBringDownReceipt,
+  type FileSyncSessionInfo,
+  type ServiceShutdownObservation,
+  isIdleRunStatus,
 } from "@lando/sdk/schema";
 import {
   type AppPlanner,
@@ -342,11 +343,23 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     orphanGroups === undefined
       ? undefined
       : yield* stopOrphans({ root: plan.identity?.appRoot ?? plan.root, groups: orphanGroups });
-  if (orphanGroups !== undefined && orphanStopped !== undefined && orphanStopped.servicesStopped.length > 0) {
-    const owners = [...new Set(orphanGroups.map((group) => `${group.appId} on ${group.providerId}`))];
+  const stoppedOrphanGroups =
+    orphanGroups === undefined
+      ? []
+      : orphanGroups.filter((group) => group.services.some((service) => !isIdleRunStatus(service.status)));
+  if (
+    stoppedOrphanGroups.length > 0 &&
+    orphanStopped !== undefined &&
+    orphanStopped.servicesStopped.length > 0
+  ) {
+    const owners = [...new Set(stoppedOrphanGroups.map((group) => `${group.appId} (${group.providerId})`))];
+    const [owner, ...others] = owners;
     yield* events.publish(
       MessageInfoEvent.make({
-        body: `Stopped containers recorded at this root for ${owners.join(", ")}. They stay until each app is started or destroyed.`,
+        body:
+          others.length === 0
+            ? `Also stopped containers at this root that belong to ${owner}. They stay until that app is started or destroyed.`
+            : `Also stopped containers at this root that belong to ${owners.join(", ")}. They stay until each app is started or destroyed.`,
         timestamp: now(),
       }),
     );

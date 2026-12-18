@@ -320,7 +320,12 @@ test("stop with an open attempt and unrecorded containers stops them and keeps t
   expect(drainSeenWhenForeignStopped).toBe(false);
   expect(harness.calls).toContain("drain");
   expect(
-    harness.events.some((event) => event._tag === "message.info" && event.body.includes(String(foreign.app))),
+    harness.events.some(
+      (event) =>
+        event._tag === "message.info" &&
+        event.body ===
+          `Also stopped containers at this root that belong to ${foreign.app} (${acceleratedPlan.provider}). They stay until that app is started or destroyed.`,
+    ),
   ).toBe(true);
   const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
   expect(after.pending?.phase).toBe("apply-intent");

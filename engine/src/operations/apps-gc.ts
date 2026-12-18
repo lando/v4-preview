@@ -163,11 +163,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           };
         // The GC provider filter scopes discovery, not permission to forget a different engine.
         const { providerId: _filter, ...cleanup } = options;
-        const destroyed = yield* destroyAppAtRoot(
-          candidate.root,
-          { ...cleanup, yes: true },
-          "lando apps:gc --prune",
-        );
+        const destroyed = yield* destroyAppAtRoot(candidate.root, { ...cleanup, yes: true });
         const remaining = yield* scanMissingAppRoots();
         if (remaining.scans.some((scan) => candidate.providers.includes(scan.providerId) && !scan.complete))
           return {

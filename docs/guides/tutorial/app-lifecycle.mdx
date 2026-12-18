@@ -894,12 +894,6 @@ lando apps:poweroff
     </Step>
   </Scenario>
 
-## Run the whole loop on the real provider
-
-The same loop, end to end, against the default `lando` provider. `start`
-reports the app ready, `info` shows both services `running`, `stop` names what
-it stopped. Results stay on stdout; progress goes to stderr:
-
   <Scenario id="destroy-twice" render={false} reason="Destroy outcomes: a never-started app and a repeated destroy report unchanged">
     <Step name="never-started">
       <UseFixture name="app-lifecycle-demo" />
@@ -915,6 +909,12 @@ it stopped. Results stay on stdout; progress goes to stderr:
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+
+## Run the whole loop on the real provider
+
+The same loop, end to end, against the default `lando` provider. `start`
+reports the app ready, `info` shows both services `running`, `stop` names what
+it stopped. Results stay on stdout; progress goes to stderr:
 
   <Scenario id="real-provider-loop" layer="e2e" timeout={300000} tags={["@smoke"]} render>
     <Step name="start">

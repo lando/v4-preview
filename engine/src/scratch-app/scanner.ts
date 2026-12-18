@@ -30,7 +30,7 @@ const scannerError = (operation: string, message: string, cause: unknown): Scrat
     cause,
     remediation:
       causeRemediation(cause) ??
-      "Run `lando doctor`, fix the provider runtime, then retry scratch resource cleanup.",
+      "Run `lando doctor`, fix the provider runtime, then run the same command again.",
   });
 
 export interface ScratchResourceScannerService {

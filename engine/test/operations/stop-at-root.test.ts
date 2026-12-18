@@ -454,6 +454,34 @@ describe("stopAppAtRoot", () => {
     });
   });
 
+  test("leaves idle orphan containers untouched while stopping an app", async () => {
+    await withTempRoot(async (parent) => {
+      const root = join(parent, "gone");
+      const base = orphanGroup(root, ["running"]);
+      const group: AppliedOrphanGroup = {
+        ...base,
+        services: [
+          ...base.services,
+          {
+            app: base.appId,
+            appRoot: AbsolutePath.make(root),
+            service: ServiceName.make("exited"),
+            providerId,
+            status: "exited",
+            containerId: "container-exited",
+            publications: { status: "unknown" },
+          },
+        ],
+      };
+      const harness = makeHarness({ orphans: [group] });
+      const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
+      expect(result.outcome).toBe("stopped");
+      expect(result.servicesStopped).toEqual(["running"]);
+      expect(harness.removalAttempts).toEqual([{ service: "running", containerId: "container-running" }]);
+      expect(harness.routeRemovals).toEqual(["orphan-app"]);
+    });
+  });
+
   test("leaves owned resources alone at a root with no applied plan", async () => {
     await withTempRoot(async (root) => {
       const harness = makeHarness({ ownership: [ownershipAt(root)] });
@@ -732,9 +760,7 @@ describe("stopAppAtRoot", () => {
             failure: { _tag: "FileSyncStopError", sessionRef: app.id },
           });
           if ((kind === "unavailable-engine" || poweroff) && stopped._tag === "Failure") {
-            expect(stopped.failure.remediation).toContain(
-              poweroff ? "`lando poweroff`" : "`lando stop --root ",
-            );
+            expect(stopped.failure.remediation).toContain("run the same command again");
           }
           expect(harness.calls).toEqual([]);
           expect((await Effect.runPromise(readJournal(app).pipe(Effect.provide(layer)))).pending).toEqual(
