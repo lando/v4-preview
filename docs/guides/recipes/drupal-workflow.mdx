@@ -458,8 +458,7 @@ lando exec appserver -- php -v
       </Step>
     </Hidden>
     <Step name="require-drush-15">
-      <Run command="lando composer config minimum-stability RC" />
-      <Run command="lando composer require drupal/core-recommended:11.5.0-rc1 drush/drush:15.x-dev#4805bf71e3a2f1d48851c5a215285fdc366329ce@dev --with-all-dependencies --no-interaction" />
+      <Run command="lando composer require drupal/core-recommended:11.5.1 drush/drush:15.x-dev#4805bf71e3a2f1d48851c5a215285fdc366329ce@dev --with-all-dependencies --no-interaction" />
     </Step>
     <Step name="run-drush-through-dr">
       <Verify command="lando drush status" expectExit={1} expect={{ stderr: { regex: "Run lando dr instead, with --url in place of --uri or -l\\." } }} />
