@@ -41,11 +41,6 @@ export interface VolumeObservationProvider {
   ) => Effect.Effect<ExecResult, ProviderError>;
 }
 
-export interface NativeVolumeIdentityResolution {
-  readonly creationGeneration?: string;
-  readonly identity?: typeof VolumeIdentity.Type;
-}
-
 type WitnessTarget =
   | { readonly _tag: "mounted"; readonly target: MountedVolumeTarget }
   | { readonly _tag: "named" };
