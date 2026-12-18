@@ -88,6 +88,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-create-project",
     guide: "docs/guides/cli/create-project.mdx",
     sources: [
+      "core/src/cli/command-specs/template-trust.ts",
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
       "core/src/cli/templates/files.ts",
@@ -97,6 +98,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/merges.ts",
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",
+      "engine/src/templates/consent-receipts.ts",
       "scaffold/src/template.ts",
     ],
   },

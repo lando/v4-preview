@@ -4,7 +4,7 @@ import { type TemplateConsentScope, decideTemplateConsent } from "@lando/engine/
 import {
   grantTemplateConsent,
   listTemplateConsents,
-  templateConsentId,
+  templateConsentMatches,
 } from "@lando/engine/templates/consent-receipts";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
@@ -96,36 +96,36 @@ class TemplateConsentRequiredError extends Schema.TaggedError<TemplateConsentReq
   },
 ) {}
 
+const consentRemediation = (reason: string, trustReasons: readonly string[]): string => {
+  if (reason === "caller-not-authorized") return "Run `lando create` from the native CLI.";
+  if (reason === "trust-required" || trustReasons.length > 0)
+    return "Review with `lando create <template> [destination] --dry-run`, then run the CLI with --trust to approve.";
+  return "Review with `lando create <template> [destination] --dry-run`, then run the CLI with --yes (one-time) or --trust (save approval).";
+};
+
 const consentRequired = (reason: string, trustReasons: readonly string[] = []) =>
   new TemplateConsentRequiredError({
     reason,
     trustReasons,
     message: "The template was not approved. No project files were written.",
-    remediation:
-      "Review with `lando create <template> [destination] --dry-run`, then run the CLI with --yes to approve.",
+    remediation: consentRemediation(reason, trustReasons),
   });
 
 const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, options: ConsentOptions) {
   if (options.yes && !options.trust) {
     const decision = decideTemplateConsent(scope, { request: { kind: "yes" } });
     if (decision.kind === "allow") return decision.via;
-    return yield* consentRequired(
-      decision.kind === "deny" ? decision.reason : "consent-required",
-      decision.trustReasons,
-    );
   }
 
   const interaction = yield* InteractionService;
   const receipts = yield* listTemplateConsents();
+  let request: { readonly kind: "yes" | "trust" } | undefined;
+  if (options.trust) request = { kind: "trust" };
+  else if (options.yes) request = { kind: "yes" };
   const decision = decideTemplateConsent(scope, {
-    hasStored: (binding) => {
-      const id = templateConsentId(binding);
-      return receipts.some(
-        (receipt) => receipt.id === id && receipt.runnableDigest === binding.source.runnableDigest,
-      );
-    },
+    hasStored: (binding) => receipts.some((receipt) => templateConsentMatches(receipt, binding)),
     canPrompt: !options.nonInteractive && (yield* interaction.isInteractive),
-    ...(options.trust ? { request: { kind: "trust" as const } } : {}),
+    ...(request === undefined ? {} : { request }),
   });
   switch (decision.kind) {
     case "allow":

@@ -41,7 +41,7 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 | `meta:templates:list` | `templates`, `templates:list` | List bundled, plugin, and reviewed-index templates; JSON is the canonical machine form |
 | `meta:templates:describe` | `templates:describe` | Print a template's questions, values, steps, environments, requirements, and consent items without running anything |
 | `meta:templates:validate` | `templates:validate` | Resolve, compile, and plan a template read-only and report issues |
-| `meta:templates:trust` | `templates:trust` | List and revoke stored template consents (§23.11) |
+| `meta:templates:trust` | `templates:trust` | List and revoke (`--revoke <id>`) stored template consents; native CLI only (§23.11) |
 
 `apps:create` creates a new project by default. `--add` applies the template to the project that contains the current directory: the nearest ancestor holding a Landofile, else the current directory. In `--add` mode `<destination>` is a path inside that project.
 
@@ -252,8 +252,8 @@ Each planned step has an effective ID: its authored ID, otherwise its one-based 
 A template from a source the user has not vouched for needs consent before any step runs.
 
 - **Exempt sources.** Bundled templates, local paths, and templates contributed by a plugin in the `PluginTrustStore` need none.
-- **What consent covers.** The runnable digest is a SHA-256 over the canonical compiled manifest, the bytes of every script a step names, the environment descriptions, the Lando part, and the runnable digests of every template it extends, requires, or applies. The file tree is not part of it, so a change to what executes asks again and a README change does not.
-- **The prompt.** It shows the source identity (locator and resolved commit or version), each step with its kind and command or script, each environment's service type, each Lando command, and each trust reason. The default is no. Accepting stores a `TemplateConsent` for that source identity and digest.
+- **What consent covers.** The runnable digest is a SHA-256 over the canonical compiled manifest, the bytes of every script a step names, the environment descriptions, the Lando part, and the runnable digests of every template it extends, requires, or applies. Durable consent binds that source identity (`provenance`, `locator`, resolved `revision`, and `runnableDigest`), target (`canonicalDestination`, `mode`, `occupancy`), resolved action fingerprint, and host exposures. For files-only templates, the action fingerprint covers the planned output files (paths, rendered flags, digests, and byte lengths), so a changed revision, destination, or file plan asks again, and a files-only stored receipt never transfers project host authority.
+- **The prompt.** It shows the source identity (locator and resolved commit or version), destination, each step with its kind and command or script, each environment's service type, each Lando command, and each trust reason, and states that accepting saves approval for that scope. The default is no. Accepting stores a `TemplateConsent` receipt (`{ id, locator, revision?, destination, runnableDigest }`, where `id` hashes the bound scope).
 
 Trust reasons mark what reaches past a throwaway container holding a new directory:
 
@@ -266,7 +266,7 @@ Trust reasons mark what reaches past a throwaway container holding a new directo
 | `privileged-command` | `app:destroy` or `app:pull` |
 | `host-exposure` | Host exposure in the Lando part (§23.9) |
 
-Without a terminal, `--yes` is consent for a plan with no trust reasons. A plan with any trust reason requires `--trust`, or a stored consent; otherwise it fails with `TemplateConsentRequiredError` listing the reasons before anything is written. `--trust` stores the consent exactly as an accepted prompt does. Over MCP the equivalent inputs are `yes` and `trust`, and an accepted elicitation MAY stand in for `trust` (§10.14). Consents live in Lando's user configuration, never in the project, and `meta:templates:trust` lists and revokes them.
+`--yes` alone is one-time consent for a plan with no trust reasons (with or without a terminal): it never reads or writes the receipt store and reports `consent: "yes"`, even if a matching receipt exists or the store is unavailable. A plan with any trust reason requires `--trust`, a stored consent, or an accepted terminal prompt; otherwise it fails with `TemplateConsentRequiredError` listing the reasons before anything is written. `--trust` (alone or combined with `--yes`) stores the consent receipt exactly as an accepted prompt does, and re-approving with `--trust` repairs any stored entry whose fields drifted for the same receipt ID. Over MCP the equivalent inputs are `yes` and `trust`, and an accepted elicitation MAY stand in for `trust` (§10.14). Consents live in Lando's user configuration, never in the project, and `meta:templates:trust` (native CLI only, optional `--revoke <id>`, returning `{ receipts, revoked? }`) lists and revokes them.
 
 ### 23.12 Run lifecycle
 
@@ -320,7 +320,7 @@ Plugin step kinds and commands run as trusted host code, which is the only way a
 
 | Name | Location | Contract |
 |---|---|---|
-| `template-consents` | `<userConfRoot>/template-consents.json` | `StateStore` bucket of `TemplateConsent` records keyed by source identity and runnable digest |
+| `template-consents` | `<userConfRoot>/template-consents.json` | Version-1 owner-only (`0600`) advisory-locked fail-closed `StateStore` bucket of `TemplateConsent` records (`{ id, locator, revision?, destination, runnableDigest }`) keyed by bound consent-scope hash, managed through a declared transition table and removed when empty |
 | `template-run` | `<userDataRoot>/template-runs/<destination-key>/journal.json` | Owner-only `StateStore` bucket: plan digest, answer digest, step states, created paths, modes, and checkpoints, with a declared lifecycle for planning, step execution, kept or pending failure, active restoration, restored failure, abort, and terminal cleanup |
 | run snapshot | `<userDataRoot>/template-runs/<destination-key>/snapshot.git/` | Private checkpoint repository; removed with its journal |
 | `source-index` | `<userCacheRoot>/source-index.json` | Cached reviewed index with its fetch time |

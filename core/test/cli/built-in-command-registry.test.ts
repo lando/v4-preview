@@ -61,7 +61,14 @@ describe("built-in command registry contract", () => {
     ]);
     expect(
       entries.filter((entry) => entry.meta.embeddingExempt !== undefined).map((entry) => entry.id),
-    ).toEqual(["apps:create", "apps:init", "meta:setup", "meta:shellenv", "meta:uninstall"]);
+    ).toEqual([
+      "apps:create",
+      "apps:init",
+      "meta:setup",
+      "meta:shellenv",
+      "meta:templates:trust",
+      "meta:uninstall",
+    ]);
     for (const entry of entries.filter((candidate) => candidate.meta.embeddingExempt !== undefined)) {
       expect(entry.meta.embeddingExempt?.reason.length).toBeGreaterThan(0);
       expect(entry.meta.embeddingExempt?.remediation.length).toBeGreaterThan(0);

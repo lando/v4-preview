@@ -15,9 +15,9 @@ In a script, run `lando templates` to list available template IDs and pass one t
 In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
 Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
-For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation to approve writing to a new or empty folder.
-An accepted terminal confirmation or `--trust` saves approval for the exact source revision, runnable digest, destination, and planned files. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.
-If the destination changes after approval, Lando refuses to publish. The saved approval is still available when you retry the same plan at the same missing or empty destination. Use `--yes` for approval that applies only to the current invocation.
+For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, or `--trust` to save approval for the exact source revision, runnable digest, destination, and planned files.
+An accepted terminal confirmation also saves that approval. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.
+If the destination changes after approval, Lando refuses to publish and keeps the saved approval so you can retry the same plan at the same missing or empty destination.
 The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
@@ -516,7 +516,14 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 ls -a demo
 ```
 
-`--yes` uses defaults for unanswered questions and approves this run. Without it, Lando asks for confirmation in a terminal. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless you also pass `--yes` or `--trust`. `--trust` approves this run but doesn't select defaults in an interactive session. Lando doesn't save approval for later runs.
+`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, or a matching saved approval, Lando asks for confirmation in a terminal (defaulting to no) and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes` or `--trust`.
+
+`--trust` approves without selecting defaults in an interactive session and saves approval for that exact source revision, runnable digest, destination, and file plan. To inspect or revoke saved approvals, run:
+
+```sh
+lando templates:trust
+lando templates:trust --revoke <receipt-id>
+```
 
 Omit `demo` to use the template's `id` as the directory name. Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. If a write fails partway through, check the directory for files already created before retrying.
 

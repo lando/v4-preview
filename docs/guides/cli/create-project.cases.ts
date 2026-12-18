@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
@@ -10,7 +10,7 @@ import { appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 async function createGitTemplate(root: string): Promise<string> {
@@ -546,6 +546,334 @@ version: 1.0.0
         }
 
         yield* expectMissing(destination, snapshot);
+      }),
+  },
+  {
+    id: "git-template-saved-approval",
+    reason:
+      "Save, list, replay, scope-check, repair, fail-closed, MCP-refuse, and revoke Git template approval through the CLI.",
+    tags: ["cli", "template", "git"],
+    layer: "scenario",
+    timeout: 180_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const repoUrl = yield* Effect.promise(() => createGitTemplate(root));
+        const repo = join(root, "starter");
+        const git = (...args: string[]) => {
+          const result = Bun.spawnSync(["git", ...args], {
+            cwd: repo,
+            env: {
+              PATH: process.env.PATH,
+              HOME: root,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
+              GIT_TERMINAL_PROMPT: "0",
+              GIT_AUTHOR_NAME: "Fixture",
+              GIT_AUTHOR_EMAIL: "fixture@example.test",
+              GIT_COMMITTER_NAME: "Fixture",
+              GIT_COMMITTER_EMAIL: "fixture@example.test",
+            },
+            timeout: 5_000,
+          });
+          expect(result.exitCode, result.stderr.toString()).toBe(0);
+          return result.stdout.toString().trim();
+        };
+        const commit = git("rev-parse", "HEAD");
+        const locator = `${repoUrl}@${commit}`;
+        const invoke = (exit: number, args: readonly string[], env?: Readonly<Record<string, string>>) =>
+          context.runCli(["lando", ...args, "--format=json"], env === undefined ? undefined : { env }).pipe(
+            Effect.map(({ exitCode, stdout, stderr }) => {
+              expect(exitCode, stdout + stderr).toBe(exit);
+              return JSON.parse(stdout);
+            }),
+          );
+
+        // One-time --yes creates files without saving a receipt.
+        const oneTime = yield* invoke(0, ["create", locator, "one-time", "--answer", "title=Once", "--yes"]);
+        expect(oneTime.result).toMatchObject({ status: "created", consent: "yes" });
+        expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([]);
+
+        // --trust saves a receipt scoped to the exact source revision, runnable digest, destination, and file plan.
+        const trusted = yield* invoke(0, [
+          "create",
+          locator,
+          "saved-site",
+          "--answer",
+          "title=Saved",
+          "--trust",
+          "--no-interactive",
+        ]);
+        expect(trusted.result).toMatchObject({ status: "created", consent: "trust" });
+        const listed = yield* invoke(0, ["templates:trust"]);
+        expect(listed.result.receipts).toHaveLength(1);
+        const [receipt] = listed.result.receipts;
+        expect(receipt.id).toMatch(/^[a-f0-9]{64}$/u);
+        expect(receipt.runnableDigest).toMatch(/^[a-f0-9]{64}$/u);
+        expect(receipt).toEqual({
+          id: receipt.id,
+          locator: repoUrl,
+          revision: commit,
+          destination: join(root, "saved-site"),
+          runnableDigest: receipt.runnableDigest,
+        });
+
+        // Human output prints the receipt ID, source, and destination.
+        const humanList = yield* context.runCli(["lando", "templates:trust"]);
+        expect(humanList.exitCode, humanList.stderr).toBe(0);
+        expect(humanList.stdout).toContain(receipt.id);
+        expect(humanList.stdout).toContain(`${repoUrl}@${commit}`);
+        expect(humanList.stdout).toContain(join(root, "saved-site"));
+
+        // Invalid --revoke inputs fail validation without touching receipts.
+        expect((yield* invoke(2, ["templates:trust", "--revoke", ""])).error._tag).toBe(
+          "MalformedCliFlagValueError",
+        );
+        expect((yield* invoke(2, ["templates:trust", "--revoke", "not-a-digest"])).error._tag).toBe(
+          "CommandInputValidationError",
+        );
+        expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([receipt]);
+
+        // MCP refuses explicit --allow for meta:templates:trust and omits both apps:create and meta:templates:trust over stdio.
+        const mcpRefused = yield* invoke(1, ["mcp", "--list", "--allow", "meta:templates:trust"]);
+        expect(mcpRefused.error._tag).toBe("McpToolInputError");
+        yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
+        const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+        const mcp = yield* context.startCli("lando mcp", { stdin: "pipe" });
+        const send = (frame: Schema.JsonObject) =>
+          mcp.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+        const receive = (id: number) =>
+          mcp
+            .stdoutLine((line) => decodeFrame(line).id === id, { timeoutMs: 60_000 })
+            .pipe(Effect.map(decodeFrame));
+        yield* send({
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "guide", version: "1" },
+          },
+        });
+        expect((yield* receive(1)).result).toBeDefined();
+        yield* send({ method: "notifications/initialized" });
+        yield* send({ id: 2, method: "tools/list", params: {} });
+        const discovery = yield* receive(2);
+        const toolNames = Schema.decodeUnknownSync(
+          Schema.Struct({
+            result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+          }),
+        )(discovery).result.tools.map(({ name }) => name);
+        expect(toolNames).toContain("meta:templates:list");
+        expect(toolNames).not.toContain("apps:create");
+        expect(toolNames).not.toContain("meta:templates:trust");
+        let nextId = 3;
+        for (const trust of [false, true]) {
+          yield* send({
+            id: nextId,
+            method: "tools/call",
+            params: {
+              name: "apps:create",
+              arguments: { args: { template: locator, destination: "saved-site" }, flags: { trust } },
+            },
+          });
+          const refused = yield* receive(nextId++);
+          expect(
+            refused.error ?? (refused.result as { isError?: boolean } | undefined)?.isError,
+          ).toBeTruthy();
+          expect(JSON.stringify(refused)).not.toContain(receipt.id);
+          expect(JSON.stringify(refused)).not.toContain(receipt.runnableDigest);
+        }
+        yield* send({
+          id: nextId,
+          method: "tools/call",
+          params: { name: "meta:templates:trust", arguments: { flags: { revoke: receipt.id } } },
+        });
+        const revokeDenied = yield* receive(nextId);
+        expect(
+          revokeDenied.error ?? (revokeDenied.result as { isError?: boolean } | undefined)?.isError,
+        ).toBeTruthy();
+        for (const message of [discovery, revokeDenied]) {
+          expect(JSON.stringify(message)).not.toContain(receipt.id);
+          expect(JSON.stringify(message)).not.toContain(receipt.runnableDigest);
+        }
+        yield* mcp.closeInput;
+        expect((yield* mcp.result).exitCode).toBe(0);
+        yield* expectMissing(join(root, "saved-site"));
+        expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([receipt]);
+
+        // An occupied destination refuses publication and retains the saved approval for clean retry.
+        yield* Effect.promise(async () => {
+          await mkdir(join(root, "saved-site"));
+          await writeFile(join(root, "saved-site", "keep.txt"), "existing");
+        });
+        const occupied = yield* invoke(1, [
+          "create",
+          locator,
+          "saved-site",
+          "--answer",
+          "title=Saved",
+          "--no-interactive",
+        ]);
+        expect(occupied.error._tag).toBe("TemplateTargetError");
+        expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([receipt]);
+
+        // Exact retry after clearing the destination reuses saved approval without --yes or --trust.
+        yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
+        const replayed = yield* invoke(0, [
+          "create",
+          locator,
+          "saved-site",
+          "--answer",
+          "title=Saved",
+          "--no-interactive",
+        ]);
+        expect(replayed.result).toMatchObject({ status: "created", consent: "stored" });
+        expect(yield* Effect.promise(() => readFile(join(root, "saved-site", "README.md"), "utf8"))).toBe(
+          "# Saved\n",
+        );
+
+        // Explicit --yes stays one-time even when an exact receipt already exists.
+        yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
+        const yesWithReceipt = yield* invoke(0, [
+          "create",
+          locator,
+          "saved-site",
+          "--answer",
+          "title=Saved",
+          "--yes",
+        ]);
+        expect(yesWithReceipt.result).toMatchObject({ status: "created", consent: "yes" });
+
+        // A different destination, file plan, or source revision is refused.
+        const otherDest = yield* invoke(1, [
+          "create",
+          locator,
+          "other-site",
+          "--answer",
+          "title=Saved",
+          "--no-interactive",
+        ]);
+        expect(otherDest.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "consent-required",
+        });
+        yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
+        const otherPlan = yield* invoke(1, [
+          "create",
+          locator,
+          "saved-site",
+          "--answer",
+          "title=Changed",
+          "--no-interactive",
+        ]);
+        expect(otherPlan.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "consent-required",
+        });
+        git("commit", "--allow-empty", "-qm", "Second revision");
+        const nextCommit = git("rev-parse", "HEAD");
+        const otherRevision = yield* invoke(1, [
+          "create",
+          `${repoUrl}@${nextCommit}`,
+          "saved-site",
+          "--answer",
+          "title=Saved",
+          "--no-interactive",
+        ]);
+        expect(otherRevision.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "consent-required",
+        });
+
+        // Revoking removes the receipt and blocks replay.
+        const revoked = yield* invoke(0, ["templates:trust", "--revoke", receipt.id]);
+        expect(revoked.result).toEqual({ receipts: [], revoked: true });
+        const revokedAgain = yield* invoke(0, ["templates:trust", "--revoke", receipt.id]);
+        expect(revokedAgain.result).toEqual({ receipts: [], revoked: false });
+        const afterRevoke = yield* invoke(1, [
+          "create",
+          locator,
+          "saved-site",
+          "--answer",
+          "title=Saved",
+          "--no-interactive",
+        ]);
+        expect(afterRevoke.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "consent-required",
+        });
+
+        // Dedicated conf root verifies drifted runnableDigest refusal/repair and fail-closed store errors vs --yes.
+        const confRoot = join(root, "conf-isolated");
+        const isolated = { LANDO_USER_CONF_ROOT: confRoot };
+        const receiptFile = join(confRoot, "template-consents.json");
+        yield* invoke(
+          0,
+          ["create", locator, "isolated-site", "--answer", "title=Saved", "--trust", "--no-interactive"],
+          isolated,
+        );
+        const savedText = yield* Effect.promise(() => readFile(receiptFile, "utf8"));
+        const savedEnvelope = JSON.parse(savedText);
+        const drifted = structuredClone(savedEnvelope);
+        drifted.data[0].runnableDigest = "0".repeat(64);
+        yield* Effect.promise(async () => {
+          await rm(join(root, "isolated-site"), { recursive: true });
+          await writeFile(receiptFile, JSON.stringify(drifted));
+        });
+        const mismatched = yield* invoke(
+          1,
+          ["create", locator, "isolated-site", "--answer", "title=Saved", "--no-interactive"],
+          isolated,
+        );
+        expect(mismatched.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "consent-required",
+        });
+        yield* expectMissing(join(root, "isolated-site"));
+        const repaired = yield* invoke(
+          0,
+          ["create", locator, "isolated-site", "--answer", "title=Saved", "--trust", "--no-interactive"],
+          isolated,
+        );
+        expect(repaired.result.consent).toBe("trust");
+        expect((yield* invoke(0, ["templates:trust"], isolated)).result.receipts).toEqual(savedEnvelope.data);
+        yield* Effect.promise(() => rm(join(root, "isolated-site"), { recursive: true }));
+        expect(
+          (yield* invoke(
+            0,
+            ["create", locator, "isolated-site", "--answer", "title=Saved", "--no-interactive"],
+            isolated,
+          )).result.consent,
+        ).toBe("stored");
+
+        for (const [corrupt, reason] of [
+          [{ ...savedEnvelope, data: "corrupt" }, "decode"],
+          [{ ...savedEnvelope, version: savedEnvelope.version + 1 }, "newer-version"],
+        ] as const) {
+          const text = JSON.stringify(corrupt);
+          yield* Effect.promise(async () => {
+            await rm(join(root, "isolated-site"), { recursive: true });
+            await writeFile(receiptFile, text);
+          });
+          const failed = yield* invoke(
+            1,
+            ["create", locator, "isolated-site", "--answer", "title=Saved", "--no-interactive"],
+            isolated,
+          );
+          expect(failed.error).toMatchObject({ _tag: "StateStoreError", reason });
+          yield* expectMissing(join(root, "isolated-site"));
+          expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(text);
+
+          // One-time --yes succeeds without touching the unreadable receipt store.
+          const oneTimeBypass = yield* invoke(
+            0,
+            ["create", locator, "isolated-site", "--answer", "title=Saved", "--yes"],
+            isolated,
+          );
+          expect(oneTimeBypass.result.consent).toBe("yes");
+          expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(text);
+        }
       }),
   },
 ];
