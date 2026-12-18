@@ -217,9 +217,7 @@ export const buildProviderCapabilities = (
     copyOnWriteAppRoot: false,
     serializesVolumeCopyUp: constants.serializesVolumeCopyUp ?? false,
     volumeSnapshot: constants.volumeSnapshot ?? "none",
-    ...(constants.dataRootResources === undefined
-      ? {}
-      : { dataRootResources: constants.dataRootResources }),
+    ...(constants.dataRootResources === undefined ? {} : { dataRootResources: constants.dataRootResources }),
     volumeArchive: constants.volumeArchive ?? true,
     serviceFileCopy: constants.serviceFileCopy ?? "exec",
     artifactExport: constants.artifactExport ?? false,

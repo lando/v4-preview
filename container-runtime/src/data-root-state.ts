@@ -37,7 +37,7 @@ const ownedByCurrentUser = (uid: number, platform: HostPlatform): boolean => {
 
 const classifyExpiredPath = async (dataRoot: string, platform: HostPlatform): Promise<DataRootState> => {
   let candidate = dataRoot;
-  for (;;) {
+  while (true) {
     let info: Awaited<ReturnType<typeof lstat>>;
     try {
       info = await lstat(candidate);

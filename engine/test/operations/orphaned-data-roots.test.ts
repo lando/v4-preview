@@ -13,11 +13,7 @@ import {
   appIdentityKey,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import {
-  PathsService,
-  type RuntimeProviderShape,
-  RuntimeProviderRegistry,
-} from "@lando/sdk/services";
+import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import {
   makeAppliedAppPlanFixture,
   makeExecutableAppPlanFixture,
@@ -28,8 +24,8 @@ import {
 import { Effect, Layer, Schema } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import {
-  OrphanedDataRoot,
   OrphanScan,
+  OrphanedDataRoot,
   orphanedRootsOf,
   reclaimOrphanedRoot,
   scanOrphanedDataRoots,
@@ -101,9 +97,7 @@ const providerWith = (
       : list === undefined
         ? {}
         : {
-            listDataRootResources: list.pipe(
-              Effect.tap(() => Effect.sync(() => options.onList?.())),
-            ),
+            listDataRootResources: list.pipe(Effect.tap(() => Effect.sync(() => options.onList?.()))),
           }),
   };
   return provider;
@@ -152,9 +146,7 @@ test("reports a missing root with its containers, stable token, and approve comm
     const first = await scan(provider, paths);
     const second = await scan(provider, paths);
 
-    expect(first.scans).toEqual([
-      { provider: providerId, status: "scanned", endpoint: engine.endpoint },
-    ]);
+    expect(first.scans).toEqual([{ provider: providerId, status: "scanned", endpoint: engine.endpoint }]);
     expect(first.rows).toHaveLength(1);
     const row = first.rows[0];
     expect(row).toMatchObject({
@@ -284,8 +276,18 @@ test("isolates a failed select or list while another provider still reports rows
 
     expect(result.rows).toHaveLength(1);
     expect(result.scans).toMatchObject([
-      { provider: otherId, status: "failed", errorTag: "ProviderUnavailableError", message: "provider unavailable" },
-      { provider: brokenId, status: "failed", errorTag: "ProviderUnavailableError", message: "engine refused list" },
+      {
+        provider: otherId,
+        status: "failed",
+        errorTag: "ProviderUnavailableError",
+        message: "provider unavailable",
+      },
+      {
+        provider: brokenId,
+        status: "failed",
+        errorTag: "ProviderUnavailableError",
+        message: "engine refused list",
+      },
       { provider: providerId, status: "scanned", endpoint: engine.endpoint },
     ]);
     expect(result.scans.every((scan) => Schema.is(OrphanScan)(scan))).toBe(true);
@@ -413,9 +415,7 @@ test("prune keeps orphan rows unapproved under --yes and prunes missing roots on
   await withTemp(async (base) => {
     const f = await prepareFixture(base);
     const prepared = await Effect.runPromise(
-      prepareAppsGc({ yes: true }, { prune: true, orphansConfirmed: false }).pipe(
-        Effect.provide(f.layer),
-      ),
+      prepareAppsGc({ yes: true }, { prune: true, orphansConfirmed: false }).pipe(Effect.provide(f.layer)),
     );
     const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
     expect(result.orphans).toEqual([]);
@@ -503,10 +503,9 @@ test("prune reports an unknown approval token and still reclaims the matching ro
     if (approval === undefined) throw new Error("Expected an orphan row");
     const unknown = `v1:${"0".repeat(32)}`;
     const approved = await Effect.runPromise(
-      prepareAppsGc(
-        {},
-        { prune: true, approved: [unknown, approval], orphansConfirmed: false },
-      ).pipe(Effect.provide(f.layer)),
+      prepareAppsGc({}, { prune: true, approved: [unknown, approval], orphansConfirmed: false }).pipe(
+        Effect.provide(f.layer),
+      ),
     );
     const result = await Effect.runPromise(approved.prune.pipe(Effect.provide(f.layer)));
     expect(result.unmatchedApprovals).toEqual([unknown]);

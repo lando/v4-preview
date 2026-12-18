@@ -349,9 +349,7 @@ test("GC lists orphaned data roots with their approve command and skipped orphan
         dataRoot: "/missing/orphan",
         provider: ProviderId.make("lando"),
         engine: { fingerprint: "fp", endpoint: "/run/podman.sock" },
-        containers: [
-          { id: "c1", name: "app-web", app: "app", service: "web", running: true },
-        ],
+        containers: [{ id: "c1", name: "app-web", app: "app", service: "web", running: true }],
         networks: [{ id: "n1", name: "lando_bridge" }],
         approval,
         approveCommand: `lando apps:gc --prune --approve ${approval}`,

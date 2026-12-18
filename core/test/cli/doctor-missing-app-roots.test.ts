@@ -314,10 +314,12 @@ test.each([false, true])(
   },
 );
 
-const orphanRun = (options: {
-  readonly listDataRootResources?: NonNullable<RuntimeProviderShape["listDataRootResources"]>;
-  readonly redact?: (text: string) => string;
-} = {}) => {
+const orphanRun = (
+  options: {
+    readonly listDataRootResources?: NonNullable<RuntimeProviderShape["listDataRootResources"]>;
+    readonly redact?: (text: string) => string;
+  } = {},
+) => {
   const base = makeTestRuntimeProvider();
   const selected: RuntimeProviderShape = {
     ...base,
@@ -426,8 +428,6 @@ test("reports a redacted orphaned-data-root-scan finding when the provider scan 
 test("reports no orphan findings when the scan finds no labeled resources", async () => {
   const checks = await orphanRun();
   expect(
-    checks.filter(
-      (check) => check.name === "orphaned-data-root" || check.name === "orphaned-data-root-scan",
-    ),
+    checks.filter((check) => check.name === "orphaned-data-root" || check.name === "orphaned-data-root-scan"),
   ).toEqual([]);
 });

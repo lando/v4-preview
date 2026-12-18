@@ -1,9 +1,9 @@
+import { makeDataRootResources } from "@lando/container-runtime/data-root-resources";
 import type { EngineHttpApi, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { listContainerArtifacts } from "@lando/container-runtime/image-list";
-import { makeDataRootResources } from "@lando/container-runtime/data-root-resources";
+import { Effect } from "effect";
 import { BUILT_ARTIFACT_STORE_LABEL } from "../services/build-artifact-name.ts";
 import { retirementFailures } from "./temp-root-failure.ts";
-import { Effect } from "effect";
 
 type ResourceScope = {
   readonly api: EngineHttpApi;
@@ -15,9 +15,9 @@ type ResourceScope = {
 export const rootResourceLists = ({ api, context, dataRoot, store }: ResourceScope) => {
   const port = makeDataRootResources(api, context);
   const listed = (kind: "container" | "network" | "volume") =>
-    port.list([kind], { dataRoot }).pipe(
-      Effect.map((resources) => resources.filter((row) => row.dataRoot === dataRoot)),
-    );
+    port
+      .list([kind], { dataRoot })
+      .pipe(Effect.map((resources) => resources.filter((row) => row.dataRoot === dataRoot)));
   return {
     container: listed("container").pipe(
       Effect.map((rows) => rows.map((row) => ({ id: row.id, names: [row.name] }))),

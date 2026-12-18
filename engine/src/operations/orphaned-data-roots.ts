@@ -1,4 +1,4 @@
-import { resolve, relative, sep, isAbsolute as isAbsolutePath } from "node:path";
+import { isAbsolute as isAbsolutePath, relative, resolve, sep } from "node:path";
 import { dataRootStateOf, isLocalEngineEndpoint } from "@lando/container-runtime/data-root-state";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
@@ -7,11 +7,7 @@ import {
   type HostPlatform,
   ProviderId,
 } from "@lando/sdk/schema";
-import {
-  PathsService,
-  type ProviderError,
-  RuntimeProviderRegistry,
-} from "@lando/sdk/services";
+import { PathsService, type ProviderError, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 
 const OrphanedContainer = Schema.Struct({
@@ -40,9 +36,7 @@ export type OrphanedDataRoot = typeof OrphanedDataRoot.Type;
 export const OrphanScan = Schema.Struct({
   provider: ProviderId,
   status: Schema.Literals(["scanned", "skipped", "failed"]),
-  reason: Schema.optionalKey(
-    Schema.Literals(["unsupported", "engine-not-local", "runtime-not-running"]),
-  ),
+  reason: Schema.optionalKey(Schema.Literals(["unsupported", "engine-not-local", "runtime-not-running"])),
   endpoint: Schema.optionalKey(Schema.String),
   errorTag: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
@@ -109,8 +103,7 @@ export const approvalTokenOf = (row: OrphanedRootEvidence): string => {
   return `v1:${sha256Hex(key).slice(0, 32)}`;
 };
 
-const approveCommandOf = (approval: string): string =>
-  `lando apps:gc --prune --approve ${approval}`;
+const approveCommandOf = (approval: string): string => `lando apps:gc --prune --approve ${approval}`;
 
 export interface OrphanedRootsOptions {
   readonly ownDataRoot?: string;
@@ -199,9 +192,7 @@ export const reclaimOrphanedRoot = <R extends DataRootResourceRow>(
     const failure = outcomes.find(({ outcome }) => outcome === "failed");
     return {
       outcome: "failed" as const,
-      reason:
-        failure?.reason ??
-        "A resource changed after confirmation; run apps:gc again.",
+      reason: failure?.reason ?? "A resource changed after confirmation; run apps:gc again.",
       resources: outcomes,
     };
   });

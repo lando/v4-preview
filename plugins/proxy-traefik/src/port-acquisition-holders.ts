@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
+import { type DataRootState, dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import { LANDO_DATA_ROOT_LABEL, canonicalBindAddress } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { type DataRootState, dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import { Cause, Effect, Exit } from "effect";
 
 import {

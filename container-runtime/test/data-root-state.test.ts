@@ -79,9 +79,9 @@ describe("dataRootStateOf", () => {
     "keeps a root whose deepest existing ancestor is not owned by the current user unknown",
     async () => {
       const ownedPrefix = process.platform === "linux" ? "/proc" : "/etc";
-      expect(await Effect.runPromise(dataRootStateOf(`${ownedPrefix}/lando-missing-root-probe`, "linux"))).toBe(
-        "unknown",
-      );
+      expect(
+        await Effect.runPromise(dataRootStateOf(`${ownedPrefix}/lando-missing-root-probe`, "linux")),
+      ).toBe("unknown");
     },
   );
 

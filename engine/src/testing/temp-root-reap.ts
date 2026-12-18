@@ -5,7 +5,7 @@ import {
   makeDataRootResources,
 } from "@lando/container-runtime/data-root-resources";
 import { isLocalEngineEndpoint } from "@lando/container-runtime/data-root-state";
-import { type EngineHttpApi, type ProviderErrorContext } from "@lando/container-runtime/engine-api";
+import type { EngineHttpApi, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { missingRequest } from "@lando/container-runtime/engine-errors";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { causeMessage } from "@lando/sdk/errors";
@@ -116,9 +116,7 @@ const reapTempRootsEffect = Effect.fnUntraced(function* (options: ReapOptions, e
       for (const outcome of reclaimed.resources) {
         const resource = group.resources.find(
           (candidate) =>
-            candidate.kind === outcome.kind &&
-            candidate.id === outcome.id &&
-            candidate.name === outcome.name,
+            candidate.kind === outcome.kind && candidate.id === outcome.id && candidate.name === outcome.name,
         );
         if (resource === undefined) continue;
         const mapped = reapOutcomeOf(outcome.outcome, outcome.reason);

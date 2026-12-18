@@ -2,7 +2,11 @@ import {
   observeAppliedGlobalService,
   resolveAppliedGlobalPlan,
 } from "@lando/container-runtime/applied-global-service";
-import { type DataRootState, dataRootStateOf, isLocalEngineEndpoint } from "@lando/container-runtime/data-root-state";
+import {
+  type DataRootState,
+  dataRootStateOf,
+  isLocalEngineEndpoint,
+} from "@lando/container-runtime/data-root-state";
 import { redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -39,10 +43,7 @@ import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
 import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
-import {
-  bestEffortInspection,
-  containerPublishCandidates,
-} from "./port-acquisition-holders.ts";
+import { bestEffortInspection, containerPublishCandidates } from "./port-acquisition-holders.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
 import {
   approvedPortHelperRemoval,

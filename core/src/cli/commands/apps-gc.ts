@@ -242,9 +242,7 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
               `${row.dataRoot} (${row.provider} ${row.engine.endpoint}): ${orphanHoldings(row)}; ${row.approveCommand}`,
           ),
         ]),
-    ...(orphanScans.length === 0
-      ? []
-      : [`Orphan scans: ${orphanScans.map(orphanScanLine).join("; ")}`]),
+    ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(orphanScanLine).join("; ")}`]),
     ...report.candidates
       .filter((root) => !root.fileSyncCopiesRemovable)
       .map(

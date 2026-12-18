@@ -1,11 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
-  LANDO_DATA_ROOT_LABEL,
   type DataRootResource,
   type DataRootResourceRemoval,
+  LANDO_DATA_ROOT_LABEL,
 } from "@lando/sdk/schema";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import {
   type EngineHttpApi,
@@ -79,7 +79,9 @@ const unavailable = (ctx: ProviderErrorContext, operation: string) =>
   });
 
 export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: ProviderErrorContext) => {
-  const send = (input: EngineHttpRequest): Effect.Effect<EngineHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
+  const send = (
+    input: EngineHttpRequest,
+  ): Effect.Effect<EngineHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
     api.request === undefined ? Effect.fail(unavailable(ctx, LIST_OPERATION)) : api.request(input);
 
   const list = (
@@ -197,13 +199,13 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
         );
       const observed = decodeNativeObservation(response.body);
       if (observed === undefined)
-        return yield* Effect.fail(malformed(ctx, REMOVE_OPERATION, "Engine returned malformed inspect data."));
+        return yield* Effect.fail(
+          malformed(ctx, REMOVE_OPERATION, "Engine returned malformed inspect data."),
+        );
       const labels = observed.Config?.Labels ?? observed.Labels ?? observed.labels ?? {};
       const observedName = observed.Name ?? observed.name;
-      const name =
-        resource.kind === "container" ? observedName?.replace(/^\//u, "") : observedName;
-      const id =
-        resource.kind === "volume" ? observedName : (observed.Id ?? observed.ID ?? observed.id);
+      const name = resource.kind === "container" ? observedName?.replace(/^\//u, "") : observedName;
+      const id = resource.kind === "volume" ? observedName : (observed.Id ?? observed.ID ?? observed.id);
       if (id !== resource.id || name !== resource.name || labels[LANDO_DATA_ROOT_LABEL] !== resource.dataRoot)
         return "changed";
       return "matches";
@@ -244,12 +246,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
           if (response.status === 404) return "absent";
           if (!isSuccessStatus(response.status))
             return yield* Effect.fail(
-              apiResponseFailure(
-                ctx,
-                REMOVE_OPERATION,
-                response,
-                `Remove returned HTTP ${response.status}.`,
-              ),
+              apiResponseFailure(ctx, REMOVE_OPERATION, response, `Remove returned HTTP ${response.status}.`),
             );
           return "removed";
         }

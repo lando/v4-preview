@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import { Effect } from "effect";
-
-import { type EngineHttpRequest, type EngineHttpResponse } from "../src/engine-api.ts";
 import { makeDataRootResources } from "../src/data-root-resources.ts";
+import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 
 const ctx = { providerId: "podman", remediation: "Check the engine and retry.", env: {} };
 
@@ -52,9 +51,7 @@ describe("makeDataRootResources", () => {
         ]);
       return undefined;
     });
-    const resources = await Effect.runPromise(
-      makeDataRootResources(api, ctx).list(["container", "network"]),
-    );
+    const resources = await Effect.runPromise(makeDataRootResources(api, ctx).list(["container", "network"]));
 
     expect(resources).toEqual([
       {
@@ -83,8 +80,7 @@ describe("makeDataRootResources", () => {
         });
       if (request.method === "GET" && request.path === "/volumes/vol-a")
         return json({ Name: "vol-a", Labels: { [LANDO_DATA_ROOT_LABEL]: "/roots/a" } });
-      if (request.method === "DELETE" && request.path === "/volumes/vol-a")
-        return { status: 204, body: "" };
+      if (request.method === "DELETE" && request.path === "/volumes/vol-a") return { status: 204, body: "" };
       return undefined;
     });
     const port = makeDataRootResources(api, ctx);

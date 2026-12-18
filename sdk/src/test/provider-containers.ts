@@ -152,7 +152,10 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         if (reused === undefined) generation += 1;
         const containerId = reused?.containerId ?? `test-container-${generation}`;
         if (parked) parkedContainers.add(containerId);
-        containerNames.set(containerId, landoServiceContainerName(landoNativeAppSlug(plan), String(service.name)));
+        containerNames.set(
+          containerId,
+          landoServiceContainerName(landoNativeAppSlug(plan), String(service.name)),
+        );
         createdVolumes.push(
           ...volumes.attach({ plan, service, containerId, environment: environments.get(service.name) }),
         );
@@ -270,7 +273,9 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         {
           kind: "container" as const,
           id: container.containerId,
-          name: containerNames.get(container.containerId) ?? `${String(container.app)}--${String(container.service)}`,
+          name:
+            containerNames.get(container.containerId) ??
+            `${String(container.app)}--${String(container.service)}`,
           dataRoot,
           app: String(container.app),
           service: String(container.service),
@@ -288,11 +293,9 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
       const entry = [...containers.entries()].find(([, container]) => container.containerId === resource.id);
       if (entry === undefined) return "absent" as const;
       const [key, container] = entry;
-      const name = containerNames.get(container.containerId) ?? `${String(container.app)}--${String(container.service)}`;
-      if (
-        resource.name !== name ||
-        container.labels?.[LANDO_DATA_ROOT_LABEL] !== resource.dataRoot
-      )
+      const name =
+        containerNames.get(container.containerId) ?? `${String(container.app)}--${String(container.service)}`;
+      if (resource.name !== name || container.labels?.[LANDO_DATA_ROOT_LABEL] !== resource.dataRoot)
         return "changed" as const;
       if (!(yield* stillOrphaned)) return "changed" as const;
       containers.delete(key);

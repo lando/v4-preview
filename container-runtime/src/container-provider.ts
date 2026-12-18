@@ -575,9 +575,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         }),
       ),
     cleanupOwnedResources: planState.cleanupOwnedResources,
-    listDataRootResources: dataRootResources.list(["container", "network"]).pipe(
-      Effect.map(narrowDataRootResources),
-    ),
+    listDataRootResources: dataRootResources
+      .list(["container", "network"])
+      .pipe(Effect.map(narrowDataRootResources)),
     removeDataRootResource: (resource, stillOrphaned) =>
       dataRootResources.remove(engineDataRootResource(resource), stillOrphaned),
     bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (

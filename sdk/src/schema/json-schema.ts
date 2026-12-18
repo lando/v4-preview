@@ -14,6 +14,7 @@ import { AppPlan } from "./app-plan.ts";
 import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
+import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { DeprecationNotice, DeprecationNoticeJsonShape, getSchemaDeprecation } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { getJsonSchemaWithDeprecations } from "./json-schema-deprecations.ts";
@@ -44,7 +45,6 @@ import {
   LandofileAuthoringShapeWire,
 } from "./landofile-authoring.ts";
 import { CommandResultEnvelope, StreamFrame } from "./machine-output.ts";
-import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { CheckResult } from "./networking.ts";
 import { PluginManifest } from "./plugin.ts";
 import { RecipeManifest } from "./recipe.ts";

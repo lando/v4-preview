@@ -58,12 +58,10 @@ export const cases: readonly GuideCase[] = [
               const current = yield* gc("lando apps:gc --format=json");
               const row = current.result.orphanedDataRoots.find((entry) => entry.dataRoot === rootA);
               if (row === undefined) return;
-              const pruned = yield* gc(
-                `lando apps:gc --prune --approve ${row.approval} --format=json`,
+              const pruned = yield* gc(`lando apps:gc --prune --approve ${row.approval} --format=json`);
+              expect(pruned.result.orphans.find((entry) => entry.approval === row.approval)?.outcome).toBe(
+                "reclaimed",
               );
-              expect(
-                pruned.result.orphans.find((entry) => entry.approval === row.approval)?.outcome,
-              ).toBe("reclaimed");
             }),
           ],
           true,
@@ -80,9 +78,7 @@ export const cases: readonly GuideCase[] = [
         expect(unapproved.result.orphans.some((entry) => entry.dataRoot === rootA)).toBe(false);
 
         const approved = yield* gc(`lando apps:gc --prune --approve ${approval} --format=json`);
-        expect(
-          approved.result.orphans.find((entry) => entry.dataRoot === rootA)?.outcome,
-        ).toBe("reclaimed");
+        expect(approved.result.orphans.find((entry) => entry.dataRoot === rootA)?.outcome).toBe("reclaimed");
         const after = yield* gc("lando apps:gc --format=json");
         expect(after.result.orphanedDataRoots.some((entry) => entry.dataRoot === rootA)).toBe(false);
       }),

@@ -912,7 +912,8 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "apps:gc",
     namespace: "apps",
-    summary: "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
+    summary:
+      "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
     bootstrap: "provider",
     flags: {
       prune: Flags.boolean({
@@ -937,9 +938,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
       }),
-      yes: yesFlag(
-        "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots.",
-      ),
+      yes: yesFlag("Skip the confirmation prompt for missing app roots. Never approves orphaned data roots."),
     },
   },
   {

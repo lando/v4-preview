@@ -216,8 +216,8 @@ test("skips a root that reappears before removal", async () => {
 
 test("refuses a non-local test engine endpoint", async () => {
   await fixture(async (parent) => {
-    await expect(
-      reapTempRoots({ ...options(parent, false), endpoint: "tcp://host:2375" }),
-    ).rejects.toThrow("local Unix socket or Windows named pipe");
+    await expect(reapTempRoots({ ...options(parent, false), endpoint: "tcp://host:2375" })).rejects.toThrow(
+      "local Unix socket or Windows named pipe",
+    );
   });
 });

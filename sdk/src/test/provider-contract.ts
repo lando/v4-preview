@@ -409,11 +409,11 @@ export const runProviderContract = Effect.fnUntraced(function* (
         resources,
       );
       const listedContainer = resources.find((resource) => resource.kind === "container");
-      const row = (
-        yield* provider
-          .list({ app: TEST_APP_ID })
-          .pipe(providerContractStep("list resolves for the data-root contract fixture"))
-      ).find((candidate) => candidate.containerId !== undefined);
+      const row = (yield* provider
+        .list({ app: TEST_APP_ID })
+        .pipe(providerContractStep("list resolves for the data-root contract fixture"))).find(
+        (candidate) => candidate.containerId !== undefined,
+      );
       const target =
         listedContainer !== undefined
           ? listedContainer
