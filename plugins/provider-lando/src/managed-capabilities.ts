@@ -24,7 +24,6 @@ import { type PodmanServiceRunner, buildPodmanServiceArgs } from "./podman-servi
 import type { RootlessProbes } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 import { readInstalledVersion } from "./runtime-extract.ts";
-import { readLaunchState } from "./runtime-launch-state.ts";
 import type { RuntimeShutdownStore } from "./runtime-shutdown.ts";
 import {
   type RuntimeServiceStatus,
@@ -266,7 +265,6 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
   const {
     platform,
     arch,
-    shouldManageRuntime,
     canEnsure,
     hasExplicitPodmanApi,
     externalSocketPath,
@@ -321,18 +319,10 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
     shouldProbeCapabilities && podmanApi !== undefined
       ? yield* inspectProviderEngine(podmanApi, platform)
       : undefined;
-  const launchIdentity =
-    inspected === undefined &&
-    shouldManageRuntime &&
-    !hasExplicitPodmanApi &&
-    socketPath !== undefined &&
-    providerPidPath !== undefined
-      ? (yield* readLaunchState(providerPidPath))?.engineIdentity
-      : undefined;
   const engineIdentity =
-    inspected !== undefined && socketPath !== undefined
-      ? podmanEngineIdentity(inspected.info, socketPath)
-      : launchIdentity;
+    inspected === undefined || socketPath === undefined
+      ? undefined
+      : podmanEngineIdentity(inspected.info, socketPath);
   const baseCapabilities =
     inspected === undefined
       ? (managedCapabilities ?? Effect.succeed(mvpProviderCapabilities(platform, arch)))
