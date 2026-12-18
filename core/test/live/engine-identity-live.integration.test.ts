@@ -10,6 +10,7 @@ import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-s
 import {
   TEMP_PODMAN_ROOT_SETUP_ARGS,
   bindTempRootObservation,
+  markTempRootDirectory,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
@@ -102,6 +103,7 @@ async function startIdentityProxy(target: string, hostname: string) {
 
 async function allocateWorkspace(realSocket: string) {
   const directory = await mkdtemp(join(tmpdir(), "ldr-engine-identity-"));
+  await markTempRootDirectory(directory);
   const endpoint = join(directory, "engine.sock");
   await symlink(realSocket, endpoint);
   const env = {

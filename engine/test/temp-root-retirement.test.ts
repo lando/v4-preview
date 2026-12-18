@@ -1,13 +1,18 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, parse } from "node:path";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { artifactBuildStoreKey } from "../src/services/build-artifact-name.ts";
-import { retireTempRoots, tempPodmanRootEnv } from "../src/testing/temp-root-retirement.ts";
+import {
+  TEMP_ROOT_DIRECTORY_MARKER,
+  markTempRootDirectory,
+  retireTempRoots,
+  tempPodmanRootEnv,
+} from "../src/testing/temp-root-retirement.ts";
 
 const endpoint = "/unused-fake.sock";
 const success = {
@@ -32,6 +37,7 @@ async function fixture<T>(
   }) => Promise<T>,
 ) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "temp-root-retirement-test-")));
+  await markTempRootDirectory(directory);
   try {
     return await run({
       directory,
@@ -235,3 +241,118 @@ test.each(["LANDO_TEST_PODMAN_SOCKET", "DOCKER_HOST", "LANDO_TEST_DOCKER_SOCKET"
     });
   },
 );
+
+const emptyEngine = readOnlyEngine((url) => ({ body: url.pathname === "/volumes" ? { Volumes: null } : [] }));
+
+test.each([
+  { name: "an empty directory", prepare: async (_directory: string) => undefined },
+  {
+    name: "a directory with only unexpected files",
+    prepare: async (directory: string) => writeFile(join(directory, "keep.txt"), "keep"),
+  },
+  {
+    name: "a directory with an invalid marker",
+    prepare: async (directory: string) =>
+      writeFile(join(directory, TEMP_ROOT_DIRECTORY_MARKER), "not a Lando marker"),
+  },
+])("refuses $name before purge or verification", async ({ prepare }) => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "temp-root-retirement-unsafe-")));
+  try {
+    await prepare(directory);
+    const result = await retireTempRoots(
+      { directory, endpoint, command: ["/fake/lando"], env: tempPodmanRootEnv(directory, endpoint) },
+      {
+        runCli: async () => {
+          throw new Error("Purge must not run");
+        },
+        engineApi: readOnlyEngine(() => {
+          throw new Error("Verification must not run");
+        }),
+      },
+    );
+    expect(result.failed).toEqual([
+      expect.objectContaining({
+        target: directory,
+        reason: expect.stringContaining("neither a recognized Lando temp root nor a valid temp-root marker"),
+      }),
+    ]);
+    expect(existsSync(directory)).toBe(true);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("accepts a recognized root directory without a marker", async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "temp-root-retirement-root-")));
+  const env = tempPodmanRootEnv(directory, endpoint);
+  await mkdir(env.LANDO_USER_DATA_ROOT);
+  const result = await retireTempRoots(
+    { directory, endpoint, command: ["/fake/lando"], env },
+    { runCli: async () => success, engineApi: emptyEngine },
+  );
+  expect(result).toEqual({ removed: [directory], retained: [], failed: [] });
+  expect(existsSync(directory)).toBe(false);
+});
+
+test.each([
+  { name: "a Git worktree", reason: "Git repository or worktree" },
+  { name: "strict contents with an unexpected file", reason: "unexpected entries (keep.txt)" },
+])("refuses $name even when marked", async ({ name, reason }) => {
+  await fixture(async (input) => {
+    if (name === "a Git worktree") await mkdir(join(input.directory, ".git"));
+    else await writeFile(join(input.directory, "keep.txt"), "keep");
+    const result = await retireTempRoots(
+      { ...input, requireOnlyRecognizedContents: name !== "a Git worktree" },
+      {
+        runCli: async () => {
+          throw new Error("Purge must not run");
+        },
+        engineApi: readOnlyEngine(() => {
+          throw new Error("Verification must not run");
+        }),
+      },
+    );
+    expect(result.failed).toEqual([
+      expect.objectContaining({ target: input.directory, reason: expect.stringContaining(reason) }),
+    ]);
+    expect(existsSync(input.directory)).toBe(true);
+  });
+});
+
+test.each([
+  { name: "the filesystem root", directory: () => parse(process.cwd()).root, reason: "filesystem root" },
+  { name: "the home directory", directory: () => homedir(), reason: "home directory" },
+  {
+    name: "the current working directory",
+    directory: () => process.cwd(),
+    reason: "current working directory",
+  },
+  {
+    name: "an ancestor of the current working directory",
+    directory: () => dirname(process.cwd()),
+    reason: "current working directory",
+  },
+  { name: "a relative path", directory: () => ".", reason: "path must be absolute" },
+  { name: "an empty path", directory: () => "", reason: "path must be absolute" },
+])("refuses $name before purge or verification", async ({ directory: chooseDirectory, reason }) => {
+  const directory = chooseDirectory();
+  const result = await retireTempRoots(
+    {
+      directory,
+      endpoint,
+      command: ["/fake/lando"],
+      env: tempPodmanRootEnv(directory === "" ? process.cwd() : directory, endpoint),
+    },
+    {
+      runCli: async () => {
+        throw new Error("Purge must not run");
+      },
+      engineApi: readOnlyEngine(() => {
+        throw new Error("Verification must not run");
+      }),
+    },
+  );
+  expect(result.failed).toEqual([
+    expect.objectContaining({ target: directory, reason: expect.stringContaining(reason) }),
+  ]);
+});
