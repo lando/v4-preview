@@ -94,7 +94,7 @@ const makeSegmentStyle = (
 ): Style | undefined => {
   const tone = input.tone;
   const muted = input.muted === true || input.dim === true;
-  const href = options.hyperlinks === false ? undefined : input.href;
+  const href = options.hyperlinks ? input.href : undefined;
   if (tone === undefined && !muted && href === undefined) return undefined;
   return (segment) => {
     const toned = tone === undefined ? segment : paintTone(tone, segment, options.palette);
@@ -165,6 +165,37 @@ const packFields = (items: ReadonlyArray<string>, width: number): ReadonlyArray<
   return lines;
 };
 
+/** Paint one wrapped `label : value` field, dimming the label and styling only the value. */
+const pushField = (
+  lines: string[],
+  label: string,
+  value: string,
+  labelWidth: number,
+  indent: number,
+  budget: number,
+  paintValue: Style,
+  ctx: PaintContext,
+): void => {
+  const pad = " ".repeat(indent);
+  const prefix = `${padEndToWidth(label, labelWidth)} : `;
+  wrapFieldToWidth(label, value, labelWidth, Math.max(1, budget - indent)).forEach((segment, index) => {
+    if (index === 0 && segment.startsWith(prefix)) {
+      lines.push(bodyLine(`${pad}${dimText(prefix)}${paintValue(segment.slice(prefix.length))}`, ctx));
+      return;
+    }
+    if (index === 0 && segment.endsWith(" :")) {
+      lines.push(bodyLine(`${pad}${dimText(segment)}`, ctx));
+      return;
+    }
+    const match = segment.match(/^(\s*)(.*)$/u);
+    const leading = match?.[1] ?? "";
+    const rest = match?.[2] ?? segment;
+    lines.push(bodyLine(`${pad}${leading}${paintValue(rest)}`, ctx));
+  });
+};
+
+const identity: Style = (segment) => segment;
+
 const pushAlignedFields = (
   lines: string[],
   fields: ReadonlyArray<UiField>,
@@ -173,30 +204,10 @@ const pushAlignedFields = (
   budget: number,
   ctx: PaintContext,
 ): void => {
-  const fieldBudget = Math.max(1, budget - indent);
-  const pad = " ".repeat(indent);
   for (const field of fields) {
-    const wrapped = wrapFieldToWidth(field.label, field.value, labelWidth, fieldBudget);
     const href = ctx.hyperlinks ? field.href : undefined;
-    const prefix = `${padEndToWidth(field.label, labelWidth)} : `;
-    const stackedHeader = `${field.label} :`;
-    wrapped.forEach((segment, index) => {
-      if (index === 0 && segment.startsWith(prefix)) {
-        const valuePart = segment.slice(prefix.length);
-        const paintedValue = href === undefined ? valuePart : hyperlink(valuePart, href);
-        lines.push(bodyLine(`${pad}${dimText(prefix)}${paintedValue}`, ctx));
-        return;
-      }
-      if (index === 0 && (segment === stackedHeader || segment.endsWith(" :"))) {
-        lines.push(bodyLine(`${pad}${dimText(segment)}`, ctx));
-        return;
-      }
-      const trimmedLeading = segment.match(/^(\s*)(.*)$/u);
-      const leading = trimmedLeading?.[1] ?? "";
-      const rest = trimmedLeading?.[2] ?? segment;
-      const paintedRest = href === undefined ? rest : hyperlink(rest, href);
-      lines.push(bodyLine(`${pad}${leading}${paintedRest}`, ctx));
-    });
+    const paintValue: Style = href === undefined ? identity : (segment) => hyperlink(segment, href);
+    pushField(lines, field.label, field.value, labelWidth, indent, budget, paintValue, ctx);
   }
 };
 
@@ -409,27 +420,16 @@ const pushKvBlock = (lines: string[], block: UiKvBlock, budget: number, ctx: Pai
   );
   block.items.forEach((item, index) => {
     const displayValue = item.tone === undefined ? item.value : `${toneGlyph(item.tone)} ${item.value}`;
-    const valueStyle = makeSegmentStyle(item, ctx);
-    const wrapped = wrapFieldToWidth(item.label, displayValue, labelWidth, budget);
-    const prefix = `${padEndToWidth(item.label, labelWidth)} : `;
-    const stackedHeader = `${item.label} :`;
-    wrapped.forEach((segment, segIndex) => {
-      if (segIndex === 0 && segment.startsWith(prefix)) {
-        const valuePart = segment.slice(prefix.length);
-        lines.push(
-          bodyLine(`${dimText(prefix)}${valueStyle === undefined ? valuePart : valueStyle(valuePart)}`, ctx),
-        );
-        return;
-      }
-      if (segIndex === 0 && (segment === stackedHeader || segment.endsWith(" :"))) {
-        lines.push(bodyLine(dimText(segment), ctx));
-        return;
-      }
-      const match = segment.match(/^(\s*)(.*)$/u);
-      const leading = match?.[1] ?? "";
-      const rest = match?.[2] ?? segment;
-      lines.push(bodyLine(`${leading}${valueStyle === undefined ? rest : valueStyle(rest)}`, ctx));
-    });
+    pushField(
+      lines,
+      item.label,
+      displayValue,
+      labelWidth,
+      0,
+      budget,
+      makeSegmentStyle(item, ctx) ?? identity,
+      ctx,
+    );
     if (item.detail !== undefined)
       pushWrapped(lines, item.detail, budget, DETAIL_INDENT, 0, each(dimText), ctx);
     if (item.remedy !== undefined) pushRemedy(lines, item.remedy, budget, DETAIL_INDENT, ctx);

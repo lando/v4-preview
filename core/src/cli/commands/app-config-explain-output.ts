@@ -194,7 +194,7 @@ export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx
     }
     return {
       label: option.name,
-      tone: option.takenOver.length > 0 ? ("warn" as const) : ("info" as const),
+      tone: option.takenOver.length > 0 ? "warn" : "info",
       value: option.value === undefined ? "(not recorded)" : formatValue(option.value),
       fields,
       fieldLayout: "aligned" as const,

@@ -452,7 +452,7 @@ export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderConte
           {
             label: "errors",
             value: String(report.errors.length),
-            ...(report.errors.length > 0 ? { tone: "error" as const } : {}),
+            ...(report.errors.length > 0 ? { tone: "error" } : {}),
           },
         ]),
       ],

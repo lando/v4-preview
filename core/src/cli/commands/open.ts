@@ -232,7 +232,7 @@ export const renderOpenAppResult = (
           label: target.url,
           value: target.service,
           href: target.url,
-          tone: "ok" as const,
+          tone: "ok",
         })),
         notes: result.targets.length === 0 ? ["No openable targets."] : [],
         footer: `${result.targets.length} ${result.targets.length === 1 ? "URL" : "URLs"}`,

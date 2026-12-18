@@ -125,16 +125,13 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       return text.length === 0 ? undefined : resultLine(text);
     };
     const resolveDocument = (result: UiDocumentResult, decorated: boolean): TerminalWrite | undefined => {
-      if (decorated) {
+      if (decorated || result.plain === undefined) {
         return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
           leadingNewline: result.leadingNewline,
         });
       }
-      if (result.plain !== undefined) {
-        const text = typeof result.plain === "function" ? result.plain() : result.plain;
-        return text.length === 0 ? undefined : resultLine(redactLineText(scope, text));
-      }
-      return documentWrite(redactUiDocument(result.doc, redactor.redactString));
+      const text = typeof result.plain === "function" ? result.plain() : result.plain;
+      return text.length === 0 ? undefined : resultLine(redactLineText(scope, text));
     };
     if (isDecoratedContext(paintContext)) {
       const painted = renderWith(redactor);

@@ -14,7 +14,7 @@ export const renderGlobalDestroyResult = (result: GlobalDestroyResult, ctx?: Ren
       title: unchanged ? `Unchanged · ${result.app}` : `Destroyed ${result.app}`,
       tone: unchanged ? "info" : "ok",
       ...(unchanged ? { subtitle: "nothing to destroy" } : { subtitle: trailer }),
-      rows: rows.map((label) => ({ label, tone: "ok" as const, value: "removed" })),
+      rows: rows.map((label) => ({ label, tone: "ok", value: "removed" })),
       ...(imageNotes.length === 0 ? {} : { notes: imageNotes }),
       footer: unchanged
         ? "0 services destroyed"

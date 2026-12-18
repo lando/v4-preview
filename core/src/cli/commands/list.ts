@@ -80,7 +80,7 @@ export const buildAppsListDocument = (
             uiRows(
               result.appliedStateIssues.map((issue) => ({
                 label: issue.message,
-                tone: "warn" as const,
+                tone: "warn",
                 remedy: issue.remediation,
               })),
             ),
@@ -93,7 +93,7 @@ export const buildAppsListDocument = (
             uiRows(
               result.inventoryFailures.map((failure) => ({
                 label: `${failure.providerId}${failure.path === undefined ? "" : ` (${failure.path})`}`,
-                tone: "error" as const,
+                tone: "error",
                 detail: failure.message,
                 remedy: failure.remediation,
               })),
@@ -117,7 +117,7 @@ export const buildAppsListDocument = (
             uiRows(
               result.pruneFailures.map((failure) => ({
                 label: `${failure.path}${failure.appId === undefined ? "" : ` (${failure.appId})`}`,
-                tone: "warn" as const,
+                tone: "warn",
                 detail: failure.message,
                 remedy: failure.remediation,
               })),
@@ -129,7 +129,7 @@ export const buildAppsListDocument = (
   const hasWarnings = (result.appliedStateIssues?.length ?? 0) > 0;
   return uiDocument({
     title: "Apps",
-    ...(hasErrors ? { tone: "error" as const } : hasWarnings ? { tone: "warn" as const } : {}),
+    ...(hasErrors ? { tone: "error" } : hasWarnings ? { tone: "warn" } : {}),
     blocks: [
       uiTable(
         ["APP", "STATUS", "PROVIDER", "SERVICES", "ROOT"],

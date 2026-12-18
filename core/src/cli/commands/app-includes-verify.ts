@@ -199,7 +199,7 @@ export const renderIncludesVerifyResult = (
               uiRows(
                 report.failures.map((failure) => ({
                   label: escapeDiagnosticText(failure.message),
-                  tone: "error" as const,
+                  tone: "error",
                   remedy: escapeDiagnosticText(failure.remediation),
                 })),
               ),

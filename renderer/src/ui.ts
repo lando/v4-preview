@@ -8,10 +8,14 @@
  * controls before paint.
  */
 
-import { type UiDocument, expandUiNextCommands, redactUiDocument } from "@lando/sdk/ui";
+import {
+  type UiDocument,
+  expandUiNextCommands,
+  formatPlainUiDocument,
+  redactUiDocument,
+} from "@lando/sdk/ui";
 import { escapeTerminalControls } from "./console-layout.ts";
 import { terminalPalette } from "./palette.ts";
-import { formatPreparedPlainDocument } from "./ui-plain.ts";
 import { formatPreparedRailDocument } from "./ui-rail.ts";
 
 export interface FormatUiDocumentOptions {
@@ -39,4 +43,4 @@ export const formatRailDocument = (doc: UiDocument, options: FormatUiDocumentOpt
 export const formatPlainDocument = (
   doc: UiDocument,
   options: Pick<FormatUiDocumentOptions, "redact"> = {},
-): string => formatPreparedPlainDocument(prepareUiDocument(doc, options.redact));
+): string => formatPlainUiDocument(doc, options.redact === undefined ? {} : { redact: options.redact });

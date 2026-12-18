@@ -40,14 +40,14 @@ const formatTable = (block: UiTableBlock): ReadonlyArray<string> => {
   const header = block.columns.map((column) => column.label);
   const rows = block.rows.map((row) => block.columns.map((_, index) => cellText(row[index] ?? "")));
   const widths = header.map((label, colIndex) =>
-    Math.max(label.length, ...rows.map((row) => (row[colIndex] ?? "").length)),
+    Math.max(Bun.stringWidth(label), ...rows.map((row) => Bun.stringWidth(row[colIndex] ?? ""))),
   );
   const formatLine = (cells: ReadonlyArray<string>): string =>
     cells
       .map((cell, index) => {
         const align = block.columns[index]?.align;
         if (index === cells.length - 1 && align !== "right") return cell;
-        const pad = " ".repeat(Math.max(0, (widths[index] ?? 0) - cell.length));
+        const pad = " ".repeat(Math.max(0, (widths[index] ?? 0) - Bun.stringWidth(cell)));
         return align === "right" ? `${pad}${cell}` : `${cell}${pad}`;
       })
       .join("  ");
@@ -145,7 +145,8 @@ const formatSection = (section: UiSection): ReadonlyArray<string> => {
 };
 
 /**
- * Pure, dependency-free undecorated plain formatter for a {@link UiDocument}.
+ * Undecorated plain formatter for a {@link UiDocument}: no ANSI, rail glyphs, or
+ * OSC 8 links. Redacts and escapes terminal controls before formatting.
  * Third-party renderers and plugin test doubles can use this directly from `@lando/sdk/ui`.
  */
 export const formatPlainUiDocument = (

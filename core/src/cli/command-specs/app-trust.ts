@@ -120,7 +120,7 @@ export const appTrustSpec = {
         tone: files.length === 0 ? "info" : "ok",
         ...(files.length === 0 ? { variant: "compact" as const } : {}),
         subtitle: root,
-        rows: files.map((file) => ({ label: escapeDiagnosticText(file), tone: "ok" as const })),
+        rows: files.map((file) => ({ label: escapeDiagnosticText(file), tone: "ok" })),
         ...(files.length === 0
           ? {}
           : { footer: `${files.length} ${files.length === 1 ? "file" : "files"} approved` }),

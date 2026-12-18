@@ -87,7 +87,7 @@ export const renderInitReview = (input: {
               uiRows(
                 review.diagnostics.map((diagnostic) => ({
                   label: diagnostic.message,
-                  tone: "warn" as const,
+                  tone: "warn",
                   remedy:
                     diagnostic.remediation ??
                     "After initialization, review .lando.yml with lando app:config.",

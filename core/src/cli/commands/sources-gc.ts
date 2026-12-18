@@ -16,7 +16,7 @@ const incompleteNote = (report: SourceGcReport): string => {
 export const renderSourceGcReport = (report: SourceGcReport, ctx?: RenderContext): string => {
   const { totals } = report;
   const incomplete = incompleteNote(report).trim();
-  const uiNotes: UiListItem[] = incomplete.length === 0 ? [] : [{ text: incomplete, tone: "warn" as const }];
+  const uiNotes: UiListItem[] = incomplete.length === 0 ? [] : [{ text: incomplete, tone: "warn" }];
   const empty = totals.entries === 0 && totals.eligible === 0;
   const kv: UiKvItem[] = empty
     ? []
@@ -35,7 +35,7 @@ export const renderSourceGcReport = (report: SourceGcReport, ctx?: RenderContext
           {
             label: "Eligible",
             value: `${totals.eligible} (${sourceBytes(totals.eligibleBytes)})`,
-            ...(totals.eligible > 0 ? { tone: "warn" as const } : { muted: true }),
+            ...(totals.eligible > 0 ? { tone: "warn" } : { muted: true }),
           },
         ];
   return renderUiResult(

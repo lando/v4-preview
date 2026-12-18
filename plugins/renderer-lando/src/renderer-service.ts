@@ -9,7 +9,6 @@ import {
   streamStyle,
 } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
-import type { UiDocument } from "@lando/sdk/ui";
 import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 import { renderLandoLine } from "./format.ts";
 import { startLineNarration } from "./line-narrator.ts";
@@ -74,14 +73,7 @@ export const makeLandoService = (
         output: {
           stdout: writeStdout,
           stderr: writeStderr,
-          document: (
-            doc: UiDocument,
-            options?: {
-              readonly channel?: "stdout" | "stderr";
-              readonly leadingNewline?: boolean;
-              readonly plain?: string;
-            },
-          ) => {
+          document: (doc, options) => {
             const channel = options?.channel ?? "stdout";
             const targetIsTTY = channel === "stderr" ? io.isTTY === true : io.stdoutIsTTY === true;
             const columns = channel === "stderr" ? io.terminalColumns : io.stdoutColumns;

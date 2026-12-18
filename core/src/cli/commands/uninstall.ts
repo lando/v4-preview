@@ -144,7 +144,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
             uiRows(
               groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
                 label: group.id,
-                tone: "warn" as const,
+                tone: "warn",
                 value: group.endpoint,
                 detail: `${describeEngineClaim(group)}. Lando leaves those records untouched.`,
               })),
@@ -158,7 +158,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
             uiRows(
               result.unattributableRecords.map((record) => ({
                 label: record.providerId,
-                tone: "warn" as const,
+                tone: "warn",
                 value: record.kind,
                 detail: describeUnattributableRecord(record),
               })),

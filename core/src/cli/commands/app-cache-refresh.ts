@@ -149,7 +149,7 @@ export const buildAppCacheRefreshDocument = (result: AppCacheRefreshResult): UiD
               uiRows(
                 result.services.map((service) => ({
                   label: service.service,
-                  tone: "ok" as const,
+                  tone: "ok",
                   value: service.type,
                 })),
               ),
@@ -162,7 +162,7 @@ export const buildAppCacheRefreshDocument = (result: AppCacheRefreshResult): UiD
               uiRows(
                 result.unavailableTasks.map((task) => ({
                   label: task.task,
-                  tone: "warn" as const,
+                  tone: "warn",
                   detail: task.message,
                   remedy: task.remediation,
                 })),

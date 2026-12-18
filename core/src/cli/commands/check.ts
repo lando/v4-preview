@@ -51,7 +51,7 @@ export const buildCheckSummary = (result: CheckAppResult): UiDocument => {
         ? []
         : [
             uiSection("Not running", [
-              uiRows(down.map((name) => ({ label: name, tone: "skipped" as const }))),
+              uiRows(down.map((name) => ({ label: name, tone: "skipped" }))),
               uiList(["Run `lando start` to start them, then rerun `lando check`."]),
             ]),
           ]),

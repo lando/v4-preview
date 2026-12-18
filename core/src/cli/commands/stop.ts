@@ -32,7 +32,7 @@ export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
       ...(alreadyStopped.length === 0 ? { variant: "compact" as const } : {}),
       rows: alreadyStopped.map((service) => ({
         label: service,
-        tone: "skipped" as const,
+        tone: "skipped",
         value: "already stopped",
       })),
       notes: alreadyStopped.length === 0 ? ["Nothing was running.", ...notes] : notes,
@@ -43,7 +43,7 @@ export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
   return uiVerdict({
     title: `Stopped ${result.app}`,
     tone: "ok",
-    rows: rows.map((label) => ({ label, tone: "ok" as const, value: "stopped" })),
+    rows: rows.map((label) => ({ label, tone: "ok", value: "stopped" })),
     notes,
     footer: `${result.servicesStopped.length} ${result.servicesStopped.length === 1 ? "service" : "services"} stopped`,
   });
