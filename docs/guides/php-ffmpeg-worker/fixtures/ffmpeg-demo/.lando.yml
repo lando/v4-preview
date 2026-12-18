@@ -1,0 +1,25 @@
+name: ffmpeg-demo
+primary: app
+services:
+  app:
+    type: "php:8.3"
+    ini:
+      upload_max_filesize: 256M
+      post_max_size: 300M
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+          user: root
+  worker:
+    from: app
+    command: [php, worker.php]
+    restart: unless-stopped
+tooling:
+  ffmpeg:
+    service: app
+    cmd: ffmpeg
+    wrapper: true
+  ffprobe:
+    service: app
+    cmd: ffprobe
+    wrapper: true
