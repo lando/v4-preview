@@ -87,9 +87,9 @@ describe("mergeLandofiles", () => {
     const local = { depends_on: { a: { condition: "healthy" } } };
     // When the dependency maps merge.
     const result = mergeValues(ServiceConfig, base, local);
-    // Then the match updates, the survivor keeps a default condition, and form stays a Compose map.
+    // Then the match updates, an authored map entry missing condition stays missing, and form stays a Compose map.
     expect(result).toEqual({
-      depends_on: { a: { condition: "healthy" }, b: { condition: "service_started" } },
+      depends_on: { a: { condition: "healthy" }, b: {} },
     });
   });
 

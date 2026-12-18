@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderConfigError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -226,6 +226,59 @@ describe("ensureImage", () => {
     expect(failure.message).toContain("linux/arm/v7");
     expect(failure.remediation).toContain("Rebuild the image");
     expect(fake.requests.every((request) => request.method !== "POST")).toBe(true);
+  });
+
+  test("rejects malformed references locally before inspecting the engine API (#3665)", async () => {
+    const fake = makeApi({ inspectStatus: 200 });
+
+    const failure = await Effect.runPromise(
+      ensureImage(fake.api, "busybox:$BB_TAG", {
+        ctx: podmanCtx,
+        dialect: libpodPullDialect,
+      }).pipe(Effect.flip),
+    );
+
+    expect(failure).toBeInstanceOf(ProviderConfigError);
+    expect(failure.remediation).not.toContain("lando doctor");
+    expect(failure.remediation).toContain("image reference");
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("classifies pre-pull inspect reference-format refusals as ProviderConfigError while keeping unrelated HTTP 400 generic (#3665)", async () => {
+    const refFailure = await Effect.runPromise(
+      ensureImage(
+        makeApi({
+          inspectStatus: 400,
+          inspectBody: '{"message":"invalid reference format"}',
+        }).api,
+        "busybox:1.36",
+        {
+          ctx: podmanCtx,
+          dialect: libpodPullDialect,
+        },
+      ).pipe(Effect.flip),
+    );
+
+    expect(refFailure).toBeInstanceOf(ProviderConfigError);
+    expect(refFailure.remediation).not.toContain("lando doctor");
+    expect(refFailure.remediation).toContain("image reference");
+
+    const other400Failure = await Effect.runPromise(
+      ensureImage(
+        makeApi({
+          inspectStatus: 400,
+          inspectBody: '{"message":"unsupported inspect option"}',
+        }).api,
+        "busybox:1.36",
+        {
+          ctx: podmanCtx,
+          dialect: libpodPullDialect,
+        },
+      ).pipe(Effect.flip),
+    );
+
+    expect(other400Failure).toBeInstanceOf(ProviderUnavailableError);
+    expect(other400Failure.remediation).toBe(podmanCtx.remediation);
   });
 
   test("fails closed on an unparseable platform pin instead of keeping the local tag", async () => {

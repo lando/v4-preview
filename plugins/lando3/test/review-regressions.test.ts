@@ -208,3 +208,47 @@ test.each(["24.banana", "24.7-rc1", "24.", "24.7..0"])(
     );
   },
 );
+
+test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while keeping OCI refs on image", () => {
+  const ctx = {
+    serviceName: "web",
+    keyPath: ["services", "web"],
+    fallbackSourceId: ".lando.yml",
+    serviceFacts: testPorts().serviceFacts,
+    occurrenceAt: () => undefined,
+    topLevel: { excludes: [], includes: [] },
+  };
+  const lower = (image: string) => {
+    const service = { api: 4, image };
+    return lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
+  };
+
+  expect(lower("FROM alpine:3.22\nRUN echo ${FOO}").patch).toEqual({
+    type: "lando",
+    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo $${FOO}" },
+  });
+  expect(lower("./docker/Dockerfile").patch).toEqual({
+    type: "lando",
+    build: { context: ".", dockerfile: "./docker/Dockerfile" },
+  });
+  expect(lower("./docker/app.dockerfile").patch).toEqual({
+    type: "lando",
+    build: { context: ".", dockerfile: "./docker/app.dockerfile" },
+  });
+  expect(lower("docker/App.dockerfile").patch).toEqual({
+    type: "lando",
+    build: { context: ".", dockerfile: "docker/App.dockerfile" },
+  });
+  expect(lower("ghcr.io/org/app.dockerfile").patch).toEqual({
+    type: "lando",
+    image: "ghcr.io/org/app.dockerfile",
+  });
+  expect(lower("team/app.dockerfile").patch).toEqual({
+    type: "lando",
+    image: "team/app.dockerfile",
+  });
+  expect(lower("localhost:5000/my-dockerfile:latest").patch).toEqual({
+    type: "lando",
+    image: "localhost:5000/my-dockerfile:latest",
+  });
+});

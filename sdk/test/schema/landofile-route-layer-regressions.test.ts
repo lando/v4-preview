@@ -182,10 +182,10 @@ test("matches literal template identities in depends_on condition maps", () => {
   const local = { "${IDENTITY}": { local: true } };
   // When depends_on merges by service identity into authored Compose map form.
   const merged = mergeValues(ServiceConfig, inherited, local, ["depends_on"]);
-  // Then the match deep-merges, defaults condition, and retains the unrelated service.
+  // Then the match deep-merges without inventing a missing condition on authored map entries.
   expect(merged).toEqual({
-    "${IDENTITY}": { condition: "service_started", inherited: true, local: true },
-    stable: { condition: "service_started" },
+    "${IDENTITY}": { inherited: true, local: true },
+    stable: {},
   });
 });
 

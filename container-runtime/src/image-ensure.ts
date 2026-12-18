@@ -1,5 +1,5 @@
-import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { ServicePlan } from "@lando/sdk/schema";
+import { ProviderConfigError, type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { type ServicePlan, isValidImageReference } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import type { ImagePlatform, PullDialect } from "./dialect.ts";
@@ -11,8 +11,16 @@ import type {
   ProviderErrorContext,
 } from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
-import { type PullImageOptions, inspectRequest, neverPullRemediation, pullImage } from "./image-pull.ts";
-import { redactDetails, redactResponseDetails, redactorFor } from "./redact.ts";
+import {
+  INVALID_REFERENCE_REMEDIATION,
+  type PullImageOptions,
+  classifyPullFailure,
+  inspectRequest,
+  invalidImageReferenceError,
+  neverPullRemediation,
+  pullImage,
+} from "./image-pull.ts";
+import { redactDetails, redactResponseDetails, redactorFor, withApiReason } from "./redact.ts";
 
 export interface EnsureImageOptions<E = never> {
   readonly ctx: ProviderErrorContext;
@@ -148,14 +156,30 @@ const missingLocalImage = (ctx: ProviderErrorContext, reference: string): Provid
     remediation: neverPullRemediation(reference),
   });
 
-const inspectFailure = (ctx: ProviderErrorContext, response: EngineHttpResponse): ProviderUnavailableError =>
-  new ProviderUnavailableError({
+const inspectFailure = (
+  ctx: ProviderErrorContext,
+  response: EngineHttpResponse,
+): ProviderUnavailableError | ProviderConfigError => {
+  const redactor = redactorFor(ctx);
+  const message = withApiReason(`Image inspect failed with HTTP ${response.status}.`, response, redactor);
+  const details = redactResponseDetails(response, redactor);
+  if (classifyPullFailure(message, response.status) === "invalid-reference") {
+    return new ProviderConfigError({
+      providerId: ctx.providerId,
+      operation: "apply",
+      message,
+      details,
+      remediation: INVALID_REFERENCE_REMEDIATION,
+    });
+  }
+  return new ProviderUnavailableError({
     providerId: ctx.providerId,
     operation: "apply",
-    message: `Image inspect failed with HTTP ${response.status}.`,
-    details: redactResponseDetails(response, redactorFor(ctx)),
+    message,
+    details,
     remediation: ctx.remediation,
   });
+};
 
 const unparseablePlatformError = (ctx: ProviderErrorContext, platform: string): ProviderUnavailableError =>
   new ProviderUnavailableError({
@@ -170,7 +194,10 @@ export const ensureImage = Effect.fn("RuntimeProvider.ensureImage")(function* <E
   api: EngineHttpApi,
   reference: string,
   options: EnsureImageOptions<E>,
-): Effect.fn.Return<void, ProviderUnavailableError | ProviderInternalError | E> {
+): Effect.fn.Return<void, ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E> {
+  if (!isValidImageReference(reference)) {
+    return yield* Effect.fail(invalidImageReferenceError(options.ctx, "apply", reference));
+  }
   const platform = options.platform;
   const pin = platform === undefined ? undefined : parseImagePlatform(platform);
   if (platform !== undefined && pin === undefined) {
@@ -231,7 +258,7 @@ export const makeEnsureImage =
     readonly service: ServicePlan;
     readonly ref: string;
     readonly force: boolean;
-  }) => Effect.Effect<void, ProviderUnavailableError | ProviderInternalError | E>) =>
+  }) => Effect.Effect<void, ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E>) =>
   ({ service, ref, force }) => {
     const platform = serviceImagePlatform(service);
     return ensureImage(api, ref, {

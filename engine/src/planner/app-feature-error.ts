@@ -1,6 +1,7 @@
+import { primaryIssueFile } from "@lando/landofile/validation";
 import { taggedErrorJson } from "@lando/sdk/command-result";
-import { LandofileValidationError } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
+import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { endpointDeclarationValidationError } from "../services/endpoint-declaration.ts";
 
@@ -9,6 +10,30 @@ const TaggedAppFeatureFailure = Schema.Struct({
   message: Schema.String,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 });
+
+const projectedIssuePath = (
+  service: string | undefined,
+  path: ReadonlyArray<string | number>,
+): ReadonlyArray<string | number> => {
+  if (service === undefined) return path;
+  if (path[0] === "services" && path[1] === service) return path;
+  return ["services", service, ...path];
+};
+
+const issuesFromAppFeatureError = (cause: unknown): ReadonlyArray<ValidationIssue> | undefined => {
+  if (!(cause instanceof ServiceFeatureError)) return undefined;
+  const service = cause.service;
+  if (cause.issues !== undefined && cause.issues.length > 0) {
+    return cause.issues.map((issue) => ({
+      ...issue,
+      path: projectedIssuePath(service, issue.path),
+      suggestion: issue.suggestion ?? cause.remediation,
+    }));
+  }
+  if (service !== undefined)
+    return [validationIssue(["services", service], cause.message, cause.remediation)];
+  return undefined;
+};
 
 export const appFeatureError = (appRoot: string, cause: unknown): LandofileValidationError => {
   if (cause instanceof LandofileValidationError) return cause;
@@ -21,13 +46,16 @@ export const appFeatureError = (appRoot: string, cause: unknown): LandofileValid
       const value = diagnostic[key];
       if (typeof value === "string") context[key] = value;
     }
+    const issues = issuesFromAppFeatureError(cause) ?? [
+      validationIssue(["appFeatures"], cause.message, cause.remediation),
+    ];
     return new LandofileValidationError({
       message: cause.message,
       remediation: cause.remediation,
-      file: appRoot,
+      file: primaryIssueFile(issues, appRoot),
       cause,
       context,
-      issues: [validationIssue(["appFeatures"], cause.message, cause.remediation)],
+      issues,
     });
   }
   const message = cause instanceof Error ? cause.message : "Invalid app-feature composition.";

@@ -55,7 +55,7 @@ Compose expands `$NAME` anywhere in its file. Lando doesn't, so a value copied f
 - **A free-form value that is exactly `$NAME`.** This covers a service `environment` or `labels` value or `KEY=value` entry, a tooling, tooling var, or event step `env` value, and a `build.args` entry. `DB_HOST: $DB_HOST` gets the fix `DB_HOST: "{{ env.DB_HOST }}"`, and `- DB_HOST=$DB_HOST` gets `- "DB_HOST={{ env.DB_HOST }}"`.
 - **A `$NAME` anywhere in a service field that names an image, a user, a path, a port, or a host.** The fix rewrites the whole value: `image: node:$NODE_VERSION` becomes `image: "node:{{ env.NODE_VERSION }}"`, and a `volumes` or `ports` entry gets the same kind of rewrite. A leading `$PWD` that starts an env file path or a bind mount's host path becomes the app directory: `- $PWD/data:/data` becomes `- "./data:/data"`.
 
-Include the quotes so YAML reads the expression as a string. When the field also rejects the text and the error's fix is the same rewrite, as for `user: "$UID:$GID"` or a `ports` entry such as `"$PORT:80"`, lint reports only the error. Another error at that field keeps the warning beside it.
+Include the quotes so YAML reads the expression as a string. When the field also rejects the text and the error's fix is the same rewrite, as for `image: node:$NODE_VERSION`, `user: "$UID:$GID"`, or a `ports` entry such as `"$PORT:80"`, lint reports only the error. Another error at that field keeps the warning beside it.
 
 Lint checks locally authored Landofile YAML, including local Landofile fragments, but not Compose files, env files, TypeScript, YAML with a template directive, or user-profile and remote includes. It points to the value as written, even if another layer replaces it. It doesn't flag a command, which its shell expands (`command: echo $HOME`), Compose's `$$` escape, a value that already holds a `{{ }}` expression, a `$` inside a longer environment or label value, such as `GREETING: "hi $HOME"`, a password, or an htpasswd hash, or file content under `mounts`. This warning alone leaves `valid` true and exits `0`.
 
@@ -145,13 +145,13 @@ JSON output is a stable `ConfigLintResult` for editor integrations:
 
 ```
 {
-  app, file, valid,
+  app, file, landofile, valid,
   violations: [{ rule, reason?, severity, path, message, scopes?, source?, suggestion?, related?, line?, column? }],
   skipped?: [{ stage, reason, path?, source?: { file, layer, path }, message }]
 }
 ```
 
-Each finding extends `ValidationIssue` with a stable `rule` and a `severity` of `error` or `warning`. `valid` means there are no error-severity findings; warnings alone leave it true. `path` is an array of keys and indexes, `["services", "web", "ports", 0, "target"]`, so a consumer walks it without splitting on dots or guessing whether `0` was a key or an index. `message` says what is wrong. `suggestion`, when present, says how to fix it. A `landofile.load` finding also carries `reason`, a stable id for the cause: the failing issue's own rule, such as `unsupported-secret-reference` or `unsupported-expression`, or the failure's error tag, such as `LandofileIncludeError`. A [tooling declaration finding](#read-tooling-declaration-findings) carries one too, such as `alias-collision`. Match on `reason` instead of parsing `message`. `related`, when present, lists the other declarations that explain a conflict. It holds locations only, never the values written there.
+`file` is the primary finding's file: the first non-script error's source file when errors exist, otherwise the first non-script warning's file, or the discovered Landofile. `landofile` is always the discovered root Landofile path. When findings span more than one file, text output notes the distinct file count in the header (for example, `(across 3 files)`). Each finding extends `ValidationIssue` with a stable `rule` and a `severity` of `error` or `warning`. `valid` means there are no error-severity findings; warnings alone leave it true. `path` is an array of keys and indexes, `["services", "web", "ports", 0, "target"]`, so a consumer walks it without splitting on dots or guessing whether `0` was a key or an index. `message` says what is wrong. `suggestion`, when present, says how to fix it. A `landofile.load` finding also carries `reason`, a stable id for the cause: the failing issue's own rule, such as `unsupported-secret-reference` or `unsupported-expression`, or the failure's error tag, such as `LandofileIncludeError`. A [tooling declaration finding](#read-tooling-declaration-findings) carries one too, such as `alias-collision`. Match on `reason` instead of parsing `message`. `related`, when present, lists the other declarations that explain a conflict. It holds locations only, never the values written there.
 
 `skipped` lists checks lint couldn't run. Match on `stage` and `reason`, not on `message`. For missing content, `effective` / `load-failure` means full effective validation, service resolution and planning were skipped, even if a proven literal produced a finding. An isolated failure can skip checks on one entry (`resolve` / `unavailable`). If an expression error stops the resolve pass, lint reports the expression finding and records the remaining resolve checks as skipped (`resolve` / `earlier-errors`). Follow `path` to the effective value and `source`, when present, to the authored failure. Final planning can be skipped because of `earlier-errors`, a `diagnostic-document`, or `capabilities-undeclared`. An absent or empty list means lint recorded no omissions. Skips don't change `valid`.
 
@@ -194,6 +194,16 @@ A malformed endpoint scalar is an indexed finding. For example,
 `endpoints: [tcp:9000, http:65536]` fails at `["services", "web", "endpoints", 1]`
 with a message that names the accepted `protocol:port` or `name=protocol:port`
 form (and `kind` objects). The `source.path` keeps the authored index.
+
+A service `image:` must be a valid OCI image reference: a lowercase repository
+name with an optional `:tag` or `@digest`, such as `nginx:1.27` or
+`ghcr.io/org/app:latest`. Uppercase repository names such as `Node:22`, repeated
+tags such as `node:latest:x`, or bare variables such as `busybox:$BB_TAG` fail
+with `landofile.validation` and `reason: "image.invalid-reference"` at
+`["services", "<name>", "image"]`, before Lando contacts a container engine.
+Authoring rules also apply inside `x-*` extension values and at every site that
+does not accept `${secret:...}`, so editor validation, fragment lint, and load
+report the same findings.
 
 An unknown key gets a `suggestion` naming the closest allowed key when the typo is close: one edit when the unknown name has four characters or fewer, two edits otherwise. `imgae` suggests `image` and `tpye` suggests `type`, but `nope` gets no suggestion, even though it is two edits from `type`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
 
@@ -319,7 +329,7 @@ Lint also checks every `.lando/scripts/**/*.bun.sh` script in the app, and it do
 With a script that has no front matter, one that sets `wrapper: true`, and one whose body uses `${HOME}`, lint prints:
 
 ```
-/tmp/lint-scripts-demo/.lando.yml: 3 config lint findings.
+/tmp/lint-scripts-demo/.lando.yml: 3 config lint findings (across 3 files).
   .lando/scripts/bad.bun.sh: error [script.front-matter] .bun.sh script at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh is missing the front-matter block.
     at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh (script layer)
     fix: Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.

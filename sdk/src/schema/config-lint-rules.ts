@@ -111,6 +111,10 @@ export const CONFIG_LINT_RULES = {
         summary: "A build.artifact git source names a local repository by a relative path.",
       },
       {
+        id: "image.invalid-reference",
+        summary: "A service `image` is not a valid OCI container image reference.",
+      },
+      {
         id: "key.renamed",
         summary: "An authored key uses a removed spelling; the suggestion names the canonical key.",
       },

@@ -30,6 +30,12 @@ export const repairLandofileExtensions = (schema: unknown): void => {
       ? definitions.LandofileShape
       : schema;
   root.additionalProperties = false;
-  root.patternProperties = { "^x-": { $id: "/schemas/unknown", title: "unknown" } };
+  const existing = Predicate.isObject(root.patternProperties)
+    ? (root.patternProperties["^x-[\\s\\S]*?$"] ?? root.patternProperties["^x-"])
+    : undefined;
+  const keepExisting = Predicate.isObject(existing) && Object.keys(existing).length > 0;
+  root.patternProperties = {
+    "^x-": keepExisting ? existing : { $id: "/schemas/unknown", title: "unknown" },
+  };
   Reflect.deleteProperty(root, "propertyNames");
 };

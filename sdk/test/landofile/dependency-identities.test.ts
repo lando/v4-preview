@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mergeValues, resolveLayerMergeRule } from "@lando/sdk/landofile";
+import { mergeValues, reset, resolveLayerMergeRule } from "@lando/sdk/landofile";
 import { ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -42,4 +42,71 @@ test("merges valid dependency maps by service without repairing their other fiel
   expect(merged).toEqual({
     depends_on: { database: { condition: "service_healthy", required: false, restart: true } },
   });
+});
+
+test("does not fabricate condition for an unmatched local dependency map when base has a dependency list (#3034)", () => {
+  const base = { depends_on: ["cache"] };
+  const local = { depends_on: { db: { restart: true } } };
+  const merged = mergeValues(ServiceConfig, base, local);
+  expect(merged).toEqual({
+    depends_on: {
+      cache: { condition: "service_started" },
+      db: { restart: true },
+    },
+  });
+  expect(
+    Result.isFailure(Schema.decodeUnknownResult(ServiceConfig)(merged, { onExcessProperty: "error" })),
+  ).toBe(true);
+});
+
+test("inherits service_started when a local dependency map matches a base short-form dependency (#3034)", () => {
+  const base = { depends_on: ["db"] };
+  const local = { depends_on: { db: { restart: true } } };
+  const merged = mergeValues(ServiceConfig, base, local);
+  expect(merged).toEqual({
+    depends_on: { db: { condition: "service_started", restart: true } },
+  });
+  expect(
+    Result.isSuccess(Schema.decodeUnknownResult(ServiceConfig)(merged, { onExcessProperty: "error" })),
+  ).toBe(true);
+});
+
+test("keeps a base map entry missing condition invalid when merged with a local short-form list (#3034)", () => {
+  const base = { depends_on: { db: { restart: true } } };
+  const local = { depends_on: ["cache"] };
+  const merged = mergeValues(ServiceConfig, base, local);
+  expect(merged).toEqual({
+    depends_on: {
+      db: { restart: true },
+      cache: { condition: "service_started" },
+    },
+  });
+  expect(
+    Result.isFailure(Schema.decodeUnknownResult(ServiceConfig)(merged, { onExcessProperty: "error" })),
+  ).toBe(true);
+});
+
+test("preserves a base map condition when matched by a local short-form list and honors condition reset (#3034)", () => {
+  expect(
+    mergeValues(
+      ServiceConfig,
+      { depends_on: { db: { condition: "service_healthy", restart: true } } },
+      { depends_on: ["db"] },
+    ),
+  ).toEqual({
+    depends_on: { db: { condition: "service_healthy", restart: true } },
+  });
+  const resetCondition = mergeValues(
+    ServiceConfig,
+    { depends_on: ["db"] },
+    { depends_on: { db: { condition: reset(), restart: true } } },
+  );
+  expect(resetCondition).toEqual({
+    depends_on: { db: { restart: true } },
+  });
+  expect(
+    Result.isFailure(
+      Schema.decodeUnknownResult(ServiceConfig)(resetCondition, { onExcessProperty: "error" }),
+    ),
+  ).toBe(true);
 });

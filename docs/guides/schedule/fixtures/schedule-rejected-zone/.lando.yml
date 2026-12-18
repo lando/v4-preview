@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.validation@appFeatures
+# lando-lint: expect-invalid app:config:lint landofile.validation@services.appserver.environment.TZ
 name: schedule-rejected-zone
 primary: appserver
 services:

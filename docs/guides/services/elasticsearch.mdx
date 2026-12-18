@@ -82,13 +82,13 @@ lando es-cli /_cat/indices
 
 ## Pin a version
 
-To pin a version, replace `<tag>` with the Elasticsearch image tag you want:
+To pin a version, set `image:` to the Elasticsearch image tag you want, such as `8.19.25`:
 
 ```yaml
 services:
   search:
     type: elasticsearch
-    image: docker.elastic.co/elasticsearch/elasticsearch:<tag>
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.25
 ```
 
 ## Change the HTTP port

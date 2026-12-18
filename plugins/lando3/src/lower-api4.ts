@@ -1,6 +1,6 @@
 import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
-import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { type ConfigTranslateDiagnostic, isValidImageReference } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { splitStringArgv } from "./compose-command.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
@@ -27,6 +27,13 @@ import {
 } from "./service-diagnostics.ts";
 
 const entries = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+const looksLikeDockerfilePath = (value: string): boolean =>
+  value.startsWith("./") ||
+  value.startsWith("../") ||
+  value.startsWith("/") ||
+  /(?:^|\/)Dockerfile(?:\.[^/]+)?$/u.test(value) ||
+  (!isValidImageReference(value) && /(?:^|\/)[^/]+\.dockerfile$/iu.test(value));
 
 /** Pure API-4 authoring translation; sibling lowerers own hooks and Compose overrides. */
 export const lowerApi4Service = (
@@ -83,8 +90,18 @@ export const lowerApi4Service = (
   };
   const image = service.image;
   cursor.take(["image"]);
-  if (typeof image === "string") patch.image = image;
-  else if (hasPlainObjectPrototype(image) && !isLegacyTagged(image)) {
+  if (typeof image === "string") {
+    const trimmed = image.trim();
+    if (trimmed.includes("\n") || /^from\s+/iu.test(trimmed)) {
+      patch.build = { context: ".", dockerfile_inline: encodeExpressionLiteral(image) };
+      rewrite(["image"]);
+    } else if (looksLikeDockerfilePath(trimmed)) {
+      patch.build = { context: ".", dockerfile: encodeExpressionLiteral(image) };
+      rewrite(["image"]);
+    } else {
+      patch.image = image;
+    }
+  } else if (hasPlainObjectPrototype(image) && !isLegacyTagged(image)) {
     const build: Record<string, unknown> = { context: "." };
     for (const [key, target] of [
       ["imagefile", "dockerfile_inline"],

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HealthcheckPlan, ServiceName, probeTargetError } from "@lando/sdk/schema";
@@ -181,3 +181,65 @@ test.each(["healthcheck", "readiness"] as const)(
     ]);
   },
 );
+
+test("lint reports an app-feature schedule timezone refusal at services.<name>.environment.TZ (#3299)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-schedule-tz-"));
+  const file = join(root, ".lando.yml");
+  try {
+    await writeFile(
+      file,
+      [
+        "name: schedule-tz",
+        "services:",
+        "  appserver:",
+        "    type: nginx",
+        "    environment:",
+        '      TZ: "EST5EDT,M3.2.0,M11.1.0"',
+        "    schedule:",
+        "      - name: heartbeat",
+        '        every: "@every 5m"',
+        '        run: "echo heartbeat"',
+        "",
+      ].join("\n"),
+    );
+
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer)));
+
+    expect(result.valid).toBe(false);
+    expect(result.violations).toMatchObject([
+      {
+        rule: "landofile.validation",
+        severity: "error",
+        path: ["services", "appserver", "environment", "TZ"],
+        line: 6,
+        source: { file, layer: "canonical", path: ["services", "appserver", "environment", "TZ"] },
+      },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lint selects the first error file over an earlier warning file while preserving landofile (#3645)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-primary-file-"));
+  const landofile = join(root, ".lando.yml");
+  const baseFile = join(root, ".lando.base.yml");
+  const fragment = join(root, "config", "services.yml");
+  try {
+    await mkdir(join(root, "config"), { recursive: true });
+    await writeFile(baseFile, "services:\n  web:\n    environment:\n      DB_HOST: $DB_HOST\n");
+    await writeFile(fragment, "services:\n  web:\n    init: wrong\n");
+    await writeFile(
+      landofile,
+      "name: lint-primary\nincludes: [config/services.yml]\nservices:\n  web:\n    type: nginx\n",
+    );
+
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer)));
+
+    expect(result.valid).toBe(false);
+    expect(result.file).toBe(fragment);
+    expect(result.landofile).toBe(landofile);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

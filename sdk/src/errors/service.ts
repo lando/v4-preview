@@ -25,6 +25,10 @@ export class ServiceTypeError extends Schema.TaggedError<ServiceTypeError>()("Se
 export class ServiceFeatureError extends Schema.TaggedError<ServiceFeatureError>()("ServiceFeatureError", {
   message: Schema.String,
   feature: Schema.String,
+  service: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Service name that owns relative issue paths when raised by an app feature; absent means app-feature issue paths are already rooted at the Landofile.",
+  }),
   endpointDeclaration: Schema.optionalKey(
     Schema.Struct({
       pluginId: Schema.String.annotate({ description: "Plugin that contributed the feature." }),
@@ -41,7 +45,7 @@ export class ServiceFeatureError extends Schema.TaggedError<ServiceFeatureError>
   cause: Schema.optional(Schema.Unknown),
   issues: Schema.optional(Schema.Array(ValidationIssue)).annotate({
     description:
-      "Offending fields with paths relative to the service's own config; absent or empty means the whole service.",
+      "Offending fields with paths relative to the owning service's own config (or rooted at the Landofile for an app feature that omits `service`); absent or empty means the whole service or app feature.",
   }),
   remediation: Remediation,
 }) {}

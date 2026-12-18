@@ -2346,6 +2346,7 @@
       "isSortedUniquePluginTrustList",
       "isSqliteAppRelativePath",
       "isUploadDir",
+      "isValidImageReference",
       "isWildcardHostname",
       "landoAppNetworkName",
       "landoAppNetworkNames",

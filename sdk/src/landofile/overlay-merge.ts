@@ -99,6 +99,13 @@ class OverlayMerge<Source> {
           (new Set(baseKeys).size !== baseKeys.length || new Set(overlayKeys).size !== overlayKeys.length)
         )
           return this.materialize(right);
+        const normalize = (
+          node: ValueWithOrigins<Source>,
+          side: "left" | "right",
+        ): ValueWithOrigins<Source> => {
+          const next = rule.normalizeEntry(node.value, side, left.value, right.value);
+          return next === node.value ? node : { ...node, value: next };
+        };
         const mergeEntry = (
           item: ValueWithOrigins<Source>,
           higher: ValueWithOrigins<Source>,
@@ -114,19 +121,20 @@ class OverlayMerge<Source> {
             item.value.kind !== higher.value.kind
           )
             return this.materialize(higher);
-          return this.merge(
+          const mergedItem = this.merge(
             { ...item, value: rule.matched(item.value) },
             { ...higher, value: rule.matched(higher.value) },
             [...path, index],
           );
+          return normalize(mergedItem, "right");
         };
         let merged: ValueWithOrigins<Source>[] | undefined;
         if (!rule.preserveDuplicates) {
-          merged = [...base];
+          merged = base.map((item) => normalize(item, "left"));
           for (const higher of overlay) {
             const index = merged.findIndex((item) => rule.key(item.value) === rule.key(higher.value));
             const item = merged[index];
-            if (item === undefined) merged.push(this.materialize(higher));
+            if (item === undefined) merged.push(this.materialize(normalize(higher, "right")));
             else merged[index] = mergeEntry(item, higher, index);
           }
         } else if (Array.isArray(left.value) && Array.isArray(right.value)) {
@@ -157,36 +165,10 @@ class OverlayMerge<Source> {
           });
           merged = [...retained, ...appended.map((node) => this.materialize(node))];
         }
-        if (merged !== undefined && rule.descriptor.identity === "dependency-service") {
-          // Keyed matching uses structured entries internally, but the merged
-          // document still has to be valid authored Compose input.
-          const dependencies = merged.flatMap((node) => {
-            if (!isPlainRecord(node.value) || typeof node.value.service !== "string") return [];
-            const { service, ...spec } = node.value;
-            return [{ service, spec, origins: node.origins }];
-          });
-          if (Array.isArray(left.value) && Array.isArray(right.value))
-            return this.result(
-              right,
-              dependencies.map(({ service }) => service),
-              this.tracked ? new Map(dependencies.map(({ origins }, index) => [index, origins])) : undefined,
-            );
-          return this.result(
-            right,
-            Object.fromEntries(
-              dependencies.map(({ service, spec }) => [service, { condition: "service_started", ...spec }]),
-            ),
-            this.tracked
-              ? new Map(dependencies.map(({ service, origins }) => [service, origins]))
-              : undefined,
-          );
+        if (merged !== undefined) {
+          const finalized = rule.finalize(left.value, right.value, merged);
+          return this.result(right, finalized.value, this.tracked ? new Map(finalized.children) : undefined);
         }
-        if (merged !== undefined)
-          return this.result(
-            right,
-            merged.map((node) => node.value),
-            this.tracked ? new Map(merged.map((node, index) => [index, node.origins])) : undefined,
-          );
       }
     }
     if (!isPlainRecord(left.value) || !isPlainRecord(right.value)) {

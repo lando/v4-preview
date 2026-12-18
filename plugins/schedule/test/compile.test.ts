@@ -196,6 +196,7 @@ describe("schedule compile feature", () => {
     expect(error).toBeInstanceOf(ServiceFeatureError);
     expect(error).toMatchObject({
       feature: "schedule.compile",
+      service: "web",
       message: expect.stringContaining(`TZ=${tz}`),
       issues: [{ path: ["environment", "TZ"] }],
       remediation: expect.stringContaining("America/Chicago"),
@@ -210,7 +211,7 @@ describe("schedule compile feature", () => {
       }),
     ]);
     expect(error).toBeInstanceOf(ServiceFeatureError);
-    expect(error).toMatchObject({ issues: [{ path: ["schedule", 1, "run"] }] });
+    expect(error).toMatchObject({ service: "web", issues: [{ path: ["schedule", 1, "run"] }] });
   });
 
   test("refuses a job table too large for the sidecar's process arguments", async () => {
@@ -219,6 +220,6 @@ describe("schedule compile feature", () => {
     );
     const error = await applyFailure([view("web", { image: "alpine:3.22", schedule })]);
     expect(error).toBeInstanceOf(ServiceFeatureError);
-    expect(error).toMatchObject({ issues: [{ path: ["schedule"] }] });
+    expect(error).toMatchObject({ service: "web", issues: [{ path: ["schedule"] }] });
   });
 });

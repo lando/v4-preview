@@ -13,6 +13,7 @@ export const appConfigForReport = () =>
       Effect.succeed({
         app: "",
         file: "(none)",
+        landofile: "(none)",
         valid: false,
         violations: [
           {
@@ -29,6 +30,7 @@ export const appConfigForReport = () =>
       Effect.succeed({
         app: "",
         file: error.yamlPath,
+        landofile: error.yamlPath,
         valid: false,
         violations: [
           {
@@ -57,7 +59,7 @@ export const appConfigFindings = (result: ConfigLintResult): ReadonlyArray<Docto
         name: "app-config-lint",
         status: "pass",
         severity: "info",
-        context: { file: result.file },
+        context: { file: result.landofile },
         solutions: [],
       },
     ];
@@ -65,8 +67,8 @@ export const appConfigFindings = (result: ConfigLintResult): ReadonlyArray<Docto
     const location = violationLocation(violation);
     const file =
       violation.source !== undefined && "file" in violation.source
-        ? (violation.source.file ?? result.file)
-        : result.file;
+        ? (violation.source.file ?? result.landofile)
+        : result.landofile;
     return {
       name: violation.rule,
       subject: `${file}#${location}`,

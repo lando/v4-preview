@@ -190,27 +190,43 @@ The contract also checks global service requirements and deterministic endpoint 
 | `inactive` | Activation matches no seeded service. The contract does not call `declareEndpoints` or `apply`, because planning never runs an inactive feature. |
 | `active-no-op` | Activation and selection match, but the feature declares no endpoint, mutates no service, and queues no clone. |
 
-Use `active-no-op` for a valid configuration that has nothing to do, and cover the feature's positive path in a separate `contributes` run. This plugin test checks a feature that adds a scheduler companion only for services with jobs:
+Use `active-no-op` for a valid configuration that has nothing to do, and cover the feature's positive path in a separate `contributes` run. Pass `rejectedCases` to verify invalid authored configurations fail with a `ServiceFeatureError` attributed to an authored service or field (`service` plus relative `issues`, or rooted Landofile `issues`) rather than falling back to `appFeatures`; supply `expectedPath` to assert the projected path. This plugin test checks a feature that adds a scheduler companion only for services with jobs:
 
 <Scenario id="app-feature-contract-outcomes">
   <Step name="check-each-outcome">
     <Run
       runtime="library"
       code={`const { runAppFeatureContract } = yield* Effect.promise(() => import("@lando/sdk/test"));
+const { ServiceFeatureError } = yield* Effect.promise(() => import("@lando/sdk/errors"));
 const scheduler: import("@lando/sdk/services").AppFeatureDefinition = {
   id: "example.scheduler",
   priority: 100,
   selectors: { types: ["php"] },
   apply: (ctx) =>
-    Effect.sync(() => {
-      for (const service of ctx.selected)
-        if ((service.normalizedConfig.schedule ?? []).length > 0)
-          ctx.addClonedService({ from: service.serviceName, name: service.serviceName + "-scheduler", command: ["crond", "-f"] });
+    Effect.gen(function* () {
+      for (const service of ctx.selected) {
+        if ((service.normalizedConfig.schedule ?? []).length === 0) continue;
+        if (service.normalizedConfig.environment?.TZ === "Bad/Zone") {
+          return yield* new ServiceFeatureError({
+            feature: "example.scheduler",
+            service: service.serviceName,
+            message: "Invalid schedule timezone.",
+            issues: [{ path: ["environment", "TZ"], message: "Invalid schedule timezone." }],
+            remediation: "Set TZ to a valid IANA zone name.",
+          });
+        }
+        ctx.addClonedService({ from: service.serviceName, name: service.serviceName + "-scheduler", command: ["crond", "-f"] });
+      }
     }),
 };
 const scheduled = [{ serviceName: "web", serviceType: "php", normalizedConfig: { type: "php", schedule: [{ name: "tick", every: "@hourly", run: "true" }] } }];
+const badZone = [{ serviceName: "web", serviceType: "php", normalizedConfig: { type: "php", environment: { TZ: "Bad/Zone" }, schedule: [{ name: "tick", every: "@hourly", run: "true" }] } }];
 const unscheduled = [{ serviceName: "web", serviceType: "php" }];
-yield* runAppFeatureContract({ feature: scheduler, services: scheduled });
+yield* runAppFeatureContract({
+  feature: scheduler,
+  services: scheduled,
+  rejectedCases: [{ label: "invalid TZ", services: badZone, expectedPath: ["services", "web", "environment", "TZ"] }],
+});
 yield* runAppFeatureContract({ feature: scheduler, services: unscheduled, outcome: "active-no-op" });
 const missed = yield* Effect.exit(runAppFeatureContract({ feature: scheduler, services: unscheduled }));
 expect(Exit.isFailure(missed) && Cause.pretty(missed.cause)).toContain("app feature mutates at least one selected service draft");
@@ -221,7 +237,7 @@ import { Effect } from "effect";
 import { runAppFeatureContract } from "@lando/sdk/test";
 import { scheduler } from "../src/scheduler.ts";
 
-test("a service with jobs gets a scheduler companion", () =>
+test("a service with jobs gets a scheduler companion and attributes invalid TZ", () =>
   Effect.runPromise(
     runAppFeatureContract({
       feature: scheduler,
@@ -229,6 +245,19 @@ test("a service with jobs gets a scheduler companion", () =>
         serviceName: "web",
         serviceType: "php",
         normalizedConfig: { type: "php", schedule: [{ name: "tick", every: "@hourly", run: "true" }] },
+      }],
+      rejectedCases: [{
+        label: "invalid TZ",
+        services: [{
+          serviceName: "web",
+          serviceType: "php",
+          normalizedConfig: {
+            type: "php",
+            environment: { TZ: "Bad/Zone" },
+            schedule: [{ name: "tick", every: "@hourly", run: "true" }],
+          },
+        }],
+        expectedPath: ["services", "web", "environment", "TZ"],
       }],
     }),
   ));

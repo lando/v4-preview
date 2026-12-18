@@ -90,8 +90,10 @@ type AuthoringRootValue<T extends object> = {
 export type AuthoringRootEncoded<T extends object> = {
   readonly [K in keyof T]: K extends LandofileInertField ? T[K] : AuthoringEncoded<T[K]>;
 };
-const slotFor = (kind: AuthoringExpressionExpectedType): AST.AST => authoringExpressionSlot(kind).ast;
-const nativeSlotFor = (kind: AuthoringExpressionExpectedType): AST.AST => authoringExpressionSlot(kind).ast;
+const slotFor = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST =>
+  authoringExpressionSlot(kind, { admitSecrets }).ast;
+const nativeSlotFor = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST =>
+  authoringExpressionSlot(kind, { admitSecrets }).ast;
 const landofileAst = (options: DeriveAuthoringOptions) =>
   Schema.make<Schema.Codec<unknown>>(deriveAuthoringAst(LandofileShape.ast, options)).check(
     authoringSelfScope,

@@ -151,7 +151,7 @@ export {
   routeHostnameMatchSource,
   routeHostnameUrlProblem,
 } from "./hostname.ts";
-export * from "./image-reference.ts";
+export { canonicalImageReference, isValidImageReference, sameImageReference } from "./image-reference.ts";
 export * from "./json-schema.ts";
 export { getEditorJsonSchema } from "./json-schema-editor.ts";
 export * from "./keymap.ts";

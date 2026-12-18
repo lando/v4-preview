@@ -26,10 +26,12 @@ import {
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
+import { ContainerImageReference } from "./image-reference.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 import { LandofileInertFields } from "./landofile-inert-fields.ts";
 import { isNpmSemverRange } from "./npm-semver-range.ts";
+import { admitsSecretReference } from "./secret-site-annotation.ts";
 import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
@@ -749,7 +751,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'Service type id, optionally versioned (for example "php:8.3" or "mariadb:10.6"). Defaults to "lando".',
     }),
-    image: Schema.optionalKey(Schema.String).annotate({
+    image: Schema.optionalKey(ContainerImageReference).annotate({
       description: "Container image reference used by the service.",
     }),
     build: Schema.optionalKey(BuildBlock),
@@ -999,7 +1001,7 @@ const ServiceConfigDecode = ServiceConfigInput.pipe(Schema.decodeTo(ServiceConfi
  * command interpolations bind its output as escaped data; results are never cached.
  */
 export const ToolingVarSh = Schema.Struct({
-  sh: executionSiteKey(Schema.String, "tooling-var").annotateKey({
+  sh: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "tooling-var").annotateKey({
     description: "Shell command whose captured stdout becomes this variable's value after input admission.",
   }),
   service: Schema.optionalKey(Schema.String).annotateKey({
@@ -1027,7 +1029,9 @@ export const ToolingVar = Schema.Union([ToolingVarLiteral, ToolingVarSh]);
 export type ToolingVar = typeof ToolingVar.Type;
 
 export const ToolingStepShape = Schema.Struct({
-  cmd: Schema.String.annotateKey({ description: "Shell command executed for this step." }),
+  cmd: admitsSecretReference(Schema.String, "lowered-command").annotateKey({
+    description: "Shell command executed for this step.",
+  }),
   service: Schema.optionalKey(Schema.String).annotateKey({
     description: "Service this step runs in; overrides the task service.",
   }),
@@ -1093,13 +1097,22 @@ export const ToolingTaskShape = Schema.Struct({
     description: "Short task help, used when description is absent.",
   }),
   cmd: executionSiteKey(
-    Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    Schema.optionalKey(
+      Schema.Union([admitsSecretReference(Schema.String, "lowered-command"), Schema.Array(Schema.String)]),
+    ),
     "tooling-cmd",
   ).annotateKey({
     description: "Single shell command or argv array run by the task.",
   }),
   cmds: executionSiteKey(
-    Schema.optionalKey(layerMerge(Schema.Array(Schema.Union([Schema.String, ToolingStepShape])), REPLACE)),
+    Schema.optionalKey(
+      layerMerge(
+        Schema.Array(
+          Schema.Union([admitsSecretReference(Schema.String, "lowered-command"), ToolingStepShape]),
+        ),
+        REPLACE,
+      ),
+    ),
     "tooling-cmds",
   ).annotateKey({
     description: "Ordered shell commands or command steps with task-local execution overrides.",
@@ -1136,7 +1149,7 @@ const TOOLING_TASK_FORMS = {
 };
 const ToolingTaskShorthand = Schema.Union([
   Schema.Literal(false),
-  executionSite(Schema.String, "tooling-task").check(
+  executionSite(admitsSecretReference(Schema.String, "lowered-command"), "tooling-task").check(
     Schema.isMinLength(toolingTaskStringConstraints.minLength, {
       message: "Expected a non-empty command string; use false to disable a task",
     }),

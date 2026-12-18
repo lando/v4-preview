@@ -137,6 +137,19 @@ describe("top-level lowering", () => {
     expect(result.fragment["x-service"]).toBe(document["x-service"]);
   });
 
+  test("escapes Lando 4 expression syntax inside x-prefixed extension string leaves", () => {
+    // Given
+    const document = { "x-vars": ["${LANDO_MOUNT}", "{{ literal }}"], "x-meta": { note: "${HOME}" } };
+    // When
+    const result = lowerTopLevel(document, ctx);
+    // Then
+    expect(result.fragment).toEqual({
+      "x-vars": ["$${LANDO_MOUNT}", "{{{{ literal }}"],
+      "x-meta": { note: "$${HOME}" },
+    });
+    expect(result.diagnostics).toEqual([]);
+  });
+
   test.each([{}, { compose: [], volumes: {}, networks: {} }])(
     "emits nothing when input is empty: %j",
     (document) => {

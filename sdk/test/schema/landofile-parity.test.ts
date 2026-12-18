@@ -83,6 +83,10 @@ const curated = [
     input: JSON.parse('{"name":"demo","services":{"web":{"environment":{"__proto__":"value"}}}}'),
   },
   { id: "invalid-semver-range", input: { name: "demo", lando: "not-semver" } },
+  {
+    id: "image-repo-too-long",
+    input: { name: "demo", services: { web: { image: `${"a".repeat(256)}:1` } } },
+  },
 ] as const;
 
 const curatedValid = [
@@ -377,6 +381,8 @@ const structuralFixtureOverrides = new Map([
   // Unknown names and site refusals are still strings at text sites; analysis refuses them.
   ["docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml", true],
   ["docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml", true],
+  ["docs/guides/secret-stores/fixtures/secret-stores-build-args/.lando.yml", true],
+  ["docs/guides/dotenv-files/fixtures/dotenv-secret-value/.lando.yml", true],
 ]);
 
 async function loadCorpus() {
@@ -564,15 +570,27 @@ test.each([
   ["$HOME and ${{ x }} then {{ env.Y }}", true],
 ] as const)("braced shell parameter text %j has one verdict at every stage", async (text, accepted) => {
   const environment = ["services", "web", "environment", "GREETING"] as const;
-  const inputs = [serviceWith({ environment: { GREETING: text } }), serviceWith({ command: text })];
-  for (const input of inputs) {
-    expect(await authoringVerdicts(input), JSON.stringify(input)).toEqual(uniformAuthoring(accepted));
+  const command = ["services", "web", "command"] as const;
+  const cases = [
+    { input: serviceWith({ environment: { GREETING: text } }), path: environment, expected: accepted },
+    {
+      input: serviceWith({ command: text }),
+      path: command,
+      expected: text.includes("${secret:") ? false : accepted,
+    },
+    {
+      input: { name: "demo", "x-note": text },
+      path: ["x-note"] as const,
+      expected: text.includes("${secret:") ? false : accepted,
+    },
+  ];
+  for (const { input, path, expected } of cases) {
+    expect(await authoringVerdicts(input), JSON.stringify(input)).toEqual(uniformAuthoring(expected));
     expect(Result.isSuccess(decodeFragment(input, parseOptions)), `fragment ${JSON.stringify(input)}`).toBe(
-      accepted,
+      expected,
     );
+    expect(loaderAccepts(text, path), `loader ${path.join(".")}`).toBe(expected);
   }
-  // A secret reference binds at an environment value, so the loader's verdict there is the text's own.
-  expect(loaderAccepts(text, environment), "loader").toBe(accepted);
   // Recipe options are inert data, accepted as written.
   expect(await authoringVerdicts(recipeWith(text)), "recipe").toEqual(uniformAuthoring(true));
 });

@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.load@services.web.dotenv.values.API_TOKEN
+# lando-lint: expect-invalid secret reference outside a binding site
 name: dotenv-secret-value
 primary: web
 services:

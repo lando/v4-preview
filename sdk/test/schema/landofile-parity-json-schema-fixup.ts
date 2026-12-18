@@ -53,6 +53,12 @@ export function importableNode(node: JsonSchema.JsonSchema): JsonSchema.JsonSche
   return node;
 }
 
+const isExtensionValueRef = (value: unknown): boolean =>
+  Predicate.isObject(value) &&
+  typeof value.$ref === "string" &&
+  Object.keys(value).length === 1 &&
+  /^#\/(?:definitions|\$defs)\/LandofileExtensionValueAuthoring(?:Fragment)?$/u.test(value.$ref);
+
 function collapseRecordAllOf(
   node: JsonSchema.JsonSchema,
   properties: Record<string, unknown>,
@@ -60,6 +66,7 @@ function collapseRecordAllOf(
 ): JsonSchema.JsonSchema | undefined {
   if (!Predicate.isObject(restSchema) || !Predicate.isObject(restSchema.additionalProperties))
     return undefined;
+  const extensionRest = isExtensionValueRef(restSchema.additionalProperties);
   const matchesEveryProperty = Object.values(properties).every((property) => {
     if (!Predicate.isObject(property)) return false;
     const { allOf, ...constraints } = property;
@@ -76,11 +83,18 @@ function collapseRecordAllOf(
       JSON.stringify(restSchema.additionalProperties)
     );
   });
-  if (!matchesEveryProperty) return undefined;
+  if (!matchesEveryProperty && !extensionRest) return undefined;
   expect(Object.keys(restSchema).sort()).toEqual(["additionalProperties", "type"]);
   expect(restSchema.type).toBe("object");
-  const { properties: _properties, allOf: _allOf, ...rest } = node;
-  return { ...rest, additionalProperties: restSchema.additionalProperties };
+  if (matchesEveryProperty) {
+    const { properties: _properties, allOf: _allOf, ...rest } = node;
+    return { ...rest, additionalProperties: restSchema.additionalProperties };
+  }
+  // Effect's JSON Schema importer rejects typed additionalProperties alongside named properties;
+  // full x-*/extension value parity is exercised directly through AJV in landofile-parity-harness.
+  expect(node.additionalProperties).toBeUndefined();
+  const { allOf: _allOf, ...rest } = node;
+  return { ...rest, additionalProperties: true };
 }
 
 function expandRequiredChoice(
@@ -135,7 +149,7 @@ function openExtensionRecord(
   const patterns = Object.entries(patternProperties);
   for (const [, value] of patterns) {
     expect(value === true || Predicate.isObject(value)).toBe(true);
-    if (Predicate.isObject(value)) {
+    if (Predicate.isObject(value) && !isExtensionValueRef(value)) {
       expect(Object.keys(value).filter((key) => !["$id", "title", "description"].includes(key))).toEqual([]);
     }
   }

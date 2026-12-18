@@ -1,6 +1,7 @@
 import { mapStreamFailures } from "@lando/sdk/command-result";
-import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderConfigError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ImagePullProgressEvent } from "@lando/sdk/events";
+import { isValidImageReference } from "@lando/sdk/schema";
 import type { ArtifactPullPolicy } from "@lando/sdk/services";
 import { DateTime, Effect, Ref, Stream } from "effect";
 
@@ -24,21 +25,32 @@ const REGISTRY_AUTH_REMEDIATION =
 const REGISTRY_PULL_REMEDIATION =
   "Check the image reference, the container engine's registry policy, registry availability, and network access, then retry the pull.";
 
+export const INVALID_REFERENCE_REMEDIATION =
+  "Check the container image reference format (lowercase repository name, valid :tag or @digest, and no unexpanded shell variables), then retry.";
+
 /** Advice when a pull policy forbids contacting the registry and the image is not local. */
 export const neverPullRemediation = (reference: string): string =>
   `Build or load ${reference} into the container engine, or remove pull_policy: never so Lando can pull it.`;
 
 const REGISTRY_AUTH_FAILURE_SIGNATURES = [
-  "unauthorized",
-  "authentication required",
-  "401",
-  "unable to retrieve auth token",
-  "invalid username/password",
+  /\bunauthorized\b/iu,
+  /\bauthentication required\b/iu,
+  /\b401\b/u,
+  /\bunable to retrieve auth token\b/iu,
+  /\binvalid username\/password\b/iu,
 ] as const;
 
-export type PullFailureKind = "registry-auth" | "generic";
+const INVALID_REFERENCE_FAILURE_SIGNATURES = [
+  "invalid reference",
+  "parsing reference",
+  "invalid image reference",
+  "repository name must be lowercase",
+] as const;
+
+export type PullFailureKind = "registry-auth" | "invalid-reference" | "generic";
 export type PullFailureSource = "stream-frame";
 export type PullFailureSignature =
+  | "invalid-reference"
   | "toomanyrequests"
   | "denied"
   | "manifest-unknown"
@@ -50,6 +62,10 @@ export type PullFailureSignature =
   | "unknown";
 
 const PULL_FAILURE_SIGNATURES: ReadonlyArray<readonly [signature: PullFailureSignature, pattern: RegExp]> = [
+  [
+    "invalid-reference",
+    /\b(?:invalid (?:image )?reference|parsing reference|repository name must be lowercase)\b/iu,
+  ],
   ["toomanyrequests", /\btoomanyrequests\b/iu],
   ["denied", /\bdenied\b/iu],
   ["manifest-unknown", /(?:^|[^a-z0-9])manifest[ _-]unknown(?:$|[^a-z0-9])/iu],
@@ -96,11 +112,31 @@ export interface PulledImage {
   readonly digest?: string;
 }
 
-export const classifyPullFailure = (message: string): PullFailureKind => {
+export const classifyPullFailure = (message: string, status?: number): PullFailureKind => {
   const normalized = message.toLowerCase();
-  return REGISTRY_AUTH_FAILURE_SIGNATURES.some((signature) => normalized.includes(signature))
-    ? "registry-auth"
-    : "generic";
+  if (INVALID_REFERENCE_FAILURE_SIGNATURES.some((signature) => normalized.includes(signature)))
+    return "invalid-reference";
+  if (status === 401 || status === 403) return "registry-auth";
+  if (REGISTRY_AUTH_FAILURE_SIGNATURES.some((signature) => signature.test(message))) return "registry-auth";
+  return "generic";
+};
+
+export const invalidImageReferenceError = (
+  ctx: ProviderErrorContext,
+  operation: string,
+  reference: string,
+): ProviderConfigError => {
+  const redactor = redactorFor(ctx);
+  return new ProviderConfigError({
+    providerId: ctx.providerId,
+    operation,
+    message: redactString(
+      `Container image reference ${reference} is not a valid OCI image reference.`,
+      redactor,
+    ),
+    details: redactDetails({ reference, failureKind: "invalid-reference" }, redactor),
+    remediation: INVALID_REFERENCE_REMEDIATION,
+  });
 };
 
 export const classifyPullFailureSignature = (message: string): PullFailureSignature =>
@@ -158,14 +194,14 @@ type PullFailureInput = {
   readonly ctx: ProviderErrorContext;
   readonly reference: string;
   readonly message: string;
+  readonly status?: number;
   readonly source?: PullFailureSource;
   readonly signature?: PullFailureSignature;
   readonly details?: unknown;
   readonly cause?: unknown;
 };
 
-const pullFailureFields = (input: PullFailureInput) => {
-  const failureKind = classifyPullFailure(input.message);
+const pullFailureFields = (input: PullFailureInput, failureKind: PullFailureKind) => {
   const signature = input.signature ?? classifyPullFailureSignature(input.message);
   const redactor = redactorFor(input.ctx);
   return {
@@ -190,48 +226,61 @@ const pullFailureFields = (input: PullFailureInput) => {
     remediation:
       failureKind === "registry-auth"
         ? REGISTRY_AUTH_REMEDIATION
-        : signature !== "unknown" || /\bregistry\b/iu.test(input.message)
-          ? REGISTRY_PULL_REMEDIATION
-          : input.ctx.remediation,
+        : failureKind === "invalid-reference"
+          ? INVALID_REFERENCE_REMEDIATION
+          : signature !== "unknown" || /\bregistry\b/iu.test(input.message)
+            ? REGISTRY_PULL_REMEDIATION
+            : input.ctx.remediation,
     ...(input.cause === undefined ? {} : { cause: input.cause }),
   };
 };
 
-const pullFailure = (input: PullFailureInput): ProviderUnavailableError =>
-  new ProviderUnavailableError(pullFailureFields(input));
+const pullFailure = (input: PullFailureInput): ProviderUnavailableError | ProviderConfigError => {
+  const failureKind = classifyPullFailure(input.message, input.status);
+  const fields = pullFailureFields(input, failureKind);
+  return failureKind === "invalid-reference"
+    ? new ProviderConfigError(fields)
+    : new ProviderUnavailableError(fields);
+};
 
 /**
  * The stream transport rejects non-2xx responses before the pull loop sees them. Re-tag
  * those as pull failures so the status and engine reason reach `classifyPullFailure`
- * (HTTP 401 → registry-auth remediation) exactly like the buffered path. Connect and
- * parse failures carry no status and pass through untouched.
+ * (HTTP 401/403 → registry-auth remediation, HTTP 400 or reference-parse refusal → ProviderConfigError)
+ * exactly like the buffered path. Connect and parse failures carry no status and pass through untouched.
  */
 const pullFailureFromTransport = (
   ctx: ProviderErrorContext,
   reference: string,
   error: ProviderUnavailableError | ProviderInternalError,
   redactor: ReturnType<typeof redactorFor>,
-): ProviderUnavailableError | ProviderInternalError => {
+): ProviderUnavailableError | ProviderConfigError | ProviderInternalError => {
   const status = httpStatusOf(error.details);
   // Reclassified HTTP failures keep the transport cause, not generic runtime-repair advice.
   const cause = status === undefined ? error : error.cause;
-  const input = {
+  const input: PullFailureInput = {
     ctx,
     reference,
     message: status === undefined ? error.message : withApiReason(`HTTP ${status}.`, error.details, redactor),
-    ...(status === undefined ? {} : { details: error.details }),
+    ...(status === undefined ? {} : { status, details: error.details }),
     ...(cause === undefined ? {} : { cause }),
   };
+  const failureKind = classifyPullFailure(input.message, status);
+  if (failureKind === "invalid-reference")
+    return new ProviderConfigError(pullFailureFields(input, failureKind));
   return error instanceof ProviderInternalError
-    ? new ProviderInternalError(pullFailureFields(input))
-    : pullFailure(input);
+    ? new ProviderInternalError(pullFailureFields(input, failureKind))
+    : new ProviderUnavailableError(pullFailureFields(input, failureKind));
 };
 
 export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>(
   api: EngineHttpApi,
   reference: string,
   options: PullImageOptions<E>,
-): Effect.fn.Return<PulledImage, ProviderUnavailableError | ProviderInternalError | E> {
+): Effect.fn.Return<PulledImage, ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E> {
+  if (!isValidImageReference(reference)) {
+    return yield* Effect.fail(invalidImageReferenceError(options.ctx, "pullArtifact", reference));
+  }
   // Cache once per pull; never construct a redactor per progress/error line.
   const redactor = redactorFor(options.ctx);
   if (options.policy === "missing" || options.policy === "never") {
@@ -261,6 +310,7 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
         pullFailure({
           ctx: options.ctx,
           reference,
+          status: response.status,
           message: withApiReason(`pre-pull inspect HTTP ${response.status}.`, response, redactor),
           details: httpResponseDetails(response),
         }),
@@ -269,11 +319,14 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
     if (options.policy === "never") {
       return yield* Effect.fail(
         new ProviderUnavailableError({
-          ...pullFailureFields({
-            ctx: options.ctx,
-            reference,
-            message: `Container image ${reference} is not present locally.`,
-          }),
+          ...pullFailureFields(
+            {
+              ctx: options.ctx,
+              reference,
+              message: `Container image ${reference} is not present locally.`,
+            },
+            "generic",
+          ),
           remediation: neverPullRemediation(reference),
         }),
       );
@@ -282,7 +335,7 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
 
   const emitFrame = Effect.fnUntraced(function* (
     line: string,
-  ): Effect.fn.Return<void, ProviderUnavailableError | E> {
+  ): Effect.fn.Return<void, ProviderUnavailableError | ProviderConfigError | E> {
     const frame = parseImagePullFrame(line, options.dialect);
     switch (frame.kind) {
       case "ignore":
@@ -335,6 +388,7 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
         pullFailure({
           ctx: options.ctx,
           reference,
+          status: response.status,
           message: withApiReason(`HTTP ${response.status}.`, response, redactor),
           details: httpResponseDetails(response),
         }),
@@ -361,6 +415,7 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
       pullFailure({
         ctx: options.ctx,
         reference,
+        status: response.status,
         message: `post-pull inspect HTTP ${response.status}.`,
         details: httpResponseDetails(response),
       }),

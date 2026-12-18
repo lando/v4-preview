@@ -1,32 +1,95 @@
-import { expect, test } from "bun:test";
-import { canonicalImageReference, sameImageReference } from "@lando/sdk/schema";
+import { describe, expect, test } from "bun:test";
+import { ServiceConfig, isValidImageReference } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
+import {
+  authoringVerdicts,
+  parseOptions,
+  runtimeVerdicts,
+  serviceWith,
+  uniformAuthoring,
+} from "./landofile-parity-harness.ts";
 
-test.each([
-  ["php", "docker.io/library/php:latest"],
-  ["library/php", "docker.io/library/php:latest"],
-  ["docker.io/php:8.3", "docker.io/library/php:8.3"],
-  ["index.docker.io/library/php:RC", "docker.io/library/php:RC"],
-  ["registry-1.docker.io/team/php", "docker.io/team/php:latest"],
-  ["team/php", "docker.io/team/php:latest"],
-  ["php@sha256:abcd", "docker.io/library/php@sha256:abcd"],
-  ["php:RC@sha256:abcd", "docker.io/library/php:RC@sha256:abcd"],
-  ["registry.example:5000/php", "registry.example:5000/php:latest"],
-  ["docker.io:5000/php", "docker.io:5000/php:latest"],
-  ["ghcr.io/team/php:RC", "ghcr.io/team/php:RC"],
-  ["localhost/php", "localhost/php:latest"],
-  ["localhost:5000/team/php@sha256:abcd", "localhost:5000/team/php@sha256:abcd"],
-])("canonicalizes %s without changing image identity", (input, expected) => {
-  const result = canonicalImageReference(input);
-  expect(result).toBe(expected);
-});
+const decodeService = Schema.decodeUnknownResult(ServiceConfig);
 
-test.each([
-  ["php", "index.docker.io/library/php:latest", true],
-  ["php:RC", "php:rc", false],
-  ["ghcr.io/php", "php", false],
-  ["php@sha256:abcd", "php@sha256:efgh", false],
-  ["localhost/php", "php", false],
-])("compares %s and %s by canonical image identity", (left, right, expected) => {
-  const result = sameImageReference(left, right);
-  expect(result).toBe(expected);
+describe("OCI container image reference validation (#3665)", () => {
+  test.each([
+    "nginx",
+    "nginx:1.27",
+    "nginx:1.27-alpine",
+    "scratch",
+    "docker.io/library/busybox:1.37",
+    "ghcr.io/lando/php:8.3-fpm-bookworm",
+    "localhost:5000/my-org/my_app.v1:latest",
+    "localhost/my-app",
+    "127.0.0.1:5000/team/api:v1.2.3",
+    "[::1]:5000/team/api:1",
+    "Registry.Example.com/team/my--app:RELEASE.2024-01-01T00-00-00Z",
+    `ghcr.io/lando/php:8.3@sha256:${"a".repeat(64)}`,
+    `busybox@sha256:${"0123456789abcdef".repeat(4)}`,
+    `busybox@sha512:${"0123456789abcdef".repeat(8)}`,
+    `busybox@blake3:${"a".repeat(32)}`,
+    `${"a".repeat(255)}:1`,
+    `localhost:5000/${"a".repeat(240)}:1`,
+  ])("accepts valid image reference %j across authoring and runtime stages", async (image) => {
+    const input = serviceWith({ image });
+    expect(isValidImageReference(image)).toBe(true);
+    expect(await authoringVerdicts(input), image).toEqual(uniformAuthoring(true));
+    expect(runtimeVerdicts(input), image).toEqual({ decode: true, runtime: true });
+    expect(Result.isSuccess(decodeService({ image }, parseOptions)), image).toBe(true);
+  });
+
+  test.each([
+    "busybox:$BB_TAG",
+    "Node:22",
+    "node:latest:x",
+    "MyOrg/app:1",
+    "registry.example.com/MyApp:1",
+    "",
+    "nginx alpine",
+    "node:",
+    ":latest",
+    "foo//bar",
+    "foo/.bar",
+    "foo..bar:1",
+    "foo___bar:1",
+    "node:.bad",
+    "node:-bad",
+    `node:${"a".repeat(129)}`,
+    "busybox@sha256:short",
+    `busybox@sha256:${"a".repeat(63)}`,
+    `busybox@sha256:${"a".repeat(65)}`,
+    `busybox@sha512:${"a".repeat(64)}`,
+    `busybox@blake3:${"a".repeat(31)}`,
+    "busybox@notadigest",
+    "nginx:1.27\n",
+    `${"a".repeat(60)}/${"b".repeat(60)}/${"c".repeat(60)}/${"d".repeat(60)}/${"e".repeat(20)}:1`,
+    `localhost:5000/${"a".repeat(241)}:1`,
+  ])(
+    "rejects malformed image reference %j across editor, standard, authoring, and runtime stages",
+    async (image) => {
+      const input = serviceWith({ image });
+      expect(isValidImageReference(image)).toBe(false);
+      expect(await authoringVerdicts(input), image).toEqual(uniformAuthoring(false));
+      expect(runtimeVerdicts(input), image).toEqual({ decode: false, runtime: false });
+    },
+  );
+
+  test("rejects adversarial long inputs in linear time", () => {
+    const start = performance.now();
+    for (const candidate of [
+      `${"a".repeat(50_000)}!`,
+      ":".repeat(50_000),
+      `${"a:".repeat(127)}${"x".repeat(50_000)}`,
+      `${"a/".repeat(25_000)}:1`,
+    ]) {
+      expect(isValidImageReference(candidate)).toBe(false);
+    }
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
+  test("still admits expressions in image at authoring time for resolution before runtime decode", async () => {
+    const input = serviceWith({ image: "busybox:{{ env.BB_TAG }}" });
+    expect(await authoringVerdicts(input)).toEqual(uniformAuthoring(true));
+    expect(runtimeVerdicts(input)).toEqual({ decode: false, runtime: false });
+  });
 });

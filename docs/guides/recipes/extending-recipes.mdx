@@ -199,7 +199,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
     <Step name="validate-recipe-with-nested-files">
       <UseFixture name="nested-files" />
       <Run command="lando meta recipes validate ./ --format=json" />
-      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.status, .result.lint.result.violations]'`} expect={{ stdout: "[true,\"checked\",[]]\n" }} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.status, .result.lint.result.violations, (.result.lint.result.landofile | endswith(".lando.yml") and (contains("lando-recipe-lint-") | not))]'`} expect={{ stdout: "[true,\"checked\",[],true]\n" }} />
     </Step>
   </Scenario>
 
