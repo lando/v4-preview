@@ -241,32 +241,7 @@ export class ScratchResourceScanner extends Context.Service<
         const destroy = Effect.gen(function* () {
           let removed = false;
           for (const [provider, volumes] of byProvider) {
-            const refKey = (volume: {
-              readonly ref: { readonly app: string; readonly store: string; readonly scope?: string };
-            }) => JSON.stringify([volume.ref.app, volume.ref.store, volume.ref.scope]);
-            const observed = yield* provider.listVolumes({ labels: { [SCRATCH_LABEL]: "TRUE" } });
-            const ownership = new Map<string, boolean>();
-            for (const volume of observed) {
-              const key = refKey(volume);
-              if (scratchIdFromLabels(volume.labels) !== id) continue;
-              ownership.set(
-                key,
-                yield* owns({
-                  provider: ProviderId.make(provider.id),
-                  appRoot: volume.identity?.ownerRoot,
-                  app: volume.ref.app,
-                  native: {
-                    kind: "volume",
-                    nativeName: volume.identity?.nativeName ?? volume.ref.store,
-                    volumeInstance: volume.labels?.[VOLUME_INSTANCE_LABEL],
-                    labels: volume.labels,
-                  },
-                }),
-              );
-            }
-            const surviving = volumes.filter((volume) => ownership.get(refKey(volume)) !== false);
-            if (surviving.length === 0) continue;
-            yield* removeExactVolumes(provider, "scratch:gc", surviving, (volume, outcome) => {
+            yield* removeExactVolumes(provider, "scratch:gc", volumes, (volume, outcome) => {
               switch (outcome.outcome) {
                 case "removed":
                   return Effect.sync(() => {

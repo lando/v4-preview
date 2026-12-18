@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AppId, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
-import { type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
+import { type RuntimeProviderShape, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect } from "effect";
@@ -114,6 +114,13 @@ test.each([false, true])(
     const peerLabels = { ...labels, [LANDO_DATA_ROOT_LABEL]: "/tmp/peer-scratch-data" };
     const peer = fixture();
     let atRemoval = !changes;
+    const replacement = {
+      ...peer.observedVolume,
+      identity: {
+        ...peer.observedVolume.identity,
+        generation: `${peer.observedVolume.identity.generation}-replacement`,
+      },
+    };
     const provider = {
       ...peer.provider,
       list: () =>
@@ -121,7 +128,15 @@ test.each([false, true])(
           peer.services.map((entry) => ({ ...entry, labels: atRemoval ? peerLabels : labels })),
         ),
       listVolumes: () =>
-        Effect.sync(() => [{ ...peer.observedVolume, labels: atRemoval ? peerLabels : labels }]),
+        Effect.succeed([
+          changes && atRemoval
+            ? replacement
+            : { ...peer.observedVolume, labels: atRemoval ? peerLabels : labels },
+        ]),
+      removeVolume: (ref: Parameters<RuntimeProviderShape["removeVolume"]>[0], generation: string) =>
+        generation === replacement.identity.generation
+          ? peer.provider.removeVolume(ref, generation)
+          : Effect.succeed({ outcome: "changed" as const }),
     };
 
     const ids = await runScanner([provider], (scanner) =>
