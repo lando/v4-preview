@@ -29,15 +29,19 @@ export const cases: readonly GuideCase[] = [
   {
     id: "reclaim-orphaned-data-root",
     reason:
-      "Leftovers of a deleted data root are listed and removed by token without touching other roots on a shared engine",
+      "Leftovers of a deleted data root are listed and removed by token on a shared local engine without touching another data root",
     tags: ["cli", "lifecycle"],
     layer: "e2e",
     timeout: 180_000,
     run: (context) =>
       Effect.gen(function* () {
+        const gcRoot = join(context.testDir, "gc-root");
+        const sharedEngineEnv = { LANDO_PROVIDER: "podman" } as const;
         const gc = (command: string) =>
           Effect.gen(function* () {
-            const run = yield* context.runCli(command);
+            const run = yield* context.runCli(command, {
+              env: { ...sharedEngineEnv, LANDO_USER_DATA_ROOT: gcRoot },
+            });
             expect(run.exitCode, run.stderr).toBe(0);
             return decodeReport(run.stdout.trimEnd());
           });
@@ -45,11 +49,12 @@ export const cases: readonly GuideCase[] = [
         const rootA = join(context.testDir, "root-a");
         yield* Effect.promise(async () => {
           await mkdir(rootA, { recursive: true });
+          await mkdir(gcRoot, { recursive: true });
         });
         yield* context.fixtures.use("orphan-leftovers");
-        // rootA has no managed runtime of its own, so start it on the shared local engine through the podman provider.
+        // Both data roots share the local engine through the podman provider; each managed data root has its own runtime.
         const started = yield* context.runCli("lando start --format=json", {
-          env: { LANDO_USER_DATA_ROOT: rootA, LANDO_PROVIDER: "podman" },
+          env: { ...sharedEngineEnv, LANDO_USER_DATA_ROOT: rootA },
         });
         expect(started.exitCode, started.stderr).toBe(0);
         yield* Effect.promise(() => rm(rootA, { recursive: true, force: true }));

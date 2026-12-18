@@ -259,10 +259,12 @@ being cleaned up, but makes the command exit nonzero.
 
 If a Lando data root was deleted without uninstalling or destroying its apps, the
 containers and networks still labeled for that root are reported as orphaned data
-roots. A data root counts as orphaned only when it is gone on a local engine
-endpoint, its runtime is running, and the filesystem ownership shows the missing
-path belonged to your user. Rows that cannot meet those conditions are skipped or
-stay unknown; `--format=json` reports each skipped provider in `result.orphanScans`.
+roots. The deleted root and the root running the command must share one local
+engine; a managed installation has its own engine under each data root. A data
+root counts as orphaned only when it is gone on a local engine endpoint, its
+runtime is running, and the filesystem ownership shows the missing path belonged to
+your user. Rows that cannot meet those conditions are skipped or stay unknown;
+`--format=json` reports each skipped provider in `result.orphanScans`.
 
 Each `orphanedDataRoots` row names the data root, its provider and engine endpoint,
 its containers and networks, and an approval token with the matching
