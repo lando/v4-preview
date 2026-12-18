@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { makeLibraryRenderer } from "@lando/engine/runtime/bootstrap-layer-support";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
@@ -294,6 +295,7 @@ describe("event command executor regressions", () => {
 
   test("prefers live caller Renderer and RedactionService over minimal runtime defaults and suppresses output in machine mode (#3724)", async () => {
     const staleHarness = makeHarness();
+    const minimalRuntimeContext = Context.add(staleHarness.context, Renderer, makeLibraryRenderer("plain"));
     const liveOutput: string[] = [];
     const liveRedaction = makeRedactionService();
     const outerSecret = "outer-invocation-secret-3724";
@@ -328,9 +330,9 @@ describe("event command executor regressions", () => {
       run: () => Effect.succeed({ note: `live note ${outerSecret}` }),
       render: (value) => value.note,
     };
-    const executor = makeEventCommandExecutor(staleHarness.context, [builtInEntry(spec)]);
+    const executor = makeEventCommandExecutor(minimalRuntimeContext, [builtInEntry(spec)]);
 
-    // Human CLI mode: live caller Renderer and RedactionService win over stale runtime defaults.
+    // Human CLI mode: live caller Renderer and RedactionService win over minimal library renderer defaults.
     await Effect.runPromise(
       executor.run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: process.cwd() }).pipe(
         Effect.provideService(Renderer, liveRenderer),
@@ -347,6 +349,18 @@ describe("event command executor regressions", () => {
     );
     expect(staleHarness.output).toEqual([]);
     expect(liveOutput).toEqual(["live note [redacted]\n"]);
+
+    // Explicit non-library Renderer bound on runtimeContext stays authoritative over ambient defaults.
+    const explicitExecutor = makeEventCommandExecutor(staleHarness.context, [builtInEntry(spec)]);
+    await Effect.runPromise(
+      explicitExecutor
+        .run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: process.cwd() })
+        .pipe(
+          Effect.provideService(Renderer, liveRenderer),
+          Effect.provideService(RedactionService, liveRedaction),
+        ),
+    );
+    expect(staleHarness.output).toEqual(["live note [redacted]\n"]);
 
     // Machine-stdout CLI mode (--format=json): human step presentation is suppressed to keep stdout pure.
     liveOutput.length = 0;

@@ -1,3 +1,4 @@
+import { isLibraryRenderer } from "@lando/engine/runtime/bootstrap-layer-support";
 import type { EventCommandExecutorInput } from "@lando/engine/services/event-command-executor";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { type ShellRedactionCarrier, withShellRedactionTokens } from "@lando/engine/services/shell-runner";
@@ -59,6 +60,18 @@ const sensitiveEventCommandTokens = (
   ];
 };
 
+const mergeExecutorContext = (
+  runtimeContext: Context.Context<unknown>,
+  callerContext: Context.Context<never>,
+): Context.Context<unknown> => {
+  const merged = Context.merge(runtimeContext, callerContext);
+  const runtimeRenderer = Context.getOrUndefined(runtimeContext, Renderer);
+  if (runtimeRenderer !== undefined && !isLibraryRenderer(runtimeRenderer)) {
+    return Context.add(merged, Renderer, runtimeRenderer);
+  }
+  return merged;
+};
+
 export const makeEventCommandExecutor = (
   runtimeContext: Context.Context<unknown>,
   fixedEntries: ReadonlyArray<BuiltInCommandEntry> = [],
@@ -66,7 +79,7 @@ export const makeEventCommandExecutor = (
   EventCommandExecutor.of({
     validate: Effect.fn("EventCommandExecutor.validate")(function* (resolved: EventCommandExecutorInput) {
       const callerContext = yield* Effect.context<never>();
-      const mergedContext = Context.merge(runtimeContext, callerContext);
+      const mergedContext = mergeExecutorContext(runtimeContext, callerContext);
       const target = yield* resolveEventCommandTarget(
         resolved.command,
         mergedContext,
@@ -98,7 +111,7 @@ export const makeEventCommandExecutor = (
     ) {
       const callerContext = yield* Effect.context<never>();
       const mergedContext = Context.add(
-        Context.merge(runtimeContext, callerContext),
+        mergeExecutorContext(runtimeContext, callerContext),
         EventCommandExecutor,
         this,
       );
