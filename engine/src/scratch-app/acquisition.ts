@@ -87,7 +87,7 @@ export const withScratchAcquisition = <A, E, R>(
               reason,
               ...(plan === undefined ? { materializationOnly: true } : { plan }),
             }),
-          );
+          ).pipe(Effect.asVoid);
         const result = yield* compensateFailure(
           restore(work),
           Effect.suspend(() =>

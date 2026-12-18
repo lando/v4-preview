@@ -329,6 +329,41 @@ test.each([false, true])("GC retries failed destroy despite a live owner, detach
   });
 });
 
+test.each(["plan", "orphan", "inventory"] as const)(
+  "GC keeps a scratch candidate when a volume was replaced (%s)",
+  async (mode) => {
+    await withDestroyFixture(
+      {
+        changedVolume: true,
+        orphan: mode === "orphan",
+        ownershipOnly: mode === "inventory",
+      },
+      async (f) => {
+        const gc = (prune: boolean) =>
+          Effect.runPromise(
+            Effect.flatMap(ScratchAppService, (s) => s.gc({ prune })).pipe(Effect.provide(f.layer)),
+          );
+        const pruned = await gc(true);
+        expect(pruned.reaped).toEqual([]);
+        expect(pruned.errors).toEqual([]);
+        expect(pruned.skipped).toEqual([
+          { appId: f.id, resource: "data", reason: "volume changed after enumeration" },
+        ]);
+        const after = await gc(false);
+        expect(after.candidates).toContain(f.id);
+        if (mode === "plan") {
+          expect(f.entries.has(f.id)).toBe(true);
+          await access(f.instanceRoot);
+        }
+        if (mode === "inventory") {
+          expect(f.ownership().some((group) => group.appIds.includes(f.id))).toBe(true);
+          expect(f.calls).not.toContain(`cleanup:${f.id}:releaseCaches=true`);
+        }
+      },
+    );
+  },
+);
+
 test("scratch GC inspection reports candidates without publishing a reap", async () => {
   await withDestroyFixture({ orphan: true }, async (f) => {
     const result = await Effect.runPromise(
