@@ -71,6 +71,20 @@ tooling:
   composer:
     service: appserver
     cmd: composer
+  create-project:
+    service: appserver
+    description: Create a Composer project in the mounted app root.
+    cmd: lando-create-project
+    flags:
+      no-scripts:
+        boolean: true
+        description: Skip the project's Composer hooks and install scripts.
+    args:
+      package:
+        required: true
+        description: Composer package to create, for example laravel/laravel.
+      version:
+        description: Optional Composer version or constraint.
   npm:
     service: node
     cmd: npm
