@@ -93,7 +93,7 @@ export const routerExhaustionCopy = (
       ),
     );
     sentences.push(
-      `Orphaned Lando container${missingContainers.length === 1 ? "" : "s"} from a missing data root hold ports on the try list (${names}); run \`lando apps:gc\` to review them, then \`lando apps:gc --prune\` to remove them.`,
+      `Orphaned Lando container${missingContainers.length === 1 ? "" : "s"} from a missing data root hold ports on the try list (${names}); run \`lando apps:gc\` to list leftovers from deleted data roots, then remove them with \`lando apps:gc --prune --approve <token>\`.`,
     );
   }
   if (liveGlobalHolders.length > 0) {
