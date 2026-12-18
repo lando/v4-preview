@@ -277,8 +277,12 @@ An approved container is stopped and removed together with its anonymous volumes
 Named volumes are never removed for an orphaned data root. Lando cannot tell a
 deleted data root from one on an unmounted disk or one that belongs to another WSL
 distro, container, or machine sharing this engine, which is why each row needs the
-prompt or its own token. A root that exists again or a container or network that
-changed since the listing is kept and reported as retained.
+prompt or its own token. Lando rechecks each approved row before removal. A root
+that exists again is kept and reported as retained. A container or network that
+changed while its root is still missing is also kept, reported as failed, and
+makes the command exit nonzero. If the fresh listing no longer matches the row's
+approval token, Lando removes nothing for that row and reports it retained so you
+can review the new evidence with `lando apps:gc`.
 
 ```sh
 lando apps:gc
