@@ -85,12 +85,6 @@ export interface OrphanedRootGroup<R extends DataRootResourceRow> {
   readonly resources: ReadonlyArray<R>;
 }
 
-export interface OrphanReclaimResult {
-  readonly outcome: OrphanOutcome["outcome"];
-  readonly reason: string;
-  readonly resources: ReadonlyArray<OrphanResourceOutcome>;
-}
-
 /** `"v1:" + 32 hex`, bound to the root, provider, engine fingerprint, and exact resource ids. */
 export const approvalTokenOf = (row: OrphanedRootEvidence): string => {
   const key = JSON.stringify([
@@ -113,89 +107,87 @@ export interface OrphanedRootsOptions {
 }
 
 /** Group resources by data root, keeping only roots proven missing on a local endpoint. */
-export const orphanedRootsOf = <R extends DataRootResourceRow>(
+export const orphanedRootsOf = Effect.fnUntraced(function* <R extends DataRootResourceRow>(
   port: Pick<DataRootResourcePort<R>, "list">,
   options: OrphanedRootsOptions,
-): Effect.Effect<ReadonlyArray<OrphanedRootGroup<R>>, ProviderError> =>
-  Effect.gen(function* () {
-    if (options.endpoint !== undefined && !isLocalEngineEndpoint(options.endpoint)) return [];
-    const listed = yield* port.list;
-    const within = options.within === undefined ? undefined : resolve(options.within);
-    const grouped = new Map<string, R[]>();
-    for (const resource of listed) {
-      if (resource.dataRoot.length === 0) continue;
-      if (options.ownDataRoot !== undefined && resource.dataRoot === options.ownDataRoot) continue;
-      if (within !== undefined) {
-        const root = resolve(resource.dataRoot);
-        const child = relative(within, root);
-        if (child === "" || child === ".." || child.startsWith(`..${sep}`) || isAbsolutePath(child)) continue;
-      }
-      const group = grouped.get(resource.dataRoot);
-      if (group === undefined) grouped.set(resource.dataRoot, [resource]);
-      else group.push(resource);
+) {
+  if (options.endpoint !== undefined && !isLocalEngineEndpoint(options.endpoint)) return [];
+  const listed = yield* port.list;
+  const within = options.within === undefined ? undefined : resolve(options.within);
+  const grouped = new Map<string, R[]>();
+  for (const resource of listed) {
+    if (resource.dataRoot.length === 0) continue;
+    if (options.ownDataRoot !== undefined && resource.dataRoot === options.ownDataRoot) continue;
+    if (within !== undefined) {
+      const root = resolve(resource.dataRoot);
+      const child = relative(within, root);
+      if (child === "" || child === ".." || child.startsWith(`..${sep}`) || isAbsolutePath(child)) continue;
     }
-    const missing: OrphanedRootGroup<R>[] = [];
-    for (const [dataRoot, resources] of grouped) {
-      const state = yield* dataRootStateOf(dataRoot, options.platform);
-      if (state === "missing") missing.push({ dataRoot, resources });
-    }
-    return missing;
-  });
+    const group = grouped.get(resource.dataRoot);
+    if (group === undefined) grouped.set(resource.dataRoot, [resource]);
+    else group.push(resource);
+  }
+  const missing: OrphanedRootGroup<R>[] = [];
+  for (const [dataRoot, resources] of grouped) {
+    const state = yield* dataRootStateOf(dataRoot, options.platform);
+    if (state === "missing") missing.push({ dataRoot, resources });
+  }
+  return missing;
+});
 
 const kindOrder = { container: 0, network: 1, volume: 2 } as const;
 
 /** Reclaim one root's resources: containers first, then networks, then volumes. */
-export const reclaimOrphanedRoot = <R extends DataRootResourceRow>(
+export const reclaimOrphanedRoot = Effect.fnUntraced(function* <R extends DataRootResourceRow>(
   port: Pick<DataRootResourcePort<R>, "remove">,
   resources: ReadonlyArray<R>,
   platform: HostPlatform,
-): Effect.Effect<OrphanReclaimResult, never> =>
-  Effect.gen(function* () {
-    const ordered = [...resources].sort((left, right) => kindOrder[left.kind] - kindOrder[right.kind]);
-    const outcomes: OrphanResourceOutcome[] = [];
-    for (const resource of ordered) {
-      const stillOrphaned = dataRootStateOf(resource.dataRoot, platform).pipe(
-        Effect.map((state) => state === "missing"),
-      );
-      const result = yield* Effect.result(port.remove(resource, stillOrphaned));
-      if (Result.isSuccess(result)) {
-        outcomes.push({
-          kind: resource.kind,
-          id: resource.id,
-          name: resource.name,
-          outcome: result.success,
-        });
-      } else {
-        outcomes.push({
-          kind: resource.kind,
-          id: resource.id,
-          name: resource.name,
-          outcome: "failed",
-          reason: result.failure.message,
-        });
-      }
+) {
+  const ordered = [...resources].sort((left, right) => kindOrder[left.kind] - kindOrder[right.kind]);
+  const outcomes: OrphanResourceOutcome[] = [];
+  for (const resource of ordered) {
+    const stillOrphaned = dataRootStateOf(resource.dataRoot, platform).pipe(
+      Effect.map((state) => state === "missing"),
+    );
+    const result = yield* Effect.result(port.remove(resource, stillOrphaned));
+    if (Result.isSuccess(result)) {
+      outcomes.push({
+        kind: resource.kind,
+        id: resource.id,
+        name: resource.name,
+        outcome: result.success,
+      });
+    } else {
+      outcomes.push({
+        kind: resource.kind,
+        id: resource.id,
+        name: resource.name,
+        outcome: "failed",
+        reason: result.failure.message,
+      });
     }
-    if (outcomes.every(({ outcome }) => outcome === "removed" || outcome === "absent"))
-      return {
-        outcome: "reclaimed" as const,
-        reason: "Reclaimed every container and network left by the missing data root.",
-        resources: outcomes,
-      };
-    const dataRoot = resources[0]?.dataRoot;
-    const rootState = dataRoot === undefined ? "unknown" : yield* dataRootStateOf(dataRoot, platform);
-    if (outcomes.some(({ outcome }) => outcome === "changed") && rootState !== "missing")
-      return {
-        outcome: "retained" as const,
-        reason: "The data root exists again.",
-        resources: outcomes,
-      };
-    const failure = outcomes.find(({ outcome }) => outcome === "failed");
+  }
+  if (outcomes.every(({ outcome }) => outcome === "removed" || outcome === "absent"))
     return {
-      outcome: "failed" as const,
-      reason: failure?.reason ?? "A resource changed after confirmation; run apps:gc again.",
+      outcome: "reclaimed" as const,
+      reason: "Reclaimed every container and network left by the missing data root.",
       resources: outcomes,
     };
-  });
+  const dataRoot = resources[0]?.dataRoot;
+  const rootState = dataRoot === undefined ? "unknown" : yield* dataRootStateOf(dataRoot, platform);
+  if (outcomes.some(({ outcome }) => outcome === "changed") && rootState !== "missing")
+    return {
+      outcome: "retained" as const,
+      reason: "The data root exists again.",
+      resources: outcomes,
+    };
+  const failure = outcomes.find(({ outcome }) => outcome === "failed");
+  return {
+    outcome: "failed" as const,
+    reason: failure?.reason ?? "A resource changed after confirmation; run apps:gc again.",
+    resources: outcomes,
+  };
+});
 
 /**
  * Scan observed providers for containers and networks whose data-root label names a missing root.
