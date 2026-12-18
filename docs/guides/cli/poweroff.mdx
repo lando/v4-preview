@@ -69,7 +69,7 @@ not required for scripts.
 User apps stop first, followed by scratch cleanup, then the global app.
 The next `lando start` brings back the global services that app uses,
 including Traefik and the SSH agent sidecar.
-After poweroff, `lando list` reports apps as `stopped` when the API confirms no running containers or the managed runtime is idle. For that idle state, `lando stop` finishes host-side cleanup without launching the runtime, and `lando destroy` launches it to remove the app's resources.
+After poweroff, `lando list` reports apps as `stopped` when the API confirms no running containers or the managed runtime is idle. For that idle state, `lando stop` finishes host-side cleanup without launching the runtime and reports `unchanged`, and `lando destroy` launches it to remove the app's resources.
 
 If runtime state is `unknown` after a crash, `wsl --terminate`, or the first poweroff after an upgrade, `lando destroy` launches or repairs the managed runtime holding the app's resources before checking and removing them. You don't need to start the app first. `lando destroy --root` and `lando apps:gc --prune` do the same for deleted app folders. If runtime preparation fails, cleanup reports that failure and leaves the resources for retry.
 

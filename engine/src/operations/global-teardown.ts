@@ -288,7 +288,7 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
         : undefined;
     return withShutdownObservations(
       {
-        changed: true,
+        changed: (stopped.foreignStopped?.servicesStopped.length ?? 0) > 0,
         services: stopped.foreignStopped?.servicesStopped ?? [],
         volumesRemoved: { ...noVolumesRemoved },
         containers: stopped.foreignStopped?.containers ?? [],

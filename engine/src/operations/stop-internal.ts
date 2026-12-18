@@ -291,9 +291,10 @@ export const runStopPlan = Effect.fnUntraced(function* (
     );
   }
   // App workers retire only once the app's containers are proven stopped; a failed stop keeps them.
-  const stopOutcome = yield* plan.kind === "idle"
-    ? stopIdleApp(target, plan)
-    : provider.bringDown({ app: teardownPlan.id, plan: teardownPlan }, { containers: "stop" });
+  const stopOutcome =
+    plan.kind === "idle"
+      ? yield* stopIdleApp(target, plan).pipe(Effect.as(undefined))
+      : yield* provider.bringDown({ app: teardownPlan.id, plan: teardownPlan }, { containers: "stop" });
   const unplanned =
     plan.kind === "idle"
       ? undefined
@@ -317,7 +318,7 @@ export const runStopPlan = Effect.fnUntraced(function* (
     yield* options.onForeignGroupsStopped(owners);
   }
   const shutdownObservations: readonly ServiceShutdownObservation[] | undefined = mergeShutdownObservations(
-    "shutdownObservations" in stopOutcome ? stopOutcome.shutdownObservations : undefined,
+    stopOutcome?.shutdownObservations,
     unplanned?.shutdownObservations,
     foreignStopped?.shutdownObservations,
   );
@@ -326,7 +327,7 @@ export const runStopPlan = Effect.fnUntraced(function* (
       ? undefined
       : mergeContainerReceipts(
           retainedRemoved,
-          "containers" in stopOutcome ? stopOutcome.containers : [],
+          stopOutcome === undefined || stopOutcome.kind === "no-op" ? undefined : stopOutcome.containers,
           unplanned?.containers,
           foreignStopped?.containers,
         );
@@ -468,7 +469,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     result: {
       app: plan.name,
       runtimeState,
-      outcome: runtimeState === "idle" || servicesStopped.length > 0 ? "stopped" : "unchanged",
+      outcome: servicesStopped.length > 0 ? "stopped" : "unchanged",
       servicesStopped,
       ...(receipts === undefined ? {} : { containers: receipts }),
       landofileEvents: failedPostEvent ?? landofileEvents,

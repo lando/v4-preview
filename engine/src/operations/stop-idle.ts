@@ -60,5 +60,4 @@ export const stopIdleApp = Effect.fnUntraced(function* (
       discard: true,
     }).pipe(mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause)));
   }
-  return { kind: "unchanged" as const };
 });

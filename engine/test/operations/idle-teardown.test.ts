@@ -96,7 +96,7 @@ test.each(
       const result = await Effect.runPromise(
         effect.pipe(Effect.provide(harness.layer), Effect.provide(BunFileSystem.layer)),
       );
-      expect(result).toBe(operation === "stop" ? "stopped" : "destroyed");
+      expect(result).toBe(operation === "stop" ? "unchanged" : "destroyed");
       expect(preparations).toBe(operation === "stop" ? 0 : 1);
       expect(actions).toEqual(operation === "stop" ? [] : ["destroy", "cleanup"]);
     } finally {
@@ -121,7 +121,7 @@ test.each(stoppedProviderFixtures)(
       }),
     );
     const result = await Effect.runPromise(stopAppForTarget({}, target).pipe(Effect.provide(harness.layer)));
-    expect(result.outcome).toBe("stopped");
+    expect(result.outcome).toBe("unchanged");
     expect(harness.calls).toEqual([]);
     expect(harness.sessions.map(({ ref }) => String(ref))).toEqual(["old"]);
     const journal = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
@@ -259,10 +259,57 @@ test.each(stoppedProviderFixtures)(
       stopAppForTarget({}, target).pipe(Effect.provide(harness.layer), Effect.provide(BunFileSystem.layer)),
     );
 
-    expect(result.outcome).toBe("stopped");
+    expect(result.outcome).toBe("unchanged");
     expect(actions).toEqual([]);
   },
 );
+
+test("idle stop twice reports unchanged both times and repeats host-side cleanup", async () => {
+  const actions: string[] = [];
+  let routesWithdrawn = 0;
+  const provider = {
+    ...TestRuntimeProvider,
+    id: "lando",
+    isAvailable: Effect.succeed(true),
+    getStatus: Effect.succeed({ state: "idle" as const }),
+    ensureReady: Effect.die("idle stop must not ensure readiness"),
+    appliedPlans: Effect.succeed([appliedPlanRecord(plan)]),
+    runtimeOnline: Effect.succeed(false),
+    list: () => Effect.die("idle stop must not list the runtime"),
+    bringDown: () => Effect.die("idle stop must not bring down the runtime"),
+    bringDownObserved: () => Effect.die("idle stop must not remove idle orphan containers"),
+    cleanupOwnedResources: () =>
+      Effect.sync(() => {
+        actions.push("cleanup");
+        return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } };
+      }),
+  };
+  const applied = appliedPlanRecord(plan);
+  const harness = makeHarness({
+    plannedApp: plan,
+    appliedPlans: [applied],
+    selectProvider: () => Effect.succeed(provider),
+    resolveAppliedPlan: () => Effect.succeed(applied),
+    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
+    onRemoveRoutes: () => {
+      routesWithdrawn += 1;
+    },
+  });
+  const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
+  const stop = () =>
+    Effect.runPromise(
+      stopAppForTarget({}, target).pipe(Effect.provide(harness.layer), Effect.provide(BunFileSystem.layer)),
+    );
+
+  const first = await stop();
+  const second = await stop();
+
+  for (const result of [first, second]) {
+    expect(result).toMatchObject({ outcome: "unchanged", servicesStopped: [], runtimeState: "idle" });
+  }
+  expect(routesWithdrawn).toBe(2);
+  expect(actions).toEqual([]);
+});
 
 test("owned-resource cleanup names no command when the owning runtime stays idle", async () => {
   const hints = {

@@ -128,8 +128,9 @@ test.each([
           : {
               _tag: "Success",
               success: {
-                outcome: kind === "applied" ? "stopped" : "unchanged",
+                outcome: "unchanged",
                 servicesStopped: [],
+                runtimeState: "idle",
               },
             },
       );
