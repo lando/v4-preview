@@ -8,6 +8,7 @@ import { uiCallout, uiDiff, uiDocument, uiKv, uiRows } from "@lando/sdk/ui";
 import { Effect, Layer, Schema } from "effect";
 
 import { renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
+import { templateTrustSpec } from "../../src/cli/command-specs/template-trust.ts";
 import { renderAgentSkillsResult } from "../../src/cli/commands/agent-skills.ts";
 import { renderAppCacheRefreshResult } from "../../src/cli/commands/app-cache-refresh.ts";
 import { renderAppConfigExplainResult } from "../../src/cli/commands/app-config-explain-output.ts";
@@ -61,6 +62,7 @@ import {
   uiDocumentResult,
 } from "../../src/cli/renderer-boundary.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { renderedText } from "../_support/rendered-text.ts";
 
 const ESC = "\u001b";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: verify absence of chromatic SGR codes under monochrome mode.
@@ -659,6 +661,50 @@ const surfaces: ReadonlyArray<{
         },
         ctx,
       ),
+  },
+  {
+    name: "meta:templates:trust list",
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.(
+          {
+            receipts: [
+              {
+                id: "a".repeat(64),
+                locator: "https://github.com/lando/v4-preview.git#starters/static-site",
+                revision: "1".repeat(40),
+                destination: "/tmp/demo-site",
+                runnableDigest: "b".repeat(64),
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "meta:templates:trust revoke empty",
+    compact: true,
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.(
+          { receipts: [], revoked: true, revokedId: "a".repeat(64) },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "meta:templates:trust revoke all",
+    compact: true,
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.({ receipts: [], revoked: true, revokedCount: 2 }, undefined, ctx),
+        ctx,
+      ) ?? "",
   },
 ];
 

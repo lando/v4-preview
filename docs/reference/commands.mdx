@@ -695,8 +695,8 @@ Flags:
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--trust` | Approve a Git template for this run without selecting defaults. |
-| `--yes, -y` | Use default answers and approve a Git template for this run. |
+| `--trust` | Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan. |
+| `--yes, -y` | Use default answers and approve a Git template for this run only. |
 
 ## `lando apps:gc`
 
@@ -1689,6 +1689,19 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+
+## `lando meta:templates:trust`
+
+List or revoke saved template approvals.
+
+Aliases: `lando templates:trust`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--revoke` | Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix. |
+| `--revoke-all` | Revoke all saved template approvals. |
 
 ## `lando meta:templates:validate`
 

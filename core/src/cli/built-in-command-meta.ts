@@ -961,9 +961,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       describe: Flags.boolean({ description: "Show the template questions without applying it." }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
-      yes: yesFlag("Use default answers and approve a Git template for this run."),
+      yes: yesFlag("Use default answers and approve a Git template for this run only."),
       trust: Flags.boolean({
-        description: "Approve a Git template for this run without selecting defaults.",
+        description:
+          "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",
       }),
     },
   },
@@ -1880,6 +1881,27 @@ const RAW_BUILT_IN_COMMAND_META = [
       template: Args.string({
         description: "Bundled template ID or local template directory.",
         ignoreStdin: true,
+      }),
+    },
+  },
+  {
+    id: "meta:templates:trust",
+    namespace: "meta",
+    summary: "List or revoke saved template approvals.",
+    bootstrap: "minimal",
+    topLevelAlias: true,
+    aliases: ["templates:trust"],
+    embeddingExempt: {
+      reason: "Saved template approvals are managed only through the native CLI.",
+      remediation: "Run `lando templates:trust` from the CLI.",
+    },
+    flags: {
+      revoke: Flags.string({
+        description: "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
+      }),
+      "revoke-all": Flags.boolean({
+        default: false,
+        description: "Revoke all saved template approvals.",
       }),
     },
   },
