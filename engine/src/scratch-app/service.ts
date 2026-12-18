@@ -141,6 +141,7 @@ import {
 import { openScratchPlan } from "./plan.ts";
 import { resolveScratchReference, sanitizeScratchBase, scratchAppNotFoundError } from "./reference.ts";
 import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from "./registry.ts";
+import { scratchVolumeRetainedError } from "./retained-volumes.ts";
 import { applyScratchStartup } from "./startup.ts";
 
 export { scratchProjectRoot } from "./identity.ts";
@@ -1278,13 +1279,25 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             ? { id, app: { kind: "scratch", id, root: scratchPaths.instanceRoot } }
             : handleFromEntry(entry);
         const cachedPlan = yield* readCachedPlan(scratchPaths.planCache);
-        yield* reapScratch({
+        const reaped = yield* reapScratch({
           id,
           instanceRoot: scratchPaths.instanceRoot,
           reason: options.reason ?? "explicit",
           ...(options.keepVolumes === undefined ? {} : { keepVolumes: options.keepVolumes }),
           ...(cachedPlan === undefined ? {} : { plan: cachedPlan }),
         });
+        if (!reaped.finalized) {
+          if (reaped.skipped.length > 0)
+            return yield* Effect.fail(scratchVolumeRetainedError(id, reaped.skipped));
+          return yield* Effect.fail(
+            new ScratchAppError({
+              operation: "destroy",
+              scratchId: id,
+              message: `Scratch app ${id} was kept because it could not be finalized.`,
+              remediation: "Inspect the scratch app, then run the same command again.",
+            }),
+          );
+        }
         return handle;
       }),
     );

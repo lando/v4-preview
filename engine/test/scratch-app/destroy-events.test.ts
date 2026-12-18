@@ -329,6 +329,33 @@ test.each([false, true])("GC retries failed destroy despite a live owner, detach
   });
 });
 
+test("explicit destroy fails and keeps the scratch when a volume was replaced", async () => {
+  await withDestroyFixture({ changedVolume: true }, async (f) => {
+    const result = await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(f.id)).pipe(
+        Effect.result,
+        Effect.provide(f.layer),
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ScratchAppError",
+        operation: "destroy",
+        scratchId: f.id,
+      },
+    });
+    if (result._tag !== "Failure") return;
+    expect(result.failure.message).toContain(f.id);
+    expect(result.failure.message).toContain("data");
+    expect(result.failure.message).toMatch(/kept|retained/i);
+    expect(result.failure.remediation).toMatch(/inspect/i);
+    expect(result.failure.remediation).toMatch(/same command/i);
+    expect(f.entries.has(f.id)).toBe(true);
+    await access(f.instanceRoot);
+  });
+});
+
 test.each(["plan", "orphan", "inventory"] as const)(
   "GC keeps a scratch candidate when a volume was replaced (%s)",
   async (mode) => {

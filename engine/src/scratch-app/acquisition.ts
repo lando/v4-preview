@@ -6,10 +6,11 @@ import { type Cause, Effect } from "effect";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
 import { HeldAppLockKeys } from "../operations/app-mutation-lock.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import type { makeScratchReaper } from "./destroy.ts";
+import type { ScratchReapResult, makeScratchReaper } from "./destroy.ts";
 import { ScratchForkPolicyChanged } from "./fork-policy.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import type { ScratchRegistry, ScratchRegistryEntry } from "./registry.ts";
+import { scratchVolumeRetainedWarnings } from "./retained-volumes.ts";
 
 interface AcquisitionRequest {
   readonly entry: ScratchRegistryEntry;
@@ -80,6 +81,12 @@ export const withScratchAcquisition = <A, E, R>(
             });
           }),
         );
+        const warnRetained = (result: ScratchReapResult) =>
+          result.finalized || result.skipped.length === 0
+            ? Effect.void
+            : publishCommandWarnings(scratchVolumeRetainedWarnings(id, result.skipped), {
+                events: services.events,
+              }).pipe(Effect.catchCause(() => Effect.void));
         const reap = (reason: "acquire-failure" | "scope-close") =>
           Effect.suspend(() =>
             services.reap({
@@ -87,7 +94,7 @@ export const withScratchAcquisition = <A, E, R>(
               reason,
               ...(plan === undefined ? { materializationOnly: true } : { plan }),
             }),
-          ).pipe(Effect.asVoid);
+          ).pipe(Effect.tap(warnRetained), Effect.asVoid);
         const result = yield* compensateFailure(
           restore(work),
           Effect.suspend(() =>

@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { EventError, LandofileValidationError, ScratchAppError } from "@lando/sdk/errors";
+import {
+  EventError,
+  LandofileValidationError,
+  ProviderUnavailableError,
+  ScratchAppError,
+} from "@lando/sdk/errors";
 import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -114,6 +119,38 @@ test("keep-on-failure puts the scratch id on the primary error and skips reap", 
       expect(existsSync(join(root, "scratch", id))).toBe(true);
     },
     { planScratch: Effect.fail(planningFailure) },
+  );
+});
+
+test("acquisition rollback warns and keeps the scratch when a volume was replaced", async () => {
+  const applyFailure = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "apply",
+    message: "injected apply failure",
+    remediation: "Retry after restoring the provider.",
+  });
+  await withStartupFixture(
+    { apply: () => Effect.fail(applyFailure) },
+    async ({ layer, entries, events, root }) => {
+      const exit = await Effect.runPromiseExit(acquire().pipe(Effect.scoped, Effect.provide(layer)));
+      const outcome = Exit.isFailure(exit) ? failureOutcomeFromCause(exit.cause) : undefined;
+      expect(outcome).toMatchObject({
+        error: { _tag: "ScratchAppError", operation: "start", cause: applyFailure },
+      });
+      const id = entries.keys().next().value;
+      if (id === undefined) throw new TypeError("Expected the kept scratch registration");
+      expect(events.filter((event) => event._tag === "message.warn")).toContainEqual(
+        expect.objectContaining({
+          code: "LANDO_SCRATCH_VOLUME_RETAINED",
+          context: { scratch: id, volume: "data" },
+          body: expect.stringContaining(id),
+          remediation: expect.stringContaining(`lando scratch:destroy ${id}`),
+        }),
+      );
+      expect(entries.has(id)).toBe(true);
+      expect(existsSync(join(root, "scratch", id))).toBe(true);
+    },
+    { changedVolume: true },
   );
 });
 
