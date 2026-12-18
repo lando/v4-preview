@@ -26,7 +26,7 @@ import {
 } from "@lando/sdk/command-result";
 import { McpToolInputError, McpToolNotAllowedError, McpTransportError } from "@lando/sdk/errors";
 import type { LandoEvent } from "@lando/sdk/events";
-import type { Redactor } from "@lando/sdk/secrets";
+import { type Redactor, collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { DeprecationRecorder, Logger, makeDeprecationRecorder } from "@lando/sdk/services";
 import { Cause, Clock, Effect, Option, Schema } from "effect";
 import { isMcpNeverAllowed } from "./allowlist";
@@ -114,12 +114,27 @@ export interface McpDispatchDeps {
 const nowMs = (deps: McpDispatchDeps) =>
   deps.now === undefined ? Clock.currentTimeMillis : Effect.sync(deps.now);
 
+const specInputRedactionTokens = (spec: McpCommandSpec | undefined, input: unknown): readonly string[] => {
+  const record = typeof input === "object" && input !== null ? input : undefined;
+  return [
+    ...(spec?.inputRedactionTokens?.(input ?? {}) ?? []),
+    ...collectSensitiveInputTokens(
+      record === undefined ? undefined : Reflect.get(record, "flags"),
+      spec?.flags,
+    ),
+    ...collectSensitiveInputTokens(
+      record === undefined ? undefined : Reflect.get(record, "args"),
+      spec?.args,
+    ),
+  ];
+};
+
 /** Lexical classification only: authoritative tooling admission still runs against the current target. */
 export const registerToolInputRedaction = Effect.fnUntraced(function* (
   spec: McpCommandSpec | undefined,
   input: unknown,
 ) {
-  const tokens = spec?.inputRedactionTokens?.(input ?? {}) ?? [];
+  const tokens = specInputRedactionTokens(spec, input);
   const redaction = yield* Effect.serviceOption(RedactionService);
   if (Option.isSome(redaction)) yield* redaction.value.registerValues(tokens);
   return tokens;
@@ -229,6 +244,8 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
     entry: McpCommandEntry,
     execute: McpExecute,
   ): Effect.fn.Return<McpDispatchResult, McpDispatchError> {
+    const selectedTokens = yield* registerToolInputRedaction(entry.spec, request.input);
+    if (selectedTokens.length > 0) tokens = [...tokens, ...selectedTokens];
     const validated = yield* Effect.try({
       try: () => validateToolInput(entry.spec, request.input),
       catch: (error) =>
@@ -249,7 +266,6 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
       ...(request.input?.appPath === undefined ? {} : { appPath: request.input.appPath }),
     };
 
-    tokens = [...tokens, ...(entry.spec.inputRedactionTokens?.(request.input ?? {}) ?? [])];
     const rawOutcome = yield* execute(entry, runInput).pipe(
       Effect.provideService(CommandWarnings, warnings),
       Effect.provideService(EventRedactionTokens, [...(yield* EventRedactionTokens), ...tokens]),

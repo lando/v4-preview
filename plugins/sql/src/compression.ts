@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { mapStreamCause } from "@lando/sdk/command-result";
 import { type DataTransferError, SqlDumpCompressionError } from "@lando/sdk/errors";
 import type { DataTransferResult } from "@lando/sdk/schema";
 import { mapVerifiedStreamFailures, persistVerifiedStream } from "@lando/sdk/verified-stream";
@@ -100,9 +101,9 @@ const transformDumpStream = <E, R>(
       let sourceFailure: Cause.Cause<E> | undefined;
       const readable = yield* Stream.toReadableStreamEffect(
         body.pipe(
-          Stream.catchCause((cause) => {
+          mapStreamCause((cause) => {
             sourceFailure = cause;
-            return Stream.failCause(cause);
+            return Effect.failCause(cause);
           }),
         ),
       );
@@ -114,7 +115,7 @@ const transformDumpStream = <E, R>(
         evaluate: () => transformed,
         onError: (cause) => dumpCompressionError({ ...input, cause }),
       }).pipe(
-        Stream.catchCause((cause) => Stream.failCause<E | SqlDumpCompressionError>(sourceFailure ?? cause)),
+        mapStreamCause((cause) => Effect.failCause<E | SqlDumpCompressionError>(sourceFailure ?? cause)),
       );
     }),
   );

@@ -15,6 +15,7 @@ import { withResolvedCwd } from "@lando/landofile/app-resolution";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { annotateFailureRole, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
@@ -46,6 +47,7 @@ import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.t
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
+import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -387,6 +389,58 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(harness.presentation).toEqual([
       "stdout:  services.web.environment.API_TOKEN: Rejected [redacted].\n",
     ]);
+  });
+
+  test("event-step results apply the same type-side schema redaction and line-stream redaction as direct commands (#3202)", async () => {
+    const SecretResultSchema = Schema.Struct({
+      password: Schema.String,
+      note: Schema.String,
+    });
+    const value = {
+      password: "raw-secret-password",
+      note: "value with unterminated 'quote and token=inline-secret",
+    };
+    const spec = {
+      ...testSpec(() => Effect.succeed(value)),
+      resultSchema: SecretResultSchema,
+      render: (result) => {
+        const typed = result as { readonly password: string; readonly note: string };
+        return `password=${typed.password}\nnote=${typed.note}`;
+      },
+    } satisfies LandoCommandSpec;
+
+    const eventHarness = makeHarness();
+    await Effect.runPromise(
+      executorFor(entryFor(spec), eventHarness).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: "/workspace/demo",
+      }),
+    );
+
+    const directIo = createBufferedRendererIO();
+    await runWithRendererHandling(Effect.succeed(value), {
+      runtime: Layer.empty,
+      rendererMode: "plain",
+      resultFormat: "text",
+      command: spec.id,
+      resultSchema: SecretResultSchema,
+      io: directIo,
+      sourceEnv: {},
+      render: (result) => {
+        const typed = result as { readonly password: string; readonly note: string };
+        return `password=${typed.password}\nnote=${typed.note}`;
+      },
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+
+    const eventOutput = eventHarness.presentation.map((entry) => entry.replace(/^stdout:/u, "")).join("");
+    expect(eventOutput).not.toContain("raw-secret-password");
+    expect(eventOutput).not.toContain("inline-secret");
+    expect(eventOutput).toBe(directIo.stdout());
   });
 
   test("redacts supplied tokens from host shell events and uses the event invocation directory", async () => {

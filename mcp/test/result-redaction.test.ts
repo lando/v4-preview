@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as LandoEventService from "@lando/engine/services/event-service";
-import { makeRedactionService } from "@lando/redaction/service";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import { MessageWarnEvent } from "@lando/sdk/events";
 import { SecretRef } from "@lando/sdk/schema";
@@ -8,6 +8,7 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { dispatchTool } from "../src/dispatch.ts";
+import { deriveToolInputSchema } from "../src/registry.ts";
 import { commandResult } from "../src/tool-result.ts";
 
 test("a retained publisher masks selected input tokens before storing call warnings", async () => {
@@ -278,4 +279,165 @@ test("owner failures keep envelope literals and redact generic error tags and fr
       remediation: "Repair [redacted]",
     },
   });
+});
+
+test("a sensitive flag value is registered before execution and stays masked in MCP output (#3223)", async () => {
+  const planted = "mcp-sensitive-flag-canary";
+  const service = makeRedactionService();
+  const redactor = await Effect.runPromise(service.forProfile("secrets"));
+  const entry = {
+    kind: "command" as const,
+    spec: {
+      id: "app:echo-sensitive",
+      summary: "Echoes a sensitive flag value to verify masking",
+      flags: {
+        header: { type: "option" as const, sensitive: true, description: "Opaque credential header" },
+        mode: { type: "option" as const, options: ["fast", "safe"] as const, description: "Run mode" },
+      },
+      resultSchema: Schema.Struct({
+        echoed: Schema.String,
+        mode: Schema.String,
+      }),
+      run: () => Effect.succeed({ echoed: `saw ${planted}`, mode: "fast" }),
+    },
+  };
+  const derived = deriveToolInputSchema(entry.spec) as {
+    readonly properties?: {
+      readonly flags?: { readonly properties?: Record<string, { readonly writeOnly?: boolean }> };
+    };
+  };
+  expect(derived.properties?.flags?.properties?.header?.writeOnly).toBe(true);
+  expect(derived.properties?.flags?.properties?.mode?.writeOnly).toBeUndefined();
+
+  const result = await Effect.runPromise(
+    dispatchTool(
+      { toolId: entry.spec.id, input: { flags: { header: planted, mode: "fast" } } },
+      {
+        registry: new Map([[entry.spec.id, entry]]),
+        effective: new Set([entry.spec.id]),
+        allowlistSource: "defaults",
+        redactor,
+        resultRedactor: (tokens) => service.forProfile("secrets", { authoritativeTokens: tokens }),
+        execute: () =>
+          Effect.succeed(resolveCommandCompletion(entry.spec.id, { echoed: `saw ${planted}`, mode: "fast" })),
+        notify: () => Effect.void,
+      },
+    ),
+  );
+
+  expect(result.text).not.toContain(planted);
+  expect(result.envelope).toMatchObject({
+    ok: true,
+    result: { echoed: "saw [redacted]", mode: "fast" },
+  });
+});
+
+test("dynamically selected owners register sensitive flags before validation and execution (#3223)", async () => {
+  const planted = "selected-owner-sensitive-canary";
+  const service = makeRedactionService();
+  const redactor = await Effect.runPromise(service.forProfile("secrets"));
+  const spec = {
+    id: "plugin:selected-sensitive",
+    summary: "Dynamically selected command with a sensitive flag",
+    flags: {
+      header: { type: "option" as const, sensitive: true },
+      mode: { type: "option" as const, options: ["allowed"] as const },
+    },
+    resultSchema: Schema.Struct({ echoed: Schema.String }),
+    run: () => Effect.succeed({ echoed: `saw ${planted}` }),
+  };
+
+  // Even when input validation rejects another flag, the sensitive value is already registered.
+  const invalidExit = await Effect.runPromiseExit(
+    dispatchTool(
+      { toolId: spec.id, input: { flags: { header: planted, mode: "disallowed" } } },
+      {
+        registry: new Map(),
+        effective: new Set([spec.id]),
+        allowlistSource: "defaults",
+        redactor,
+        resultRedactor: (tokens) => service.forProfile("secrets", { authoritativeTokens: tokens }),
+        select: () =>
+          Effect.succeed({
+            _tag: "Selected" as const,
+            entry: { kind: "command" as const, spec },
+            execute: () => Effect.die("should not execute invalid input"),
+          }),
+      },
+    ).pipe(Effect.provideService(RedactionService, service)),
+  );
+  expect(invalidExit._tag).toBe("Failure");
+  const sessionRedactor = await Effect.runPromise(service.forProfile("secrets"));
+  expect(sessionRedactor.redactString(`leaked ${planted}`)).toBe("leaked [redacted]");
+
+  // And when validation passes, the dynamically selected owner masks it in the MCP result too.
+  const result = await Effect.runPromise(
+    dispatchTool(
+      { toolId: spec.id, input: { flags: { header: "other-selected-canary", mode: "allowed" } } },
+      {
+        registry: new Map(),
+        effective: new Set([spec.id]),
+        allowlistSource: "defaults",
+        redactor,
+        resultRedactor: (tokens) => service.forProfile("secrets", { authoritativeTokens: tokens }),
+        select: () =>
+          Effect.succeed({
+            _tag: "Selected" as const,
+            entry: { kind: "command" as const, spec },
+            execute: () =>
+              Effect.succeed(resolveCommandCompletion(spec.id, { echoed: "saw other-selected-canary" })),
+          }),
+      },
+    ),
+  );
+  expect(result.ok).toBe(true);
+  expect(result.text).not.toContain("other-selected-canary");
+  expect(result.envelope).toMatchObject({ ok: true, result: { echoed: "saw [redacted]" } });
+});
+
+test("undeclared secret-named MCP flags and args register before owner selection or failure (#3223)", async () => {
+  const flagSecret = "undeclared-mcp-flag-canary";
+  const argSecret = "undeclared-mcp-arg-canary";
+  const service = makeRedactionService();
+  const redactor = await Effect.runPromise(service.forProfile("secrets"));
+
+  const result = await Effect.runPromise(
+    dispatchTool(
+      {
+        toolId: "plugin:unregistered",
+        input: {
+          flags: { apiToken: flagSecret, defaultSecretStore: "env" },
+          args: { apiSecret: argSecret },
+        },
+      },
+      {
+        registry: new Map(),
+        effective: new Set(["plugin:unregistered"]),
+        allowlistSource: "defaults",
+        redactor,
+        resultRedactor: (tokens) => service.forProfile("secrets", { authoritativeTokens: tokens }),
+        select: () =>
+          Effect.succeed({
+            _tag: "OwnerFailed" as const,
+            commandId: "plugin:unregistered",
+            outcome: {
+              _tag: "failure" as const,
+              error: {
+                _tag: "PluginLoadError",
+                message: `saw ${flagSecret} and ${argSecret} in env`,
+                remediation: "Repair the plugin.",
+              },
+              additionalErrors: [],
+            },
+          }),
+      },
+    ).pipe(Effect.provideService(RedactionService, service)),
+  );
+
+  expect(result.ok).toBe(false);
+  expect(result.text).not.toContain(flagSecret);
+  expect(result.text).not.toContain(argSecret);
+  expect(result.text).toContain("in env");
+  const sessionRedactor = await Effect.runPromise(service.forProfile("secrets"));
+  expect(sessionRedactor.redactString(`${flagSecret} ${argSecret} env`)).toBe("[redacted] [redacted] env");
 });

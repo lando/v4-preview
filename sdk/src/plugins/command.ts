@@ -23,6 +23,8 @@ export interface ExecutableCommandFlagSpec {
   readonly default?: ExecutableCommandValue | undefined;
   readonly multiple?: boolean;
   readonly options?: ReadonlyArray<string>;
+  /** True when the flag carries secret material that must stay masked in lifecycle events, logs, and MCP. */
+  readonly sensitive?: boolean;
   /**
    * Optional per-value parser.
    *
@@ -42,6 +44,8 @@ export interface ExecutableCommandArgSpec {
   readonly default?: ExecutableCommandValue | undefined;
   readonly options?: ReadonlyArray<string>;
   readonly multiple?: boolean;
+  /** True when the positional arg carries secret material that must stay masked in logs, events, and MCP. */
+  readonly sensitive?: boolean;
   /**
    * The bare value `-` selects the CLI process stream as the command's data payload.
    * Only non-multiple string/option args may declare this, once per stream per command.

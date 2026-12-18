@@ -158,6 +158,70 @@ const readStringPart = (read: () => unknown): string => {
   }
 };
 
+/**
+ * Choose a collision-free output key for an object property during redaction.
+ * Declared keys and keys unchanged by redaction keep their exact names; a key
+ * rewritten by redaction takes `candidate` unless an emitted or retained
+ * sibling key already claims it, in which case it tries suffix and prefix
+ * disambiguators starting at 2. When `redactKey` is supplied, every candidate
+ * is passed through `redactKey` and verified as a fixpoint
+ * (`redactKey(k) === k`) so disambiguation never leaks a secret and stays
+ * idempotent on re-redaction; if `redactKey` collapses every template to a
+ * single constant, it fails closed to `candidate`.
+ */
+export const resolveRedactedObjectKey = (
+  candidate: string,
+  originalKey: string,
+  isDeclared: boolean,
+  usedKeys: ReadonlySet<string>,
+  reservedKeys?: ReadonlySet<string>,
+  redactKey?: (text: string) => string,
+): string => {
+  if (isDeclared || candidate === originalKey) {
+    if (!usedKeys.has(candidate)) return candidate;
+  } else if (!usedKeys.has(candidate) && reservedKeys?.has(candidate) !== true) {
+    return candidate;
+  }
+  if (redactKey === undefined) {
+    for (let suffix = 2; ; suffix += 1) {
+      const disambiguated = `${candidate} (${suffix})`;
+      if (!usedKeys.has(disambiguated) && reservedKeys?.has(disambiguated) !== true) {
+        return disambiguated;
+      }
+    }
+  }
+  const templates: ReadonlyArray<(suffix: number) => string> = [
+    (suffix) => `${candidate} (${suffix})`,
+    (suffix) => `${candidate} ${suffix}`,
+    (suffix) => `(${suffix}) ${candidate}`,
+    (suffix) => `${suffix} ${candidate}`,
+    (suffix) => `${REDACTED} (${suffix})`,
+    (suffix) => `${REDACTED} ${suffix}`,
+  ];
+  const maxStagnant = 10;
+  for (const template of templates) {
+    const seen = new Set<string>();
+    let stagnant = 0;
+    for (let suffix = 2; stagnant < maxStagnant; suffix += 1) {
+      const disambiguated = redactKey(template(suffix));
+      if (seen.has(disambiguated)) {
+        stagnant += 1;
+        continue;
+      }
+      seen.add(disambiguated);
+      stagnant = 0;
+      if (
+        !usedKeys.has(disambiguated) &&
+        reservedKeys?.has(disambiguated) !== true &&
+        redactKey(disambiguated) === disambiguated
+      ) {
+        return disambiguated;
+      }
+    }
+  }
+  return candidate;
+};
+
 export const redactValueWith = (
   redactString: (text: string) => string,
   isSecretKey: (key: string) => boolean,
@@ -236,17 +300,53 @@ export const redactValueWith = (
         return result;
       }
       const output: Record<string, unknown> = Object.create(null);
-      for (const key of keys) {
+      let usedKeys: Set<string> | undefined;
+      let retainedKeys: Set<string> | undefined;
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
+        if (key === undefined) continue;
         let childScope: ValueRedactionScope | undefined;
+        let isDeclared = false;
         let outputKey = key;
         if (currentScope !== undefined) {
           try {
             childScope = currentScope.child(key, current) ?? OPAQUE_SCOPE;
-            if (!currentScope.keyIsDeclared(key, current)) outputKey = redactString(key);
+            isDeclared = currentScope.keyIsDeclared(key, current);
+            if (!isDeclared) outputKey = redactString(key);
           } catch {
             childScope = OPAQUE_SCOPE;
             outputKey = redactString(key);
           }
+        }
+        if (outputKey !== key || Object.hasOwn(output, outputKey) || usedKeys !== undefined) {
+          if (usedKeys === undefined) {
+            usedKeys = new Set(Object.keys(output));
+            retainedKeys = new Set<string>();
+            for (let laterIndex = keyIndex + 1; laterIndex < keys.length; laterIndex += 1) {
+              const laterKey = keys[laterIndex];
+              if (laterKey === undefined) continue;
+              if (currentScope === undefined) {
+                retainedKeys.add(laterKey);
+                continue;
+              }
+              try {
+                if (currentScope.keyIsDeclared(laterKey, current) || redactString(laterKey) === laterKey) {
+                  retainedKeys.add(laterKey);
+                }
+              } catch {
+                if (redactString(laterKey) === laterKey) retainedKeys.add(laterKey);
+              }
+            }
+          }
+          outputKey = resolveRedactedObjectKey(
+            outputKey,
+            key,
+            isDeclared,
+            usedKeys,
+            retainedKeys,
+            redactString,
+          );
+          usedKeys.add(outputKey);
         }
         const inlineMask = inlineMountContentMask(current, key);
         if (inlineMask !== undefined) {

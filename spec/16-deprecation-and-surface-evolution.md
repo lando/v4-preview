@@ -56,6 +56,8 @@ These unreleased authored spellings are removed without a deprecation cycle or a
 - Move Landofile top-level `env_file` into `serviceDefaults.env_file`; replace global `appEnv` and `appLabels` with `serviceDefaults.environment` and `serviceDefaults.labels`, and replace `LANDO_APP_ENV` and `LANDO_APP_LABELS` with `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` and `LANDO_SERVICE_DEFAULTS_LABELS` (§7.4–§7.6).
 - PHP `db_client` becomes `dbClient`. In global and service scanner settings, `timeout` becomes `timeoutMs`, without changing `checks.timeout`. Lando healthcheck/readiness `startInterval` becomes numeric `startIntervalSeconds`; Compose `start_interval` retains its duration spelling (§6.7, §10.5).
 
+The unreleased `HealthcheckTargetUnsupportedError.role` field is renamed to required `probeRole` without a compatibility alias or deprecation cycle so it stays distinct from `AdditionalErrorJson.role` (§6.7), and `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, and `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive` are additive pre-release SDK contracts (§3.7, §5.7, §8.3). These updates refresh public-surface fixtures and schema artifacts.
+
 ### 18.2 The `DeprecationNotice` schema
 
 `DeprecationNotice` is an Effect Schema in `@lando/sdk`, re-exported by `@lando/core/schema`, and published through the §13.2 artifact set.

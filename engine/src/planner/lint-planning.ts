@@ -31,7 +31,7 @@ export const planningLintFindings = (
           ),
     ),
     Match.tag("HealthcheckTargetUnsupportedError", (failure) => {
-      const role = failure.role ?? "healthcheck";
+      const role = failure.probeRole ?? "healthcheck";
       return finding({ ...details, rule: `landofile.${role}`, path: ["services", failure.service, role] });
     }),
     Match.tag("FileSyncSelectionError", () =>

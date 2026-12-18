@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
 import { ContainerTransportError, runtimeRemediation } from "@lando/container-runtime/transport";
-import { HostApprovalRequiredError, ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import {
   buildBugReport,
   formatBugReport,
@@ -133,16 +137,66 @@ test.each([
   );
 });
 
-test("keeps the generic checks for an unrelated provider or a customized scoped command", () => {
+test("keeps the outer generic check for an unrelated provider or narrowed scoped command while dropping duplicate transport advice (#3407)", () => {
   for (const cause of [
     { ...socketError.cause, providerId: "docker" },
-    { ...socketError.cause, operation: "getStatus" },
-    { ...socketError.cause, remediation: podmanDoctor.replace("=podman", "=podman --debug") },
+    { ...socketError.cause, remediation: podmanDoctor.replace("=podman", "=podman --section=proxy") },
   ]) {
-    expectHumanAdvice({ ...socketError, cause }, [
-      `${podmanSocketUnavailable} ${cause.remediation} ${runtimeRemediation}`,
-    ]);
+    expectHumanAdvice({ ...socketError, cause }, [`${podmanSocketUnavailable} ${cause.remediation}`]);
   }
+});
+
+test("trims overlapping generic doctor advice for any same-provider operation and unreachable runtime chain (#3407)", () => {
+  const podmanGetStatus = {
+    ...socketError,
+    cause: { ...socketError.cause, operation: "getStatus" },
+  };
+  expectHumanAdvice(podmanGetStatus, [
+    "Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry the failing command.",
+  ]);
+
+  const dockerUnreachable = new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "getStatus",
+    message: "Docker daemon is not reachable.",
+    remediation:
+      "Start Docker, then retry. Run `lando doctor --provider=docker` to see which endpoint Lando resolved and why.",
+    cause: new ContainerTransportError({
+      kind: "connect",
+      operation: "getStatus",
+      message: "Failed to connect to the container runtime socket.",
+    }),
+  });
+  expectHumanAdvice(dockerUnreachable, [dockerUnreachable.remediation]);
+
+  const landoUnreachable = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "capabilities",
+    message: "Managed runtime is stopped.",
+    remediation:
+      "Run `lando setup` if the runtime is not installed; otherwise inspect it with `lando doctor`.",
+    cause: new ContainerTransportError({
+      kind: "connect",
+      operation: "capabilities",
+      message: "Failed to connect to the container runtime socket.",
+    }),
+  });
+  expectHumanAdvice(landoUnreachable, [landoUnreachable.remediation]);
+});
+
+test("deduplicates inner remediation when all its sentences already appear in an outer error (#3407)", () => {
+  const outer = {
+    _tag: "OuterError",
+    message: "Outer failure.",
+    remediation:
+      "Start the service (e.g. `systemctl --user start podman.socket`). Check `lando doctor` and retry.",
+    cause: {
+      _tag: "InnerError",
+      message: "Inner failure.",
+      remediation: "Check `lando doctor` and retry.",
+    },
+  };
+  expectHumanAdvice(outer, [outer.remediation]);
 });
 
 test("does not replace a distinct transport check under the Podman advice", () => {
@@ -152,4 +206,48 @@ test("does not replace a distinct transport check under the Podman advice", () =
     cause: { ...socketError.cause.cause, message: "Transport failed.", remediation: other },
   };
   expectHumanAdvice(error, [`${podmanDoctor} ${other}`]);
+});
+
+test.each(["readiness", "healthcheck"] as const)(
+  "human and JSON bug reports preserve probeRole=%s on HealthcheckTargetUnsupportedError (#3015)",
+  (probeRole) => {
+    const error = new HealthcheckTargetUnsupportedError({
+      service: "web",
+      probeRole,
+      target: "host",
+      message: `Provider "docker" does not support ${probeRole} target "host" for service "web".`,
+      remediation: "Use target: service.",
+    });
+    const report = buildBugReport({ error, context, sourceEnv: {} });
+    expect(renderPlainBugReport(report)).toContain(`probeRole: ${probeRole}`);
+    expect(JSON.parse(renderJsonBugReport(report))).toMatchObject({
+      code: "HealthcheckTargetUnsupportedError",
+      probeRole,
+      target: "host",
+    });
+  },
+);
+
+test("humanAdvice strips redundant generic doctor prompts across multi-cause chains while keeping distinct steps (#3407)", () => {
+  const error = {
+    _tag: "ProviderUnavailableError",
+    providerId: "podman",
+    message: "Podman unavailable.",
+    remediation: "Start Podman first. Run `lando doctor` to check the runtime.",
+    cause: {
+      _tag: "ContainerTransportError",
+      providerId: "podman",
+      message: "Socket timed out.",
+      remediation:
+        "Verify `DOCKER_HOST` points at the socket. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry.",
+      cause: {
+        _tag: "ContainerTransportError",
+        message: "Connection refused.",
+        remediation: "Check socket permissions. Run `lando doctor` to check your runtime.",
+      },
+    },
+  };
+  expectHumanAdvice(error, [
+    "Start Podman first. Verify `DOCKER_HOST` points at the socket. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry. Check socket permissions.",
+  ]);
 });

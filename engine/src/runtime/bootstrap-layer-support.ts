@@ -130,8 +130,13 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   importArtifact: () => Effect.fail(unsupportedProviderOperation("importArtifact")),
 });
 
-export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Shape<typeof Renderer> =>
-  Renderer.of({
+const libraryRenderers = new WeakSet<object>();
+
+export const isLibraryRenderer = (renderer: Context.Service.Shape<typeof Renderer>): boolean =>
+  libraryRenderers.has(renderer);
+
+export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Shape<typeof Renderer> => {
+  const renderer = Renderer.of({
     id,
     capabilities: {
       color: false,
@@ -149,3 +154,6 @@ export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Sh
       stderr: () => Effect.void,
     },
   });
+  libraryRenderers.add(renderer);
+  return renderer;
+};

@@ -1,4 +1,4 @@
-import { Cause, Context, type Duration, Effect, Exit, Fiber, Stream } from "effect";
+import { Cause, Channel, Context, type Duration, Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { dual } from "effect/Function";
 import { LandoInternalError } from "../errors/internal.ts";
 import type { FailureRole } from "../schema/failure-role.ts";
@@ -52,19 +52,27 @@ export const unscopedFailureReason = <E>(cause: Cause.Cause<E>): Cause.Reason<E>
     : undefined;
 };
 
-/** Map typed failures with their explicit role, preserving annotations, defects and interrupts. */
+/** Map typed failures (including an elected typed primary) with their explicit role, preserving annotations, defects and interrupts. */
 export const mapFailureCause = <E, E2>(
   cause: Cause.Cause<E>,
   f: (error: E, role: FailureRole | undefined) => E2,
-): Cause.Cause<E2> =>
-  Cause.fromReasons(
+): Cause.Cause<E2> => {
+  const primary = classifyPrimary(cause);
+  const elected = primary?.typed === "elected" ? primary.reason : undefined;
+  return Cause.fromReasons(
     cause.reasons.map((reason) => {
       switch (reason._tag) {
         case "Fail":
           return Cause.makeFailReason(f(reason.error, roleOf(reason))).annotate(
             Cause.reasonAnnotations(reason),
           );
-        case "Die":
+        case "Die": {
+          if (reason !== elected) return reason;
+          const mapped = f(reason.defect as E, roleOf(reason));
+          return (
+            isDiagnosticError(mapped) ? Cause.makeDieReason(mapped) : Cause.makeFailReason(mapped)
+          ).annotate(Cause.reasonAnnotations(reason));
+        }
         case "Interrupt":
           return reason;
         default:
@@ -72,6 +80,7 @@ export const mapFailureCause = <E, E2>(
       }
     }),
   );
+};
 
 /** Sanitize defects at payload boundaries without changing reason kinds, roles or annotations. */
 export const mapDefectCause = <E>(
@@ -86,7 +95,10 @@ export const mapDefectCause = <E>(
     ),
   );
 
-/** Map every typed failure with its role and annotations, leaving Die and Interrupt reasons untouched. */
+/**
+ * Map every typed failure (and any elected typed primary defect) with its role and annotations,
+ * leaving genuine defects and interrupts untouched.
+ */
 export const mapFailures: {
   <E, E2>(
     f: (error: E, role: FailureRole | undefined) => E2,
@@ -104,7 +116,114 @@ export const mapFailures: {
     Effect.catchCause(self, (cause) => Effect.failCause(mapFailureCause(cause, f))),
 );
 
-/** Map every typed stream failure with its role and annotations, leaving Die and Interrupt reasons untouched. */
+const isDoneReason = (reason: Cause.Reason<unknown>): reason is Cause.Fail<Cause.Done<void>> =>
+  Cause.isFailReason(reason) && Cause.isDone(reason.error);
+
+/**
+ * Transform stream failure Causes on each pull—and any failure or defect raised while
+ * closing the upstream stream's scope—without letting a cleanup defect replace the
+ * stream's primary error.
+ */
+export const mapStreamCause: {
+  <E, E2, R2 = never>(
+    f: (cause: Cause.Cause<E>) => Effect.Effect<never, E2, R2>,
+  ): <A, R>(self: Stream.Stream<A, E, R>) => Stream.Stream<A, E2, R | R2>;
+  <A, E, R, E2, R2 = never>(
+    self: Stream.Stream<A, E, R>,
+    f: (cause: Cause.Cause<E>) => Effect.Effect<never, E2, R2>,
+  ): Stream.Stream<A, E2, R | R2>;
+} = dual(
+  2,
+  <A, E, R, E2, R2 = never>(
+    self: Stream.Stream<A, E, R>,
+    f: (cause: Cause.Cause<E>) => Effect.Effect<never, E2, R2>,
+  ): Stream.Stream<A, E2, R | R2> =>
+    Stream.fromChannel(
+      Channel.fromTransform((upstream, outerScope) =>
+        Effect.gen(function* () {
+          const services = yield* Effect.context<R2>();
+          const childScope = yield* Scope.make();
+          let closed = false;
+          const closeChild = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<Exit.Exit<void, never>> =>
+            Effect.uninterruptible(
+              Effect.suspend(() => {
+                if (closed) return Effect.succeed(Exit.void);
+                closed = true;
+                return Effect.exit(Scope.close(childScope, exit));
+              }),
+            );
+          const mapCombinedFailure = (failureCause: Cause.Cause<E>): Effect.Effect<never, E2, R2> =>
+            Effect.gen(function* () {
+              const releaseExit = yield* closeChild(Exit.failCause(failureCause));
+              const combined = Exit.isFailure(releaseExit)
+                ? mergeFailure(failureCause, releaseExit.cause as Cause.Cause<E>, "cleanup")
+                : failureCause;
+              return yield* Exit.isFailure(releaseExit) ? Effect.uninterruptible(f(combined)) : f(combined);
+            });
+          const handlePullFailure = (
+            cause: Cause.Cause<E | Cause.Done<void>>,
+          ): Effect.Effect<never, E2 | Cause.Done<void>, R2> =>
+            Effect.gen(function* () {
+              const doneReasons = cause.reasons.filter(isDoneReason);
+              if (doneReasons.length > 0 && doneReasons.length === cause.reasons.length) {
+                const releaseExit = yield* closeChild(Exit.void);
+                if (Exit.isFailure(releaseExit)) {
+                  return yield* Effect.uninterruptible(f(releaseExit.cause as Cause.Cause<E>));
+                }
+                return yield* Effect.failCause(Cause.fromReasons(doneReasons));
+              }
+              const failureCause = Cause.fromReasons(
+                cause.reasons.filter((reason) => !isDoneReason(reason)),
+              ) as Cause.Cause<E>;
+              const mapped = mapCombinedFailure(failureCause);
+              if (doneReasons.length === 0) return yield* mapped;
+              return yield* mapped.pipe(
+                Effect.catchCause((next) =>
+                  Effect.failCause(
+                    Cause.fromReasons<E2 | Cause.Done<void>>([...next.reasons, ...doneReasons]),
+                  ),
+                ),
+              );
+            });
+          yield* Scope.addFinalizerExit(outerScope, (exit) =>
+            closeChild(exit).pipe(
+              Effect.flatMap((releaseExit) => {
+                if (!Exit.isFailure(releaseExit)) return Effect.void;
+                const releaseCause = Exit.isFailure(exit)
+                  ? annotateFailureRole(releaseExit.cause as Cause.Cause<E>, "cleanup")
+                  : (releaseExit.cause as Cause.Cause<E>);
+                return f(releaseCause).pipe(
+                  Effect.catchCause((mapped) =>
+                    Effect.failCause(
+                      failureDefectCause(
+                        Exit.isFailure(exit) ? annotateFailureRole(mapped, "cleanup") : mapped,
+                      ),
+                    ),
+                  ),
+                  Effect.provide(services),
+                );
+              }),
+            ),
+          );
+          const pullExit = yield* Effect.exit(
+            Channel.toTransform(Stream.toChannel(self))(upstream, childScope),
+          );
+          if (Exit.isFailure(pullExit)) {
+            const failureCause = Cause.fromReasons(
+              pullExit.cause.reasons.filter((reason) => !isDoneReason(reason)),
+            ) as Cause.Cause<E>;
+            return yield* mapCombinedFailure(failureCause);
+          }
+          const pull = pullExit.value;
+          return Effect.catchCause(pull, (cause) =>
+            handlePullFailure(cause as Cause.Cause<E | Cause.Done<void>>),
+          );
+        }),
+      ),
+    ),
+);
+
+/** Map every typed stream failure with its role and annotations, leaving genuine defects and interrupts untouched. */
 export const mapStreamFailures: {
   <E, E2>(
     f: (error: E, role: FailureRole | undefined) => E2,
@@ -118,8 +237,7 @@ export const mapStreamFailures: {
   <A, E, R, E2>(
     self: Stream.Stream<A, E, R>,
     f: (error: E, role: FailureRole | undefined) => E2,
-  ): Stream.Stream<A, E2, R> =>
-    Stream.catchCause(self, (cause) => Stream.failCause(mapFailureCause(cause, f))),
+  ): Stream.Stream<A, E2, R> => mapStreamCause(self, (cause) => Effect.failCause(mapFailureCause(cause, f))),
 );
 
 interface ClassifiedPrimary<E> {

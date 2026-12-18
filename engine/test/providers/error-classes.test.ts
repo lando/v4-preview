@@ -46,6 +46,7 @@ const cases = {
       remediation: errorFields.remediation,
       service: canary,
       target: "host",
+      probeRole: "readiness",
     }),
   ),
   EnvironmentValueResolutionError: errorCase(

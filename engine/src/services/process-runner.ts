@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
-import { identityRedactor, mapFailureCause, orDieWithRole } from "@lando/sdk/command-result";
+import { identityRedactor, mapFailureCause, mapStreamCause, orDieWithRole } from "@lando/sdk/command-result";
 import { FileIoError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import { REDACTED, type Redactor, isSecretFieldName } from "@lando/sdk/secrets";
 import {
@@ -199,16 +199,14 @@ const scopedProcessStream = (
           );
         }),
       ).pipe(
-        Stream.catchCause((cause) =>
+        mapStreamCause((cause) =>
           Cause.hasInterruptsOnly(cause)
-            ? Stream.failCause(cause)
-            : Stream.fromEffect(
-                redactorForInput(captured).pipe(
-                  Effect.flatMap((redactor) =>
-                    Effect.failCause(
-                      mapFailureCause(cause, (error) =>
-                        redactProcessError(redactor, error, snapshot.capture === true),
-                      ),
+            ? Effect.failCause(cause)
+            : redactorForInput(captured).pipe(
+                Effect.flatMap((redactor) =>
+                  Effect.failCause(
+                    mapFailureCause(cause, (error) =>
+                      redactProcessError(redactor, error, snapshot.capture === true),
                     ),
                   ),
                 ),

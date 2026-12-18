@@ -169,7 +169,7 @@ export function redactProviderError(
         message: redactor.redactString(error.message),
         service: redactor.redactString(error.service),
         target: error.target,
-        ...(error.role === undefined ? {} : { role: error.role }),
+        probeRole: error.probeRole,
         remediation: redactor.redactString(error.remediation),
       });
     case "ServiceExecError":
