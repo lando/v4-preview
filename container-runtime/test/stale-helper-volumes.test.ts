@@ -331,6 +331,57 @@ test("bringDown reclaims stale holders before retrying its selected volume", asy
   ).toHaveLength(2);
 });
 
+test("bringDown retires a selected volume already gone once its stale holders are removed", async () => {
+  const store = { name: "data", scope: "app", kind: "data" } as const;
+  const plan = makeAppPlanFixture({
+    ...networkPlan,
+    services: {},
+    stores: [store],
+    primaryService: networkPlan.primaryService,
+  });
+  const engine = helperEngine([staleHelper("stale")]);
+  engine.volumes.set(store.name, { Name: store.name, Labels: volumeCreationLabels(plan, store) });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      return yield* bringDown(plan, {
+        endpointNamespace: "test-daemon",
+        api: {
+          request: (input) => {
+            if (input.path.startsWith("/networks/")) return Effect.succeed({ status: 404, body: "" });
+            if (
+              input.path.startsWith("/containers/json?") &&
+              !decodeURIComponent(input.path).includes('"volume"')
+            ) {
+              return Effect.succeed({ status: 200, body: "[]" });
+            }
+            return engine.api.request(input).pipe(
+              Effect.tap(() =>
+                input.method === "DELETE" && input.path.startsWith("/containers/")
+                  ? Effect.sync(() => {
+                      engine.volumes.delete(store.name);
+                    })
+                  : Effect.void,
+              ),
+              Effect.orDie,
+            );
+          },
+        },
+        ctx: { providerId: "test", remediation: "Retry.", env: {}, redactor },
+        dialect: dockerLifecycleDialect,
+        volumes: true,
+      });
+    }).pipe(Effect.provide(TestClock.layer()), Effect.provide(makeTestStateStore().layer)),
+  );
+  expect(result.volumesRemoved.data).toBe(0);
+  expect(result.skipped ?? []).toEqual([]);
+  expect([...engine.containers.keys()]).toEqual([]);
+  expect([...engine.volumes.keys()]).toEqual([]);
+  expect(
+    engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
+  ).toHaveLength(1);
+});
+
 test("volume removal reclaims a dead owner's running helper and retries once", async () => {
   const engine = helperEngine([
     { id: "dead-owner", state: "running", running: true, labels: ownerLabels(OWNER) },

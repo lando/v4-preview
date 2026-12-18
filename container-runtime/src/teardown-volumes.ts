@@ -111,15 +111,18 @@ const deleteCandidate = Effect.fnUntraced(function* (
   candidate: VolumeDeletionCandidate,
 ) {
   const { name, shared } = candidate;
-  const unchanged = inspect(runtime, name).pipe(
-    Effect.map(
-      (labels) =>
-        labels !== undefined &&
-        labels[VOLUME_INSTANCE_LABEL] === candidate.generation &&
-        candidate.matches(labels),
+  const recheck = inspect(runtime, name).pipe(
+    Effect.map((labels) =>
+      labels === undefined
+        ? ("absent" as const)
+        : labels[VOLUME_INSTANCE_LABEL] === candidate.generation && candidate.matches(labels)
+          ? ("matches" as const)
+          : ("differs" as const),
     ),
   );
-  if (!(yield* unchanged)) return "changed" as const;
+  const initial = yield* recheck;
+  if (initial === "absent") return "absent" as const;
+  if (initial === "differs") return "changed" as const;
   const remove = runtime.request({ method: "DELETE", path: volumePath(name) });
   let response = yield* remove;
   if (shared && isVolumeDeleteConflict(response)) return "in use" as const;
@@ -135,7 +138,9 @@ const deleteCandidate = Effect.fnUntraced(function* (
         redactor,
       }))
     ) {
-      if (!(yield* unchanged)) return "changed" as const;
+      const afterStale = yield* recheck;
+      if (afterStale === "absent") return "absent" as const;
+      if (afterStale === "differs") return "changed" as const;
       response = yield* remove;
       if (isVolumeInUse(response))
         holders = yield* listVolumeHolders(runtime.request, name, runtime.ctx.providerId);
