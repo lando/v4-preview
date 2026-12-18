@@ -106,17 +106,17 @@ export const summarizeInvocationFlags = (
   dispatcherFlags?: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> => {
   const entries: Array<[string, unknown]> = [];
-  if (dispatcherFlags !== undefined) {
-    for (const [name, value] of Object.entries(dispatcherFlags)) {
-      entries.push(summarizeFlagEntry(name, value, DISPATCHER_SAFE_FLAGS[name]));
-    }
-  }
   for (const [name, value] of Object.entries(values)) {
     const declared =
       definitions !== undefined && Object.hasOwn(definitions, name)
         ? asSafeFlagSpec(definitions[name])
         : undefined;
     entries.push(summarizeFlagEntry(name, value, declared ?? DISPATCHER_SAFE_FLAGS[name]));
+  }
+  if (dispatcherFlags !== undefined) {
+    for (const [name, value] of Object.entries(dispatcherFlags)) {
+      entries.push(summarizeFlagEntry(name, value, DISPATCHER_SAFE_FLAGS[name]));
+    }
   }
   return Object.fromEntries(entries);
 };

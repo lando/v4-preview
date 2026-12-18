@@ -158,4 +158,39 @@ describe("lifecycle invocation argv summary", () => {
       ),
     ).toEqual(["secret-header", "secret-token"]);
   });
+
+  test("dispatcher selections take precedence over colliding command flags (#3223)", () => {
+    const definitions = {
+      format: { type: "option", sensitive: true },
+      renderer: { type: "option", sensitive: true },
+      color: { type: "option", sensitive: true },
+      "log-level": { type: "option", sensitive: true },
+      note: { type: "option", sensitive: true },
+    };
+
+    expect(
+      summarizeInvocationFlags(
+        {
+          format: "command-secret",
+          renderer: "command-secret",
+          color: "command-secret",
+          "log-level": "command-secret",
+          note: "private-note",
+        },
+        definitions,
+        {
+          format: "json",
+          renderer: "plain",
+          color: "never",
+          "log-level": "debug",
+        },
+      ),
+    ).toEqual({
+      format: "json",
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      note: "[redacted]",
+    });
+  });
 });
