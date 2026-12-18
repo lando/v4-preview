@@ -2,8 +2,15 @@ import { expect } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError, type ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, LANDO_DATA_ROOT_LABEL, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  PathsService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { ScratchResourceScanner } from "../../src/scratch-app/scanner.ts";
 
@@ -89,11 +96,17 @@ export const fixture = (overrides: Partial<RuntimeProviderShape> = {}) => {
 export const runScanner = <A, E>(
   providers: readonly RuntimeProviderShape[],
   use: (scanner: typeof ScratchResourceScanner.Service) => Effect.Effect<A, E | ScratchAppError>,
-) =>
-  Effect.runPromise(
+  options: {
+    readonly stateStore?: ReturnType<typeof makeTestStateStore>;
+    readonly stateStoreShape?: StateStoreShape;
+  } = {},
+) => {
+  const stateStore = options.stateStore ?? makeTestStateStore();
+  return Effect.runPromise(
     Effect.flatMap(ScratchResourceScanner, use).pipe(
       Effect.provide(ScratchResourceScanner.layer),
       Effect.provideService(PathsService, paths),
+      Effect.provideService(StateStore, options.stateStoreShape ?? stateStore.service),
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
@@ -108,5 +121,6 @@ export const runScanner = <A, E>(
       ),
     ),
   );
+};
 
 export const emptyProvider = { ...TestRuntimeProvider, id: "default" };

@@ -8,6 +8,7 @@ import { ScratchAppError } from "@lando/sdk/errors";
 import { type AbsolutePath, LANDO_DATA_ROOT_LABEL, ProviderId } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
+import { removeExactVolumes, volumeInUseFailure } from "../lifecycle/volume-removal.ts";
 import { currentDataRoot } from "../operations/data-root-scope.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
 import { isCanonicalScratchId } from "./identity.ts";
@@ -225,29 +226,60 @@ export class ScratchResourceScanner extends Context.Service<
             scannerError("gc", `Unable to prune provider resources for scratch app ${id}.`, cause),
           ),
         );
-        const destroy = Effect.forEach(
-          uniqueVolumes,
-          ({ provider, ref, identity }) =>
-            listVolumes(provider).pipe(
-              Effect.flatMap((fresh) =>
-                fresh.some(
-                  (volume) =>
-                    scratchIdFromLabels(volume.labels) === id &&
-                    volume.ref.app === ref.app &&
-                    volume.ref.store === ref.store &&
-                    volume.ref.scope === ref.scope &&
-                    volume.identity?.coordinationKey === identity.coordinationKey &&
-                    volume.identity.generation === identity.generation,
-                )
-                  ? provider.removeVolume(ref, identity.generation).pipe(
-                      Effect.map((outcome) => outcome.outcome === "removed"),
-                    )
-                  : Effect.succeed(false),
-              ),
-            ),
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.map((removed) => removed.some(Boolean)),
+        const byProvider = new Map<
+          (typeof uniqueVolumes)[number]["provider"],
+          Array<{ readonly ref: (typeof uniqueVolumes)[number]["ref"]; readonly identity: (typeof uniqueVolumes)[number]["identity"] }>
+        >();
+        for (const { provider, ref, identity } of uniqueVolumes) {
+          const existing = byProvider.get(provider) ?? [];
+          existing.push({ ref, identity });
+          byProvider.set(provider, existing);
+        }
+        const destroy = Effect.gen(function* () {
+          let removed = false;
+          for (const [provider, volumes] of byProvider) {
+            const refKey = (volume: { readonly ref: { readonly app: string; readonly store: string; readonly scope?: string } }) =>
+              JSON.stringify([volume.ref.app, volume.ref.store, volume.ref.scope]);
+            const observed = yield* provider.listVolumes({ labels: { [SCRATCH_LABEL]: "TRUE" } });
+            const ownership = new Map<string, boolean>();
+            for (const volume of observed) {
+              const key = refKey(volume);
+              if (scratchIdFromLabels(volume.labels) !== id) continue;
+              ownership.set(
+                key,
+                yield* owns({
+                  provider: ProviderId.make(provider.id),
+                  appRoot: volume.identity?.ownerRoot,
+                  app: volume.ref.app,
+                  native: {
+                    kind: "volume",
+                    nativeName: volume.identity?.nativeName ?? volume.ref.store,
+                    volumeInstance: volume.labels?.[VOLUME_INSTANCE_LABEL],
+                    labels: volume.labels,
+                  },
+                }),
+              );
+            }
+            const surviving = volumes.filter((volume) => ownership.get(refKey(volume)) !== false);
+            if (surviving.length === 0) continue;
+            yield* removeExactVolumes(provider, "scratch:gc", surviving, (volume, outcome) => {
+              switch (outcome.outcome) {
+                case "removed":
+                  return Effect.sync(() => {
+                    removed = true;
+                  });
+                case "absent":
+                case "changed":
+                  return Effect.void;
+                case "in-use":
+                  return Effect.fail(volumeInUseFailure(provider.id, volume.ref, outcome.holders));
+                default:
+                  return outcome satisfies never;
+              }
+            });
+          }
+          return removed;
+        }).pipe(
           mapFailures((cause) => scannerError("gc", `Unable to prune volumes for scratch app ${id}.`, cause)),
         );
         return { stop, destroy };
