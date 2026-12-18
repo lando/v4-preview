@@ -1,0 +1,75 @@
+<?php
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+
+$base = __DIR__ . '/var';
+$stop = false;
+pcntl_async_signals(true);
+pcntl_signal(SIGTERM, function () use (&$stop): void {
+    $stop = true;
+});
+
+function save_job(string $file, array $job): void
+{
+    file_put_contents($file . '.tmp', json_encode($job, JSON_UNESCAPED_SLASHES) . "\n");
+    rename($file . '.tmp', $file);
+}
+
+function run(array $command): bool
+{
+    $process = proc_open($command, [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) {
+        return false;
+    }
+    $errors = stream_get_contents($pipes[2]);
+    fclose($pipes[2]);
+    $code = proc_close($process);
+    if ($code !== 0) {
+        fwrite(STDERR, trim($errors) . "\n");
+    }
+    return $code === 0;
+}
+
+echo "worker ready\n";
+while (!$stop) {
+    $worked = false;
+    foreach (glob("$base/jobs/*.json") ?: [] as $file) {
+        if ($stop) {
+            break;
+        }
+        $job = json_decode((string) file_get_contents($file), true);
+        if (!is_array($job) || ($job['status'] ?? '') !== 'queued') {
+            continue;
+        }
+        $worked = true;
+        $id = $job['id'];
+        $job['status'] = 'processing';
+        save_job($file, $job);
+        echo "transcoding $id\n";
+
+        if (!is_dir("$base/outputs")) {
+            mkdir("$base/outputs", 0775, true);
+        }
+        $input = dirname($base) . '/' . $job['source'];
+        $video = "var/outputs/$id.mp4";
+        $poster = "var/outputs/$id.jpg";
+        $ok = run(['ffmpeg', '-y', '-i', $input, '-vf', 'scale=160:120', '-movflags', '+faststart', dirname($base) . "/$video"])
+            && run(['ffmpeg', '-y', '-i', $input, '-frames:v', '1', dirname($base) . "/$poster"]);
+
+        if ($ok) {
+            $job['status'] = 'done';
+            $job['outputs'] = ['video' => $video, 'poster' => $poster];
+        } else {
+            $job['status'] = 'failed';
+        }
+        save_job($file, $job);
+        echo "$id {$job['status']}\n";
+    }
+    if (!$worked && !$stop) {
+        sleep(1);
+    }
+}
+echo "worker stopped\n";
