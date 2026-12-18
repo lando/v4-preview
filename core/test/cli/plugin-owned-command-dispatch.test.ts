@@ -108,7 +108,7 @@ const silentRenderer = Renderer.of({
   id: "test",
   capabilities: RENDERER_CAPABILITIES_NONE,
   message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-  output: { stdout: () => Effect.void, stderr: () => Effect.void },
+  output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
 } satisfies Context.Service.Shape<typeof Renderer>);
 
 const makeDbImportPlugin = () => {
@@ -617,6 +617,7 @@ test("pluginOwnedCommandEffect applies type-side schema redaction and line-strea
       stdout: (line) =>
         Effect.sync(() => stdout.push(typeof line === "string" ? line : new TextDecoder().decode(line))),
       stderr: () => Effect.void,
+      document: () => Effect.void,
     },
   });
 
@@ -662,6 +663,7 @@ test("pluginOwnedCommandEffect preserves stdout/stderr interleaving and ANSI esc
         Effect.sync(() =>
           writes.push(`stderr:${typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)}`),
         ),
+      document: () => Effect.void,
     },
   });
 
@@ -728,6 +730,7 @@ test("pluginOwnedCommandEffect keeps split registered tokens redacted across std
         Effect.sync(() => stdout.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
       stderr: (chunk) =>
         Effect.sync(() => stderr.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
+      document: () => Effect.void,
     },
   });
 
@@ -784,6 +787,7 @@ test("pluginOwnedCommandEffect masks cross-chunk registered secrets and bounds o
       stdout: (chunk) =>
         Effect.sync(() => chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
       stderr: () => Effect.void,
+      document: () => Effect.void,
     },
   });
 

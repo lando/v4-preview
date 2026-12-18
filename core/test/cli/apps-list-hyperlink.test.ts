@@ -94,7 +94,8 @@ describe("renderAppsListResult ROOT hyperlinks", () => {
       ],
     };
     const out = renderAppsListResult(dirty, "table", tty());
-    expect(out).toContain("/srv/apps/my-app\u0007x");
+    expect(stripAnsi(out)).toContain("/srv/apps/my-app\\u0007x");
+    expect(out).not.toContain("\u0007");
     expect(out).not.toContain(`${ESC}]8;`);
   });
 });

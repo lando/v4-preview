@@ -15,7 +15,7 @@ import {
 } from "@lando/core/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider, withScenarioContext } from "@lando/core/testing";
-import { formatSummary } from "@lando/renderer/summary";
+import { formatRailDocument } from "@lando/renderer/ui";
 import type { InfoAppResult } from "@lando/sdk/app";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
@@ -246,7 +246,7 @@ describe("lando info text does not double-wrap the redaction sentinel", () => {
 
   test("decorated summary keeps password and rootPassword as [redacted] after the CLI redaction pass", () => {
     const redactor = createRedactor("secrets");
-    const text = redactor.redactString(formatSummary(buildInfoSummary(result)));
+    const text = redactor.redactString(formatRailDocument(buildInfoSummary(result)));
     assertInfoTextSentinel(text);
   });
 

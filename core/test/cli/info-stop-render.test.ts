@@ -3,11 +3,12 @@ import { stripAnsi } from "@lando/renderer/console-layout";
 import type { InfoAppService } from "@lando/sdk/app";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 const stopField = (stop: InfoAppService["stop"]) =>
-  buildInfoSummary(
-    result(service("web", undefined, stop === undefined ? {} : { stop })),
-  ).sections[0]?.rows[0]?.fields?.find((field) => field.label === "stop");
+  sectionRows(
+    docSections(buildInfoSummary(result(service("web", undefined, stop === undefined ? {} : { stop }))))[0],
+  )[0]?.fields?.find((field) => field.label === "stop");
 
 test("shows the observed stop signal and grace period on both human surfaces", () => {
   const info = result(service("web", undefined, { stop: { signal: "SIGTERM", gracePeriodSeconds: 10 } }));

@@ -1,16 +1,16 @@
 import { shellArg } from "@lando/engine/services/shell-quote";
-import {
-  type SummaryDocument,
-  type SummaryField,
-  type SummaryRow,
-  type SummarySection,
-  type SummaryTone,
-  formatRailSummary,
-} from "@lando/renderer/summary";
 import { taggedErrorJson } from "@lando/sdk/command-result";
 import { describeFailure } from "@lando/sdk/renderer";
-import type { RenderContext } from "../renderer-boundary";
-import { isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import {
+  type UiDocument,
+  type UiField,
+  type UiRow,
+  type UiSection,
+  type UiTone,
+  uiRows,
+  uiSection,
+} from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import type { DoctorCheck, DoctorReport, DoctorSolution } from "./doctor-contract";
 import { DOCTOR_SECTION_IDS, DOCTOR_SELF_CHECK_NAME } from "./doctor-contract";
 import { capabilitiesSection, providerHeader, skippedSection } from "./doctor-render-metadata";
@@ -75,9 +75,9 @@ const groupRemedy = (group: readonly [DoctorCheck, ...DoctorCheck[]]): string | 
 const groupFields = (
   group: readonly [DoctorCheck, ...DoctorCheck[]],
   all: boolean,
-): ReadonlyArray<SummaryField> => {
+): ReadonlyArray<UiField> => {
   const head = group[0];
-  const fields: SummaryField[] = [];
+  const fields: UiField[] = [];
   if (all) {
     fields.push({ label: "severity", value: head.severity });
     if (head.runtimeStatus !== undefined) fields.push({ label: "runtimeStatus", value: head.runtimeStatus });
@@ -110,7 +110,7 @@ const groupFields = (
   return fields;
 };
 
-const selfRow = (check: DoctorCheck, all: boolean): SummaryRow => ({
+const selfRow = (check: DoctorCheck, all: boolean): UiRow => ({
   label: check.name,
   tone: "error",
   value: check.status,
@@ -133,7 +133,7 @@ export const doctorCheckSection = (
   title: string,
   checks: ReadonlyArray<DoctorCheck>,
   options: DoctorRenderOptions,
-): SummarySection | undefined => {
+): UiSection | undefined => {
   const all = options.all === true;
   const visible = all ? checks : checks.filter((check) => check.status !== "pass");
   const grouped = visible.filter((check) => check.name !== DOCTOR_SELF_CHECK_NAME);
@@ -141,7 +141,7 @@ export const doctorCheckSection = (
   const groups: ReadonlyArray<readonly [DoctorCheck, ...DoctorCheck[]]> = all
     ? grouped.map((check): readonly [DoctorCheck] => [check])
     : groupChecks(grouped);
-  const rows: SummaryRow[] = groups.map((group) => {
+  const rows: UiRow[] = groups.map((group) => {
     const head = group[0];
     const remedy = all ? head.solutions.map(renderSolution).join("\n") : groupRemedy(group);
     return {
@@ -154,7 +154,7 @@ export const doctorCheckSection = (
   });
   rows.push(...selfChecks.map((check) => selfRow(check, all)));
   if (rows.length === 0) return undefined;
-  return { title, rows };
+  return uiSection(title, [uiRows(rows)]);
 };
 
 const doctorNextSteps = (
@@ -191,7 +191,7 @@ const countsFooter = (report: DoctorReport, options: DoctorRenderOptions): strin
     : `${totals} · lando doctor --all lists every check`;
 };
 
-const doctorTone = (report: DoctorReport): SummaryTone => {
+const doctorTone = (report: DoctorReport): UiTone => {
   if (report.summary.failed > 0) return "error";
   if (report.summary.warned > 0) return "warn";
   return report.summary.checks === 0 ? "info" : "ok";
@@ -200,8 +200,8 @@ const doctorTone = (report: DoctorReport): SummaryTone => {
 export const buildDoctorReportSummary = (
   report: DoctorReport,
   options: DoctorRenderOptions = {},
-): SummaryDocument => {
-  const sections: SummarySection[] = [];
+): UiDocument => {
+  const sections: UiSection[] = [];
   const skipped = skippedSection(report);
   if (skipped !== undefined) sections.push(skipped);
   for (const id of DOCTOR_SECTION_IDS) {
@@ -248,18 +248,29 @@ export const renderDoctorReport = (
   options: DoctorRenderOptions = {},
 ): string => {
   const document = buildDoctorReportSummary(report, options);
-  if (isDecoratedContext(ctx)) return `\n${formatRailSummary(document, summaryPaintOptions(ctx))}`;
-  const lines = [`version: ${report.version}`, ...providerHeader(report)];
-  for (const section of document.sections) {
-    lines.push(`${section.title}:`);
-    for (const row of section.rows) {
-      lines.push(`${row.label}: ${row.value ?? ""}`);
-      for (const field of row.fields ?? []) lines.push(`${field.label}: ${field.value}`);
-      if (row.remedy !== undefined) lines.push(row.remedy);
-    }
-    lines.push(...(section.notes ?? []));
-  }
-  if (document.nextSteps !== undefined) lines.push("next steps:", ...document.nextSteps);
-  if (document.footer !== undefined) lines.push(document.footer);
-  return lines.join("\n");
+  return renderUiResult(
+    document,
+    ctx,
+    () => {
+      const lines = [`version: ${report.version}`, ...providerHeader(report)];
+      for (const section of document.sections ?? []) {
+        lines.push(`${section.title}:`);
+        for (const block of section.blocks) {
+          if (block._tag === "rows") {
+            for (const row of block.rows) {
+              lines.push(`${row.label}: ${row.value ?? ""}`);
+              for (const field of row.fields ?? []) lines.push(`${field.label}: ${field.value}`);
+              if (row.remedy !== undefined) lines.push(row.remedy);
+            }
+          } else if (block._tag === "list") {
+            for (const item of block.items) lines.push(typeof item === "string" ? item : item.text);
+          }
+        }
+      }
+      if (document.nextSteps !== undefined) lines.push("next steps:", ...document.nextSteps);
+      if (document.footer !== undefined) lines.push(document.footer);
+      return lines.join("\n");
+    },
+    { leadingNewline: true },
+  );
 };

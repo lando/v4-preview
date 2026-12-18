@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
-import { type SummaryDocument, formatSummary } from "@lando/renderer/summary";
+import { formatRailDocument } from "@lando/renderer/ui";
 import {
   type LandoEvent,
   MessageWarnEvent,
@@ -30,6 +30,19 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
+import {
+  type UiDocument,
+  uiCallout,
+  uiCode,
+  uiDiff,
+  uiKv,
+  uiList,
+  uiRows,
+  uiSection,
+  uiTable,
+  uiText,
+  uiVerdict,
+} from "@lando/sdk/ui";
 import { Schema } from "effect";
 
 import { TaskTreeViewModel } from "../src/task-tree-tail.ts";
@@ -49,6 +62,7 @@ const SGR_MARKERS: Record<string, string> = {
   "32": "green",
   "33": "amber",
   "36": "cyan",
+  "39": "default-fg",
   "95": "pink",
 };
 
@@ -105,9 +119,9 @@ export const captureTreeFrame = (events: ReadonlyArray<LandoEvent>, columns: num
   return buildCaptured(vm.frameLines().join("\n"));
 };
 
-/** Capture a grouped result summary at a fixed width (already styled by `formatSummary`). */
-export const captureSummaryFrame = (doc: SummaryDocument, columns: number): CapturedFrame =>
-  buildCaptured(formatSummary(doc, { columns }));
+/** Capture a grouped result summary at a fixed width (styled by `formatRailDocument`). */
+export const captureSummaryFrame = (doc: UiDocument, columns: number): CapturedFrame =>
+  buildCaptured(formatRailDocument(doc, { columns }));
 
 // ---------------------------------------------------------------------------
 // Fixture catalog — the surfaces owned by the terminal-UI-polish work.
@@ -275,7 +289,7 @@ export const TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
 /** A named summary fixture: a typed result document plus the widths it is captured at. */
 export interface SummaryFixture {
   readonly id: string;
-  readonly doc: SummaryDocument;
+  readonly doc: UiDocument;
   readonly widths: ReadonlyArray<number>;
 }
 
@@ -284,30 +298,29 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
     id: "uninstall-keep-data",
     widths: [60, 80, 100],
     doc: {
-      title: "UNINSTALL PLAN",
+      title: "Uninstall plan",
       tone: "warn",
       subtitle: "dry-run · keep-data",
       sections: [
-        {
-          title: "toolchain",
-          rows: [
+        uiSection("toolchain", [
+          uiRows([
             {
               label: "managed provider runtime",
               tone: "skipped",
               value: "skipped",
               detail: "Remove Lando-managed runtime bundles when present.",
+              fieldLayout: "aligned",
               fields: [{ label: "target", value: "/home/u/.local/share/lando/providers/provider-lando" }],
             },
             { label: "installed binary", tone: "ok", value: "owned by Lando" },
-          ],
-        },
-        {
-          title: "data",
-          rows: [
+          ]),
+        ]),
+        uiSection("data", [
+          uiRows([
             { label: "user data roots", tone: "skipped", value: "preserved" },
             { label: "owned caches", tone: "pending", value: "rerun with --purge" },
-          ],
-        },
+          ]),
+        ]),
       ],
       nextSteps: ["Rerun `lando uninstall --yes` after reviewing this plan."],
       footer: "11 steps reviewed",
@@ -319,29 +332,28 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
     // handling is genuinely exercised, not merely present.
     widths: [50, 80],
     doc: {
-      title: "APP INFO",
+      title: "App info",
       tone: "info",
       subtitle: "myapp · running",
       sections: [
-        {
-          title: "services",
-          rows: [
+        uiSection("services", [
+          uiRows([
             { label: "你好世界-appserver", tone: "ok", value: "running" },
             { label: "데이터베이스-primary", tone: "warn", value: "starting" },
             { label: "キャッシュ-redis", tone: "ok", value: "running" },
-          ],
-        },
-        {
-          title: "urls",
-          rows: [
+          ]),
+        ]),
+        uiSection("urls", [
+          uiRows([
             {
               label: "appserver",
               tone: "ok",
               value: "https://myapp.lando.site",
+              fieldLayout: "aligned",
               fields: [{ label: "internal", value: "http://appserver.myapp.internal:8080" }],
             },
-          ],
-        },
+          ]),
+        ]),
       ],
       footer: "3 services · 1 url",
     },
@@ -350,13 +362,12 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
     id: "setup-readiness-redaction",
     widths: [70, 100],
     doc: {
-      title: "SETUP READINESS",
+      title: "Setup readiness",
       tone: "error",
       subtitle: "provider · podman",
       sections: [
-        {
-          title: "steps",
-          rows: [
+        uiSection("steps", [
+          uiRows([
             { label: "runtime bundle", tone: "ok", value: "verified" },
             {
               label: "proxy",
@@ -365,12 +376,62 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
               detail: "setup failed: connect to [redacted] failed",
             },
             { label: "shell integration", tone: "pending", value: "not run" },
-          ],
-        },
+          ]),
+        ]),
       ],
       nextSteps: ["Resolve the proxy trust error, then rerun `lando setup`."],
       footer: "1 of 3 steps ready",
     },
+  },
+  {
+    id: "ui-component-gallery",
+    widths: [40, 80],
+    doc: {
+      title: "Component gallery",
+      tone: "info",
+      subtitle: "all @lando/sdk/ui blocks",
+      blocks: [
+        uiCallout("Dry run — no files were written.", {
+          tone: "warn",
+          title: "Preview",
+          remedy: "Rerun without `--dry-run` to apply.",
+        }),
+        uiTable(
+          ["App", "Status", { label: "Svcs", align: "right" }, "Root"],
+          [
+            ["alpha", { text: "active", tone: "ok", glyph: true }, "3", "/srv/apps/alpha"],
+            ["beta", { text: "stopped", tone: "skipped", glyph: true }, "1", "/srv/apps/beta"],
+          ],
+        ),
+        uiDiff([
+          { kind: "add", path: "telemetry.enabled", after: "false" },
+          { kind: "change", path: "proxy.domain", before: "lndo.site", after: "dev.local" },
+          { kind: "remove", path: "legacy.mode", before: "v3" },
+          { kind: "unchanged", path: "provider", detail: "kept" },
+        ]),
+        uiKv([
+          { label: "provider", value: "lando", tone: "ok" },
+          { label: "config", value: "/home/u/.config/lando/config.yml" },
+        ]),
+        uiList(["First note", { text: "Warning note", tone: "warn" }], { style: "bullet" }),
+        uiText("Inspect with `lando info --format=json`.", { dim: true, codeSpans: true }),
+      ],
+      sections: [uiSection("snippet", [uiCode("name: alpha\nservices:\n  web:\n    type: php")])],
+      nextSteps: ["lando start", "lando info"],
+      footer: "gallery · 7 block kinds",
+    },
+  },
+  {
+    id: "compact-verdict",
+    widths: [40, 80],
+    doc: uiVerdict({
+      title: "Config updated",
+      tone: "ok",
+      variant: "compact",
+      diff: [{ kind: "change", path: "telemetry.enabled", after: "false (boolean)" }],
+      kv: [{ label: "File", value: "/home/u/.config/lando/config.yml" }],
+      nextSteps: ["lando config"],
+    }),
   },
 ];
 
@@ -404,7 +465,7 @@ export const readOrWriteGolden = (name: string, captured: string): string => {
     return readFileSync(path, "utf8").replace(/\n$/, "");
   } catch {
     throw new Error(
-      `Missing visual-QA golden: ${name}. Regenerate with LANDO_UPDATE_VISUAL_QA=1 bun test core/test/cli/renderer/visual-qa.test.ts`,
+      `Missing visual-QA golden: ${name}. Regenerate with LANDO_UPDATE_VISUAL_QA=1 bun test plugins/renderer-lando/test/visual-qa.test.ts`,
     );
   }
 };

@@ -45,6 +45,7 @@ const makeHarness = (): Harness => {
         Effect.sync(() => output.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
       stderr: (chunk: string | Uint8Array) =>
         Effect.sync(() => output.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
+      document: () => Effect.void,
     },
   } satisfies Context.Service.Shape<typeof Renderer>;
   const redaction = makeRedactionService();
@@ -317,6 +318,7 @@ describe("event command executor regressions", () => {
           Effect.sync(() =>
             liveOutput.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
           ),
+        document: () => Effect.void,
       },
     });
     const spec: LandoCommandSpec<{ readonly note: string }> = {

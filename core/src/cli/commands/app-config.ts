@@ -10,6 +10,7 @@ import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { createDefaultEditorRunner } from "../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../runtime/invocation-context";
+import type { RenderContext } from "../renderer-boundary";
 import { renderConfigKeyDescription } from "./config-key-render";
 import { configRedactionTokens } from "./config-redaction";
 import { renderConfigWriteResult } from "./config-write-render";
@@ -107,9 +108,10 @@ const tableRender = (result: AppConfigResult): string => {
 export const renderAppConfigResult = (
   result: AppConfigResult,
   format: "json" | "yaml" | "table" = "table",
+  ctx?: RenderContext,
 ): string => {
   if ("subcommand" in result && result.subcommand !== undefined) {
-    if (result.subcommand === "describe") return renderConfigKeyDescription(result, "Landofile");
+    if (result.subcommand === "describe") return renderConfigKeyDescription(result, "Landofile", ctx);
     if (result.subcommand === "get")
       return result.value === undefined
         ? ""
@@ -117,17 +119,20 @@ export const renderAppConfigResult = (
           ? JSON.stringify(result.value)
           : String(result.value);
     return (
-      renderConfigWriteResult({
-        file: result.filePath,
-        subcommand: result.subcommand,
-        key: "key" in result ? result.key : undefined,
-        changed: "changed" in result ? result.changed : undefined,
-        affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
-        dryRun: result.dryRun,
-        merged: "merged" in result ? result.merged : undefined,
-        editSavedLabel: "Landofile",
-        value: "value" in result ? result.value : undefined,
-      }) ?? tableRender(result)
+      renderConfigWriteResult(
+        {
+          file: result.filePath,
+          subcommand: result.subcommand,
+          key: "key" in result ? result.key : undefined,
+          changed: "changed" in result ? result.changed : undefined,
+          affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
+          dryRun: result.dryRun,
+          merged: "merged" in result ? result.merged : undefined,
+          editSavedLabel: "Landofile",
+          value: "value" in result ? result.value : undefined,
+        },
+        ctx,
+      ) ?? tableRender(result)
     );
   }
   if (format === "yaml" && result.source === "resolved" && "landofile" in result)

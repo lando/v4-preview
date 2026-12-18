@@ -39,6 +39,16 @@ import {
   MalformedCliFlagValueError,
 } from "@lando/sdk/errors";
 import { type SnapshotGcReport, StateStore } from "@lando/sdk/services";
+import {
+  type UiField,
+  type UiRow,
+  type UiSection,
+  type UiTone,
+  uiDocument,
+  uiRows,
+  uiSection,
+  worstUiTone,
+} from "@lando/sdk/ui";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Predicate, Result, Schema } from "effect";
 import * as InteractionServiceLayer from "../../interaction/service";
@@ -74,6 +84,7 @@ import { renderUninstallResult } from "../commands/uninstall";
 import { makePluginUpdateRunner } from "../commands/update-plugins";
 import { type VersionResult, VersionResultSchema, version } from "../commands/version";
 import { execProcess } from "../process-lifecycle";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { EmptyResultSchema, type LandoCommandSpec, notImplementedErrorForMeta } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
@@ -122,7 +133,7 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
     return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
   }),
-  render: (result) => renderConfigResult(result),
+  render: (result, _input, ctx) => renderConfigResult(result, ctx),
 };
 
 const metaEventsFollowMeta = builtInMeta("meta:events:follow");
@@ -179,7 +190,7 @@ export const metaSnapshotsGcSpec: LandoCommandSpec<SnapshotGcReport> = {
   ...builtInMeta("meta:snapshots:gc"),
   resultSchema: SnapshotGcReportResultSchema,
   run: (input) => snapshotGc(snapshotGcOptionsFromInput(input)).pipe(Effect.flatMap(failOnFailedProvider)),
-  render: (result) => renderSnapshotGcReport(result),
+  render: (result, _input, ctx) => renderSnapshotGcReport(result, ctx),
 };
 
 export const sourceGcOptionsFromInput = (
@@ -232,7 +243,7 @@ export const metaSourcesGcSpec: LandoCommandSpec<SourceGcReport> = {
     }
     return sourceCacheGc(options).pipe(Effect.flatMap(failOnFailedEntries));
   },
-  render: (result) => renderSourceGcReport(result),
+  render: (result, _input, ctx) => renderSourceGcReport(result, ctx),
 };
 
 export const uninstallOptionsFromInput = (
@@ -386,7 +397,14 @@ export const runUpdateCommand = Effect.fn("UpdateCommand.run")(function* (input:
   return yield* update({ ...updateOptionsFromInput(input), runPluginUpdates, handoff });
 });
 
-export const renderUpdateResult = (result: UpdateResult): string => {
+const updatePluginTone = (status: string): UiTone => {
+  if (status === "failed" || status === "error") return "error";
+  if (status === "blocked" || status === "skipped") return "warn";
+  if (status === "updated") return "ok";
+  return "info";
+};
+
+export const renderUpdateResult = (result: UpdateResult, ctx?: RenderContext): string => {
   const coreStatus =
     result.coreFailure !== undefined
       ? "failed"
@@ -399,31 +417,81 @@ export const renderUpdateResult = (result: UpdateResult): string => {
             : result.coreUpdateAvailable
               ? "available"
               : "unchanged";
-  const core = [
-    `core: ${coreStatus}`,
+  const coreTone: UiTone =
+    coreStatus === "failed"
+      ? "error"
+      : coreStatus === "blocked" || coreStatus === "available"
+        ? "warn"
+        : coreStatus === "updated" || coreStatus === "scheduled"
+          ? "ok"
+          : "info";
+  const coreRow: UiRow = {
+    label: "core",
+    tone: coreTone,
+    value: coreStatus,
     ...(result.coreFailure === undefined
-      ? []
-      : [
-          `error: ${result.coreFailure.tag}`,
-          result.coreFailure.message,
-          `remediation: ${result.coreFailure.remediation}`,
-        ]),
-  ].join("\n");
-  const plugins = (result.pluginResults ?? []).map((row) =>
-    [
-      `plugin: ${row.name}`,
-      `status: ${row.status}`,
-      `current: ${row.currentVersion}`,
-      ...(row.currentCommit === undefined ? [] : [`current-commit: ${row.currentCommit}`]),
-      ...(row.targetVersion === undefined ? [] : [`target: ${row.targetVersion}`]),
-      ...(row.targetCommit === undefined ? [] : [`target-commit: ${row.targetCommit}`]),
-      `reason: ${row.reason}`,
+      ? {}
+      : {
+          detail: `${result.coreFailure.tag}: ${result.coreFailure.message}`,
+          remedy: result.coreFailure.remediation,
+        }),
+  };
+  const pluginRows: UiRow[] = (result.pluginResults ?? []).map((row) => {
+    const fields: UiField[] = [
+      { label: "current", value: row.currentVersion },
+      ...(row.currentCommit === undefined ? [] : [{ label: "current commit", value: row.currentCommit }]),
+      ...(row.targetVersion === undefined ? [] : [{ label: "target", value: row.targetVersion }]),
+      ...(row.targetCommit === undefined ? [] : [{ label: "target commit", value: row.targetCommit }]),
+    ];
+    return {
+      label: row.name,
+      tone: updatePluginTone(row.status),
+      value: `${row.status} (${row.reason})`,
+      fields,
       ...(row.reason === "trust-required" && row.targetCommit !== undefined
-        ? [`after review: lando update --only=plugins --trust-git=${row.name}@${row.targetCommit}`]
-        : []),
-    ].join("\n"),
+        ? { remedy: `lando update --only=plugins --trust-git=${row.name}@${row.targetCommit}` }
+        : {}),
+    };
+  });
+  const sections: UiSection[] = pluginRows.length === 0 ? [] : [uiSection("Plugins", [uiRows(pluginRows)])];
+  const docTone = worstUiTone([coreTone, ...pluginRows.map((row) => row.tone ?? "info")]);
+  return renderUiResult(
+    uiDocument({
+      title: result.hasFailures === true ? "Update failed" : "Lando update",
+      tone: docTone,
+      subtitle: coreStatus,
+      blocks: [uiRows([coreRow])],
+      ...(sections.length === 0 ? {} : { sections }),
+    }),
+    ctx,
+    () => {
+      const core = [
+        `core: ${coreStatus}`,
+        ...(result.coreFailure === undefined
+          ? []
+          : [
+              `error: ${result.coreFailure.tag}`,
+              result.coreFailure.message,
+              `remediation: ${result.coreFailure.remediation}`,
+            ]),
+      ].join("\n");
+      const plugins = (result.pluginResults ?? []).map((row) =>
+        [
+          `plugin: ${row.name}`,
+          `status: ${row.status}`,
+          `current: ${row.currentVersion}`,
+          ...(row.currentCommit === undefined ? [] : [`current-commit: ${row.currentCommit}`]),
+          ...(row.targetVersion === undefined ? [] : [`target: ${row.targetVersion}`]),
+          ...(row.targetCommit === undefined ? [] : [`target-commit: ${row.targetCommit}`]),
+          `reason: ${row.reason}`,
+          ...(row.reason === "trust-required" && row.targetCommit !== undefined
+            ? [`after review: lando update --only=plugins --trust-git=${row.name}@${row.targetCommit}`]
+            : []),
+        ].join("\n"),
+      );
+      return [core, ...plugins].join("\n\n");
+    },
   );
-  return [core, ...plugins].join("\n\n");
 };
 
 export const updateSpec: LandoCommandSpec<UpdateResult> = {
@@ -448,7 +516,7 @@ export const updateSpec: LandoCommandSpec<UpdateResult> = {
   completion: (result) =>
     result.hasFailures === true ? { ok: false, exitCode: 1 } : { ok: true, exitCode: 0 },
   run: runUpdateCommand,
-  render: (result) => renderUpdateResult(result),
+  render: (result, _input, ctx) => renderUpdateResult(result, ctx),
 };
 
 export const versionSpec: LandoCommandSpec<VersionResult, never> = {

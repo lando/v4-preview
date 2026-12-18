@@ -4,6 +4,7 @@ import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schem
 import type { Redactor } from "@lando/sdk/secrets";
 import { Schema } from "effect";
 import { isToolingDiagnostic } from "./tooling-unavailable";
+import type { UiDocumentResult } from "./ui-render";
 
 /**
  * Human text for structured diagnostics, redacted one component at a time.
@@ -26,8 +27,8 @@ export interface DiagnosticReport {
   readonly compose: (redact: RedactComponent) => string;
 }
 
-/** A human result render: free text the boundary rescans, or a diagnostic report. */
-export type RenderedResult = string | DiagnosticReport | undefined;
+/** A human result render: free text the boundary rescans, a diagnostic report, or a UI document. */
+export type RenderedResult = string | DiagnosticReport | UiDocumentResult | undefined;
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;

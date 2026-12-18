@@ -3,6 +3,7 @@ import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import type { FileSyncInfo, FileSyncPolicyInfo } from "@lando/sdk/schema";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";
+import { docSections, findSection, sectionNotes, sectionRows } from "./ui-document-test-helpers.ts";
 
 const ordinary: FileSyncPolicyInfo = {
   mode: "ordinary",
@@ -33,8 +34,8 @@ const info = (fileSync: FileSyncInfo) => ({ ...result(service("web", undefined))
 
 test("shows planned direct mounts and their exclusion mechanism without leaking host sources", () => {
   const input = info({ planned: ordinary, pendingChange: false });
-  const section = buildInfoSummary(input).sections.find(({ title }) => title === "project files");
-  expect(section?.rows[0]).toMatchObject({ label: "planned", value: "Direct mounts" });
+  const section = findSection(buildInfoSummary(input), "project files");
+  expect(sectionRows(section)[0]).toMatchObject({ label: "planned", value: "Direct mounts" });
   for (const text of [renderInfoAppResult(input), stripAnsi(renderInfoAppResult(input, decorated(100)))]) {
     expect(text).toContain("Directory overlays");
     expect(text).toContain("/app/vendor");
@@ -45,8 +46,8 @@ test("shows planned direct mounts and their exclusion mechanism without leaking 
 
 test("distinguishes the applied accelerated plan from a pending ordinary plan", () => {
   const input = info({ applied: accelerated, planned: ordinary, pendingChange: true });
-  const section = buildInfoSummary(input).sections.find(({ title }) => title === "project files");
-  expect(section?.rows.map(({ label }) => label)).toEqual(["applied", "next start"]);
+  const section = findSection(buildInfoSummary(input), "project files");
+  expect(sectionRows(section).map(({ label }) => label)).toEqual(["applied", "next start"]);
   const text = stripAnsi(renderInfoAppResult(input, decorated(100)));
   expect(text.match(/mutagen/g)).toHaveLength(1);
   expect(text).toContain("Transport filters");
@@ -59,20 +60,20 @@ test("keeps unknown applied evidence distinct without claiming a pending change"
     planned: ordinary,
     pendingChange: false,
   });
-  const section = buildInfoSummary(input).sections.find(({ title }) => title === "project files");
-  expect(section?.rows.map(({ label }) => label)).toEqual(["applied", "planned"]);
-  expect(section?.rows[0]?.value).toBe("Unknown");
-  expect(section?.notes ?? []).not.toContain("Run `lando start` to apply the planned change safely.");
+  const section = findSection(buildInfoSummary(input), "project files");
+  expect(sectionRows(section).map(({ label }) => label)).toEqual(["applied", "planned"]);
+  expect(sectionRows(section)[0]?.value).toBe("Unknown");
+  expect(sectionNotes(section)).not.toContain("Run `lando start` to apply the planned change safely.");
 });
 
 test("omits the section for embedding results without policy", () => {
-  expect(buildInfoSummary(result()).sections.some(({ title }) => title === "project files")).toBe(false);
+  expect(docSections(buildInfoSummary(result())).some(({ title }) => title === "project files")).toBe(false);
 });
 
 test("explains unavailable desired policy while retaining the applied summary", () => {
   const input = info({ applied: ordinary, pendingChange: false });
-  const section = buildInfoSummary(input).sections.find(({ title }) => title === "project files");
-  expect(section?.rows.map(({ label }) => label)).toEqual(["applied"]);
+  const section = findSection(buildInfoSummary(input), "project files");
+  expect(sectionRows(section).map(({ label }) => label)).toEqual(["applied"]);
   expect(renderInfoAppResult(input)).toContain("Desired policy unavailable");
   expect(renderInfoAppResult(input)).toContain("lando app:cache:refresh");
   expect(renderInfoAppResult(input)).not.toContain("next start");

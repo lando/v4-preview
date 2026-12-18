@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 test("shows artifact and user on both human surfaces while keeping the TSV base columns", () => {
   const info = result(
@@ -10,7 +11,7 @@ test("shows artifact and user on both human surfaces while keeping the TSV base 
       user: "node",
     }),
   );
-  const fields = buildInfoSummary(info).sections[0]?.rows[0]?.fields;
+  const fields = sectionRows(docSections(buildInfoSummary(info))[0])[0]?.fields;
   expect(fields).toContainEqual({ label: "artifact", value: "node:22-alpine (sha256:example)" });
   expect(fields).toContainEqual({ label: "user", value: "node" });
 
@@ -41,7 +42,7 @@ test("escapes control characters in artifact and user details", () => {
 
 test("shows the service URL as its own field and detail row", () => {
   const info = result(service("web", undefined, { url: "https://web.demo.lndo.site:38443/api" }));
-  expect(buildInfoSummary(info).sections[0]?.rows[0]?.fields).toContainEqual({
+  expect(sectionRows(docSections(buildInfoSummary(info))[0])[0]?.fields).toContainEqual({
     label: "URL",
     value: "https://web.demo.lndo.site:38443/api",
   });

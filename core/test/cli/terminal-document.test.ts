@@ -30,7 +30,11 @@ const rendererWith = (stdout?: (chunk: string | Uint8Array) => Effect.Effect<voi
     id: plain.id,
     capabilities: plain.capabilities,
     message: plain.message,
-    output: { stdout: stdout ?? plain.output.stdout, stderr: plain.output.stderr },
+    output: {
+      stdout: stdout ?? plain.output.stdout,
+      stderr: plain.output.stderr,
+      document: plain.output.document,
+    },
   });
   return { io, layer: Layer.succeed(Renderer, renderer) };
 };

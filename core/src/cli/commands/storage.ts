@@ -1,11 +1,11 @@
 import type { previewAppStorageReset } from "@lando/engine/operations/storage-reset-app";
 import { displayWidth, padEndToWidth } from "@lando/renderer/console-layout";
-import { type SummarySection, formatQuietSummary } from "@lando/renderer/summary";
 import type { StorageListResult, StorageResetAppResult } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
+import { uiDocument, uiList, uiRows, uiSection, uiTable } from "@lando/sdk/ui";
 import type { Effect } from "effect";
-import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { buildStartSummary, renderStartAppResult } from "./start-result";
 
 type ResetStore = StorageResetAppResult["storage"]["reset"][number];
@@ -73,29 +73,36 @@ const storageRow = (store: ResetStore | KeptStore, value: string) => ({
 
 export const renderStorageResetResult = (result: StorageResetAppResult, ctx?: RenderContext): string => {
   const { reset, kept } = result.storage;
-  const storage = {
-    title: "Storage",
-    rows: [
-      ...reset.map((store) => storageRow(store, resetOutcome(store))),
-      ...kept.map((store) =>
-        storageRow(store, `kept (${store.disposition === "protected" ? store.reason : "not targeted"})`),
-      ),
-    ],
-    notes: reset.some((store) => store.previous === "removed")
-      ? ["Lando did not snapshot the deleted volumes."]
-      : [],
-  } satisfies SummarySection;
-  if (isDecoratedContext(ctx)) {
-    const summary = buildStartSummary(result);
-    const document = { ...summary, sections: [...summary.sections, storage] };
-    return `\n${formatQuietSummary(document, summaryPaintOptions(ctx))}`;
-  }
-  return [
-    renderStartAppResult(result, ctx),
-    `${storage.title}:`,
-    ...storage.rows.map(({ label, value, detail }) => `  ${label} — ${value} (${detail})`),
-    ...storage.notes,
-  ].join("\n");
+  const rows = [
+    ...reset.map((store) => ({
+      ...storageRow(store, resetOutcome(store)),
+      tone: (store.fresh === "created" ? "ok" : "warn") as "ok" | "warn",
+    })),
+    ...kept.map((store) => ({
+      ...storageRow(store, `kept (${store.disposition === "protected" ? store.reason : "not targeted"})`),
+      tone: "skipped" as const,
+    })),
+  ];
+  const notes = reset.some((store) => store.previous === "removed")
+    ? ["Lando did not snapshot the deleted volumes."]
+    : [];
+  const summary = buildStartSummary(result);
+  const storage = uiSection("Storage", [
+    uiRows(rows),
+    ...(notes.length === 0 ? [] : [uiList(notes, { style: "bullet" })]),
+  ]);
+  return renderUiResult(
+    { ...summary, sections: [...(summary.sections ?? []), storage] },
+    ctx,
+    () =>
+      [
+        renderStartAppResult(result, ctx),
+        "Storage:",
+        ...rows.map(({ label, value, detail }) => `  ${label} — ${value} (${detail})`),
+        ...notes,
+      ].join("\n"),
+    { leadingNewline: true },
+  );
 };
 
 type HeldBy = Extract<
@@ -146,7 +153,11 @@ const resetCell = (serviceReset: ListedMount["serviceReset"], pathReset: boolean
   }
 };
 
-export const renderStorageListResult = ({ stores, unused }: StorageListResult): string => {
+export const renderStorageListResult = (
+  { stores, unused }: StorageListResult,
+  _input?: unknown,
+  ctx?: RenderContext,
+): string => {
   const header = ["SERVICE", "PATH", "CONTENTS", "RESET", "VOLUME"];
   const rows = stores.flatMap((store) => {
     const contents = storageLabel(store);
@@ -161,11 +172,6 @@ export const renderStorageListResult = ({ stores, unused }: StorageListResult): 
           volume,
         ]);
   });
-  const cells = [header, ...rows].map((row) => row.map(escapeDiagnosticText));
-  const widths = header.map((_, i) => Math.max(...cells.map((row) => displayWidth(row[i] ?? ""))));
-  const table = cells.map((row) =>
-    row.map((cell, i) => (i === row.length - 1 ? cell : padEndToWidth(cell, widths[i] ?? 0))).join("  "),
-  );
   const inventory = !unused.observed
     ? [unused.reason]
     : unused.volumes.length === 0
@@ -186,10 +192,39 @@ export const renderStorageListResult = ({ stores, unused }: StorageListResult): 
               return usage satisfies never;
           }
         });
-  return [
-    ...table,
-    "",
-    "Unused volumes:",
-    ...inventory.map((line) => `  ${escapeDiagnosticText(line)}`),
-  ].join("\n");
+  return renderUiResult(
+    uiDocument({
+      title: "Storage",
+      blocks: [
+        uiTable(
+          header,
+          rows.map((row) => row.map(escapeDiagnosticText)),
+          { empty: "No managed storage volumes." },
+        ),
+      ],
+      sections: [
+        uiSection("Unused volumes", [
+          uiList(
+            inventory.map((line) => escapeDiagnosticText(line)),
+            { style: "bullet" },
+          ),
+        ]),
+      ],
+      footer: `${stores.length} ${stores.length === 1 ? "store" : "stores"}`,
+    }),
+    ctx,
+    () => {
+      const cells = [header, ...rows].map((row) => row.map(escapeDiagnosticText));
+      const widths = header.map((_, i) => Math.max(...cells.map((row) => displayWidth(row[i] ?? ""))));
+      const table = cells.map((row) =>
+        row.map((cell, i) => (i === row.length - 1 ? cell : padEndToWidth(cell, widths[i] ?? 0))).join("  "),
+      );
+      return [
+        ...table,
+        "",
+        "Unused volumes:",
+        ...inventory.map((line) => `  ${escapeDiagnosticText(line)}`),
+      ].join("\n");
+    },
+  );
 };

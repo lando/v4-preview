@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 
 import type { UninstallResult } from "@lando/engine/operations/uninstall";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
-import { formatSummary } from "@lando/renderer/summary";
+import { formatRailDocument } from "@lando/renderer/ui";
 import type { InfoAppResult } from "@lando/sdk/app";
 import { AbsolutePath } from "@lando/sdk/schema";
 import type { ScratchSummary } from "@lando/sdk/services";
+import type { UiRow, UiSection } from "@lando/sdk/ui";
 import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 import type { DoctorReport, DoctorSectionFinding } from "../../src/cli/commands/doctor-contract.ts";
 import { doctorTreeSummary } from "../../src/cli/commands/doctor-progress.ts";
@@ -27,13 +28,24 @@ import { connections } from "./connection-fixtures";
 const nonEmptyLines = (text: string): ReadonlyArray<string> =>
   text.split("\n").filter((line) => line.length > 0);
 
-const expectFramed = (text: string, width: number): void => {
+const expectRail = (text: string, width: number): void => {
   const lines = nonEmptyLines(stripAnsi(text));
   expect(lines.length).toBeGreaterThan(2);
-  for (const line of lines) expect(displayWidth(line)).toBe(width);
+  for (const line of lines) {
+    expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    expect(line).not.toMatch(/[╮╯┤]/u);
+  }
   expect(lines[0]?.startsWith("╭─")).toBe(true);
-  expect(lines[lines.length - 1]?.endsWith("╯")).toBe(true);
+  expect(lines.some((line) => line.startsWith("╰─"))).toBe(true);
 };
+
+const sectionRows = (section: UiSection | undefined): ReadonlyArray<UiRow> =>
+  section?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
+
+const sectionNotes = (section: UiSection | undefined): ReadonlyArray<string> =>
+  section?.blocks.flatMap((block) =>
+    block._tag === "list" ? block.items.map((item) => (typeof item === "string" ? item : item.text)) : [],
+  ) ?? [];
 
 const decorated = (columns: number): RenderContext => ({
   colorMode: "auto",
@@ -72,13 +84,13 @@ describe("uninstall summary", () => {
   };
 
   test("frames a grouped plan with long paths at narrow width", () => {
-    const out = formatSummary(buildUninstallSummary(result), { columns: 40 });
-    expectFramed(out, 40);
-    expect(stripAnsi(out)).toContain("[SKIP]");
+    const out = formatRailDocument(buildUninstallSummary(result), { columns: 40 });
+    expectRail(out, 40);
+    expect(stripAnsi(out)).toContain("– managed provider runtime");
   });
 
   test("passes a redaction marker through verbatim", () => {
-    const out = stripAnsi(formatSummary(buildUninstallSummary(result), { columns: 90 }));
+    const out = stripAnsi(formatRailDocument(buildUninstallSummary(result), { columns: 90 }));
     expect(out).toContain("[redacted]");
     expect(out).not.toContain("token=secret");
   });
@@ -117,17 +129,17 @@ describe("app:info summary", () => {
   };
 
   test("aligns CJK service names within the frame", () => {
-    const out = formatSummary(buildInfoSummary(result), { columns: 60 });
-    expectFramed(out, 60);
+    const out = formatRailDocument(buildInfoSummary(result), { columns: 60 });
+    expectRail(out, 60);
     const plain = stripAnsi(out);
     expect(plain).toContain("你好世界-database-service");
     expect(plain).toContain("데이터베이스");
-    expect(plain).toContain("[OK]");
-    expect(plain).toContain("[SKIP]");
+    expect(plain).toContain("✓ ");
+    expect(plain).toContain("– ");
   });
 
   test("lists the app-network address as its own field after the host endpoints", () => {
-    const fields = buildInfoSummary(result).sections[0]?.rows.map((row) =>
+    const fields = sectionRows(buildInfoSummary(result).sections?.[0]).map((row) =>
       row.fields?.map((field) => `${field.label}=${field.value}`),
     );
     expect(fields).toEqual([
@@ -179,23 +191,22 @@ describe("app:info summary", () => {
     };
 
     const summary = buildInfoSummary(withLogs);
-    const plain = stripAnsi(formatSummary(summary, { columns: 100 }));
-    const detail = summary.sections[0]?.rows[0]?.fields?.find(
-      (field) => field.label === "log details",
-    )?.value;
+    const plain = stripAnsi(formatRailDocument(summary, { columns: 100 }));
+    const infoRows = sectionRows(summary.sections?.[0]);
+    const detail = infoRows[0]?.fields?.find((field) => field.label === "log details")?.value;
 
     expect(plain).toContain("slow-query [unavailable], general-query [unavailable], console-error [console]");
     expect(detail?.split(reason)).toHaveLength(2);
-    expect(summary.sections[0]?.notes).toEqual([
+    expect(sectionNotes(summary.sections?.[0])).toEqual([
       "Run `lando info --format=json` for log paths and strategies.",
     ]);
-    expect(summary.sections[0]?.rows[1]?.fields?.some((field) => field.label === "log sources")).toBe(false);
+    expect(infoRows[1]?.fields?.some((field) => field.label === "log sources")).toBe(false);
     expect(plain).not.toContain("/var/log/mysql/slow.log");
     expect(plain).not.toContain("(follow");
   });
 
   test("stays framed at a small terminal width", () => {
-    expectFramed(formatSummary(buildInfoSummary(result), { columns: 36 }), 36);
+    expectRail(formatRailDocument(buildInfoSummary(result), { columns: 36 }), 36);
   });
 });
 
@@ -212,9 +223,9 @@ describe("scratch list summary", () => {
   ];
 
   test("frames scratch instances with aligned fields", () => {
-    const out = formatSummary(buildScratchListSummary(result), { columns: 70 });
-    expectFramed(out, 70);
-    expect(stripAnsi(out)).toContain("[OK]");
+    const out = formatRailDocument(buildScratchListSummary(result), { columns: 70 });
+    expectRail(out, 70);
+    expect(stripAnsi(out)).toContain("✓ scratch-node-1a2b3c");
   });
 
   test("rolls orphan status up to the document tone", () => {
@@ -225,7 +236,7 @@ describe("scratch list summary", () => {
   });
 
   test("renders an explicit empty state", () => {
-    const out = stripAnsi(formatSummary(buildScratchListSummary([]), { columns: 50 }));
+    const out = stripAnsi(formatRailDocument(buildScratchListSummary([]), { columns: 50 }));
     expect(out).toContain("No scratch apps found.");
   });
 });
@@ -238,7 +249,7 @@ describe("global status summary", () => {
     diagnostics: [],
   } as const;
   test("frames materialized global services", () => {
-    const out = formatSummary(
+    const out = formatRailDocument(
       buildGlobalStatusSummary({
         ...quality,
         app: "global",
@@ -261,8 +272,8 @@ describe("global status summary", () => {
       }),
       { columns: 64 },
     );
-    expectFramed(out, 64);
-    expect(stripAnsi(out)).toContain("[OK]");
+    expectRail(out, 64);
+    expect(stripAnsi(out)).toContain("✓ traefik");
   });
 
   test("rolls non-running global service states up to a warning header", () => {
@@ -290,11 +301,11 @@ describe("global status summary", () => {
   });
 
   test("frames a not-installed global app", () => {
-    const out = formatSummary(
+    const out = formatRailDocument(
       buildGlobalStatusSummary({ ...quality, app: "global", materialized: false, services: [] }),
       { columns: 48 },
     );
-    expectFramed(out, 48);
+    expectRail(out, 48);
     expect(stripAnsi(out)).toContain("Global configuration is not");
     expect(stripAnsi(out)).toContain("materialized.");
   });
@@ -362,19 +373,19 @@ describe("doctor summary", () => {
     expect(summary.tone).toBe("ok");
     expect(summary.subtitle).toContain("version: 4.0.0-dev");
     expect(summary.subtitle).toContain("provider: podman");
-    expect(summary.sections.find((section) => section.title === "provider")).toBeUndefined();
+    expect(summary.sections?.find((section) => section.title === "provider")).toBeUndefined();
     expect(summary.nextSteps).toBeUndefined();
     expect(summary.footer).toBe("1 checks passed · lando doctor --all lists every check");
 
     const all = buildDoctorReportSummary(report, { all: true });
-    const provider = all.sections.find((section) => section.title === "provider");
-    expect(provider?.rows[0]).toMatchObject({
+    const providerRows = sectionRows(all.sections?.find((section) => section.title === "provider"));
+    expect(providerRows[0]).toMatchObject({
       label: "selected-provider",
       tone: "ok",
       value: "pass",
     });
-    expect(provider?.rows[0]?.fields).toContainEqual({ label: "reason", value: "no-app-context" });
-    expect(provider?.rows[0]?.remedy).toContain("Run inside an app.");
+    expect(providerRows[0]?.fields).toContainEqual({ label: "reason", value: "no-app-context" });
+    expect(providerRows[0]?.remedy).toContain("Run inside an app.");
     expect(all.footer).toBe("1 checks passed");
   });
 
@@ -404,9 +415,9 @@ describe("doctor summary", () => {
       transport("alpha", "socket"),
     ]);
     const summary = buildDoctorReportSummary(summaryReport);
-    const rows = summary.sections.find((section) => section.title === "provider")?.rows;
+    const rows = sectionRows(summary.sections?.find((section) => section.title === "provider"));
     expect(rows).toHaveLength(1);
-    expect(rows?.[0]).toEqual({
+    expect(rows[0]).toEqual({
       label: "host-proxy-transport",
       tone: "warn",
       value: "warn (4 checks)",
@@ -421,9 +432,11 @@ describe("doctor summary", () => {
     expect(summary.nextSteps).toEqual(["lando restart"]);
     expect(summary.footer).toBe("5 checks · 0 failed · 4 warnings · lando doctor --all lists every check");
     expect(
-      buildDoctorReportSummary(summaryReport, { all: true }).sections.find(
-        (section) => section.title === "provider",
-      )?.rows,
+      sectionRows(
+        buildDoctorReportSummary(summaryReport, { all: true }).sections?.find(
+          (section) => section.title === "provider",
+        ),
+      ),
     ).toHaveLength(5);
   });
 
@@ -446,9 +459,9 @@ describe("doctor summary", () => {
       ]),
     );
     expect(summary.title).toBe("Problems found");
-    const rows = summary.sections.find((section) => section.title === "provider")?.rows;
-    expect(rows?.map((row) => row.tone)).toEqual(["warn", "error"]);
-    expect(rows?.map((row) => row.remedy)).toEqual([
+    const rows = sectionRows(summary.sections?.find((section) => section.title === "provider"));
+    expect(rows.map((row) => row.tone)).toEqual(["warn", "error"]);
+    expect(rows.map((row) => row.remedy)).toEqual([
       "Restart. Run `lando restart`.",
       "Rerun setup. Run `lando setup`.",
     ]);
@@ -471,7 +484,9 @@ describe("doctor summary", () => {
       skipped: [],
     });
     const summary = buildDoctorReportSummary(deprecated);
-    expect(summary.sections.find((section) => section.title === "deprecations")?.rows[0]?.tone).toBe("error");
+    expect(sectionRows(summary.sections?.find((section) => section.title === "deprecations"))[0]?.tone).toBe(
+      "error",
+    );
     expect(summary.title).toBe("Problems found");
     expect(summary.footer).toBe("1 checks · 1 failed");
     expect(doctorTreeSummary(deprecated.summary)).toBe("doctor · 1 problem found");
@@ -511,7 +526,7 @@ describe("doctor summary", () => {
     );
     expect(summary.tone).toBe("warn");
     expect(summary.footer).toBe("1 checks · 0 failed · 1 warning");
-    const row = summary.sections.find((section) => section.title === "provider")?.rows[0];
+    const row = sectionRows(summary.sections?.find((section) => section.title === "provider"))[0];
     expect(row?.tone).toBe("warn");
     expect(row?.remedy).toBe("kill leftover Run `kill 9`.");
   });
@@ -552,11 +567,11 @@ describe("doctor summary", () => {
       skipped: [],
     });
 
-    const rows = buildDoctorReportSummary(deprecated).sections.find(
-      (section) => section.title === "deprecations",
-    )?.rows;
+    const rows = sectionRows(
+      buildDoctorReportSummary(deprecated).sections?.find((section) => section.title === "deprecations"),
+    );
     expect(rows).toHaveLength(2);
-    expect(rows?.[0]?.fields).toContainEqual({ label: "id", value: "legacy-flag" });
+    expect(rows[0]?.fields).toContainEqual({ label: "id", value: "legacy-flag" });
 
     const text = renderDoctorReport(deprecated);
     expect(text).toContain("id: legacy-flag");
@@ -581,7 +596,7 @@ describe("doctor summary", () => {
       }),
     );
     expect(
-      summary.sections.find((section) => section.title === "app-config")?.rows[0]?.fields,
+      sectionRows(summary.sections?.find((section) => section.title === "app-config"))[0]?.fields,
     ).toContainEqual({
       label: "entries",
       value: "/app/.lando.yml#services.web.environment_file; /app/.lando.yml#services.db.environment_file",
@@ -602,7 +617,7 @@ describe("doctor summary", () => {
         .checks,
       {},
     );
-    expect(deprecations?.rows[0]?.fields).toContainEqual({
+    expect(sectionRows(deprecations)[0]?.fields).toContainEqual({
       label: "entries",
       value: "flag:legacy-one; flag:legacy-two",
     });
@@ -610,7 +625,9 @@ describe("doctor summary", () => {
 
   test("omits the skipped section when nothing was skipped", () => {
     const clean = state([check()]);
-    expect(buildDoctorReportSummary(clean).sections.map((section) => section.title)).not.toContain("skipped");
+    expect(buildDoctorReportSummary(clean).sections?.map((section) => section.title)).not.toContain(
+      "skipped",
+    );
     expect(renderDoctorReport(clean)).not.toContain("No checks were skipped.");
 
     const withSkip = makeDoctorReport({
@@ -618,7 +635,7 @@ describe("doctor summary", () => {
       checks: [],
       skipped: [{ section: "app-listeners", reason: "Runtime idle" }],
     });
-    expect(buildDoctorReportSummary(withSkip).sections.map((section) => section.title)).toContain("skipped");
+    expect(buildDoctorReportSummary(withSkip).sections?.map((section) => section.title)).toContain("skipped");
     expect(renderDoctorReport(withSkip)).toContain("Runtime idle");
   });
 
@@ -663,8 +680,8 @@ describe("setup summary via spec render", () => {
       ),
     );
     expect(out).toBeDefined();
-    expectFramed(out ?? "", 72);
-    expect(stripAnsi(out ?? "")).toContain("[WAIT]");
+    expectRail(out ?? "", 72);
+    expect(stripAnsi(out ?? "")).toContain("◌ file-sync");
   });
 
   test("shows the CA injection note inside the decorated frame", () => {
@@ -683,7 +700,7 @@ describe("setup summary via spec render", () => {
       ),
     );
     expect(out).toBeDefined();
-    expectFramed(out ?? "", 72);
+    expectRail(out ?? "", 72);
     const collapsed = stripAnsi(out ?? "").replace(/[\s│]+/gu, " ");
     expect(collapsed).toContain(`• ${caInjectionNote}`);
   });
@@ -704,7 +721,7 @@ describe("setup summary via spec render", () => {
       ),
     );
     expect(out).toBeDefined();
-    expectFramed(out ?? "", 72);
+    expectRail(out ?? "", 72);
     const collapsed = stripAnsi(out ?? "").replace(/[\s│]+/gu, " ");
     expect(collapsed).not.toContain("certificate authorities");
     expect(collapsed).not.toContain("inject");

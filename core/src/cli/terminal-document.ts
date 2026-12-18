@@ -10,6 +10,7 @@
 
 import type { RendererIO } from "@lando/renderer/io";
 import { Renderer } from "@lando/sdk/services";
+import type { UiDocument } from "@lando/sdk/ui";
 import { Cause, Effect, Exit } from "effect";
 import { commandInterruptionExitCode } from "./command-interruption";
 import { interruptOnAbort } from "./interrupt-on-abort";
@@ -22,7 +23,8 @@ import { interruptOnAbort } from "./interrupt-on-abort";
 export type TerminalWrite =
   | { readonly channel: "stdout"; readonly text: string | Uint8Array }
   | { readonly channel: "stderr"; readonly text: string | Uint8Array }
-  | { readonly channel: "warning"; readonly text: string };
+  | { readonly channel: "warning"; readonly text: string }
+  | { readonly channel: "document"; readonly doc: UiDocument; readonly leadingNewline?: boolean };
 
 /** Everything a run writes once its runtime has closed. */
 export interface TerminalDocument {
@@ -33,6 +35,14 @@ export interface TerminalDocument {
 export const resultLine = (text: string): TerminalWrite => ({ channel: "stdout", text: `${text}\n` });
 export const diagnosticLine = (text: string): TerminalWrite => ({ channel: "stderr", text: `${text}\n` });
 export const warningMessage = (text: string): TerminalWrite => ({ channel: "warning", text });
+export const documentWrite = (
+  doc: UiDocument,
+  options?: { readonly leadingNewline?: boolean | undefined },
+): TerminalWrite => ({
+  channel: "document",
+  doc,
+  ...(options?.leadingNewline === true ? { leadingNewline: true } : {}),
+});
 
 /**
  * What a quiet interruption leaves behind: the terminal already echoed the
@@ -50,6 +60,11 @@ const writeEntry = (renderer: Renderer["Service"], entry: TerminalWrite): Effect
       return renderer.output.stderr(entry.text);
     case "warning":
       return Effect.orDie(renderer.message.warn(entry.text));
+    case "document":
+      return renderer.output.document(
+        entry.doc,
+        entry.leadingNewline === true ? { leadingNewline: true } : undefined,
+      );
     default:
       return entry satisfies never;
   }

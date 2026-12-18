@@ -52,17 +52,19 @@ import {
   makeMachineResultEmitters,
 } from "./renderer-machine-output";
 import type { RendererMode, TraceSelection } from "./renderer-selection";
-import { type RenderContext, commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
+import { commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
 import { ResultTerminal } from "./result-terminal";
 import { type TerminalCommitter, type TerminalWrite, makeTerminalCommitter } from "./terminal-document";
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
+import type { RenderContext } from "./ui-render";
 
 export {
   type RenderContext,
   contextAllowsHyperlinks,
   isDecoratedContext,
-  summaryPaintOptions,
-} from "./renderer-terminal-plan";
+  renderUiResult,
+  uiDocumentResult,
+} from "./ui-render";
 
 type WarningWrite =
   | { readonly channel: "stderr"; readonly text: string }

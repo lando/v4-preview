@@ -1,8 +1,10 @@
-import { rm } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { lstat, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { makeDockerApiClient } from "@lando/container-runtime/docker/api-client";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
+import { sameRealpath } from "@lando/paths";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import type { ProcessResult, ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
@@ -18,6 +20,30 @@ export const TEST_ROOT_ENV_KEYS = [
   "LANDO_USER_CACHE_ROOT",
   "LANDO_SYSTEM_PLUGIN_ROOT",
 ] as const;
+
+export const TEMP_ROOT_DIRECTORY_MARKER = ".lando-temp-roots";
+const TEMP_ROOT_DIRECTORY_MARKER_CONTENT = "lando-temp-roots-v1\n";
+const STANDARD_TEMP_ROOT_ENTRIES = [
+  "lando_user_data_root",
+  "lando_user_conf_root",
+  "lando_user_cache_root",
+  "lando_system_plugin_root",
+] as const;
+const TEMP_ROOT_AUXILIARY_ENTRIES = ["shell-profile", "gitconfig", "xdg"] as const;
+
+/** Mark a newly allocated directory as disposable Lando test-root storage. */
+export const markTempRootDirectory = async (directory: string): Promise<void> => {
+  const marker = join(directory, TEMP_ROOT_DIRECTORY_MARKER);
+  try {
+    await writeFile(marker, TEMP_ROOT_DIRECTORY_MARKER_CONTENT, { flag: "wx" });
+  } catch (cause) {
+    if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
+    if ((await readFile(marker, "utf8")) !== TEMP_ROOT_DIRECTORY_MARKER_CONTENT)
+      throw new Error(
+        `Refusing to mark ${directory}: ${TEMP_ROOT_DIRECTORY_MARKER} has unexpected contents.`,
+      );
+  }
+};
 
 export const TEMP_PODMAN_ROOT_SETUP_ARGS = [
   "setup",
@@ -71,6 +97,8 @@ export interface TempRootRetirement {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly endpoint: string;
   readonly command: readonly [string, ...string[]];
+  /** CLI retries set this so unexpected files beside the roots fail closed. */
+  readonly requireOnlyRecognizedContents?: boolean;
 }
 
 interface RetirementDependencies {
@@ -90,6 +118,102 @@ const failedWith = (error: TempRootRetirementError): RetirementOutcome => ({
 /** A socket variable may name the endpoint as a path or a `unix://` URL; both are the same engine. */
 const socketPath = (value: string): string =>
   value.startsWith("unix://") ? value.slice("unix://".length) : value;
+
+interface TempRootDirectoryBinding {
+  readonly recognizedEntries: ReadonlySet<string>;
+  readonly allowedEntries: ReadonlySet<string>;
+}
+
+const firstPathSegment = (path: string): string | undefined => {
+  const segment = path.split(sep)[0];
+  return segment === "" || segment === "." || segment === ".." ? undefined : segment;
+};
+
+const tempRootDirectoryBinding = (input: TempRootRetirement): TempRootDirectoryBinding => {
+  const recognizedEntries = new Set<string>([TEMP_ROOT_DIRECTORY_MARKER, ...STANDARD_TEMP_ROOT_ENTRIES]);
+  for (const key of TEST_ROOT_ENV_KEYS) {
+    const value = input.env[key];
+    if (value === undefined || !isAbsolute(value)) continue;
+    const segment = firstPathSegment(relative(resolve(input.directory), resolve(value)));
+    if (segment !== undefined) recognizedEntries.add(segment);
+  }
+  return {
+    recognizedEntries,
+    allowedEntries: new Set([...recognizedEntries, ...TEMP_ROOT_AUXILIARY_ENTRIES]),
+  };
+};
+
+const isSameOrAncestor = (directory: string, path: string): boolean => {
+  const child = relative(directory, path);
+  return child === "" || (child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child));
+};
+
+const canonicalIfPresent = async (path: string | undefined): Promise<string | undefined> => {
+  if (path === undefined || path.trim() === "" || !isAbsolute(path)) return undefined;
+  try {
+    return await realpath(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+const hasRecognizedTempRootEntry = async (
+  directory: string,
+  entries: readonly string[],
+  binding: TempRootDirectoryBinding,
+): Promise<boolean> => {
+  for (const entry of entries) {
+    if (!binding.recognizedEntries.has(entry)) continue;
+    const path = join(directory, entry);
+    try {
+      if (entry === TEMP_ROOT_DIRECTORY_MARKER) {
+        if (
+          (await lstat(path)).isFile() &&
+          (await readFile(path, "utf8")) === TEMP_ROOT_DIRECTORY_MARKER_CONTENT
+        )
+          return true;
+      } else if ((await stat(path)).isDirectory()) return true;
+    } catch {
+      // A broken or unreadable candidate does not prove ownership.
+    }
+  }
+  return false;
+};
+
+const unsafeTempRootDirectoryReason = async (
+  input: TempRootRetirement,
+  directory: string,
+  binding: TempRootDirectoryBinding,
+  phase: "before-purge" | "before-removal",
+): Promise<string | undefined> => {
+  let entries: string[];
+  try {
+    if (!(await stat(directory)).isDirectory()) return "the path is not a directory";
+    entries = await readdir(directory);
+  } catch (cause) {
+    return `the directory cannot be inspected (${cause instanceof Error ? cause.message : String(cause)})`;
+  }
+  if (directory === parse(directory).root) return "the path is a filesystem root";
+  const homes = await Promise.all(
+    [homedir(), process.env.HOME, process.env.USERPROFILE, input.env.HOME, input.env.USERPROFILE].map(
+      canonicalIfPresent,
+    ),
+  );
+  if (homes.some((home) => home !== undefined && sameRealpath(directory, home)))
+    return "the path is a home directory";
+  const cwd = await canonicalIfPresent(process.cwd());
+  if (cwd !== undefined && isSameOrAncestor(directory, cwd))
+    return "the path is the current working directory or one of its ancestors";
+  if (entries.includes(".git")) return "the path is a Git repository or worktree";
+  if (input.requireOnlyRecognizedContents === true) {
+    const unexpected = entries.filter((entry) => !binding.allowedEntries.has(entry)).sort();
+    if (unexpected.length > 0) return `the directory contains unexpected entries (${unexpected.join(", ")})`;
+  }
+  if (phase === "before-purge" && !(await hasRecognizedTempRootEntry(directory, entries, binding))) {
+    return "the directory contains neither a recognized Lando temp root nor a valid temp-root marker";
+  }
+  return undefined;
+};
 
 const bindOwnedRoot = Effect.fnUntraced(function* (input: TempRootRetirement) {
   const { endpoint } = input;
@@ -118,8 +242,19 @@ const bindOwnedRoot = Effect.fnUntraced(function* (input: TempRootRetirement) {
     );
   }
 
+  if (input.directory.trim() === "" || !isAbsolute(input.directory)) {
+    return yield* fail("Refusing to retire an unsafe temporary directory: the path must be absolute.");
+  }
   const canonical = (path: string) => canonicalMissingAppRoot(path).pipe(retirementFailures(input.directory));
   const directory = yield* canonical(input.directory);
+  const directoryBinding = tempRootDirectoryBinding(input);
+  const unsafeReason = yield* Effect.tryPromise({
+    try: () => unsafeTempRootDirectoryReason(input, directory, directoryBinding, "before-purge"),
+    catch: (cause) => retirementError(input.directory, cause),
+  });
+  if (unsafeReason !== undefined) {
+    return yield* fail(`Refusing to retire an unsafe temporary directory: ${unsafeReason}.`);
+  }
   const ownedPath = Effect.fnUntraced(function* (key: string, value: string | undefined) {
     if (value === undefined || !isAbsolute(value))
       return yield* fail(`${key} must be inside the owned temporary directory.`);
@@ -153,7 +288,7 @@ const bindOwnedRoot = Effect.fnUntraced(function* (input: TempRootRetirement) {
       LANDO_DISALLOW_BUN_BE_BUN_REENTRY: undefined,
     }).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
-  return { directory, env, endpoint, providerId, dataRoot, store } as const;
+  return { directory, env, endpoint, providerId, dataRoot, store, directoryBinding } as const;
 });
 
 const resourceScope = (
@@ -217,15 +352,31 @@ const retireTempRootsEffect = Effect.fnUntraced(function* (
   // Purge can remove the Lando roots. Verify with the identity bound before it ran.
   const verified = yield* verifyRootResourcesAbsent(resourceScope(binding.success, dependencies.engineApi));
   if (verified.retained.length > 0 || verified.failed.length > 0) return { removed: [], ...verified };
+  const unsafeReason = yield* Effect.result(
+    Effect.tryPromise({
+      try: () =>
+        unsafeTempRootDirectoryReason(input, directory, binding.success.directoryBinding, "before-removal"),
+      catch: (cause) => retirementError(input.directory, cause),
+    }),
+  );
+  if (unsafeReason._tag === "Failure") return failedWith(unsafeReason.failure);
+  if (unsafeReason.success !== undefined) {
+    return failedWith(
+      retirementError(
+        input.directory,
+        `Refusing to retire an unsafe temporary directory: ${unsafeReason.success}.`,
+      ),
+    );
+  }
   const removal = yield* Effect.result(
     Effect.tryPromise({
-      try: () => rm(input.directory, { recursive: true, force: true }),
+      try: () => rm(directory, { recursive: true, force: true }),
       catch: (cause) => retirementError(input.directory, cause),
     }),
   );
   return removal._tag === "Failure"
     ? failedWith(removal.failure)
-    : ({ removed: [input.directory], retained: [], failed: [] } satisfies RetirementOutcome);
+    : ({ removed: [directory], retained: [], failed: [] } satisfies RetirementOutcome);
 });
 
 const retirementReport = (outcome: RetirementOutcome): RetirementResult => ({

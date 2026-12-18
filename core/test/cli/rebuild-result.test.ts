@@ -51,16 +51,19 @@ const decorated: RenderContext = {
 };
 
 describe("rebuild result rendering", () => {
-  test("uses the start-style quiet summary with a Rebuilt heading in a narrow terminal", () => {
+  test("uses the unified open-right pink rail with a Rebuilt heading in a narrow terminal", () => {
     const output = renderRebuildAppResult(result, decorated);
     const visible = stripAnsi(output);
-    expect(visible).toContain("\nRebuilt\n  windows-cms-final is ready");
-    expect(visible).toContain("Host\n");
+    expect(visible).toContain("\n╭─ Rebuilt\n│ windows-cms-final is ready");
+    expect(visible).not.toMatch(/[╮╯┤]/u);
+    expect(visible).toContain("│ Host\n");
     expect(visible).toContain("https://windows-cms-final.lndo.site:444");
-    expect(visible).toContain(
-      "Services\n  appserver  running\n    App Network : http://appserver:80\n  database  running\n    App Network : tcp://database:3306",
-    );
-    expect(visible).toContain("Next\n  lando info");
+    expect(visible).toContain("│ Services");
+    expect(visible).toContain("│ ✓ appserver  running");
+    expect(visible).toContain("App Network: http://appserver:80");
+    expect(visible).toContain("│ ✓ database  running");
+    expect(visible).toContain("App Network: tcp://database:3306");
+    expect(visible).toContain("├─ next\n│ lando info");
     expect(visible).not.toContain("no endpoints");
     for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(80);
   });

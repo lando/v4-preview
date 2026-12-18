@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
+import { markTempRootDirectory, retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
 import { CommandResultEnvelope, StartAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { runFixtureCli } from "./convergence-cli.ts";
@@ -80,6 +80,7 @@ for (const provider of providers)
       async () => {
         if (provider.socketPath === undefined) throw new Error(`A live ${provider.id} socket is required.`);
         const directory = await mkdtemp(join(tmpdir(), `lando-db-creds-${provider.id}-`));
+        await markTempRootDirectory(directory);
         const root = join(directory, "app");
         const name = `db-creds-${provider.id}-${crypto.randomUUID().slice(0, 8)}`;
         const original = `Original!9-${crypto.randomUUID()}`;

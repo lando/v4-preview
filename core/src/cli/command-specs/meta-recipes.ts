@@ -24,7 +24,7 @@ export const metaRecipesListSpec: LandoCommandSpec<RecipesListResult> = {
   ...builtInMeta("meta:recipes:list"),
   resultSchema: RecipesListResultSchema,
   run: () => recipesList,
-  render: (result) => renderRecipesListResult(result),
+  render: (result, _input, ctx) => renderRecipesListResult(result, ctx),
 };
 
 export const metaRecipesDescribeSpec: LandoCommandSpec<RecipesDescribeResult> = {
@@ -43,7 +43,7 @@ export const metaRecipesDescribeSpec: LandoCommandSpec<RecipesDescribeResult> = 
     }
     return Effect.flatMap(recipeInspectionOptions(input), (options) => recipesDescribe(ref, options));
   },
-  render: (result) => renderRecipesDescribeResult(result),
+  render: (result, _input, ctx) => renderRecipesDescribeResult(result, ctx),
 };
 
 export const metaRecipesValidateSpec: LandoCommandSpec<RecipesValidateResult> = {
@@ -63,5 +63,5 @@ export const metaRecipesValidateSpec: LandoCommandSpec<RecipesValidateResult> = 
     return Effect.flatMap(recipeInspectionOptions(input), (options) => recipesValidate(path, options));
   },
   completion: (result) => ({ ok: true, exitCode: result.valid ? 0 : 1 }),
-  render: (result) => renderRecipesValidateResult(result),
+  render: (result, _input, ctx) => renderRecipesValidateResult(result, ctx),
 };

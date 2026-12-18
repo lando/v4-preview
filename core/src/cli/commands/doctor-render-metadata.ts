@@ -1,4 +1,4 @@
-import type { SummarySection } from "@lando/renderer/summary";
+import { type UiSection, uiRows, uiSection } from "@lando/sdk/ui";
 import type { DoctorProvider, DoctorReport } from "./doctor-contract";
 
 export const providerHeader = (report: DoctorReport): ReadonlyArray<string> => {
@@ -32,30 +32,32 @@ export const providerHeader = (report: DoctorReport): ReadonlyArray<string> => {
   return header;
 };
 
-export const capabilitiesSection = (provider: DoctorProvider | undefined): SummarySection | undefined => {
+export const capabilitiesSection = (provider: DoctorProvider | undefined): UiSection | undefined => {
   const capabilities = provider?.capabilities;
   if (capabilities === undefined || Object.keys(capabilities).length === 0) return undefined;
-  return {
-    title: "capabilities",
-    rows: Object.entries(capabilities).map(([label, value]) => ({
-      label,
-      value: typeof value === "object" && value !== null ? JSON.stringify(value) : String(value),
-    })),
-  };
+  return uiSection("capabilities", [
+    uiRows(
+      Object.entries(capabilities).map(([label, value]) => ({
+        label,
+        value: typeof value === "object" && value !== null ? JSON.stringify(value) : String(value),
+      })),
+    ),
+  ]);
 };
 
-export const skippedSection = (report: DoctorReport): SummarySection | undefined =>
+export const skippedSection = (report: DoctorReport): UiSection | undefined =>
   report.skipped.length === 0
     ? undefined
-    : {
-        title: "skipped",
-        rows: report.skipped.map((entry) => ({
-          label: entry.check ?? entry.section,
-          value: "SKIPPED",
-          tone: "skipped",
-          fields: [
-            ...(entry.check === undefined ? [] : [{ label: "section", value: entry.section }]),
-            { label: "reason", value: entry.reason },
-          ],
-        })),
-      };
+    : uiSection("skipped", [
+        uiRows(
+          report.skipped.map((entry) => ({
+            label: entry.check ?? entry.section,
+            value: "SKIPPED",
+            tone: "skipped",
+            fields: [
+              ...(entry.check === undefined ? [] : [{ label: "section", value: entry.section }]),
+              { label: "reason", value: entry.reason },
+            ],
+          })),
+        ),
+      ]);

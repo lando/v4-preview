@@ -1,7 +1,13 @@
 import { waitForRendererOutput } from "@lando/renderer/output-drain";
+import { formatPlainDocument, formatRailDocument } from "@lando/renderer/ui";
 
 import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
-import type { RendererCapabilities, RendererIO, RendererNarrationIO } from "@lando/sdk/renderer";
+import {
+  type RendererCapabilities,
+  type RendererIO,
+  type RendererNarrationIO,
+  streamStyle,
+} from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 import { renderLandoLine } from "./format.ts";
@@ -50,6 +56,14 @@ export const makeLandoService = (
     Renderer,
     (() => {
       const output = outputJournalFor(io);
+      const writeStdout = (chunk: string | Uint8Array) =>
+        writeThroughJournal(() =>
+          output.writeOutput(chunk, () => io.writeStdout(chunk), io.stdoutIsTTY === true),
+        ).pipe(Effect.andThen(waitForRendererOutput(io, "stdout")));
+      const writeStderr = (chunk: string | Uint8Array) =>
+        writeThroughJournal(() =>
+          output.writeOutput(chunk, () => io.writeStderr(chunk), io.isTTY === true),
+        ).pipe(Effect.andThen(waitForRendererOutput(io, "stderr")));
       return Renderer.of({
         id: "lando",
         get capabilities() {
@@ -57,14 +71,24 @@ export const makeLandoService = (
         },
         message: makeMessageContract(io, getCapabilities().color),
         output: {
-          stdout: (chunk: string | Uint8Array) =>
-            writeThroughJournal(() =>
-              output.writeOutput(chunk, () => io.writeStdout(chunk), io.stdoutIsTTY === true),
-            ).pipe(Effect.andThen(waitForRendererOutput(io, "stdout"))),
-          stderr: (chunk: string | Uint8Array) =>
-            writeThroughJournal(() =>
-              output.writeOutput(chunk, () => io.writeStderr(chunk), io.isTTY === true),
-            ).pipe(Effect.andThen(waitForRendererOutput(io, "stderr"))),
+          stdout: writeStdout,
+          stderr: writeStderr,
+          document: (doc, options) => {
+            const channel = options?.channel ?? "stdout";
+            const targetIsTTY = channel === "stderr" ? io.isTTY === true : io.stdoutIsTTY === true;
+            const columns = channel === "stderr" ? io.terminalColumns : io.stdoutColumns;
+            const style = streamStyle(targetIsTTY, io.colorMode);
+            const body = style.styled
+              ? `${options?.leadingNewline === true ? "\n" : ""}${formatRailDocument(doc, {
+                  color: style.color,
+                  hyperlinks: targetIsTTY && io.colorMode !== "never",
+                  ...(columns === undefined ? {} : { columns }),
+                })}`
+              : (options?.plain ?? formatPlainDocument(doc));
+            if (body.length === 0) return Effect.void;
+            const chunk = body.endsWith("\n") ? body : `${body}\n`;
+            return channel === "stderr" ? writeStderr(chunk) : writeStdout(chunk);
+          },
         },
       });
     })(),

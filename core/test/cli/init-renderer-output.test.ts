@@ -246,6 +246,29 @@ describe("init recipe output through the command renderer", () => {
       const messages = ["First\rline\nSecond"];
       expect(renderInitCompletion({ ...result, messages }, false)).toContain("First\\u000dline\nSecond");
       expect(messages).toEqual(["First\rline\nSecond"]);
+
+      const withSkills = {
+        ...result,
+        agentSkills: {
+          verb: "install" as const,
+          appRoot: result.directory,
+          entries: [{ id: "lando", path: ".agents/skills/lando/SKILL.md", action: "create" as const }],
+        },
+      };
+      const decorated = renderInitCompletion(withSkills, false, {
+        mode: "lando",
+        format: "text",
+        columns: 80,
+        isTTY: true,
+        colorMode: "never",
+      });
+      expect(decorated).toContain("agent skills");
+      expect(decorated).toContain("+ .agents/skills/lando/SKILL.md");
+      expect(decorated).not.toContain("Installed agent skills in ");
+
+      const plain = renderInitCompletion(withSkills, false);
+      expect(plain).toContain("Installed agent skills in ");
+      expect(plain).toContain("+ .agents/skills/lando/SKILL.md (create)");
     });
   });
 

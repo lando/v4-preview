@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
-import { formatSummary } from "@lando/renderer/summary";
+import { formatRailDocument } from "@lando/renderer/ui";
 
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { connections } from "./connection-fixtures";
@@ -17,20 +17,23 @@ import {
 
 const ESC = String.fromCharCode(27);
 
-const expectFramed = (text: string, width: number): ReadonlyArray<string> => {
+const expectRail = (text: string, width: number): ReadonlyArray<string> => {
   const lines = stripAnsi(text)
     .split("\n")
     .filter((line) => line.length > 0);
-  for (const line of lines) expect(displayWidth(line)).toBe(width);
+  for (const line of lines) {
+    expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    expect(line).not.toMatch(/[╮╯┤]/u);
+  }
   expect(lines[0]?.startsWith("╭─")).toBe(true);
-  expect(lines[lines.length - 1]?.endsWith("╯")).toBe(true);
+  expect(lines.some((line) => line.startsWith("╰─"))).toBe(true);
   return lines;
 };
 
 const squash = (text: string): string =>
   stripAnsi(text)
     .split("\n")
-    .map((line) => (line.startsWith("│") && line.endsWith("│") ? line.slice(1, -1) : ""))
+    .map((line) => (line.startsWith("│") ? line.slice(1) : ""))
     .join("")
     .replace(/\s+/gu, "");
 
@@ -55,7 +58,7 @@ describe("narrow and wide widths", () => {
 
   test("keeps every target intact on one line at 100 columns", () => {
     const out = renderInfoAppResult(result(wide), decorated(100));
-    const lines = expectFramed(out, 100);
+    const lines = expectRail(out, 100);
     expect(lines.some((line) => line.includes(`retained    : ${LONG_TARGET} `))).toBe(true);
     expect(lines.some((line) => line.includes("/var/lib/mysql (store, not mounted)"))).toBe(true);
     expect(lines.some((line) => line.includes("temporary   : /run (memory)"))).toBe(true);
@@ -65,7 +68,7 @@ describe("narrow and wide widths", () => {
 
   test("wraps instead of truncating at 36 columns", () => {
     const out = renderInfoAppResult(result(wide), decorated(36));
-    const lines = expectFramed(out, 36);
+    const lines = expectRail(out, 36);
     for (const line of lines.slice(1, -1)) expect(line).not.toContain("…");
     const flat = squash(out);
     expect(flat).toContain(`${LONG_TARGET}(store)`);
@@ -82,7 +85,7 @@ describe("narrow and wide widths", () => {
     ]);
     for (const columns of [36, 100]) {
       const out = renderInfoAppResult(result(cjk), decorated(columns));
-      expectFramed(out, columns);
+      expectRail(out, columns);
       expect(squash(out)).toContain("/데이터/数据(store)");
       expect(squash(out)).toContain("/キャッシュ(runtimevolume)");
     }
@@ -94,7 +97,7 @@ describe("control characters in runtime-reported text", () => {
 
   test("escapes control bytes so a volume cannot paint or break the frame", () => {
     const out = renderInfoAppResult(result(hostile), decorated(100));
-    const lines = expectFramed(out, 100);
+    const lines = expectRail(out, 100);
     expect(out).not.toContain(`${ESC}[31m`);
     expect(out).not.toContain("\u0007");
     expect(
@@ -170,7 +173,7 @@ describe("plain renderer rows", () => {
   });
 });
 
-describe("formatSummary round trip", () => {
+describe("formatRailDocument round trip", () => {
   test("renders the same storage facts through the standalone formatter", () => {
     const summary = buildInfoSummary(
       result(
@@ -179,8 +182,8 @@ describe("formatSummary round trip", () => {
         ]),
       ),
     );
-    const out = formatSummary(summary, { columns: 60 });
-    expectFramed(out, 60);
+    const out = formatRailDocument(summary, { columns: 60 });
+    expectRail(out, 60);
     expect(stripAnsi(out)).toContain("retained    : /var/lib/mysql (store)");
   });
 });

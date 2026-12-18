@@ -13,6 +13,7 @@ import { GlobalAppService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { type EditorRunner, createDefaultEditorRunner } from "../../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../../runtime/invocation-context";
+import type { RenderContext } from "../../renderer-boundary";
 import { renderConfigKeyDescription } from "../config-key-render";
 import { renderConfigWriteResult } from "../config-write-render";
 import {
@@ -186,9 +187,10 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
 export const renderGlobalConfigResult = (
   result: GlobalConfigResult,
   _format: "json" | "table" = "table",
+  ctx?: RenderContext,
 ): string => {
   void _format;
-  if (result.subcommand === "describe") return renderConfigKeyDescription(result, "Global Landofile");
+  if (result.subcommand === "describe") return renderConfigKeyDescription(result, "Global Landofile", ctx);
   if (result.subcommand === "get" || "path" in result) {
     const { value } = result;
     if (value === undefined) return "";
@@ -196,17 +198,20 @@ export const renderGlobalConfigResult = (
   }
   if (result.subcommand !== undefined) {
     return (
-      renderConfigWriteResult({
-        file: result.filePath,
-        subcommand: result.subcommand,
-        key: "key" in result ? result.key : undefined,
-        changed: "changed" in result ? result.changed : undefined,
-        affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
-        dryRun: "dryRun" in result ? result.dryRun : undefined,
-        merged: "merged" in result ? result.merged : undefined,
-        editSavedLabel: "global-app Landofile",
-        value: "value" in result ? result.value : undefined,
-      }) ?? ""
+      renderConfigWriteResult(
+        {
+          file: result.filePath,
+          subcommand: result.subcommand,
+          key: "key" in result ? result.key : undefined,
+          changed: "changed" in result ? result.changed : undefined,
+          affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
+          dryRun: "dryRun" in result ? result.dryRun : undefined,
+          merged: "merged" in result ? result.merged : undefined,
+          editSavedLabel: "global-app Landofile",
+          value: "value" in result ? result.value : undefined,
+        },
+        ctx,
+      ) ?? ""
     );
   }
   const services = Object.keys(result.landofile.services ?? {});

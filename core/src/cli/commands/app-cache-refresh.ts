@@ -44,10 +44,12 @@ import {
   type ProviderError,
   type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
+import { type UiDocument, uiDocument, uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { BUILT_IN_COMMAND_IDS } from "../built-in-command-meta";
 import { commandAliasRegistrationError } from "../command-alias-policy";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { isToolingDiagnostic } from "../tooling-unavailable";
 
 export interface AppCacheRefreshOptions {
@@ -135,8 +137,47 @@ type AppCacheRefreshError =
 
 type AppCacheRefreshServices = AppPlanner | LandofileService | PluginRegistry | RuntimeProviderRegistry;
 
-export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult): string =>
+export const buildAppCacheRefreshDocument = (result: AppCacheRefreshResult): UiDocument =>
+  uiDocument({
+    title: `Refreshed ${result.app}`,
+    tone: result.unavailableTasks.length > 0 ? "warn" : "ok",
+    sections: [
+      ...(result.services.length === 0
+        ? []
+        : [
+            uiSection("services", [
+              uiRows(
+                result.services.map((service) => ({
+                  label: service.service,
+                  tone: "ok",
+                  value: service.type,
+                })),
+              ),
+            ]),
+          ]),
+      ...(result.unavailableTasks.length === 0
+        ? []
+        : [
+            uiSection("unavailable tooling", [
+              uiRows(
+                result.unavailableTasks.map((task) => ({
+                  label: task.task,
+                  tone: "warn",
+                  detail: task.message,
+                  remedy: task.remediation,
+                })),
+              ),
+            ]),
+          ]),
+    ],
+    footer: `${result.commandsCompiled} ${result.commandsCompiled === 1 ? "command" : "commands"} compiled`,
+  });
+
+export const renderPlainAppCacheRefreshResult = (result: AppCacheRefreshResult): string =>
   `refreshed: ${result.app} (${result.commandsCompiled} command${result.commandsCompiled === 1 ? "" : "s"})`;
+
+export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult, ctx?: RenderContext): string =>
+  renderUiResult(buildAppCacheRefreshDocument(result), ctx, () => renderPlainAppCacheRefreshResult(result));
 
 export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   options: AppCacheRefreshOptions,

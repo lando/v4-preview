@@ -46,6 +46,7 @@ import * as taskProgress from "@lando/sdk/task-progress";
 import * as template from "@lando/sdk/template";
 import * as toolProvisioning from "@lando/sdk/tool-provisioning";
 import * as transitions from "@lando/sdk/transitions";
+import * as ui from "@lando/sdk/ui";
 import * as verifiedStream from "@lando/sdk/verified-stream";
 import * as yaml from "@lando/sdk/yaml";
 import * as effect from "effect";
@@ -113,6 +114,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/template": template,
   "@lando/sdk/tool-provisioning": toolProvisioning,
   "@lando/sdk/transitions": transitions,
+  "@lando/sdk/ui": ui,
   "@lando/sdk/verified-stream": verifiedStream,
   "@lando/sdk/yaml": yaml,
   effect,

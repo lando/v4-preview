@@ -8,6 +8,8 @@ import {
   PoweroffStopError,
   poweroff,
 } from "@lando/engine/operations/poweroff";
+import { type UiDocument, type UiRow, uiVerdict, worstUiTone } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export {
   type PoweroffError,
@@ -29,10 +31,63 @@ const outcomeText: Record<PoweroffAppResult["outcome"], string> = {
 const labelApp = (app: PoweroffAppResult, duplicates: ReadonlySet<string>): string =>
   duplicates.has(app.appId) && app.appRoot !== "" ? `${app.appId} (${app.appRoot})` : app.appId;
 
-export const renderPoweroffResult = (result: PoweroffResult): string => {
-  const lines: string[] = [];
+export const buildPoweroffDocument = (result: PoweroffResult): UiDocument => {
   const ids = result.apps.map((app) => app.appId);
   const duplicates = new Set(ids.filter((id, index) => ids.indexOf(id) !== index));
+  const rows: UiRow[] = result.apps.map((app) => {
+    const hook = app.landofileEvents;
+    const label = labelApp(app, duplicates);
+    if (hook?.status === "failed") {
+      return {
+        label,
+        tone: "error",
+        value: `${outcomeText[app.outcome]} (${hook.event} failed)`,
+        detail: hook.stepFailure.message.replace(/\s*\r?\n\s*/gu, " "),
+        remedy: hook.stepFailure.remediation.replace(/\s*\r?\n\s*/gu, " "),
+      };
+    }
+    if (app.outcome === "skipped") {
+      return {
+        label,
+        tone: "skipped",
+        value: "skipped",
+        ...(app.reason === undefined ? {} : { detail: app.reason }),
+      };
+    }
+    if (app.outcome === "unchanged") {
+      return { label, tone: "skipped", value: "nothing to stop" };
+    }
+    return {
+      label,
+      tone: "ok",
+      value: app.outcome === "destroyed" ? "scratch destroyed" : "stopped",
+    };
+  });
+  const notes: string[] = [];
+  if (rows.length === 0) notes.push("No Lando apps to power off.");
+  if (result.keptGlobalApp) notes.push("Kept global app running.");
+  if (
+    result.keptScratchApps > 0 &&
+    !result.apps.some((app) => app.kind === "scratch" && app.outcome === "skipped")
+  ) {
+    const plural = result.keptScratchApps === 1 ? "" : "s";
+    notes.push(`Kept ${result.keptScratchApps} scratch app${plural} running.`);
+  }
+  if (result.runtimeServiceStopped) notes.push("Stopped Lando runtime service.");
+  const tone = rows.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info"));
+  return uiVerdict({
+    title: "Poweroff",
+    tone,
+    rows,
+    notes,
+    footer: `${result.apps.length} ${result.apps.length === 1 ? "app" : "apps"} processed`,
+  });
+};
+
+export const renderPlainPoweroffResult = (result: PoweroffResult): string => {
+  const ids = result.apps.map((app) => app.appId);
+  const duplicates = new Set(ids.filter((id, index) => ids.indexOf(id) !== index));
+  const lines: string[] = [];
   // An app whose post-step failed is reported only on its failure line, never as a plain success.
   const clean = result.apps.filter((app) => app.landofileEvents?.status !== "failed");
   const poweredOff = clean.filter((app) => app.outcome === "stopped");
@@ -70,3 +125,6 @@ export const renderPoweroffResult = (result: PoweroffResult): string => {
   if (result.runtimeServiceStopped) lines.push("Stopped Lando runtime service");
   return lines.join("\n");
 };
+
+export const renderPoweroffResult = (result: PoweroffResult, ctx?: RenderContext): string =>
+  renderUiResult(buildPoweroffDocument(result), ctx, () => renderPlainPoweroffResult(result));

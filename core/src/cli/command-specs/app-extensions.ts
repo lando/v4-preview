@@ -44,7 +44,7 @@ export const appIncludesUpdateSpec: LandoCommandSpec<
       sources: sourcesFromInput(input),
     }),
   completion: (result) => ({ ok: true, exitCode: result.checkMode && result.drift ? 1 : 0 }),
-  render: (result) => renderIncludesUpdateResult(result, "text"),
+  render: (result, _input, ctx) => renderIncludesUpdateResult(result, "text", ctx),
 };
 
 export const appIncludesVerifySpec: LandoCommandSpec<
@@ -56,26 +56,26 @@ export const appIncludesVerifySpec: LandoCommandSpec<
   resultSchema: AppIncludesVerifyResultSchema,
   run: () => appIncludesVerify(),
   completion: (result) => ({ ok: true, exitCode: result.ok ? 0 : 1 }),
-  render: (result) => renderIncludesVerifyResult(result, "text"),
+  render: (result, _input, ctx) => renderIncludesVerifyResult(result, "text", ctx),
 };
 
 export const appAgentSkillsInstallSpec: LandoCommandSpec<AgentSkillsResult, AgentSkillsError> = {
   ...builtInMeta("app:agent:skills:install"),
   resultSchema: AgentSkillsResultSchema,
   run: () => installAgentSkills(),
-  render: (result) => renderAgentSkillsResult(result),
+  render: (result, _input, ctx) => renderAgentSkillsResult(result, ctx),
 };
 
 export const appAgentSkillsUpdateSpec: LandoCommandSpec<AgentSkillsResult, AgentSkillsError> = {
   ...builtInMeta("app:agent:skills:update"),
   resultSchema: AgentSkillsResultSchema,
   run: () => updateAgentSkills(),
-  render: (result) => renderAgentSkillsResult(result),
+  render: (result, _input, ctx) => renderAgentSkillsResult(result, ctx),
 };
 
 export const appAgentSkillsRemoveSpec: LandoCommandSpec<AgentSkillsResult, AgentSkillsError> = {
   ...builtInMeta("app:agent:skills:remove"),
   resultSchema: AgentSkillsResultSchema,
   run: () => removeAgentSkills(),
-  render: (result) => renderAgentSkillsResult(result),
+  render: (result, _input, ctx) => renderAgentSkillsResult(result, ctx),
 };

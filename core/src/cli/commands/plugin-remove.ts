@@ -9,9 +9,11 @@ import {
 import { findLandofilePath } from "@lando/landofile/discovery";
 import { mapFailures } from "@lando/sdk/command-result";
 import { NotImplementedError, PluginManifestError, PluginPackageOperationError } from "@lando/sdk/errors";
+import { uiVerdict } from "@lando/sdk/ui";
 import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { bunSelfRun } from "./bun-self-runner";
 import { redactPluginPackageError } from "./plugin-package-error";
 import { updateManagedRootManifest } from "./plugin-remove-manifest";
@@ -279,5 +281,14 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
   );
 }, Effect.scoped);
 
-export const renderPluginRemoveResult = (result: PluginRemoveResult): string =>
-  result.removed ? `removed: ${result.pluginName}` : `not-installed: ${result.pluginName} (no-op)`;
+export const renderPluginRemoveResult = (result: PluginRemoveResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: result.removed ? `Removed ${result.pluginName}` : `Not installed · ${result.pluginName}`,
+      tone: result.removed ? "ok" : "info",
+      variant: "compact",
+      ...(result.removed ? {} : { subtitle: "no-op" }),
+    }),
+    ctx,
+    () => (result.removed ? `removed: ${result.pluginName}` : `not-installed: ${result.pluginName} (no-op)`),
+  );

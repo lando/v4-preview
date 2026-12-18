@@ -1,0 +1,39 @@
+⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨cyan⟩Component gallery⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩all @lando/sdk/ui blocks⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨bold⟩⟨amber⟩! Preview⟨reset⟩
+⟨pink⟩│⟨reset⟩   Dry run — no files were written.
+⟨pink⟩│⟨reset⟩   ⟨dim⟩↳ ⟨dim-off⟩⟨reset⟩Rerun without ⟨cyan⟩`--dry-run`⟨default-fg⟩ to
+⟨pink⟩│⟨reset⟩     apply.
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩APP    STATUS     SVCS  ROOT⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ alpha  ⟨green⟩✓ active⟨reset⟩      3  /srv/apps/alph
+⟨pink⟩│⟨reset⟩                         a
+⟨pink⟩│⟨reset⟩ beta   ⟨dim⟩– stopped⟨dim-off⟩⟨reset⟩     1  /srv/apps/beta
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨green⟩+ telemetry.enabled⟨reset⟩⟨dim⟩  false⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨amber⟩~ proxy.domain⟨reset⟩⟨dim⟩  lndo.site → dev.local⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨red⟩- legacy.mode⟨reset⟩⟨dim⟩  v3⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩· provider⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩   ⟨dim⟩kept⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩provider : ⟨dim-off⟩⟨reset⟩⟨green⟩✓ lando⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩config   :⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ /home/u/.config/lando/config.yml
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ • First note
+⟨pink⟩│⟨reset⟩ ⟨amber⟩! Warning note⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩Inspect with ⟨cyan⟩`lando info⟨default-fg⟩⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩⟨cyan⟩--format=json`⟨default-fg⟩.⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩snippet⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ name: alpha
+⟨pink⟩│⟨reset⟩ services:
+⟨pink⟩│⟨reset⟩   web:
+⟨pink⟩│⟨reset⟩     type: php
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩next⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨cyan⟩lando start⟨default-fg⟩
+⟨pink⟩│⟨reset⟩ ⟨cyan⟩lando info⟨default-fg⟩
+⟨pink⟩╰─⟨reset⟩ ⟨dim⟩gallery · 7 block kinds⟨dim-off⟩⟨reset⟩

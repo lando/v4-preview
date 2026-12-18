@@ -22,25 +22,20 @@ import {
 import { commandStdioExitCode } from "./command-stdio";
 import { type RenderedResult, dimBugReportDetails } from "./diagnostic-report";
 import { failureEvidenceLine } from "./failure-diagnostic";
-import { type RenderContext, renderBuiltInHumanResult } from "./human-result-render";
+import { renderBuiltInHumanResult } from "./human-result-render";
 import type { RenderedOutput, SettledCommand } from "./renderer-command-runner";
 import type { MachineResultEmitters, MachineTerminal } from "./renderer-machine-output";
 import type { RendererMode } from "./renderer-selection";
 import {
   type TerminalDocument,
+  type TerminalWrite,
   diagnosticLine,
   interruptionFreshLine,
   resultLine,
   warningMessage,
 } from "./terminal-document";
 import { recordCliDefect } from "./terminal-failure";
-
-export {
-  type RenderContext,
-  contextAllowsHyperlinks,
-  isDecoratedContext,
-  summaryPaintOptions,
-} from "./human-result-render";
+import type { RenderContext } from "./ui-render";
 
 type FailedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "failed" }>;
 type CompletedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "completed" }>;
@@ -82,10 +77,10 @@ export interface TerminalPlanDeps<A> {
   readonly setResultExit: (exit: Exit.Exit<unknown, unknown>) => void;
 }
 
-/** The human result: the command's captured render, in order, then its rendered text. */
-const humanResult = (rendered: RenderedOutput | undefined, text: string | undefined) => [
+/** The human result: the command's captured render, in order, then its rendered write. */
+const humanResult = (rendered: RenderedOutput | undefined, write: TerminalWrite | undefined) => [
   ...(rendered ?? []),
-  ...(text === undefined ? [] : [resultLine(text)]),
+  ...(write === undefined ? [] : [write]),
 ];
 
 export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
@@ -93,7 +88,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
   const tokensFor = (value: A): ReadonlyArray<string> => deps.redactionTokens?.(value) ?? [];
   const onJqFailure = (failure: JqExpressionError) => deps.setResultExit(Exit.fail(failure));
 
-  const humanResultText = (value: A, proxyDefaultDomain: string | undefined) =>
+  const humanResultWrite = (value: A, proxyDefaultDomain: string | undefined) =>
     renderBuiltInHumanResult({
       redaction,
       value,
@@ -135,10 +130,10 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       );
       return { writes: [...plan.lines.map(resultLine), ...diagnostics], exitCode: plan.exitCode };
     }
-    const text =
+    const write =
       retained === undefined || deps.liveOutput
         ? undefined
-        : yield* humanResultText(retained.value, undefined);
+        : yield* humanResultWrite(retained.value, undefined);
     const formatted = deps.formatError({ error, additionalErrors }, redactor);
     const message = deps.formatErrorAlreadyRedacted === true ? formatted : redactor.redactString(formatted);
     // Failure notices (for example what an incomplete start left in place) follow the error.
@@ -160,7 +155,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       };
     return {
       writes: [
-        ...humanResult(retained?.rendered, text),
+        ...humanResult(retained?.rendered, write),
         ...diagnostics,
         diagnosticLine(
           deps.rendererMode === "lando" && streamStyle(deps.io.isTTY === true, deps.io.colorMode).styled
@@ -193,10 +188,10 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
         ),
       );
     }
-    const text = deps.liveOutput
+    const write = deps.liveOutput
       ? undefined
-      : yield* humanResultText(completed.value, settled.proxyDefaultDomain);
-    return { writes: humanResult(settled.rendered, text), exitCode: completed.exitCode };
+      : yield* humanResultWrite(completed.value, settled.proxyDefaultDomain);
+    return { writes: humanResult(settled.rendered, write), exitCode: completed.exitCode };
   });
 
   /** The settled run's terminal document, or nothing when the run ends silently. */
