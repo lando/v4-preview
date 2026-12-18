@@ -12,6 +12,7 @@ import type {
   PodmanApiClient,
   ProviderErrorContext,
 } from "@lando/container-runtime/engine-api";
+import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { buildImagePullRequest, parseImagePullFrame } from "@lando/container-runtime/image-pull";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import { serviceContainerName } from "@lando/container-runtime/plan";
@@ -104,6 +105,7 @@ import { LANDO_CTX, LANDO_CTX_BASE, providerContextForEnv } from "./provider-con
 import { providerStatus } from "./provider-status.ts";
 import { type RootlessProbes, makeSystemRootlessProbes } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
+import { recordLaunchEngineIdentity } from "./runtime-launch-state.ts";
 import type { RuntimeShutdownStore } from "./runtime-shutdown.ts";
 import { teardownManagedRuntime } from "./runtime-shutdown-teardown.ts";
 import type { RuntimeServiceStatus } from "./runtime-status.ts";
@@ -839,6 +841,16 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
                 ? {}
                 : { receipt: options.runtimeShutdownStore.read }),
               managedPaths: managedControls.statusManagedPaths,
+              onInfo: (info) => {
+                const managedPaths = managedControls.statusManagedPaths;
+                if (managedPaths === undefined) return Effect.void;
+                const identity = podmanEngineIdentity(info, managedPaths.providerSocketPath);
+                return identity === undefined
+                  ? Effect.void
+                  : recordLaunchEngineIdentity(managedPaths.providerPidPath, identity).pipe(
+                      Effect.catch(() => Effect.void),
+                    );
+              },
             }),
           ),
         ),

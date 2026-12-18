@@ -17,6 +17,7 @@ export const providerStatus = (options: {
   readonly platform: string;
   readonly machine: Pick<PodmanMachineRunner, "inspect"> | undefined;
   readonly receipt?: Effect.Effect<RuntimeShutdownReceipt | null, unknown>;
+  readonly onInfo?: (info: unknown) => Effect.Effect<void, never>;
 }): Effect.Effect<ProviderStatus, ProviderError> => {
   const unavailable = new ProviderUnavailableError({
     providerId: "lando",
@@ -27,6 +28,7 @@ export const providerStatus = (options: {
   });
   const probe = options.api?.info ?? Effect.fail(unavailable);
   return probe.pipe(
+    Effect.tap((info) => options.onInfo?.(info) ?? Effect.void),
     Effect.map((info) => ({
       state: "running" as const,
       message: "runtime socket reachable",

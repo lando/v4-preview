@@ -2,8 +2,9 @@ import { readFile } from "node:fs/promises";
 import { delimiter } from "node:path";
 import { managedLaunchStatePath } from "@lando/container-runtime/podman/managed-invocation";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { EngineIdentity } from "@lando/sdk/schema";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { Effect, Predicate } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 
 import type { ContainerCgroups } from "./delegated-scope.ts";
 import type { PodmanServiceSpec } from "./podman-service-runner.ts";
@@ -14,6 +15,8 @@ interface RuntimeLaunchState {
   readonly runtimeBundleVersion?: string;
   /** Observed after the service is ready; absent for a launch that predates the observation. */
   readonly containerCgroups?: ContainerCgroups;
+  /** Observed from the running engine; absent until a status observation identifies it. */
+  readonly engineIdentity?: EngineIdentity;
 }
 
 export const launchStatePath = managedLaunchStatePath;
@@ -40,11 +43,18 @@ const parseRuntimeLaunchState = (raw: string): RuntimeLaunchState | undefined =>
   const containerCgroups = parsed.containerCgroups;
   if (containerCgroups !== undefined && containerCgroups !== "delegated" && containerCgroups !== "shared")
     return undefined;
+  let engineIdentity: EngineIdentity | undefined;
+  if (parsed.engineIdentity !== undefined) {
+    const decoded = Schema.decodeUnknownOption(EngineIdentity)(parsed.engineIdentity);
+    if (Option.isNone(decoded)) return undefined;
+    engineIdentity = decoded.value;
+  }
   return {
     pid: parsed.pid,
     env,
     ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
     ...(containerCgroups === undefined ? {} : { containerCgroups }),
+    ...(engineIdentity === undefined ? {} : { engineIdentity }),
   };
 };
 
@@ -119,6 +129,36 @@ export const writeLaunchState = (
         cause,
       }),
   });
+
+/** Records the engine identity observed from the running service's existing status probe. */
+export const recordLaunchEngineIdentity = (
+  pidPath: string,
+  identity: EngineIdentity,
+): Effect.Effect<void, ProviderUnavailableError> =>
+  readLaunchState(pidPath).pipe(
+    Effect.flatMap((state) => {
+      if (state === undefined) return Effect.void;
+      const current = state.engineIdentity;
+      if (current?.fingerprint === identity.fingerprint && current.endpoint === identity.endpoint)
+        return Effect.void;
+      return Effect.tryPromise({
+        try: () =>
+          writeFileAtomic(launchStatePath(pidPath), JSON.stringify({ ...state, engineIdentity: identity }), {
+            mode: 0o600,
+            ownerOnly: "best-effort",
+          }),
+        catch: (cause) =>
+          new ProviderUnavailableError({
+            providerId: "lando",
+            operation: "getStatus",
+            message: "Failed to record the managed runtime engine identity.",
+            remediation: "Verify the Lando runtime directory is writable, then retry the command.",
+            details: { statePath: launchStatePath(pidPath) },
+            cause,
+          }),
+      });
+    }),
+  );
 
 /** Container cgroup placement recorded for the service launched as `pid`, if it was observed. */
 export const recordedContainerCgroups = (
