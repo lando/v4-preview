@@ -1173,7 +1173,7 @@
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "db0e1603c739176333c9304e0eab06a153dba262588f8cc3d17b206d354be2ff"
+      "digest": "a7a9fe71386bde183d6f513d4dcd706c7620a146d704d78849183ab0ac72c575"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
