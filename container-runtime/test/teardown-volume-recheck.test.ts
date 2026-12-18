@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, type VolumeIdentity } from "@lando/sdk/schema";
+import { VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
@@ -38,13 +38,14 @@ const runRecheck = (input: {
 }) =>
   Effect.gen(function* () {
     const state = makeTestStateStore();
-    yield* volumeInitialization(state.service, {
-      coordinationKey: input.target.key,
-      nativeName: input.target.name,
-      generation: input.target.generation,
-      ownerRoot: input.target.ownerRoot,
-      origin: "created",
-    }).pipe(Effect.flatMap((initialization) => initialization.recordCreation));
+    const settled: VolumeIdentity[] = [];
+    const receipts = VolumeReceipts.of({
+      settleGone: (identity) =>
+        Effect.sync(() => {
+          settled.push(identity);
+        }),
+      settleAbsent: () => Effect.void,
+    });
     const requests: string[] = [];
     const request = (request: EngineHttpRequest): Effect.Effect<EngineHttpResponse> => {
       requests.push(request.method);
@@ -68,13 +69,12 @@ const runRecheck = (input: {
         ctx: { providerId: ProviderId.make("test"), remediation: "Retry cleanup.", env: {} },
       },
       [input.target],
-    ).pipe(Effect.provide(state.layer));
-    const remaining = yield* readVolumeInitialization(state.service, input.target.key);
-    return { result, remaining, requests };
+    ).pipe(Effect.provide(state.layer), Effect.provideService(VolumeReceipts, receipts));
+    return { result, settled, requests };
   });
 
 test("a volume absent at the recheck retires its creation receipt without a skip", async () => {
-  const { result, remaining, requests } = await Effect.runPromise(
+  const { result, settled, requests } = await Effect.runPromise(
     runRecheck({ target: candidate(), inspectStatus: 404 }),
   );
 
@@ -82,29 +82,37 @@ test("a volume absent at the recheck retires its creation receipt without a skip
   expect(result.skipped).toEqual([]);
   expect(result.retired.has(name)).toBe(true);
   expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
-  expect(remaining).toBeNull();
+  expect(settled).toEqual([
+    {
+      coordinationKey: key,
+      nativeName: name,
+      generation,
+      ownerRoot,
+      origin: "created",
+    },
+  ]);
 });
 
 test("a volume with a different generation at the recheck is skipped and keeps its receipt", async () => {
-  const { result, remaining, requests } = await Effect.runPromise(
+  const { result, settled, requests } = await Effect.runPromise(
     runRecheck({ target: candidate(), inspectStatus: 200, inspectGeneration: "gen-2" }),
   );
 
   expect(requests).toEqual(["GET"]);
   expect(result.skipped).toEqual([{ appId, resource: name, reason: "volume changed after enumeration" }]);
   expect(result.retired.size).toBe(0);
-  expect(remaining?.identity.generation).toBe(generation);
+  expect(settled).toEqual([]);
 });
 
 test("a volume whose ownership no longer matches at the recheck is skipped and kept", async () => {
-  const { result, remaining, requests } = await Effect.runPromise(
+  const { result, settled, requests } = await Effect.runPromise(
     runRecheck({ target: candidate({ matches: () => false }), inspectStatus: 200 }),
   );
 
   expect(requests).toEqual(["GET"]);
   expect(result.skipped).toEqual([{ appId, resource: name, reason: "volume changed after enumeration" }]);
   expect(result.retired.size).toBe(0);
-  expect(remaining?.identity.generation).toBe(generation);
+  expect(settled).toEqual([]);
 });
 
 test("a shared cache gone at the recheck retires the same way as one whose delete returns not-found", async () => {
@@ -124,14 +132,22 @@ test("a shared cache gone at the recheck retires the same way as one whose delet
     retired: [...outcome.result.retired],
     skipped: outcome.result.skipped,
     volumesRemoved: outcome.result.volumesRemoved,
-    remaining: outcome.remaining,
+    settled: outcome.settled,
   });
   expect(summarized(removedAfterRecheck)).toEqual(summarized(absent));
   expect(summarized(absent)).toEqual({
     retired: [share.name],
     skipped: [],
     volumesRemoved: { data: 0, cache: 0 },
-    remaining: null,
+    settled: [
+      {
+        coordinationKey: share.key,
+        nativeName: share.name,
+        generation: share.generation,
+        ownerRoot: share.ownerRoot,
+        origin: "created",
+      },
+    ],
   });
   expect(absent.requests).toEqual(["GET"]);
   expect(removedAfterRecheck.requests).toEqual(["GET", "DELETE"]);

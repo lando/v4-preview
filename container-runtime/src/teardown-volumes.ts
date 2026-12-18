@@ -7,7 +7,7 @@ import {
   type PhysicalVolumeLockTier,
   noVolumesRemoved,
 } from "@lando/sdk/schema";
-import { type ProviderError, StateStore } from "@lando/sdk/services";
+import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
@@ -20,7 +20,6 @@ import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema, volumeCoordinationKey } from "./native-volume-identity.ts";
 import type { VolumeSelectorClass } from "./podman/volume-prune.ts";
 import { redactDetails, redactorFor } from "./redact.ts";
-import { retireDeletedVolumeReceipt } from "./teardown-volume-receipts.ts";
 import {
   removeExactVolume,
   teardownVolumeFailure,
@@ -180,6 +179,17 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   const skipped: SkippedVolume[] = [];
   if (snapshot.length === 0) return { volumesRemoved, retired, skipped };
   const state = yield* Effect.serviceOption(StateStore);
+  const receipts = yield* Effect.serviceOption(VolumeReceipts);
+  const settleGone = (candidate: VolumeDeletionCandidate) =>
+    Option.isSome(receipts)
+      ? receipts.value.settleGone({
+          coordinationKey: candidate.key,
+          nativeName: candidate.name,
+          generation: candidate.generation,
+          ownerRoot: candidate.ownerRoot,
+          origin: "created",
+        })
+      : Effect.void;
   const work = (candidates: ReadonlyArray<VolumeDeletionCandidate>) => {
     if (Option.isNone(state))
       return Effect.fail(
@@ -204,11 +214,11 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
                   case "removed":
                     volumesRemoved[candidate.volumeClass] += 1;
                     retired.add(candidate.name);
-                    yield* retireDeletedVolumeReceipt(state.value, candidate);
+                    yield* settleGone(candidate);
                     break;
                   case "absent":
                     retired.add(candidate.name);
-                    yield* retireDeletedVolumeReceipt(state.value, candidate);
+                    yield* settleGone(candidate);
                     break;
                   case "changed":
                     skipped.push(skippedVolume(candidate, "volume changed after enumeration"));

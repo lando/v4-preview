@@ -1,20 +1,29 @@
 export * from "@lando/state-store/testing";
 export { recordCreatedVolume } from "../lifecycle/volume-initialization.ts";
 
-import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { type RuntimeProviderShape, VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
+import { volumeReceiptsLayer } from "../lifecycle/volume-removal.ts";
 
 export const withTestVolumeLocks = (provider: RuntimeProviderShape): RuntimeProviderShape => {
-  const { layer } = makeTestStateStore();
+  const { layer: storeLayer } = makeTestStateStore();
+  const provideTestServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.serviceOption(VolumeReceipts).pipe(
+      Effect.flatMap((port) =>
+        effect.pipe(
+          Effect.provide(port._tag === "Some" ? storeLayer : Layer.merge(storeLayer, volumeReceiptsLayer)),
+        ),
+      ),
+    );
   const cleanup = provider.cleanupOwnedResources;
   return {
     ...provider,
-    bringDown: (target, options) => provider.bringDown(target, options).pipe(Effect.provide(layer)),
+    bringDown: (target, options) => provideTestServices(provider.bringDown(target, options)),
     ...(cleanup === undefined
       ? {}
       : {
-          cleanupOwnedResources: (root, options) => cleanup(root, options).pipe(Effect.provide(layer)),
+          cleanupOwnedResources: (root, options) => provideTestServices(cleanup(root, options)),
         }),
   };
 };

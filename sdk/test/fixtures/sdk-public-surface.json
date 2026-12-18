@@ -563,6 +563,10 @@
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
       "load:(root:AbsolutePath) => Effect.Effect<LoadScopedLandofile,UserLandofileError>"
+    ],
+    "VolumeReceipts": [
+      "settleAbsent:(volume:{ coordinationKey:string;nativeName:string;ownerRoot:AbsolutePath;}) => Effect.Effect<void>",
+      "settleGone:(identity:VolumeIdentity) => Effect.Effect<void>"
     ]
   },
   "subpathExports": {
@@ -2579,6 +2583,7 @@
       "UpdateService",
       "UrlScanner",
       "UserAppResolver",
+      "VolumeReceipts",
       "collectExecStream",
       "createCollectingStreamFrameSink",
       "drainExecStream",

@@ -11,7 +11,12 @@ import {
   type VolumeRemovalOutcome,
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
-import { type ProviderError, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import {
+  type ProviderError,
+  type RuntimeProviderShape,
+  StateStore,
+  VolumeReceipts,
+} from "@lando/sdk/services";
 import {
   readVolumeInitialization,
   volumeInitialization,
@@ -21,7 +26,7 @@ import {
   holdsVolumeLock,
   withPhysicalVolumeLocks,
 } from "@lando/state-store/volume-lock";
-import { Effect, Exit, Option } from "effect";
+import { Effect, Exit, Layer, Option } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { ActiveLocatedVolumes, rebindVolume } from "./volume-coordination.ts";
 import { sameVolumeLocation } from "./volume-location.ts";
@@ -69,6 +74,15 @@ export const settleAbsentVolume = Effect.fn("Lifecycle.settleAbsentVolume")(func
     return;
   yield* settleGoneVolume(recorded.identity);
 });
+
+/** The provider-side port that settles volume initialization receipts under its delete lock. */
+export const volumeReceiptsLayer = Layer.succeed(
+  VolumeReceipts,
+  VolumeReceipts.of({
+    settleGone: settleGoneVolume,
+    settleAbsent: settleAbsentVolume,
+  }),
+);
 
 type VolumeRemovalHolder = Extract<
   VolumeRemovalOutcome,

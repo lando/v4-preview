@@ -214,11 +214,11 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
       }),
     forget: (containerId: string) => mounted.delete(containerId),
     purge: (app: AppPlan["id"]) => {
-      let removed = 0;
+      const removed: VolumeIdentity[] = [];
       for (const [key, volume] of volumes) {
         if (volume.info.ref.app !== app) continue;
         volumes.delete(key);
-        removed += 1;
+        removed.push(volume.info.identity);
       }
       return removed;
     },

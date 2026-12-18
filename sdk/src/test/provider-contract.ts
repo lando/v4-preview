@@ -7,6 +7,7 @@ import { mapFailures } from "../command-result/failure.ts";
 
 import {
   AbsolutePath,
+  AppId,
   type AppPlan,
   type BringDownOutcome,
   ComposePreservedPathKey,
@@ -16,10 +17,11 @@ import {
   PortablePath,
   ProviderCapabilities,
   ProviderId,
+  type VolumeIdentity,
   type VolumeRef,
   planDataId,
 } from "../schema/index.ts";
-import type { RuntimeProviderShape } from "../services/index.ts";
+import { type RuntimeProviderShape, VolumeReceipts } from "../services/index.ts";
 import { ProviderStatus } from "../services/provider.ts";
 import {
   type ContractFailure,
@@ -450,7 +452,10 @@ export const runProviderContract = Effect.fnUntraced(function* (
     testAppPlan,
     store === undefined ? undefined : { app: planDataId(testAppPlan), store },
   );
-  if (store !== undefined) yield* checkExactVolumeRemoval(provider, store);
+  if (store !== undefined) {
+    yield* checkExactVolumeRemoval(provider, store);
+    yield* checkVolumeReceiptSettlement(provider, testAppPlan, store);
+  }
 
   const declaresConfigs =
     (provider.capabilities.composeProjectFields?.supported.includes("configs") ?? false) &&
@@ -733,6 +738,79 @@ const checkExactVolumeRemoval = Effect.fnUntraced(function* (
     "a removed volume is no longer listed",
     after,
   );
+});
+
+/** A recording VolumeReceipts proves bring-down retires exactly the volume generation it removed. */
+const checkVolumeReceiptSettlement = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  plan: AppPlan,
+  storeName: string,
+): Effect.fn.Return<void, ContractFailure> {
+  const appId = AppId.make(`lando-contract-receipts-${randomUUID()}`);
+  const receiptPlan = { ...plan, id: appId, name: String(appId), slug: String(appId) };
+  const settled: VolumeIdentity[] = [];
+  const receipts = VolumeReceipts.of({
+    settleGone: (identity) => Effect.sync(() => void settled.push(identity)),
+    settleAbsent: () => Effect.void,
+  });
+  yield* Effect.scoped(provider.apply(receiptPlan, { reconcile: true })).pipe(
+    providerContractStep("apply creates the contract volume for receipt settlement"),
+  );
+  yield* waitForProviderFixture(provider, { app: appId, service: TEST_SERVICE_NAME, plan: receiptPlan });
+  const listed = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves before receipt settlement"));
+  const expected = listed.find((candidate) => candidate.identity?.generation !== undefined)?.identity;
+  yield* requireContract(
+    expected !== undefined,
+    "listVolumes reports the contract volume before receipt settlement",
+    listed,
+  );
+  yield* provider
+    .bringDown({ app: appId }, { containers: "remove", volumes: true })
+    .pipe(
+      Effect.provideService(VolumeReceipts, receipts),
+      providerContractStep("bringDown removes the contract volume with receipt settlement"),
+    );
+  yield* requireContract(
+    settled.length === 1,
+    "bringDown with volumes retires exactly one volume receipt",
+    settled,
+  );
+  const [first] = settled;
+  yield* requireContract(
+    expected !== undefined &&
+      first !== undefined &&
+      first.coordinationKey === expected.coordinationKey &&
+      first.nativeName === expected.nativeName &&
+      first.generation === expected.generation &&
+      first.ownerRoot === expected.ownerRoot,
+    "bringDown retires the removed volume's identity",
+    { expected, settled },
+  );
+  yield* Effect.scoped(provider.apply(receiptPlan, { reconcile: true })).pipe(
+    providerContractStep("apply recreates the contract volume for volume-preserving bring-down"),
+  );
+  yield* waitForProviderFixture(provider, { app: appId, service: TEST_SERVICE_NAME, plan: receiptPlan });
+  const recreated = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves the recreated contract volume"));
+  yield* provider
+    .bringDown({ app: appId }, { containers: "remove", volumes: false })
+    .pipe(
+      Effect.provideService(VolumeReceipts, receipts),
+      providerContractStep("bringDown without volumes keeps the contract volume without settling"),
+    );
+  yield* requireContract(
+    settled.length === 1,
+    "bringDown with volumes false does not settle a volume receipt",
+    settled,
+  );
+  const remaining = recreated.find((candidate) => candidate.identity?.generation !== undefined);
+  if (remaining?.identity !== undefined)
+    yield* provider
+      .removeVolume(remaining.ref, remaining.identity.generation)
+      .pipe(providerContractStep("removeVolume cleans up the contract receipt volume"));
 });
 
 const receiptFor = (outcome: BringDownOutcome) =>
