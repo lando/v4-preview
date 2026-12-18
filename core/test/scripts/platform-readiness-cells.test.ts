@@ -25,8 +25,8 @@ describe("platform readiness cells", () => {
   test("pins PLATFORM_READINESS_CELLS metadata", () => {
     // Given: the platform readiness cell table.
     // When: the exported rows are read.
-    // Then: exactly six cells with locked id, provider, bundleKey, bundleMode, cadence, and runsOn.
-    expect(PLATFORM_READINESS_CELLS).toHaveLength(6);
+    // Then: exactly the Linux x64 and Linux arm64 cells with locked id, provider, bundleKey, bundleMode, cadence, and runsOn.
+    expect(PLATFORM_READINESS_CELLS).toHaveLength(2);
     expect(PLATFORM_READINESS_CELLS).toEqual([
       {
         id: "linux-x64",
@@ -43,38 +43,6 @@ describe("platform readiness cells", () => {
         bundleMode: "current-commit",
         cadence: "evidence",
         runsOn: "ubuntu-24.04-arm",
-      },
-      {
-        id: "darwin-arm64",
-        provider: "lando",
-        bundleKey: "darwin-arm64",
-        bundleMode: "published",
-        cadence: "evidence",
-        runsOn: ["self-hosted", "lando-virt", "macOS", "ARM64"],
-      },
-      {
-        id: "darwin-x64",
-        provider: "docker",
-        bundleKey: "none",
-        bundleMode: "none",
-        cadence: "evidence",
-        runsOn: ["self-hosted", "lando-virt", "macOS", "X64"],
-      },
-      {
-        id: "windows-x64",
-        provider: "lando",
-        bundleKey: "win32-x64",
-        bundleMode: "current-commit",
-        cadence: "evidence",
-        runsOn: ["self-hosted", "lando-virt", "Windows", "X64"],
-      },
-      {
-        id: "windows-arm64",
-        provider: "lando",
-        bundleKey: "win32-arm64",
-        bundleMode: "current-commit",
-        cadence: "evidence",
-        runsOn: ["self-hosted", "lando-virt", "Windows", "ARM64"],
       },
     ]);
   });

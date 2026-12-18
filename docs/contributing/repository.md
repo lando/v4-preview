@@ -241,8 +241,9 @@ The `dev` channel ships unsigned `4.0.0-dev.N` artifacts. The manual signed
 pipeline in the [release runbook](./release.md) is a separate release path.
 
 Compiling six binaries is not release acceptance: the
-[platform criteria](./ci.md#platform-acceptance) require live setup, doctor,
-and canonical Drupal and Rails journeys across all six targets.
+[platform criteria](./ci.md#platform-acceptance) currently require live setup, doctor,
+and canonical Drupal and Rails journeys on Linux x64 and Linux arm64 only.
+macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
 The public Rails recipe uses an executable `README.mdx` in `recipes/rails/`.
 Extend its existing built-in implementation rather than adding a duplicate recipe.

@@ -23,10 +23,11 @@ test.each(["drupal-journey", "rails-journey", "platform-readiness", "workflow-pe
     expect(Object.keys(workflow.on)).not.toContain("pull_request");
     expect(Object.keys(workflow.on)).toContain("workflow_dispatch");
     const readiness = name === "platform-readiness";
-    const evidenceJobs = Object.entries(workflow.jobs).filter(([id, job]) =>
-      readiness ? id.startsWith("platform-readiness-") : job["runs-on"].includes("self-hosted"),
-    );
-    if (name !== "workflow-performance") expect(evidenceJobs).toHaveLength(readiness ? 6 : 4);
+    const evidenceJobs =
+      name === "workflow-performance"
+        ? []
+        : Object.entries(workflow.jobs).filter(([id]) => id.startsWith(`${name}-`));
+    if (name !== "workflow-performance") expect(evidenceJobs).toHaveLength(2);
     for (const [id, job] of evidenceJobs) {
       expect(job.if).toBeDefined();
       const evaluate = new Function("github", `return ${job.if}`);
