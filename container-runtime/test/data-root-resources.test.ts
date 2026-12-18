@@ -65,6 +65,7 @@ describe("makeDataRootResources", () => {
         app: "a",
         service: "web",
         running: true,
+        state: "running",
       },
       { kind: "network", id: "n1", name: "lando-net", dataRoot: "/roots/a" },
     ]);

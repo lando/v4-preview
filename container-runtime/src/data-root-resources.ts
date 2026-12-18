@@ -20,7 +20,7 @@ import { APP_LABEL, SERVICE_LABEL } from "./labels.ts";
 import { decodeNativeObservation } from "./native-ownership.ts";
 
 export type EngineDataRootResource =
-  | (DataRootResource & { readonly kind: "container" })
+  | (DataRootResource & { readonly kind: "container"; readonly state?: string })
   | (DataRootResource & { readonly kind: "network" })
   | (Omit<DataRootResource, "kind"> & { readonly kind: "volume" });
 
@@ -82,10 +82,19 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
   const send = (input: EngineHttpRequest): Effect.Effect<EngineHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
     api.request === undefined ? Effect.fail(unavailable(ctx, LIST_OPERATION)) : api.request(input);
 
-  const list = (kinds: ReadonlyArray<EngineDataRootResource["kind"]>) =>
+  const list = (
+    kinds: ReadonlyArray<EngineDataRootResource["kind"]>,
+    options?: { readonly dataRoot?: string },
+  ) =>
     Effect.gen(function* () {
       if (api.request === undefined) return yield* Effect.fail(unavailable(ctx, LIST_OPERATION));
-      const filters = encodeEngineFilters({ label: [LANDO_DATA_ROOT_LABEL] });
+      const filters = encodeEngineFilters({
+        label: [
+          options?.dataRoot === undefined
+            ? LANDO_DATA_ROOT_LABEL
+            : `${LANDO_DATA_ROOT_LABEL}=${options.dataRoot}`,
+        ],
+      });
       const wanted = new Set(kinds);
       const resources: EngineDataRootResource[] = [];
       const read = (kind: "container" | "network" | "volume") =>
@@ -119,6 +128,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
             ...(row.Labels?.[APP_LABEL] === undefined ? {} : { app: row.Labels[APP_LABEL] }),
             ...(row.Labels?.[SERVICE_LABEL] === undefined ? {} : { service: row.Labels[SERVICE_LABEL] }),
             running: row.State === "running",
+            ...(row.State === undefined ? {} : { state: row.State }),
           });
         }
       }
