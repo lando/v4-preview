@@ -172,7 +172,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
   /** Runs inside the uninterruptible section immediately before the provider delete is dispatched. */
   readonly onAttempt?: (ref: VolumeRef) => Effect.Effect<void>;
   /** The provider answered and nothing was deleted; withdraw the recorded attempt. */
-  readonly onNotDeleted?: (ref: VolumeRef, why: "in-use" | "absent") => Effect.Effect<void>;
+  readonly onNotDeleted?: (ref: VolumeRef, why: "in-use" | "absent" | "changed") => Effect.Effect<void>;
   readonly recordRemoval: (ref: VolumeRef) => Effect.Effect<void>;
   readonly body: Effect.Effect<A, E, R>;
 }): Effect.fn.Return<A, E | ProviderError, R> {
@@ -289,6 +289,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
             yield* input.onNotDeleted?.(volume.ref, "in-use") ?? Effect.void;
             return yield* Effect.fail(volumeInUseFailure(provider.id, volume.ref, exit.value.holders));
           case "changed":
+            yield* input.onNotDeleted?.(volume.ref, "changed") ?? Effect.void;
             return yield* Effect.fail(
               removalFailure(provider.id, volume.ref, "changed since it was proven."),
             );

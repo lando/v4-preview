@@ -1111,7 +1111,7 @@ describe("held volume removal", () => {
     ).toBeNull();
   });
 
-  test("a delete answered changed fails without recording or settling", async () => {
+  test("a delete answered changed withdraws the attempt and fails without recording or settling", async () => {
     const { provider: memory, tracked, generations } = await populated(["alpha"]);
     const stateStore = await liveStore();
     const located = await Effect.runPromise(memory.locateVolume(refFor("alpha")));
@@ -1122,6 +1122,7 @@ describe("held volume removal", () => {
       ),
     );
     const recorded: string[] = [];
+    const notDeleted: Array<[string, string]> = [];
     const provider = { ...memory, removeVolume: () => Effect.succeed({ outcome: "changed" as const }) };
     const result = await Effect.runPromise(
       withPlanVolumeCoordination({
@@ -1133,6 +1134,10 @@ describe("held volume removal", () => {
             provider,
             volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
             beforeRemove: () => Effect.void,
+            onNotDeleted: (ref, why) =>
+              Effect.sync(() => {
+                notDeleted.push([ref.store, why]);
+              }),
             recordRemoval: (ref) =>
               Effect.sync(() => {
                 recorded.push(ref.store);
@@ -1149,6 +1154,7 @@ describe("held volume removal", () => {
       message: "Storage of alpha: changed since it was proven.",
     });
     expect(recorded).toEqual([]);
+    expect(notDeleted).toEqual([["alpha", "changed"]]);
     expect(
       await Effect.runPromise(readVolumeInitialization(stateStore, located.identity.coordinationKey)),
     ).not.toBeNull();
