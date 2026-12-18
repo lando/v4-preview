@@ -127,8 +127,9 @@ test("a server error mentioning 'in use' does not establish that deletion was re
     Effect.flip(plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation)),
   );
   expect(failure).toMatchObject({
-    _tag: "ProviderUnavailableError",
+    _tag: "VolumeOperationError",
     operation: "removeVolume",
+    store: "data",
     details: { name: "data", status: 500, body: "volume is in use" },
   });
   expect(failure).not.toHaveProperty("inUseBy");

@@ -1337,8 +1337,9 @@ describe("provider data plane", () => {
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") return;
     expect(result.failure).toMatchObject({
-      _tag: "ProviderUnavailableError",
+      _tag: "VolumeOperationError",
       operation: "removeVolume",
+      store: "data",
       details: { name: "data", status: 500, body },
     });
     expect(result.failure).not.toHaveProperty("inUseBy");

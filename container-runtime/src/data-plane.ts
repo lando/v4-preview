@@ -63,7 +63,7 @@ import {
   observeMountedVolume,
   resolveNativeVolumeIdentity,
 } from "./volume-observation.ts";
-import { removeExactVolume } from "./volume-removal.ts";
+import { removeExactVolume, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
 import { VOLUME_WITNESS_MOUNT } from "./volume-witness-helper.ts";
 
 export {
@@ -2155,6 +2155,19 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       )) satisfies RuntimeProviderShape["listVolumes"],
     removeVolume: ((ref, expectedGeneration) => {
       const volume = volumeName(ref.store);
+      const removalError = (error: ProviderError): ProviderError => {
+        if (!(error instanceof ProviderUnavailableError)) return error;
+        const http = volumeRemovalHttpFailureOf(error);
+        if (http === undefined) return error;
+        return new VolumeOperationError({
+          providerId: options.redactor.redactString(options.providerId),
+          operation: "removeVolume",
+          store: options.redactor.redactString(ref.store),
+          message: options.redactor.redactString(error.message),
+          remediation: options.redactor.redactString(error.remediation),
+          details: redactDetails({ name: http.name, status: http.status, body: http.body }, options.redactor),
+        });
+      };
       return removeExactVolume(
         {
           request: (input) => request(options, "removeVolume", input),
@@ -2168,6 +2181,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           reclaimStaleHolders: true,
         },
       ).pipe(
+        mapFailures(removalError),
         Effect.map(
           (outcome): VolumeRemovalOutcome =>
             outcome.outcome === "in-use"
