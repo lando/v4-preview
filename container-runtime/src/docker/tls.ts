@@ -210,8 +210,30 @@ const tlsFailureIn = (cause: unknown): DockerTlsFailure | undefined => {
 
 const tlsFailureText = (
   reason: DockerTlsFailureReason,
-  directory: string,
+  directory: string | undefined,
 ): { readonly message: string; readonly remediation: string } => {
+  if (directory === undefined) {
+    // Plain https:// with no TLS material: verified against the system CA roots, no client cert.
+    const fix =
+      "Set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), then retry.";
+    switch (reason) {
+      case "server-certificate":
+        return {
+          message: "The Docker engine's TLS certificate did not verify against the system CA roots.",
+          remediation: `If the engine uses a private CA, ${fix.charAt(0).toLowerCase()}${fix.slice(1)}`,
+        };
+      case "client-certificate":
+        return {
+          message: "The Docker engine refused the connection's client certificate, and none was presented.",
+          remediation: fix,
+        };
+      default:
+        return {
+          message: "The TLS connection to the Docker engine closed before the engine answered.",
+          remediation: `Check that the endpoint is the engine's TLS port (2376 by default). If the engine requires a client certificate or a private CA, ${fix.charAt(0).toLowerCase()}${fix.slice(1)}`,
+        };
+    }
+  }
   const check =
     "`docker version` with the same DOCKER_HOST and DOCKER_CERT_PATH, or the same Docker context, checks the same files.";
   switch (reason) {
@@ -241,13 +263,13 @@ const tlsFailureText = (
 /** A TLS failure as one that names the files to fix; its cause holds only the reason and code. */
 export const dockerTlsFailure = (
   ctx: ProviderErrorContext,
-  tls: DockerTlsMaterial,
+  tls: DockerTlsMaterial | undefined,
   request: EngineHttpRequest,
   cause: unknown,
 ): ProviderUnavailableError | undefined => {
   const failure = tlsFailureIn(cause);
   if (failure === undefined) return undefined;
-  const text = tlsFailureText(failure.reason, tls.directory);
+  const text = tlsFailureText(failure.reason, tls?.directory);
   return new ProviderUnavailableError({
     providerId: ctx.providerId,
     operation: "docker-api",

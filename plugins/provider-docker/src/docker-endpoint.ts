@@ -53,6 +53,7 @@ export class UnsupportedDockerEndpointError extends Schema.TaggedError<Unsupport
   {
     source: Schema.Union([
       Schema.Struct({ kind: Schema.Literal("DOCKER_HOST") }),
+      Schema.Struct({ kind: Schema.Literal("option") }),
       Schema.Struct({ kind: Schema.Literal("context"), name: Schema.String }),
     ]),
     reason: UnsupportedDockerEndpointReason,
@@ -64,14 +65,21 @@ export class UnsupportedDockerEndpointError extends Schema.TaggedError<Unsupport
 /** Flat, agent-readable fields naming what selected an unusable endpoint. */
 export const unsupportedEndpointDetails = (
   error: UnsupportedDockerEndpointError,
-): { readonly source: "DOCKER_HOST" } | { readonly source: "context"; readonly contextName: string } =>
+):
+  | { readonly source: "DOCKER_HOST" }
+  | { readonly source: "option" }
+  | { readonly source: "context"; readonly contextName: string } =>
   error.source.kind === "context"
     ? { source: "context", contextName: error.source.name }
-    : { source: "DOCKER_HOST" };
+    : { source: error.source.kind };
 
 /** How a person names what selected an unusable endpoint, without repeating the endpoint. */
 export const endpointLabel = (error: UnsupportedDockerEndpointError): string =>
-  error.source.kind === "context" ? `Docker context "${error.source.name}"` : "DOCKER_HOST";
+  error.source.kind === "context"
+    ? `Docker context "${error.source.name}"`
+    : error.source.kind === "option"
+      ? "the docker provider option"
+      : "DOCKER_HOST";
 
 interface SelectedContext {
   readonly name: string;
@@ -140,7 +148,13 @@ const selectedContext = (configDir: string | undefined, env: Env): SelectedConte
   return name === undefined ? undefined : { name, selectedBy: "config" };
 };
 
-const isSocketHost = (host: string): boolean => host.startsWith("unix://") || host.startsWith("npipe://");
+/** URL schemes are case-insensitive; policy must see the same scheme the client dials. */
+const schemeOf = (host: string): string | undefined =>
+  /^([a-z][a-z0-9+.-]*):\/\//iu.exec(host)?.[1]?.toLowerCase();
+
+const isSocketHost = (host: string): boolean => schemeOf(host) === "unix" || schemeOf(host) === "npipe";
+
+const NETWORK_SCHEMES = new Set(["tcp", "http", "https"]);
 
 const PIPE_PREFIX = "\\\\.\\pipe\\";
 
@@ -151,10 +165,12 @@ const PIPE_PREFIX = "\\\\.\\pipe\\";
  */
 const canonicalHost = (host: string): string => {
   if (host.startsWith("/")) return `unix://${host}`;
-  const windowsPath = host.startsWith("npipe:") ? normalizeNamedPipePath(host) : host;
+  const scheme = schemeOf(host);
+  const lowered = scheme === undefined ? host : `${scheme}://${host.slice(host.indexOf("://") + 3)}`;
+  const windowsPath = lowered.startsWith("npipe:") ? normalizeNamedPipePath(lowered) : lowered;
   return windowsPath.startsWith(PIPE_PREFIX)
     ? `npipe://./pipe/${windowsPath.slice(PIPE_PREFIX.length).replaceAll("\\", "/")}`
-    : host;
+    : windowsPath;
 };
 
 const unsupportedMessage = (name: string, reason: UnsupportedContextReason, host: string): string => {
@@ -212,9 +228,11 @@ const contextTlsFiles = (context: SelectedContext, problem: string): Unsupported
     remediation: `Run ${contextUpdate(context.name, false)} with the engine's CA and this client's certificate and key, then retry.`,
   });
 
-const dockerHostSkipsTlsVerify = () =>
+type HostSource = { readonly kind: "DOCKER_HOST" } | { readonly kind: "option" };
+
+const dockerHostSkipsTlsVerify = (source: HostSource) =>
   new UnsupportedDockerEndpointError({
-    source: { kind: "DOCKER_HOST" },
+    source,
     reason: "skip-tls-verify",
     message:
       "DOCKER_TLS asks for TLS without verifying the engine's certificate, and the docker provider always verifies it.",
@@ -222,11 +240,11 @@ const dockerHostSkipsTlsVerify = () =>
       "Set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), then retry.",
   });
 
-const dockerHostTlsFiles = (problem: string) =>
+const dockerHostTlsFiles = (source: HostSource, problem: string) =>
   new UnsupportedDockerEndpointError({
-    source: { kind: "DOCKER_HOST" },
+    source,
     reason: "tls-files",
-    message: `DOCKER_HOST asks for TLS (DOCKER_TLS_VERIFY is set), but ${problem}.`,
+    message: `${source.kind === "option" ? "The docker provider option" : "DOCKER_HOST"} asks for TLS (DOCKER_TLS_VERIFY is set), but ${problem}.`,
     remediation:
       "Set DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), the files `docker --tlsverify` uses, then retry.",
   });
@@ -267,42 +285,68 @@ const readContextEndpoint = (
   if (isSocketHost(host)) {
     return Result.succeed({ host: canonicalHost(host), source, transport: PLAIN_DOCKER_TRANSPORT });
   }
-  if (!host.startsWith("tcp://") && !host.startsWith("http://") && !host.startsWith("https://")) {
+  const scheme = schemeOf(host);
+  if (scheme === undefined || !NETWORK_SCHEMES.has(scheme)) {
     return Result.fail(unsupportedContext(context, "unsupported-endpoint", host));
   }
+  const canonical = canonicalHost(host);
   if (endpoint.SkipTLSVerify === true) return Result.fail(contextSkipsTlsVerify(context));
   // TLS files live beside the metadata store, never in meta.json, and apply only to TCP endpoints.
   const tlsDir = join(configDir, "contexts", "tls", digest, "docker");
   const storeHasFiles = contextUsesTlsFiles(tlsDir);
   if (Result.isFailure(storeHasFiles)) return Result.fail(contextTlsFiles(context, storeHasFiles.failure));
-  if (!host.startsWith("https://") && !storeHasFiles.success) {
-    return Result.succeed({ host, source, transport: PLAIN_DOCKER_TRANSPORT });
+  if (scheme !== "https" && !storeHasFiles.success) {
+    return Result.succeed({ host: canonical, source, transport: PLAIN_DOCKER_TRANSPORT });
   }
   return Result.match(readDockerTlsMaterial(tlsDir), {
-    onSuccess: (material) => Result.succeed({ host, source, transport: tlsTransport(material) }),
+    onSuccess: (material) => Result.succeed({ host: canonical, source, transport: tlsTransport(material) }),
     onFailure: (problem) => Result.fail(contextTlsFiles(context, problem)),
   });
 };
 
-/** The Docker CLI's TLS for a TCP `DOCKER_HOST`: files from `DOCKER_CERT_PATH`, else the config dir. */
+/**
+ * The Docker CLI's TLS for a network `DOCKER_HOST` (`tcp://`, `http://`, `https://`): files from
+ * `DOCKER_CERT_PATH`, else the config dir. The scheme never downgrades the request: `http://` with
+ * `DOCKER_TLS_VERIFY` connects over verified TLS, and `https://` with `DOCKER_TLS` alone is refused
+ * rather than connected unverified. An `https://` host with neither variable stays plain transport,
+ * which the client still verifies against the system CA roots.
+ */
 const dockerHostTls = (
   platform: HostPlatform,
   env: Env,
+  source: HostSource,
 ): Result.Result<DockerTransport, UnsupportedDockerEndpointError> => {
   // The Docker CLI verifies whenever DOCKER_TLS_VERIFY is set, even to "0".
   if (!isSet(env.DOCKER_TLS_VERIFY)) {
     return isSet(env.DOCKER_TLS)
-      ? Result.fail(dockerHostSkipsTlsVerify())
+      ? Result.fail(dockerHostSkipsTlsVerify(source))
       : Result.succeed(PLAIN_DOCKER_TRANSPORT);
   }
   const certPath = env.DOCKER_CERT_PATH;
   const directory = isSet(certPath) ? certPath : dockerConfigDir(platform, env);
   if (directory === undefined) {
-    return Result.fail(dockerHostTlsFiles("neither DOCKER_CERT_PATH nor a home directory is set"));
+    return Result.fail(dockerHostTlsFiles(source, "neither DOCKER_CERT_PATH nor a home directory is set"));
   }
   return Result.match(readDockerTlsMaterial(directory), {
     onSuccess: (material) => Result.succeed(tlsTransport(material)),
-    onFailure: (problem) => Result.fail(dockerHostTlsFiles(problem)),
+    onFailure: (problem) => Result.fail(dockerHostTlsFiles(source, problem)),
+  });
+};
+
+const unsupportedHost = (source: HostSource, host: string): UnsupportedDockerEndpointError => {
+  const scheme = schemeOf(host);
+  const label = source.kind === "option" ? "The docker provider option" : "DOCKER_HOST";
+  return new UnsupportedDockerEndpointError({
+    source,
+    reason: "unsupported-endpoint",
+    message:
+      scheme === undefined
+        ? `${label} has an endpoint the docker provider cannot parse.`
+        : `${label} uses the ${scheme}:// scheme, which the docker provider cannot connect to.`,
+    remediation:
+      source.kind === "option"
+        ? "Pass a local socket path or a tcp://, http://, or https:// endpoint, then retry."
+        : "Set DOCKER_HOST to the engine socket or a tcp://, http://, or https:// endpoint, then retry.",
   });
 };
 
@@ -317,7 +361,22 @@ export const resolveDockerHost = (
   const { env, platform } = options;
   const resolved = (host: string, source: DockerEndpointSource) =>
     Result.succeed({ host: canonicalHost(host), source, transport: PLAIN_DOCKER_TRANSPORT });
-  if (options.dockerHost !== undefined) return resolved(options.dockerHost, { kind: "option" });
+  const fromHost = (
+    host: string,
+    source: HostSource,
+  ): Result.Result<DockerEndpoint, UnsupportedDockerEndpointError> => {
+    const scheme = schemeOf(host);
+    if (scheme !== undefined && NETWORK_SCHEMES.has(scheme)) {
+      return Result.map(dockerHostTls(platform, env, source), (transport) => ({
+        host: canonicalHost(host),
+        source,
+        transport,
+      }));
+    }
+    if (scheme === undefined || isSocketHost(host)) return resolved(host, source);
+    return Result.fail(unsupportedHost(source, host));
+  };
+  if (options.dockerHost !== undefined) return fromHost(options.dockerHost, { kind: "option" });
   const family = hostPlatformFamily(platform);
   const windowsTestSocket = nonEmpty(env.LANDO_TEST_WINDOWS_DOCKER_SOCKET);
   if (family === "win32" && windowsTestSocket !== undefined) {
@@ -326,11 +385,7 @@ export const resolveDockerHost = (
   const testSocket = nonEmpty(env.LANDO_TEST_DOCKER_SOCKET);
   if (testSocket !== undefined) return resolved(testSocket, { kind: "LANDO_TEST_DOCKER_SOCKET" });
   const dockerHost = nonEmpty(env.DOCKER_HOST);
-  if (dockerHost !== undefined) {
-    const source = { kind: "DOCKER_HOST" } as const;
-    if (!dockerHost.startsWith("tcp://")) return resolved(dockerHost, source);
-    return Result.map(dockerHostTls(platform, env), (transport) => ({ host: dockerHost, source, transport }));
-  }
+  if (dockerHost !== undefined) return fromHost(dockerHost, { kind: "DOCKER_HOST" });
   const home = nonEmpty(env.HOME);
   if (family === "linux" && home !== undefined && env.LANDO_DOCKER_DESKTOP === "1") {
     return resolved(`${home}/.docker/desktop/docker.sock`, { kind: "LANDO_DOCKER_DESKTOP" });
