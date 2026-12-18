@@ -1,4 +1,5 @@
 import type { observeTlsPeer } from "@lando/http-client/tls-peer";
+import type { DataRootState } from "@lando/container-runtime/data-root-state";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { PortNumber, PublicationObservation, ServiceName, StartedService } from "@lando/sdk/schema";
 import type {
@@ -63,8 +64,6 @@ export interface ProxyGlobalApp {
 }
 
 export type { GlobalPublishEngine as PublishEngine } from "@lando/sdk/services";
-
-export type DataRootState = "present" | "missing" | "unknown";
 
 export interface ContainerPortHolder {
   readonly port: number;

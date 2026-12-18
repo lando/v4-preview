@@ -2,6 +2,7 @@ import {
   observeAppliedGlobalService,
   resolveAppliedGlobalPlan,
 } from "@lando/container-runtime/applied-global-service";
+import { type DataRootState, dataRootStateOf, isLocalEngineEndpoint } from "@lando/container-runtime/data-root-state";
 import { redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -41,7 +42,6 @@ import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
 import {
   bestEffortInspection,
   containerPublishCandidates,
-  dataRootStateOf,
 } from "./port-acquisition-holders.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
 import {
@@ -73,7 +73,6 @@ import {
 } from "./proxy-setup.ts";
 import type {
   ContainerPortHolder,
-  DataRootState,
   PublishPortHolderReadInput,
   TraefikProxyDependencies,
   TraefikRouterLists,
@@ -636,12 +635,7 @@ export const layer = (stateStore: PluginStateStore) =>
                       bindAddress: input.bindAddress,
                     });
                     const endpoint = provider.engineIdentity?.endpoint;
-                    const localFilesystemEngine =
-                      endpoint !== undefined &&
-                      (endpoint.startsWith("/") ||
-                        endpoint.startsWith("unix:///") ||
-                        endpoint.startsWith("\\\\.\\pipe\\") ||
-                        /^npipe:\/\/\/{0,2}\.\/pipe\//u.test(endpoint));
+                    const localFilesystemEngine = isLocalEngineEndpoint(endpoint);
                     const states = new Map<string, DataRootState>();
                     const holders: Array<ContainerPortHolder> = [];
                     for (const candidate of candidates) {

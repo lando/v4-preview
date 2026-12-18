@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RouterPortsExhausted } from "@lando/sdk/errors";
@@ -9,11 +9,7 @@ import { Cause, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { enrichRouterPortsExhausted } from "../src/exhausted-port-holders.ts";
 import type { BindOutcome, EngineVerdict } from "../src/port-acquisition.ts";
-import {
-  bindAddressesOverlap,
-  containerPublishCandidates,
-  dataRootStateOf,
-} from "../src/port-acquisition-holders.ts";
+import { bindAddressesOverlap, containerPublishCandidates } from "../src/port-acquisition-holders.ts";
 import { withPortFailureReasons } from "../src/port-acquisition-types.ts";
 import type { ProcWalk } from "../src/proc-walk.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
@@ -214,29 +210,6 @@ describe("withPortFailureReasons", () => {
       { port: 80, scheme: "http", reason: "engine-refused", engineVerdict: "occupied" },
       { port: 8080, scheme: "http", reason: "unknown" },
     ]);
-  });
-});
-
-describe("dataRootStateOf", () => {
-  test("proves present, missing, malformed, and non-directory roots truthfully", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-holder-root-"));
-    try {
-      const dataRoot = join(root, "data");
-      await mkdir(dataRoot);
-      const file = join(root, "file");
-      await writeFile(file, "x");
-      expect(await Effect.runPromise(dataRootStateOf(dataRoot, "linux"))).toBe("present");
-      expect(await Effect.runPromise(dataRootStateOf(join(root, "missing"), "linux"))).toBe("missing");
-      expect(await Effect.runPromise(dataRootStateOf(join(file, "child"), "linux"))).toBe("missing");
-      expect(await Effect.runPromise(dataRootStateOf(file, "linux"))).toBe("unknown");
-      expect(await Effect.runPromise(dataRootStateOf("relative/root", "linux"))).toBe("unknown");
-      expect(await Effect.runPromise(dataRootStateOf("//server/share", "linux"))).toBe("unknown");
-      expect(await Effect.runPromise(dataRootStateOf("C:\\lando", "linux"))).toBe("unknown");
-      expect(await Effect.runPromise(dataRootStateOf("\\server\\share", "win32"))).toBe("unknown");
-      expect(await Effect.runPromise(dataRootStateOf(undefined, "linux"))).toBe("unknown");
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   });
 });
 

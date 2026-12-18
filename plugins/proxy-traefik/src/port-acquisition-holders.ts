@@ -1,9 +1,7 @@
-import { stat } from "node:fs/promises";
 import { isIP } from "node:net";
-import { isAbsolute as hostAbsolute, posix, win32 } from "node:path";
-import { errnoCode } from "@lando/sdk/errors";
 import { LANDO_DATA_ROOT_LABEL, canonicalBindAddress } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { type DataRootState, dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import { Cause, Effect, Exit } from "effect";
 
 import {
@@ -18,7 +16,7 @@ import type { BindOutcome } from "./port-acquisition.ts";
 import { type OccupancyHolderKind, classifyOccupancyHolder } from "./preferred-host-ports-holders.ts";
 import { identifyAnyPortHolder, systemdUnitForPid } from "./preferred-host-ports-linux.ts";
 import type { ListenTarget, ProcWalk } from "./proc-walk.ts";
-import type { ContainerPortHolder, DataRootState, ProxyPaths } from "./proxy-types.ts";
+import type { ContainerPortHolder, ProxyPaths } from "./proxy-types.ts";
 import {
   isLandoSocketProxyUnit,
   isMarkedSocketProxyUnit,
@@ -95,34 +93,6 @@ const bestEffortPromise = <A>(run: () => Promise<A>): Effect.Effect<A | undefine
       catch: (error) => error,
     }),
   );
-
-const cleanAbsolutePath = (value: string, platform: ProxyPaths["platform"]): boolean => {
-  if (value.length === 0 || value.includes("\0") || !hostAbsolute(value)) return false;
-  if (/^[\\/]{2}/u.test(value)) return false;
-  if (value.split(/[\\/]/u).some((segment) => segment === "." || segment === "..")) return false;
-  return platform === "win32"
-    ? /^[A-Za-z]:[\\/]/u.test(value) && win32.isAbsolute(value)
-    : posix.isAbsolute(value) && value.startsWith("/");
-};
-
-// Classifies a recorded Lando data root as present, missing, or unknown. Only verified `ENOENT`
-// or `ENOTDIR` on a clean local absolute path proves `missing`; malformed, non-local, or
-// inaccessible paths stay `unknown`.
-export const dataRootStateOf = (
-  dataRoot: string | undefined,
-  platform: ProxyPaths["platform"],
-): Effect.Effect<DataRootState> => {
-  if (dataRoot === undefined || !cleanAbsolutePath(dataRoot, platform)) return Effect.succeed("unknown");
-  return Effect.tryPromise({
-    try: async () => (await stat(dataRoot)).isDirectory(),
-    catch: (error) => errnoCode(error),
-  }).pipe(
-    Effect.map((directory): DataRootState => (directory ? "present" : "unknown")),
-    Effect.catch((code) =>
-      Effect.succeed<DataRootState>(code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unknown"),
-    ),
-  );
-};
 
 const isIpv4 = (value: string): boolean => isIP(value) === 4;
 
