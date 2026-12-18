@@ -28,32 +28,31 @@ type Inventory = NonNullable<
  * Observed absent at enumeration: settle the app volume's receipt under the key's exclusive lock
  * only after a fresh re-observation confirms it is still absent.
  */
-const settleAbsentInventoryVolume = Effect.fnUntraced(function* (
-  runtime: TeardownVolumeRuntime,
-  root: AbsolutePath,
-  nativeName: string,
-) {
-  const state = yield* Effect.serviceOption(StateStore);
-  const receipts = yield* Effect.serviceOption(VolumeReceipts);
-  if (Option.isNone(state) || Option.isNone(receipts)) return;
-  const key = yield* volumeCoordinationKey(
-    { ...runtime, api: runtime, providerId: runtime.ctx.providerId },
-    nativeName,
-  );
-  if (key === undefined) return;
-  yield* withPhysicalVolumeLocks(
-    state.value,
-    [{ key, name: nativeName, mode: "exclusive", resource: `volume ${nativeName}` }],
-    Effect.gen(function* () {
-      const response = yield* runtime.request({
-        method: "GET",
-        path: `/volumes/${encodeURIComponent(nativeName)}`,
-      });
-      if (response.status === 404)
-        yield* receipts.value.settleAbsent({ coordinationKey: key, nativeName, ownerRoot: root });
-    }),
-  ).pipe(Effect.catchTag("StateStoreError", () => Effect.void));
-});
+const settleAbsentInventoryVolume = Effect.fnUntraced(
+  function* (runtime: TeardownVolumeRuntime, root: AbsolutePath, nativeName: string) {
+    const state = yield* Effect.serviceOption(StateStore);
+    const receipts = yield* Effect.serviceOption(VolumeReceipts);
+    if (Option.isNone(state) || Option.isNone(receipts)) return;
+    const key = yield* volumeCoordinationKey(
+      { ...runtime, api: runtime, providerId: runtime.ctx.providerId },
+      nativeName,
+    );
+    if (key === undefined) return;
+    yield* withPhysicalVolumeLocks(
+      state.value,
+      [{ key, name: nativeName, mode: "exclusive", resource: `volume ${nativeName}` }],
+      Effect.gen(function* () {
+        const response = yield* runtime.request({
+          method: "GET",
+          path: `/volumes/${encodeURIComponent(nativeName)}`,
+        });
+        if (response.status === 404)
+          yield* receipts.value.settleAbsent({ coordinationKey: key, nativeName, ownerRoot: root });
+      }),
+    );
+  },
+  (effect) => Effect.ignore(effect),
+);
 
 /**
  * Choose the inventory volumes an ownership cleanup deletes. Each candidate is proven against

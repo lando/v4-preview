@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, type VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
 import { VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -48,6 +49,7 @@ const destroyVolumes = (input: {
     readonly scope: "app" | "global";
   };
   readonly receipts?: ReturnType<typeof recordingReceipts>;
+  readonly failSettle?: "info" | "get";
 }) =>
   Effect.gen(function* () {
     const store = input.store ?? data;
@@ -56,7 +58,7 @@ const destroyVolumes = (input: {
     let inspections = 0;
     const cleanup = makeOwnedResourcesCleanup({
       ctx: { providerId, remediation: "Retry cleanup.", env: {} },
-      endpointNamespace: "test-daemon",
+      ...(input.failSettle === "info" ? {} : { endpointNamespace: "test-daemon" }),
       store: {
         ...makeResourceOwnershipStore(providerId),
         loadOwned: () =>
@@ -77,19 +79,40 @@ const destroyVolumes = (input: {
       },
       api: {
         request: ({ method, path }) =>
-          Effect.sync(() => {
-            if (method === "GET" && path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
+          Effect.suspend(() => {
+            if (input.failSettle === "info" && method === "GET" && path === "/info")
+              return Effect.fail(
+                new ProviderUnavailableError({
+                  providerId,
+                  operation: "observeVolume",
+                  message: "engine info failed",
+                  remediation: "Retry cleanup.",
+                }),
+              );
+            if (method === "GET" && path.startsWith("/containers/json?"))
+              return Effect.succeed({ status: 200, body: "[]" });
             if (path.startsWith("/volumes/")) {
               if (method === "GET") {
                 inspections += 1;
+                if (input.failSettle === "get" && inspections === 2)
+                  return Effect.fail(
+                    new ProviderUnavailableError({
+                      providerId,
+                      operation: "observeVolume",
+                      message: "engine volume inspect failed",
+                      remediation: "Retry cleanup.",
+                    }),
+                  );
                 const observed = input.inspect(inspections);
-                return observed === undefined
-                  ? { status: 404, body: "" }
-                  : { status: 200, body: JSON.stringify({ Name: store.name, Labels: observed }) };
+                return Effect.succeed(
+                  observed === undefined
+                    ? { status: 404, body: "" }
+                    : { status: 200, body: JSON.stringify({ Name: store.name, Labels: observed }) },
+                );
               }
-              return input.delete?.() ?? { status: 204, body: "" };
+              return Effect.succeed(input.delete?.() ?? { status: 204, body: "" });
             }
-            return { status: 404, body: "" };
+            return Effect.succeed({ status: 404, body: "" });
           }),
       },
     });
@@ -147,6 +170,20 @@ test("an absent volume retires through settleAbsent with its key, name, and owne
   expect(receipts.settledGone).toEqual([]);
   expect(receipts.settledAbsent).toEqual([{ coordinationKey: key, nativeName: data.name, ownerRoot: root }]);
 });
+
+test.each(["info", "get"] as const)(
+  "a failed absent-volume receipt settlement (%s) does not fail cleanup",
+  async (failSettle) => {
+    const receipts = recordingReceipts();
+    const { result } = await Effect.runPromise(
+      destroyVolumes({ inspect: () => undefined, receipts, failSettle }),
+    );
+    expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+    expect(result.skipped ?? []).toEqual([]);
+    expect(receipts.settledGone).toEqual([]);
+    expect(receipts.settledAbsent).toEqual([]);
+  },
+);
 
 test("a volume changed after enumeration is skipped without settling its receipt", async () => {
   const receipts = recordingReceipts();
