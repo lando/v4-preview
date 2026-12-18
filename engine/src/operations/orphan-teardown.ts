@@ -1,3 +1,4 @@
+import { httpStatusOf } from "@lando/container-runtime/redact";
 import {
   isGlobalScopedVolume,
   teardownVolumeClasses,
@@ -10,6 +11,7 @@ import {
   type AppliedStateVersionError,
   ProviderUnavailableError,
   type StateStoreError,
+  VolumeOperationError,
 } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import type {
@@ -34,6 +36,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { DateTime, Effect, Option } from "effect";
 
+import { retireDeletedVolumeInitialization } from "../lifecycle/volume-initialization.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanup } from "./owned-resource-teardown.ts";
@@ -207,10 +210,20 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
                 candidates,
                 ({ ref, identity, volumeClass }) =>
                   provider.removeVolume(ref, identity.generation).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        volumesRemoved[volumeClass] += 1;
-                      }),
+                    Effect.as(true),
+                    Effect.catchIf(
+                      (error) =>
+                        error instanceof VolumeOperationError &&
+                        error.operation === "removeVolume" &&
+                        httpStatusOf(error.details) === 404,
+                      () => Effect.succeed(false),
+                    ),
+                    Effect.tap((removed) =>
+                      removed
+                        ? Effect.sync(() => {
+                            volumesRemoved[volumeClass] += 1;
+                          })
+                        : retireDeletedVolumeInitialization(identity),
                     ),
                   ),
                 { discard: true },

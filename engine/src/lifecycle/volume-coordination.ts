@@ -3,6 +3,7 @@ import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from 
 import {
   type AppPlanBase,
   type DataStorePlan,
+  type VolumeIdentity,
   type VolumeLocator,
   type VolumeRef,
   planDataId,
@@ -204,6 +205,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
     readonly ref: VolumeRef;
     readonly generation: string;
     readonly binding: LocatedPlanVolume;
+    readonly identity: VolumeIdentity;
   }> = [];
   const heldBinding = Effect.fnUntraced(function* (target: VolumeRef) {
     const binding = active.find(
@@ -253,8 +255,12 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
   for (const volume of input.volumes) {
     const binding = yield* heldBinding(volume.ref);
     const observed = yield* proveGeneration(binding, volume.generation);
-    if ("absent" in observed) bindings = rebindVolume(bindings, binding, volume.ref, observed.absent);
-    else proven.push({ ...volume, binding });
+    if ("absent" in observed) {
+      const identity = binding.locator.identity;
+      if (identity !== undefined && identity.generation === volume.generation)
+        yield* retireDeletedVolumeInitialization(identity);
+      bindings = rebindVolume(bindings, binding, volume.ref, observed.absent);
+    } else proven.push({ ...volume, binding, identity: observed.identity });
   }
 
   // A store that was present at admission and is gone now keeps a present binding, and apply
@@ -277,6 +283,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
     yield* input.beforeRemove(volume.ref);
     const observed = yield* proveGeneration(volume.binding, volume.generation);
     if ("absent" in observed) {
+      yield* retireDeletedVolumeInitialization(volume.identity);
       bindings = rebindVolume(bindings, volume.binding, volume.ref, observed.absent);
       continue;
     }

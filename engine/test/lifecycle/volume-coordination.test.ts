@@ -20,7 +20,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { volumeInitialization } from "@lando/state-store/volume-initialization";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Cause, Deferred, Effect, Exit, Fiber, Ref, Result, Schema, Stream } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
@@ -1175,11 +1175,20 @@ describe("held volume removal", () => {
     const ref = refFor("alpha");
     const generation = generationOf(generations, ref.store);
     const attempts: string[] = [];
+    const stateStore = await liveStore();
+    const located = await Effect.runPromise(provider.locateVolume(ref));
+    const identity = located.identity;
+    if (identity === undefined) throw new TypeError("expected a present volume identity");
+    await Effect.runPromise(
+      volumeInitialization(stateStore, identity).pipe(
+        Effect.flatMap((initialization) => initialization.recordCreation),
+      ),
+    );
     const observed = await Effect.runPromise(
       withPlanVolumeCoordination({
         plan: tracked,
         provider,
-        stateStore: await liveStore(),
+        stateStore,
         body: () =>
           withHeldVolumesRemoved({
             provider,
@@ -1194,10 +1203,13 @@ describe("held volume removal", () => {
               Effect.andThen(coordinatedVolume(tracked, ref.store)),
             ),
           }),
-      }),
+      }).pipe(Effect.provideService(StateStore, stateStore)),
     );
     expect(observed?.presence).toBe("absent");
     expect(attempts).toEqual([]);
+    expect(
+      await Effect.runPromise(readVolumeInitialization(stateStore, identity.coordinationKey)),
+    ).toBeNull();
   });
 
   test("refuses a volume whose generation changed and deletes nothing", async () => {
