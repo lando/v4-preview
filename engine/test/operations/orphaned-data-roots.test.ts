@@ -224,6 +224,28 @@ test("reports a non-local endpoint, absent runtime, or missing capability withou
   });
 });
 
+test("skips a provider whose observation failed without selecting it", async () => {
+  await withTemp(async (base) => {
+    const paths = makeLandoPaths({ userDataRoot: join(base, "own"), platform: "linux" });
+    const provider = providerWith({ endpoint: engine.endpoint });
+    let selected = 0;
+    const result = await Effect.runPromise(
+      scanOrphanedDataRoots([
+        { providerId, runtimeObserved: false, errorTag: "ProviderLandoConflictError" },
+      ]).pipe(
+        Effect.provide(
+          scanLayer(provider, paths, () => {
+            selected += 1;
+            return Effect.succeed(provider);
+          }),
+        ),
+      ),
+    );
+    expect(result.scans).toEqual([{ provider: providerId, status: "skipped", reason: "observation-failed" }]);
+    expect(selected).toBe(0);
+  });
+});
+
 test("isolates a failed select or list while another provider still reports rows", async () => {
   await withTemp(async (base) => {
     const root = join(base, "deleted-root");

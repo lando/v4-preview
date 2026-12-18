@@ -36,7 +36,9 @@ export type OrphanedDataRoot = typeof OrphanedDataRoot.Type;
 export const OrphanScan = Schema.Struct({
   provider: ProviderId,
   status: Schema.Literals(["scanned", "skipped", "failed"]),
-  reason: Schema.optionalKey(Schema.Literals(["unsupported", "engine-not-local", "runtime-not-running"])),
+  reason: Schema.optionalKey(
+    Schema.Literals(["unsupported", "engine-not-local", "runtime-not-running", "observation-failed"]),
+  ),
   endpoint: Schema.optionalKey(Schema.String),
   errorTag: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
@@ -189,12 +191,20 @@ export const reclaimOrphanedRoot = Effect.fnUntraced(function* <R extends DataRo
   };
 });
 
+/** What the missing-root scan already observed for one provider. A failed observation carries its
+ *  tag there; the orphan scan only names the skip, so the failure is reported once. */
+export interface ObservedProviderScan {
+  readonly providerId: ProviderId;
+  readonly runtimeObserved: boolean;
+  readonly errorTag?: string | undefined;
+}
+
 /**
  * Scan observed providers for containers and networks whose data-root label names a missing root.
  * Never calls getStatus and never launches a runtime; a provider failure stays isolated to its row.
  */
 export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(function* (
-  observed: ReadonlyArray<{ readonly providerId: ProviderId; readonly runtimeObserved: boolean }>,
+  observed: ReadonlyArray<ObservedProviderScan>,
 ) {
   const registry = yield* RuntimeProviderRegistry;
   const paths = yield* PathsService;
@@ -203,7 +213,11 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
   for (const entry of observed) {
     const provider = entry.providerId;
     if (!entry.runtimeObserved) {
-      scans.push({ provider, status: "skipped", reason: "runtime-not-running" });
+      scans.push({
+        provider,
+        status: "skipped",
+        reason: entry.errorTag === undefined ? "runtime-not-running" : "observation-failed",
+      });
       continue;
     }
     const selected = yield* Effect.result(registry.select(provider));

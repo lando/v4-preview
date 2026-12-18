@@ -15,6 +15,7 @@ import { destroyAppAtRoot } from "./destroy.ts";
 import { MissingAppRoot, MissingRootScan } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
 import {
+  type ObservedProviderScan,
   type OrphanOutcome,
   OrphanOutcome as OrphanOutcomeSchema,
   type OrphanResourceOutcome,
@@ -106,10 +107,7 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
     orphans: [],
     unmatchedApprovals: [],
   };
-  const observedScans = scan.scans.map(({ providerId, runtimeObserved }) => ({
-    providerId,
-    runtimeObserved,
-  }));
+  const observedScans: ReadonlyArray<ObservedProviderScan> = scan.scans;
   return {
     report,
     prune: withBuiltImageCleanupBatch(
@@ -126,7 +124,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   identities: ReadonlyMap<string, string>,
   options: DestroyAppOptions,
   intent: AppsGcIntent,
-  observed: ReadonlyArray<{ readonly providerId: ProviderId; readonly runtimeObserved: boolean }>,
+  observed: ReadonlyArray<ObservedProviderScan>,
 ) {
   const roots: (typeof RootOutcome.Type)[] = [];
   const orphans: OrphanOutcome[] = [];
