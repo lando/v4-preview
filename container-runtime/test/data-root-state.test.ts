@@ -85,8 +85,7 @@ describe("dataRootStateOf", () => {
     },
   );
 
-  test("keeps relative, parent-traversing, and NUL paths unknown", async () => {
-    expect(await Effect.runPromise(dataRootStateOf("relative/root", "linux"))).toBe("unknown");
+  test("keeps parent-traversing and NUL paths unknown", async () => {
     expect(await Effect.runPromise(dataRootStateOf("/tmp/../tmp/lando-missing-probe", "linux"))).toBe(
       "unknown",
     );

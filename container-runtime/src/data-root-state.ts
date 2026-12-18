@@ -20,7 +20,7 @@ const cleanAbsolutePath = (value: string, platform: HostPlatform): boolean => {
   if (value.split(/[\\/]/u).some((segment) => segment === "." || segment === "..")) return false;
   return platform === "win32"
     ? /^[A-Za-z]:[\\/]/u.test(value) && win32.isAbsolute(value)
-    : posix.isAbsolute(value) && value.startsWith("/");
+    : posix.isAbsolute(value);
 };
 
 const isFilesystemRoot = (value: string, platform: HostPlatform): boolean =>

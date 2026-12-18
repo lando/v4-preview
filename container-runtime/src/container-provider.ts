@@ -252,53 +252,32 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     lifecycle?.beforeArtifactWrite ?? (<A, E, R>(effect: Effect.Effect<A, E, R>) => effect);
   const unavailable = (operation: string) => notImplementedError(ctx.providerId, operation);
   const dataRootResources = makeDataRootResources(api ?? {}, ctx);
-  const narrowDataRootResource = (resource: EngineDataRootResource): DataRootResource | undefined => {
-    switch (resource.kind) {
-      case "container":
-        return {
-          kind: "container",
-          id: resource.id,
-          name: resource.name,
-          dataRoot: resource.dataRoot,
-          ...(resource.app === undefined ? {} : { app: resource.app }),
-          ...(resource.service === undefined ? {} : { service: resource.service }),
-          ...(resource.running === undefined ? {} : { running: resource.running }),
-        };
-      case "network":
-        return {
-          kind: "network",
-          id: resource.id,
-          name: resource.name,
-          dataRoot: resource.dataRoot,
-          ...(resource.app === undefined ? {} : { app: resource.app }),
-          ...(resource.service === undefined ? {} : { service: resource.service }),
-          ...(resource.running === undefined ? {} : { running: resource.running }),
-        };
-      case "volume":
-        return undefined;
-      default: {
-        const exhaustive: never = resource;
-        return exhaustive;
-      }
-    }
-  };
   const narrowDataRootResources = (
     resources: ReadonlyArray<EngineDataRootResource>,
   ): ReadonlyArray<DataRootResource> =>
     resources.flatMap((resource): ReadonlyArray<DataRootResource> => {
-      const narrowed = narrowDataRootResource(resource);
-      return narrowed === undefined ? [] : [narrowed];
+      switch (resource.kind) {
+        case "container":
+        case "network":
+          return [
+            {
+              kind: resource.kind,
+              id: resource.id,
+              name: resource.name,
+              dataRoot: resource.dataRoot,
+              ...(resource.app === undefined ? {} : { app: resource.app }),
+              ...(resource.service === undefined ? {} : { service: resource.service }),
+              ...(resource.running === undefined ? {} : { running: resource.running }),
+            },
+          ];
+        case "volume":
+          return [];
+        default: {
+          const exhaustive: never = resource;
+          return exhaustive;
+        }
+      }
     });
-  const engineDataRootResource = (resource: DataRootResource): EngineDataRootResource => {
-    switch (resource.kind) {
-      case "container":
-        return { ...resource, kind: "container" };
-      case "network":
-        return { ...resource, kind: "network" };
-      default:
-        return resource.kind satisfies never;
-    }
-  };
 
   const baseRestart = (plan: AppPlanBase, target: ServiceSelector) =>
     postServiceLifecycle(plan, target, "restart", { ...apiOptions, ctx });
@@ -578,8 +557,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     listDataRootResources: dataRootResources
       .list(["container", "network"])
       .pipe(Effect.map(narrowDataRootResources)),
-    removeDataRootResource: (resource, stillOrphaned) =>
-      dataRootResources.remove(engineDataRootResource(resource), stillOrphaned),
+    removeDataRootResource: (resource, stillOrphaned) => dataRootResources.remove(resource, stillOrphaned),
     bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (
       target: Parameters<RuntimeProviderShape["bringDown"]>[0],
       bringDownOptions: Parameters<RuntimeProviderShape["bringDown"]>[1],

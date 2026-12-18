@@ -25,6 +25,9 @@ const orphanScanLine = (scan: AppsGcReport["orphanScans"][number]): string =>
 const skippedOrFailedOrphanScans = (report: AppsGcReport) =>
   report.orphanScans.filter((scan) => scan.status !== "scanned");
 
+const outcomeTone = (outcome: string) =>
+  outcome === "failed" ? ("error" as const) : outcome === "retained" ? ("warn" as const) : ("ok" as const);
+
 const orphanOutcomeDetail = (orphan: AppsGcReport["orphans"][number]): string =>
   orphan.resources.length === 0
     ? orphan.reason
@@ -40,6 +43,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
       report.candidates.some((root) => root.providers.includes(scan.providerId)),
   );
   const unobserved = incomplete.filter((scan) => !explained.includes(scan)).map((scan) => scan.providerId);
+  const orphanScans = skippedOrFailedOrphanScans(report);
   const imageNotes = builtImageCleanupLines(report.builtImages);
   const fileSyncWarnings = report.candidates
     .filter((root) => !root.fileSyncCopiesRemovable)
@@ -58,24 +62,14 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
               [
                 ...report.roots.map((root) => ({
                   label: root.root,
-                  tone:
-                    root.outcome === "failed"
-                      ? ("error" as const)
-                      : root.outcome === "retained"
-                        ? ("warn" as const)
-                        : ("ok" as const),
+                  tone: outcomeTone(root.outcome),
                   value: root.outcome,
                   detail: root.reason,
                   ...(root.error === undefined ? {} : { remedy: root.error.remediation }),
                 })),
                 ...report.orphans.map((orphan) => ({
                   label: `${orphan.dataRoot} (${orphan.provider})`,
-                  tone:
-                    orphan.outcome === "failed"
-                      ? ("error" as const)
-                      : orphan.outcome === "retained"
-                        ? ("warn" as const)
-                        : ("ok" as const),
+                  tone: outcomeTone(orphan.outcome),
                   value: orphan.outcome,
                   detail: orphanOutcomeDetail(orphan),
                 })),
@@ -112,12 +106,12 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
             ),
           ]),
         ]),
-    ...(skippedOrFailedOrphanScans(report).length === 0
+    ...(orphanScans.length === 0
       ? []
       : [
           uiSection("orphan scans", [
             uiRows(
-              skippedOrFailedOrphanScans(report).map((scan) => ({
+              orphanScans.map((scan) => ({
                 label: scan.provider,
                 tone: scan.status === "failed" ? ("error" as const) : ("warn" as const),
                 value: scan.reason ?? scan.status,

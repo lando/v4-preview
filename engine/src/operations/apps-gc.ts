@@ -352,11 +352,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       });
       continue;
     }
-    const reclaimed = yield* reclaimOrphanedRoot(
-      { remove: (resource, stillOrphaned) => remove(resource, stillOrphaned) },
-      resources,
-      paths.platform,
-    );
+    const reclaimed = yield* reclaimOrphanedRoot({ remove }, resources, paths.platform);
     orphans.push({
       dataRoot: freshRow.dataRoot,
       provider: freshRow.provider,

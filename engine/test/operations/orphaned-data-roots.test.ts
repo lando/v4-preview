@@ -35,7 +35,6 @@ import { makeHarness } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
 const engine = { fingerprint: "engine-fp", endpoint: "/run/podman.sock" };
-const web = ServiceName.make("web");
 
 const withTemp = async <A>(run: (base: string) => Promise<A>): Promise<A> => {
   const base = await mkdtemp(join(tmpdir(), "lando-orphaned-roots-"));

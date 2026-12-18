@@ -8,8 +8,8 @@ import { isLocalEngineEndpoint } from "@lando/container-runtime/data-root-state"
 import type { EngineHttpApi, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { missingRequest } from "@lando/container-runtime/engine-errors";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
+import { normalizeHostPlatform } from "@lando/paths";
 import { causeMessage } from "@lando/sdk/errors";
-import type { HostPlatform } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { orphanedRootsOf, reclaimOrphanedRoot } from "../operations/orphaned-data-roots.ts";
 
@@ -31,9 +31,6 @@ type ReapResource = {
 type ReapOutcome =
   | { readonly kind: "candidate" | "removed" | "absent" | "skipped" }
   | { readonly kind: "failed"; readonly reason: string };
-
-const hostPlatform = (): HostPlatform =>
-  process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
 
 const toReapResource = (resource: EngineDataRootResource): ReapResource => ({
   kind: resource.kind,
@@ -98,7 +95,7 @@ const reapTempRootsEffect = Effect.fnUntraced(function* (options: ReapOptions, e
     ),
     remove: resources.remove,
   };
-  const platform = hostPlatform();
+  const platform = normalizeHostPlatform();
   const groups = yield* orphanedRootsOf(port, {
     endpoint: options.endpoint,
     platform,

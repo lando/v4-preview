@@ -99,18 +99,8 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
       });
       const wanted = new Set(kinds);
       const resources: EngineDataRootResource[] = [];
-      const read = (kind: "container" | "network" | "volume") =>
-        send({
-          method: "GET",
-          path:
-            kind === "container"
-              ? `/containers/json?all=true&filters=${filters}`
-              : kind === "network"
-                ? `/networks?filters=${filters}`
-                : `/volumes?filters=${filters}`,
-        });
       if (wanted.has("container")) {
-        const response = yield* read("container");
+        const response = yield* send({ method: "GET", path: `/containers/json?all=true&filters=${filters}` });
         if (!isSuccessStatus(response.status))
           return yield* Effect.fail(
             apiResponseFailure(ctx, LIST_OPERATION, response, `List returned HTTP ${response.status}.`),
@@ -135,7 +125,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
         }
       }
       if (wanted.has("network")) {
-        const response = yield* read("network");
+        const response = yield* send({ method: "GET", path: `/networks?filters=${filters}` });
         if (!isSuccessStatus(response.status))
           return yield* Effect.fail(
             apiResponseFailure(ctx, LIST_OPERATION, response, `List returned HTTP ${response.status}.`),
@@ -157,7 +147,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
         }
       }
       if (wanted.has("volume")) {
-        const response = yield* read("volume");
+        const response = yield* send({ method: "GET", path: `/volumes?filters=${filters}` });
         if (!isSuccessStatus(response.status))
           return yield* Effect.fail(
             apiResponseFailure(ctx, LIST_OPERATION, response, `List returned HTTP ${response.status}.`),

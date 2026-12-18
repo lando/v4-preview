@@ -274,9 +274,9 @@ export const scanOrphanedDataRoots = Effect.fn("OrphanedDataRoots.scan")(functio
         .map((resource) => ({
           id: resource.id,
           name: resource.name,
-          ...("app" in resource && resource.app !== undefined ? { app: resource.app } : {}),
-          ...("service" in resource && resource.service !== undefined ? { service: resource.service } : {}),
-          running: "running" in resource && resource.running === true,
+          ...(resource.app === undefined ? {} : { app: resource.app }),
+          ...(resource.service === undefined ? {} : { service: resource.service }),
+          running: resource.running === true,
         }));
       const networks = group.resources
         .filter((resource) => resource.kind === "network")
