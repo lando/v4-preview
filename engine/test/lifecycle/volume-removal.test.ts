@@ -28,7 +28,9 @@ const volumeOf = (name: string, generation: string) => ({
 });
 
 const recordReceipt = (store: StateStoreShape, identity: VolumeIdentity) =>
-  volumeInitialization(store, identity).pipe(Effect.flatMap((initialization) => initialization.recordCreation));
+  volumeInitialization(store, identity).pipe(
+    Effect.flatMap((initialization) => initialization.recordCreation),
+  );
 
 const readReceipt = (store: StateStoreShape, identity: VolumeIdentity) =>
   readVolumeInitialization(store, identity.coordinationKey);

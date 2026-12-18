@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { AppId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { dockerLifecycleDialect } from "../src/dialect.ts";

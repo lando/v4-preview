@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import {
   makeOwnedResourcesCleanup,
   makeResourceOwnershipStore,
 } from "@lando/container-runtime/provider-assembly";
-import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { STORAGE_SCOPE_LABEL } from "@lando/container-runtime/volume-classes";
 import { volumeOwnershipLabels } from "@lando/container-runtime/volume-ownership";
 import {
@@ -86,8 +86,7 @@ test("destroy with volumes through a container-runtime-backed provider retires t
                 status: 200,
                 body: JSON.stringify({ Name: storeDef.name, Labels: labels }),
               };
-            if (method === "DELETE" && path === `/volumes/${storeDef.name}`)
-              return { status: 204, body: "" };
+            if (method === "DELETE" && path === `/volumes/${storeDef.name}`) return { status: 204, body: "" };
             return { status: 404, body: "" };
           }),
       },

@@ -1,9 +1,8 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DataStorePlan,
-  type VolumeIdentity,
   type VolumeLocator,
   type VolumeRef,
   planDataId,
@@ -26,7 +25,7 @@ import {
   physicalVolumeLockDeadline,
   withPhysicalVolumeLocks,
 } from "@lando/state-store/volume-lock";
-import { Clock, Context, Effect, Exit } from "effect";
+import { Clock, Context, Effect } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import {
@@ -36,7 +35,6 @@ import {
   keySetOf,
   locateCoordinatedVolumes,
   sameKeySet,
-  sameVolumeLocation,
   uniqueByCoordinationKey,
   verifyLocatedVolumes,
 } from "./volume-location.ts";

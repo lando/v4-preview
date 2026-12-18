@@ -48,10 +48,7 @@ export const idleStopEventPlan = Effect.fnUntraced(function* (
   return { ...plan, events: Object.fromEntries(filtered) };
 });
 
-export const stopIdleApp = Effect.fnUntraced(function* (
-  target: ResolvedAppTarget,
-  preflight: StopPlan,
-) {
+export const stopIdleApp = Effect.fnUntraced(function* (target: ResolvedAppTarget, preflight: StopPlan) {
   // Route withdrawal belongs to the public stop and teardown callers; restart and rebuild retain routes.
   yield* cleanupAppWorkers(target.app, "stop");
   if (Option.isSome(preflight.maybeFileSync) && preflight.maybeFileSync.value.appLifecycle === undefined) {

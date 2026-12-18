@@ -79,9 +79,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
         store: plannedStore.name,
         scope: plannedStore.scope,
       };
-      const locator = yield* provider
-        .locateVolume(ref)
-        .pipe(Effect.catch(() => Effect.succeed(undefined)));
+      const locator = yield* provider.locateVolume(ref).pipe(Effect.catch(() => Effect.succeed(undefined)));
       // A volume the cleanup skipped or refused keeps its receipt; only proven absence retires it.
       if (locator === undefined || locator.presence !== "absent") continue;
       yield* withPhysicalVolumeLocks(
@@ -95,9 +93,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
           },
         ],
         Effect.gen(function* () {
-          const fresh = yield* provider
-            .locateVolume(ref)
-            .pipe(Effect.catch(() => Effect.succeed(undefined)));
+          const fresh = yield* provider.locateVolume(ref).pipe(Effect.catch(() => Effect.succeed(undefined)));
           if (fresh === undefined || fresh.presence !== "absent") return;
           yield* settleAbsentVolume({
             coordinationKey: locator.coordinationKey,

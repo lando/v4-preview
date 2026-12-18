@@ -227,7 +227,11 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
       if (receipts.length === 0 && target.plan === undefined && data === 0)
         return { kind: "no-op", reason: "no-applied-plan" } satisfies BringDownOutcome;
       return options.containers === "remove"
-        ? ({ kind: "removed", containers: receipts, volumesRemoved: { data, cache: 0 } } satisfies BringDownOutcome)
+        ? ({
+            kind: "removed",
+            containers: receipts,
+            volumesRemoved: { data, cache: 0 },
+          } satisfies BringDownOutcome)
         : ({ kind: "stopped", containers: receipts } satisfies BringDownOutcome);
     });
   // The observation only addresses a container: ownership is proven by what the double stored.

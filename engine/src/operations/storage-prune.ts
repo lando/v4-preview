@@ -10,8 +10,8 @@ import {
   resolveDesiredAppTargetReadOnly,
 } from "../landofile/app-resolution.ts";
 import { withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
-import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
 import { inUseHolders } from "../lifecycle/volume-delete-refusal.ts";
+import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";

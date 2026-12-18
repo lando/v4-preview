@@ -688,20 +688,12 @@ const checkExactVolumeRemoval = Effect.fnUntraced(function* (
   const absent = yield* provider
     .removeVolume({ app: TEST_APP_ID, store: `${storeName}-absent` }, "00000000-0000-4000-8000-000000000001")
     .pipe(providerContractStep("removeVolume reports an absent volume"));
-  yield* requireContract(
-    absent.outcome === "absent",
-    "removing an absent volume returns absent",
-    absent,
-  );
+  yield* requireContract(absent.outcome === "absent", "removing an absent volume returns absent", absent);
   const listed = yield* provider
     .listVolumes({ app: TEST_APP_ID, store: storeName })
     .pipe(providerContractStep("listVolumes resolves the contract volume"));
   const volume = listed.find((candidate) => candidate.identity?.generation !== undefined);
-  yield* requireContract(
-    volume !== undefined,
-    "listVolumes reports the contract volume generation",
-    listed,
-  );
+  yield* requireContract(volume !== undefined, "listVolumes reports the contract volume generation", listed);
   if (volume === undefined) return;
   const generation = volume.identity?.generation;
   if (generation === undefined) return;

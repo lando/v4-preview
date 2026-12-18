@@ -228,7 +228,10 @@ export class ScratchResourceScanner extends Context.Service<
         );
         const byProvider = new Map<
           (typeof uniqueVolumes)[number]["provider"],
-          Array<{ readonly ref: (typeof uniqueVolumes)[number]["ref"]; readonly identity: (typeof uniqueVolumes)[number]["identity"] }>
+          Array<{
+            readonly ref: (typeof uniqueVolumes)[number]["ref"];
+            readonly identity: (typeof uniqueVolumes)[number]["identity"];
+          }>
         >();
         for (const { provider, ref, identity } of uniqueVolumes) {
           const existing = byProvider.get(provider) ?? [];
@@ -238,8 +241,9 @@ export class ScratchResourceScanner extends Context.Service<
         const destroy = Effect.gen(function* () {
           let removed = false;
           for (const [provider, volumes] of byProvider) {
-            const refKey = (volume: { readonly ref: { readonly app: string; readonly store: string; readonly scope?: string } }) =>
-              JSON.stringify([volume.ref.app, volume.ref.store, volume.ref.scope]);
+            const refKey = (volume: {
+              readonly ref: { readonly app: string; readonly store: string; readonly scope?: string };
+            }) => JSON.stringify([volume.ref.app, volume.ref.store, volume.ref.scope]);
             const observed = yield* provider.listVolumes({ labels: { [SCRATCH_LABEL]: "TRUE" } });
             const ownership = new Map<string, boolean>();
             for (const volume of observed) {

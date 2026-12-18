@@ -40,8 +40,7 @@ export const VolumeRemovalOutcome = Schema.Union([
     description: "The exact expected generation was deleted.",
   }),
   Schema.Struct({ outcome: Schema.Literal("absent") }).annotate({
-    description:
-      "The expected generation was already gone at the recheck or the delete answered not-found.",
+    description: "The expected generation was already gone at the recheck or the delete answered not-found.",
   }),
   Schema.Struct({ outcome: Schema.Literal("changed") }).annotate({
     description: "A volume with another generation or owner sits at that name; nothing was deleted.",

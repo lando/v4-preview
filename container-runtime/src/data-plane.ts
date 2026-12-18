@@ -39,7 +39,6 @@ import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
 import { listNativeSnapshots } from "./snapshot-images.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
-import { removeExactVolume } from "./volume-removal.ts";
 import { makeAttachDecoder } from "./streams.ts";
 import { UstarHeaderError, encodeUstarHeader, padToBlock, TAR_BLOCK_SIZE as tarBlockSize } from "./tar.ts";
 import { extractFirstTarFile } from "./tar-file-stream.ts";
@@ -58,13 +57,13 @@ import { VolumeArchiveGate } from "./volume-archive-gate.ts";
 import { VOLUME_REPLACED_PREFIX } from "./volume-archive-reserved.ts";
 import {
   type MountedVolumeTarget,
-  type NativeVolumeIdentityResolution,
   type VolumeAdoptionTarget,
   adoptMountedVolume,
   locateVolume,
   observeMountedVolume,
   resolveNativeVolumeIdentity,
 } from "./volume-observation.ts";
+import { removeExactVolume } from "./volume-removal.ts";
 import { VOLUME_WITNESS_MOUNT } from "./volume-witness-helper.ts";
 
 export {

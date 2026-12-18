@@ -231,9 +231,7 @@ test("prune leaves a replaced volume in place and keeps its scratch reported", a
     scanner.pruneScratch(scratchId).pipe(Effect.andThen(scanner.listScratchIds)),
   );
 
-  expect(observed).toEqual([
-    `${observedVolume.ref.store}@${observedVolume.identity.generation}`,
-  ]);
+  expect(observed).toEqual([`${observedVolume.ref.store}@${observedVolume.identity.generation}`]);
   expect(ids).toEqual([scratchId]);
 });
 

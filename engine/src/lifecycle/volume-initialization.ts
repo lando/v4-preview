@@ -1,7 +1,7 @@
 import { GLOBAL_CACHE_OWNER } from "@lando/container-runtime/volume-ownership";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlanBase, VolumeCreationFact, VolumeIdentity } from "@lando/sdk/schema";
+import type { AppPlanBase, VolumeCreationFact } from "@lando/sdk/schema";
 import { planDataId } from "@lando/sdk/schema";
 import { type ApplyOptions, type RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";

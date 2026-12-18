@@ -1323,7 +1323,9 @@ describe("provider data plane", () => {
       redactor: passthroughRedactor,
     });
     if (status === 409) {
-      expect(await Effect.runPromise(provider.removeVolume({ app: appId, store: "data" }, volumeGeneration))).toEqual({
+      expect(
+        await Effect.runPromise(provider.removeVolume({ app: appId, store: "data" }, volumeGeneration)),
+      ).toEqual({
         outcome: "in-use",
         holders: [],
       });

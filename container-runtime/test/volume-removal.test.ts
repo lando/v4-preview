@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
-import { removeExactVolume, type VolumeRemovalRequest } from "../src/volume-removal.ts";
 import { DATA_HELPER_ROLE, PROVIDER_LABEL, ROLE_LABEL } from "../src/labels.ts";
+import { type VolumeRemovalRequest, removeExactVolume } from "../src/volume-removal.ts";
 
 const redactor = {
   redactString: (value: string) => value,
@@ -85,10 +85,11 @@ const runtime = (request: VolumeRemovalRequest) => ({
 test("a recheck that finds the volume absent returns absent without sending a delete", async () => {
   const calls: string[] = [];
   const outcome = await Effect.runPromise(
-    removeExactVolume(
-      runtime(scriptedRequest({ volumeDeletes: [], holders: () => [], calls })),
-      { name, recheck: Effect.succeed("absent"), reclaimStaleHolders: true },
-    ),
+    removeExactVolume(runtime(scriptedRequest({ volumeDeletes: [], holders: () => [], calls })), {
+      name,
+      recheck: Effect.succeed("absent"),
+      reclaimStaleHolders: true,
+    }),
   );
 
   expect(outcome).toEqual({ outcome: "absent" });
@@ -98,10 +99,11 @@ test("a recheck that finds the volume absent returns absent without sending a de
 test("a recheck that finds another generation returns changed without sending a delete", async () => {
   const calls: string[] = [];
   const outcome = await Effect.runPromise(
-    removeExactVolume(
-      runtime(scriptedRequest({ volumeDeletes: [], holders: () => [], calls })),
-      { name, recheck: Effect.succeed("differs"), reclaimStaleHolders: true },
-    ),
+    removeExactVolume(runtime(scriptedRequest({ volumeDeletes: [], holders: () => [], calls })), {
+      name,
+      recheck: Effect.succeed("differs"),
+      reclaimStaleHolders: true,
+    }),
   );
 
   expect(outcome).toEqual({ outcome: "changed" });
@@ -151,7 +153,9 @@ test("a 409 with a stale helper reclaims it, rechecks, and deletes once more", a
   );
 
   expect(outcome).toEqual({ outcome: "removed" });
-  expect(calls.filter((call) => call.startsWith("DELETE /containers/"))).toEqual(["DELETE /containers/helper-1?force=true&v=true"]);
+  expect(calls.filter((call) => call.startsWith("DELETE /containers/"))).toEqual([
+    "DELETE /containers/helper-1?force=true&v=true",
+  ]);
   expect(calls.filter((call) => call === `DELETE /volumes/${name}`)).toHaveLength(2);
 });
 

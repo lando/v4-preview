@@ -15,8 +15,8 @@ import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   type AppId,
-  type AppliedAppPlan,
   type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
 } from "@lando/sdk/schema";
 import {
@@ -68,13 +68,15 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
   const idle = Ref.makeUnsafe(false);
   const pendingIdle = Ref.makeUnsafe(false);
   const settleIdle = (app: AppId) =>
-    testProvider.list({ includeUnplanned: true, includeScratch: true }).pipe(
-      Effect.flatMap((services) =>
-        services.some((service) => service.app === app && service.status === "running")
-          ? Effect.void
-          : Ref.set(pendingIdle, true),
-      ),
-    );
+    testProvider
+      .list({ includeUnplanned: true, includeScratch: true })
+      .pipe(
+        Effect.flatMap((services) =>
+          services.some((service) => service.app === app && service.status === "running")
+            ? Effect.void
+            : Ref.set(pendingIdle, true),
+        ),
+      );
   const consumeIdle = () =>
     Ref.get(idle).pipe(
       Effect.flatMap((isIdle) =>
@@ -224,7 +226,9 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
       : Effect.all({
           appliedPlans,
           services: provider.list({ includeUnplanned: true, includeScratch: true }),
-        }).pipe(Effect.map(({ appliedPlans: plans, services }) => runtimeSnapshot(plans, services, "running"))),
+        }).pipe(
+          Effect.map(({ appliedPlans: plans, services }) => runtimeSnapshot(plans, services, "running")),
+        ),
     appliedPlansFor: (root) =>
       resolveExactPlan(root).pipe(Effect.map((plan) => (plan === undefined ? [] : [plan]))),
     resolveAppliedPlan: (root, _app, lookup) =>

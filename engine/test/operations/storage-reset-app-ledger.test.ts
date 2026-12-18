@@ -283,9 +283,7 @@ test("a delete that answers absent retires the receipt and reports previous abse
     resetAppStorage(resetDb, app.target).pipe(Effect.provide(app.layer)),
   );
 
-  expect(result.storage.reset).toEqual([
-    expect.objectContaining({ store: dbStore, previous: "absent" }),
-  ]);
+  expect(result.storage.reset).toEqual([expect.objectContaining({ store: dbStore, previous: "absent" })]);
   const remaining = await Effect.runPromise(readReceipt());
   expect(remaining?.identity.generation).not.toBe(identity.generation);
 });

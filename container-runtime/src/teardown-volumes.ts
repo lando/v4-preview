@@ -11,21 +11,14 @@ import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/servi
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
-import {
-  volumeInUseMessage,
-  volumeInUseRemediation,
-} from "./ephemeral-data-helpers.ts";
+import { volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
 import type { HelperReclaimOptions } from "./helper-owner.ts";
 import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema, volumeCoordinationKey } from "./native-volume-identity.ts";
 import type { VolumeSelectorClass } from "./podman/volume-prune.ts";
 import { redactDetails, redactorFor } from "./redact.ts";
-import {
-  removeExactVolume,
-  teardownVolumeFailure,
-  volumeRemovalHttpFailureOf,
-} from "./volume-removal.ts";
 import { hasSharedCacheOwnership } from "./volume-ownership.ts";
+import { removeExactVolume, teardownVolumeFailure, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
 
 export interface TeardownVolumeRuntime {
   readonly request: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;
@@ -150,7 +143,10 @@ const deleteCandidate = Effect.fnUntraced(function* (
           redactor,
         ),
         remediation: volumeInUseRemediation(redactor),
-        details: redactDetails({ name, status: outcome.response.status, body: outcome.response.body }, redactor),
+        details: redactDetails(
+          { name, status: outcome.response.status, body: outcome.response.body },
+          redactor,
+        ),
       });
     default:
       return outcome satisfies never;

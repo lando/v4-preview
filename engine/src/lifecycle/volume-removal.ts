@@ -1,15 +1,6 @@
 import { volumeInUseMessage, volumeInUseRemediation } from "@lando/container-runtime/ephemeral-data-helpers";
-import {
-  ProviderUnavailableError,
-  type StateStoreError,
-  VolumeOperationError,
-} from "@lando/sdk/errors";
-import {
-  type AbsolutePath,
-  type VolumeIdentity,
-  type VolumeRef,
-  type VolumeRemovalOutcome,
-} from "@lando/sdk/schema";
+import { ProviderUnavailableError, type StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
+import type { AbsolutePath, VolumeIdentity, VolumeRef, VolumeRemovalOutcome } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   type ProviderError,
@@ -17,15 +8,8 @@ import {
   StateStore,
   VolumeReceipts,
 } from "@lando/sdk/services";
-import {
-  readVolumeInitialization,
-  volumeInitialization,
-} from "@lando/state-store/volume-initialization";
-import {
-  heldVolumeLocks,
-  holdsVolumeLock,
-  withPhysicalVolumeLocks,
-} from "@lando/state-store/volume-lock";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
+import { heldVolumeLocks, holdsVolumeLock, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Effect, Exit, Layer, Option } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { ActiveLocatedVolumes, rebindVolume } from "./volume-coordination.ts";
@@ -33,9 +17,7 @@ import { sameVolumeLocation } from "./volume-location.ts";
 
 /** The one function that retires a receipt. Best effort; warns
  *  LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED when the store refuses. */
-export const settleGoneVolume = Effect.fn("Lifecycle.settleGoneVolume")(function* (
-  identity: VolumeIdentity,
-) {
+export const settleGoneVolume = Effect.fn("Lifecycle.settleGoneVolume")(function* (identity: VolumeIdentity) {
   const warnRetireFailed = () =>
     publishCommandWarnings([
       {
@@ -84,10 +66,7 @@ export const volumeReceiptsLayer = Layer.succeed(
   }),
 );
 
-type VolumeRemovalHolder = Extract<
-  VolumeRemovalOutcome,
-  { readonly outcome: "in-use" }
->["holders"][number];
+type VolumeRemovalHolder = Extract<VolumeRemovalOutcome, { readonly outcome: "in-use" }>["holders"][number];
 
 export const volumeInUseFailure = (
   providerId: string,
@@ -115,13 +94,15 @@ const removeVolumeGeneration = (
   volume: { readonly ref: VolumeRef; readonly identity: VolumeIdentity },
   options?: { readonly settle?: boolean },
 ) =>
-  provider.removeVolume(volume.ref, volume.identity.generation).pipe(
-    Effect.tap((outcome) =>
-      options?.settle === false || (outcome.outcome !== "removed" && outcome.outcome !== "absent")
-        ? Effect.void
-        : settleGoneVolume(volume.identity),
-    ),
-  );
+  provider
+    .removeVolume(volume.ref, volume.identity.generation)
+    .pipe(
+      Effect.tap((outcome) =>
+        options?.settle === false || (outcome.outcome !== "removed" && outcome.outcome !== "absent")
+          ? Effect.void
+          : settleGoneVolume(volume.identity),
+      ),
+    );
 
 /** Lock, then remove each volume in order. For callers with no coordination of their own. */
 export const removeExactVolumes = <T extends { readonly ref: VolumeRef; readonly identity: VolumeIdentity }>(
@@ -151,7 +132,8 @@ export const removeExactVolumes = <T extends { readonly ref: VolumeRef; readonly
       })),
       Effect.forEach(
         volumes,
-        (volume) => removeVolumeGeneration(provider, volume).pipe(Effect.flatMap((outcome) => each(volume, outcome))),
+        (volume) =>
+          removeVolumeGeneration(provider, volume).pipe(Effect.flatMap((outcome) => each(volume, outcome))),
         { discard: true },
       ),
     );
@@ -233,10 +215,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
       );
     return locator;
   });
-  const proveGeneration = Effect.fnUntraced(function* (
-    binding: (typeof active)[number],
-    generation: string,
-  ) {
+  const proveGeneration = Effect.fnUntraced(function* (binding: (typeof active)[number], generation: string) {
     const current = yield* observeHeld(binding);
     if (current.presence === "absent") return { absent: current } as const;
     const identity = current.identity;
@@ -309,7 +288,9 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
             yield* input.onNotDeleted?.(volume.ref, "in-use") ?? Effect.void;
             return yield* Effect.fail(volumeInUseFailure(provider.id, volume.ref, exit.value.holders));
           case "changed":
-            return yield* Effect.fail(removalFailure(provider.id, volume.ref, "changed since it was proven."));
+            return yield* Effect.fail(
+              removalFailure(provider.id, volume.ref, "changed since it was proven."),
+            );
           default:
             return exit.value satisfies never;
         }

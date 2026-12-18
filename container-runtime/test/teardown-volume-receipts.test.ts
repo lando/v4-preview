@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, ProviderId, VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, type VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
 import { VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Exit } from "effect";
@@ -78,8 +78,7 @@ const destroyVolumes = (input: {
       api: {
         request: ({ method, path }) =>
           Effect.sync(() => {
-            if (method === "GET" && path.startsWith("/containers/json?"))
-              return { status: 200, body: "[]" };
+            if (method === "GET" && path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
             if (path.startsWith("/volumes/")) {
               if (method === "GET") {
                 inspections += 1;
@@ -95,19 +94,15 @@ const destroyVolumes = (input: {
       },
     });
     const effect = cleanup(root, { volumes: true, purgeCaches: shared }).pipe(Effect.provide(state.layer));
-    const result = yield* (
-      input.receipts === undefined
-        ? effect
-        : effect.pipe(Effect.provideService(VolumeReceipts, input.receipts.service))
-    );
+    const result = yield* input.receipts === undefined
+      ? effect
+      : effect.pipe(Effect.provideService(VolumeReceipts, input.receipts.service));
     return { result, key };
   });
 
 test("removing a volume retires its exact candidate generation", async () => {
   const receipts = recordingReceipts();
-  const { result } = await Effect.runPromise(
-    destroyVolumes({ inspect: () => labels, receipts }),
-  );
+  const { result } = await Effect.runPromise(destroyVolumes({ inspect: () => labels, receipts }));
 
   expect(result.volumesRemoved).toEqual({ data: 1, cache: 0 });
   expect(receipts.settledGone).toEqual([
@@ -146,15 +141,11 @@ test("a delete that answers not-found retires its exact candidate generation", a
 
 test("an absent volume retires through settleAbsent with its key, name, and owner root", async () => {
   const receipts = recordingReceipts();
-  const { result } = await Effect.runPromise(
-    destroyVolumes({ inspect: () => undefined, receipts }),
-  );
+  const { result } = await Effect.runPromise(destroyVolumes({ inspect: () => undefined, receipts }));
 
   expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
   expect(receipts.settledGone).toEqual([]);
-  expect(receipts.settledAbsent).toEqual([
-    { coordinationKey: key, nativeName: data.name, ownerRoot: root },
-  ]);
+  expect(receipts.settledAbsent).toEqual([{ coordinationKey: key, nativeName: data.name, ownerRoot: root }]);
 });
 
 test("a volume changed after enumeration is skipped without settling its receipt", async () => {
@@ -162,9 +153,7 @@ test("a volume changed after enumeration is skipped without settling its receipt
   const { result } = await Effect.runPromise(
     destroyVolumes({
       inspect: (call) =>
-        call === 1
-          ? labels
-          : { ...labels, [VOLUME_INSTANCE_LABEL]: "replacement-generation" },
+        call === 1 ? labels : { ...labels, [VOLUME_INSTANCE_LABEL]: "replacement-generation" },
       receipts,
     }),
   );

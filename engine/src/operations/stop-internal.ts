@@ -262,9 +262,7 @@ export const runStopPlan = Effect.fnUntraced(function* (
   plan: StopPlan,
   options: {
     readonly foreignRoot: AbsolutePath;
-    readonly onForeignGroupsStopped?: (
-      owners: ReadonlyArray<string>,
-    ) => Effect.Effect<void, EventError>;
+    readonly onForeignGroupsStopped?: (owners: ReadonlyArray<string>) => Effect.Effect<void, EventError>;
   },
 ) {
   const ref = target.app;
