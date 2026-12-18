@@ -137,7 +137,7 @@ services:
       port: 6379
 ```
 
-You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). Neither needs a shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError`; use a command under `readiness:` for host-side execution or when you need to check a response body.
+You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). Neither needs a shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError` (reporting `probeRole: "healthcheck"` or `probeRole: "readiness"` in `--format=json` to name the failing probe block); use a command under `readiness:` for host-side execution or when you need to check a response body.
 
 Validate the plan, then start:
 
@@ -404,21 +404,21 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
     <Step name="reject-host-user-plan">
       <UseFixture name="host-user-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"readiness\"" }} />
     </Step>
   </Scenario>
   <Scenario id="reject-native-host" render={false} reason="Native health cannot run on the CLI host">
     <Step name="reject-native-host-plan">
       <UseFixture name="native-host-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"healthcheck\"" }} />
     </Step>
   </Scenario>
   <Scenario id="reject-native-user" render={false} reason="A native healthcheck cannot select a probe identity">
     <Step name="reject-native-user-plan">
       <UseFixture name="native-user-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"healthcheck\"" }} />
     </Step>
   </Scenario>
   <Scenario id="reject-native-start-interval" render={false} reason="Start plans with the live provider, and the guide test provider offers no native start interval, so start refuses it before changing anything and names the readiness cadence">
@@ -473,7 +473,7 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
     <Step name="reject-missing-host-command-plan">
       <UseFixture name="host-command-missing" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"readiness\"" }} />
     </Step>
   </Scenario>
   <Scenario id="command-form" render>
@@ -587,7 +587,7 @@ expect(names).toEqual(["cache", "web"]);
     <Step name="reject-host-http-plan">
       <UseFixture name="host-http-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"readiness\"" }} />
     </Step>
   </Scenario>
 

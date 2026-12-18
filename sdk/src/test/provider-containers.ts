@@ -91,6 +91,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
             new HealthcheckTargetUnsupportedError({
               service: service.name,
               target: "host",
+              probeRole: "readiness",
               message: "Host readiness requires an engine-owned attempt delegate.",
               remediation:
                 "Apply this plan through the engine with host readiness runners, or use a service readiness probe.",

@@ -1,7 +1,12 @@
 import { type StructuralRedactionNode, redactStableString } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
 import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
-import { inlineMountContentMask, isSecretFieldName, redactSecretField } from "@lando/sdk/secrets";
+import {
+  inlineMountContentMask,
+  isSecretFieldName,
+  redactSecretField,
+  resolveRedactedObjectKey,
+} from "@lando/sdk/secrets";
 import { Effect } from "effect";
 
 import { isRuntimeProxy } from "./runtime-proxy";
@@ -200,6 +205,9 @@ class BoundedJsonWriter {
     this.#withAncestor(value, () => {
       this.#append("{");
       let emitted = 0;
+      const emittedKeys: string[] = [];
+      let usedKeys: Set<string> | undefined;
+      let retainedKeys: Set<string> | undefined;
       for (const key in value) {
         if (!Object.hasOwn(value, key)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -208,7 +216,8 @@ class BoundedJsonWriter {
         if (!("value" in descriptor)) throw serializationFailure(this.#context);
         const fieldValue = descriptor.value;
         const child = scope?.child(key, value);
-        const projectedKey = scope?.keyIsDeclared(key, value) ? key : this.#projectString(key);
+        const isDeclared = scope?.keyIsDeclared(key, value) === true;
+        let projectedKey = isDeclared ? key : this.#projectString(key);
         const secretField = secret || isSecretFieldName(key) || isSecretFieldName(projectedKey);
         const inlineMask = inlineMountContentMask(value, key);
         const decision: SecretFieldRedaction | undefined =
@@ -222,6 +231,37 @@ class BoundedJsonWriter {
         const omitted =
           (decision === undefined || decision.kind === "ordinary") && isOmittedObjectValue(fieldValue);
         if (omitted) continue;
+        if (projectedKey !== key || usedKeys !== undefined) {
+          usedKeys ??= new Set(emittedKeys);
+          if (retainedKeys === undefined) {
+            retainedKeys = new Set();
+            for (const candidateKey in value) {
+              if (!Object.hasOwn(value, candidateKey)) continue;
+              const candidateDescriptor = Object.getOwnPropertyDescriptor(value, candidateKey);
+              if (
+                candidateDescriptor !== undefined &&
+                "value" in candidateDescriptor &&
+                !isOmittedObjectValue(candidateDescriptor.value) &&
+                (scope?.keyIsDeclared(candidateKey, value) === true ||
+                  this.#projectString(candidateKey) === candidateKey)
+              ) {
+                retainedKeys.add(candidateKey);
+              }
+            }
+          }
+          projectedKey = resolveRedactedObjectKey(
+            projectedKey,
+            key,
+            isDeclared,
+            usedKeys,
+            retainedKeys,
+            (text) => this.#projectString(text),
+          );
+          if (usedKeys.has(projectedKey)) continue;
+          usedKeys.add(projectedKey);
+        } else {
+          emittedKeys.push(projectedKey);
+        }
         if (emitted > 0) this.#append(",");
         this.#appendString(projectedKey);
         this.#append(":");

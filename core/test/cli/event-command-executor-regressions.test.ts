@@ -6,6 +6,7 @@ import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { EventService, type EventServiceShape, type LandoEvent, Renderer } from "@lando/sdk/services";
 import { Context, Effect, Queue, Schema, Stream } from "effect";
 import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { ChildOutput, makeChildOutputPolicy } from "../../src/cli/child-output.ts";
 import { execSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -233,5 +234,134 @@ describe("event command executor regressions", () => {
     } finally {
       process.exitCode = previousExitCode ?? 0;
     }
+  });
+
+  test("registers raw sensitive flag values before plugin flag parsing runs (#3223)", async () => {
+    const harness = makeHarness();
+    const planted = "event-step-sensitive-parse-canary";
+    const spec: ExecutableCommandSpec = {
+      id: "db:parse-sensitive",
+      summary: "Rejects a sensitive flag during parse.",
+      namespace: "db",
+      bootstrap: "minimal",
+      flags: {
+        header: {
+          type: "string",
+          sensitive: true,
+          parse: () => {
+            throw new Error(`bad header ${planted}`);
+          },
+        },
+      },
+      args: {},
+      resultSchema: Schema.Unknown,
+      run: () => Effect.void,
+    };
+    const context = withPlugin(harness.context, spec);
+    const exit = await Effect.runPromiseExit(
+      makeEventCommandExecutor(context, []).run({
+        command: spec.id,
+        flags: { header: planted },
+        args: {},
+        argv: [],
+        cwd: process.cwd(),
+      }),
+    );
+
+    expect(exit._tag).toBe("Failure");
+    const redaction = Context.get(harness.context, RedactionService);
+    const redactor = await Effect.runPromise(redaction.forProfile("secrets"));
+    expect(redactor.redactString(`leaked ${planted}`)).toBe("leaked [redacted]");
+
+    // validate() also registers raw sensitive flag values into caller RedactionService before parse runs.
+    const validateSecret = "event-step-validate-sensitive-canary";
+    const callerRedaction = makeRedactionService();
+    const validateExit = await Effect.runPromiseExit(
+      (
+        makeEventCommandExecutor(context, []).validate?.({
+          command: spec.id,
+          flags: { header: validateSecret },
+          args: {},
+          argv: [],
+          cwd: process.cwd(),
+        }) ?? Effect.void
+      ).pipe(Effect.provideService(RedactionService, callerRedaction)),
+    );
+    expect(validateExit._tag).toBe("Failure");
+    const callerRedactor = await Effect.runPromise(callerRedaction.forProfile("secrets"));
+    expect(callerRedactor.redactString(`leaked ${validateSecret}`)).toBe("leaked [redacted]");
+  });
+
+  test("prefers live caller Renderer and RedactionService over minimal runtime defaults and suppresses output in machine mode (#3724)", async () => {
+    const staleHarness = makeHarness();
+    const liveOutput: string[] = [];
+    const liveRedaction = makeRedactionService();
+    const outerSecret = "outer-invocation-secret-3724";
+    await Effect.runPromise(liveRedaction.registerValues([outerSecret]));
+    const liveRenderer = Renderer.of({
+      id: "plain",
+      capabilities: RENDERER_CAPABILITIES_NONE,
+      message: {
+        info: (body) => Effect.sync(() => liveOutput.push(body)),
+        warn: (body) => Effect.sync(() => liveOutput.push(body)),
+        error: (body) => Effect.sync(() => liveOutput.push(body)),
+      },
+      output: {
+        stdout: (chunk) =>
+          Effect.sync(() =>
+            liveOutput.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
+          ),
+        stderr: (chunk) =>
+          Effect.sync(() =>
+            liveOutput.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
+          ),
+      },
+    });
+    const spec: LandoCommandSpec<{ readonly note: string }> = {
+      id: "meta:event-render-live",
+      summary: "Render a note through the active CLI renderer.",
+      namespace: "meta",
+      bootstrap: "none",
+      flags: {},
+      args: {},
+      resultSchema: Schema.Struct({ note: Schema.String }),
+      run: () => Effect.succeed({ note: `live note ${outerSecret}` }),
+      render: (value) => value.note,
+    };
+    const executor = makeEventCommandExecutor(staleHarness.context, [builtInEntry(spec)]);
+
+    // Human CLI mode: live caller Renderer and RedactionService win over stale runtime defaults.
+    await Effect.runPromise(
+      executor.run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: process.cwd() }).pipe(
+        Effect.provideService(Renderer, liveRenderer),
+        Effect.provideService(RedactionService, liveRedaction),
+        Effect.provideService(
+          ChildOutput,
+          makeChildOutputPolicy({
+            native: false,
+            stdin: false,
+            stream: () => Effect.succeed({ sink: { emit: () => Effect.void }, finish: () => Effect.void }),
+          }),
+        ),
+      ),
+    );
+    expect(staleHarness.output).toEqual([]);
+    expect(liveOutput).toEqual(["live note [redacted]\n"]);
+
+    // Machine-stdout CLI mode (--format=json): human step presentation is suppressed to keep stdout pure.
+    liveOutput.length = 0;
+    await Effect.runPromise(
+      executor
+        .run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: process.cwd() })
+        .pipe(
+          Effect.provideService(Renderer, liveRenderer),
+          Effect.provideService(RedactionService, liveRedaction),
+          Effect.provideService(
+            ChildOutput,
+            makeChildOutputPolicy({ native: false, stdin: false, stream: undefined }),
+          ),
+        ),
+    );
+    expect(liveOutput).toEqual([]);
   });
 });

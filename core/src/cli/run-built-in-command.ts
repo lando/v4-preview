@@ -4,7 +4,11 @@ import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { makeLandoGenerationRuntime, makeLandoRuntime } from "../runtime/layer";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
-import { compiledCommandInputFromArgv, createInvocationSnapshot } from "./command-input";
+import {
+  compiledCommandInputFromArgv,
+  createInvocationSnapshot,
+  flagDefinitionsForCommand,
+} from "./command-input";
 import type { CliInvocationSnapshot } from "./command-lifecycle";
 import {
   commandErrorMessage,
@@ -62,7 +66,12 @@ export const runBuiltInCommand = (
           resultFormat: selections.resultFormat,
         });
       const input: CompiledCommandInput = baseInput.signal === signal ? baseInput : { ...baseInput, signal };
-      const snapshot = options.snapshot ?? createInvocationSnapshot(spec.id, input, context);
+      const snapshot =
+        options.snapshot ??
+        createInvocationSnapshot(spec.id, input, context, {
+          flagDefinitions: flagDefinitionsForCommand(spec),
+          ...(spec.args === undefined ? {} : { argDefinitions: spec.args }),
+        });
 
       const inputError = spec.validateInput?.(input);
       if (inputError !== undefined) {

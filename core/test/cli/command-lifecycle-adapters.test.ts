@@ -62,7 +62,11 @@ describe("CLI lifecycle adapters", () => {
   });
 
   test("dynamic tooling consumes only Lando's leading separator", async () => {
-    const runCompiledCommand = spyOn(compiledRuntime, "runCompiledCommand").mockResolvedValue();
+    const runCompiledCommand = spyOn(compiledRuntime, "runCompiledCommand").mockImplementation(
+      async (effect) => {
+        await Effect.runPromise(effect as Effect.Effect<unknown>);
+      },
+    );
     const runTooling = spyOn(tooling, "runTooling").mockReturnValue(
       Effect.succeed({ tool: "drush", service: "", exitCode: 0, stdout: "", stderr: "" }),
     );

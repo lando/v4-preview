@@ -54,7 +54,7 @@ const errors = [
     ...text,
     service: canary,
     target: "service",
-    role: "readiness",
+    probeRole: "readiness",
   }),
   new Errors.ProviderSetupUnsupportedHostError({
     ...setup,

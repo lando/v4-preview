@@ -438,12 +438,19 @@ export const createInvocationSnapshot = (
   commandId: string,
   input: Pick<CompiledCommandInput, "argv" | "args" | "flags">,
   context?: CliInvocationContext,
-  options: { readonly invocationId?: string; readonly parentInvocationId?: string } = {},
+  options: {
+    readonly invocationId?: string;
+    readonly parentInvocationId?: string;
+    readonly flagDefinitions?: Readonly<Record<string, unknown>>;
+    readonly argDefinitions?: Readonly<Record<string, unknown>>;
+  } = {},
 ): CliInvocationSnapshot => ({
   commandId,
   argv: input.argv,
   args: input.args,
   flags: input.flags,
+  ...(options.flagDefinitions === undefined ? {} : { flagDefinitions: options.flagDefinitions }),
+  ...(options.argDefinitions === undefined ? {} : { argDefinitions: options.argDefinitions }),
   cwd: context?.cwd ?? process.cwd(),
   invocationId: options.invocationId ?? newInvocationId(),
   ...(options.parentInvocationId === undefined ? {} : { parentInvocationId: options.parentInvocationId }),
@@ -481,7 +488,10 @@ export const parseBuiltInCommandInput = (params: {
       ...(context === undefined ? {} : { context }),
       ...(signal === undefined ? {} : { signal }),
     };
-    return Result.succeed({ input, snapshot: createInvocationSnapshot(commandId, input, context) });
+    return Result.succeed({
+      input,
+      snapshot: createInvocationSnapshot(commandId, input, context, { flagDefinitions }),
+    });
   }
 
   const flagError = validateCommandCliFlags({
@@ -552,7 +562,13 @@ export const parseBuiltInCommandInput = (params: {
     ...(context === undefined ? {} : { context }),
     ...(signal === undefined ? {} : { signal }),
   };
-  return Result.succeed({ input, snapshot: createInvocationSnapshot(commandId, input, context) });
+  return Result.succeed({
+    input,
+    snapshot: createInvocationSnapshot(commandId, input, context, {
+      flagDefinitions,
+      ...(meta.args === undefined ? {} : { argDefinitions: meta.args }),
+    }),
+  });
 };
 
 /**

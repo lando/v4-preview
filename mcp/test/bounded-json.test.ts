@@ -294,6 +294,27 @@ describe("bounded MCP JSON", () => {
     expect(secret).toEqual({ password: "none" });
   });
 
+  test("disambiguates colliding redacted dynamic keys instead of emitting duplicate JSON keys (#3016)", async () => {
+    const redactor = createRedactor("secrets", { values: ["first-canary", "second-canary"] });
+    const policy = structuralRedaction(Schema.Record(Schema.String, Schema.String));
+    const payload = {
+      "app.first-canary": "one",
+      "app.second-canary": "two",
+      [`app.${REDACTED}`]: "verbatim",
+    };
+
+    const json = await Effect.runPromise(stringifyBoundedJson(payload, "colliding keys", redactor, policy));
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    expect(parsed).toEqual({
+      [`app.${REDACTED} (2)`]: "one",
+      [`app.${REDACTED} (3)`]: "two",
+      [`app.${REDACTED}`]: "verbatim",
+    });
+    expect(await Effect.runPromise(stringifyBoundedJson(parsed, "colliding keys", redactor, policy))).toBe(
+      json,
+    );
+  });
+
   test("keeps ambiguous unions redacted", async () => {
     // Given
     const redactor = createRedactor("secrets", { values: ["tooling"] });

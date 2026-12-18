@@ -1,20 +1,5 @@
 import type { ToolingInputDeclaration, ToolingInvocationInput } from "@lando/sdk/schema";
-
-const strings = (value: unknown): readonly string[] => {
-  const pending = [value];
-  const seen = new WeakSet<object>();
-  const values: string[] = [];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (typeof current === "string") values.push(current);
-    else if (current !== null && typeof current === "object" && !seen.has(current)) {
-      seen.add(current);
-      const nested = Object.values(current);
-      for (let index = nested.length - 1; index >= 0; index--) pending.push(nested[index]);
-    }
-  }
-  return values;
-};
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 
 export const toolingInputRedactionTokens = (
   declarations: readonly ToolingInputDeclaration[],
@@ -24,10 +9,12 @@ export const toolingInputRedactionTokens = (
   for (const declaration of declarations) {
     switch (invocation._tag) {
       case "NamedMaps":
-        for (const group of ["flags", "args"] as const)
-          for (const field of declaration[group])
-            if (field.sensitive && Object.hasOwn(invocation[group], field.name))
-              tokens.push(...strings(invocation[group][field.name]));
+        for (const group of ["flags", "args"] as const) {
+          const definitions = Object.fromEntries(
+            declaration[group].map((field) => [field.name, { sensitive: field.sensitive }]),
+          );
+          tokens.push(...collectSensitiveInputTokens(invocation[group], definitions));
+        }
         break;
       case "RawArgv": {
         let positional = 0;

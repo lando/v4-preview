@@ -77,6 +77,9 @@ export const makeNestedExecute = (
           {
             commandId: entry.spec.id,
             ...snapshot,
+            ...(entry.kind === "command" && entry.spec.flags !== undefined
+              ? { flagDefinitions: entry.spec.flags }
+              : {}),
             ...(runInput.appPath === undefined ? {} : { cwd: runInput.appPath }),
             ...(completion === undefined ? {} : { completion: (value) => completion(value, input) }),
           },

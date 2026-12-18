@@ -1,7 +1,8 @@
 import { redactProviderCause } from "@lando/redaction/provider-error";
+import { mapStreamCause } from "@lando/sdk/command-result";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { RuntimeProviderShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
-import { Effect, Stream } from "effect";
+import { Effect, type Stream } from "effect";
 import type { ProviderErrorMember } from "./output-policy.ts";
 
 export const withProviderErrorRedaction = (
@@ -13,7 +14,7 @@ export const withProviderErrorRedaction = (
   const effect = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.catchCause(self, (cause) => Effect.failCause(redactProviderCause(cause, redactor)));
   const stream = <A, E, R>(self: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
-    Stream.catchCause(self, (cause) => Stream.failCause(redactProviderCause(cause, redactor)));
+    mapStreamCause(self, (cause) => Effect.failCause(redactProviderCause(cause, redactor)));
   const {
     appliedPlans,
     cleanupOwnedResources,

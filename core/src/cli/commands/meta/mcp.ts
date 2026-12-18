@@ -36,6 +36,7 @@ import type { LandoGenerationRuntime } from "../../../runtime/layer";
 import { BuiltInCommandCatalog } from "../../built-in-command-catalog-service";
 import type { CliInvocationSnapshot } from "../../command-lifecycle";
 import type { CliOutputSelection } from "../../invocation-selections";
+import { withDispatcherSelectionFlags } from "../../invocation-summary";
 import { runWithRendererHandling } from "../../renderer-boundary";
 import type { McpAppGenerations } from "./mcp-app-generations";
 import { type McpListResult, McpListResultSchema, renderMcpListResult } from "./mcp-list";
@@ -230,7 +231,7 @@ export const dispatchMcpCommand = async (params: {
       ...(projectResultKeys === undefined ? {} : { projectResultKeys }),
       ...(jqExpression === undefined ? {} : { jqExpression }),
       command: "meta:mcp",
-      invocation: params.invocation,
+      invocation: withDispatcherSelectionFlags(params.invocation, params.selections),
       resultSchema: McpListResultSchema,
       render: renderMcpListResult,
       formatError: params.formatError,
@@ -277,7 +278,7 @@ export const dispatchMcpCommand = async (params: {
     rendererMode,
     resultFormat: "text",
     command: "meta:mcp",
-    invocation: params.invocation,
+    invocation: withDispatcherSelectionFlags(params.invocation, params.selections),
     resultSchema: McpListResultSchema,
     suppressInterruptionDiagnostics: true,
     render: () => undefined,

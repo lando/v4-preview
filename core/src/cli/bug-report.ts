@@ -1,4 +1,9 @@
-import { socketAdvice } from "@lando/container-runtime/podman/socket-guidance";
+import {
+  isGenericDoctorOnlySentence,
+  recommendsDoctorCommand,
+  socketAdvice,
+  splitGuidanceSentences,
+} from "@lando/container-runtime/podman/socket-guidance";
 import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
@@ -338,14 +343,37 @@ const redactedRouterPortFailures = (
 
 const humanAdvice = (diagnostics: readonly (typeof TaggedErrorJson.Type)[]): string => {
   const kept: string[] = [];
+  const keptSentences = new Set<string>();
+  let hasDoctorAdvice = false;
   for (const block of socketAdvice(diagnostics)) {
     const text = block.trim();
+    if (!text) continue;
+    if (text.includes("\n")) {
+      if (keptSentences.has(text) || kept.some((outer) => outer.trim() === text)) continue;
+      kept.push(block);
+      keptSentences.add(text);
+      if (recommendsDoctorCommand(text)) hasDoctorAdvice = true;
+      continue;
+    }
+    const blockSentences = splitGuidanceSentences(text);
+    const trimmed = hasDoctorAdvice
+      ? blockSentences.filter((sentence) => !isGenericDoctorOnlySentence(sentence))
+      : blockSentences;
+    if (trimmed.length === 0) continue;
+    if (trimmed.every((sentence) => keptSentences.has(sentence))) continue;
+    const emitted = trimmed.length === blockSentences.length ? block : trimmed.join(" ");
     if (
-      !text ||
-      kept.some((outer) => outer.trim() === text || (text.endsWith(".") && outer.startsWith(`${text} `)))
+      kept.some((outer) => {
+        const candidate = outer.trim();
+        return candidate === emitted.trim() || (emitted.endsWith(".") && candidate.startsWith(`${emitted} `));
+      })
     )
       continue;
-    kept.push(block);
+    kept.push(emitted);
+    for (const sentence of trimmed) {
+      keptSentences.add(sentence);
+      if (recommendsDoctorCommand(sentence)) hasDoctorAdvice = true;
+    }
   }
   return kept.join(kept.some((block) => block.includes("\n")) ? "\n" : " ");
 };

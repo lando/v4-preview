@@ -40,6 +40,7 @@ const commandDeclaration = Schema.Struct({
   valueType: Schema.optionalKey(Schema.Literals(["string", "integer"])),
   default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Undefined])),
   options: Schema.optionalKey(Schema.Array(Schema.String)),
+  sensitive: Schema.optionalKey(Schema.Boolean),
   stdio: Schema.optionalKey(Schema.Literals(["stdin", "stdout"])),
 });
 const commandMetadata = Schema.Struct({

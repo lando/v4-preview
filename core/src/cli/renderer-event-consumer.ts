@@ -101,7 +101,9 @@ export const withEventConsumer = <A, E, R>(
       const progress = yield* startCommandProgressConsumer(layer, {
         redactor: yield* options.redactor,
         coverage: options.warningsCoverage,
-        ...(options.routing.stdout === "human" ? { collector: options.commandWarnings } : {}),
+        ...(options.routing.stdout === "human" || options.routing.stdout === "report"
+          ? { collector: options.commandWarnings }
+          : {}),
       });
       options.observeProgressWith(progress.observe);
       return yield* execute(Effect.void).pipe(

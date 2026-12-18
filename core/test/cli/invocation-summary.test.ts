@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 
-import { summarizeInvocationArgv, summarizeInvocationRecord } from "../../src/cli/invocation-summary.ts";
+import {
+  summarizeInvocationArgv,
+  summarizeInvocationFlags,
+  summarizeInvocationRecord,
+} from "../../src/cli/invocation-summary.ts";
 
 describe("lifecycle invocation argv summary", () => {
   test("masks inline and separated secret-like long flag values", () => {
@@ -92,5 +97,65 @@ describe("lifecycle invocation argv summary", () => {
       verbose: true,
       services: "[redacted] (2 values)",
     });
+  });
+
+  test("preserves safe declared and dispatcher flag values while masking free text, sensitive, secret-named, and undeclared flags (#3223)", () => {
+    const definitions = {
+      service: { type: "option" },
+      tail: { type: "option", valueType: "integer" as const },
+      follow: { type: "boolean" },
+      source: { type: "option", options: ["service", "proxy"], multiple: true },
+      header: { type: "option", options: ["a", "b"], sensitive: true },
+      token: { type: "option", options: ["a", "b"] },
+      mode: { type: "option", options: ["fast", "safe"] },
+    };
+
+    expect(
+      summarizeInvocationFlags(
+        {
+          format: "json",
+          json: true,
+          renderer: "plain",
+          color: "never",
+          "log-level": "debug",
+          service: "appserver",
+          tail: 50,
+          follow: true,
+          source: ["service", "proxy"],
+          header: "a",
+          token: "a",
+          mode: "fast",
+          unknown: "value",
+        },
+        definitions,
+      ),
+    ).toEqual({
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      service: "[redacted]",
+      tail: 50,
+      follow: true,
+      source: ["service", "proxy"],
+      header: "[redacted]",
+      token: "[redacted]",
+      mode: "fast",
+      unknown: "[redacted]",
+    });
+
+    expect(
+      collectSensitiveInputTokens(
+        {
+          header: "secret-header",
+          token: "secret-token",
+          defaultSecretStore: "env",
+          mode: "fast",
+          service: "web",
+        },
+        definitions,
+      ),
+    ).toEqual(["secret-header", "secret-token"]);
   });
 });

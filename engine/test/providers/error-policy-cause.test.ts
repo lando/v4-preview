@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { FailureRoleAnnotation, failureOutcomeFromCause, orDieWithRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Context, Effect, Exit, Stream } from "effect";
@@ -94,6 +94,98 @@ test("a provider failure Effect carries as a defect after its cleanup died is st
     source: "elected",
     error: { _tag: "ProviderUnavailableError", message: "[redacted]", operation: "start" },
   });
+});
+
+test("provider stream redaction keeps and redacts both a scoped stream's typed primary and its release defect (#3014)", async () => {
+  const secret = "scoped-stream-primary-secret";
+  const primary = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "exportArtifact",
+    message: `stream failed with ${secret}`,
+    remediation: "Retry.",
+  });
+  const cleanup = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "exportArtifact.close",
+    message: `close failed with ${secret}`,
+    remediation: "Close retry.",
+  });
+  const provider = withProviderErrorRedaction(
+    {
+      ...TestRuntimeProvider,
+      exportArtifact: () =>
+        Stream.unwrap(
+          Effect.acquireRelease(Effect.void, () => Effect.fail(cleanup).pipe(orDieWithRole("cleanup"))).pipe(
+            Effect.as(Stream.fail(primary)),
+          ),
+        ),
+    },
+    createStandaloneRedactor("secrets", { redactionTokens: [secret] }),
+  );
+  const exit = await Effect.runPromiseExit(
+    Effect.scoped(
+      provider.exportArtifact({ providerId: plan.provider, ref: "fixture" }).pipe(Stream.runDrain),
+    ),
+  );
+  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
+  expect(Cause.pretty(exit.cause)).not.toContain(secret);
+  expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+    kind: "typed",
+    error: {
+      _tag: "ProviderUnavailableError",
+      operation: "exportArtifact",
+      message: "stream failed with [redacted]",
+    },
+    additionalErrors: [
+      {
+        role: "cleanup",
+        error: {
+          _tag: "ProviderUnavailableError",
+          operation: "exportArtifact.close",
+          message: "close failed with [redacted]",
+        },
+      },
+    ],
+  });
+});
+
+test("provider stream redaction redacts a close-only ProviderError defect after normal completion or early stop (#3014)", async () => {
+  const secret = "close-only-provider-stream-secret";
+  const cleanup = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "exportArtifact.close",
+    message: `close failed with ${secret}`,
+    remediation: "Close retry.",
+  });
+  const provider = withProviderErrorRedaction(
+    {
+      ...TestRuntimeProvider,
+      exportArtifact: () =>
+        Stream.unwrap(
+          Effect.acquireRelease(Effect.void, () => Effect.fail(cleanup).pipe(orDieWithRole("cleanup"))).pipe(
+            Effect.as(Stream.make(new Uint8Array([1]), new Uint8Array([2]))),
+          ),
+        ),
+    },
+    createStandaloneRedactor("secrets", { redactionTokens: [secret] }),
+  );
+
+  for (const mode of ["complete", "take-one"] as const) {
+    const stream = provider.exportArtifact({ providerId: plan.provider, ref: "fixture" });
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped((mode === "take-one" ? Stream.take(stream, 1) : stream).pipe(Stream.runDrain)),
+    );
+    if (!Exit.isFailure(exit)) throw new Error(`Expected close-only failure for ${mode}`);
+    expect(Cause.pretty(exit.cause)).not.toContain(secret);
+    expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+      kind: "defect",
+      error: {
+        _tag: "ProviderUnavailableError",
+        operation: "exportArtifact.close",
+        message: "close failed with [redacted]",
+      },
+    });
+  }
 });
 
 test("native restore forwards the caller's pre-publication check and keeps its failure unredacted", async () => {
