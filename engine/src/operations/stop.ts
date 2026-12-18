@@ -382,7 +382,8 @@ const stopRetainedStart = Effect.fnUntraced(function* (
         engineId: pending.engineId,
         sessionRef: pending.appId,
         message: "The desired app root differs from the pending stop target.",
-        remediation: "Restore the matching Landofile and run `lando stop` in the recorded app root.",
+        remediation:
+          "Restore the matching Landofile for the recorded app root, then run the same command again.",
       }),
     );
   }
@@ -392,7 +393,8 @@ const stopRetainedStart = Effect.fnUntraced(function* (
         engineId: pending.engineId,
         sessionRef: pending.appId,
         message: "The desired app identity differs from pending applied runtime state.",
-        remediation: "Restore the matching Landofile and retry `lando stop` in the recorded app root.",
+        remediation:
+          "Restore the matching Landofile for the recorded app root, then run the same command again.",
       }),
     );
   }
