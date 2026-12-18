@@ -2,7 +2,9 @@ import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-wr
 import { isPluginUnlinkNotLinkedCause, revertPluginLink } from "@lando/engine/operations/plugin-link";
 import { type LandoCommandError, NotImplementedError, PluginManifestError } from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
+import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
 export class PluginUnlinkNotLinkedError extends Schema.TaggedError<PluginUnlinkNotLinkedError>()(
@@ -77,9 +79,22 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
   return revertedResult;
 });
 
-export const renderPluginUnlinkResult = (result: PluginUnlinkResult): string =>
-  [
-    `plugin-unlink: ${result.pluginName}`,
-    `registry-entry: ${result.registryEntry}`,
-    `result: ${result.action}`,
-  ].join("\n");
+export const renderPluginUnlinkResult = (result: PluginUnlinkResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: `Unlinked ${result.pluginName}`,
+      tone: "ok",
+      variant: "compact",
+      kv: [
+        { label: "Registry entry", value: result.registryEntry },
+        { label: "Action", value: result.action },
+      ],
+    }),
+    ctx,
+    () =>
+      [
+        `plugin-unlink: ${result.pluginName}`,
+        `registry-entry: ${result.registryEntry}`,
+        `result: ${result.action}`,
+      ].join("\n"),
+  );

@@ -3,6 +3,18 @@ import { isHomeRelativeSource } from "@lando/scaffold/local-source-locator";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigLintResult, type PromptChoice, type RecipeManifest } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
+import {
+  type UiBlock,
+  type UiKvItem,
+  type UiSection,
+  uiDocument,
+  uiKv,
+  uiList,
+  uiRows,
+  uiSection,
+  uiTable,
+  uiText,
+} from "@lando/sdk/ui";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect, Option, Schema } from "effect";
 import { getRecipeCatalog } from "../../recipes/catalog";
@@ -15,7 +27,8 @@ import { resolveRecipeRef } from "../../recipes/source";
 import { mapSourceAcquisitionError } from "../../recipes/source-session";
 import type { RecipeTsConsent } from "../../recipes/ts-consent";
 import type { DiagnosticReport } from "../diagnostic-report";
-import { renderConfigLintResult } from "./app-config-lint";
+import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
+import { buildConfigLintBlocks, renderConfigLintResult } from "./app-config-lint";
 import { defaultAppNameFromCwd } from "./init-app-name";
 import { initOptionPrompts } from "./init-option-answers";
 import { loadRecipeEncoder } from "./init-preparation";
@@ -31,8 +44,23 @@ export type RecipesListResult = typeof RecipesListResultSchema.Type;
 export const recipesList: Effect.Effect<RecipesListResult> = Effect.sync(() => ({
   recipes: getRecipeCatalog().map(({ id, title, description }) => ({ id, title, description })),
 }));
-export const renderRecipesListResult = (result: RecipesListResult): string =>
-  renderRecipeCatalog(result.recipes);
+export const renderRecipesListResult = (result: RecipesListResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiDocument({
+      title: "Recipes",
+      tone: "info",
+      blocks: [
+        uiTable(
+          ["Recipe", "Title", "Description"],
+          result.recipes.map((recipe) => [recipe.id, recipe.title, recipe.description]),
+          { empty: "No recipes available." },
+        ),
+      ],
+      footer: `${result.recipes.length} ${result.recipes.length === 1 ? "recipe" : "recipes"}`,
+    }),
+    ctx,
+    () => renderRecipeCatalog(result.recipes),
+  );
 export const RecipesPromptSchema = Schema.Struct({
   name: Schema.String,
   type: Schema.String,
@@ -211,21 +239,116 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
     lint,
   } satisfies RecipesValidateResult;
 });
-export const renderRecipesDescribeResult = (result: RecipesDescribeResult): string =>
-  [
-    `${result.id} ${result.version} - ${result.title}`,
-    result.description,
-    `source: ${result.source}`,
-    `readiness: ${result.readiness} (preparation only; the generated Landofile is not linted)`,
-    `history eligible: ${result.historyEligible}`,
-    ...(result.missingAnswers.length === 0 ? [] : [`missing answers: ${result.missingAnswers.join(", ")}`]),
-    ...(result.tags.length === 0 ? [] : [`tags: ${result.tags.join(", ")}`]),
-    ...result.prompts.map((prompt) => `  ${prompt.name} (${prompt.type}) - ${prompt.message}`),
-    `files: ${result.files.join(", ")}`,
-  ].join("\n");
-export const renderRecipesValidateResult = (result: RecipesValidateResult): DiagnosticReport => ({
+export const renderRecipesDescribeResult = (result: RecipesDescribeResult, ctx?: RenderContext): string => {
+  const kv: UiKvItem[] = [
+    { label: "Source", value: result.source },
+    {
+      label: "Readiness",
+      value: `${result.readiness} (preparation only; generated Landofile not linted)`,
+      tone: result.readiness === "ready" ? "ok" : "warn",
+    },
+    { label: "History eligible", value: String(result.historyEligible) },
+    ...(result.missingAnswers.length === 0
+      ? []
+      : [{ label: "Missing answers", value: result.missingAnswers.join(", "), tone: "warn" as const }]),
+    ...(result.tags.length === 0 ? [] : [{ label: "Tags", value: result.tags.join(", ") }]),
+  ];
+  const sections: UiSection[] = [];
+  if (result.prompts.length > 0) {
+    sections.push(
+      uiSection("Prompts", [
+        uiTable(
+          ["Option", "Type", "Prompt"],
+          result.prompts.map((prompt) => [prompt.name, prompt.type, prompt.message]),
+        ),
+      ]),
+    );
+  }
+  if (result.files.length > 0) {
+    sections.push(uiSection("Files", [uiList(result.files)]));
+  }
+  return renderUiResult(
+    uiDocument({
+      title: `${result.id} ${result.version}`,
+      tone: "info",
+      subtitle: result.title,
+      blocks: [uiText(result.description), uiKv(kv)],
+      ...(sections.length === 0 ? {} : { sections }),
+    }),
+    ctx,
+    () =>
+      [
+        `${result.id} ${result.version} - ${result.title}`,
+        result.description,
+        `source: ${result.source}`,
+        `readiness: ${result.readiness} (preparation only; the generated Landofile is not linted)`,
+        `history eligible: ${result.historyEligible}`,
+        ...(result.missingAnswers.length === 0
+          ? []
+          : [`missing answers: ${result.missingAnswers.join(", ")}`]),
+        ...(result.tags.length === 0 ? [] : [`tags: ${result.tags.join(", ")}`]),
+        ...result.prompts.map((prompt) => `  ${prompt.name} (${prompt.type}) - ${prompt.message}`),
+        `files: ${result.files.join(", ")}`,
+      ].join("\n"),
+  );
+};
+export const renderRecipesValidateResult = (
+  result: RecipesValidateResult,
+  ctx?: RenderContext,
+): DiagnosticReport => ({
   _tag: "DiagnosticReport",
   compose: (redact) => {
+    if (isDecoratedContext(ctx)) {
+      const kv: UiKvItem[] = [
+        { label: "Recipe", value: redact(result.id) },
+        { label: "Source", value: redact(result.source) },
+        {
+          label: "Readiness",
+          value: result.readiness,
+          tone: result.readiness === "ready" ? "ok" : "warn",
+        },
+        { label: "History eligible", value: String(result.historyEligible) },
+      ];
+      const blocks: UiBlock[] = [uiKv(kv)];
+      const sections: UiSection[] = [];
+      const { lint } = result;
+      switch (lint.status) {
+        case "not-checked":
+          blocks.push(
+            uiText(
+              `Generated Landofile not linted: no default answer for ${result.missingAnswers.map(redact).join(", ")}.`,
+              { tone: "warn" },
+            ),
+          );
+          break;
+        case "checked":
+        case "partial": {
+          const { rows, skipped } = buildConfigLintBlocks(lint.result, redact);
+          sections.push(
+            uiSection("Config lint", [uiRows(rows, { empty: "No config lint findings." })], {
+              tone: lint.result.valid ? "ok" : "error",
+            }),
+          );
+          if (skipped.length > 0) {
+            sections.push(uiSection("Not checked", [uiRows(skipped)], { tone: "warn" }));
+          }
+          break;
+        }
+        default:
+          lint satisfies never;
+      }
+      const { redact: _skipDoubleRedact, ...paintCtx } = ctx ?? {};
+      return renderUiResult(
+        uiDocument({
+          title: result.valid ? "Valid recipe" : "Invalid recipe",
+          tone: result.valid ? "ok" : "error",
+          subtitle: redact(result.id),
+          blocks,
+          ...(sections.length === 0 ? {} : { sections }),
+        }),
+        ctx === undefined ? undefined : (paintCtx as RenderContext),
+      );
+    }
     const summary = `${redact(result.source)} ${result.valid ? "is a valid recipe" : "is not a valid recipe"} (id: ${redact(result.id)}; readiness: ${result.readiness}; history eligible: ${result.historyEligible}).`;
     const { lint } = result;
     switch (lint.status) {

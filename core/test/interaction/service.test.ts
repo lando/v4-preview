@@ -52,6 +52,7 @@ const capturingRenderer = (id = "plain") => {
         Effect.sync(() => {
           err += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
         }),
+      document: () => Effect.void,
     },
   });
   return { service, out: () => out, err: () => err };

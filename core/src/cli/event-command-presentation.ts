@@ -28,7 +28,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
     case "built-in": {
       if (target.spec.render === undefined) return;
       const outputRenderer = yield* Renderer;
-      const text = yield* renderBuiltInHumanResult({
+      const write = yield* renderBuiltInHumanResult({
         value,
         resultSchema: target.spec.resultSchema,
         render: (result, ctx) => target.spec.render?.(result, input, ctx),
@@ -41,7 +41,15 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
         redactionTokens,
         proxyDefaultDomain: yield* resolveProxyDefaultDomain,
       });
-      if (text !== undefined && text.length > 0) yield* outputRenderer.output.stdout(`${text}\n`);
+      if (write === undefined) return;
+      if (write.channel === "document") {
+        yield* outputRenderer.output.document(
+          write.doc,
+          write.leadingNewline === true ? { leadingNewline: true } : undefined,
+        );
+      } else if (write.channel === "stdout") {
+        yield* outputRenderer.output.stdout(write.text);
+      }
       return;
     }
     case "plugin":

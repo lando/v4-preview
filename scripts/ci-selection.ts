@@ -132,6 +132,7 @@ const affectsArm64Planning = (path: string): boolean =>
 const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/src/cli/commands/agent-skills.ts",
   "core/src/cli/commands/recipe-init-schemas.ts",
+  "core/src/cli/ui-render.ts",
   "core/test/_support/git-http-server.ts",
   "core/test/_support/git-recipe-http.ts",
   "core/test/_support/git-repository.ts",

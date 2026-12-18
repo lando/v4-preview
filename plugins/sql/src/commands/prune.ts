@@ -1,17 +1,37 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
+import { type UiDocument, uiCallout, uiDiff, uiDocument } from "@lando/sdk/ui";
 import { Effect } from "effect";
 
 import { dbCommandRedactionTokens, dbInputFromCommand, runDbCommand } from "../run.ts";
 import { type DbCommandResult, DbCommandResult as DbCommandResultSchema } from "../schemas.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "../snapshot-retention.ts";
 
-export const renderDbSnapshotPrune = (result: DbCommandResult): string => {
+const buildDbSnapshotPruneDocument = (result: DbCommandResult): UiDocument => {
   const candidates = result.pruneCandidates ?? [];
   const pruned = result.prunedSnapshotIds ?? [];
-  const heading = result.retentionApplied === true ? "Deleted snapshots" : "Retention preview";
-  const ids = result.retentionApplied === true ? pruned : candidates;
-  return `${heading} for ${result.service}: ${ids.length === 0 ? "none" : ids.join(", ")}`;
+  const applied = result.retentionApplied === true;
+  const ids = applied ? pruned : candidates;
+  return uiDocument({
+    title: applied ? `Deleted snapshots · ${result.service}` : `Retention preview · ${result.service}`,
+    tone: applied ? "ok" : "info",
+    blocks: [
+      ...(!applied && ids.length > 0
+        ? [
+            uiCallout("Preview — no snapshots were deleted.", {
+              tone: "warn",
+              title: "Preview",
+              remedy: "Rerun with `--yes` to delete.",
+            }),
+          ]
+        : []),
+      uiDiff(
+        ids.map((id) => ({ kind: "remove" as const, path: id })),
+        { empty: "No snapshots to prune." },
+      ),
+    ],
+    footer: `${ids.length} ${ids.length === 1 ? "snapshot" : "snapshots"}`,
+  });
 };
 
 export const spec = {
@@ -48,5 +68,7 @@ export const spec = {
   redactionTokens: dbCommandRedactionTokens,
   run: (input) => runDbCommand(dbInputFromCommand("prune", input)),
   render: ({ result }) =>
-    Renderer.pipe(Effect.flatMap((renderer) => renderer.output.stdout(`${renderDbSnapshotPrune(result)}\n`))),
+    Renderer.pipe(
+      Effect.flatMap((renderer) => renderer.output.document(buildDbSnapshotPruneDocument(result))),
+    ),
 } as const satisfies ExecutableCommandSpec<DbCommandResult>;

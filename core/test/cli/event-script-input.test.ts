@@ -47,7 +47,7 @@ test("event script maps preserve sparse identity and false without requiring a p
           id: "silent",
           capabilities: RENDERER_CAPABILITIES_NONE,
           message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-          output: { stdout: () => Effect.void, stderr: () => Effect.void },
+          output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
         }),
       ),
     );

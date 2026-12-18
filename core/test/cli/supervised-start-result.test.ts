@@ -3,6 +3,7 @@ import type { StartAppResult } from "@lando/sdk/app";
 import { renderGlobalStartResult } from "../../src/cli/commands/meta/global-start.ts";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import { connections } from "./connection-fixtures";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 test("global start does not claim readiness for an unhealthy service", () => {
   expect(
@@ -23,7 +24,11 @@ test("successful starts with restarting services use warning summaries without c
   };
   const summary = buildStartSummary(result);
   expect(summary.tone).toBe("warn");
-  expect(summary.sections[1]?.rows[1]).toMatchObject({ label: "worker", value: "restarting", tone: "warn" });
+  expect(sectionRows(docSections(summary)[1])[1]).toMatchObject({
+    label: "worker",
+    value: "restarting",
+    tone: "warn",
+  });
   expect(summary.subtitle).not.toBe("supervised is ready");
   expect(summary.footer).toBe("1 service ready; 1 restarting");
   expect(renderStartAppResult(result)).toContain("worker (restarting)");

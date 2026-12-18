@@ -30,7 +30,9 @@ import type {
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { TaggedErrorJson } from "@lando/sdk/schema";
 import type { StateStore } from "@lando/sdk/services";
+import { type UiRow, type UiSection, type UiTone, uiDocument, uiKv, uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export type {
   IncludeVerifyEntry,
@@ -161,31 +163,88 @@ const STATUS_GLYPH: Readonly<Record<IncludeVerifyStatus, string>> = {
   stale: "-",
 };
 
+const VERIFY_TONE: Readonly<Record<IncludeVerifyStatus, UiTone>> = {
+  ok: "ok",
+  mismatch: "error",
+  missing: "error",
+  stale: "warn",
+};
+
 export const renderIncludesVerifyResult = (
   report: IncludeVerifyReport,
   _format: AppIncludesVerifyFormat = "text",
+  ctx?: RenderContext,
 ): string => {
-  const lines = [summaryLine(report)];
-  for (const failure of report.failures)
-    lines.push(
-      `  ${escapeDiagnosticText(failure.message)}`,
-      `    fix: ${escapeDiagnosticText(failure.remediation)}`,
-    );
-  for (const entry of report.entries) {
-    lines.push(`  ${STATUS_GLYPH[entry.status]} ${escapeDiagnosticText(entry.source)}: ${entry.status}`);
-    if (entry.condition === "disabled") {
-      lines.push("    note: disabled by when in this environment");
-      if (entry.status === "missing") {
-        const mismatch = report.mismatches.find((item) => item.source === entry.source);
-        if (mismatch !== undefined) lines.push(`    fix: ${escapeDiagnosticText(mismatch.remediation)}`);
+  const counts: Record<IncludeVerifyStatus, number> = { ok: 0, mismatch: 0, missing: 0, stale: 0 };
+  for (const entry of report.entries) counts[entry.status] += 1;
+  const rows: UiRow[] = report.entries.map((entry) => {
+    const mismatch =
+      entry.condition === "disabled" && entry.status === "missing"
+        ? report.mismatches.find((item) => item.source === entry.source)
+        : undefined;
+    return {
+      label: escapeDiagnosticText(entry.source),
+      tone: VERIFY_TONE[entry.status],
+      value: entry.status,
+      ...(entry.condition === "disabled" ? { detail: "disabled by when in this environment" } : {}),
+      ...(mismatch === undefined ? {} : { remedy: escapeDiagnosticText(mismatch.remediation) }),
+    };
+  });
+  const sections: UiSection[] =
+    report.failures.length > 0
+      ? [
+          uiSection(
+            "Failures",
+            [
+              uiRows(
+                report.failures.map((failure) => ({
+                  label: escapeDiagnosticText(failure.message),
+                  tone: "error",
+                  remedy: escapeDiagnosticText(failure.remediation),
+                })),
+              ),
+            ],
+            { tone: "error" },
+          ),
+        ]
+      : [];
+  return renderUiResult(
+    uiDocument({
+      title: report.ok ? "Includes verified" : "Includes lockfile drift",
+      tone: report.ok ? "ok" : "error",
+      subtitle: `${counts.ok} ok, ${counts.mismatch} mismatch, ${counts.missing} missing, ${counts.stale} stale`,
+      blocks: [
+        uiKv([{ label: "Lockfile", value: report.lockfilePath }]),
+        uiRows(rows, { empty: "No remote includes to verify." }),
+      ],
+      ...(sections.length === 0 ? {} : { sections }),
+      ...(!report.ok ? { nextSteps: ["lando app:includes:update"] } : {}),
+    }),
+    ctx,
+    () => {
+      const lines = [summaryLine(report)];
+      for (const failure of report.failures)
+        lines.push(
+          `  ${escapeDiagnosticText(failure.message)}`,
+          `    fix: ${escapeDiagnosticText(failure.remediation)}`,
+        );
+      for (const entry of report.entries) {
+        lines.push(`  ${STATUS_GLYPH[entry.status]} ${escapeDiagnosticText(entry.source)}: ${entry.status}`);
+        if (entry.condition === "disabled") {
+          lines.push("    note: disabled by when in this environment");
+          if (entry.status === "missing") {
+            const mismatch = report.mismatches.find((item) => item.source === entry.source);
+            if (mismatch !== undefined) lines.push(`    fix: ${escapeDiagnosticText(mismatch.remediation)}`);
+          }
+        }
       }
-    }
-  }
-  if (report.entries.length === 0) lines.push("  (no remote includes to verify)");
-  if (!report.ok) {
-    lines.push(
-      "Lockfile does not match the resolved includes. Run `lando app:includes:update` to refresh it.",
-    );
-  }
-  return lines.join("\n");
+      if (report.entries.length === 0) lines.push("  (no remote includes to verify)");
+      if (!report.ok) {
+        lines.push(
+          "Lockfile does not match the resolved includes. Run `lando app:includes:update` to refresh it.",
+        );
+      }
+      return lines.join("\n");
+    },
+  );
 };

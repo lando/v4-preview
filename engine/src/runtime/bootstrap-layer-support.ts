@@ -152,6 +152,7 @@ export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Sh
     output: {
       stdout: () => Effect.void,
       stderr: () => Effect.void,
+      document: () => Effect.void,
     },
   });
   libraryRenderers.add(renderer);

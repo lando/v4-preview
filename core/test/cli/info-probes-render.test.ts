@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 const check = {
   kind: "command",
@@ -45,15 +46,18 @@ test.each(["unknown", "not-monitored"] as const)("%s health stays neutral", (sta
     ),
   );
   // Then
-  expect(summary.sections[0]?.rows[0]?.tone).toBe("ok");
-  expect(summary.sections[0]?.rows[0]?.fields).toContainEqual({ label: "readiness", value: "disabled" });
+  expect(sectionRows(docSections(summary)[0])[0]?.tone).toBe("ok");
+  expect(sectionRows(docSections(summary)[0])[0]?.fields).toContainEqual({
+    label: "readiness",
+    value: "disabled",
+  });
 });
 
 test("actual native unhealthy state receives the established warning tone", () => {
   // Given / When
   const summary = buildInfoSummary(result(service("web", undefined, { health: { state: "unhealthy" } })));
   // Then
-  expect(summary.sections[0]?.rows[0]?.tone).toBe("warn");
+  expect(sectionRows(docSections(summary)[0])[0]?.tone).toBe("warn");
 });
 
 test.each([64, 80, 120])("probe details wrap within %i columns without forged terminal rows", (columns) => {

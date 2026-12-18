@@ -127,7 +127,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
-  render: (result, input) => renderGlobalConfigResult(result, globalConfigFormatFromInput(input)),
+  render: (result, input, ctx) => renderGlobalConfigResult(result, globalConfigFormatFromInput(input), ctx),
 };
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
@@ -138,7 +138,7 @@ export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
   ...builtInMeta("meta:global:config:describe"),
   resultSchema: ConfigDescribeResultSchema,
   run: (input) => describeGlobalConfig(globalConfigOptionsFromInput(input)),
-  render: (result) => renderConfigKeyDescription(result, "Global Landofile"),
+  render: (result, _input, ctx) => renderConfigKeyDescription(result, "Global Landofile", ctx),
 };
 
 const makeGlobalConfigVerbSpec = (
@@ -148,7 +148,7 @@ const makeGlobalConfigVerbSpec = (
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
-  render: (result, input) => renderGlobalConfigResult(result, globalConfigFormatFromInput(input)),
+  render: (result, input, ctx) => renderGlobalConfigResult(result, globalConfigFormatFromInput(input), ctx),
 });
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");
@@ -197,21 +197,21 @@ export const metaGlobalDestroySpec = {
   ...builtInMeta("meta:global:destroy"),
   resultSchema: GlobalDestroyResultSchema,
   run: runGlobalDestroy,
-  render: (result) => renderGlobalDestroyResult(result),
+  render: (result, _input, ctx) => renderGlobalDestroyResult(result, ctx),
 } satisfies LandoCommandSpec<GlobalDestroyResult>;
 
 export const metaGlobalDisableSpec: LandoCommandSpec<typeof GlobalPolicyChangeResultSchema.Type> = {
   ...builtInMeta("meta:global:disable"),
   resultSchema: GlobalPolicyChangeResultSchema,
   run: (input) => globalDisable(globalPolicyOptionsFromInput(input)),
-  render: (result) => renderGlobalPolicyChangeResult(result),
+  render: (result, _input, ctx) => renderGlobalPolicyChangeResult(result, ctx),
 };
 
 export const metaGlobalEnableSpec: LandoCommandSpec<typeof GlobalPolicyChangeResultSchema.Type> = {
   ...builtInMeta("meta:global:enable"),
   resultSchema: GlobalPolicyChangeResultSchema,
   run: (input) => globalEnable(globalPolicyOptionsFromInput(input)),
-  render: (result) => renderGlobalPolicyChangeResult(result),
+  render: (result, _input, ctx) => renderGlobalPolicyChangeResult(result, ctx),
 };
 
 export const globalInfoOptionsFromInput = (input: unknown): GlobalInfoOptions => {
@@ -275,7 +275,7 @@ export const metaGlobalRebuildSpec: LandoCommandSpec<GlobalRebuildResult> = {
     const signal = extractSpecAbortSignal(input);
     return globalRebuild(signal === undefined ? {} : { signal });
   },
-  render: (result) => renderGlobalRebuildResult(result),
+  render: (result, _input, ctx) => renderGlobalRebuildResult(result, ctx),
 };
 
 export const metaGlobalReconcileSpec: LandoCommandSpec<typeof GlobalPolicyChangeResultSchema.Type> = {
@@ -286,7 +286,7 @@ export const metaGlobalReconcileSpec: LandoCommandSpec<typeof GlobalPolicyChange
       dryRun: specFlagsOf(input)["dry-run"] === true,
       allowDisruption: specFlagsOf(input)["allow-disruption"] === true,
     }),
-  render: (result) => renderGlobalPolicyChangeResult(result),
+  render: (result, _input, ctx) => renderGlobalPolicyChangeResult(result, ctx),
 };
 
 export const metaGlobalRestartSpec: LandoCommandSpec<GlobalRestartResult> = {
@@ -296,7 +296,7 @@ export const metaGlobalRestartSpec: LandoCommandSpec<GlobalRestartResult> = {
     const signal = extractSpecAbortSignal(input);
     return globalRestart(signal === undefined ? {} : { signal });
   },
-  render: (result) => renderGlobalRestartResult(result),
+  render: (result, _input, ctx) => renderGlobalRestartResult(result, ctx),
 };
 
 export const globalStartOptionsFromInput = (input: unknown): GlobalStartOptions => {
@@ -313,7 +313,7 @@ export const metaGlobalStartSpec: LandoCommandSpec<GlobalStartResult> = {
   ...builtInMeta("meta:global:start"),
   resultSchema: GlobalStartResultSchema,
   run: (input) => globalStart(globalStartOptionsFromInput(input)),
-  render: (result) => renderGlobalStartResult(result),
+  render: (result, _input, ctx) => renderGlobalStartResult(result, ctx),
 };
 
 export const globalStatusFormatFromInput = (input: unknown): "json" | "table" =>
@@ -342,5 +342,5 @@ export const metaGlobalStopSpec = {
   ...builtInMeta("meta:global:stop"),
   resultSchema: GlobalStopResultSchema,
   run: (input) => globalStop(globalStopOptionsFromInput(input)).pipe(Effect.tap(publishShutdownWarnings)),
-  render: (result) => renderGlobalStopResult(result),
+  render: (result, _input, ctx) => renderGlobalStopResult(result, ctx),
 } satisfies LandoCommandSpec<GlobalStopResult>;

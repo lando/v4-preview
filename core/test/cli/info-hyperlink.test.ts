@@ -7,6 +7,7 @@ import type { ColorMode } from "@lando/sdk/schema";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { connections, routeRow } from "./connection-fixtures";
+import { findSection, sectionNotes } from "./ui-document-test-helpers.ts";
 
 const ESC = String.fromCharCode(27);
 
@@ -56,12 +57,8 @@ describe("renderInfoAppResult URL hyperlinks", () => {
         ...service,
         routes: service.routes.filter((route) => hasPattern || route.hostMatch === "exact"),
       }));
-      const section = buildInfoSummary({ ...result, services }).sections.find(
-        ({ title }) => title === "services",
-      );
-      expect(section?.notes?.some((note) => note.includes("lando open <hostname>")) ?? false).toBe(
-        hasPattern,
-      );
+      const section = findSection(buildInfoSummary({ ...result, services }), "services");
+      expect(sectionNotes(section).some((note) => note.includes("lando open <hostname>"))).toBe(hasPattern);
     },
   );
 

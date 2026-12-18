@@ -3,12 +3,12 @@
  * the context is not decorated. Machine output never reaches this module.
  */
 import { SetupProviderSwitchResultSchema } from "@lando/engine/operations/setup-provider-switch";
-import { formatSummary } from "@lando/renderer/summary";
 import { TrustStoreChange } from "@lando/sdk/schema";
+import { uiCallout, uiDocument, uiList, uiSection } from "@lando/sdk/ui";
 import { Schema } from "effect";
 
 import { renderHostChangePlan } from "../../host-changes/render";
-import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../../renderer-boundary";
 import { SetupResultSchema } from "./setup-inputs";
 import { buildSetupSummary, caInjectionNote, fileSyncStatusLine, trustStoreLine } from "./setup-summary";
 
@@ -21,11 +21,29 @@ export const renderSetupResult = (
   ctx?: RenderContext,
 ): string | undefined => {
   if (isSetupResult(result) && result.dryRun) {
-    return [
-      `lando setup --dry-run: provider ${result.providerId} (${result.selectionSource}). Nothing was changed.`,
-      ...renderHostChangePlan(result.changes, result.elevation),
-      ...result.notices,
-    ].join("\n");
+    const planLines = renderHostChangePlan(result.changes, result.elevation);
+    return renderUiResult(
+      uiDocument({
+        title: "Setup plan (dry-run)",
+        tone: "info",
+        subtitle: `provider ${result.providerId} (${result.selectionSource})`,
+        blocks: [uiCallout("Dry run — nothing was changed.", { tone: "warn", title: "Preview" })],
+        sections: [
+          uiSection("planned changes", [uiList(planLines, { empty: "No host changes required." })]),
+          ...(result.notices.length === 0
+            ? []
+            : [uiSection("notices", [uiList(result.notices, { style: "bullet" })])]),
+        ],
+        footer: "dry-run · no changes applied",
+      }),
+      ctx,
+      () =>
+        [
+          `lando setup --dry-run: provider ${result.providerId} (${result.selectionSource}). Nothing was changed.`,
+          ...planLines,
+          ...result.notices,
+        ].join("\n"),
+    );
   }
   if (
     typeof result !== "object" ||
@@ -57,17 +75,16 @@ export const renderSetupResult = (
       "To keep Lando on PATH in new PowerShell sessions, create `$PROFILE` if needed, then append the output of `lando shellenv --shell=powershell` to it. Keep any existing profile content.",
     );
   }
-  if (isDecoratedContext(ctx))
-    return formatSummary(
-      buildSetupSummary({ providerId, installDir, fileSyncStatus: status, notes, trustStores }),
-      summaryPaintOptions(ctx),
-    );
-  const lines = [
-    `setup complete: Lando runtime (${providerId})`,
-    fileSyncStatusLine(status),
-    `LANDO_INSTALL_DIR="${installDir}"`,
-    ...trustStores.map(trustStoreLine),
-    ...notes,
-  ];
-  return lines.join("\n");
+  return renderUiResult(
+    buildSetupSummary({ providerId, installDir, fileSyncStatus: status, notes, trustStores }),
+    ctx,
+    () =>
+      [
+        `setup complete: Lando runtime (${providerId})`,
+        fileSyncStatusLine(status),
+        `LANDO_INSTALL_DIR="${installDir}"`,
+        ...trustStores.map(trustStoreLine),
+        ...notes,
+      ].join("\n"),
+  );
 };

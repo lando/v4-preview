@@ -1,6 +1,6 @@
-import type { SummaryField } from "@lando/renderer/summary";
 import type { InfoAppService } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import type { UiField } from "@lando/sdk/ui";
 
 type ReadinessInfo = NonNullable<InfoAppService["readiness"]>;
 type ProbeInfo = NonNullable<ReadinessInfo["check"]>;
@@ -45,7 +45,7 @@ const readinessLabel = (readiness: ReadinessInfo): string => {
   return `${label} (${executionLabel(readiness.check)}${source === "" ? "" : `; ${source}`})`;
 };
 
-export const probeFields = (service: InfoAppService): readonly SummaryField[] => [
+export const probeFields = (service: InfoAppService): readonly UiField[] => [
   ...(service.health === undefined ? [] : [{ label: "health", value: healthLabels[service.health.state] }]),
   ...(service.readiness === undefined
     ? []

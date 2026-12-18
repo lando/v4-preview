@@ -1,5 +1,6 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
+import { type UiDocument, type UiTableCell, formatPlainUiDocument, uiDocument, uiTable } from "@lando/sdk/ui";
 import { ByteSize, Clock, DateTime, Effect } from "effect";
 
 import { dbCommandRedactionTokens, dbInputFromCommand, runDbCommand } from "../run.ts";
@@ -15,35 +16,60 @@ const formatSnapshotAge = (createdAtMs: number, nowMs: number): string => {
   return `${Math.floor(hours / 24)}d`;
 };
 
-export const renderDbSnapshots = (result: DbCommandResult, nowMs: number): string => {
+export const buildDbSnapshotsDocument = (result: DbCommandResult, nowMs: number): UiDocument => {
   const snapshots = result.snapshots ?? [];
-  if (snapshots.length === 0) return `No snapshots found for ${result.service}.`;
-  return [
-    `Snapshots for ${result.service}:`,
-    ...snapshots.flatMap((snapshot) => {
-      const metadata = snapshot.metadata;
-      const ownership = [snapshot.owner.ownerKey, snapshot.owner.repoGroupKey, snapshot.owner.appRoot]
-        .filter((value) => value !== undefined)
-        .join(" | ");
-      return [
-        snapshot.id,
-        `  size: ${ByteSize.format(ByteSize.bytes(snapshot.sizeBytes))}`,
-        `  age: ${formatSnapshotAge(DateTime.toEpochMillis(snapshot.createdAt), nowMs)}`,
-        `  version: ${metadata === undefined ? "unknown" : `${metadata.family} ${metadata.version ?? metadata.dataVersion?.series ?? "unknown"}${metadata.dataVersion?.source === "applied-plan" ? " (unverified)" : ""}`}`,
-        `  label: ${snapshot.label ?? "-"}`,
-        `  recovery reason: ${metadata?.recoveryReason ?? "unknown"}`,
-        `  ownership: ${ownership}`,
-      ];
-    }),
-  ].join("\n");
+  const rows: ReadonlyArray<ReadonlyArray<UiTableCell>> = snapshots.map((snapshot) => {
+    const metadata = snapshot.metadata;
+    const ownership = [snapshot.owner.ownerKey, snapshot.owner.repoGroupKey, snapshot.owner.appRoot]
+      .filter((value) => value !== undefined)
+      .join(" | ");
+    const size = ByteSize.format(ByteSize.bytes(snapshot.sizeBytes));
+    const age = formatSnapshotAge(DateTime.toEpochMillis(snapshot.createdAt), nowMs);
+    const version =
+      metadata === undefined
+        ? "unknown"
+        : `${metadata.family} ${metadata.version ?? metadata.dataVersion?.series ?? "unknown"}${metadata.dataVersion?.source === "applied-plan" ? " (unverified)" : ""}`;
+    return [
+      snapshot.id,
+      version,
+      size,
+      age,
+      snapshot.label ?? "-",
+      metadata?.recoveryReason ?? "unknown",
+      ownership,
+    ];
+  });
+  return uiDocument({
+    title: `Snapshots · ${result.service}`,
+    tone: "info",
+    blocks: [
+      uiTable(
+        [
+          "ID",
+          "VERSION",
+          { label: "SIZE", align: "right" },
+          { label: "AGE", align: "right" },
+          "LABEL",
+          "REASON",
+          "OWNERSHIP",
+        ],
+        rows,
+        { empty: `No snapshots found for ${result.service}.` },
+      ),
+    ],
+    footer: `${snapshots.length} ${snapshots.length === 1 ? "snapshot" : "snapshots"}`,
+  });
 };
+
+export const renderDbSnapshots = (result: DbCommandResult, nowMs: number): string =>
+  formatPlainUiDocument(buildDbSnapshotsDocument(result, nowMs));
 
 const render: NonNullable<ExecutableCommandSpec<DbCommandResult>["render"]> = Effect.fnUntraced(function* ({
   result,
 }) {
   const renderer = yield* Renderer;
   const nowMs = yield* Clock.currentTimeMillis;
-  yield* renderer.output.stdout(`${renderDbSnapshots(result, nowMs)}\n`);
+  yield* renderer.output.document(buildDbSnapshotsDocument(result, nowMs));
 });
 
 export const spec = {

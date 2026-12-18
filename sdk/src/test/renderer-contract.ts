@@ -9,6 +9,7 @@ import {
   narrationIO,
 } from "../renderer/index.ts";
 import { EventService, Renderer } from "../services/index.ts";
+import { uiDocument, uiRows } from "../ui/index.ts";
 import { ContractFailure, requireContract } from "./_shared.ts";
 
 export interface RendererContractHarness {
@@ -161,6 +162,44 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
               bytes.every((byte, index) => stderrBytes[index] === byte),
             "stderr preserves invalid UTF-8 and final partial bytes without text conversion",
           );
+          const beforeDocStdout = stdout;
+          const beforeDocStderr = stderr;
+          yield* renderer.output.document(
+            uiDocument({
+              title: "Contract surface",
+              tone: "ok",
+              blocks: [uiRows([{ label: "service", tone: "ok", value: "running" }])],
+              footer: "1 service",
+            }),
+          );
+          const docStdout = stdout.slice(beforeDocStdout.length);
+          yield* requireContract(
+            docStdout.includes("Contract surface") &&
+              docStdout.includes("service") &&
+              docStdout.endsWith("\n"),
+            "output.document renders declarative UI to stdout with trailing newline",
+            { docStdout },
+          );
+          yield* requireContract(stderr === beforeDocStderr, "default output.document does not write stderr");
+          if (monochrome) {
+            yield* requireContract(
+              !chromaticSGR.test(docStdout),
+              "color mode never suppresses chromatic SGR in output.document",
+              { isTTY, stdoutIsTTY, docStdout },
+            );
+          }
+          if (!stdoutIsTTY) {
+            const beforePlainDoc = stdout;
+            yield* renderer.output.document(uiDocument({ title: "Contract surface", tone: "ok" }), {
+              plain: "contract-plain-fallback",
+            });
+            const plainDocStdout = stdout.slice(beforePlainDoc.length);
+            yield* requireContract(
+              plainDocStdout === "contract-plain-fallback\n",
+              "undecorated output.document honors explicit plain fallback",
+              { isTTY, stdoutIsTTY, colorMode, plainDocStdout },
+            );
+          }
         }),
       );
     }

@@ -4,31 +4,28 @@ import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
-import { renderAppsGcReport } from "../commands/apps-gc";
+import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
   type AppsListStatus,
   type ListServicesResult,
+  buildAppsListDocument,
   listServices,
   listServicesWithPrune,
-  renderAppsListResult,
+  renderPlainAppsListResult,
 } from "../commands/list";
 import {
   type PoweroffResult,
   PoweroffResultSchema,
+  buildPoweroffDocument,
   poweroff,
-  renderPoweroffResult,
+  renderPlainPoweroffResult,
 } from "../commands/poweroff";
+import { uiDocumentResult } from "../renderer-boundary";
 import { requireConfirmation } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import {
-  booleanFlag,
-  commandResultFormatAmong,
-  specFlagsOf,
-  stringArrayFlag,
-  stringFlag,
-} from "../spec/input-coercion";
+import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
 
 export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOptions): string => {
   const keptCopies = report.candidates.some((root) => !root.fileSyncCopiesRemovable);
@@ -98,7 +95,7 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
   ...builtInMeta("apps:gc"),
   resultSchema: AppsGcReport,
   run: runAppsGcCommand,
-  render: renderAppsGcReport,
+  render: (report) => uiDocumentResult(buildAppsGcDocument(report), () => renderPlainAppsGcReport(report)),
   completion: (report) =>
     report.prune &&
     (report.unreadableJournals.length > 0 ||
@@ -108,9 +105,6 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
       ? { ok: false, exitCode: 1 }
       : { ok: true, exitCode: 0 },
 };
-
-const extractListFormat = (input: unknown): "json" | "table" =>
-  commandResultFormatAmong(input, ["json", "table"], "table");
 
 const isAppsListStatus = (value: string): value is AppsListStatus =>
   (APPS_LIST_STATUSES as readonly string[]).includes(value);
@@ -163,10 +157,12 @@ export const listSpec: LandoCommandSpec<ListServicesResult> = {
     };
     return yield* prune ? listServicesWithPrune(options) : listServices(options);
   }),
-  render: (result, input, ctx) =>
-    renderAppsListResult(result, extractListFormat(input), ctx, {
-      filtered: appsListHasFiltersFromInput(input),
-    }),
+  render: (result, input) => {
+    const filtered = appsListHasFiltersFromInput(input);
+    return uiDocumentResult(buildAppsListDocument(result, { filtered }), () =>
+      renderPlainAppsListResult(result, { filtered }),
+    );
+  },
   completion: (result) =>
     (result.pruneFailures !== undefined && result.pruneFailures.length > 0) ||
     (result.inventoryFailures !== undefined && result.inventoryFailures.length > 0)
@@ -184,5 +180,6 @@ export const poweroffSpec: LandoCommandSpec<PoweroffResult> = {
       keepScratch: flags["keep-scratch"] === true,
     });
   },
-  render: (result) => renderPoweroffResult(result),
+  render: (result) =>
+    uiDocumentResult(buildPoweroffDocument(result), () => renderPlainPoweroffResult(result)),
 };

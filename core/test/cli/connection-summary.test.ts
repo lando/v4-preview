@@ -11,6 +11,7 @@ import { renderRestartAppResult } from "../../src/cli/commands/restart";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result";
 import type { RenderContext } from "../../src/cli/renderer-boundary";
 import { connections, routeRow } from "./connection-fixtures";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 const pending: ServiceRoute = {
   protocol: "https",
@@ -192,8 +193,8 @@ describe("typed connection rendering", () => {
       ],
     });
 
-    expect(summary.sections.map((section) => section.title)).toEqual(["Route patterns", "Services"]);
-    expect(summary.sections[0]?.rows).toEqual([
+    expect(docSections(summary).map((section) => section.title)).toEqual(["Route patterns", "Services"]);
+    expect(sectionRows(docSections(summary)[0])).toEqual([
       { label: "*.app.lndo.site/hello → 8080/tcp [https pattern; pending · not published; inactive]" },
       { label: "*.app.lndo.site/hello → 8080/tcp [http pattern; pending · not published; inactive]" },
     ]);

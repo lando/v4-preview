@@ -66,7 +66,7 @@ export const appsScratchDestroySpec: LandoCommandSpec<ScratchHandle> = {
   ...builtInMeta("apps:scratch:destroy"),
   resultSchema: ScratchHandleResultSchema,
   run: (input) => scratchDestroy(scratchIdFromInput(input), { keepVolumes: keepVolumesFromInput(input) }),
-  render: (result) => renderScratchDestroyResult(result),
+  render: (result, _input, ctx) => renderScratchDestroyResult(result, ctx),
 };
 
 export const pruneFromInput = (input: unknown): boolean => booleanFlag(specFlagsOf(input), "prune");
@@ -75,14 +75,14 @@ export const appsScratchGcSpec: LandoCommandSpec<ScratchGcReport> = {
   ...builtInMeta("apps:scratch:gc"),
   resultSchema: ScratchGcReportResultSchema,
   run: (input) => scratchGc({ prune: pruneFromInput(input) }),
-  render: (result) => renderScratchGcReport(result),
+  render: (result, _input, ctx) => renderScratchGcReport(result, ctx),
 };
 
 export const appsScratchInfoSpec: LandoCommandSpec<ScratchInfoResult> = {
   ...builtInMeta("apps:scratch:info"),
   resultSchema: ScratchInfoResultSchema,
   run: (input) => scratchInfo(scratchIdFromInput(input)),
-  render: (result, input) => renderScratchInfoResult(result, scratchListFormatFromInput(input)),
+  render: (result, input, ctx) => renderScratchInfoResult(result, scratchListFormatFromInput(input), ctx),
 };
 
 export const appsScratchListSpec: LandoCommandSpec<ScratchListResult> = {
@@ -159,7 +159,7 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
   ...builtInMeta("apps:scratch:start"),
   resultSchema: ScratchStartResultSchema,
   run: (input) => scratchStart(scratchStartOptionsFromInput(input)),
-  render: (result) => renderScratchStartResult(result),
+  render: (result, _input, ctx) => renderScratchStartResult(result, ctx),
   prepareExecution: ({ input, context, hostProxy }) => {
     if (hostProxy !== undefined || !("source" in input.flags)) return Result.succeed({});
     const options = scratchStartOptionsFromInput(input);
@@ -177,5 +177,5 @@ export const appsScratchStopSpec: LandoCommandSpec<ScratchHandle> = {
   ...builtInMeta("apps:scratch:stop"),
   resultSchema: ScratchHandleResultSchema,
   run: (input) => scratchStop(scratchIdFromInput(input)),
-  render: (result) => renderScratchStopResult(result),
+  render: (result, _input, ctx) => renderScratchStopResult(result, ctx),
 };

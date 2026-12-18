@@ -1,0 +1,5 @@
+⟨bold⟩⟨green⟩✓ Config updated⟨reset⟩
+  ⟨amber⟩~ telemetry.enabled⟨reset⟩⟨dim⟩  false (boolean)⟨dim-off⟩⟨reset⟩
+  ⟨dim⟩File :⟨dim-off⟩⟨reset⟩
+  /home/u/.config/lando/config.yml
+  ⟨dim⟩↳ ⟨dim-off⟩⟨reset⟩⟨cyan⟩lando config⟨default-fg⟩

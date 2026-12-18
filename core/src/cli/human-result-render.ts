@@ -10,50 +10,17 @@
 import { redactLineText } from "@lando/redaction/line-stream";
 import { createLiveChannel } from "@lando/redaction/live-channel";
 import { RedactionService, createPayloadValues, createStandaloneRedactor } from "@lando/redaction/service";
-import type { FormatSummaryOptions } from "@lando/renderer/summary";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import type { ExecutableCommandInput, ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { streamStyle } from "@lando/sdk/renderer";
-import type { ColorMode } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
+import { redactUiDocument } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import type { DiagnosticReport, RenderedResult } from "./diagnostic-report";
-import type { ResultFormat } from "./format-flags";
-import type { RendererMode } from "./renderer-selection";
+import { type TerminalWrite, documentWrite, resultLine } from "./terminal-document";
+import { type RenderContext, type UiDocumentResult, isDecoratedContext } from "./ui-render";
 
 const ESC = "\u001b";
-
-/** The terminal facts a human result renderer paints for. */
-export interface RenderContext {
-  readonly mode: RendererMode;
-  readonly format: ResultFormat;
-  readonly columns: number | undefined;
-  readonly isTTY: boolean;
-  readonly proxyDefaultDomain?: string;
-  readonly colorMode: ColorMode;
-  /** Exact-value redactor for summary fields; apply before paint, never after. */
-  readonly redact?: (text: string) => string;
-}
-
-export const isDecoratedContext = (ctx?: RenderContext): boolean =>
-  ctx?.mode === "lando" && streamStyle(ctx.isTTY, ctx.colorMode).styled;
-
-/**
- * OSC 8 wraps existing labels only in the default `lando` renderer on a TTY
- * whose color mode is not `never`. `--renderer=plain` advertises
- * `color: false`, so it stays escape-free.
- */
-export const contextAllowsHyperlinks = (ctx?: RenderContext): boolean =>
-  ctx?.mode === "lando" && ctx.isTTY && ctx.colorMode !== "never";
-
-/** Columns + before-paint redactor for {@link formatSummary}. */
-export const summaryPaintOptions = (ctx?: RenderContext): FormatSummaryOptions => ({
-  color: ctx === undefined || streamStyle(ctx.isTTY, ctx.colorMode).color,
-  hyperlinks: contextAllowsHyperlinks(ctx),
-  ...(ctx?.columns === undefined ? {} : { columns: ctx.columns }),
-  ...(ctx?.redact === undefined ? {} : { redact: ctx.redact }),
-});
 
 const resolveRedactionScope = Effect.fnUntraced(function* (input: {
   readonly redaction?: RedactionService["Service"] | undefined;
@@ -114,25 +81,38 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     );
   // A diagnostic report masks each component as complete text and is not rescanned: the
   // line-stream would read `<path>: <message>` under a secret-named key as a secret.
-  const composeReport = (report: DiagnosticReport) => {
+  const composeReport = (report: DiagnosticReport): TerminalWrite | undefined => {
     const text = report.compose(redactor.redactString);
-    return text.length === 0 ? undefined : text;
+    return text.length === 0 ? undefined : resultLine(text);
+  };
+  const resolveDocument = (result: UiDocumentResult, decorated: boolean): TerminalWrite | undefined => {
+    if (decorated || result.plain === undefined) {
+      return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
+        leadingNewline: result.leadingNewline,
+      });
+    }
+    const text = typeof result.plain === "function" ? result.plain() : result.plain;
+    return text.length === 0 ? undefined : resultLine(redactLineText(scope, text));
   };
   if (isDecoratedContext(paintContext)) {
     const painted = renderWith(redactor);
     if (painted === undefined) return undefined;
-    if (typeof painted !== "string") return composeReport(painted);
+    if (typeof painted !== "string") {
+      return painted._tag === "UiDocument" ? resolveDocument(painted, true) : composeReport(painted);
+    }
     if (painted.length === 0) return undefined;
-    if (painted.includes(ESC)) return painted;
+    if (painted.includes(ESC)) return resultLine(painted);
     // A command that prints plain text on a styled stdout gets the plain-text redaction too.
   }
   const rendered = renderWith({ redactString: redactor.redactPrefix });
   if (rendered === undefined) return undefined;
-  if (typeof rendered !== "string") return composeReport(rendered);
+  if (typeof rendered !== "string") {
+    return rendered._tag === "UiDocument" ? resolveDocument(rendered, false) : composeReport(rendered);
+  }
   if (rendered.length === 0) return undefined;
   // A rendered result can carry process output, so plain text gets the same value layer
   // and line-stream as live output instead of one whole-string pass.
-  return redactLineText(scope, rendered);
+  return resultLine(redactLineText(scope, rendered));
 });
 
 /**
@@ -217,7 +197,21 @@ export const renderPluginHumanResult = Effect.fnUntraced(function* <A, E, R>(inp
               remediation === undefined ? undefined : redactLineText(scope, remediation),
             ),
         },
-        output: { stdout: stdout.write, stderr: stderr.write },
+        output: {
+          stdout: stdout.write,
+          stderr: stderr.write,
+          document: (doc, docOptions) =>
+            (docOptions?.channel === "stderr" ? stderr.flush : stdout.flush).pipe(
+              Effect.andThen(
+                renderer.output.document(
+                  redactUiDocument(doc, redactor.redactString),
+                  docOptions?.plain === undefined
+                    ? docOptions
+                    : { ...docOptions, plain: redactLineText(scope, docOptions.plain) },
+                ),
+              ),
+            ),
+        },
       }),
       Effect.ensuring(flushAll),
     );
