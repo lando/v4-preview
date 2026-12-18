@@ -28,6 +28,8 @@ type ReapResource = {
   readonly label: string;
 };
 
+type ListedReapResource = EngineDataRootResource & { readonly listedDataRoot: string };
+
 type ReapOutcome =
   | { readonly kind: "candidate" | "removed" | "absent" | "skipped" }
   | { readonly kind: "failed"; readonly reason: string };
@@ -89,11 +91,20 @@ const reapTempRootsEffect = Effect.fnUntraced(function* (options: ReapOptions, e
       Effect.map((rows) =>
         rows.flatMap((resource) => {
           if (!isAbsolute(resource.dataRoot)) return [];
-          return [{ ...resource, dataRoot: resolve(resource.dataRoot) }];
+          return [
+            {
+              ...resource,
+              listedDataRoot: resource.dataRoot,
+              dataRoot: resolve(resource.dataRoot),
+            } satisfies ListedReapResource,
+          ];
         }),
       ),
     ),
-    remove: resources.remove,
+    remove: (resource: ListedReapResource, stillOrphaned: Effect.Effect<boolean>) => {
+      const { listedDataRoot, ...listed } = resource;
+      return resources.remove({ ...listed, dataRoot: listedDataRoot }, stillOrphaned);
+    },
   };
   const platform = normalizeHostPlatform();
   const groups = yield* orphanedRootsOf(port, {

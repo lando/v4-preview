@@ -214,6 +214,61 @@ test("skips a root that reappears before removal", async () => {
   });
 });
 
+test("removes a resource whose data-root label is not normalized", async () => {
+  await fixture(async (parent) => {
+    const under = join(parent, "scope");
+    const gone = join(under, "gone");
+    const raw = `${under}/./gone`;
+    await mkdir(under, { recursive: true });
+    const Labels = labels(raw);
+    const mutations: string[] = [];
+    const api: EngineHttpApi = {
+      request: ({ method, path }) =>
+        Effect.sync(() => {
+          const url = new URL(path, "http://fake");
+          if (method === "GET") {
+            switch (url.pathname) {
+              case "/containers/json":
+                return {
+                  status: 200,
+                  body: JSON.stringify([{ Id: "ctr-id", Names: ["/ctr"], Labels }]),
+                };
+              case "/networks":
+                return { status: 200, body: "[]" };
+              case "/volumes":
+                return { status: 200, body: JSON.stringify({ Volumes: [] }) };
+              case "/containers/ctr-id/json":
+                return {
+                  status: 200,
+                  body: JSON.stringify({ Id: "ctr-id", Name: "/ctr", Config: { Labels } }),
+                };
+              default:
+                throw new Error(`Unexpected request: ${method} ${path}`);
+            }
+          }
+          mutations.push(`${method} ${url.pathname}`);
+          return { status: method === "POST" ? 304 : 204, body: "" };
+        }),
+    };
+
+    const { reports, exitCode } = await reapTempRoots(options(under, true), api);
+
+    expect(exitCode).toBe(0);
+    expect(reports).toEqual([
+      {
+        root: gone,
+        entries: [
+          {
+            resource: expect.objectContaining({ kind: "container", id: "ctr-id", name: "ctr" }),
+            outcome: { kind: "removed" },
+          },
+        ],
+      },
+    ]);
+    expect(mutations).toEqual(["POST /containers/ctr-id/stop", "DELETE /containers/ctr-id"]);
+  });
+});
+
 test("refuses a non-local test engine endpoint", async () => {
   await fixture(async (parent) => {
     await expect(reapTempRoots({ ...options(parent, false), endpoint: "tcp://host:2375" })).rejects.toThrow(
