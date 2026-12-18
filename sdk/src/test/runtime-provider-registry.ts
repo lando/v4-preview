@@ -98,8 +98,11 @@ const appliedSnapshot = (snapshot: ProviderRuntimeSnapshotSource): ProviderRunti
 /**
  * Models an empty host with a provider local to this registry. Override the registry members your test
  * exercises. When a test supplies only `appliedStateInventory`, the targeted strict read answers from
- * that inventory so the two views of applied state cannot disagree. Applied-state overrides may hand
- * any plan a test holds; the double records its applied view, as a provider does.
+ * that inventory so the two views of applied state cannot disagree. When a test supplies only
+ * `resolveTeardownEvidence`, `resolveAppliedPlan` answers from that evidence; when it supplies only
+ * `resolveAppliedPlan`, `resolveTeardownEvidence` answers from that plan. Passing both overrides is
+ * the caller asserting a divergence between the two views. Applied-state overrides may hand any plan a
+ * test holds; the double records its applied view, as a provider does.
  */
 export const makeTestRuntimeProviderRegistry = (
   overrides: TestRuntimeProviderRegistryOverrides = {},
@@ -153,7 +156,16 @@ export const makeTestRuntimeProviderRegistry = (
             readAppliedPlanStrict(target).pipe(Effect.map(appliedOnly)),
         }),
     ...(resolveAppliedPlan === undefined
-      ? {}
+      ? resolveTeardownEvidence === undefined
+        ? {}
+        : {
+            resolveAppliedPlan: (root: AbsolutePath, app?: Pick<AppRef, "kind" | "id">) =>
+              resolveTeardownEvidence(root, app).pipe(
+                Effect.map((evidence) =>
+                  evidence.kind === "applied" ? appliedOnly(evidence.plan) : undefined,
+                ),
+              ),
+          }
       : {
           resolveAppliedPlan: (
             root: AbsolutePath,
