@@ -867,7 +867,7 @@ After a plain `destroy`, the app behaves like one that never started, apart from
 the named volumes it kept. `lando info` lists each service as `stopped` and still
 shows those volumes under `services[].mounts` with `lifetime: retained`.
 `lando logs` succeeds with no lines, and `lando stop -s <service>` reports
-`unchanged`.
+`unchanged`. Run `lando destroy` again and both its result and its progress line say `unchanged`.
 
 The next commands affect the whole host, not just this tutorial app. Poweroff also removes scratch apps and their disposable data unless you pass `--keep-scratch`. Run it only when you mean to stop all targeted apps:
 
@@ -899,6 +899,22 @@ lando apps:poweroff
 The same loop, end to end, against the default `lando` provider. `start`
 reports the app ready, `info` shows both services `running`, `stop` names what
 it stopped. Results stay on stdout; progress goes to stderr:
+
+  <Scenario id="destroy-twice" render={false} reason="Destroy outcomes: a never-started app and a repeated destroy report unchanged">
+    <Step name="never-started">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+    </Step>
+    <Step name="destroy-then-destroy">
+      <Run command="lando start" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"" } }} />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
   <Scenario id="real-provider-loop" layer="e2e" timeout={300000} tags={["@smoke"]} render>
     <Step name="start">
@@ -933,6 +949,7 @@ it stopped. Results stay on stdout; progress goes to stderr:
     <Hidden reason="A plain destroy keeps data volumes, and the app then behaves like one that never started">
       <Step name="destroy-keeps-data">
         <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"dataVolumesRemoved\":\\s*false" } }} />
+        <Verify command="lando destroy -y --format=json --renderer=verbose" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" }, stderr: { regex: "\"summary\":\\s*\"app-lifecycle-demo unchanged\"" } }} />
         <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"stopped\"(?:(?!\"service\":)[\\s\\S])*?\"lifetime\":\\s*\"retained\"" } }} />
         <Verify command="lando logs --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"lines\":\\s*\\[\\s*\\]" } }} />
         <Verify command="lando stop -s db --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
