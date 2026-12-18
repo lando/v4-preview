@@ -7,6 +7,7 @@ export interface McpCommandExecution<A> {
   readonly argv: ReadonlyArray<string>;
   readonly args: Readonly<Record<string, unknown>>;
   readonly flags: Readonly<Record<string, unknown>>;
+  readonly flagDefinitions?: Readonly<Record<string, unknown>>;
   readonly cwd?: string;
   readonly completion?: (value: A) => CommandCompletion;
 }

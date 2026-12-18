@@ -40,6 +40,7 @@ export {
   mapDefectCause,
   mapFailureCause,
   mapFailures,
+  mapStreamCause,
   mapStreamFailures,
   mergeFailure,
   orDieWithRole,

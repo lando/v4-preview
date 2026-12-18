@@ -1,12 +1,10 @@
 import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import { RedactionService } from "@lando/redaction/service";
 import type { ExecutableCommandInput } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import type { EventCommandTarget } from "./event-command-target";
-import { withRedactedRenderer } from "./redacted-renderer";
-import { type RenderContext, isDecoratedContext } from "./renderer-boundary";
+import { renderBuiltInHumanResult, renderPluginHumanResult } from "./human-result-render";
 import { DEFAULT_RENDERER_MODE, isRendererMode } from "./renderer-selection";
 import { ResultTerminal } from "./result-terminal";
 
@@ -25,59 +23,44 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
   presentation: EventCommandPresentation,
 ) {
   const { target, input, value, exitCode, redactionTokens } = presentation;
+  const sourceEnv = (yield* CliInvocation).env;
   switch (target.kind) {
     case "built-in": {
       if (target.spec.render === undefined) return;
       const outputRenderer = yield* Renderer;
-      const ctx: RenderContext = {
-        mode: isRendererMode(outputRenderer.id) ? outputRenderer.id : DEFAULT_RENDERER_MODE,
-        format: "text",
-        ...(yield* ResultTerminal),
+      const write = yield* renderBuiltInHumanResult({
+        value,
+        resultSchema: target.spec.resultSchema,
+        render: (result, ctx) => target.spec.render?.(result, input, ctx),
+        renderContext: {
+          mode: isRendererMode(outputRenderer.id) ? outputRenderer.id : DEFAULT_RENDERER_MODE,
+          format: "text",
+          ...(yield* ResultTerminal),
+        },
+        sourceEnv,
+        redactionTokens,
         proxyDefaultDomain: yield* resolveProxyDefaultDomain,
-      };
-      const rendered = target.spec.render(value, input, ctx);
-      if (rendered === undefined) return;
-      if (typeof rendered !== "string") {
-        if (rendered._tag === "UiDocument") {
-          if (isDecoratedContext(ctx) || rendered.plain === undefined) {
-            return yield* withRedactedRenderer(
-              Effect.flatMap(Renderer, (current) =>
-                current.output.document(
-                  rendered.doc,
-                  rendered.leadingNewline === true ? { leadingNewline: true } : undefined,
-                ),
-              ),
-              { redactionTokens },
-            );
-          }
-          const plain = typeof rendered.plain === "function" ? rendered.plain() : rendered.plain;
-          if (plain.length === 0) return;
-          return yield* withRedactedRenderer(
-            Effect.flatMap(Renderer, (current) => current.output.stdout(`${plain}\n`)),
-            { redactionTokens },
-          );
-        }
-        // A diagnostic report masks each component as complete text and is not rescanned.
-        const redactor = yield* (yield* RedactionService).forProfile("secrets", {
-          sourceEnv: (yield* CliInvocation).env,
-          redactionTokens,
-        });
-        const report = rendered.compose(redactor.redactString);
-        if (report.length > 0) yield* outputRenderer.output.stdout(`${report}\n`);
-        return;
+      });
+      if (write === undefined) return;
+      if (write.channel === "document") {
+        yield* outputRenderer.output.document(
+          write.doc,
+          write.leadingNewline === true ? { leadingNewline: true } : undefined,
+        );
+      } else if (write.channel === "stdout") {
+        yield* outputRenderer.output.stdout(write.text);
       }
-      if (rendered.length === 0) return;
-      return yield* withRedactedRenderer(
-        Effect.flatMap(Renderer, (current) => current.output.stdout(`${rendered}\n`)),
-        { redactionTokens },
-      );
+      return;
     }
     case "plugin":
-      if (target.spec.render === undefined) return;
-      return yield* withRedactedRenderer(
-        target.spec.render({ input, result: value, stdout: "", stderr: "", exitCode }),
-        { redactionTokens },
-      );
+      return yield* renderPluginHumanResult({
+        spec: target.spec,
+        commandInput: input,
+        value,
+        exitCode,
+        sourceEnv,
+        redactionTokens,
+      });
     case "tooling":
       return;
     default:

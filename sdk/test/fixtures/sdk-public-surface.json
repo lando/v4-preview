@@ -629,6 +629,7 @@
       "mapDefectCause",
       "mapFailureCause",
       "mapFailures",
+      "mapStreamCause",
       "mapStreamFailures",
       "mergeFailure",
       "normalizeDefect",
@@ -2480,6 +2481,7 @@
       "REDACTED",
       "REDACTION_PROFILES",
       "collectPublicCredentialValues",
+      "collectSensitiveInputTokens",
       "continueSecretValue",
       "createPayloadRedactor",
       "createRedactor",
@@ -2499,6 +2501,7 @@
       "parseSecretReference",
       "redactSecretField",
       "redactValueWith",
+      "resolveRedactedObjectKey",
       "startSecretContinuation"
     ],
     "./services": [

@@ -1,5 +1,6 @@
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import type {
@@ -12,9 +13,11 @@ import type {
 } from "@lando/sdk/errors";
 import type { ExecutableCommandInput, ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { DeprecationNotice } from "@lando/sdk/schema";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { DeprecationService, Renderer } from "@lando/sdk/services";
-import { DateTime, Effect, Layer } from "effect";
+import { DateTime, Effect, Layer, Option } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
+import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { commandDescriptorNotice } from "./command-catalog";
 import { commandRequestsPayloadStdout, createInvocationSnapshot } from "./command-input";
@@ -31,6 +34,7 @@ import {
   runWithProcessAbortSignal,
 } from "./compiled-runtime";
 import { validateEventCommandInput } from "./event-command-input";
+import { renderPluginHumanResult } from "./human-result-render";
 import { type CommandTokens, specOwnerPolicy, splitCommandTokens } from "./invocation-parse";
 import {
   type CliOutputSelection,
@@ -133,11 +137,19 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   return yield* withRedactedRenderer(spec.run(grantedInput));
 });
 
+const collectPluginOwnedSensitiveTokens = (
+  spec: Pick<ExecutableCommandSpec, "flags" | "args">,
+  parsed: Pick<ExecutableCommandInput, "flags" | "args">,
+): ReadonlyArray<string> => [
+  ...collectSensitiveInputTokens(parsed.flags, spec.flags),
+  ...collectSensitiveInputTokens(parsed.args, spec.args),
+];
+
 export const pluginOwnedCommandEffect = <A, E, R>(
   spec: Pick<
     ExecutableCommandSpec<A, E, R>,
     "id" | "flags" | "args" | "strict" | "run" | "render" | "redactionTokens" | "completion"
-  >,
+  > & { readonly resultSchema?: ExecutableCommandSpec<A, E, R>["resultSchema"] },
   argv: ReadonlyArray<string>,
   renderResult: boolean,
   options: PluginOwnedCommandEffectOptions = {},
@@ -147,29 +159,40 @@ export const pluginOwnedCommandEffect = <A, E, R>(
   R | Renderer
 > => {
   const tokens = splitCommandTokensForStandalone(spec, argv);
-  const flagError = pluginOwnedCliFlagError(spec, tokens);
-  if (flagError !== undefined) return Effect.fail(flagError);
   const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, options.resultFormat);
-  return validateEventCommandInput(spec, parsed).pipe(
+  const sensitiveInputTokens = collectPluginOwnedSensitiveTokens(spec, parsed);
+  const registerSensitive =
+    sensitiveInputTokens.length === 0
+      ? Effect.void
+      : Effect.serviceOption(RedactionService).pipe(
+          Effect.flatMap((service) =>
+            Option.isSome(service) ? service.value.registerValues(sensitiveInputTokens) : Effect.void,
+          ),
+        );
+  const flagError = pluginOwnedCliFlagError(spec, tokens);
+  if (flagError !== undefined) return registerSensitive.pipe(Effect.andThen(Effect.fail(flagError)));
+  return registerSensitive.pipe(
+    Effect.andThen(validateEventCommandInput(spec, parsed)),
     Effect.flatMap((input) =>
       withGrantedStdio(spec, input, options).pipe(
         Effect.tap((result) => {
           if (!renderResult || spec.render === undefined) return Effect.void;
-          const render = spec.render;
           const completion = spec.completion;
-          return withRedactedRenderer(
-            render({
-              input,
-              result,
-              stdout: "",
-              stderr: "",
-              exitCode: resolveCommandCompletion(
-                spec.id,
-                result,
-                completion === undefined ? undefined : (value) => completion(value, input),
-              ).exitCode,
-            }),
-            { redactionTokens: spec.redactionTokens?.(result) ?? [] },
+          return CliInvocation.pipe(
+            Effect.flatMap((invocation) =>
+              renderPluginHumanResult({
+                spec,
+                commandInput: input,
+                value: result,
+                exitCode: resolveCommandCompletion(
+                  spec.id,
+                  result,
+                  completion === undefined ? undefined : (value) => completion(value, input),
+                ).exitCode,
+                sourceEnv: invocation.env,
+                redactionTokens: [...sensitiveInputTokens, ...(spec.redactionTokens?.(result) ?? [])],
+              }),
+            ),
           );
         }),
       ),
@@ -185,11 +208,15 @@ const renderPluginOwnedPreCommandFailure = async (params: {
   readonly payloadStdout?: boolean;
   readonly context?: CliInvocationContext;
   readonly usage?: boolean;
+  readonly extraRedactionTokens?: ReadonlyArray<string>;
 }): Promise<void> => {
   await runCompiledCommand(Effect.fail(params.error), Layer.empty, () => undefined, {
     commandId: params.commandId,
     selections: params.selections,
     ...(params.context === undefined ? {} : { context: params.context }),
+    ...(params.extraRedactionTokens === undefined || params.extraRedactionTokens.length === 0
+      ? {}
+      : { extraRedactionTokens: params.extraRedactionTokens }),
     preCommand: true,
     payloadStdout: params.payloadStdout === true,
     ...(params.usage ? { usage: true } : {}),
@@ -207,20 +234,8 @@ const runPluginOwnedCommand = (
     async (signal) => {
       await import("../runtime/bundled-plugins");
       const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, selections.resultFormat);
+      const sensitiveTokens = collectPluginOwnedSensitiveTokens(spec, parsed);
       const request = commandStdioRequest(spec, parsed.args);
-      const flagError = pluginOwnedCliFlagError(spec, tokens);
-      if (flagError !== undefined) {
-        await renderPluginOwnedPreCommandFailure({
-          commandId: spec.id,
-          error: flagError,
-          selections,
-          ...(options.io === undefined ? {} : { io: options.io }),
-          payloadStdout: request.stdout === true,
-          ...(options.context === undefined ? {} : { context: options.context }),
-          usage: true,
-        });
-        return;
-      }
       const completion = spec.completion;
       const stdinSource =
         options.stdin ??
@@ -249,6 +264,7 @@ const runPluginOwnedCommand = (
           ...(options.io === undefined ? {} : { io: options.io }),
           payloadStdout: request.stdout === true,
           ...(options.context === undefined ? {} : { context: options.context }),
+          extraRedactionTokens: sensitiveTokens,
         });
         return;
       }
@@ -272,6 +288,10 @@ const runPluginOwnedCommand = (
         spec.id,
         { argv: tokens.argv, args: parsed.args, flags: parsed.flags },
         options.context,
+        {
+          flagDefinitions: pluginFlagDefinitions(spec),
+          ...(spec.args === undefined ? {} : { argDefinitions: spec.args }),
+        },
       );
       await runCompiledCommand(
         operation,
@@ -290,15 +310,17 @@ const runPluginOwnedCommand = (
           renderEffect: (completed) =>
             spec.render === undefined
               ? Effect.void
-              : withRedactedRenderer(
-                  spec.render({
-                    input: normalizedInput,
-                    result: completed.value,
-                    stdout: "",
-                    stderr: "",
-                    exitCode: completed.exitCode,
-                  }),
-                  { redactionTokens: spec.redactionTokens?.(completed.value) ?? [] },
+              : CliInvocation.pipe(
+                  Effect.flatMap((invocation) =>
+                    renderPluginHumanResult({
+                      spec,
+                      commandInput: normalizedInput,
+                      value: completed.value,
+                      exitCode: completed.exitCode,
+                      sourceEnv: invocation.env,
+                      redactionTokens: spec.redactionTokens?.(completed.value) ?? [],
+                    }),
+                  ),
                 ),
         },
       );
@@ -330,6 +352,7 @@ const dispatchPluginOwnedCommand = async (
     return "dispatched";
   const flagError = pluginOwnedCliFlagError(spec, tokens);
   if (flagError !== undefined) {
+    const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, selections.resultFormat);
     await renderPluginOwnedPreCommandFailure({
       commandId: spec.id,
       error: flagError,
@@ -337,6 +360,7 @@ const dispatchPluginOwnedCommand = async (
       ...(catalog.context?.io === undefined ? {} : { io: catalog.context.io }),
       payloadStdout,
       ...(catalog.context === undefined ? {} : { context: catalog.context }),
+      extraRedactionTokens: collectPluginOwnedSensitiveTokens(spec, parsed),
       usage: true,
     });
     return "dispatched";

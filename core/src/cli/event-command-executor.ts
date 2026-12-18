@@ -1,3 +1,4 @@
+import { isLibraryRenderer } from "@lando/engine/runtime/bootstrap-layer-support";
 import type { EventCommandExecutorInput } from "@lando/engine/services/event-command-executor";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { type ShellRedactionCarrier, withShellRedactionTokens } from "@lando/engine/services/shell-runner";
@@ -12,12 +13,15 @@ import {
   failureOutcomeFromCause,
 } from "@lando/sdk/command-result";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { InteractionService, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Context, Effect, Layer, Option } from "effect";
 import { nonInteractiveView } from "../interaction/service";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BuiltInCommandCatalog } from "./built-in-command-catalog-service";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
+import { ChildOutput } from "./child-output";
+import { flagDefinitionsForCommand } from "./command-input";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-lifecycle";
 import { validateEventCommandInput } from "./event-command-input";
 import { presentEventCommandResult } from "./event-command-presentation";
@@ -40,15 +44,46 @@ const silentRenderer = Renderer.of({
   },
 });
 
+const sensitiveEventCommandTokens = (
+  resolved: Pick<EventCommandExecutorInput, "flags" | "args">,
+  target: Effect.Success<ReturnType<typeof resolveEventCommandTarget>>,
+): ReadonlyArray<string> => {
+  const flagDefinitions =
+    target.kind === "built-in"
+      ? flagDefinitionsForCommand(target.builtIn.meta)
+      : target.kind === "plugin"
+        ? target.spec.flags
+        : undefined;
+  const argDefinitions = target.kind === "tooling" ? undefined : target.spec.args;
+  return [
+    ...collectSensitiveInputTokens(resolved.flags, flagDefinitions),
+    ...collectSensitiveInputTokens(resolved.args, argDefinitions),
+  ];
+};
+
+const mergeExecutorContext = (
+  runtimeContext: Context.Context<unknown>,
+  callerContext: Context.Context<never>,
+): Context.Context<unknown> => {
+  const merged = Context.merge(runtimeContext, callerContext);
+  const runtimeRenderer = Context.getOrUndefined(runtimeContext, Renderer);
+  if (runtimeRenderer !== undefined && !isLibraryRenderer(runtimeRenderer)) {
+    return Context.add(merged, Renderer, runtimeRenderer);
+  }
+  return merged;
+};
+
 export const makeEventCommandExecutor = (
   runtimeContext: Context.Context<unknown>,
   fixedEntries: ReadonlyArray<BuiltInCommandEntry> = [],
 ): Context.Service.Shape<typeof EventCommandExecutor> =>
   EventCommandExecutor.of({
     validate: Effect.fn("EventCommandExecutor.validate")(function* (resolved: EventCommandExecutorInput) {
+      const callerContext = yield* Effect.context<never>();
+      const mergedContext = mergeExecutorContext(runtimeContext, callerContext);
       const target = yield* resolveEventCommandTarget(
         resolved.command,
-        runtimeContext,
+        mergedContext,
         fixedEntries,
         resolved.plan,
       );
@@ -58,21 +93,33 @@ export const makeEventCommandExecutor = (
       if (target.kind === "built-in" && target.builtIn.meta.embeddingExempt !== undefined) {
         return yield* Effect.fail(embeddingExemptErrorForMeta(target.builtIn.meta));
       }
-      if (target.kind !== "tooling")
+      if (target.kind !== "tooling") {
+        const tokens = sensitiveEventCommandTokens(resolved, target);
+        if (tokens.length > 0) {
+          const redaction = Context.getOption(mergedContext, RedactionService);
+          if (Option.isSome(redaction)) yield* redaction.value.registerValues(tokens);
+        }
         yield* validateEventCommandInput(target.spec, {
           flags: resolved.flags,
           args: resolved.args,
           raw: resolved.argv,
         });
+      }
     }),
     run: Effect.fn("EventCommandExecutor.run")(function* (
       this: Context.Service.Shape<typeof EventCommandExecutor>,
       resolved: EventCommandExecutorInput,
     ) {
+      const callerContext = yield* Effect.context<never>();
+      const mergedContext = Context.add(
+        mergeExecutorContext(runtimeContext, callerContext),
+        EventCommandExecutor,
+        this,
+      );
       return yield* Effect.gen(function* () {
         const target = yield* resolveEventCommandTarget(
           resolved.command,
-          runtimeContext,
+          mergedContext,
           fixedEntries,
           resolved.plan,
         );
@@ -81,6 +128,18 @@ export const makeEventCommandExecutor = (
         }
         if (target.kind === "built-in" && target.builtIn.meta.embeddingExempt !== undefined) {
           return yield* Effect.fail(embeddingExemptErrorForMeta(target.builtIn.meta));
+        }
+        const invocationFlagDefinitions =
+          target.kind === "built-in"
+            ? flagDefinitionsForCommand(target.builtIn.meta)
+            : target.kind === "plugin"
+              ? target.spec.flags
+              : undefined;
+        const invocationArgDefinitions = target.kind === "tooling" ? undefined : target.spec.args;
+        const lifecycleRedaction = yield* RedactionService;
+        const sensitiveFlagTokens = sensitiveEventCommandTokens(resolved, target);
+        if (sensitiveFlagTokens.length > 0) {
+          yield* lifecycleRedaction.registerValues(sensitiveFlagTokens);
         }
         const input =
           target.kind === "tooling"
@@ -119,11 +178,15 @@ export const makeEventCommandExecutor = (
               })
             : [];
         const shellRedaction: ShellRedactionCarrier = {
-          substring: [...(resolved.redactionTokens ?? []), ...classifiedToolingEnv.substring, ...inputTokens],
+          substring: [
+            ...(resolved.redactionTokens ?? []),
+            ...sensitiveFlagTokens,
+            ...classifiedToolingEnv.substring,
+            ...inputTokens,
+          ],
           wholeToken,
           ...(planValues === undefined ? {} : { publicValues: planValues.publicValues }),
         };
-        const lifecycleRedaction = yield* RedactionService;
         if (planValues !== undefined) {
           yield* lifecycleRedaction.registerValues(planValues.substring);
           yield* lifecycleRedaction.registerValues(planValues.wholeToken, { match: "whole-token" });
@@ -135,8 +198,11 @@ export const makeEventCommandExecutor = (
           redactionTokens: shellRedaction.substring,
           wholeTokenValues: [...(planValues?.wholeToken ?? []), ...classifiedToolingEnv.wholeToken],
         });
+        const childOutput = yield* ChildOutput;
+        const suppressOutput =
+          resolved.silent === true || (childOutput !== undefined && childOutput.stream === undefined);
         const baseRenderer = yield* Renderer;
-        const renderer = resolved.silent === true ? silentRenderer : baseRenderer;
+        const renderer = suppressOutput ? silentRenderer : baseRenderer;
 
         const hostInteraction = yield* Effect.serviceOption(InteractionService);
         const withCwd = target.spec.run(input).pipe(Effect.provideService(RuntimeCwd, resolved.cwd));
@@ -178,6 +244,8 @@ export const makeEventCommandExecutor = (
           argv: target.kind === "tooling" ? [] : input.argv,
           args: target.kind === "tooling" ? {} : input.args,
           flags: target.kind === "tooling" ? {} : input.flags,
+          ...(invocationFlagDefinitions === undefined ? {} : { flagDefinitions: invocationFlagDefinitions }),
+          ...(invocationArgDefinitions === undefined ? {} : { argDefinitions: invocationArgDefinitions }),
           cwd: resolved.cwd,
         });
         const completion = target.spec.completion;
@@ -190,7 +258,7 @@ export const makeEventCommandExecutor = (
           const completed = exit.value;
           const exitCode = completed.exitCode;
           const value = completed.value;
-          if (resolved.silent !== true) {
+          if (!suppressOutput) {
             yield* presentEventCommandResult({
               target,
               input,
@@ -231,10 +299,7 @@ export const makeEventCommandExecutor = (
             ? commandFailureCause(exit.cause)
             : exit.cause,
         );
-      }).pipe(
-        Effect.provide(RedactionService.layer),
-        Effect.provide(Context.add(runtimeContext, EventCommandExecutor, this)),
-      );
+      }).pipe(Effect.provide(RedactionService.layer), Effect.provide(mergedContext));
     }),
   });
 

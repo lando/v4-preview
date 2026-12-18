@@ -100,8 +100,36 @@ const confirmParkedStart = (question: string) =>
     ),
   );
 
-const toolingSnapshot = (name: string, context?: CliInvocationContext) =>
-  createInvocationSnapshot(`app:${name}`, { argv: [], args: {}, flags: {} }, context);
+const toolingFlagDefinitions = (declaration: ToolingInputDeclaration) =>
+  Object.fromEntries(
+    declaration.flags.map((flag) => [
+      flag.name,
+      {
+        type: flag.boolean ? "boolean" : "option",
+        ...(flag.choices === undefined ? {} : { options: flag.choices }),
+        ...(flag.sensitive ? { sensitive: true } : {}),
+      },
+    ]),
+  );
+
+const toolingArgDefinitions = (declaration: ToolingInputDeclaration) =>
+  Object.fromEntries(
+    declaration.args.map((arg) => [arg.name, { ...(arg.sensitive ? { sensitive: true } : {}) }]),
+  );
+
+const toolingSnapshot = (
+  name: string,
+  context?: CliInvocationContext,
+  declaration?: ToolingInputDeclaration,
+) =>
+  createInvocationSnapshot(`app:${name}`, { argv: [], args: {}, flags: {} }, context, {
+    ...(declaration === undefined
+      ? {}
+      : {
+          flagDefinitions: toolingFlagDefinitions(declaration),
+          argDefinitions: toolingArgDefinitions(declaration),
+        }),
+  });
 
 export const runDynamicTooling = async (
   argv: ReadonlyArray<string>,
@@ -121,7 +149,7 @@ export const runDynamicTooling = async (
   const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(context, human, attachToolingHostIo);
   const interactive = hostIo.tty === true;
   const commandId = `app:${name}`;
-  const invocation = toolingSnapshot(name, context);
+  const invocation = toolingSnapshot(name, context, declaration);
   return runWithProcessAbortSignal(
     (signal) =>
       runCompiledCommand(
@@ -196,7 +224,7 @@ const runDynamicBunShellTooling = async (
   // tier; every other script keeps the provider-free minimal path.
   const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
   const commandId = `app:${name}`;
-  const invocation = toolingSnapshot(name, context);
+  const invocation = toolingSnapshot(name, context, input);
   return runWithProcessAbortSignal(
     (signal) => {
       const effect = withKeyboardHandoff(

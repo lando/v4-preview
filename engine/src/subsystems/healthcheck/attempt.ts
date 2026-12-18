@@ -37,11 +37,13 @@ export const captureHostProbeRunners = Effect.gen(function* () {
 export const unsupportedHealthcheckTarget = (
   service: ServiceName,
   probe: Pick<HealthcheckPlan, "executionTarget">,
+  probeRole: "healthcheck" | "readiness" = "readiness",
 ) =>
   new HealthcheckTargetUnsupportedError({
     message: "The healthcheck execution target cannot honor this probe configuration.",
     service: String(service),
     target: probe.executionTarget ?? "service",
+    probeRole,
     remediation:
       "Use a service probe with an optional container user, or a host probe with its own command, no user or listener target, and host shell/process runners with an application plan.",
   });
@@ -66,7 +68,7 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
         probe.executionTarget === "host" &&
         (typeof probe.command === "string" ? runners.shell === undefined : runners.process === undefined)
       )
-        return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe));
+        return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe, role));
     }
   }
 });

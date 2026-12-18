@@ -17,6 +17,7 @@ export const providerFaults = {
     remediation: fields.remediation,
     service: "web",
     target: "host",
+    probeRole: "readiness",
   }),
   PlanReplanRequiredError: new Errors.PlanReplanRequiredError({ ...fields, app: "test-start" }),
   EnvironmentValueResolutionError: new Errors.EnvironmentValueResolutionError({

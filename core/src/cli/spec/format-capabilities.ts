@@ -122,6 +122,7 @@ export interface AdvertisedFlagDefinition {
   readonly default?: unknown;
   readonly required?: boolean;
   readonly helpValue?: string;
+  readonly sensitive?: boolean;
 }
 
 export const attachedValueSuffix = (

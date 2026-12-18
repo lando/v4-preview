@@ -14,6 +14,7 @@ const executeNestedCommand = <A, E, R>(
     argv: execution.argv,
     args: execution.args,
     flags: execution.flags,
+    ...(execution.flagDefinitions === undefined ? {} : { flagDefinitions: execution.flagDefinitions }),
     ...(execution.cwd === undefined ? {} : { cwd: execution.cwd }),
   }).pipe(
     Effect.flatMap((invocation) =>

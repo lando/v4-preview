@@ -65,6 +65,7 @@ export interface McpInputMemberView {
   readonly valueType?: "string" | "integer";
   readonly min?: number;
   readonly options?: ReadonlyArray<string>;
+  readonly sensitive?: boolean;
   readonly stdio?: "stdin" | "stdout";
   readonly attachedValue?: { readonly remediation: string };
 }
@@ -98,7 +99,10 @@ const memberSchema = (view: McpInputMemberView): JsonSchemaObject => {
     ...(memberType(view) === "integer" && view.min !== undefined ? { minimum: view.min } : {}),
     ...(view.attachedValue === undefined ? {} : { minLength: 1 }),
   };
-  const base: JsonSchemaObject = view.multiple === true ? { type: "array", items: scalar } : scalar;
+  const base: JsonSchemaObject = {
+    ...(view.multiple === true ? { type: "array", items: scalar } : scalar),
+    ...(view.sensitive === true ? { writeOnly: true } : {}),
+  };
   let description = view.description;
   if (view.stdio !== undefined) {
     const sentence = "A filesystem path is required; - is CLI-only.";

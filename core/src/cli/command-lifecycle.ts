@@ -11,17 +11,29 @@ import {
 } from "@lando/sdk/command-result";
 import { CliCommandErrorEvent, CliCommandInitEvent, CliCommandRunEvent } from "@lando/sdk/events";
 import type { CommandCompletion } from "@lando/sdk/schema";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { EventService, type LandoEvent, Logger, OnlineAcquisition } from "@lando/sdk/services";
 import { Cause, Clock, Context, DateTime, Effect, Exit, Option, Schema } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
-import { summarizeInvocationArgv, summarizeInvocationRecord } from "./invocation-summary";
+import {
+  summarizeInvocationArgv,
+  summarizeInvocationFlags,
+  summarizeInvocationRecord,
+} from "./invocation-summary";
+import { formatFlagDefsForCommand } from "./spec/format-capabilities";
 
 export interface CliInvocationSnapshot {
   readonly commandId: string;
   readonly argv: ReadonlyArray<string>;
   readonly args: Readonly<Record<string, unknown>>;
   readonly flags: Readonly<Record<string, unknown>>;
+  /** Resolved CLI dispatcher selections (format, renderer, color, log-level); kept separate from command flags. */
+  readonly dispatcherFlags?: Readonly<Record<string, unknown>>;
+  /** Command-declared flag specs used to prove safe non-secret lifecycle flag values; never serialized. */
+  readonly flagDefinitions?: Readonly<Record<string, unknown>>;
+  /** Command-declared arg specs used for pre-execution sensitive value registration; never serialized. */
+  readonly argDefinitions?: Readonly<Record<string, unknown>>;
   readonly cwd: string;
   readonly app?: {
     readonly kind: "user" | "global" | "scratch";
@@ -52,6 +64,8 @@ export interface NestedCommandInvocationInput {
   readonly argv: ReadonlyArray<string>;
   readonly args: Readonly<Record<string, unknown>>;
   readonly flags: Readonly<Record<string, unknown>>;
+  readonly flagDefinitions?: Readonly<Record<string, unknown>>;
+  readonly argDefinitions?: Readonly<Record<string, unknown>>;
   readonly cwd?: string;
 }
 
@@ -66,6 +80,8 @@ export const makeNestedCommandInvocation = (
         argv: input.argv,
         args: input.args,
         flags: input.flags,
+        ...(input.flagDefinitions === undefined ? {} : { flagDefinitions: input.flagDefinitions }),
+        ...(input.argDefinitions === undefined ? {} : { argDefinitions: input.argDefinitions }),
         cwd: input.cwd ?? parent?.cwd ?? invocation.cwd,
         invocationId: newInvocationId(),
         ...(parent?.invocationId === undefined ? {} : { parentInvocationId: parent.invocationId }),
@@ -146,11 +162,26 @@ export const runCommandLifecycle: <A, E, R>(
       ...options.invocation,
       invocationId,
     };
+    const meta = BUILT_IN_COMMAND_META_BY_ID[options.invocation.commandId];
+    const flagDefinitions =
+      options.invocation.flagDefinitions ?? (meta === undefined ? undefined : formatFlagDefsForCommand(meta));
+    const argDefinitions = options.invocation.argDefinitions ?? meta?.args;
+    const sensitiveTokens = [
+      ...collectSensitiveInputTokens(options.invocation.flags, flagDefinitions),
+      ...collectSensitiveInputTokens(options.invocation.args, argDefinitions),
+    ];
+    if (sensitiveTokens.length > 0) {
+      yield* (yield* RedactionService).registerValues(sensitiveTokens);
+    }
     const invocation = {
       commandId: options.invocation.commandId,
       argv: summarizeInvocationArgv(options.invocation.argv),
       args: summarizeInvocationRecord(options.invocation.args),
-      flags: summarizeInvocationRecord(options.invocation.flags),
+      flags: summarizeInvocationFlags(
+        options.invocation.flags,
+        flagDefinitions,
+        options.invocation.dispatcherFlags,
+      ),
       cwd: options.invocation.cwd,
       ...(options.invocation.app === undefined ? {} : { app: options.invocation.app }),
       invocationId,

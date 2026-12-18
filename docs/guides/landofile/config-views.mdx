@@ -100,6 +100,30 @@ expect(JSON.parse(reread.stdout).result.landofile).toEqual(envelope.result.lando
       <Verify command="lando app:config set services.web.image alpine --format=json" expect={{ stdout: { regex: "\"issues\":\\s*\\[\\{[^}]*\"path\":\\s*\\[\"services\",\"web\",\"environment\",\"API_TOKEN\"\\][^}]*\"message\":\\s*\"For environment key" } }} />
     </Step>
   </Scenario>
+  <Scenario id="colliding-redacted-keys" render={false} reason="Regression for #3016: colliding redacted label keys preserve every entry under disambiguated keys">
+    <Step name="inspect-colliding-labels">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const file = context.testDir + "/.lando.yml";
+yield* Effect.promise(() => Bun.write(file, [
+  "name: colliding-redacted-keys",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "    labels:",
+  "      app.first-canary-val: alpha",
+  "      app.second-canary-val: beta",
+  "",
+].join(String.fromCharCode(10))));
+const run = yield* context.runCli(["app:config", "--format=json"], {
+  env: { FIRST_API_TOKEN: "first-canary-val", SECOND_API_TOKEN: "second-canary-val" },
+});
+expect(run.exitCode).toBe(0);
+const labels = JSON.parse(run.stdout).result.landofile.services.web.labels;
+expect(labels).toEqual({
+  "app.[redacted]": "alpha",
+  "app.[redacted] (2)": "beta",
+});`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document
@@ -125,7 +149,7 @@ lando app:config --format=yaml
 lando app:config --source merged --format=yaml
 ```
 
-Only the full resolved view emits a bare Landofile. Raw, merged, selected values, and get use normal YAML result envelopes. Literal secrets are redacted before emission, including values in shadowed layers. Inspection doesn't read secret stores or env files to discover more secrets.
+Only the full resolved view emits a bare Landofile. Raw, merged, selected values, and get use normal YAML result envelopes. Literal secrets are redacted before emission, including values in shadowed layers. When redacting dynamic keys such as labels produces the same text for two keys, Lando preserves every entry under distinct suffixed keys (`[redacted]`, `[redacted] (2)`, and so on) instead of dropping an entry. Inspection doesn't read secret stores or env files to discover more secrets.
 
 The read-only MCP `app:config:view` and `app:config:get` tools accept `source` and `path`; get also accepts an optional `key`. The fixed `lando://app/config` resource remains resolved. To learn what a key accepts rather than what it holds, use `lando app:config describe <key>` or the `app:config:describe` MCP tool.
 
