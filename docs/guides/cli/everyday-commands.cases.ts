@@ -47,8 +47,9 @@ export const cases: readonly GuideCase[] = [
           await mkdir(rootA, { recursive: true });
         });
         yield* context.fixtures.use("orphan-leftovers");
+        // rootA has no managed runtime of its own, so start it on the shared local engine through the podman provider.
         const started = yield* context.runCli("lando start --format=json", {
-          env: { LANDO_USER_DATA_ROOT: rootA },
+          env: { LANDO_USER_DATA_ROOT: rootA, LANDO_PROVIDER: "podman" },
         });
         expect(started.exitCode, started.stderr).toBe(0);
         yield* Effect.promise(() => rm(rootA, { recursive: true, force: true }));
