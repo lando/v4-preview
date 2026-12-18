@@ -14,7 +14,7 @@ import {
   PreScratchStopEvent,
   PreStopEvent,
 } from "@lando/sdk/events";
-import { AbsolutePath, AppId, type AppPlanBase } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlanBase, type DestroyAppOutcome } from "@lando/sdk/schema";
 import {
   DataMover,
   EventService,
@@ -222,6 +222,7 @@ export const makeScratchReaper = Effect.gen(function* () {
               events,
               plan: { id: app.id, name: app.id },
               children: { fileSync: false, snapshots: false, proxy: false, provider: true, hostProxy: false },
+              outcome: (result: DestroyAppOutcome) => result,
               work: Effect.fnUntraced(function* (tree) {
                 yield* tree.startTask("provider");
                 const outcome = yield* destroy.pipe(Effect.tapError(() => tree.failTask("provider")));

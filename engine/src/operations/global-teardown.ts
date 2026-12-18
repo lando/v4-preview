@@ -5,6 +5,7 @@ import {
   AbsolutePath,
   AppId,
   type ContainerBringDownReceipt,
+  type DestroyAppOutcome,
   type ServiceShutdownObservation,
   isActiveRunStatus,
   noVolumesRemoved,
@@ -317,6 +318,7 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
     events,
     plan: { id: app.id, name: "global" },
     children: { fileSync: false, snapshots: false, provider: true, hostProxy: false, proxy: true },
+    outcome: (mapped: { readonly outcome: DestroyAppOutcome }) => mapped.outcome,
     work: Effect.fnUntraced(function* (tree) {
       yield* tree.startTask("provider");
       const result = yield* work.pipe(Effect.tapError(() => tree.failTask("provider")));
@@ -326,15 +328,19 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
         Effect.tapError(() => tree.failTask("routes")),
       );
       yield* settleRoutesTask(tree, withdrawal);
-      return { ...result, routes: withdrawal.kind };
+      const receipt = { ...result, routes: withdrawal.kind };
+      return {
+        receipt,
+        outcome: receipt.changed ? ("destroyed" as const) : ("unchanged" as const),
+      };
     }),
   });
   yield* events.publish(
     PostGlobalDestroyEvent.make({
       ...payload,
-      outcome: result.changed ? "destroyed" : "unchanged",
+      outcome: result.outcome,
       timestamp: DateTime.nowUnsafe(),
     }),
   );
-  return result;
+  return result.receipt;
 });

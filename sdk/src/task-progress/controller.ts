@@ -15,8 +15,8 @@ import {
 
 export const startChildTaskId = (parentId: string, localId: string): string => `${parentId}:${localId}`;
 
-export interface TaskTreeSummaries {
-  readonly success: string;
+export interface TaskTreeSummaries<A> {
+  readonly success: (result: A) => string;
   readonly failure: string;
   readonly interrupt: string;
 }
@@ -216,13 +216,13 @@ export const makeTaskTree = (
 export const runWithTaskTree = <A, E, R>(
   tree: TaskTreeController,
   work: (tree: TaskTreeController) => Effect.Effect<A, E, R>,
-  summaries: TaskTreeSummaries,
+  summaries: TaskTreeSummaries<A>,
 ): Effect.Effect<A, E, R> =>
   tree.start.pipe(
     Effect.andThen(work(tree)),
     Effect.onExit((exit) =>
       Exit.isSuccess(exit)
-        ? tree.settleSuccess(summaries.success)
+        ? tree.settleSuccess(summaries.success(exit.value))
         : Cause.hasInterruptsOnly(exit.cause)
           ? tree.settleInterrupt(summaries.interrupt)
           : tree.settleFailure(summaries.failure),

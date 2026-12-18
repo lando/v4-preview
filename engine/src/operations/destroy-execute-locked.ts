@@ -166,6 +166,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       hostProxy: target !== undefined,
       proxy: destroyRoutesTaskDeclared(plan, proxy),
     },
+    outcome: (result: { readonly outcome: NonNullable<DestroyAppResult["outcome"]> }) => result.outcome,
     work: Effect.fnUntraced(function* (tree) {
       yield* plan.missingStart?.terminate ?? Effect.void;
       const retired = yield* plan.retire ?? Effect.succeed(undefined);

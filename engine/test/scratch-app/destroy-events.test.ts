@@ -40,6 +40,10 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
       evidence: "applied",
       outcome: "destroyed",
     });
+    expect(f.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      parentId: `destroy-${f.id}`,
+      summary: `${f.id} destroyed`,
+    });
     expect(f.calls.indexOf("post-destroy")).toBeLessThan(f.calls.indexOf("registry"));
     expect(f.calls.at(-1)).toBe("post-scratch-destroy");
     expect(f.removed).toEqual([`${f.id}-snapshot`]);
@@ -50,6 +54,22 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
     expect(f.events.at(-1)).toMatchObject({
       reason: "explicit",
       retainedArtifacts: { volumes: false, snapshots: "none" },
+    });
+  });
+});
+
+test("explicit scratch destroy closes an unchanged tree when it removes nothing", async () => {
+  // Given a registered scratch whose plan is unknown and no provider resources exist.
+  await withDestroyFixture({ skipDesiredPlan: true }, async (f) => {
+    // When explicit destroy completes without removing anything.
+    await runDestroy(f);
+    // Then the result event and the progress tree both say unchanged.
+    expect(f.events.find((event) => event._tag === "post-destroy")).toMatchObject({
+      outcome: "unchanged",
+    });
+    expect(f.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      parentId: `destroy-${f.id}`,
+      summary: `${f.id} unchanged`,
     });
   });
 });

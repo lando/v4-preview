@@ -279,7 +279,7 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
         );
       }),
     {
-      success: `${plan.name} file-sync ready`,
+      success: () => `${plan.name} file-sync ready`,
       failure: `${plan.name} file-sync failed`,
       interrupt: `${plan.name} file-sync interrupted`,
     },

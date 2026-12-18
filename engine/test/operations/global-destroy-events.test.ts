@@ -147,5 +147,8 @@ test("provider no-op reports unchanged in the completed global destroy event", a
     // Then the result and closing event agree about actual mutation.
     expect(result.outcome).toBe("unchanged");
     expect(harness.events.at(-1)).toMatchObject({ _tag: "post-global-destroy", outcome: "unchanged" });
+    expect(harness.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      summary: "global unchanged",
+    });
   });
 });
