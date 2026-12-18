@@ -632,6 +632,7 @@ describe("provider-docker capabilities", () => {
         host: `https://127.0.0.1:${port}`,
         transport: PLAIN_DOCKER_TRANSPORT,
       });
+      if (client.request === undefined) throw new Error("Expected HTTPS Docker API client to expose request");
       const error = await Effect.runPromise(
         client.request({ method: "GET", path: "/info" }).pipe(Effect.flip),
       );
