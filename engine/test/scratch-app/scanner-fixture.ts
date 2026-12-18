@@ -79,6 +79,7 @@ export const fixture = (overrides: Partial<RuntimeProviderShape> = {}) => {
     removeVolume: (ref, generation) =>
       Effect.sync(() => {
         removedVolumes.push({ ref, generation });
+        return { outcome: "removed" as const };
       }),
     ...overrides,
   };

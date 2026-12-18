@@ -5,7 +5,7 @@ import { planDataId } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import { userAppRef } from "../landofile/app-resolution.ts";
-import { retireDeletedVolumeInitialization } from "../lifecycle/volume-initialization.ts";
+import { settleGoneVolume } from "../lifecycle/volume-removal.ts";
 import { removalNotice, removeObservedService } from "./start-convergence.ts";
 import { type StorageOwner, classifyStorageHolders } from "./storage-holders.ts";
 import { type Candidate, approvalToken, frozenIdentity, owningEngine } from "./storage-prune-target.ts";
@@ -35,7 +35,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider });
   switch (proof.kind) {
     case "absent":
-      yield* retireDeletedVolumeInitialization({
+      yield* settleGoneVolume({
         coordinationKey: candidate.identity.coordinationKey,
         nativeName: candidate.identity.nativeName,
         generation: candidate.identity.generation,

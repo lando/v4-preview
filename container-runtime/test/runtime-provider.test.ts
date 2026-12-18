@@ -126,7 +126,7 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
   },
   removeVolume: (ref) => {
     calls.push({ name: "removeVolume", args: [ref] });
-    return Effect.void;
+    return Effect.succeed({ outcome: "removed" as const });
   },
   copyToService: (selector, spec) => {
     calls.push({ name: "copyToService", args: [selector, spec] });

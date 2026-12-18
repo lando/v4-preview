@@ -10,11 +10,8 @@ import type { EngineHttpRequest } from "./engine-api.ts";
 import { tryParseJson } from "./engine-json.ts";
 import {
   ephemeralDataHelperLabels,
-  isVolumeInUse,
   leftoverHelperRemediation,
   readVolumeHolders,
-  volumeInUseMessage,
-  volumeInUseRemediation,
 } from "./ephemeral-data-helpers.ts";
 import { ensureEphemeral2xx, runtimeRemediation } from "./ephemeral-http-failure.ts";
 import { type PinnedHelperImage, dataHelperImage, volumeWitnessImage } from "./helper-images.ts";
@@ -42,7 +39,7 @@ import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
 import { listNativeSnapshots } from "./snapshot-images.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
-import { removeExactVolume, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
+import { removeExactVolume } from "./volume-removal.ts";
 import { makeAttachDecoder } from "./streams.ts";
 import { UstarHeaderError, encodeUstarHeader, padToBlock, TAR_BLOCK_SIZE as tarBlockSize } from "./tar.ts";
 import { extractFirstTarFile } from "./tar-file-stream.ts";
@@ -108,6 +105,7 @@ import {
   type StorageScope,
   type VolumeInfo,
   type VolumeRef,
+  type VolumeRemovalOutcome,
   type VolumeRestoreSpec,
   type VolumeSnapshotRef,
 } from "@lando/sdk/schema";
@@ -2171,80 +2169,19 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           reclaimStaleHolders: true,
         },
       ).pipe(
-        mapFailures((error) => {
-          const http = volumeRemovalHttpFailureOf(error);
-          if (http === undefined) return error;
-          const details = { status: http.status, body: http.body };
-          if (isVolumeInUse(details)) {
-            return new VolumeOperationError({
-              providerId: options.redactor.redactString(options.providerId),
-              operation: "removeVolume",
-              store: options.redactor.redactString(ref.store),
-              message: volumeInUseMessage(
-                "The container engine couldn't remove the storage volume because it is in use.",
-                [],
-                details,
-                options.redactor,
-              ),
-              remediation: volumeInUseRemediation(options.redactor),
-              details: redactDetails(details, options.redactor),
-              cause: error,
-            });
-          }
-          return volumeError(
-            options,
-            "removeVolume",
-            `The container engine couldn't remove the storage volume (HTTP ${http.status}).`,
-            details,
-            undefined,
-            ref.store,
-          );
-        }),
-        Effect.flatMap((outcome): Effect.Effect<void, ProviderError> => {
-          switch (outcome.outcome) {
-            case "removed":
-              return Effect.void;
-            case "absent":
-              return Effect.fail(
-                volumeError(
-                  options,
-                  "removeVolume",
-                  "The container engine couldn't inspect the storage volume (HTTP 404).",
-                  { status: 404, body: "" },
-                ),
-              );
-            case "changed":
-              return Effect.fail(
-                volumeError(
-                  options,
-                  "removeVolume",
-                  "Lando stopped because the storage volume was replaced before it could be changed.",
-                  undefined,
-                  undefined,
-                  ref.store,
-                ),
-              );
-            case "in-use":
-              return Effect.fail(
-                new VolumeOperationError({
-                  providerId: options.redactor.redactString(options.providerId),
-                  operation: "removeVolume",
-                  store: options.redactor.redactString(ref.store),
-                  message: volumeInUseMessage(
-                    "The container engine couldn't remove the storage volume because it is in use.",
-                    outcome.holders,
-                    outcome.response,
-                    options.redactor,
-                  ),
-                  remediation: volumeInUseRemediation(options.redactor),
-                  inUseBy: outcome.holders.map(({ name }) => options.redactor.redactString(name)),
-                  details: redactDetails(outcome.response, options.redactor),
-                }),
-              );
-            default:
-              return outcome satisfies never;
-          }
-        }),
+        Effect.map(
+          (outcome): VolumeRemovalOutcome =>
+            outcome.outcome === "in-use"
+              ? {
+                  outcome: "in-use",
+                  holders: outcome.holders.map(({ id, name, helper }) => ({
+                    id: options.redactor.redactString(id),
+                    name: options.redactor.redactString(name),
+                    ...(helper === true ? { helper: true as const } : {}),
+                  })),
+                }
+              : outcome,
+        ),
       );
     }) satisfies RuntimeProviderShape["removeVolume"],
     copyToService: ((target, spec) =>

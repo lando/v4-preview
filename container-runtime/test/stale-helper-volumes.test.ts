@@ -127,9 +127,9 @@ test("a server error mentioning 'in use' does not establish that deletion was re
     Effect.flip(plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation)),
   );
   expect(failure).toMatchObject({
-    _tag: "VolumeOperationError",
+    _tag: "ProviderUnavailableError",
     operation: "removeVolume",
-    details: { status: 500 },
+    details: { name: "data", status: 500, body: "volume is in use" },
   });
   expect(failure).not.toHaveProperty("inUseBy");
 });
@@ -179,15 +179,10 @@ test("volume removal refuses the retry when the volume was replaced after reclam
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
-      return yield* plane
-        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
-        .pipe(Effect.result);
+      return yield* plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume" },
-  });
+  expect(result).toEqual({ outcome: "changed" });
   expect(engine.volumes.get("data")?.Labels?.[VOLUME_INSTANCE_LABEL]).toBe(replaced);
   expect(
     engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
@@ -236,17 +231,12 @@ test.each([
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
-      return yield* plane
-        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
-        .pipe(Effect.result);
+      return yield* plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume", inUseBy: ["stale", "remaining"] },
-  });
-  if (!Result.isFailure(result)) return;
-  expect(result.failure.message).toContain("remaining (remaining)");
+  expect(result).toMatchObject({ outcome: "in-use" });
+  if (result.outcome !== "in-use") throw new TypeError("Expected an in-use outcome.");
+  expect(result.holders.map(({ name }) => name)).toEqual(["stale", "remaining"]);
   expect([...engine.containers.keys()]).toEqual(["stale", "remaining"]);
   expect([...engine.volumes.keys()]).toEqual(["data"]);
   expect(engine.calls.filter((call) => call.method === "DELETE")).toHaveLength(1);
@@ -273,15 +263,10 @@ test("volume removal does not retry endlessly when the engine still reports in-u
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
-      return yield* plane
-        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
-        .pipe(Effect.result);
+      return yield* plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume" },
-  });
+  expect(result).toEqual({ outcome: "in-use", holders: [] });
   expect([...engine.containers.keys()]).toEqual([]);
   expect([...engine.volumes.keys()]).toEqual(["data"]);
   expect(

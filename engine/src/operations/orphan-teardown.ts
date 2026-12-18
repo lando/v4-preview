@@ -1,4 +1,3 @@
-import { httpStatusOf } from "@lando/container-runtime/redact";
 import {
   isGlobalScopedVolume,
   teardownVolumeClasses,
@@ -11,7 +10,6 @@ import {
   type AppliedStateVersionError,
   ProviderUnavailableError,
   type StateStoreError,
-  VolumeOperationError,
 } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import type {
@@ -30,13 +28,11 @@ import {
   type ProviderError,
   type ProviderSelectionError,
   RuntimeProviderRegistry,
-  StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { DateTime, Effect, Option } from "effect";
 
-import { retireDeletedVolumeInitialization } from "../lifecycle/volume-initialization.ts";
+import { removeExactVolumes, volumeInUseFailure } from "../lifecycle/volume-removal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanup } from "./owned-resource-teardown.ts";
@@ -63,6 +59,8 @@ export interface OrphanTeardownResult {
   readonly containers: readonly ContainerBringDownReceipt[];
   readonly volumesRemoved: VolumeRemovalCounts;
   readonly ownedChanged: boolean;
+  /** Resources left in place and why; omitted when nothing was skipped. */
+  readonly skipped?: OwnedResourcesCleanupResult["skipped"];
   /** Provider-contributed shutdown facts; omitted when no removal supplied observations. */
   readonly shutdownObservations?: readonly ServiceShutdownObservation[];
 }
@@ -164,6 +162,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
       const containers: ContainerBringDownReceipt[] = [];
       const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
       const volumesRemoved: { data: number; cache: number } = { ...noVolumesRemoved };
+      const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
       for (const group of input.groups) {
         const plan = orphanSelectionPlan(group, input.root);
         const ref = { id: group.appId, root: input.root };
@@ -191,44 +190,28 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
                 : [];
             });
             if (candidates.length === 0) return;
-            const state = yield* Effect.serviceOption(StateStore);
-            if (Option.isNone(state))
-              return yield* new ProviderUnavailableError({
-                providerId: provider.id,
-                operation: "destroy",
-                message: "Orphan volume removal requires the physical volume lock service.",
-                remediation: "Retry with the normal Lando runtime bootstrap.",
-              });
-            yield* withPhysicalVolumeLocks(
-              state.value,
-              candidates.map(({ identity }) => ({
-                key: identity.coordinationKey,
-                name: identity.nativeName,
-                resource: `volume ${identity.nativeName}`,
-              })),
-              Effect.forEach(
-                candidates,
-                ({ ref, identity, volumeClass }) =>
-                  provider.removeVolume(ref, identity.generation).pipe(
-                    Effect.as(true),
-                    Effect.catchIf(
-                      (error) =>
-                        error instanceof VolumeOperationError &&
-                        error.operation === "removeVolume" &&
-                        httpStatusOf(error.details) === 404,
-                      () => Effect.succeed(false),
-                    ),
-                    Effect.tap((removed) =>
-                      removed
-                        ? Effect.sync(() => {
-                            volumesRemoved[volumeClass] += 1;
-                          })
-                        : retireDeletedVolumeInitialization(identity),
-                    ),
-                  ),
-                { discard: true },
-              ),
-            );
+            yield* removeExactVolumes(provider, "destroy", candidates, (candidate, outcome) => {
+              switch (outcome.outcome) {
+                case "removed":
+                  return Effect.sync(() => {
+                    volumesRemoved[candidate.volumeClass] += 1;
+                  });
+                case "absent":
+                  return Effect.void;
+                case "changed":
+                  return Effect.sync(() => {
+                    skipped.push({
+                      appId: group.appId,
+                      resource: candidate.identity.nativeName,
+                      reason: "volume changed after enumeration",
+                    });
+                  });
+                case "in-use":
+                  return Effect.fail(volumeInUseFailure(provider.id, candidate.ref, outcome.holders));
+                default:
+                  return outcome satisfies never;
+              }
+            });
           }).pipe(
             Effect.tapError((error) =>
               Effect.sync(() => {
@@ -253,6 +236,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
           containers,
           volumesRemoved: addVolumeRemovalCounts(volumesRemoved, owned.volumesRemoved),
           ownedChanged: ownedCleanupChanged(owned),
+          ...(skipped.length === 0 ? {} : { skipped }),
         },
         ...observationSources,
       );

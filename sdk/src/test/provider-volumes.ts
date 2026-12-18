@@ -9,6 +9,7 @@ import {
   type VolumeIdentity,
   type VolumeInfo,
   type VolumeRef,
+  type VolumeRemovalOutcome,
   landoNativeAppSlug,
   landoServiceContainerName,
   planAppIdentity,
@@ -195,35 +196,21 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
             ...(volume.info.labels === undefined ? {} : { labels: volume.info.labels }),
           };
     },
-    remove: (ref: VolumeRef, expectedGeneration: string) =>
-      Effect.suspend(() => {
+    remove: (ref: VolumeRef, expectedGeneration: string): Effect.Effect<VolumeRemovalOutcome> =>
+      Effect.suspend((): Effect.Effect<VolumeRemovalOutcome> => {
         const volume = get(ref);
-        if (volume === undefined) return Effect.void;
+        if (volume === undefined) return Effect.succeed({ outcome: "absent" });
         if (volume.info.identity.generation !== expectedGeneration)
-          return Effect.fail(
-            new VolumeOperationError({
-              providerId: TEST_PROVIDER_ID,
-              operation: "removeVolume",
-              store: ref.store,
-              message: "The target volume was replaced.",
-              remediation: "Inspect the current volume before retrying.",
-            }),
-          );
+          return Effect.succeed({ outcome: "changed" });
         const coordinationKey = volume.info.identity.coordinationKey;
-        const inUseBy = holders(ref).map(({ name }) => name);
-        if (inUseBy.length > 0)
-          return Effect.fail(
-            new VolumeOperationError({
-              providerId: TEST_PROVIDER_ID,
-              operation: "removeVolume",
-              store: ref.store,
-              message: `The volume ${ref.store} is still mounted by ${inUseBy.join(", ")}.`,
-              remediation: "Remove the containers that mount this volume, then retry.",
-              inUseBy,
-            }),
-          );
+        const currentHolders = holders(ref);
+        if (currentHolders.length > 0)
+          return Effect.succeed({
+            outcome: "in-use",
+            holders: currentHolders.map(({ id, name }) => ({ id, name })),
+          });
         volumes.delete(coordinationKey);
-        return Effect.void;
+        return Effect.succeed({ outcome: "removed" });
       }),
     forget: (containerId: string) => mounted.delete(containerId),
     purge: (app: AppPlan["id"]) => {

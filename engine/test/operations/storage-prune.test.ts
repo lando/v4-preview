@@ -274,6 +274,54 @@ test("a volume removed after the locked inventory retires its receipt and report
   expect(await Effect.runPromise(readReceipt())).toBeNull();
 });
 
+test("a delete that answers absent after the locked recheck retires the receipt and is not unconfirmed", async () => {
+  const provider = resetProvider();
+  const failure = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "removeVolume",
+    message: "Connection dropped.",
+    remediation: "Reconnect.",
+  });
+  const f = pruneFixture({
+    provider,
+    wanted: without(dbStore, queueStore, webStore),
+    harness: {
+      providerOverrides: {
+        removeVolume: (ref, generation) =>
+          ref.store === queueStore
+            ? Effect.succeed({ outcome: "absent" as const })
+            : ref.store === webStore
+              ? Effect.fail(failure)
+              : provider.removeVolume(ref, generation),
+      },
+    },
+  });
+  await f.seedUnheld();
+  const located = await Effect.runPromise(provider.locateVolume(volume(queueStore)));
+  const identity = located.identity;
+  if (identity === undefined) throw new Error("Expected the seeded queue volume identity.");
+  const readReceipt = () =>
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      return yield* readVolumeInitialization(store, identity.coordinationKey);
+    }).pipe(Effect.provide(f.layer));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      const initialization = yield* volumeInitialization(store, identity);
+      yield* initialization.recordCreation;
+    }).pipe(Effect.provide(f.layer)),
+  );
+
+  const exit = await Effect.runPromiseExit(f.prune());
+  if (!Exit.isFailure(exit)) throw new TypeError("Expected the later delete to fail.");
+  expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+    error: failure,
+    failureContext: { storagePruned: [dbStore], storagePruneUnconfirmed: [webStore] },
+  });
+  expect(await Effect.runPromise(readReceipt())).toBeNull();
+});
+
 test("a holder found at the recheck that is this app's container beside a live helper is held by the app", async () => {
   const provider = resetProvider();
   const helper = { id: "helper", name: "lando-helper", helper: true as const };

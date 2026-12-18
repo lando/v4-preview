@@ -450,6 +450,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
     testAppPlan,
     store === undefined ? undefined : { app: planDataId(testAppPlan), store },
   );
+  if (store !== undefined) yield* checkExactVolumeRemoval(provider, store);
 
   const declaresConfigs =
     (provider.capabilities.composeProjectFields?.supported.includes("configs") ?? false) &&
@@ -669,6 +670,69 @@ export const runProviderContractMatrix = Effect.fnUntraced(function* (
   }
 
   return { providerName: options.providerName, results };
+});
+
+/** Exact generation removal reports absent, changed (keeping the volume), and removed outcomes. */
+const checkExactVolumeRemoval = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  storeName: string,
+): Effect.fn.Return<void, ContractFailure> {
+  yield* provider
+    .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
+    .pipe(providerContractStep("bringDown remove unmounts the contract volume before removal"));
+  const absent = yield* provider
+    .removeVolume({ app: TEST_APP_ID, store: `${storeName}-absent` }, "00000000-0000-4000-8000-000000000001")
+    .pipe(providerContractStep("removeVolume reports an absent volume"));
+  yield* requireContract(
+    absent.outcome === "absent",
+    "removing an absent volume returns absent",
+    absent,
+  );
+  const listed = yield* provider
+    .listVolumes({ app: TEST_APP_ID, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves the contract volume"));
+  const volume = listed.find((candidate) => candidate.identity?.generation !== undefined);
+  yield* requireContract(
+    volume !== undefined,
+    "listVolumes reports the contract volume generation",
+    listed,
+  );
+  if (volume === undefined) return;
+  const generation = volume.identity?.generation;
+  if (generation === undefined) return;
+  const wrong = `${generation}-wrong`;
+  const changed = yield* provider
+    .removeVolume(volume.ref, wrong)
+    .pipe(providerContractStep("removeVolume checks the expected generation"));
+  yield* requireContract(
+    changed.outcome === "changed",
+    "removing a volume with a wrong generation returns changed",
+    changed,
+  );
+  const stillListed = yield* provider
+    .listVolumes({ app: TEST_APP_ID, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves after a changed removal"));
+  yield* requireContract(
+    stillListed.some((candidate) => candidate.identity?.generation === generation),
+    "a changed removal leaves the volume listed",
+    stillListed,
+  );
+  const removed = yield* provider
+    .removeVolume(volume.ref, generation)
+    .pipe(providerContractStep("removeVolume removes the exact generation"));
+  yield* requireContract(
+    removed.outcome === "removed",
+    "removing the exact generation returns removed",
+    removed,
+  );
+  const after = yield* provider
+    .listVolumes({ app: TEST_APP_ID, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves after removal"));
+  yield* requireContract(
+    !after.some((candidate) => candidate.identity?.generation === generation),
+    "a removed volume is no longer listed",
+    after,
+  );
 });
 
 const receiptFor = (outcome: BringDownOutcome) =>

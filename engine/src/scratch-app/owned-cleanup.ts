@@ -10,7 +10,7 @@ import {
 import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { readVolumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect, Option } from "effect";
-import { retireCreatedVolume } from "../lifecycle/volume-initialization.ts";
+import { settleGoneVolume } from "../lifecycle/volume-removal.ts";
 import { prepareOwnedResourceCleanupFrom } from "../operations/owned-resource-teardown.ts";
 
 const scratchCleanupError = (cause: unknown): ScratchAppError =>
@@ -85,7 +85,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
       if (locator === undefined || locator.presence !== "absent") continue;
       const recorded = yield* readVolumeInitialization(store.value, locator.coordinationKey);
       if (recorded === null || recorded.identity.ownerRoot !== ownerRoot) continue;
-      yield* retireCreatedVolume(recorded.identity);
+      yield* settleGoneVolume(recorded.identity);
     }
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),

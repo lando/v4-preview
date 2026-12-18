@@ -357,6 +357,7 @@ const makeLayer = (input: {
     removeVolume: (ref: { readonly store: string }, expectedGeneration: string) =>
       Effect.sync(() => {
         removedVolumes.push({ store: ref.store, generation: expectedGeneration });
+        return { outcome: "removed" as const };
       }),
     bringDownObserved: (observed: ServiceRuntimeInfo) =>
       Effect.sync(() => {

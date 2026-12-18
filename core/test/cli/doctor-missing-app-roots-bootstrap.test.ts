@@ -31,6 +31,7 @@ test.each([false, true])(
       removeVolume: () =>
         Effect.sync(() => {
           mutations += 1;
+          return { outcome: "removed" as const };
         }),
     };
     const config = Schema.decodeUnknownSync(GlobalConfig)({});

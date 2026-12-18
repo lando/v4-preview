@@ -27,9 +27,9 @@ import { prepareServiceCertificates } from "../../src/lifecycle/service-certific
 import {
   coordinatedVolume,
   verifyActiveVolumeCoordination,
-  withHeldVolumesRemoved,
   withPlanVolumeCoordination,
 } from "../../src/lifecycle/volume-coordination.ts";
+import { withHeldVolumesRemoved } from "../../src/lifecycle/volume-removal.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { session, unusedResolver } from "./activation-apply-support.ts";
 
@@ -1067,6 +1067,135 @@ describe("held volume removal", () => {
     expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
   });
 
+  test("a delete answered absent withdraws the attempt and settles the receipt under the hold", async () => {
+    const { provider: memory, tracked, generations } = await populated(["alpha"]);
+    const stateStore = await liveStore();
+    const located = await Effect.runPromise(memory.locateVolume(refFor("alpha")));
+    if (located.identity === undefined) throw new TypeError("expected a volume identity");
+    await Effect.runPromise(
+      volumeInitialization(stateStore, located.identity).pipe(
+        Effect.flatMap((initialization) => initialization.recordCreation),
+      ),
+    );
+    const recorded: string[] = [];
+    const notDeleted: Array<[string, string]> = [];
+    const provider = { ...memory, removeVolume: () => Effect.succeed({ outcome: "absent" as const }) };
+    const observed = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore,
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+            beforeRemove: () => Effect.void,
+            onNotDeleted: (ref, why) =>
+              Effect.sync(() => {
+                notDeleted.push([ref.store, why]);
+              }),
+            recordRemoval: (ref) =>
+              Effect.sync(() => {
+                recorded.push(ref.store);
+              }),
+            body: coordinatedVolume(tracked, "alpha"),
+          }).pipe(Effect.provideService(StateStore, stateStore)),
+      }),
+    );
+
+    expect(observed?.presence).toBe("absent");
+    expect(recorded).toEqual([]);
+    expect(notDeleted).toEqual([["alpha", "absent"]]);
+    expect(
+      await Effect.runPromise(readVolumeInitialization(stateStore, located.identity.coordinationKey)),
+    ).toBeNull();
+  });
+
+  test("a delete answered changed fails without recording or settling", async () => {
+    const { provider: memory, tracked, generations } = await populated(["alpha"]);
+    const stateStore = await liveStore();
+    const located = await Effect.runPromise(memory.locateVolume(refFor("alpha")));
+    if (located.identity === undefined) throw new TypeError("expected a volume identity");
+    await Effect.runPromise(
+      volumeInitialization(stateStore, located.identity).pipe(
+        Effect.flatMap((initialization) => initialization.recordCreation),
+      ),
+    );
+    const recorded: string[] = [];
+    const provider = { ...memory, removeVolume: () => Effect.succeed({ outcome: "changed" as const }) };
+    const result = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore,
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+            beforeRemove: () => Effect.void,
+            recordRemoval: (ref) =>
+              Effect.sync(() => {
+                recorded.push(ref.store);
+              }),
+            body: Effect.succeed("unreachable"),
+          }).pipe(Effect.provideService(StateStore, stateStore)),
+      }).pipe(Effect.result),
+    );
+
+    if (result._tag !== "Failure") throw new TypeError("expected the changed delete to refuse");
+    expect(result.failure).toMatchObject({
+      _tag: "VolumeOperationError",
+      store: "alpha",
+      message: "Storage of alpha: changed since it was proven.",
+    });
+    expect(recorded).toEqual([]);
+    expect(
+      await Effect.runPromise(readVolumeInitialization(stateStore, located.identity.coordinationKey)),
+    ).not.toBeNull();
+  });
+
+  test("a delete answered in use withdraws the attempt and fails with the holder names", async () => {
+    const { provider: memory, tracked, generations } = await populated(["alpha"]);
+    const stateStore = await liveStore();
+    const notDeleted: Array<[string, string]> = [];
+    const provider = {
+      ...memory,
+      removeVolume: () =>
+        Effect.succeed({
+          outcome: "in-use" as const,
+          holders: [{ id: "holder-1", name: "blocking-container" }],
+        }),
+    };
+    const result = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore,
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+            beforeRemove: () => Effect.void,
+            onNotDeleted: (ref, why) =>
+              Effect.sync(() => {
+                notDeleted.push([ref.store, why]);
+              }),
+            recordRemoval: () => Effect.die("an in-use delete records no removal"),
+            body: Effect.succeed("unreachable"),
+          }).pipe(Effect.provideService(StateStore, stateStore)),
+      }).pipe(Effect.result),
+    );
+
+    if (result._tag !== "Failure") throw new TypeError("expected the in-use delete to refuse");
+    expect(result.failure).toMatchObject({
+      _tag: "VolumeOperationError",
+      operation: "removeVolume",
+      store: "alpha",
+      inUseBy: ["blocking-container"],
+    });
+    expect(notDeleted).toEqual([["alpha", "in-use"]]);
+  });
+
   test("rebinds a held volume that is already gone so apply verification passes", async () => {
     // Given a present app volume created with a known generation.
     const { provider, tracked, generations } = await populated(["alpha"]);
@@ -1325,6 +1454,7 @@ describe("held volume removal", () => {
       removeVolume: (ref: VolumeRef, generation: string) =>
         Effect.sync(() => {
           removes.push(`${ref.store}@${generation}`);
+          return { outcome: "removed" as const };
         }),
     };
     // When removal is requested under that shared hold.

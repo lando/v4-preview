@@ -1035,7 +1035,7 @@ describe("provider data plane", () => {
     );
 
     expect(Exit.isFailure(restore)).toBe(true);
-    expect(Exit.isFailure(remove)).toBe(true);
+    expect(Exit.isSuccess(remove) ? remove.value : undefined).toEqual({ outcome: "changed" });
     expect(mutations).toEqual([]);
   });
 
@@ -1322,19 +1322,25 @@ describe("provider data plane", () => {
       capabilities: { volumeSnapshot: "none" },
       redactor: passthroughRedactor,
     });
+    if (status === 409) {
+      expect(await Effect.runPromise(provider.removeVolume({ app: appId, store: "data" }, volumeGeneration))).toEqual({
+        outcome: "in-use",
+        holders: [],
+      });
+      return;
+    }
     const result = await Effect.runPromise(
       provider.removeVolume({ app: appId, store: "data" }, volumeGeneration).pipe(Effect.result),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") return;
-    expect(result.failure).toBeInstanceOf(VolumeOperationError);
-    if (!(result.failure instanceof VolumeOperationError)) throw new Error("Expected volume failure");
-    expect(result.failure.operation).toBe("removeVolume");
-    if (status === 409) expect(result.failure.inUseBy).toEqual([]);
-    else expect(result.failure).not.toHaveProperty("inUseBy");
-    if (reason === undefined) {
-      expect(result.failure.details).toMatchObject({ status: 500 });
-    } else {
+    expect(result.failure).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      operation: "removeVolume",
+      details: { name: "data", status: 500, body },
+    });
+    expect(result.failure).not.toHaveProperty("inUseBy");
+    if (reason !== undefined) {
       expect(result.failure.message).toContain(reason);
       expect(result.failure.remediation).toContain("Wait for any running data operation to finish");
       expect(result.failure.remediation).toContain(

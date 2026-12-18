@@ -239,7 +239,9 @@ export class ScratchResourceScanner extends Context.Service<
                     volume.identity?.coordinationKey === identity.coordinationKey &&
                     volume.identity.generation === identity.generation,
                 )
-                  ? provider.removeVolume(ref, identity.generation).pipe(Effect.as(true))
+                  ? provider.removeVolume(ref, identity.generation).pipe(
+                      Effect.map((outcome) => outcome.outcome === "removed"),
+                    )
                   : Effect.succeed(false),
               ),
             ),

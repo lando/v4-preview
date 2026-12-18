@@ -69,7 +69,7 @@ const layerFor = (root: string) => {
     id: "lando",
     bringDownObserved: (observed: ServiceRuntimeInfo) =>
       Effect.succeed({ service: observed.service, action: "removed" as const }),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
   };
   return {
     paths,

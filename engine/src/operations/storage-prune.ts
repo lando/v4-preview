@@ -9,7 +9,8 @@ import {
   reloadAppTarget,
   resolveDesiredAppTargetReadOnly,
 } from "../landofile/app-resolution.ts";
-import { withHeldVolumesRemoved, withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
 import { inUseHolders } from "../lifecycle/volume-delete-refusal.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
@@ -86,7 +87,7 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
         )
         .pipe(Effect.catchTag("EventError", () => Effect.void)),
     onAttempt: () => Ref.update(progress, ({ deleted }) => ({ deleted, pending: name })),
-    onInUse: () => Ref.update(progress, ({ deleted }) => ({ deleted })),
+    onNotDeleted: () => Ref.update(progress, ({ deleted }) => ({ deleted })),
     // The shared delete retires this generation's initialization receipt. The provider's ownership
     // inventory keeps the volume's member until a volume-removing destroy observes it absent and
     // retires it.

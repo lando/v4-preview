@@ -9,12 +9,13 @@ import {
 } from "@lando/sdk/schema";
 import type { EventServiceShape, RuntimeProviderShape } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { withHeldVolumesRemoved } from "../lifecycle/volume-coordination.ts";
+import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
 import type { AdmittedStorageReset } from "./app-activation.ts";
 import { bringDownSelectedServices } from "./selected-relaunch.ts";
 import { preflightStorageReset } from "./storage-reset.ts";
 import {
   recordStorageCreated,
+  recordStorageDeleteAbsent,
   recordStorageDeleteAttempted,
   recordStorageDeleteRefused,
   recordStorageDeleted,
@@ -105,7 +106,8 @@ export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
         .pipe(Effect.catchTag("EventError", () => Effect.void));
     },
     onAttempt: (ref: VolumeRef) => recordStorageDeleteAttempted(ref.store),
-    onInUse: (ref: VolumeRef) => recordStorageDeleteRefused(ref.store),
+    onNotDeleted: (ref: VolumeRef, why) =>
+      why === "in-use" ? recordStorageDeleteRefused(ref.store) : recordStorageDeleteAbsent(ref.store),
     recordRemoval: (ref: VolumeRef) => recordStorageDeleted(ref.store),
     body: Effect.suspend(() =>
       input.apply({ ...(volumeBaseline === undefined ? {} : { volumeBaseline }), onVolumeCreated }),

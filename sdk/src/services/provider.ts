@@ -67,6 +67,7 @@ import type {
   VolumeLocator,
   VolumeMountPlan,
   VolumeRef,
+  VolumeRemovalOutcome,
   VolumeRestoreSpec,
   VolumeSnapshotArtifact,
   VolumeSnapshotRef,
@@ -883,10 +884,14 @@ export class RuntimeProvider extends Context.Service<
       target: ServiceSelector,
       destination: PortablePath,
     ) => Effect.Effect<VolumeInfo, ProviderError>;
+    /**
+     * A missing, replaced, or definitively held volume is an outcome, not a failure.
+     * The caller holds the exclusive physical-volume lock.
+     */
     readonly removeVolume: (
       ref: VolumeRef,
       expectedGeneration: VolumeIdentity["generation"],
-    ) => Effect.Effect<void, ProviderError>;
+    ) => Effect.Effect<VolumeRemovalOutcome, ProviderError>;
     readonly copyToService: (
       target: ExecTarget,
       spec: ServiceCopyInSpec,

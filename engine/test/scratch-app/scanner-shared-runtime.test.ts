@@ -41,22 +41,18 @@ test.each([
         list: () => Effect.succeed([]),
         listVolumes: () => Effect.succeed([observed]),
         removeVolume: (ref, generation) =>
-          Effect.suspend(() => {
+          Effect.suspend(
+            (): Effect.Effect<
+              { readonly outcome: "removed" } | { readonly outcome: "absent" }
+            > => {
             expect(ref).toEqual(observed.ref);
             expect(generation).toBe(observed.identity.generation);
             removals.push(id);
             return remaining.delete(observed.identity.coordinationKey)
-              ? Effect.void
-              : Effect.fail(
-                  new VolumeOperationError({
-                    providerId: id,
-                    operation: "removeVolume",
-                    message: "Observed volume generation is already absent",
-                    remediation:
-                      "Inspect provider volume state and retry the `removeVolume` volume operation.",
-                  }),
-                );
-          }),
+              ? Effect.succeed({ outcome: "removed" as const })
+              : Effect.succeed({ outcome: "absent" as const });
+          },
+          ),
       }).provider,
   );
 
@@ -88,6 +84,7 @@ test("keeps different observed generations eligible for provider validation", as
         removeVolume: (_ref, generation) =>
           Effect.sync(() => {
             generations.push(generation);
+            return { outcome: "removed" as const };
           }),
       }).provider,
   );
@@ -127,7 +124,7 @@ test.each([{ fails: false }, { fails: true }])(
             Effect.suspend(() => {
               events.push(`volume:${id}`);
               if (remaining.size > 0) return Effect.fail(failure);
-              return Effect.void;
+              return Effect.succeed({ outcome: "removed" as const });
             }),
         }).provider,
     );

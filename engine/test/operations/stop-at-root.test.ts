@@ -208,8 +208,9 @@ const makeHarness = (input: {
       }),
     removeVolume: (ref: VolumeRef) =>
       Effect.sync(() => {
-        volumes.delete(ref.store);
+        const removed = volumes.delete(ref.store);
         removedVolumes.push(ref.store);
+        return { outcome: removed ? ("removed" as const) : ("absent" as const) };
       }),
     cleanupOwnedResources: (root: AbsolutePath, options: OwnedResourcesCleanupOptions) =>
       Effect.sync(() => {
