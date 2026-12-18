@@ -22,6 +22,7 @@ import {
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { withCwd } from "../_support/temp-cwd";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
+import { findSection, sectionRows } from "./ui-document-test-helpers.ts";
 
 describe("doctor provider-bootstrap failure", () => {
   test.each(["mcp", "network-trust", "template-runs"])(
@@ -295,7 +296,7 @@ describe("doctor provider-bootstrap failure", () => {
         .flatMap((frame) => (frame._tag === "event" ? [frame.payload] : []));
       for (const entry of report.skipped) {
         expect(text).toContain(`${entry.check ?? entry.section}: SKIPPED`);
-        expect(summary.sections.find((section) => section.title === "skipped")?.rows).toContainEqual(
+        expect(sectionRows(findSection(summary, "skipped"))).toContainEqual(
           expect.objectContaining({ label: entry.check ?? entry.section, value: "SKIPPED" }),
         );
         expect(events).toContainEqual(expect.objectContaining(entry));

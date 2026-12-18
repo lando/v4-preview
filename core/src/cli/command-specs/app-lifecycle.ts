@@ -26,11 +26,12 @@ import { builtInMeta } from "../built-in-command-meta";
 import {
   type AppCacheRefreshResult,
   AppCacheRefreshResultSchema,
+  buildAppCacheRefreshDocument,
   refreshAppCache,
-  renderAppCacheRefreshResult,
+  renderPlainAppCacheRefreshResult,
 } from "../commands/app-cache-refresh";
-import { renderCheckAppResult } from "../commands/check";
-import { renderDestroyAppResult } from "../commands/destroy";
+import { buildCheckSummary, renderPlainCheckAppResult } from "../commands/check";
+import { buildDestroyAppDocument, renderPlainDestroyAppResult } from "../commands/destroy";
 import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
@@ -40,11 +41,12 @@ import {
   renderOpenAppResult,
 } from "../commands/open";
 import { validateOpenSelection } from "../commands/open-input";
-import { renderRebuildAppResult } from "../commands/rebuild";
+import { renderPlainRebuildAppResult } from "../commands/rebuild";
 import { renderRestartAppResult } from "../commands/restart";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
-import { renderStartAppResult } from "../commands/start-result";
-import { renderStopAppResult } from "../commands/stop";
+import { buildStartSummary, renderPlainStartAppResult } from "../commands/start-result";
+import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop";
+import { uiDocumentResult } from "../renderer-boundary";
 import { requireConfirmation } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import {
@@ -98,7 +100,10 @@ export const startSpec = {
   },
   run: runStartCommand,
   prepareExecution: prepareWebStart(runStartCommand),
-  render: (result, _input, ctx) => renderStartAppResult(result, ctx),
+  render: (result) =>
+    uiDocumentResult(buildStartSummary(result), () => renderPlainStartAppResult(result), {
+      leadingNewline: true,
+    }),
 } satisfies LandoCommandSpec<StartAppResult> & Pick<McpCommandSpec, "bindInput">;
 
 export const stopOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof stopApp>[0]> => {
@@ -110,7 +115,7 @@ export const stopSpec: LandoCommandSpec<StopAppResult> = {
   ...builtInMeta("app:stop"),
   resultSchema: StopAppResult,
   run: (input) => stopApp(stopOptionsFromInput(input)).pipe(Effect.tap(publishShutdownWarnings)),
-  render: (result) => renderStopAppResult(result),
+  render: (result) => uiDocumentResult(buildStopAppDocument(result), () => renderPlainStopAppResult(result)),
 };
 
 export const restartOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof restartApp>[0]> =>
@@ -160,7 +165,10 @@ export const rebuildSpec = {
   resultSchema: RebuildAppResult,
   streaming: StreamFrame,
   run: runRebuildCommand,
-  render: (result, _input, ctx) => renderRebuildAppResult(result, ctx),
+  render: (result) =>
+    uiDocumentResult(buildStartSummary(result, "rebuild"), () => renderPlainRebuildAppResult(result), {
+      leadingNewline: true,
+    }),
 } satisfies LandoCommandSpec<RebuildAppResult>;
 
 const destroyConfirmation = (
@@ -209,7 +217,8 @@ export const destroySpec: LandoCommandSpec<DestroyAppResult> = {
   ...builtInMeta("app:destroy"),
   resultSchema: DestroyAppResult,
   run: runDestroyCommand,
-  render: (result) => renderDestroyAppResult(result),
+  render: (result) =>
+    uiDocumentResult(buildDestroyAppDocument(result), () => renderPlainDestroyAppResult(result)),
 };
 
 export const infoOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof infoApp>[0]> => {
@@ -239,7 +248,10 @@ export const checkSpec: LandoCommandSpec<CheckAppResult> = {
   ...builtInMeta("app:check"),
   resultSchema: CheckAppResult,
   run: (input) => checkApp(checkOptionsFromInput(input)),
-  render: (result, _input, ctx) => renderCheckAppResult(result, ctx),
+  render: (result) =>
+    uiDocumentResult(buildCheckSummary(result), () => renderPlainCheckAppResult(result), {
+      leadingNewline: true,
+    }),
 };
 
 export const openSpec: LandoCommandSpec<OpenAppResult> = {
@@ -254,5 +266,6 @@ export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {
   ...builtInMeta("app:cache:refresh"),
   resultSchema: AppCacheRefreshResultSchema,
   run: () => refreshAppCache({ capabilities: "declared-first" }),
-  render: (result) => renderAppCacheRefreshResult(result),
+  render: (result) =>
+    uiDocumentResult(buildAppCacheRefreshDocument(result), () => renderPlainAppCacheRefreshResult(result)),
 };

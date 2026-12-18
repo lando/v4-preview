@@ -16,11 +16,13 @@ import { CommandInputValidationError, InteractionRequiredError } from "@lando/sd
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
+import { uiCallout, uiDiff, uiDocument, uiKv, uiList, uiSection, uiTable } from "@lando/sdk/ui";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
 import { isMachineResultFormat } from "../format-flags";
+import { uiDocumentResult } from "../renderer-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
@@ -132,14 +134,44 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
       Effect.scoped,
     ),
   render: ({ templates, shadowed = [] }) =>
-    [
-      ...templates.map(({ id, title }) => `${id}  ${title}`),
-      ...shadowed.map(
-        (id) => `index:${id} is shadowed by bundled template ${id}. Use index:${id} to select it.`,
-      ),
-    ]
-      .map(escapeDiagnosticText)
-      .join("\n"),
+    uiDocumentResult(
+      uiDocument({
+        title: "Templates",
+        blocks: [
+          uiTable(
+            ["ID", "TITLE"],
+            templates.map(({ id, title }) => [escapeDiagnosticText(id), escapeDiagnosticText(title)]),
+            { empty: "No templates available." },
+          ),
+        ],
+        ...(shadowed.length === 0
+          ? {}
+          : {
+              sections: [
+                uiSection("shadowed", [
+                  uiList(
+                    shadowed.map((id) => ({
+                      text: escapeDiagnosticText(
+                        `index:${id} is shadowed by bundled template ${id}. Use index:${id} to select it.`,
+                      ),
+                      tone: "warn" as const,
+                    })),
+                  ),
+                ]),
+              ],
+            }),
+        footer: `${templates.length} ${templates.length === 1 ? "template" : "templates"}`,
+      }),
+      () =>
+        [
+          ...templates.map(({ id, title }) => `${id}  ${title}`),
+          ...shadowed.map(
+            (id) => `index:${id} is shadowed by bundled template ${id}. Use index:${id} to select it.`,
+          ),
+        ]
+          .map(escapeDiagnosticText)
+          .join("\n"),
+    ),
 };
 const targetError = () =>
   new TemplateTargetError({
@@ -401,29 +433,128 @@ const runTemplate = Effect.fn("Template.create")(function* (
 });
 
 function render(result: typeof ResultSchema.Type) {
-  const lines =
-    "questions" in result
-      ? [
-          `${result.title} (${result.id} ${result.version})`,
-          result.description,
-          ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
-          ...(result.requires === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
-          ...(result.landoCompatibility === undefined
-            ? []
-            : [
-                `Running Lando: ${result.landoCompatibility.runningVersion} (${result.landoCompatibility.satisfied ? "compatible" : "incompatible"})`,
-              ]),
-          ...result.questions.map(
-            (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
+  const plain = () => {
+    const lines =
+      "questions" in result
+        ? [
+            `${result.title} (${result.id} ${result.version})`,
+            result.description,
+            ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
+            ...(result.requires === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
+            ...(result.landoCompatibility === undefined
+              ? []
+              : [
+                  `Running Lando: ${result.landoCompatibility.runningVersion} (${result.landoCompatibility.satisfied ? "compatible" : "incompatible"})`,
+                ]),
+            ...result.questions.map(
+              (q) => `${q.flag ? `--${q.flag}` : `--answer ${q.address}=…`} (${q.type})  ${q.message}`,
+            ),
+            ...(result.checks ?? []).map(({ message }) => `Check: ${message}`),
+          ]
+        : [
+            `${result.dryRun ? "Planned" : "Applied"} ${result.id} at ${result.destination}`,
+            ...result.files.map((f) => `${f.action}  ${f.path}`),
+            ...result.messages,
+          ];
+    return lines.map((line) => escapeDiagnosticText(line)).join("\n");
+  };
+  if ("questions" in result) {
+    const kv = [
+      ...(result.extends ? [{ label: "extends", value: escapeDiagnosticText(result.extends) }] : []),
+      ...(result.requires === undefined
+        ? []
+        : [{ label: "requires", value: escapeDiagnosticText(`Lando ${result.requires.lando}`) }]),
+      ...(result.landoCompatibility === undefined
+        ? []
+        : [
+            {
+              label: "running Lando",
+              value: escapeDiagnosticText(
+                `${result.landoCompatibility.runningVersion} (${result.landoCompatibility.satisfied ? "compatible" : "incompatible"})`,
+              ),
+              tone: result.landoCompatibility.satisfied ? ("ok" as const) : ("error" as const),
+            },
+          ]),
+    ];
+    const sections = [
+      ...(result.questions.length === 0
+        ? []
+        : [
+            uiSection("questions", [
+              uiTable(
+                ["INPUT", "TYPE", "PROMPT"],
+                result.questions.map((q) => [
+                  escapeDiagnosticText(q.flag ? `--${q.flag}` : `--answer ${q.address}=…`),
+                  escapeDiagnosticText(q.type),
+                  escapeDiagnosticText(q.message),
+                ]),
+              ),
+            ]),
+          ]),
+      ...(result.checks === undefined || result.checks.length === 0
+        ? []
+        : [
+            uiSection("checks", [
+              uiList(
+                result.checks.map(({ message }) => escapeDiagnosticText(message)),
+                { style: "bullet" },
+              ),
+            ]),
+          ]),
+    ];
+    return uiDocumentResult(
+      uiDocument({
+        title: escapeDiagnosticText(result.title),
+        tone: result.landoCompatibility?.satisfied === false ? "error" : "info",
+        subtitle: escapeDiagnosticText(`${result.id} ${result.version} · ${result.description}`),
+        ...(kv.length === 0 ? {} : { blocks: [uiKv(kv)] }),
+        ...(sections.length === 0 ? {} : { sections }),
+        footer: `${result.questions.length} ${result.questions.length === 1 ? "question" : "questions"}`,
+      }),
+      plain,
+    );
+  }
+  return uiDocumentResult(
+    uiDocument({
+      title: `${result.dryRun ? "Planned" : "Applied"} ${escapeDiagnosticText(result.id)}`,
+      tone: result.dryRun ? "info" : "ok",
+      subtitle: escapeDiagnosticText(result.destination),
+      ...(result.dryRun
+        ? {
+            blocks: [
+              uiCallout("Dry run — no files were written.", {
+                tone: "warn",
+                title: "Preview",
+              }),
+            ],
+          }
+        : {}),
+      sections: [
+        uiSection("files", [
+          uiDiff(
+            result.files.map((f) => ({
+              kind: f.replaced ? ("change" as const) : ("add" as const),
+              path: escapeDiagnosticText(f.path),
+              after: escapeDiagnosticText(f.action),
+            })),
+            { empty: "(none)" },
           ),
-          ...(result.checks ?? []).map(({ message }) => `Check: ${message}`),
-        ]
-      : [
-          `${result.dryRun ? "Planned" : "Applied"} ${result.id} at ${result.destination}`,
-          ...result.files.map((f) => `${f.action}  ${f.path}`),
-          ...result.messages,
-        ];
-  return lines.map((line) => escapeDiagnosticText(line)).join("\n");
+        ]),
+        ...(result.messages.length === 0
+          ? []
+          : [
+              uiSection("notes", [
+                uiList(
+                  result.messages.map((message) => escapeDiagnosticText(message)),
+                  { style: "bullet" },
+                ),
+              ]),
+            ]),
+      ],
+      footer: `${result.files.length} ${result.files.length === 1 ? "file" : "files"}`,
+    }),
+    plain,
+  );
 }
 const routeTemplate = Effect.fnUntraced(function* (
   input: unknown,
@@ -466,7 +597,7 @@ const templateSpec = (
   ...builtInMeta(id),
   resultSchema: CreateCommandResult,
   run: (input) => routeTemplate(input, operation).pipe(Effect.scoped),
-  render: (result) => ("status" in result ? renderGitCreateResult(result) : render(result)),
+  render: (result, _input, ctx) => ("status" in result ? renderGitCreateResult(result, ctx) : render(result)),
 });
 export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   ...builtInMeta("apps:create"),
@@ -485,7 +616,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       });
     return yield* routeTemplate(input, "create");
   }, Effect.scoped),
-  render: (result) => ("status" in result ? renderGitCreateResult(result) : render(result)),
+  render: (result, _input, ctx) => ("status" in result ? renderGitCreateResult(result, ctx) : render(result)),
 };
 export const describeSpec = templateSpec("meta:templates:describe", "describe");
 export const validateSpec = templateSpec("meta:templates:validate", "validate");

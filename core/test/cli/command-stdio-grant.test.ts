@@ -50,6 +50,7 @@ const capturingRenderer = (output: { stdout: string; stderr: string }) =>
         Effect.sync(() => {
           output.stderr += typeof chunk === "string" ? chunk : decode(chunk);
         }),
+      document: () => Effect.void,
     },
   } satisfies Context.Service.Shape<typeof Renderer>);
 

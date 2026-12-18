@@ -73,9 +73,9 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
     },
   },
   redactionTokens: appConfigRedactionTokens,
-  render: (result, input) => {
+  render: (result, input, ctx) => {
     const format = appConfigOptionsFromInput(input).format ?? "table";
-    return renderAppConfigResult(result, format);
+    return renderAppConfigResult(result, format, ctx);
   },
 };
 
@@ -118,14 +118,14 @@ export const appConfigDescribeSpec: LandoCommandSpec<
   ...builtInMeta("app:config:describe"),
   resultSchema: ConfigDescribeResultSchema,
   run: (input) => describeAppConfig(appConfigOptionsFromInput(input)),
-  render: (result) => renderConfigKeyDescription(result, "Landofile"),
+  render: (result, _input, ctx) => renderConfigKeyDescription(result, "Landofile", ctx),
 };
 
 export const appConfigExplainSpec: LandoCommandSpec<AppConfigExplainResult> = {
   ...builtInMeta("app:config:explain"),
   resultSchema: AppConfigExplainResultSchema,
   run: () => appConfigExplain(),
-  render: (result) => renderAppConfigExplainResult(result),
+  render: (result, _input, ctx) => renderAppConfigExplainResult(result, ctx),
 };
 
 export const appConfigLintSpec: LandoCommandSpec<
@@ -137,9 +137,9 @@ export const appConfigLintSpec: LandoCommandSpec<
   resultSchema: ConfigLintResult,
   run: () => appConfigLint(),
   completion: (result) => ({ ok: true, exitCode: result.valid ? 0 : 1 }),
-  render: (result) => ({
+  render: (result, _input, ctx) => ({
     _tag: "DiagnosticReport",
-    compose: (redact) => renderConfigLintResult(result, redact),
+    compose: (redact) => renderConfigLintResult(result, redact, ctx),
   }),
 };
 
@@ -166,7 +166,7 @@ export const appConfigMigrateSpec: LandoCommandSpec<AppConfigMigrateResult> = {
       privateFileAccess,
     });
   }),
-  render: renderAppConfigMigrateResult,
+  render: (result, _input, ctx) => renderAppConfigMigrateResult(result, ctx),
 };
 
 export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> = {
@@ -214,7 +214,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
       return flags.list !== true && flags.detect !== true && flags.write !== true;
     },
   },
-  render: (result) => renderConfigTranslateResult(result, "yaml"),
+  render: (result, _input, ctx) => renderConfigTranslateResult(result, "yaml", ctx),
 };
 
 const makeAppConfigVerbSpec = (
@@ -223,8 +223,8 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
-  render: (result, input) =>
-    renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+  render: (result, input, ctx) =>
+    renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", ctx),
 });
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");

@@ -6,9 +6,11 @@ import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer } from "@lando/sdk/services";
+import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { confirmThroughInteraction } from "../require-confirmation";
 import { TemplateSourceError, TemplateTargetError, checkOutput, publish } from "../templates/files";
 import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
@@ -298,19 +300,71 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
   return { ...common, status: "created" as const, consent, files };
 });
 
-export const renderGitCreateResult = (result: typeof GitCreateResult.Type) =>
-  [
-    `${result.template.title} (${result.template.id}@${result.template.version})`,
-    `${result.source.url} at ${result.source.commit}`,
-    ...(result.status === "described"
-      ? result.questions.map((q) => {
-          const argument = q.flag ? `--${q.flag}` : `--answer ${q.address}=…`;
-          const initial = q.default === undefined ? "" : ` (default: ${q.default})`;
-          return `  ${argument}: ${q.message}${initial}`;
-        })
+export const renderGitCreateResult = (result: typeof GitCreateResult.Type, ctx?: RenderContext) => {
+  const sections = [
+    ...(result.status === "described" && result.questions.length > 0
+      ? [
+          uiSection("questions", [
+            uiRows(
+              result.questions.map((q) => {
+                const argument = q.flag ? `--${q.flag}` : `--answer ${q.address}=…`;
+                const initial = q.default === undefined ? "" : ` (default: ${q.default})`;
+                return {
+                  label: escapeDiagnosticText(argument),
+                  value: escapeDiagnosticText(`${q.message}${initial}`),
+                };
+              }),
+            ),
+          ]),
+        ]
       : []),
-    `${result.status === "created" ? "Created" : "Would create"} in ${result.destination}:`,
-    ...result.files.map((entry) => `  ${entry.path}${entry.rendered ? " (rendered)" : ""}`),
-  ]
-    .map((line) => escapeDiagnosticText(line))
-    .join("\n");
+    uiSection(result.status === "created" ? "created files" : "planned files", [
+      uiDiff(
+        result.files.map((entry) => ({
+          kind: "add" as const,
+          path: escapeDiagnosticText(entry.path),
+          ...(entry.rendered ? { after: "rendered" } : {}),
+        })),
+        { empty: "(none)" },
+      ),
+    ]),
+  ];
+  return renderUiResult(
+    uiDocument({
+      title: escapeDiagnosticText(result.template.title),
+      tone: result.status === "created" ? "ok" : "info",
+      subtitle: escapeDiagnosticText(`${result.template.id}@${result.template.version}`),
+      blocks: [
+        ...(result.status === "planned"
+          ? [uiCallout("Dry run — no files were written.", { tone: "warn", title: "Preview" })]
+          : []),
+        uiKv([
+          {
+            label: "source",
+            value: escapeDiagnosticText(`${result.source.url} at ${result.source.commit}`),
+          },
+          { label: "destination", value: escapeDiagnosticText(result.destination) },
+        ]),
+      ],
+      sections,
+      footer: `${result.files.length} ${result.files.length === 1 ? "file" : "files"}`,
+    }),
+    ctx,
+    () =>
+      [
+        `${result.template.title} (${result.template.id}@${result.template.version})`,
+        `${result.source.url} at ${result.source.commit}`,
+        ...(result.status === "described"
+          ? result.questions.map((q) => {
+              const argument = q.flag ? `--${q.flag}` : `--answer ${q.address}=…`;
+              const initial = q.default === undefined ? "" : ` (default: ${q.default})`;
+              return `  ${argument}: ${q.message}${initial}`;
+            })
+          : []),
+        `${result.status === "created" ? "Created" : "Would create"} in ${result.destination}:`,
+        ...result.files.map((entry) => `  ${entry.path}${entry.rendered ? " (rendered)" : ""}`),
+      ]
+        .map((line) => escapeDiagnosticText(line))
+        .join("\n"),
+  );
+};

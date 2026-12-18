@@ -3,9 +3,9 @@ import { isMcpDestructiveCommand } from "@lando/mcp/allowlist";
 import { computeEffectiveAllowlist, selectMcpOwners } from "@lando/mcp/catalog";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { McpDiagnostic } from "@lando/mcp/service";
-import { type SummaryDocument, formatSummary } from "@lando/renderer/summary";
+import { type UiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { Schema } from "effect";
-import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../../renderer-boundary";
 
 export const McpListToolSchema = Schema.Struct({
   id: Schema.String,
@@ -116,42 +116,40 @@ export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResul
   };
 };
 
-const buildMcpListSummary = (result: McpListResult): SummaryDocument => {
+const buildMcpListSummary = (result: McpListResult): UiDocument => {
   const rows = result.tools.map((tool) => ({
     label: tool.id,
     tone: "info" as const,
     value: tool.source,
+    fieldLayout: "aligned" as const,
     fields: [{ label: "summary", value: tool.summary }],
   }));
   return {
-    title: "MCP TOOLS",
+    title: "MCP tools",
     tone: "info",
     sections: [
-      {
-        title: "tools",
-        rows,
-        ...(rows.length === 0 ? { notes: ["No MCP tools are allowed."] } : {}),
-      },
+      uiSection("tools", [uiRows(rows, { empty: "No MCP tools are allowed." })]),
       ...(result.diagnostics.length === 0
         ? []
         : [
-            {
-              title: "diagnostics",
-              rows: [],
-              notes: result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
-            },
+            uiSection("diagnostics", [
+              uiList(
+                result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
+                { style: "bullet" },
+              ),
+            ]),
           ]),
     ],
     footer: `${result.tools.length} tools`,
   };
 };
 
-export const renderMcpListResult = (result: McpListResult, ctx?: RenderContext): string => {
-  if (isDecoratedContext(ctx)) return formatSummary(buildMcpListSummary(result), summaryPaintOptions(ctx));
-  const rows = result.tools.map((tool) => `${tool.id}\t${tool.source}\t${tool.summary}`);
-  const tools = rows.length === 0 ? ["(no MCP tools)"] : ["tool\tsource\tsummary", ...rows];
-  return [
-    ...tools,
-    ...result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
-  ].join("\n");
-};
+export const renderMcpListResult = (result: McpListResult, ctx?: RenderContext): string =>
+  renderUiResult(buildMcpListSummary(result), ctx, () => {
+    const rows = result.tools.map((tool) => `${tool.id}\t${tool.source}\t${tool.summary}`);
+    const tools = rows.length === 0 ? ["(no MCP tools)"] : ["tool\tsource\tsummary", ...rows];
+    return [
+      ...tools,
+      ...result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
+    ].join("\n");
+  });

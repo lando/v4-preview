@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { renderPlan } from "./plan-render.ts";
+import { buildPlanDocument } from "./plan-render.ts";
 import { WorkflowPlanReport } from "./plan-schema.ts";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -104,6 +104,6 @@ export const spec = {
   completion: () => ({ ok: true, exitCode: 0 }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;
-    yield* renderer.output.stdout(`${renderPlan(result)}\n`);
+    yield* renderer.output.document(buildPlanDocument(result));
   }),
 } as const satisfies ExecutableCommandSpec<WorkflowPlanReport>;

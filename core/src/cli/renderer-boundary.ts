@@ -61,7 +61,8 @@ export {
   type RenderContext,
   contextAllowsHyperlinks,
   isDecoratedContext,
-  summaryPaintOptions,
+  renderUiResult,
+  uiDocumentResult,
 } from "./renderer-terminal-plan";
 
 type WarningWrite =

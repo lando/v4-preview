@@ -101,6 +101,7 @@ const makeHarness = (
         Effect.sync(() =>
           presentation.push(`stderr:${typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)}`),
         ),
+      document: () => Effect.void,
     },
   } satisfies Context.Service.Shape<typeof Renderer>;
   const redaction = makeRedactionService();

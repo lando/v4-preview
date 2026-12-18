@@ -1,16 +1,18 @@
 import { linkKnownHttpUrls } from "@lando/renderer/console-layout";
-import {
-  type SummaryDocument,
-  type SummaryRow,
-  type SummaryTone,
-  formatSummary,
-  worstSummaryTone,
-} from "@lando/renderer/summary";
 import type { InfoAppResult, InfoAppService, InfoLogSource } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ListenerAuthority } from "@lando/sdk/schema";
-import type { RenderContext } from "../renderer-boundary";
-import { contextAllowsHyperlinks, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import {
+  type UiDocument,
+  type UiField,
+  type UiRow,
+  type UiTone,
+  uiList,
+  uiRows,
+  uiSection,
+  worstUiTone,
+} from "@lando/sdk/ui";
+import { type RenderContext, contextAllowsHyperlinks, renderUiResult } from "../renderer-boundary";
 import {
   ROUTE_PATTERN_OPEN_NOTE,
   addressFields,
@@ -29,7 +31,7 @@ import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
 const infoStatusTone = summaryToneFromTable(INFO_STATUS_TONES, "info");
 
-const logSourceFields = (sources: ReadonlyArray<InfoLogSource>): NonNullable<SummaryRow["fields"]> => {
+const logSourceFields = (sources: ReadonlyArray<InfoLogSource>): ReadonlyArray<UiField> => {
   if (sources.length === 0) return [];
   const reasons = [
     ...new Set(sources.flatMap((source) => (source.reason === undefined ? [] : [source.reason]))),
@@ -74,7 +76,7 @@ const listenerText = (authority: ListenerAuthority): string => {
   }
 };
 
-const planMetadataFields = (service: InfoAppService): NonNullable<SummaryRow["fields"]> =>
+const planMetadataFields = (service: InfoAppService): ReadonlyArray<UiField> =>
   [
     ...(service.removedFromLandofile
       ? [{ label: "Landofile", value: "Removed; next whole-app lando start removes any remaining container" }]
@@ -127,15 +129,16 @@ const jsonDetailsNote = (hasLogSources: boolean, hasStorage: boolean): string =>
 
 const PARKED_NOTE = "own process not running; `lando start` runs it";
 
-export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): SummaryDocument => {
+export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): UiDocument => {
   const hostProxy = result.hostProxy;
   const projectFiles = fileSyncSection(result.fileSync);
-  const rows: SummaryRow[] = result.services.map((service) => {
+  const rows: UiRow[] = result.services.map((service) => {
     const remedy = storageRemedy(service);
     return {
       label: service.service,
       tone: service.health?.state === "unhealthy" ? "warn" : infoStatusTone(service.status),
       value: service.parked === true ? `${service.status}, parked` : service.status,
+      fieldLayout: "aligned",
       fields: [
         ...(service.parked === true ? [{ label: "parked", value: PARKED_NOTE }] : []),
         { label: "type", value: service.type },
@@ -169,13 +172,13 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
     result.agentEnv === undefined
       ? []
       : [
-          {
-            title: "agent env",
-            rows: [
+          uiSection("agent env", [
+            uiRows([
               {
                 label: "forwarding",
-                tone: (result.agentEnv.enabled ? "ok" : "skipped") as SummaryTone,
+                tone: (result.agentEnv.enabled ? "ok" : "skipped") as UiTone,
                 value: result.agentEnv.enabled ? "enabled" : "disabled",
+                fieldLayout: "aligned",
                 fields: [
                   {
                     label: "forwarded",
@@ -186,40 +189,39 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
                   },
                 ],
               },
-            ],
-          },
+            ]),
+          ]),
         ];
   return {
-    title: "APP INFO",
+    title: "App info",
     subtitle:
       result.dataName === undefined
         ? result.app
         : `${result.app}\nData name: ${escapeDiagnosticText(result.dataName)}`,
-    tone: result.services.length === 0 ? "info" : worstSummaryTone(rows.map((row) => row.tone ?? "info")),
+    tone: result.services.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info")),
     sections: [
-      {
-        title: "services",
-        rows,
-        ...(serviceNotes.length === 0 ? {} : { notes: serviceNotes }),
-      },
+      uiSection("services", [
+        uiRows(rows),
+        ...(serviceNotes.length === 0 ? [] : [uiList(serviceNotes, { style: "bullet" })]),
+      ]),
       ...(projectFiles === undefined ? [] : [projectFiles]),
       ...(hostProxy?.runLando.availability !== "unavailable"
         ? []
         : [
-            {
-              title: "host-proxy",
-              rows: [
+            uiSection("host-proxy", [
+              uiRows([
                 {
                   label: "runLando",
                   tone: "skipped" as const,
                   value: hostProxy.runLando.availability,
+                  fieldLayout: "aligned",
                   fields:
                     hostProxy.runLando.reason === undefined
                       ? []
                       : [{ label: "reason", value: hostProxy.runLando.reason }],
                 },
-              ],
-            },
+              ]),
+            ]),
           ]),
       ...agentEnvSection,
     ],
@@ -245,9 +247,9 @@ export const renderInfoAppResult = (
   ctx?: RenderContext,
   showOpenHint = true,
 ): string => {
-  const rendered = isDecoratedContext(ctx)
-    ? formatSummary(buildInfoSummary(result, showOpenHint), summaryPaintOptions(ctx))
-    : renderPlainInfoAppResult(result);
+  const rendered = renderUiResult(buildInfoSummary(result, showOpenHint), ctx, () =>
+    renderPlainInfoAppResult(result),
+  );
   const output =
     result.appliedStateIssue !== undefined
       ? `${rendered}\n\nApplied state: unknown. ${escapeDiagnosticText(result.appliedStateIssue.message)} ${escapeDiagnosticText(result.appliedStateIssue.remediation)}`

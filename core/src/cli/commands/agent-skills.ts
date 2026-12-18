@@ -12,7 +12,9 @@ import {
 import { ManagedFileServiceFactory, layerFactory } from "@lando/managed-file/service";
 import type { ManagedFileAction } from "@lando/sdk/schema";
 import { ManagedFileService } from "@lando/sdk/services";
+import { type UiDiffEntry, type UiTone, uiDiff, uiDocument, uiKv, worstUiTone } from "@lando/sdk/ui";
 import { Effect } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export {
   AgentSkillsFileResultSchema,
@@ -84,22 +86,68 @@ const verbLabel = (verb: AgentSkillsVerb): string => {
   }
 };
 
-export const renderAgentSkillsResult = (result: AgentSkillsResult): string => {
-  const heading =
-    result.verb === "remove"
-      ? `Processed agent skill removal in ${result.appRoot}`
-      : `${verbLabel(result.verb)} agent skills in ${result.appRoot}`;
-  const lines = [`${heading} (${result.entries.length} file${result.entries.length === 1 ? "" : "s"}).`];
-  for (const entry of result.entries) {
+const ACTION_TONE: Readonly<Record<ManagedFileAction, UiTone>> = {
+  create: "ok",
+  update: "ok",
+  "skip-unchanged": "info",
+  "skip-adopted": "warn",
+  conflict: "error",
+};
+
+const diffKindFor = (verb: AgentSkillsVerb, action: ManagedFileAction): UiDiffEntry["kind"] => {
+  if (verb === "remove" && (action === "update" || action === "create")) return "remove";
+  if (action === "create") return "add";
+  if (action === "update" || action === "conflict") return "change";
+  return "unchanged";
+};
+
+export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderContext): string => {
+  const diff: UiDiffEntry[] = result.entries.map((entry) => {
     const presented = presentEntry(result.verb, entry.action);
-    lines.push(`  ${presented.glyph} ${entry.path} (${presented.label})`);
-  }
-  if (result.entries.length === 0) {
-    lines.push(
-      result.verb === "remove"
-        ? "  (no Lando-owned agent skill files to remove)"
-        : "  (no agent skill files written)",
-    );
-  }
-  return lines.join("\n");
+    return {
+      kind: diffKindFor(result.verb, entry.action),
+      path: entry.path,
+      after: presented.label,
+    };
+  });
+  const tone =
+    result.entries.length === 0
+      ? "info"
+      : worstUiTone(result.entries.map((entry) => ACTION_TONE[entry.action]));
+  return renderUiResult(
+    uiDocument({
+      title: result.verb === "remove" ? "Agent skills removed" : `${verbLabel(result.verb)} agent skills`,
+      tone,
+      blocks: [
+        uiKv([{ label: "App root", value: result.appRoot }]),
+        uiDiff(diff, {
+          empty:
+            result.verb === "remove"
+              ? "No Lando-owned agent skill files to remove."
+              : "No agent skill files written.",
+        }),
+      ],
+      footer: `${result.entries.length} file${result.entries.length === 1 ? "" : "s"}`,
+    }),
+    ctx,
+    () => {
+      const heading =
+        result.verb === "remove"
+          ? `Processed agent skill removal in ${result.appRoot}`
+          : `${verbLabel(result.verb)} agent skills in ${result.appRoot}`;
+      const lines = [`${heading} (${result.entries.length} file${result.entries.length === 1 ? "" : "s"}).`];
+      for (const entry of result.entries) {
+        const presented = presentEntry(result.verb, entry.action);
+        lines.push(`  ${presented.glyph} ${entry.path} (${presented.label})`);
+      }
+      if (result.entries.length === 0) {
+        lines.push(
+          result.verb === "remove"
+            ? "  (no Lando-owned agent skill files to remove)"
+            : "  (no agent skill files written)",
+        );
+      }
+      return lines.join("\n");
+    },
+  );
 };

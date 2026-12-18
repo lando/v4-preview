@@ -1,9 +1,14 @@
-⟨bold⟩⟨pink⟩╭─ SETUP READINESS [FAIL]  provider · podman ──────────────────────────────────────────────────────╮⟨reset⟩
-⟨pink⟩├─ steps ──────────────────────────────────────────────────────────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨green⟩[OK] runtime bundle · verified⟨reset⟩                                                                   ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨red⟩[FAIL] proxy · failed⟨reset⟩                                                                            ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨cyan⟩  setup failed: connect to [redacted] failed⟨reset⟩                                                     ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨amber⟩[WAIT] shell integration · not run⟨reset⟩                                                               ⟨pink⟩│⟨reset⟩
-⟨pink⟩├─ next steps ─────────────────────────────────────────────────────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩   • Resolve the proxy trust error, then rerun `lando setup`.                                     ⟨pink⟩│⟨reset⟩
-⟨pink⟩╰─⟨reset⟩⟨dim⟩⟨pink⟩ 1 of 3 steps ready ⟨dim-off⟩⟨reset⟩⟨pink⟩─────────────────────────────────────────────────────────────────────────────╯⟨reset⟩
+⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨red⟩Setup readiness⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩provider · podman⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩steps⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨green⟩✓ runtime bundle⟨reset⟩⟨dim⟩  verified⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨red⟩✗ proxy⟨reset⟩⟨dim⟩  failed⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩   ⟨dim⟩setup failed: connect to [redacted] failed⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨amber⟩◌ shell integration⟨reset⟩⟨dim⟩  not run⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩next⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨cyan⟩Resolve the proxy trust error, then rerun `lando setup`.⟨default-fg⟩
+⟨pink⟩╰─⟨reset⟩ ⟨dim⟩1 of 3 steps ready⟨dim-off⟩⟨reset⟩

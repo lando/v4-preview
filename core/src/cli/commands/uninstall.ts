@@ -4,8 +4,8 @@ import {
   groupClaimsByEngine,
 } from "@lando/container-runtime/purge-placement";
 import type { UninstallResult, UninstallStepStatus } from "@lando/engine/operations/uninstall";
-import { type SummaryDocument, type SummaryTone, formatSummary } from "@lando/renderer/summary";
-import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import { type UiDocument, type UiTone, uiCallout, uiRows, uiSection } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 const statusLabel = (status: UninstallStepStatus): string => {
   switch (status) {
@@ -20,7 +20,7 @@ const statusLabel = (status: UninstallStepStatus): string => {
   }
 };
 
-const uninstallStepTone = (step: UninstallResult["steps"][number]): SummaryTone => {
+const uninstallStepTone = (step: UninstallResult["steps"][number]): UiTone => {
   if (step.outcome === "failed") return "error";
   if (step.outcome === "completed") return "ok";
   if (step.status === "skipped") return "skipped";
@@ -99,51 +99,71 @@ const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
   return ["removed allowed Lando-owned uninstall targets."];
 };
 
-export const buildUninstallSummary = (result: UninstallResult): SummaryDocument => ({
-  title: "UNINSTALL PLAN",
+export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
+  title: "Uninstall plan",
   tone: result.refused || result.failed ? "error" : result.dryRun ? "warn" : "ok",
   subtitle: uninstallSubtitle(result),
+  ...(result.refused
+    ? {
+        blocks: [
+          uiCallout("Destructive execution requires `--yes`. No targets were removed.", {
+            tone: "error",
+            title: "Refused",
+          }),
+        ],
+      }
+    : result.dryRun
+      ? {
+          blocks: [uiCallout("Dry run — no targets were removed.", { tone: "warn", title: "Preview" })],
+        }
+      : {}),
   sections: [
-    {
-      title: "targets",
-      rows: result.steps.map((step) => {
-        const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
-        const detail =
-          step.error === undefined ? step.detail : `${step.detail} Error: ${step.error.replace(/\.$/u, "")}.`;
-        return {
-          label: step.label,
-          tone: uninstallStepTone(step),
-          value: `${statusLabel(step.status)}${outcome}`,
-          detail,
-          fields: [{ label: "target", value: step.target }],
-        };
-      }),
-    },
+    uiSection("targets", [
+      uiRows(
+        result.steps.map((step) => {
+          const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
+          const detail =
+            step.error === undefined
+              ? step.detail
+              : `${step.detail} Error: ${step.error.replace(/\.$/u, "")}.`;
+          return {
+            label: step.label,
+            tone: uninstallStepTone(step),
+            value: `${statusLabel(step.status)}${outcome}`,
+            detail,
+            fieldLayout: "aligned",
+            fields: [{ label: "target", value: step.target }],
+          };
+        }),
+      ),
+    ]),
     ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
       ? []
       : [
-          {
-            title: "unverified engines",
-            rows: groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
-              label: group.id,
-              tone: "warn" as const,
-              value: group.endpoint,
-              detail: `${describeEngineClaim(group)}. Lando leaves those records untouched.`,
-            })),
-          },
+          uiSection("unverified engines", [
+            uiRows(
+              groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
+                label: group.id,
+                tone: "warn" as const,
+                value: group.endpoint,
+                detail: `${describeEngineClaim(group)}. Lando leaves those records untouched.`,
+              })),
+            ),
+          ]),
         ]),
     ...(result.unattributableRecords === undefined || result.unattributableRecords.length === 0
       ? []
       : [
-          {
-            title: "records with no engine",
-            rows: result.unattributableRecords.map((record) => ({
-              label: record.providerId,
-              tone: "warn" as const,
-              value: record.kind,
-              detail: describeUnattributableRecord(record),
-            })),
-          },
+          uiSection("records with no engine", [
+            uiRows(
+              result.unattributableRecords.map((record) => ({
+                label: record.providerId,
+                tone: "warn" as const,
+                value: record.kind,
+                detail: describeUnattributableRecord(record),
+              })),
+            ),
+          ]),
         ]),
   ],
   nextSteps: [...uninstallNextSteps(result)],
@@ -181,7 +201,5 @@ export const renderUninstallResult = (
   },
 ): string => {
   if (result.refused || result.failed) setExitCode(1);
-  return isDecoratedContext(ctx)
-    ? formatSummary(buildUninstallSummary(result), summaryPaintOptions(ctx))
-    : formatUninstallResult(result);
+  return renderUiResult(buildUninstallSummary(result), ctx, () => formatUninstallResult(result));
 };

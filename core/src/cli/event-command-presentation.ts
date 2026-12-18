@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import type { EventCommandTarget } from "./event-command-target";
 import { withRedactedRenderer } from "./redacted-renderer";
+import { type RenderContext, isDecoratedContext } from "./renderer-boundary";
 import { DEFAULT_RENDERER_MODE, isRendererMode } from "./renderer-selection";
 import { ResultTerminal } from "./result-terminal";
 
@@ -28,14 +29,34 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
     case "built-in": {
       if (target.spec.render === undefined) return;
       const outputRenderer = yield* Renderer;
-      const rendered = target.spec.render(value, input, {
+      const ctx: RenderContext = {
         mode: isRendererMode(outputRenderer.id) ? outputRenderer.id : DEFAULT_RENDERER_MODE,
         format: "text",
         ...(yield* ResultTerminal),
         proxyDefaultDomain: yield* resolveProxyDefaultDomain,
-      });
+      };
+      const rendered = target.spec.render(value, input, ctx);
       if (rendered === undefined) return;
       if (typeof rendered !== "string") {
+        if (rendered._tag === "UiDocument") {
+          if (isDecoratedContext(ctx) || rendered.plain === undefined) {
+            return yield* withRedactedRenderer(
+              Effect.flatMap(Renderer, (current) =>
+                current.output.document(
+                  rendered.doc,
+                  rendered.leadingNewline === true ? { leadingNewline: true } : undefined,
+                ),
+              ),
+              { redactionTokens },
+            );
+          }
+          const plain = typeof rendered.plain === "function" ? rendered.plain() : rendered.plain;
+          if (plain.length === 0) return;
+          return yield* withRedactedRenderer(
+            Effect.flatMap(Renderer, (current) => current.output.stdout(`${plain}\n`)),
+            { redactionTokens },
+          );
+        }
         // A diagnostic report masks each component as complete text and is not rescanned.
         const redactor = yield* (yield* RedactionService).forProfile("secrets", {
           sourceEnv: (yield* CliInvocation).env,

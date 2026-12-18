@@ -23,10 +23,11 @@ import {
   type RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
+import { uiVerdict } from "@lando/sdk/ui";
 import { DateTime, Effect, Exit, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { isEnvelopeResultFormat } from "../format-flags";
-import type { RenderContext } from "../renderer-boundary";
+import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
@@ -213,6 +214,44 @@ export const renderOpenAppResult = (
   ctx?: RenderContext,
   options: Pick<OpenAppOptions, "qr"> = {},
 ): string => {
+  if (isDecoratedContext(ctx)) {
+    const title =
+      result.launch === "opened"
+        ? `Opened ${result.app}`
+        : result.launch === "headless-degraded"
+          ? `Resolved ${result.app}`
+          : `URLs for ${result.app}`;
+    const rendered = renderUiResult(
+      uiVerdict({
+        title,
+        tone: result.targets.length === 0 ? "warn" : result.launch === "headless-degraded" ? "info" : "ok",
+        ...(result.launch === "headless-degraded" && result.note !== undefined
+          ? { subtitle: result.note }
+          : {}),
+        rows: result.targets.map((target) => ({
+          label: target.url,
+          value: target.service,
+          href: target.url,
+          tone: "ok" as const,
+        })),
+        notes: result.targets.length === 0 ? ["No openable targets."] : [],
+        footer: `${result.targets.length} ${result.targets.length === 1 ? "URL" : "URLs"}`,
+      }),
+      ctx,
+    );
+    const text = `${rendered}\n`;
+    if (options.qr !== true) return text;
+    return result.targets.reduce(
+      (output, target) =>
+        appendTerminalQr(output, {
+          url: target.url,
+          isTTY: ctx?.isTTY === true,
+          ...(ctx?.format === undefined ? {} : { format: ctx.format }),
+          force: true,
+        }),
+      text,
+    );
+  }
   if (result.targets.length === 0) return `${result.app}\n(no openable targets)\n`;
   const heading =
     result.launch === "opened"

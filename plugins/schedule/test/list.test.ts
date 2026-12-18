@@ -17,6 +17,7 @@ import {
   UserAppResolver,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -215,6 +216,10 @@ const list = async (fixture: Fixture = {}) => {
             text += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
           }),
         stderr: () => Effect.void,
+        document: (doc) =>
+          Effect.sync(() => {
+            text += `${formatPlainUiDocument(doc)}\n`;
+          }),
       },
     });
     await Effect.runPromise(
@@ -431,8 +436,13 @@ describe("schedule:list", () => {
       expect(text).not.toContain("second-secret-line");
       expect(text).not.toContain("third-secret-line");
     }
-    expect(human).toContain("    last stderr lines:\n");
-    expect(human.split("\n").filter((line) => line.startsWith("    | "))).toHaveLength(5);
-    expect(human).toContain("    | failed\n");
+    expect(human).toContain("Last stderr · web.sync:");
+    const stderrSection = human.split("Last stderr · web.sync:\n")[1] ?? "";
+    const stderrLines = stderrSection
+      .split("\n")
+      .filter((line) => line.startsWith("  "))
+      .map((line) => line.trimStart());
+    expect(stderrLines).toHaveLength(5);
+    expect(stderrLines.at(-1)).toBe("failed");
   });
 });

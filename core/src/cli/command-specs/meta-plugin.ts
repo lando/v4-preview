@@ -85,7 +85,7 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
       nonInteractive: !cli || resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
     });
   }),
-  render: (result) => renderPluginAddResult(result),
+  render: (result, _input, ctx) => renderPluginAddResult(result, ctx),
 };
 
 export const pluginBuildSpec: LandoCommandSpec<PluginBuildResult> = {
@@ -93,7 +93,7 @@ export const pluginBuildSpec: LandoCommandSpec<PluginBuildResult> = {
   resultSchema: PluginBuildResultSchema,
   run: () => pluginBuild(),
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
-  render: (result) => renderPluginBuildResult(result),
+  render: (result, _input, ctx) => renderPluginBuildResult(result, ctx),
 };
 
 export const pluginLinkSpec: LandoCommandSpec<PluginLinkResult> = {
@@ -103,7 +103,7 @@ export const pluginLinkSpec: LandoCommandSpec<PluginLinkResult> = {
     const path = stringFlag(specArgsOf(input), "path");
     return pluginLink(path === undefined ? {} : { path });
   },
-  render: (result) => renderPluginLinkResult(result),
+  render: (result, _input, ctx) => renderPluginLinkResult(result, ctx),
 };
 
 export const pluginPublishSpec: LandoCommandSpec<PluginPublishResult> = {
@@ -127,7 +127,7 @@ export const pluginPublishSpec: LandoCommandSpec<PluginPublishResult> = {
       return pluginPublish(options);
     }),
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
-  render: (result) => renderPluginPublishResult(result),
+  render: (result, _input, ctx) => renderPluginPublishResult(result, ctx),
 };
 
 export const pluginRemoveSpec: LandoCommandSpec<PluginRemoveResult> = {
@@ -146,7 +146,7 @@ export const pluginRemoveSpec: LandoCommandSpec<PluginRemoveResult> = {
     }
     return yield* pluginRemove({ name });
   }),
-  render: (result) => renderPluginRemoveResult(result),
+  render: (result, _input, ctx) => renderPluginRemoveResult(result, ctx),
 };
 
 export const pluginTestSpec: LandoCommandSpec<PluginTestResult> = {
@@ -160,7 +160,7 @@ export const pluginTestSpec: LandoCommandSpec<PluginTestResult> = {
     return pluginTest({ argv });
   },
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
-  render: (result) => renderPluginTestResult(result),
+  render: (result, _input, ctx) => renderPluginTestResult(result, ctx),
 };
 
 type PluginTrustCommandResult = PluginTrustResult | PluginTrustListResult | PluginTrustRevokeResult;
@@ -176,10 +176,10 @@ export const pluginTrustSpec: LandoCommandSpec<PluginTrustCommandResult> = {
     if (action === "revoke") return pluginTrustRevoke({ name });
     return pluginTrust({ name: action });
   },
-  render: (result) => {
-    if (result.kind === "list") return renderPluginTrustListResult(result);
-    if (result.kind === "revoke") return renderPluginTrustRevokeResult(result);
-    return renderPluginTrustResult(result);
+  render: (result, _input, ctx) => {
+    if (result.kind === "list") return renderPluginTrustListResult(result, ctx);
+    if (result.kind === "revoke") return renderPluginTrustRevokeResult(result, ctx);
+    return renderPluginTrustResult(result, ctx);
   },
 };
 
@@ -187,12 +187,12 @@ export const pluginTrustAuthoringRootSpec: LandoCommandSpec<PluginTrustAuthoring
   ...builtInMeta("meta:plugin:trust-authoring-root"),
   resultSchema: PluginTrustAuthoringRootResultSchema,
   run: (input) => pluginTrustAuthoringRoot({ path: stringFlag(specArgsOf(input), "path") ?? "" }),
-  render: (result) => renderPluginTrustAuthoringRootResult(result),
+  render: (result, _input, ctx) => renderPluginTrustAuthoringRootResult(result, ctx),
 };
 
 export const pluginUnlinkSpec: LandoCommandSpec<PluginUnlinkResult> = {
   ...builtInMeta("meta:plugin:unlink"),
   resultSchema: PluginUnlinkResultSchema,
   run: (input) => pluginUnlink({ name: stringFlag(specArgsOf(input), "name") ?? "" }),
-  render: (result) => renderPluginUnlinkResult(result),
+  render: (result, _input, ctx) => renderPluginUnlinkResult(result, ctx),
 };

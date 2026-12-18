@@ -1,7 +1,7 @@
 import { type PatternRouteAddress, connectionAuthority } from "@lando/engine/operations/connection-url";
 import { activeHostHttpUrls, isAddressedRoute } from "@lando/engine/operations/service-connections";
-import type { SummaryField } from "@lando/renderer/summary";
 import type { ServiceConnection, ServiceRoute, StartedService } from "@lando/sdk/schema";
+import type { UiField } from "@lando/sdk/ui";
 
 type ServiceAddresses = Pick<StartedService, "connections" | "routes">;
 
@@ -79,7 +79,7 @@ export const plainRoutePatternRows = (service: ServiceAddresses & { readonly ser
     route.hostMatch === "pattern" ? [`${service.service}\troute-pattern\t${routeText(route)}`] : [],
   );
 
-export const addressFields = (service: ServiceAddresses): readonly SummaryField[] => {
+export const addressFields = (service: ServiceAddresses): readonly UiField[] => {
   const patterns = routePatternText(service);
   return [
     { label: "Host", value: hostAddressValue(service) },

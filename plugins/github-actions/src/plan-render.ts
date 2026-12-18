@@ -1,6 +1,28 @@
+import {
+  type UiBlock,
+  type UiDocument,
+  type UiKvItem,
+  type UiListItem,
+  type UiRow,
+  type UiSection,
+  type UiTone,
+  uiDocument,
+  uiKv,
+  uiList,
+  uiRows,
+  uiSection,
+} from "@lando/sdk/ui";
 import { safeText } from "./diagnostics.ts";
 import type { PlannedJob, PlannedWorkflow, WorkflowPlanReport } from "./plan-schema.ts";
-import { count, describeDiagnostics, list, reference, shortList, wrap } from "./render.ts";
+import {
+  count,
+  describeDiagnosticUiRows,
+  describeDiagnostics,
+  list,
+  reference,
+  shortList,
+  wrap,
+} from "./render.ts";
 
 // Data-derived strings pass through safeText (idempotent); prose wraps at 78 columns.
 type Reason = NonNullable<PlannedWorkflow["trigger"]>["reason"];
@@ -226,6 +248,192 @@ const describeComparison = ({ gitComparison, changedFiles }: WorkflowPlanReport[
     );
   }
   return wrap(`Changes from git: ${safeText(gitComparison.base.ref)}...HEAD (${files}).`, "");
+};
+
+const plannedWorkflowTone = (workflow: PlannedWorkflow): UiTone => {
+  if (workflow.inspection === "failed" || workflow.analysis?.status === "failed") return "error";
+  if (workflow.inspection === "uninspected" || workflow.trigger?.status === "undetermined") return "warn";
+  if (workflow.trigger?.status === "matched") return "ok";
+  return "info";
+};
+
+const plannedJobTone = (job: PlannedJob): UiTone => {
+  if (job.findings.length > 0) return "warn";
+  if (job.strategy.status === "not-applicable") return "skipped";
+  if (
+    job.condition.status === "runtime" ||
+    job.strategy.status === "runtime" ||
+    job.strategy.status === "not-expanded" ||
+    job.legs[0]?.runsOn.status === "runtime"
+  ) {
+    return "warn";
+  }
+  return "ok";
+};
+
+export const buildPlanDocument = (report: WorkflowPlanReport): UiDocument => {
+  const { summary, event } = report;
+  const parts = [
+    `${summary.matched} matched`,
+    `${summary.notMatched} not matched`,
+    `${summary.undetermined} undetermined`,
+  ];
+  if (summary.failed > 0) parts.push(`${summary.failed} failed`);
+  if (summary.uninspected > 0) parts.push(`${summary.uninspected} not inspected`);
+
+  const kv: UiKvItem[] = [
+    { label: "Summary", value: `${count(summary.workflows, "workflow")}: ${parts.join(", ")}` },
+  ];
+  const comparisonLines = describeComparison(event);
+  if (comparisonLines.length > 0) {
+    kv.push({ label: "Git changes", value: comparisonLines.join(" ") });
+  }
+  if (event.assumptions.length > 0) {
+    kv.push({ label: "Assumptions", value: list(event.assumptions) });
+  }
+
+  const sections: UiSection[] = report.workflows
+    .filter((workflow) => !undeclared(workflow))
+    .map((workflow) => {
+      const blocks: UiBlock[] = [];
+      const diagRows = describeDiagnosticUiRows(workflow);
+      if (diagRows.length > 0) blocks.push(uiRows(diagRows));
+
+      if (workflow.trigger !== undefined && workflow.trigger.status !== "matched") {
+        const trigger = workflow.trigger;
+        const fix =
+          trigger.crons === undefined
+            ? trigger.remediation
+            : `declares ${trigger.crons.map((cron) => `'${safeText(cron)}'`).join(", ")}; pass --schedule '<cron>'`;
+        blocks.push(
+          uiRows([
+            {
+              label: reference(trigger.source),
+              tone: trigger.status === "undetermined" ? "warn" : "info",
+              value: reasons[trigger.reason],
+              ...(fix === undefined ? {} : { remedy: safeText(fix) }),
+            },
+          ]),
+        );
+      }
+
+      const analysisDiagnostics = workflow.analysis?.diagnostics ?? [];
+      if (analysisDiagnostics.length > 0) {
+        blocks.push(
+          uiRows(
+            analysisDiagnostics.map((item) => ({
+              label: reference(item.source),
+              tone: "error" as const,
+              value: `${item.code}${item.cycle === undefined ? "" : `: ${item.cycle.map(safeText).join(" -> ")}`}`,
+              remedy: safeText(item.remediation),
+            })),
+          ),
+        );
+      }
+
+      if (workflow.jobs.length > 0) {
+        const jobRows: UiRow[] = workflow.jobs.map((job) => {
+          const runsOn = job.legs[0]?.runsOn;
+          const unresolved = [
+            ...(job.condition.status === "runtime" ? [`condition waits on ${waitsOn(job.condition)}`] : []),
+            ...(job.strategy.status === "runtime" ? [`matrix waits on ${waitsOn(job.strategy)}`] : []),
+            ...(runsOn?.status === "runtime" ? [`runner waits on ${waitsOn(runsOn)}`] : []),
+          ];
+          const findingNotes = job.findings.map(
+            (finding) =>
+              `${finding.feature} (${reference(finding.source)}): ${safeText(finding.remediation)}`,
+          );
+          const value = [describeRunner(job), describeCondition(job), describeLegs(job), assumed(job)]
+            .filter((part) => part !== "")
+            .join(" · ");
+          const details = [...unresolved, ...findingNotes];
+          return {
+            label: safeText(job.id),
+            tone: plannedJobTone(job),
+            value,
+            ...(details.length === 0 ? {} : { detail: details.join("; ") }),
+          };
+        });
+        blocks.push(uiRows(jobRows));
+      }
+
+      if (workflow.findings.length > 0) {
+        blocks.push(
+          uiRows(
+            workflow.findings.map((finding) => ({
+              label: `${finding.feature} (${reference(finding.source)})`,
+              tone: "warn" as const,
+              remedy: safeText(finding.remediation),
+            })),
+          ),
+        );
+      }
+
+      if (workflow.requiredSecrets !== undefined) {
+        blocks.push(uiKv([{ label: "Required secrets", value: list(workflow.requiredSecrets) }]));
+      }
+
+      const name = workflow.name === undefined ? "" : ` · ${safeText(workflow.name)}`;
+      return uiSection(`${safeText(workflow.source.workflow)}${name} (${workflowStatus(workflow)})`, blocks, {
+        tone: plannedWorkflowTone(workflow),
+      });
+    });
+
+  const undeclaredWorkflows = report.workflows.filter(undeclared);
+  const notes: UiListItem[] = [
+    ...(undeclaredWorkflows.length === 0
+      ? []
+      : [
+          {
+            text: `${count(undeclaredWorkflows.length, "workflow")} ${undeclaredWorkflows.length === 1 ? "does" : "do"} not declare ${event.name}: ${shortList(
+              undeclaredWorkflows.map((workflow) =>
+                workflow.source.workflow.replace(/^\.github\/workflows\//u, ""),
+              ),
+            )}`,
+            muted: true,
+          },
+        ]),
+    {
+      text: "Matched against local YAML only; nothing was executed or fetched. GitHub delivery, default-branch rules, approvals, and repository settings were not checked.",
+      muted: true,
+    },
+    ...(event.gitComparison === undefined
+      ? []
+      : [
+          {
+            text:
+              "before" in event.gitComparison
+                ? "The previous tip is caller-supplied. Workflow files come from the working tree."
+                : "Changed files are the committed changes since the merge base; workflow files come from the working tree.",
+            muted: true,
+          },
+        ]),
+    ...(event.assumptions.length === 0
+      ? []
+      : [
+          {
+            text: "Rows marked (assumed) hold only under the --assume facts, not the event alone.",
+            muted: true,
+          },
+        ]),
+    ...(report.truncated
+      ? [{ text: "Some values or legs were left out to fit the report budget.", tone: "warn" as const }]
+      : []),
+  ];
+
+  const tone: UiTone =
+    summary.failed > 0
+      ? "error"
+      : summary.undetermined > 0 || summary.uninspected > 0 || report.truncated
+        ? "warn"
+        : "ok";
+  return uiDocument({
+    title: "GitHub Actions plan (offline)",
+    tone,
+    subtitle: `${event.mode} ${event.name}${describeTarget(event)}`,
+    blocks: [uiKv(kv), uiList(notes)],
+    ...(sections.length === 0 ? {} : { sections }),
+  });
 };
 
 export const renderPlan = (report: WorkflowPlanReport): string => {

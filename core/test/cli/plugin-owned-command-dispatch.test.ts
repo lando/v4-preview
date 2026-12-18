@@ -107,7 +107,7 @@ const silentRenderer = Renderer.of({
   id: "test",
   capabilities: RENDERER_CAPABILITIES_NONE,
   message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-  output: { stdout: () => Effect.void, stderr: () => Effect.void },
+  output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
 } satisfies Context.Service.Shape<typeof Renderer>);
 
 const makeDbImportPlugin = () => {

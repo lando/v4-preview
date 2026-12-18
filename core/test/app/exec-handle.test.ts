@@ -61,6 +61,7 @@ test("App handle exec passes provider stderr through the captured library Render
                 Effect.sync(
                   () => void stderr.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
                 ),
+              document: () => Effect.void,
             },
           }),
         ),

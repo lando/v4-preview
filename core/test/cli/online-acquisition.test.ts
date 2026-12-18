@@ -104,7 +104,7 @@ test.each([
         id: "plain",
         capabilities: RENDERER_CAPABILITIES_NONE,
         message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-        output: { stdout: () => Effect.void, stderr: () => Effect.void },
+        output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
       }),
     );
     const observed: boolean[] = [];

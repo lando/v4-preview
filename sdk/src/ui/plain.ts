@@ -1,0 +1,172 @@
+import { expandUiNextCommands, redactUiDocument } from "./helpers.ts";
+import type {
+  UiBlock,
+  UiCalloutBlock,
+  UiDiffBlock,
+  UiDiffKind,
+  UiDocument,
+  UiKvBlock,
+  UiListBlock,
+  UiRowsBlock,
+  UiSection,
+  UiTableBlock,
+  UiTableCell,
+} from "./schema.ts";
+
+const escapeControls = (text: string): string =>
+  text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: neutralize terminal controls in plain text too.
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu,
+    (control) => `\\u${control.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
+const cellText = (cell: UiTableCell): string => (typeof cell === "string" ? cell : cell.text);
+
+const formatRows = (block: UiRowsBlock): ReadonlyArray<string> => {
+  if (block.rows.length === 0) return [block.empty ?? "(none)"];
+  const lines: string[] = [];
+  for (const row of block.rows) {
+    lines.push(row.value === undefined || row.value.length === 0 ? row.label : `${row.label}: ${row.value}`);
+    for (const field of row.fields ?? []) lines.push(`  ${field.label}: ${field.value}`);
+    if (row.detail !== undefined) lines.push(`  ${row.detail}`);
+    if (row.remedy !== undefined) lines.push(`  ${row.remedy}`);
+  }
+  return lines;
+};
+
+const formatTable = (block: UiTableBlock): ReadonlyArray<string> => {
+  if (block.rows.length === 0) return [block.empty ?? "(none)"];
+  if (block.columns.length === 0) return [];
+  const header = block.columns.map((column) => column.label);
+  const rows = block.rows.map((row) => block.columns.map((_, index) => cellText(row[index] ?? "")));
+  const widths = header.map((label, colIndex) =>
+    Math.max(label.length, ...rows.map((row) => (row[colIndex] ?? "").length)),
+  );
+  const formatLine = (cells: ReadonlyArray<string>): string =>
+    cells
+      .map((cell, index) => {
+        const align = block.columns[index]?.align;
+        if (index === cells.length - 1 && align !== "right") return cell;
+        const pad = " ".repeat(Math.max(0, (widths[index] ?? 0) - cell.length));
+        return align === "right" ? `${pad}${cell}` : `${cell}${pad}`;
+      })
+      .join("  ");
+  return [formatLine(header), ...rows.map(formatLine)];
+};
+
+const formatKv = (block: UiKvBlock): ReadonlyArray<string> => {
+  if (block.items.length === 0) return [block.empty ?? "(none)"];
+  const lines: string[] = [];
+  for (const item of block.items) {
+    lines.push(`${item.label}: ${item.value}`);
+    if (item.detail !== undefined) lines.push(`  ${item.detail}`);
+    if (item.remedy !== undefined) lines.push(`  ${item.remedy}`);
+  }
+  return lines;
+};
+
+const formatList = (block: UiListBlock): ReadonlyArray<string> => {
+  if (block.items.length === 0) return [block.empty ?? "(none)"];
+  const prefix = block.style === "bullet" ? "- " : "";
+  const lines: string[] = [];
+  for (const raw of block.items) {
+    const item = typeof raw === "string" ? { text: raw } : raw;
+    lines.push(`${prefix}${item.text}`);
+    if (item.detail !== undefined) lines.push(`  ${item.detail}`);
+    if (item.remedy !== undefined) lines.push(`  ${item.remedy}`);
+  }
+  return lines;
+};
+
+const DIFF_PREFIX: Readonly<Record<UiDiffKind, string>> = {
+  add: "+ ",
+  change: "~ ",
+  remove: "- ",
+  unchanged: "  ",
+};
+
+const formatDiff = (block: UiDiffBlock): ReadonlyArray<string> => {
+  if (block.entries.length === 0) return [block.empty ?? "(none)"];
+  const lines: string[] = [];
+  for (const entry of block.entries) {
+    const change =
+      entry.before !== undefined && entry.after !== undefined
+        ? `: ${entry.before} -> ${entry.after}`
+        : entry.after !== undefined
+          ? ` = ${entry.after}`
+          : entry.before !== undefined
+            ? ` (was ${entry.before})`
+            : "";
+    lines.push(`${DIFF_PREFIX[entry.kind]}${entry.path}${change}`);
+    if (entry.detail !== undefined) lines.push(`  ${entry.detail}`);
+  }
+  return lines;
+};
+
+const formatCallout = (block: UiCalloutBlock): ReadonlyArray<string> => {
+  const lines = [block.title === undefined ? block.body : `${block.title}: ${block.body}`];
+  if (block.remedy !== undefined) lines.push(`  ${block.remedy}`);
+  return lines;
+};
+
+const formatBlock = (block: UiBlock): ReadonlyArray<string> => {
+  switch (block._tag) {
+    case "rows":
+      return formatRows(block);
+    case "table":
+      return formatTable(block);
+    case "kv":
+      return formatKv(block);
+    case "list":
+      return formatList(block);
+    case "text":
+      return [block.text];
+    case "code":
+      return block.content.split(/\r\n|\r|\n/u);
+    case "diff":
+      return formatDiff(block);
+    case "callout":
+      return formatCallout(block);
+    default:
+      return block satisfies never;
+  }
+};
+
+const formatSection = (section: UiSection): ReadonlyArray<string> => {
+  const lines: string[] = [`${section.title}:`];
+  if (section.blocks.length === 0) {
+    lines.push("  (none)");
+    return lines;
+  }
+  for (const block of section.blocks) {
+    for (const line of formatBlock(block)) lines.push(`  ${line}`);
+  }
+  return lines;
+};
+
+/**
+ * Pure, dependency-free undecorated plain formatter for a {@link UiDocument}.
+ * Third-party renderers and plugin test doubles can use this directly from `@lando/sdk/ui`.
+ */
+export const formatPlainUiDocument = (
+  doc: UiDocument,
+  options?: { readonly redact?: (text: string) => string },
+): string => {
+  const prepared = expandUiNextCommands(
+    redactUiDocument(doc, (text) =>
+      escapeControls(options?.redact === undefined ? text : options.redact(text)),
+    ),
+  );
+  const groups: Array<ReadonlyArray<string>> = [];
+  groups.push([prepared.title, ...(prepared.subtitle === undefined ? [] : [prepared.subtitle])]);
+  for (const block of prepared.blocks ?? []) {
+    const lines = formatBlock(block);
+    if (lines.length > 0) groups.push(lines);
+  }
+  for (const section of prepared.sections ?? []) groups.push(formatSection(section));
+  if (prepared.nextSteps !== undefined && prepared.nextSteps.length > 0) {
+    groups.push(["Next:", ...prepared.nextSteps.map((step) => `  ${step}`)]);
+  }
+  if (prepared.footer !== undefined && prepared.footer.length > 0) groups.push([prepared.footer]);
+  return groups.map((group) => group.join("\n")).join("\n\n");
+};

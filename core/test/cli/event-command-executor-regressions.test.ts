@@ -43,6 +43,7 @@ const makeHarness = (): Harness => {
         Effect.sync(() => output.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
       stderr: (chunk: string | Uint8Array) =>
         Effect.sync(() => output.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
+      document: () => Effect.void,
     },
   } satisfies Context.Service.Shape<typeof Renderer>;
   const redaction = makeRedactionService();

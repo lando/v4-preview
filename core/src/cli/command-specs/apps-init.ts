@@ -119,7 +119,7 @@ export const initSpec: LandoCommandSpec<typeof InitAppResultSchema.Type> = {
           privateFileAccess,
         });
       }),
-      render: (result) => renderInitCompletion(result as InitAppResult, reviewed),
+      render: (result, renderCtx) => renderInitCompletion(result as InitAppResult, reviewed, renderCtx),
     });
   },
 };

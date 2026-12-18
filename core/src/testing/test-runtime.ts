@@ -55,6 +55,7 @@ import {
   Telemetry,
   ToolingEngine,
 } from "@lando/sdk/services";
+import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Clock, type Context, DateTime, Effect, Layer, Option, Schema, Stream } from "effect";
 import { makeTestEventService } from "./test-runtime-events.ts";
 
@@ -405,6 +406,13 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
           calls.renderer.push({
             stream: "stderr",
             chunk: typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+          });
+        }),
+      document: (doc, options) =>
+        Effect.sync(() => {
+          calls.renderer.push({
+            stream: options?.channel === "stderr" ? "stderr" : "stdout",
+            chunk: `${formatPlainUiDocument(doc)}\n`,
           });
         }),
     },

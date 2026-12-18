@@ -36,6 +36,7 @@ const silentRenderer = Renderer.of({
   output: {
     stdout: () => Effect.void,
     stderr: () => Effect.void,
+    document: () => Effect.void,
   },
 });
 

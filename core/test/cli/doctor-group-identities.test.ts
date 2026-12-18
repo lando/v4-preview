@@ -3,6 +3,7 @@ import type { DoctorReport } from "../../src/cli/commands/doctor-contract";
 import { buildDoctorReportSummary, renderDoctorReport } from "../../src/cli/commands/doctor-render-text";
 import { makeDoctorReport } from "../../src/cli/commands/doctor-report";
 import type { RenderContext } from "../../src/cli/renderer-boundary";
+import { docSections, findSection, sectionRows } from "./ui-document-test-helpers.ts";
 
 const cases: ReadonlyArray<{
   readonly name: string;
@@ -57,14 +58,12 @@ test.each(cases)(
       })),
       skipped: [],
     });
-    const rows = buildDoctorReportSummary(report).sections.find(
-      (section) => section.title === "subsystems",
-    )?.rows;
+    const rows = sectionRows(findSection(buildDoctorReportSummary(report), "subsystems"));
     expect(rows).toHaveLength(1);
-    expect(rows?.[0]?.fields).toContainEqual({ label: "entries", value: identities });
-    expect(
-      rows?.[0]?.fields?.some((field) => ["port", "journalPath", "statePath"].includes(field.label)),
-    ).toBe(false);
+    expect(rows[0]?.fields).toContainEqual({ label: "entries", value: identities });
+    expect(rows[0]?.fields?.some((field) => ["port", "journalPath", "statePath"].includes(field.label))).toBe(
+      false,
+    );
     const tty: RenderContext = {
       mode: "lando",
       format: "text",
@@ -92,8 +91,8 @@ test("falls back to finding names when grouped members have no subject", () => {
     })),
     skipped: [],
   });
-  const rows = buildDoctorReportSummary(report).sections[0]?.rows;
-  expect(rows?.[0]?.fields).toEqual([
+  const rows = sectionRows(docSections(buildDoctorReportSummary(report))[0]);
+  expect(rows[0]?.fields).toEqual([
     { label: "entries", value: "custom; custom; custom" },
     { label: "remaining", value: "+1 more (lando doctor --all)" },
     { label: "common", value: "same, values" },

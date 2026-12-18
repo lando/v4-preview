@@ -1,5 +1,19 @@
 import { RecipeOptionValue, RecipeProducer } from "@lando/sdk/schema";
+import {
+  type UiBlock,
+  type UiField,
+  type UiKvItem,
+  type UiRow,
+  type UiSection,
+  uiDocument,
+  uiKv,
+  uiRows,
+  uiSection,
+  uiTable,
+  uiText,
+} from "@lando/sdk/ui";
 import { Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 /**
  * Why semantic comparison against generated authoring data is unavailable.
@@ -112,51 +126,141 @@ const formatValue = (value: unknown): string => JSON.stringify(value) ?? "null";
  * The heuristic labels are printed verbatim so the reader can see that
  * `accepted-by-value` is a value comparison and not a record of intent.
  */
-export const renderAppConfigExplainResult = (result: AppConfigExplainResult): string => {
-  const lines: string[] = [`Landofile: ${result.landofilePath}`];
-  if (result.recipe === undefined) lines.push("Recipe: none recorded");
-  else {
+export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx?: RenderContext): string => {
+  const kv: UiKvItem[] = [{ label: "Landofile", value: result.landofilePath }];
+  if (result.recipe === undefined) {
+    kv.push({ label: "Recipe", value: "none recorded", muted: true });
+  } else {
     const version = result.recipe.version === undefined ? "" : ` ${result.recipe.version}`;
-    lines.push(`Recipe: ${result.recipe.id}${version}`);
+    kv.push({ label: "Recipe", value: `${result.recipe.id}${version}` });
     if (result.recipe.producer !== undefined) {
       const producer = result.recipe.producer;
-      lines.push(`Producer: ${producer.sourceKind} ${producer.packageName}`);
-      lines.push(`Digest: ${producer.contentDigest}`);
+      kv.push({ label: "Producer", value: `${producer.sourceKind} ${producer.packageName}` });
+      kv.push({ label: "Digest", value: producer.contentDigest });
     }
   }
-
   if (result.comparison.status === "matched") {
-    lines.push(`Comparison: matched against snapshot ${result.comparison.snapshotVersion}`);
+    kv.push({
+      label: "Comparison",
+      value: `matched against snapshot ${result.comparison.snapshotVersion}`,
+      tone: "ok",
+    });
   } else {
-    lines.push(`Comparison: blocked (${result.comparison.reason})`);
-    lines.push(`  ${result.comparison.detail}`);
-    lines.push(`  ${result.comparison.remediation}`);
+    kv.push({
+      label: "Comparison",
+      value: `blocked (${result.comparison.reason})`,
+      tone: "warn",
+      detail: result.comparison.detail,
+      remedy: result.comparison.remediation,
+    });
   }
+  const blocks: UiBlock[] = [uiKv(kv)];
   if (result.bounds._tag === "truncated") {
     const omitted = result.bounds.omitted;
-    lines.push(
-      `Report truncated: ${omitted.services} services, ${omitted.options} options, ${omitted.references} references, ${omitted.takenOver} taken-over sites omitted.`,
+    blocks.push(
+      uiText(
+        `Report truncated: ${omitted.services} services, ${omitted.options} options, ${omitted.references} references, ${omitted.takenOver} taken-over sites omitted.`,
+        { tone: "warn" },
+      ),
     );
   }
-
-  for (const mapping of result.services) {
-    lines.push(`Service: ${mapping.generated} is now ${mapping.current}`);
+  const sections: UiSection[] = [];
+  if (result.services.length > 0) {
+    sections.push(
+      uiSection("Services", [
+        uiTable(
+          ["Generated", "Current"],
+          result.services.map((mapping) => [mapping.generated, mapping.current]),
+        ),
+      ]),
+    );
   }
-
-  if (result.options.length === 0) lines.push("Options: none recorded");
-  for (const option of result.options) {
-    const value = option.value === undefined ? "(not recorded)" : formatValue(option.value);
-    lines.push("", `${option.name}: ${value}`);
-    if (option.default !== undefined) lines.push(`  default: ${formatValue(option.default)}`);
-    if (option.status !== undefined) lines.push(`  status: ${option.status}`);
-    if (option.references.length === 0) lines.push("  references: none");
-    for (const reference of option.references) {
-      lines.push(`  references: ${reference.path} = ${reference.expression}`);
+  const optionRows: UiRow[] = result.options.map((option) => {
+    const fields: UiField[] = [];
+    if (option.default !== undefined) fields.push({ label: "default", value: formatValue(option.default) });
+    if (option.status !== undefined) fields.push({ label: "status", value: option.status });
+    if (option.references.length === 0) {
+      fields.push({ label: "references", value: "none" });
+    } else {
+      for (const reference of option.references) {
+        fields.push({ label: "reference", value: `${reference.path} = ${reference.expression}` });
+      }
     }
     for (const site of option.takenOver) {
-      lines.push(`  taken over: ${site.path} was ${site.generatedExpression}, now ${site.currentValue}`);
+      fields.push({
+        label: "taken over",
+        value: `${site.path} was ${site.generatedExpression}, now ${site.currentValue}`,
+      });
     }
-  }
+    return {
+      label: option.name,
+      tone: option.takenOver.length > 0 ? ("warn" as const) : ("info" as const),
+      value: option.value === undefined ? "(not recorded)" : formatValue(option.value),
+      fields,
+      fieldLayout: "aligned" as const,
+    };
+  });
+  sections.push(uiSection("Options", [uiRows(optionRows, { empty: "None recorded." })]));
+  return renderUiResult(
+    uiDocument({
+      title: "Config explain",
+      tone: result.comparison.status === "matched" ? "ok" : "warn",
+      ...(result.recipe === undefined
+        ? {}
+        : {
+            subtitle: `${result.recipe.id}${result.recipe.version === undefined ? "" : ` ${result.recipe.version}`}`,
+          }),
+      blocks,
+      sections,
+    }),
+    ctx,
+    () => {
+      const lines: string[] = [`Landofile: ${result.landofilePath}`];
+      if (result.recipe === undefined) lines.push("Recipe: none recorded");
+      else {
+        const version = result.recipe.version === undefined ? "" : ` ${result.recipe.version}`;
+        lines.push(`Recipe: ${result.recipe.id}${version}`);
+        if (result.recipe.producer !== undefined) {
+          const producer = result.recipe.producer;
+          lines.push(`Producer: ${producer.sourceKind} ${producer.packageName}`);
+          lines.push(`Digest: ${producer.contentDigest}`);
+        }
+      }
 
-  return lines.join("\n");
+      if (result.comparison.status === "matched") {
+        lines.push(`Comparison: matched against snapshot ${result.comparison.snapshotVersion}`);
+      } else {
+        lines.push(`Comparison: blocked (${result.comparison.reason})`);
+        lines.push(`  ${result.comparison.detail}`);
+        lines.push(`  ${result.comparison.remediation}`);
+      }
+      if (result.bounds._tag === "truncated") {
+        const omitted = result.bounds.omitted;
+        lines.push(
+          `Report truncated: ${omitted.services} services, ${omitted.options} options, ${omitted.references} references, ${omitted.takenOver} taken-over sites omitted.`,
+        );
+      }
+
+      for (const mapping of result.services) {
+        lines.push(`Service: ${mapping.generated} is now ${mapping.current}`);
+      }
+
+      if (result.options.length === 0) lines.push("Options: none recorded");
+      for (const option of result.options) {
+        const value = option.value === undefined ? "(not recorded)" : formatValue(option.value);
+        lines.push("", `${option.name}: ${value}`);
+        if (option.default !== undefined) lines.push(`  default: ${formatValue(option.default)}`);
+        if (option.status !== undefined) lines.push(`  status: ${option.status}`);
+        if (option.references.length === 0) lines.push("  references: none");
+        for (const reference of option.references) {
+          lines.push(`  references: ${reference.path} = ${reference.expression}`);
+        }
+        for (const site of option.takenOver) {
+          lines.push(`  taken over: ${site.path} was ${site.generatedExpression}, now ${site.currentValue}`);
+        }
+      }
+
+      return lines.join("\n");
+    },
+  );
 };

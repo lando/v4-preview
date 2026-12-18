@@ -46,4 +46,21 @@ export const rendererRule = {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
     context.report({ line: line + 1, detail: match });
   },
+  onEdges: (edges, context) => {
+    const normalized = context.relativePath.replaceAll("\\", "/");
+    if (
+      !normalized.startsWith("core/src/cli/commands/") &&
+      !normalized.startsWith("core/src/cli/command-specs/")
+    ) {
+      return;
+    }
+    for (const edge of edges) {
+      if (edge.specifier === "@lando/renderer/ui" || edge.specifier.startsWith("@lando/renderer/ui/")) {
+        context.report({
+          line: edge.line,
+          detail: `direct ${edge.specifier} import (use @lando/sdk/ui + renderer-boundary)`,
+        });
+      }
+    }
+  },
 } satisfies BoundaryRule;

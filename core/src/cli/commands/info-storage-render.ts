@@ -1,7 +1,7 @@
-import type { SummaryField } from "@lando/renderer/summary";
 import type { InfoAppService } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ServiceInfoMount } from "@lando/sdk/schema";
+import type { UiField } from "@lando/sdk/ui";
 
 /**
  * Storage presentation for `lando info`: one field per storage lifetime so the
@@ -56,7 +56,7 @@ const mountKind = (service: InfoAppService, mount: ServiceInfoMount): string => 
   }
 };
 
-export const homeFields = (service: InfoAppService): ReadonlyArray<SummaryField> => {
+export const homeFields = (service: InfoAppService): ReadonlyArray<UiField> => {
   const home = service.home;
   if (home?.state !== "unknown") return [];
   let reason: string;
@@ -110,7 +110,7 @@ const mountText = (service: InfoAppService, mount: ServiceInfoMount): string => 
 };
 
 /** Lifetime-grouped summary fields; empty when nothing is known, so quiet services stay quiet. */
-export const storageFields = (service: InfoAppService): ReadonlyArray<SummaryField> => {
+export const storageFields = (service: InfoAppService): ReadonlyArray<UiField> => {
   const mounts = service.mounts ?? [];
   return LIFETIME_ORDER.flatMap((lifetime) => {
     const group = mounts.filter((mount) => mount.lifetime === lifetime);

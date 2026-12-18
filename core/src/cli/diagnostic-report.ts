@@ -2,6 +2,7 @@ import type { CommandLoadError } from "@lando/engine/cache/command-index";
 import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import type { UiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { isToolingDiagnostic } from "./tooling-unavailable";
 
@@ -26,8 +27,16 @@ export interface DiagnosticReport {
   readonly compose: (redact: RedactComponent) => string;
 }
 
-/** A human result render: free text the boundary rescans, or a diagnostic report. */
-export type RenderedResult = string | DiagnosticReport | undefined;
+/** A declarative UI document the terminal boundary paints through `Renderer.output.document`. */
+export interface UiDocumentResult {
+  readonly _tag: "UiDocument";
+  readonly doc: UiDocument;
+  readonly plain?: string | (() => string);
+  readonly leadingNewline?: boolean;
+}
+
+/** A human result render: free text the boundary rescans, a diagnostic report, or a UI document. */
+export type RenderedResult = string | DiagnosticReport | UiDocumentResult | undefined;
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;

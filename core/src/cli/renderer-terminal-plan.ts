@@ -10,12 +10,13 @@ import type { CommandWarningsShape } from "@lando/engine/services/command-warnin
 import { redactLineText } from "@lando/redaction/line-stream";
 import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
-import type { FormatSummaryOptions } from "@lando/renderer/summary";
+import { type FormatUiDocumentOptions, formatPlainDocument, formatRailDocument } from "@lando/renderer/ui";
 import { type ProjectedFailure, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { CommandInputValidationError, JqExpressionError } from "@lando/sdk/errors";
 import { streamStyle } from "@lando/sdk/renderer";
 import type { ColorMode } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import { type UiDocument, redactUiDocument } from "@lando/sdk/ui";
 import { Cause, Effect, Exit, type Schema } from "effect";
 import {
   commandFailureOutcome,
@@ -23,7 +24,12 @@ import {
   isHostSigintInterruption,
 } from "./command-interruption";
 import { commandStdioExitCode } from "./command-stdio";
-import { type DiagnosticReport, type RenderedResult, dimBugReportDetails } from "./diagnostic-report";
+import {
+  type DiagnosticReport,
+  type RenderedResult,
+  type UiDocumentResult,
+  dimBugReportDetails,
+} from "./diagnostic-report";
 import { failureEvidenceLine } from "./failure-diagnostic";
 import type { ResultFormat } from "./format-flags";
 import type { RenderedOutput, SettledCommand } from "./renderer-command-runner";
@@ -31,7 +37,9 @@ import type { MachineResultEmitters, MachineTerminal } from "./renderer-machine-
 import type { RendererMode } from "./renderer-selection";
 import {
   type TerminalDocument,
+  type TerminalWrite,
   diagnosticLine,
+  documentWrite,
   interruptionFreshLine,
   resultLine,
   warningMessage,
@@ -51,7 +59,11 @@ export interface RenderContext {
 }
 
 export const isDecoratedContext = (ctx?: RenderContext): boolean =>
-  ctx?.mode === "lando" && streamStyle(ctx.isTTY, ctx.colorMode).styled;
+  ctx?.mode === "lando" &&
+  ctx.format !== "json" &&
+  ctx.format !== "yaml" &&
+  ctx.format !== "ndjson" &&
+  streamStyle(ctx.isTTY, ctx.colorMode).styled;
 
 /**
  * OSC 8 wraps existing labels only in the default `lando` renderer on a TTY
@@ -61,13 +73,48 @@ export const isDecoratedContext = (ctx?: RenderContext): boolean =>
 export const contextAllowsHyperlinks = (ctx?: RenderContext): boolean =>
   ctx?.mode === "lando" && ctx.isTTY && ctx.colorMode !== "never";
 
-/** Columns + before-paint redactor for {@link formatSummary}. */
-export const summaryPaintOptions = (ctx?: RenderContext): FormatSummaryOptions => ({
+/** Columns, color, hyperlink, and before-paint redactor options for {@link formatRailDocument}. */
+const uiPaintOptions = (ctx?: RenderContext): FormatUiDocumentOptions => ({
   color: ctx === undefined || streamStyle(ctx.isTTY, ctx.colorMode).color,
   hyperlinks: contextAllowsHyperlinks(ctx),
   ...(ctx?.columns === undefined ? {} : { columns: ctx.columns }),
   ...(ctx?.redact === undefined ? {} : { redact: ctx.redact }),
 });
+
+/**
+ * Build a declarative {@link UiDocumentResult} so the terminal boundary paints
+ * it through `Renderer.output.document` (with before-paint redaction) on
+ * decorated or custom renderers, or falls back to `plain` on plain/non-TTY.
+ */
+export const uiDocumentResult = (
+  doc: UiDocument,
+  plain?: string | (() => string),
+  options?: { readonly leadingNewline?: boolean },
+): UiDocumentResult => ({
+  _tag: "UiDocument",
+  doc,
+  ...(plain === undefined ? {} : { plain }),
+  ...(options?.leadingNewline === true ? { leadingNewline: true } : {}),
+});
+
+/**
+ * Render a declarative {@link UiDocument} for a built-in command: paints the
+ * unified open-right pink rail on decorated streams, or falls back to an
+ * explicit plain formatter (or {@link formatPlainDocument}) on plain/non-TTY.
+ */
+export const renderUiResult = (
+  doc: UiDocument,
+  ctx: RenderContext | undefined,
+  plain?: string | (() => string),
+  options?: { readonly leadingNewline?: boolean },
+): string => {
+  if (isDecoratedContext(ctx)) {
+    const rendered = formatRailDocument(doc, uiPaintOptions(ctx));
+    return options?.leadingNewline === true ? `\n${rendered}` : rendered;
+  }
+  if (plain !== undefined) return typeof plain === "function" ? plain() : plain;
+  return formatPlainDocument(doc, ctx?.redact === undefined ? {} : { redact: ctx.redact });
+};
 
 type FailedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "failed" }>;
 type CompletedCommand<A> = Extract<SettledCommand<A>, { readonly _tag: "completed" }>;
@@ -111,10 +158,10 @@ export interface TerminalPlanDeps<A> {
 
 const ESC = "\u001b";
 
-/** The human result: the command's captured render, in order, then its rendered text. */
-const humanResult = (rendered: RenderedOutput | undefined, text: string | undefined) => [
+/** The human result: the command's captured render, in order, then its rendered write. */
+const humanResult = (rendered: RenderedOutput | undefined, write: TerminalWrite | undefined) => [
   ...(rendered ?? []),
-  ...(text === undefined ? [] : [resultLine(text)]),
+  ...(write === undefined ? [] : [write]),
 ];
 
 export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
@@ -122,7 +169,10 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
   const tokensFor = (value: A): ReadonlyArray<string> => deps.redactionTokens?.(value) ?? [];
   const onJqFailure = (failure: JqExpressionError) => deps.setResultExit(Exit.fail(failure));
 
-  const humanResultText = Effect.fnUntraced(function* (value: A, proxyDefaultDomain: string | undefined) {
+  const humanResultWrite = Effect.fnUntraced(function* (
+    value: A,
+    proxyDefaultDomain: string | undefined,
+  ): Effect.fn.Return<TerminalWrite | undefined, unknown, RedactionService> {
     const resultRedaction = { sourceEnv, redactionTokens: [...extraTokens, ...tokensFor(value)] };
     const scope = {
       redactor: yield* redaction.forProfile("secrets", resultRedaction),
@@ -147,25 +197,41 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       );
     // A diagnostic report masks each component as complete text and is not rescanned: the
     // line-stream would read `<path>: <message>` under a secret-named key as a secret.
-    const composeReport = (report: DiagnosticReport) => {
+    const composeReport = (report: DiagnosticReport): TerminalWrite | undefined => {
       const text = report.compose(redactor.redactString);
-      return text.length === 0 ? undefined : text;
+      return text.length === 0 ? undefined : resultLine(text);
+    };
+    const resolveDocument = (result: UiDocumentResult, decorated: boolean): TerminalWrite | undefined => {
+      if (decorated) {
+        return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
+          leadingNewline: result.leadingNewline,
+        });
+      }
+      if (result.plain !== undefined) {
+        const text = typeof result.plain === "function" ? result.plain() : result.plain;
+        return text.length === 0 ? undefined : resultLine(redactLineText(scope, text));
+      }
+      return documentWrite(redactUiDocument(result.doc, redactor.redactString));
     };
     if (isDecoratedContext(paintContext)) {
       const painted = renderWith(redactor);
       if (painted === undefined) return undefined;
-      if (typeof painted !== "string") return composeReport(painted);
+      if (typeof painted !== "string") {
+        return painted._tag === "UiDocument" ? resolveDocument(painted, true) : composeReport(painted);
+      }
       if (painted.length === 0) return undefined;
-      if (painted.includes(ESC)) return painted;
+      if (painted.includes(ESC)) return resultLine(painted);
       // A command that prints plain text on a styled stdout gets the plain-text redaction too.
     }
     const rendered = renderWith({ redactString: redactor.redactPrefix });
     if (rendered === undefined) return undefined;
-    if (typeof rendered !== "string") return composeReport(rendered);
+    if (typeof rendered !== "string") {
+      return rendered._tag === "UiDocument" ? resolveDocument(rendered, false) : composeReport(rendered);
+    }
     if (rendered.length === 0) return undefined;
     // A rendered result can carry process output, so plain text gets the same value layer
     // and line-stream as live output instead of one whole-string pass.
-    return redactLineText(scope, rendered);
+    return resultLine(redactLineText(scope, rendered));
   });
 
   const planFailed = Effect.fnUntraced(function* (settled: FailedCommand<A>) {
@@ -197,10 +263,10 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       );
       return { writes: [...plan.lines.map(resultLine), ...diagnostics], exitCode: plan.exitCode };
     }
-    const text =
+    const write =
       retained === undefined || deps.liveOutput
         ? undefined
-        : yield* humanResultText(retained.value, undefined);
+        : yield* humanResultWrite(retained.value, undefined);
     const formatted = deps.formatError({ error, additionalErrors }, redactor);
     const message = deps.formatErrorAlreadyRedacted === true ? formatted : redactor.redactString(formatted);
     // Failure notices (for example what an incomplete start left in place) follow the error.
@@ -222,7 +288,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       };
     return {
       writes: [
-        ...humanResult(retained?.rendered, text),
+        ...humanResult(retained?.rendered, write),
         ...diagnostics,
         diagnosticLine(
           deps.rendererMode === "lando" && streamStyle(deps.io.isTTY === true, deps.io.colorMode).styled
@@ -255,10 +321,10 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
         ),
       );
     }
-    const text = deps.liveOutput
+    const write = deps.liveOutput
       ? undefined
-      : yield* humanResultText(completed.value, settled.proxyDefaultDomain);
-    return { writes: humanResult(settled.rendered, text), exitCode: completed.exitCode };
+      : yield* humanResultWrite(completed.value, settled.proxyDefaultDomain);
+    return { writes: humanResult(settled.rendered, write), exitCode: completed.exitCode };
   });
 
   /** The settled run's terminal document, or nothing when the run ends silently. */

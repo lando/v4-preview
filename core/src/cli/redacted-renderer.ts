@@ -6,6 +6,7 @@ import {
 } from "@lando/redaction/service";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
+import { redactUiDocument } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 
@@ -54,7 +55,16 @@ export const withRedactedRenderer = Effect.fnUntraced(function* <A, E, R>(
             remediation === undefined ? undefined : redactor.redactString(remediation),
           ),
       },
-      output: { stdout: stdout.write, stderr: stderr.write },
+      output: {
+        stdout: stdout.write,
+        stderr: stderr.write,
+        document: (doc, docOptions) =>
+          (docOptions?.channel === "stderr" ? stderr.flush : stdout.flush).pipe(
+            Effect.andThen(
+              renderer.output.document(redactUiDocument(doc, redactor.redactString), docOptions),
+            ),
+          ),
+      },
     }),
     Effect.ensuring(stdout.flush.pipe(Effect.andThen(stderr.flush))),
   );

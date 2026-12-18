@@ -6,20 +6,23 @@ import { ServiceName } from "@lando/sdk/schema";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { connections, routeRow, service as serviceAddresses } from "./connection-fixtures";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 const ESC = String.fromCharCode(27);
 const ST = `${ESC}\\`;
 const DIM = `${ESC}[2m`;
 const PINK = `${ESC}[95m`;
 
-const expectQuiet = (text: string, width: number): void => {
+const expectRail = (text: string, width: number): void => {
   expect(text.startsWith("\n")).toBe(true);
   expect(text.startsWith("\n\n")).toBe(false);
   const lines = text.split("\n");
   expect(lines.length).toBeGreaterThan(2);
   for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
-  expect(stripAnsi(text)).not.toMatch(/[╭╮╰╯├┤│─]/u);
-  expect(text).not.toContain(PINK);
+  const visible = stripAnsi(text);
+  expect(visible).toContain("╭─ ");
+  expect(visible).not.toMatch(/[╮╯┤]/u);
+  expect(text).toContain(PINK);
 };
 
 const decorated = (columns = 80): RenderContext => ({
@@ -128,7 +131,7 @@ describe("buildStartSummary url ranking and counterparts", () => {
         },
       ],
     };
-    expect(buildStartSummary(result).sections[0]?.rows).toEqual([
+    expect(sectionRows(docSections(buildStartSummary(result))[0])).toEqual([
       { label: "https://web.test/", href: "https://web.test/" },
       { label: "http://web.test", href: "http://web.test", muted: true },
     ]);
@@ -136,7 +139,7 @@ describe("buildStartSummary url ranking and counterparts", () => {
 
   test("ranks unique urls HTTPS then HTTP then other and mutes exact HTTP counterparts", () => {
     // Given mixed-scheme endpoints with one exact HTTPS counterpart.
-    const urls = buildStartSummary(counterpartResult).sections[0]?.rows;
+    const urls = sectionRows(docSections(buildStartSummary(counterpartResult))[0]);
 
     // When the start summary is built, then rank, href, and mute follow the counterpart rule.
     expect(urls).toEqual([
@@ -148,14 +151,14 @@ describe("buildStartSummary url ranking and counterparts", () => {
   });
 
   test("does not mute HTTP urls that differ by path, slash, host, or port", () => {
-    const urls = buildStartSummary(nearMissResult).sections[0]?.rows;
-    expect(urls?.map((row) => row.label)).toEqual([
+    const urls = sectionRows(docSections(buildStartSummary(nearMissResult))[0]);
+    expect(urls.map((row) => row.label)).toEqual([
       "https://example.com/app/",
       "https://example.com/other",
       "http://example.com/app",
       "http://example.com:8080/app",
     ]);
-    expect(urls?.every((row) => row.muted !== true)).toBe(true);
+    expect(urls.every((row) => row.muted !== true)).toBe(true);
   });
 
   test("ranks pattern twins ahead of HTTP, mutes default HTTP twins, and links only exact routes", () => {
@@ -217,13 +220,17 @@ describe("buildStartSummary url ranking and counterparts", () => {
       ],
     });
 
-    expect(summary.sections.map((section) => section.title)).toEqual(["Host", "Route patterns", "Services"]);
-    expect(summary.sections[0]?.rows).toEqual([
+    expect(docSections(summary).map((section) => section.title)).toEqual([
+      "Host",
+      "Route patterns",
+      "Services",
+    ]);
+    expect(sectionRows(docSections(summary)[0])).toEqual([
       { label: "https://web.test", href: "https://web.test" },
       { label: "http://web.test", href: "http://web.test", muted: true },
       { label: "http://web.test:8080", href: "http://web.test:8080" },
     ]);
-    expect(summary.sections[1]?.rows).toEqual([
+    expect(sectionRows(docSections(summary)[1])).toEqual([
       { label: "*.example.com/app [https pattern]" },
       { label: "*.example.com/app [http pattern]", muted: true },
       { label: "*.example.com:8080/app [http pattern]" },
@@ -231,7 +238,7 @@ describe("buildStartSummary url ranking and counterparts", () => {
   });
 
   test("does not repeat endpoints on service rows", () => {
-    const web = buildStartSummary(counterpartResult).sections[1]?.rows[0];
+    const web = sectionRows(docSections(buildStartSummary(counterpartResult))[1])[0];
     expect(web?.fields).toBeUndefined();
     expect(web?.href).toBeUndefined();
     expect(web?.label).toBe("web");
@@ -265,7 +272,7 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
           : {}),
       })),
     };
-    expect(buildStartSummary(result).sections[0]?.rows.map((row) => row.label)).toEqual([
+    expect(sectionRows(docSections(buildStartSummary(result))[0]).map((row) => row.label)).toEqual([
       "https://my-app.lndo.site/alpha 200",
       "https://my-app.lndo.site/beta 500 from your app",
       "https://my-app.lndo.site/idle · expected: nothing is listening on port 3000 yet; start your server or set `command:` in your Landofile.",
@@ -325,7 +332,7 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
       ],
     };
     // When/Then: each URL row shows its own status.
-    expect(buildStartSummary(result).sections[0]?.rows.map((row) => row.label)).toEqual([
+    expect(sectionRows(docSections(buildStartSummary(result))[0]).map((row) => row.label)).toEqual([
       "https://my-app.lndo.site/api 200",
       "https://my-app.lndo.site/api/v2 500 from your app",
     ]);
@@ -352,13 +359,13 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
     };
     const output = renderStartAppResult(result, decorated(120));
     expect(stripAnsi(urlLine(output, url))).toContain(`${url}${suffix}`);
-    expect(buildStartSummary(result).sections[0]?.title).toBe("Host");
+    expect(docSections(buildStartSummary(result))[0]?.title).toBe("Host");
     expect(renderStartAppResult(result)).toBe(renderStartAppResult(counterpartResult));
   });
   test("decorates HTTP and HTTPS url rows with OSC 8 and dims only the counterpart", () => {
     // Given a decorated TTY start summary with an exact HTTPS counterpart.
     const out = renderStartAppResult(counterpartResult, decorated());
-    expectQuiet(out, 80);
+    expectRail(out, 80);
 
     // When url rows are painted, then HTTP/HTTPS are linked and only the counterpart is dim.
     const httpsLine = urlLine(out, "https://my-app.lndo.site");
@@ -392,7 +399,7 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
       ],
     };
     const out = renderStartAppResult(result, decorated());
-    expectQuiet(out, 80);
+    expectRail(out, 80);
 
     // When the summary is painted, then only the host URL is linked and the
     // app-network address sits under its service, after the URL section.
@@ -401,13 +408,13 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
     expect(out).not.toContain(`${ESC}]8;;http://web:3000`);
     const plain = stripAnsi(out);
     expect(plain.indexOf("http://web:3000")).toBeGreaterThan(plain.indexOf("Services"));
-    expect(buildStartSummary(result).sections[0]?.rows.map((row) => row.label)).toEqual([
+    expect(sectionRows(docSections(buildStartSummary(result))[0]).map((row) => row.label)).toEqual([
       "https://my-app.lndo.site",
     ]);
   });
 
   test("keeps 36-column wrapping with linked url rows", () => {
-    expectQuiet(renderStartAppResult(counterpartResult, decorated(36)), 36);
+    expectRail(renderStartAppResult(counterpartResult, decorated(36)), 36);
   });
 
   test("plain and non-TTY output contain no OSC and keep the one-liner", () => {

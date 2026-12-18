@@ -13,6 +13,7 @@ import { makeDoctorReport } from "../../src/cli/commands/doctor-report";
 import { type RenderContext, runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { renderedText } from "../_support/rendered-text.ts";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
+import { findSection, sectionRows } from "./ui-document-test-helpers.ts";
 
 const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 80, colorMode: "never" };
 const check = (overrides: Partial<DoctorSectionFinding> = {}): DoctorSectionFinding => ({
@@ -112,7 +113,7 @@ describe("bounded doctor text", () => {
       expect(bounded).not.toContain("accelerated-364");
       expect(bounded).not.toContain("buildSecrets");
       const all = buildDoctorReportSummary(leftovers, { all: true });
-      expect(all.sections.find((section) => section.title === "provider")?.rows).toHaveLength(1);
+      expect(sectionRows(findSection(all, "provider"))).toHaveLength(1);
       for (let index = 0; index < 365; index++) expect(full).toContain(`/apps/accelerated-${index}`);
       for (let index = 0; index < 24; index++) expect(full).toContain(`/apps/missing-${index}`);
       expect(full).toContain("volume-39");
@@ -171,7 +172,7 @@ describe("bounded doctor text", () => {
         check({ name: "cleanup", status: "fail", severity: "error", context: { pluginId: "one" } }),
       ]),
     );
-    const rows = summary.sections.find((section) => section.title === "provider")?.rows;
+    const rows = sectionRows(findSection(summary, "provider"));
     expect(rows).toHaveLength(3);
     expect(rows?.[0]?.value).toBe("warn (2 checks)");
     expect(rows?.[0]?.remedy).toBe("2 remediation variants (lando doctor --all) Run `lando cleanup`.");
