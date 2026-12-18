@@ -30,9 +30,7 @@ import { currentDataRoot, serviceInDataRoot } from "./data-root-scope.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
 import { removeGlobalResources, stopGlobalResources } from "./global-teardown-resources.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
-import { stopIdleApp } from "./stop-idle.ts";
-import { preflightStopApp } from "./stop-internal.ts";
-import { stopOrphans } from "./stop-realizations.ts";
+import { preflightStopApp, runStopPlan } from "./stop-internal.ts";
 import { unknownPlanServiceError } from "./unknown-service.ts";
 
 export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(function* (
@@ -279,15 +277,11 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
       root: resolved.paths.root,
       app: globalTeardownAppRef(resolved),
     };
-    const { orphanGroups, ...idlePreflight } = yield* preflightStopApp(target, {
+    const plan = yield* preflightStopApp(target, {
       evidence: options.intent === "halt" ? "applied" : "teardown",
       observedState: "idle",
     });
-    yield* stopIdleApp(target, idlePreflight);
-    const orphanStopped =
-      orphanGroups === undefined
-        ? undefined
-        : yield* stopOrphans({ root: resolved.paths.root, groups: orphanGroups });
+    const stopped = yield* runStopPlan(target, plan, { foreignRoot: resolved.paths.root });
     const routes =
       options.intent === "stop"
         ? (yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolved.evidence.plan))).kind
@@ -295,12 +289,12 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
     return withShutdownObservations(
       {
         changed: true,
-        services: orphanStopped?.servicesStopped ?? [],
+        services: stopped.foreignStopped?.servicesStopped ?? [],
         volumesRemoved: { ...noVolumesRemoved },
-        containers: orphanStopped?.containers ?? [],
+        containers: stopped.foreignStopped?.containers ?? [],
         ...(routes === undefined ? {} : { routes }),
       },
-      orphanStopped?.shutdownObservations,
+      stopped.foreignStopped?.shutdownObservations,
     );
   }
   switch (options.intent) {

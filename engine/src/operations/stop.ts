@@ -54,8 +54,12 @@ import {
 import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-events.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
-import { stopIdleApp } from "./stop-idle.ts";
-import { preflightStopApp, resolveStopEvidence, stopAppWithPlanUnlocked } from "./stop-internal.ts";
+import {
+  preflightStopApp,
+  resolveStopEvidence,
+  runStopPlan,
+  stopAppWithPlanUnlocked,
+} from "./stop-internal.ts";
 import { journalPending, stopMissingRootStart } from "./stop-missing-root.ts";
 import { type StoppedRealizations, stopOrphans, stopSupersededRealizations } from "./stop-realizations.ts";
 import { withContainerReceipts } from "./stop-receipts.ts";
@@ -231,13 +235,11 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       case "owned":
       case "absent": {
         if (runtimeState === "idle") {
-          const { orphanGroups, ...idlePreflight } = yield* preflightStopApp(validatedTarget, {
+          const plan = yield* preflightStopApp(validatedTarget, {
             evidence: execution.evidence ?? "teardown",
             observedState: runtimeState,
           });
-          yield* stopIdleApp(validatedTarget, idlePreflight);
-          if (orphanGroups !== undefined)
-            yield* stopOrphans({ root: validatedTarget.root, groups: orphanGroups });
+          yield* runStopPlan(validatedTarget, plan, { foreignRoot: validatedTarget.root });
         }
         return {
           result: withSuperseded(

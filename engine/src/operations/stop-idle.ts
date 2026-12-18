@@ -7,7 +7,7 @@ import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
-import type { StopAppPreflight } from "./stop-internal.ts";
+import type { StopPlan } from "./stop-internal.ts";
 
 export const idleStopEventPlan = Effect.fnUntraced(function* (
   plan: AppPlan,
@@ -50,7 +50,7 @@ export const idleStopEventPlan = Effect.fnUntraced(function* (
 
 export const stopIdleApp = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
-  preflight: StopAppPreflight & { readonly orphanGroups?: never },
+  preflight: StopPlan,
 ) {
   // Route withdrawal belongs to the public stop and teardown callers; restart and rebuild retain routes.
   yield* cleanupAppWorkers(target.app, "stop");

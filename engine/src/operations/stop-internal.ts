@@ -1,6 +1,6 @@
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import type { StopAppError as SdkStopAppError, StopAppResult } from "@lando/sdk/app";
-import { FileSyncStopError } from "@lando/sdk/errors";
+import { type EventError, FileSyncStopError } from "@lando/sdk/errors";
 import {
   MessageInfoEvent,
   PostAppStopEvent,
@@ -66,23 +66,28 @@ type StopAppServices =
 
 const now = () => DateTime.nowUnsafe();
 
-export interface StopAppPreflight {
-  readonly runtimeState: "running" | "idle";
+interface StopPlanBase {
   readonly provider: RuntimeProviderShape;
   readonly appliedFileSync: AppliedFileSyncInspection;
   readonly maybeFileSync: Option.Option<FileSyncEngineShape>;
   readonly fileSyncAvailable: boolean;
   readonly sessions: ReadonlyArray<FileSyncSessionInfo>;
-  readonly absentServices: ReadonlySet<string>;
-  readonly retainedWriters?: AppPlanBase;
   /**
    * With an unfinished start, the journal is judged against the desired plan, but applied
    * services the desired plan no longer names may still run, so teardown covers both.
    */
-  readonly teardownPlan?: AppPlanBase;
+  readonly teardownPlan: AppPlanBase;
   /** Foreign app or provider groups observed at the root that this stop must stop as well. */
-  readonly orphanGroups?: ReadonlyArray<AppliedOrphanGroup>;
+  readonly foreignGroups: ReadonlyArray<AppliedOrphanGroup>;
 }
+
+export type StopPlan =
+  | (StopPlanBase & { readonly kind: "idle" })
+  | (StopPlanBase & {
+      readonly kind: "running";
+      readonly absentServices: ReadonlySet<string>;
+      readonly retainedWriters?: AppPlanBase;
+    });
 
 /** Resolve applied or teardown evidence through one mapping for stop and its preflight. */
 export const resolveStopEvidence = Effect.fnUntraced(function* (
@@ -101,10 +106,10 @@ export const preflightStopApp = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   request: {
     readonly evidence: "applied" | "teardown";
-    readonly observedState?: StopAppPreflight["runtimeState"];
+    readonly observedState?: StopPlan["kind"];
     readonly missingRoot?: boolean;
   },
-): Effect.fn.Return<StopAppPreflight, SdkStopAppError, RuntimeProviderRegistry | StateStore> {
+): Effect.fn.Return<StopPlan, SdkStopAppError, RuntimeProviderRegistry | StateStore> {
   const missingRoot = request.missingRoot === true;
   const pending = missingRoot
     ? null
@@ -122,7 +127,7 @@ export const preflightStopApp = Effect.fnUntraced(function* (
       request.evidence,
     );
     const applied = evidence.kind === "applied" ? evidence.plan : undefined;
-    const orphanGroups =
+    const foreignGroups =
       evidence.kind === "orphans"
         ? evidence.groups.filter(
             (group) =>
@@ -148,22 +153,27 @@ export const preflightStopApp = Effect.fnUntraced(function* (
       applied !== undefined && pending.record.services !== undefined && runtimeState === "running"
         ? mergeAppliedPlan(applied, pending.plan)
         : undefined;
-    return {
-      runtimeState,
+    const base = {
       provider,
       appliedFileSync: {
-        status: "accelerated",
+        status: "accelerated" as const,
         engineId: pending.record.engineId,
         sessions: [...inventory.applied, ...inventory.pending],
       },
       maybeFileSync: Option.some(inventory.engine),
       fileSyncAvailable: true,
       sessions: inventory.sessions,
-      absentServices: new Set(),
-      ...(retainedWriters === undefined ? {} : { retainedWriters }),
-      ...(orphanGroups.length === 0 ? {} : { orphanGroups }),
-      ...(applied === undefined ? {} : { teardownPlan: mergeAppliedPlan(applied, plan) }),
+      teardownPlan: applied === undefined ? plan : mergeAppliedPlan(applied, plan),
+      foreignGroups,
     };
+    return runtimeState === "idle"
+      ? { ...base, kind: "idle" as const }
+      : {
+          ...base,
+          kind: "running" as const,
+          absentServices: new Set<string>(),
+          ...(retainedWriters === undefined ? {} : { retainedWriters }),
+        };
   }
   const ref = target.app;
   const bundle =
@@ -232,14 +242,120 @@ export const preflightStopApp = Effect.fnUntraced(function* (
     );
   }
 
-  return {
-    runtimeState,
+  const base = {
     provider,
     appliedFileSync,
     maybeFileSync,
     fileSyncAvailable,
     sessions,
-    absentServices,
+    teardownPlan: plan,
+    foreignGroups: [] as ReadonlyArray<AppliedOrphanGroup>,
+  };
+  return runtimeState === "idle"
+    ? { ...base, kind: "idle" as const }
+    : { ...base, kind: "running" as const, absentServices };
+});
+
+/** Execute a stop plan under the caller's app lock: runtime stop, foreign groups, and file sync. */
+export const runStopPlan = Effect.fnUntraced(function* (
+  target: ResolvedAppTarget,
+  plan: StopPlan,
+  options: {
+    readonly foreignRoot: AbsolutePath;
+    readonly onForeignGroupsStopped?: (
+      owners: ReadonlyArray<string>,
+    ) => Effect.Effect<void, EventError>;
+  },
+) {
+  const ref = target.app;
+  const {
+    provider,
+    appliedFileSync,
+    maybeFileSync,
+    fileSyncAvailable,
+    sessions,
+    teardownPlan,
+    foreignGroups,
+  } = plan;
+  const quiesceRetained = provider.quiesceRetainedFileSync;
+  const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
+  // Windows still removes the retained writers of an unfinished accelerated start before stopping.
+  let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
+  if (retainedWriters !== undefined && quiesceRetained !== undefined) {
+    const before = yield* provider.list({ app: teardownPlan.id, includeUnplanned: true });
+    yield* quiesceRetained(retainedWriters);
+    retainedRemoved = before.flatMap((row) =>
+      row.containerId !== undefined && Object.hasOwn(retainedWriters.services, row.service)
+        ? [{ service: row.service, containerId: row.containerId, action: "removed" as const }]
+        : [],
+    );
+  }
+  // App workers retire only once the app's containers are proven stopped; a failed stop keeps them.
+  const stopOutcome = yield* plan.kind === "idle"
+    ? stopIdleApp(target, plan)
+    : provider.bringDown({ app: teardownPlan.id, plan: teardownPlan }, { containers: "stop" });
+  const unplanned =
+    plan.kind === "idle"
+      ? undefined
+      : yield* stopUnplannedContainers(teardownPlan, provider).pipe(
+          Effect.tap(() => cleanupAppWorkers(ref, "stop")),
+        );
+  const foreignStopped =
+    foreignGroups.length === 0
+      ? undefined
+      : yield* stopOrphans({ root: options.foreignRoot, groups: foreignGroups });
+  const stoppedForeignGroups = foreignGroups.filter((group) =>
+    group.services.some((service) => !isIdleRunStatus(service.status)),
+  );
+  if (
+    stoppedForeignGroups.length > 0 &&
+    foreignStopped !== undefined &&
+    foreignStopped.servicesStopped.length > 0 &&
+    options.onForeignGroupsStopped !== undefined
+  ) {
+    const owners = [...new Set(stoppedForeignGroups.map((group) => `${group.appId} (${group.providerId})`))];
+    yield* options.onForeignGroupsStopped(owners);
+  }
+  const shutdownObservations: readonly ServiceShutdownObservation[] | undefined = mergeShutdownObservations(
+    "shutdownObservations" in stopOutcome ? stopOutcome.shutdownObservations : undefined,
+    unplanned?.shutdownObservations,
+    foreignStopped?.shutdownObservations,
+  );
+  const receipts =
+    unplanned === undefined && foreignStopped === undefined
+      ? undefined
+      : mergeContainerReceipts(
+          retainedRemoved,
+          "containers" in stopOutcome ? stopOutcome.containers : [],
+          unplanned?.containers,
+          foreignStopped?.containers,
+        );
+  const servicesStopped = servicesTakenDown(receipts);
+
+  if (
+    appliedFileSync.status === "accelerated" &&
+    Option.isSome(maybeFileSync) &&
+    maybeFileSync.value.appLifecycle !== undefined
+  ) {
+    // An unfinished attempt may not have created any session yet; there is nothing to drain.
+    if (plan.kind === "running" && sessions.length > 0) yield* maybeFileSync.value.appLifecycle.drain(ref);
+  } else if (plan.kind === "running" && appliedFileSync.status === "accelerated") {
+    yield* markUpgradeTeardown(teardownPlan.id);
+    const terminate = terminateFileSyncSessions(
+      ref,
+      fileSyncAvailable ? sessions : undefined,
+      plan.absentServices,
+    );
+    yield* Option.isSome(maybeFileSync)
+      ? terminate.pipe(Effect.provideService(FileSyncEngine, maybeFileSync.value))
+      : terminate;
+  }
+
+  return {
+    servicesStopped,
+    ...(receipts === undefined ? {} : { containers: receipts }),
+    ...(shutdownObservations === undefined ? {} : { shutdownObservations }),
+    ...(foreignStopped === undefined ? {} : { foreignStopped }),
   };
 });
 
@@ -248,7 +364,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   target: ResolvedAppTarget,
   execution: {
     readonly runInitEvents: boolean;
-    readonly prepared: StopAppPreflight;
+    readonly prepared: StopPlan;
     readonly beforeStop?: Effect.Effect<void, E, EventService>;
     /** The Landofile event plan, when the caller resolved it to lock its volumes first. */
     readonly events?: PreparedLandofileEventPlan;
@@ -267,15 +383,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   const plan = target.plan;
   const ref = target.app;
   const { prepared: preflight, runInitEvents, beforeStop } = execution;
-  const {
-    runtimeState,
-    provider,
-    appliedFileSync,
-    maybeFileSync,
-    fileSyncAvailable,
-    sessions,
-    absentServices,
-  } = preflight;
+  const runtimeState = preflight.kind;
   const eventTarget = execution.eventTarget ?? target;
   const resolvedEvents =
     execution.events === undefined
@@ -300,7 +408,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   const preStop = PreStopEvent.make({ _tag: "pre-stop", scope: "app", app: ref, timestamp: now() });
   yield* publishAndRunAppEvent(eventPlan, "pre-stop", preStop);
 
-  const teardownPlan = preflight.teardownPlan ?? plan;
+  const teardownPlan = preflight.teardownPlan;
   const services = Object.values(teardownPlan.services).reverse();
   for (const service of services) {
     yield* events.publish(
@@ -315,89 +423,23 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   }
 
   yield* beforeStop ?? Effect.void;
-  const quiesceRetained = provider.quiesceRetainedFileSync;
-  const retainedWriters = preflight.retainedWriters;
-  // Windows still removes the retained writers of an unfinished accelerated start before stopping.
-  let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
-  if (retainedWriters !== undefined && quiesceRetained !== undefined) {
-    const before = yield* provider.list({ app: plan.id, includeUnplanned: true });
-    yield* quiesceRetained(retainedWriters);
-    retainedRemoved = before.flatMap((row) =>
-      row.containerId !== undefined && Object.hasOwn(retainedWriters.services, row.service)
-        ? [{ service: row.service, containerId: row.containerId, action: "removed" as const }]
-        : [],
-    );
-  }
-  // App workers retire only once the app's containers are proven stopped; a failed stop keeps them.
-  const { orphanGroups, ...idlePreflight } = preflight;
-  const stopOutcome = yield* runtimeState === "idle"
-    ? stopIdleApp(target, idlePreflight)
-    : provider.bringDown({ app: plan.id, plan: teardownPlan }, { containers: "stop" });
-  const unplanned =
-    runtimeState === "idle"
-      ? undefined
-      : yield* stopUnplannedContainers(teardownPlan, provider).pipe(
-          Effect.tap(() => cleanupAppWorkers(ref, "stop")),
+  const stopped = yield* runStopPlan(target, preflight, {
+    foreignRoot: plan.identity?.appRoot ?? plan.root,
+    onForeignGroupsStopped: (owners) =>
+      Effect.gen(function* () {
+        const [owner, ...others] = owners;
+        yield* events.publish(
+          MessageInfoEvent.make({
+            body:
+              others.length === 0
+                ? `Also stopped containers at this root that belong to ${owner}. They stay until that app is started or destroyed.`
+                : `Also stopped containers at this root that belong to ${owners.join(", ")}. They stay until each app is started or destroyed.`,
+            timestamp: now(),
+          }),
         );
-  const orphanStopped =
-    orphanGroups === undefined
-      ? undefined
-      : yield* stopOrphans({ root: plan.identity?.appRoot ?? plan.root, groups: orphanGroups });
-  const stoppedOrphanGroups =
-    orphanGroups === undefined
-      ? []
-      : orphanGroups.filter((group) => group.services.some((service) => !isIdleRunStatus(service.status)));
-  if (
-    stoppedOrphanGroups.length > 0 &&
-    orphanStopped !== undefined &&
-    orphanStopped.servicesStopped.length > 0
-  ) {
-    const owners = [...new Set(stoppedOrphanGroups.map((group) => `${group.appId} (${group.providerId})`))];
-    const [owner, ...others] = owners;
-    yield* events.publish(
-      MessageInfoEvent.make({
-        body:
-          others.length === 0
-            ? `Also stopped containers at this root that belong to ${owner}. They stay until that app is started or destroyed.`
-            : `Also stopped containers at this root that belong to ${owners.join(", ")}. They stay until each app is started or destroyed.`,
-        timestamp: now(),
       }),
-    );
-  }
-  const shutdownObservations: readonly ServiceShutdownObservation[] | undefined = mergeShutdownObservations(
-    "shutdownObservations" in stopOutcome ? stopOutcome.shutdownObservations : undefined,
-    unplanned?.shutdownObservations,
-    orphanStopped?.shutdownObservations,
-  );
-  const receipts =
-    unplanned === undefined && orphanStopped === undefined
-      ? undefined
-      : mergeContainerReceipts(
-          retainedRemoved,
-          "containers" in stopOutcome ? stopOutcome.containers : [],
-          unplanned?.containers,
-          orphanStopped?.containers,
-        );
-  const servicesStopped = servicesTakenDown(receipts);
-
-  if (
-    appliedFileSync.status === "accelerated" &&
-    Option.isSome(maybeFileSync) &&
-    maybeFileSync.value.appLifecycle !== undefined
-  ) {
-    // An unfinished attempt may not have created any session yet; there is nothing to drain.
-    if (runtimeState === "running" && sessions.length > 0) yield* maybeFileSync.value.appLifecycle.drain(ref);
-  } else if (runtimeState === "running" && appliedFileSync.status === "accelerated") {
-    yield* markUpgradeTeardown(teardownPlan.id);
-    const terminate = terminateFileSyncSessions(
-      ref,
-      fileSyncAvailable ? sessions : undefined,
-      absentServices,
-    );
-    yield* Option.isSome(maybeFileSync)
-      ? terminate.pipe(Effect.provideService(FileSyncEngine, maybeFileSync.value))
-      : terminate;
-  }
+  });
+  const { servicesStopped, containers: receipts, shutdownObservations } = stopped;
 
   for (const service of services) {
     yield* events.publish(
