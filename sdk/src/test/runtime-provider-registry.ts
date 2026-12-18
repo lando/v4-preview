@@ -162,7 +162,18 @@ export const makeTestRuntimeProviderRegistry = (
           ) => resolveAppliedPlan(root, app, lookup).pipe(Effect.map(appliedOnly)),
         }),
     ...(resolveTeardownEvidence === undefined
-      ? {}
+      ? resolveAppliedPlan === undefined
+        ? {}
+        : {
+            resolveTeardownEvidence: (root: AbsolutePath, app?: Pick<AppRef, "kind" | "id">) =>
+              resolveAppliedPlan(root, app, "exact").pipe(
+                Effect.map((plan) =>
+                  plan === undefined
+                    ? ({ kind: "absent" } as const)
+                    : { kind: "applied" as const, plan: appliedPlanRecord(plan) },
+                ),
+              ),
+          }
       : {
           resolveTeardownEvidence: (root: AbsolutePath, app?: Pick<AppRef, "kind" | "id">) =>
             resolveTeardownEvidence(root, app).pipe(Effect.map(appliedTeardown)),

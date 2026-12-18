@@ -56,7 +56,7 @@ import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-event
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { stopIdleApp } from "./stop-idle.ts";
-import { preflightStopApp, stopAppWithPlanUnlocked } from "./stop-internal.ts";
+import { preflightStopApp, resolveStopEvidence, stopAppWithPlanUnlocked } from "./stop-internal.ts";
 import { journalPending, stopMissingRootStart } from "./stop-missing-root.ts";
 import { type StoppedRealizations, stopOrphans, stopSupersededRealizations } from "./stop-realizations.ts";
 import { withContainerReceipts } from "./stop-receipts.ts";
@@ -188,7 +188,11 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       ...validatedTarget.app,
       id: placement.plan?.id ?? placement.superseded[0]?.id ?? validatedTarget.app.id,
     });
-    yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true);
+    yield* preflightStopApp(validatedTarget, {
+      evidence: execution.evidence ?? "teardown",
+      observedState: runtimeState,
+      missingRoot: execution.missingRoot === true,
+    });
     const previousProvider = yield* registry.select(
       placement.plan ?? placement.superseded[0] ?? validatedTarget.plan,
     );
@@ -209,16 +213,11 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     (pending === null || pending.phase === "completed") &&
     (execution.requireAppliedEvidence || superseded !== undefined)
   ) {
-    const evidence =
-      execution.evidence === "applied"
-        ? yield* registry
-            .resolveAppliedPlan(validatedTarget.plan.root, validatedTarget.app, "exact")
-            .pipe(
-              Effect.map((plan) =>
-                plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan },
-              ),
-            )
-        : yield* registry.resolveTeardownEvidence(validatedTarget.plan.root, validatedTarget.app);
+    const evidence = yield* resolveStopEvidence(
+      validatedTarget.plan.root,
+      validatedTarget.app,
+      execution.evidence ?? "teardown",
+    );
     switch (evidence.kind) {
       case "applied":
         break;
@@ -234,7 +233,13 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       case "owned":
       case "absent": {
         if (runtimeState === "idle")
-          yield* stopIdleApp(validatedTarget, yield* preflightStopApp(validatedTarget, runtimeState));
+          yield* stopIdleApp(
+            validatedTarget,
+            yield* preflightStopApp(validatedTarget, {
+              evidence: execution.evidence ?? "teardown",
+              observedState: runtimeState,
+            }),
+          );
         return {
           result: withSuperseded(
             { app: validatedTarget.plan.name, outcome: "unchanged", servicesStopped: [], runtimeState },
@@ -253,7 +258,11 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const stopped = yield* runtimeState === "idle"
     ? stopAppWithPlanUnlocked(validatedTarget, {
         ...stopOptions,
-        prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
+        prepared: yield* preflightStopApp(validatedTarget, {
+          evidence: execution.evidence ?? "teardown",
+          observedState: runtimeState,
+          missingRoot: execution.missingRoot === true,
+        }),
         eventTarget,
       })
     : Effect.gen(function* () {
@@ -272,11 +281,11 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
           stateStore,
           body: Effect.fnUntraced(function* () {
             yield* verifyActiveVolumeCoordination(provider);
-            const preflight = yield* preflightStopApp(
-              validatedTarget,
-              runtimeState,
-              execution.missingRoot === true,
-            );
+            const preflight = yield* preflightStopApp(validatedTarget, {
+              evidence: execution.evidence ?? "teardown",
+              observedState: runtimeState,
+              missingRoot: execution.missingRoot === true,
+            });
             return yield* stopAppWithPlanUnlocked(validatedTarget, {
               ...stopOptions,
               prepared: preflight,

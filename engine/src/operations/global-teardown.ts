@@ -278,7 +278,13 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
       root: resolved.paths.root,
       app: globalTeardownAppRef(resolved),
     };
-    yield* stopIdleApp(target, yield* preflightStopApp(target, "idle"));
+    yield* stopIdleApp(
+      target,
+      yield* preflightStopApp(target, {
+        evidence: options.intent === "halt" ? "applied" : "teardown",
+        observedState: "idle",
+      }),
+    );
     const routes =
       options.intent === "stop"
         ? (yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolved.evidence.plan))).kind

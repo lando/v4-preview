@@ -2,6 +2,7 @@ import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import type { StopAppError as SdkStopAppError, StopAppResult } from "@lando/sdk/app";
 import { FileSyncStopError } from "@lando/sdk/errors";
 import {
+  MessageInfoEvent,
   PostAppStopEvent,
   PostServiceStopEvent,
   PostStopEvent,
@@ -10,7 +11,9 @@ import {
   PreStopEvent,
 } from "@lando/sdk/events";
 import type {
+  AbsolutePath,
   AppPlanBase,
+  AppRef,
   ContainerBringDownReceipt,
   FileSyncSessionInfo,
   ServiceShutdownObservation,
@@ -18,6 +21,7 @@ import type {
 import {
   type AppPlanner,
   type AppliedFileSyncInspection,
+  type AppliedOrphanGroup,
   EventService,
   FileSyncEngine,
   type FileSyncEngineShape,
@@ -29,9 +33,7 @@ import {
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
-
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
-
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
@@ -44,6 +46,7 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { type PreparedLandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
 import { idleStopEventPlan, stopIdleApp } from "./stop-idle.ts";
+import { stopOrphans } from "./stop-realizations.ts";
 import { mergeContainerReceipts, servicesTakenDown } from "./stop-receipts.ts";
 import { absentPlannedServices } from "./stop-selection.ts";
 import { stopUnplannedContainers } from "./stop-unplanned.ts";
@@ -76,14 +79,32 @@ export interface StopAppPreflight {
    * services the desired plan no longer names may still run, so teardown covers both.
    */
   readonly teardownPlan?: AppPlanBase;
+  /** Foreign app or provider groups observed at the root that this stop must stop as well. */
+  readonly orphanGroups?: ReadonlyArray<AppliedOrphanGroup>;
 }
+
+/** Resolve applied or teardown evidence through one mapping for stop and its preflight. */
+export const resolveStopEvidence = Effect.fnUntraced(function* (
+  root: AbsolutePath,
+  app: AppRef,
+  evidence: "applied" | "teardown",
+) {
+  const registry = yield* RuntimeProviderRegistry;
+  if (evidence === "teardown") return yield* registry.resolveTeardownEvidence(root, app);
+  const plan = yield* registry.resolveAppliedPlan(root, app, "exact");
+  return plan === undefined ? ({ kind: "absent" } as const) : ({ kind: "applied", plan } as const);
+});
 
 /** Verify the provider's saved mount state before any app hook or writer shutdown. */
 export const preflightStopApp = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
-  observedState?: StopAppPreflight["runtimeState"],
-  missingRoot = false,
+  request: {
+    readonly evidence: "applied" | "teardown";
+    readonly observedState?: StopAppPreflight["runtimeState"];
+    readonly missingRoot?: boolean;
+  },
 ): Effect.fn.Return<StopAppPreflight, SdkStopAppError, RuntimeProviderRegistry | StateStore> {
+  const missingRoot = request.missingRoot === true;
   const pending = missingRoot
     ? null
     : yield* resolvePendingAcceleratedStart(target.app, target.plan).pipe(
@@ -92,13 +113,21 @@ export const preflightStopApp = Effect.fnUntraced(function* (
   const registry = yield* RuntimeProviderRegistry;
   const plan = target.plan;
   const provider = yield* registry.select(plan);
-  const runtimeState = observedState ?? (yield* provider.getStatus).state;
+  const runtimeState = request.observedState ?? (yield* provider.getStatus).state;
   if (pending !== null) {
-    const applied = yield* registry.resolveAppliedPlan(
+    const evidence = yield* resolveStopEvidence(
       plan.identity?.appRoot ?? plan.root,
       target.app,
-      "exact",
+      request.evidence,
     );
+    const applied = evidence.kind === "applied" ? evidence.plan : undefined;
+    const orphanGroups =
+      evidence.kind === "orphans"
+        ? evidence.groups.filter(
+            (group) =>
+              group.services.length > 0 && (group.appId !== plan.id || group.providerId !== plan.provider),
+          )
+        : [];
     const savedBundle =
       applied === undefined
         ? undefined
@@ -131,6 +160,7 @@ export const preflightStopApp = Effect.fnUntraced(function* (
       sessions: inventory.sessions,
       absentServices: new Set(),
       ...(retainedWriters === undefined ? {} : { retainedWriters }),
+      ...(orphanGroups.length === 0 ? {} : { orphanGroups }),
       ...(applied === undefined ? {} : { teardownPlan: mergeAppliedPlan(applied, plan) }),
     };
   }
@@ -297,8 +327,9 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
     );
   }
   // App workers retire only once the app's containers are proven stopped; a failed stop keeps them.
+  const { orphanGroups, ...idlePreflight } = preflight;
   const stopOutcome = yield* runtimeState === "idle"
-    ? stopIdleApp(target, preflight)
+    ? stopIdleApp(target, idlePreflight)
     : provider.bringDown({ app: plan.id, plan: teardownPlan }, { containers: "stop" });
   const unplanned =
     runtimeState === "idle"
@@ -306,17 +337,32 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       : yield* stopUnplannedContainers(teardownPlan, provider).pipe(
           Effect.tap(() => cleanupAppWorkers(ref, "stop")),
         );
+  const orphanStopped =
+    orphanGroups === undefined
+      ? undefined
+      : yield* stopOrphans({ root: plan.identity?.appRoot ?? plan.root, groups: orphanGroups });
+  if (orphanGroups !== undefined && orphanStopped !== undefined && orphanStopped.servicesStopped.length > 0) {
+    const owners = [...new Set(orphanGroups.map((group) => `${group.appId} on ${group.providerId}`))];
+    yield* events.publish(
+      MessageInfoEvent.make({
+        body: `Stopped containers recorded at this root for ${owners.join(", ")}. They stay until each app is started or destroyed.`,
+        timestamp: now(),
+      }),
+    );
+  }
   const shutdownObservations: readonly ServiceShutdownObservation[] | undefined = mergeShutdownObservations(
     "shutdownObservations" in stopOutcome ? stopOutcome.shutdownObservations : undefined,
     unplanned?.shutdownObservations,
+    orphanStopped?.shutdownObservations,
   );
   const receipts =
-    unplanned === undefined
+    unplanned === undefined && orphanStopped === undefined
       ? undefined
       : mergeContainerReceipts(
           retainedRemoved,
           "containers" in stopOutcome ? stopOutcome.containers : [],
-          unplanned.containers,
+          unplanned?.containers,
+          orphanStopped?.containers,
         );
   const servicesStopped = servicesTakenDown(receipts);
 

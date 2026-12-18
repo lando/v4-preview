@@ -52,6 +52,10 @@ export const stopIdleApp = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   preflight: StopAppPreflight,
 ) {
+  if (preflight.orphanGroups !== undefined)
+    return yield* Effect.die(
+      new TypeError("Idle stop received orphan groups that its caller must stop via stopOrphans."),
+    );
   // Route withdrawal belongs to the public stop and teardown callers; restart and rebuild retain routes.
   yield* cleanupAppWorkers(target.app, "stop");
   if (Option.isSome(preflight.maybeFileSync) && preflight.maybeFileSync.value.appLifecycle === undefined) {
