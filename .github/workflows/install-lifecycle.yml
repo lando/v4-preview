@@ -85,35 +85,3 @@ jobs:
           path: ${{ runner.temp }}/install-lifecycle.json
           if-no-files-found: error
           retention-days: 14
-
-  install-lifecycle-windows-x64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    needs: [container-helper]
-    runs-on: [self-hosted, lando-virt, Windows, X64]
-    timeout-minutes: 90
-    env:
-      LANDO_LIFECYCLE_FRESH_RUNNER: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-ci
-        with:
-          isolate-roots: 'true'
-          codegen: 'true'
-          container-helper: 'true'
-          compile-target: bun-windows-x64
-          compile-outfile: dist/lando-windows-x64.exe
-
-      - name: Install, setup, serve HTTP, destroy, uninstall
-        run: bun run scripts/install-lifecycle-journey.ts --binary "dist/lando-windows-x64.exe" --work-dir "${{ runner.temp }}/install-lifecycle-${{ github.run_id }}-${{ github.run_attempt }}" --report "${{ runner.temp }}/install-lifecycle.json"
-
-      - name: Upload lifecycle evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: install-lifecycle-windows-x64
-          path: ${{ runner.temp }}/install-lifecycle.json
-          if-no-files-found: error
-          retention-days: 14

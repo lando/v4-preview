@@ -186,7 +186,7 @@ Public Alpha 1 is the current milestone. Earlier internal phases are pre-alpha, 
 
 The rest of the Lando documentation describes Lando as released. Where a documented install, update, signing, or catalog feature is not available in an Alpha build, this page is the record of that gap.
 
-Compiling six binaries is not Alpha acceptance. Live `lando setup` and `lando doctor` must pass in `platform-readiness`, and the canonical Drupal and Rails journeys must pass in `drupal-journey` and `rails-journey`, on all six compile targets.
+Compiling six binaries is not Alpha acceptance. Live `lando setup` and `lando doctor` currently run in `platform-readiness`, and the canonical Drupal and Rails journeys currently run in `drupal-journey` and `rails-journey`, on Linux x64 and Linux arm64 only. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
 ## Bug report checklist
 

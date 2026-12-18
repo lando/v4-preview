@@ -238,15 +238,14 @@ describe("trusted install lifecycle evidence workflow", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   });
 
-  test("runs precisely Ubuntu24.04 and existing Windows virtualization cells with required evidence", async () => {
+  test("runs precisely the Ubuntu 24.04 linux-x64 cell with required evidence", async () => {
     // Given the committed workflow.
     const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(await Bun.file(workflowPath).text()));
     // When lifecycle jobs are selected.
     const jobs = Object.entries(workflow.jobs).filter(([name]) => name.startsWith("install-lifecycle-"));
-    // Then both cells drive the real script and require evidence even on failure.
+    // Then the Linux cell drives the real script and requires evidence even on failure.
     expect(jobs.map(([name, job]) => [name, job["runs-on"]])).toEqual([
       ["install-lifecycle-linux-x64", "ubuntu-24.04"],
-      ["install-lifecycle-windows-x64", ["self-hosted", "lando-virt", "Windows", "X64"]],
     ]);
     for (const [, job] of jobs) {
       expect(

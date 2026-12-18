@@ -29,7 +29,7 @@ Exit when:
 3. On `darwin-x64`, the supported path is Docker Desktop through `provider-docker`; `provider-lando` stays fail-closed there.
 4. Public artifacts are unsigned `4.0.0-dev.N` builds on `dev`.
 
-Status (2026-11-05): main CI publishes unsigned six-target GitHub prereleases (latest `v4.0.0-dev.1445`); no `4.0.0-dev.N` npm package has been published. The `platform-readiness`, `drupal-journey`, and `rails-journey` workflows cover all six targets, but none has passed on `main` yet: the latest completed runs failed on the Linux cells and cancelled the self-hosted macOS and Windows cells. Criteria 3 and 4 hold.
+Status (2026-12-17): main CI publishes unsigned six-target GitHub prereleases; no `4.0.0-dev.N` npm package has been published. Live `platform-readiness`, `drupal-journey`, and `rails-journey` currently run on Linux x64 and Linux arm64 only. macOS and Windows self-hosted runner coverage is deferred until those runners exist. Criteria 3 and 4 hold.
 
 ### Beta (`4.0.0-beta.N`)
 

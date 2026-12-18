@@ -1175,21 +1175,13 @@ Compile smoke and relocated-binary smoke do not satisfy live `lando setup` or `l
 
 The workflow is `.github/workflows/platform-readiness.yml`.
 
-`platform-readiness` runs on a schedule from `main`, never on pull requests. Maintainers can manually dispatch it from any branch in this repository to check readiness before merging. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`.
+`platform-readiness` runs on a schedule from `main`, never on pull requests. Maintainers can manually dispatch it from any branch in this repository to check readiness before merging. Live readiness currently runs on Linux x64 and Linux arm64 only. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
 Linux current-commit assemble uses the containerized [source-build prerequisites](#build-a-linux-runtime-bundle) described above.
 
 Current-commit assembly (`scripts/assemble-runtime-bundle.ts`) downloads each pinned component through `fetchOverHttps` in `scripts/runtime-bundle-fetch.ts`. A network failure, a body-read failure, or an HTTP 429/5xx gets four attempts with 250, 500, and 1000 ms delays between them. Any other HTTP failure (404, 403, and so on) fails on the first attempt. After the final transport or body-read failure, the error includes the pinned URL and underlying error message. A SHA-256 mismatch fails closed and is not retried.
 
 This is separate from the product setup downloader that `lando setup` uses against the published manifest; that has its own cache, offline, and retry behavior. When assembly fails after exhausting retries, inspect the named component artifact upstream and the runner's connectivity. Do not change a pin just to make the job pass.
-
-On scheduled and manual runs, the macOS and Windows cells use self-hosted labels `[self-hosted, lando-virt, <OS>, <ARCH>]`. Dispatch only branches whose code you trust to run on those hosts. A missing runner is a job error, not a skip.
-
-darwin-x64 already has Docker installed on the runner. The job must not install Docker Desktop. Use `--provider=docker` on that cell.
-
-windows-x64 requires Hyper-V and WSL2. The live path does not structured-skip when those are missing.
-
-windows-arm64 assembles the current-commit `win32-arm64` runtime bundle. Missing `lando-virt` runners still fail the job rather than skip.
 
 The doctor gate is `scripts/platform-readiness-doctor.ts`, not jq. Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_ROOT` for that run.
 
@@ -1203,11 +1195,9 @@ The live Drupal recipe path is a separate gate from compile smoke and from linux
 
 The workflow is `.github/workflows/drupal-journey.yml`. The gate script is `scripts/drupal-journey.ts`.
 
-The live path is `lando init --recipe drupal`, `lando start` (first start scaffolds Drupal and Drush), and `lando info`. It checks `lando drush --version` and `lando dr --version`, installs a site with `lando drush site:install` against MariaDB, checks that `lando drush status --field=uri` is one of the app URLs `lando info` lists, runs `lando dr cache:rebuild` on the installed site, then runs `lando destroy -y`. It runs on all six compile targets.
+The live path is `lando init --recipe drupal`, `lando start` (first start scaffolds Drupal and Drush), and `lando info`. It checks `lando drush --version` and `lando dr --version`, installs a site with `lando drush site:install` against MariaDB, checks that `lando drush status --field=uri` is one of the app URLs `lando info` lists, runs `lando dr cache:rebuild` on the installed site, then runs `lando destroy -y`. Live journey checks currently run on Linux x64 and Linux arm64 only. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
-The journey runs on its schedule and manual dispatch, not on pull requests. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Darwin and Windows use self-hosted labels `[self-hosted, lando-virt, <OS>, <ARCH>]`, restricted to `main`. A missing runner is a job error, not a skip.
-
-darwin-x64 uses `--provider=docker`. The job must not install Docker Desktop. Other cells use the default provider `lando`.
+The journey runs on its schedule and manual dispatch, not on pull requests. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`.
 
 Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_ROOT` for that run. Timeout is 90 minutes. The path is Composer-heavy.
 
@@ -1217,17 +1207,15 @@ The live Rails recipe path is a separate gate from compile smoke and from linux-
 
 The workflow is `.github/workflows/rails-journey.yml`. The gate script is `scripts/rails-journey.ts`.
 
-The live path is `lando init --recipe rails`, `lando start`, `lando info`, README tooling (`lando rails` / `lando bundle`), then `lando destroy -y`. It runs on all six compile targets.
+The live path is `lando init --recipe rails`, `lando start`, `lando info`, README tooling (`lando rails` / `lando bundle`), then `lando destroy -y`. Live journey checks currently run on Linux x64 and Linux arm64 only. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
-The journey runs on its schedule and manual dispatch, not on pull requests. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Darwin and Windows use self-hosted labels `[self-hosted, lando-virt, <OS>, <ARCH>]`, restricted to `main`. A missing runner is a job error, not a skip.
-
-darwin-x64 uses `--provider=docker`. The job must not install Docker Desktop. Other cells use the default provider `lando`.
+The journey runs on its schedule and manual dispatch, not on pull requests. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`.
 
 Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_ROOT` for that run. Timeout is 90 minutes. The path is not Composer-heavy.
 
 ## Install, use, and uninstall on compatibility hosts
 
-The scheduled/manual `install-lifecycle` workflow runs one lifecycle on Ubuntu 24.04 and one on `[self-hosted, lando-virt, Windows, X64]`. Both accept only `main`. Windows needs a dedicated fresh WSL-capable runner with no existing `podman-lando` machine; missing virtualization is a failure, not a skip.
+The scheduled/manual `install-lifecycle` workflow runs one lifecycle on Ubuntu 24.04 (`linux-x64`). It accepts only `main`. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
 The scenario installs the current compiled payload outside the checkout through the real installer, checks checksum and installer ownership, runs setup, starts nginx, checks its HTTP response through `lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies removal of the executable, install record, runtime directory, and Windows machine registration. Each run uploads its JSON evidence, including failures.
 
@@ -1237,13 +1225,13 @@ Do not run this purge scenario on a workstation or shared runtime. Isolated Land
 
 ## Platform acceptance
 
-Compile smoke is not acceptance. Each of these workflows covers all six compile targets:
+Compile smoke is not acceptance. Live readiness and journey checks currently run on Linux x64 and Linux arm64 only:
 
 - Live `lando setup` and `lando doctor` run in `platform-readiness`.
 - The Drupal canonical journey runs in `drupal-journey`.
 - The Rails canonical journey runs in `rails-journey`.
 
-Darwin and Windows cells use self-hosted `lando-virt` jobs, where a missing runner is an error, not a skip. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64. The weekly provider matrix owns cross-engine acceptance coverage.
+macOS and Windows self-hosted runner coverage is deferred until those runners exist. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64. The weekly provider matrix owns cross-engine acceptance coverage.
 
 ## Docs build
 
@@ -1272,7 +1260,7 @@ Protect `main` in GitHub with required status checks enabled. Require this singl
 
 When adopting this workflow, replace any previous per-job required status checks with `ci` in the repository's branch protection or ruleset. Workflow edits do not change GitHub settings. The old summary jobs no longer report checks.
 
-The final `ci` job skips draft PRs and cancelled workflows. Otherwise it requires successful selection and every selected gate. Any other result fails `ci`, including a failure, a cancellation, an unexpected skip, or GitHub's undocumented `abandoned` result for a job whose runner was lost. The gate prints one `<job>: <result>` line per unsuccessful job. Only policy-excluded jobs may be skipped. The dependency-audit workflow and scheduled self-hosted evidence workflows are not PR merge gates.
+The final `ci` job skips draft PRs and cancelled workflows. Otherwise it requires successful selection and every selected gate. Any other result fails `ci`, including a failure, a cancellation, an unexpected skip, or GitHub's undocumented `abandoned` result for a job whose runner was lost. The gate prints one `<job>: <result>` line per unsuccessful job. Only policy-excluded jobs may be skipped. The dependency-audit workflow and scheduled evidence workflows are not PR merge gates.
 
 If GitHub loses a runner before it starts any steps and the only failure is the final `ci` validator reporting that loss, CI automatically reruns the failed jobs once. The `report-failure` job's result never counts: a failure to file the issue does not block that rerun. An independent failure, a timeout after a step starts, or a later attempt does not trigger another automatic rerun. This behavior only takes effect once the retry workflow is on `main`, because GitHub runs `workflow_run` workflows from the default branch.
 
