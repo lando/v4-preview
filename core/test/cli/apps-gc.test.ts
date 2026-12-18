@@ -11,7 +11,7 @@ import { InteractionService, PathsService, RuntimeProviderRegistry } from "@land
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { appsGcConfirmation, appsGcSpec, runAppsGcCommand } from "../../src/cli/command-specs/apps";
-import { renderAppsGcReport } from "../../src/cli/commands/apps-gc";
+import { buildAppsGcDocument, renderAppsGcReport } from "../../src/cli/commands/apps-gc";
 import { makeTestInteractionService } from "../../src/testing/interaction";
 import { makeTestRuntime } from "../../src/testing/test-runtime";
 
@@ -378,4 +378,7 @@ test("GC lists orphaned data roots with their approve command and skipped orphan
   expect(output).toContain(`lando apps:gc --prune --approve ${approval}`);
   expect(output).toContain("Orphan scans:");
   expect(output).toContain("engine-not-local");
+  const document = buildAppsGcDocument({ ...withOrphan, candidates: [] });
+  expect(document.nextSteps).toEqual([`lando apps:gc --prune --approve ${approval}`]);
+  expect(document.nextSteps).not.toContain("lando apps:gc --prune --volumes");
 });

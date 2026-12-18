@@ -174,8 +174,10 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
     ? report.orphanedDataRoots.length === 0
       ? undefined
       : ["lando apps:gc --prune --approve <token>"]
-    : report.candidates.length === 0 && report.orphanedDataRoots.length === 0
-      ? undefined
+    : report.candidates.length === 0
+      ? report.orphanedDataRoots.length === 0
+        ? undefined
+        : report.orphanedDataRoots.map((row) => row.approveCommand)
       : report.candidates.some((root) => !root.fileSyncCopiesRemovable)
         ? ["lando apps:gc --prune"]
         : ["lando apps:gc --prune", "lando apps:gc --prune --volumes"];
