@@ -3,10 +3,12 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, FileSyncSessionRef, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Option } from "effect";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 import { openJournal, readJournal } from "../../src/operations/accelerated-start-journal.ts";
 import { destroyAppAtRoot, destroyAppForTarget } from "../../src/operations/destroy.ts";
+import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { resolveTeardownEvidence } from "../../src/providers/applied-state-resolution.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -261,3 +263,82 @@ test.each(stoppedProviderFixtures)(
     expect(actions).toEqual([]);
   },
 );
+
+test("owned-resource cleanup names no command when the owning runtime stays idle", async () => {
+  const hints = {
+    appRoot: plan.root,
+    ownerKey: appIdentityKey("owner", plan.root),
+    providerId: plan.provider,
+    appIds: [plan.id],
+  };
+  const provider = {
+    ...TestRuntimeProvider,
+    id: "lando",
+    isAvailable: Effect.succeed(true),
+    getStatus: Effect.succeed({ state: "idle" as const }),
+    cleanupOwnedResources: () => Effect.die("cleanup must not run while the owning runtime is idle"),
+  };
+  const error = await Effect.runPromise(
+    prepareOwnedResourceCleanupFrom(
+      [hints],
+      plan.root,
+      { volumes: false },
+      { owner: { kind: "user", id: plan.id }, rootExists: true },
+    ).pipe(
+      Effect.provide(
+        Layer.succeed(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) }),
+        ),
+      ),
+      Effect.flip,
+    ),
+  );
+  expect(error).toMatchObject({
+    _tag: "ProviderUnavailableError",
+    operation: "cleanupOwnedResources",
+    remediation:
+      "Inspect the runtime readiness failure with `lando doctor`, then run the same command again.",
+  });
+});
+
+test("destroy at root with a provider that stays idle names no command in its remediation", async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), "lando-idle-teardown-")));
+  try {
+    const root = AbsolutePath.make(join(base, "removed-app"));
+    const applied = appliedPlanRecord({
+      ...plan,
+      root,
+      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    });
+    let preparations = 0;
+    const harness = makeHarness({
+      plannedApp: { ...applied, events: {} },
+      appliedPlans: [applied],
+      providerOverrides: {
+        getStatus: Effect.succeed({ state: "idle" as const }),
+        ensureReady: Effect.sync(() => {
+          preparations += 1;
+        }),
+      },
+    });
+    const result = await Effect.runPromise(
+      destroyAppAtRoot(root, { yes: true }, "lando apps:gc --prune").pipe(
+        Effect.provide(harness.layer),
+        Effect.provide(BunFileSystem.layer),
+        Effect.result,
+      ),
+    );
+    expect(preparations).toBe(1);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ProviderUnavailableError",
+        remediation: "Repair the owning runtime provider, then run the same command again.",
+      },
+    });
+    if (result._tag === "Failure") expect(result.failure.remediation).not.toContain("destroy");
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

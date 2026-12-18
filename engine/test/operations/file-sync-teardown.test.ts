@@ -9,10 +9,13 @@ import {
   PortablePath,
   ServiceName,
 } from "@lando/sdk/schema";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestFileSyncEngine } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
+import { prepareDestroyFileSync } from "../../src/operations/destroy-file-sync.ts";
 import { hasStopFileSyncCoverage, terminateFileSyncSessions } from "../../src/operations/file-sync.ts";
 import { provideFileSyncEngine } from "../file-sync-engine.ts";
+import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const app: AppRef = {
   kind: "user",
@@ -137,5 +140,26 @@ describe("file-sync teardown", () => {
     );
     expect(error._tag).toBe("FileSyncStopError");
     expect(calls).toEqual([]);
+  });
+});
+
+test("unknown applied file sync state reports a command-neutral remediation", async () => {
+  const harness = makeHarness({
+    providerOverrides: {
+      inspectAppliedFileSync: () => Effect.succeed({ status: "unknown" as const }),
+    },
+  });
+  const error = await Effect.runPromise(
+    Effect.gen(function* () {
+      const provider = yield* (yield* RuntimeProviderRegistry).select(plan);
+      return yield* prepareDestroyFileSync(
+        { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+        provider,
+      );
+    }).pipe(Effect.provide(harness.layer), Effect.flip),
+  );
+  expect(error).toMatchObject({
+    _tag: "FileSyncStopError",
+    remediation: "Repair the file sync sessions and provider cleanup hooks, then run the same command again.",
   });
 });

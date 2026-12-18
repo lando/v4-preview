@@ -208,7 +208,7 @@ const scratchRemediationFor = (operation: string): string => {
       return "Pass a valid scratch id and tool command after `--`, e.g. `lando run -- composer install`.";
     case "destroy":
     case "cleanup":
-      return "Repair the failed provider or filesystem operation, then retry scratch destroy.";
+      return "Repair the failed provider or filesystem operation, then run the same command again.";
     default:
       return `Resolve the scratch "${operation}" failure, then retry the scratch command.`;
   }
@@ -241,7 +241,7 @@ export const decodeScratchPlan = (raw: unknown): AppPlanBase => {
         "planCache",
         "Unable to migrate the saved scratch plan's mount layout.",
         undefined,
-        "Recover the saved scratch plan before retrying teardown.",
+        "Recover the saved scratch plan, then run the same command again.",
       );
     return migrated;
   }

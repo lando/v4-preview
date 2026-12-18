@@ -266,7 +266,7 @@ export const makeScratchReaper = Effect.gen(function* () {
               operation: "cleanup",
               message: `Unable to remove scratch root ${input.instanceRoot}.`,
               cause,
-              remediation: `Remove ${input.instanceRoot} manually or fix directory permissions, then retry destroy.`,
+              remediation: `Remove ${input.instanceRoot} manually or fix directory permissions, then run the same command again.`,
             }),
         });
         yield* registry.remove(input.id);
@@ -297,7 +297,7 @@ export const makeScratchReaper = Effect.gen(function* () {
             cause,
             remediation:
               causeRemediation(cause) ??
-              "Repair the failed provider, snapshot, or route operation and retry scratch destroy.",
+              "Repair the failed provider, snapshot, or route operation, then run the same command again.",
           }),
     ),
   );

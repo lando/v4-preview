@@ -225,7 +225,8 @@ export const preflightStopApp = Effect.fnUntraced(function* (
           appliedFileSync.status === "unknown"
             ? "Previous file sync state could not be verified; stopping may leave unsynchronized changes."
             : "An accelerated mount has no matching active file sync session.",
-        remediation: "Inspect and repair the file sync session and provider state, then retry stop.",
+        remediation:
+          "Inspect and repair the file sync session and provider state, then run the same command again.",
       }),
     );
   }

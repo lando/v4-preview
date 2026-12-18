@@ -64,16 +64,16 @@ test.each(["idle", "unknown"] as const)(
       failure: {
         _tag: "ProviderUnavailableError",
         operation: state === "idle" ? "ensureReady" : "getStatus",
+        ...(state === "idle"
+          ? { remediation: "Repair the owning runtime provider, then run the same command again." }
+          : {}),
       },
     });
     expect(preparations).toBe(1);
   },
 );
 
-test.each([
-  { command: undefined, retry: "retry destroy" },
-  { command: "storage:prune", retry: "retry storage:prune" },
-])("an unavailable owner is refused without preparation and names $retry", async ({ command, retry }) => {
+test("an unavailable owner is refused without preparation and names no command", async () => {
   let preparations = 0;
   const provider = {
     ...TestRuntimeProvider,
@@ -82,10 +82,14 @@ test.each([
       preparations++;
     }),
   };
-  const result = await Effect.runPromise(prepareTeardownOwners([provider], command).pipe(Effect.result));
+  const result = await Effect.runPromise(prepareTeardownOwners([provider]).pipe(Effect.result));
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "ProviderUnavailableError", remediation: expect.stringContaining(retry) },
+    failure: {
+      _tag: "ProviderUnavailableError",
+      operation: "getStatus",
+      remediation: "Restore the owning runtime provider, then run the same command again.",
+    },
   });
   expect(preparations).toBe(0);
 });

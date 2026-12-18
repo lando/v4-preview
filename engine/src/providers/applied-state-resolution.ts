@@ -448,7 +448,8 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
               providerId: hints.providerId,
               operation: "resource-ownership",
               message: "Owned resource cleanup requires an available, cleanup-capable provider.",
-              remediation: "Restore the provider runtime and cleanup capability, then retry teardown.",
+              remediation:
+                "Restore the provider runtime and cleanup capability, then run the same command again.",
             }),
           );
       }

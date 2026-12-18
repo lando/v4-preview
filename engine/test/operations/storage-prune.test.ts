@@ -669,7 +669,7 @@ test.each(["interactive preview", "execution"] as const)(
   },
 );
 
-test("an owner that stays idle after preparation fails with a prune retry", async () => {
+test("an owner that stays idle after preparation fails with command-neutral remediation", async () => {
   const provider = resetProvider();
   const owner: RuntimeProviderShape = {
     ...provider,
@@ -684,9 +684,10 @@ test("an owner that stays idle after preparation fails with a prune retry", asyn
   });
   await f.seedUnheld();
   const before = await f.generation(queueStore);
-  expect(await Effect.runPromise(Effect.flip(f.prune()))).toMatchObject({
+  const failure = await Effect.runPromise(Effect.flip(f.prune()));
+  expect(failure).toMatchObject({
     _tag: "ProviderUnavailableError",
-    remediation: expect.stringContaining("retry storage:prune"),
+    remediation: expect.stringContaining("run the same command again"),
   });
   expect(await f.generation(queueStore)).toBe(before);
 });

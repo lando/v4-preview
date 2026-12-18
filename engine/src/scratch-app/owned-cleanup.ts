@@ -21,7 +21,7 @@ const scratchCleanupError = (cause: unknown): ScratchAppError =>
         message: "Unable to retire scratch ownership or volume initialization records.",
         cause,
         remediation:
-          causeRemediation(cause) ?? "Repair the provider or volume state, then retry scratch destroy.",
+          causeRemediation(cause) ?? "Repair the provider or volume state, then run the same command again.",
       });
 
 // Shared caches outlive the scratch, so only its inventory member goes.

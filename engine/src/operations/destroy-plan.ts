@@ -137,7 +137,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
           engineId: first.pending?.engineId ?? "unavailable",
           sessionRef: first.pending?.appId ?? first.app.id,
           message: "Retained sync state cannot be matched to a readable app plan for safe destroy.",
-          remediation: "Restore the matching Landofile and retry destroy.",
+          remediation: "Restore the matching Landofile, then run the same command again.",
         }),
       );
     }
@@ -174,7 +174,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
         reason: "mismatch",
         detail: "app-ref",
         message: "The ownership inventory has no recorded app identity.",
-        remediation: "Repair the provider ownership inventory before retrying destroy.",
+        remediation: "Repair the provider ownership inventory, then run the same command again.",
       }),
     );
   return {
