@@ -1064,7 +1064,7 @@ If purge fails or verification cannot confirm cleanup, the runner exits nonzero 
 LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directory>
 ```
 
-Use the same `LANDO_SCENARIO_E2E_BINARY` if the original run did not use `core/dist/lando`. On `SIGINT` or `SIGTERM`, the runner forwards the signal, reaps the child, and attempts retirement before exiting with status 130 or 143, respectively. `SIGKILL` cannot be handled and can prevent cleanup.
+Use the same `LANDO_SCENARIO_E2E_BINARY` if the original run did not use `core/dist/lando`. The runner marks each directory it allocates, and `retire` fails closed for an empty argument, a filesystem or home directory, the current directory or an ancestor, a Git repository or worktree, a directory without a recognized Lando root or valid marker, or a directory containing unexpected entries beside the roots. On `SIGINT` or `SIGTERM`, the runner forwards the signal, reaps the child, and attempts retirement before exiting with status 130 or 143, respectively. `SIGKILL` cannot be handled and can prevent cleanup.
 
 Run the whole subset locally, or add `--shard=1/3` to run the first CI shard:
 

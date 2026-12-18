@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { type ScenarioContext, ScenarioContextFactory } from "@lando/core/testing";
 import {
   TEMP_PODMAN_ROOT_SETUP_ARGS,
+  markTempRootDirectory,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
@@ -114,6 +115,7 @@ for (const target of [
       }
       const endpoint = socket.replace(/^unix:\/\//u, "");
       const directory = await mkdtemp(join(tmpdir(), "ldr-refused-"));
+      await markTempRootDirectory(directory);
       const env = {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
         ...tempPodmanRootEnv(directory, endpoint),

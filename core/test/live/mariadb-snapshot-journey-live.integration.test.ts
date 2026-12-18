@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
+import { markTempRootDirectory, retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { databaseTransferFixture } from "./database-transfer-fixture.ts";
@@ -47,6 +47,7 @@ for (const provider of providers) {
     async () => {
       if (provider.socketPath === undefined) throw new Error(`A live ${provider.id} socket is required.`);
       const directory = await mkdtemp(join(tmpdir(), `lando-mariadb-journey-${provider.id}-`));
+      await markTempRootDirectory(directory);
       const env = {
         ...process.env,
         LANDO_USER_CONF_ROOT: join(directory, "config"),
