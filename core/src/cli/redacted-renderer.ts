@@ -61,7 +61,12 @@ export const withRedactedRenderer = Effect.fnUntraced(function* <A, E, R>(
         document: (doc, docOptions) =>
           (docOptions?.channel === "stderr" ? stderr.flush : stdout.flush).pipe(
             Effect.andThen(
-              renderer.output.document(redactUiDocument(doc, redactor.redactString), docOptions),
+              renderer.output.document(
+                redactUiDocument(doc, redactor.redactString),
+                docOptions?.plain === undefined
+                  ? docOptions
+                  : { ...docOptions, plain: redactor.redactString(docOptions.plain) },
+              ),
             ),
           ),
       },

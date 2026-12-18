@@ -1,5 +1,5 @@
 import { uiVerdict } from "@lando/sdk/ui";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../ui-render";
 import type { PluginPublishResult } from "./plugin-publish";
 
 export const renderPluginPublishResult = (result: PluginPublishResult, ctx?: RenderContext): string => {

@@ -38,7 +38,11 @@ export class Renderer extends Context.Service<
       readonly stderr: (chunk: string | Uint8Array) => Effect.Effect<void>;
       readonly document: (
         doc: UiDocument,
-        options?: { readonly channel?: "stdout" | "stderr"; readonly leadingNewline?: boolean },
+        options?: {
+          readonly channel?: "stdout" | "stderr";
+          readonly leadingNewline?: boolean;
+          readonly plain?: string;
+        },
       ) => Effect.Effect<void>;
     };
   }

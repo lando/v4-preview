@@ -2,9 +2,9 @@ import type { CommandLoadError } from "@lando/engine/cache/command-index";
 import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import type { UiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { isToolingDiagnostic } from "./tooling-unavailable";
+import type { UiDocumentResult } from "./ui-render";
 
 /**
  * Human text for structured diagnostics, redacted one component at a time.
@@ -25,14 +25,6 @@ export type RedactComponent = (component: string) => string;
 export interface DiagnosticReport {
   readonly _tag: "DiagnosticReport";
   readonly compose: (redact: RedactComponent) => string;
-}
-
-/** A declarative UI document the terminal boundary paints through `Renderer.output.document`. */
-export interface UiDocumentResult {
-  readonly _tag: "UiDocument";
-  readonly doc: UiDocument;
-  readonly plain?: string | (() => string);
-  readonly leadingNewline?: boolean;
 }
 
 /** A human result render: free text the boundary rescans, a diagnostic report, or a UI document. */

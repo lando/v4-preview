@@ -10,7 +10,6 @@ import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiSection } from "@lando/s
 import { Effect, Schema } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { confirmThroughInteraction } from "../require-confirmation";
 import { TemplateSourceError, TemplateTargetError, checkOutput, publish } from "../templates/files";
 import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
@@ -27,6 +26,7 @@ import {
   readTemplateAnswers,
 } from "../templates/questions";
 import { loadReviewedIndex } from "../templates/reviewed-index";
+import { type RenderContext, renderUiResult } from "../ui-render";
 
 const DescribedGitQuestion = GitTemplateQuestion.mapFields((fields) => ({
   ...fields,

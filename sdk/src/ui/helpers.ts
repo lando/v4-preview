@@ -133,7 +133,7 @@ const redactBlock = (block: UiBlock, redact: (text: string) => string): UiBlock 
       return {
         _tag: "code",
         content: redact(block.content),
-        ...(block.language === undefined ? {} : { language: block.language }),
+        ...(block.language === undefined ? {} : { language: redact(block.language) }),
       };
     case "diff":
       return {

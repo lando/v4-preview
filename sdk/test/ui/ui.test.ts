@@ -69,6 +69,8 @@ describe("@lando/sdk/ui", () => {
     });
 
     expect(Schema.is(UiDocument)(doc)).toBe(true);
+    const encoded = Schema.encodeSync(UiDocument)(doc);
+    expect(Schema.decodeUnknownSync(UiDocument)(encoded)).toEqual(doc);
     const expanded = expandUiNextCommands(doc);
     expect(expanded.nextSteps).toEqual(["lando check", "lando info", "lando logs"]);
     expect(expanded.nextCommands).toBeUndefined();
@@ -100,7 +102,7 @@ describe("@lando/sdk/ui", () => {
         uiKv([{ label: "kv SECRET", value: "kvv SECRET", detail: "kvd SECRET", remedy: "kvr SECRET" }]),
         uiList(["list SECRET", { text: "objl SECRET", detail: "ld SECRET", remedy: "lr SECRET" }]),
         uiText("text SECRET", { dim: true }),
-        uiCode("code SECRET", { language: "yaml" }),
+        uiCode("code SECRET", { language: "yaml-SECRET" }),
         uiDiff(
           [
             {

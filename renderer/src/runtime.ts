@@ -128,9 +128,15 @@ const makeOutputChannel = (io: RendererIO) => {
     stderr,
     document: (
       doc: UiDocument,
-      options?: { readonly channel?: "stdout" | "stderr"; readonly leadingNewline?: boolean },
+      options?: {
+        readonly channel?: "stdout" | "stderr";
+        readonly leadingNewline?: boolean;
+        readonly plain?: string;
+      },
     ): Effect.Effect<void> => {
-      const rendered = `${formatPlainDocument(doc)}\n`;
+      const body = options?.plain ?? formatPlainDocument(doc);
+      if (body.length === 0) return Effect.void;
+      const rendered = body.endsWith("\n") ? body : `${body}\n`;
       return options?.channel === "stderr" ? stderr(rendered) : stdout(rendered);
     },
   };

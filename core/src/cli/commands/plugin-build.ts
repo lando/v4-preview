@@ -14,7 +14,7 @@ import { uiVerdict } from "@lando/sdk/ui";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Schema } from "effect";
 import { preparePluginAuthoring } from "../../plugins/authoring-kit";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../ui-render";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { PluginBuildMixedTreeError, assertNoMixedTrees } from "./plugin-build-files";

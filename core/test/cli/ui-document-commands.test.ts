@@ -795,4 +795,31 @@ describe("Renderer.output.document before-paint redaction for plugin commands", 
     expect(stripAnsi(output)).toContain("[redacted]");
     assertUnifiedRail(output.trimEnd(), 80);
   });
+
+  test("redacts explicit options.plain fallback on undecorated streams", async () => {
+    const io = createBufferedRendererIO({
+      isTTY: false,
+      stdoutIsTTY: false,
+      colorMode: "auto",
+    });
+    const secret = "super-secret-plain-token-456";
+    const doc = uiDocument({ title: "Job list", tone: "ok" });
+
+    await Effect.runPromise(
+      withRedactedRenderer(
+        Effect.flatMap(Renderer, (svc) => svc.output.document(doc, { plain: `job line ${secret}` })),
+        { redactionTokens: [secret] },
+      ).pipe(
+        Effect.provide(landoRenderer.makeService(io)),
+        Effect.provideService(CliInvocation, {
+          cwd: "/tmp",
+          env: {},
+          io,
+          setExitCode: () => undefined,
+        }),
+      ),
+    );
+
+    expect(io.stdout()).toBe("job line [redacted]\n");
+  });
 });

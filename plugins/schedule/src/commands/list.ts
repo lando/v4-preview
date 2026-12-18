@@ -143,6 +143,34 @@ const lastOutputSnippet = (
   return stdout.length > 0 ? { stream: "stdout", lines: stdout } : undefined;
 };
 
+const lastRunText = (job: ScheduleListedJob): string => {
+  const summary = lastRunSummary(job);
+  return summary === undefined ? "" : `  last=${summary}`;
+};
+
+const jobLine = (job: ScheduleListedJob): string => {
+  const next = job.nextRun === undefined ? "unknown" : job.nextRun;
+  const user = job.user === undefined ? "" : `  user=${job.user}`;
+  const overlap = job.overlap === "allow" ? "  overlap=allow" : "";
+  const exit = job.scheduler.exitCode === undefined ? "" : `(${job.scheduler.exitCode})`;
+  const running = job.running === undefined ? "" : `  running=${job.running.length}`;
+  const skipped = job.skipped === undefined ? "" : `  skipped=${job.skipped.count}`;
+  const pending = job.applied === "pending-restart" ? "  pending-restart" : "";
+  return `${job.service}.${job.name}  ${job.every}  next=${next}  tz=${job.timezone}${user}${overlap}  sidecar=${job.sidecar}  scheduler=${job.scheduler.state}${exit}${running}${lastRunText(job)}${skipped}${pending}`;
+};
+
+const lastOutputLines = (job: ScheduleListedJob): ReadonlyArray<string> => {
+  const snippet = lastOutputSnippet(job);
+  return snippet === undefined
+    ? []
+    : [`    last ${snippet.stream} lines:`, ...snippet.lines.map((line) => `    | ${line}`)];
+};
+
+const renderPlainScheduleList = (result: ScheduleListResult): string =>
+  result.jobs.length === 0
+    ? "No scheduled jobs."
+    : result.jobs.map((job) => [jobLine(job), ...lastOutputLines(job)].join("\n")).join("\n");
+
 export const buildScheduleListDocument = (result: ScheduleListResult): UiDocument => {
   if (result.jobs.length === 0) {
     return uiDocument({
@@ -160,6 +188,7 @@ export const buildScheduleListDocument = (result: ScheduleListResult): UiDocumen
     return [
       `${job.service}.${job.name}`,
       job.every,
+      job.sidecar,
       { text: status, tone: tones[index] ?? "info", glyph: true },
       job.nextRun ?? "unknown",
       lastRunSummary(job) ?? { text: "—", muted: true },
@@ -205,7 +234,7 @@ export const buildScheduleListDocument = (result: ScheduleListResult): UiDocumen
   return uiDocument({
     title: "Scheduled jobs",
     tone: worstUiTone(tones),
-    blocks: [uiTable(["JOB", "EVERY", "STATUS", "NEXT RUN", "LAST RUN"], tableRows)],
+    blocks: [uiTable(["JOB", "EVERY", "SIDECAR", "STATUS", "NEXT RUN", "LAST RUN"], tableRows)],
     ...(sections.length === 0 ? {} : { sections }),
     footer: `${result.jobs.length} ${result.jobs.length === 1 ? "job" : "jobs"}`,
   });
@@ -253,6 +282,8 @@ export const spec = {
   }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;
-    yield* renderer.output.document(buildScheduleListDocument(result));
+    yield* renderer.output.document(buildScheduleListDocument(result), {
+      plain: renderPlainScheduleList(result),
+    });
   }),
 } as const satisfies ExecutableCommandSpec<ScheduleListResult>;

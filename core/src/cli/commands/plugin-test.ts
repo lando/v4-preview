@@ -4,7 +4,7 @@ import { PluginManifestError } from "@lando/sdk/errors";
 import { uiVerdict } from "@lando/sdk/ui";
 import { DateTime, Effect, Schema } from "effect";
 import { preparePluginAuthoring } from "../../plugins/authoring-kit";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../ui-render";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { resolvePluginPackageRoot } from "./plugin-package-root";

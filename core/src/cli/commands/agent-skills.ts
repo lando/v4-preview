@@ -14,7 +14,7 @@ import type { ManagedFileAction } from "@lando/sdk/schema";
 import { ManagedFileService } from "@lando/sdk/services";
 import { type UiDiffEntry, type UiTone, uiDiff, uiDocument, uiKv, worstUiTone } from "@lando/sdk/ui";
 import { Effect } from "effect";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../ui-render";
 
 export {
   AgentSkillsFileResultSchema,

@@ -22,7 +22,6 @@ import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
 import { isMachineResultFormat } from "../format-flags";
-import { uiDocumentResult } from "../renderer-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
@@ -48,6 +47,7 @@ import {
   templateUsageError,
 } from "../templates/questions";
 import { loadReviewedIndex } from "../templates/reviewed-index";
+import { uiDocumentResult } from "../ui-render";
 
 const identity = {
   id: Schema.String,

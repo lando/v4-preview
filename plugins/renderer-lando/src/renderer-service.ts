@@ -76,7 +76,11 @@ export const makeLandoService = (
           stderr: writeStderr,
           document: (
             doc: UiDocument,
-            options?: { readonly channel?: "stdout" | "stderr"; readonly leadingNewline?: boolean },
+            options?: {
+              readonly channel?: "stdout" | "stderr";
+              readonly leadingNewline?: boolean;
+              readonly plain?: string;
+            },
           ) => {
             const channel = options?.channel ?? "stdout";
             const targetIsTTY = channel === "stderr" ? io.isTTY === true : io.stdoutIsTTY === true;
@@ -88,8 +92,9 @@ export const makeLandoService = (
                   hyperlinks: targetIsTTY && io.colorMode !== "never",
                   ...(columns === undefined ? {} : { columns }),
                 })}`
-              : formatPlainDocument(doc);
-            const chunk = `${body}\n`;
+              : (options?.plain ?? formatPlainDocument(doc));
+            if (body.length === 0) return Effect.void;
+            const chunk = body.endsWith("\n") ? body : `${body}\n`;
             return channel === "stderr" ? writeStderr(chunk) : writeStdout(chunk);
           },
         },

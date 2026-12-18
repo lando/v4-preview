@@ -188,6 +188,18 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
               { isTTY, stdoutIsTTY, docStdout },
             );
           }
+          if (!stdoutIsTTY) {
+            const beforePlainDoc = stdout;
+            yield* renderer.output.document(uiDocument({ title: "Contract surface", tone: "ok" }), {
+              plain: "contract-plain-fallback",
+            });
+            const plainDocStdout = stdout.slice(beforePlainDoc.length);
+            yield* requireContract(
+              plainDocStdout === "contract-plain-fallback\n",
+              "undecorated output.document honors explicit plain fallback",
+              { isTTY, stdoutIsTTY, colorMode, plainDocStdout },
+            );
+          }
         }),
       );
     }

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { buildInspectionDocument } from "./render.ts";
+import { buildInspectionDocument, renderInspection } from "./render.ts";
 import { WorkflowInspection } from "./schema.ts";
 
 export const spec = {
@@ -30,6 +30,8 @@ export const spec = {
   completion: () => ({ ok: true, exitCode: 0 }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;
-    yield* renderer.output.document(buildInspectionDocument(result));
+    yield* renderer.output.document(buildInspectionDocument(result), {
+      plain: renderInspection(result),
+    });
   }),
 } as const satisfies ExecutableCommandSpec<WorkflowInspection>;

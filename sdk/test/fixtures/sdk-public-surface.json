@@ -395,7 +395,7 @@
       "capabilities:RendererCapabilities",
       "id:string",
       "message:{ info:(body:string) => Effect.Effect<void,EventError>;warn:(body:string) => Effect.Effect<void,EventError>;error:(body:string,remediation?:string) => Effect.Effect<void,EventError>;}",
-      "output:{ stdout:(chunk:string|Uint8Array) => Effect.Effect<void>;stderr:(chunk:string|Uint8Array) => Effect.Effect<void>;document:(doc:UiDocument,options?:{ channel?:\"stdout\"|\"stderr\";leadingNewline?:boolean }) => Effect.Effect<void>;}"
+      "output:{ stdout:(chunk:string|Uint8Array) => Effect.Effect<void>;stderr:(chunk:string|Uint8Array) => Effect.Effect<void>;document:(doc:UiDocument,options?:{ channel?:\"stdout\"|\"stderr\";leadingNewline?:boolean;plain?:string;}) => Effect.Effect<void>;}"
     ],
     "RouterService": [
       "applyRoutes:(routes:ReadonlyArray<RoutePlan>,owner:AppRouteOwner) => Effect.Effect<ProxyApplyResult,ProxyApplyError>",
