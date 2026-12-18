@@ -26,6 +26,7 @@ import type {
   UiSection,
   UiTableBlock,
   UiTableCell,
+  UiTableColumn,
   UiTextBlock,
   UiTone,
 } from "@lando/sdk/ui";
@@ -297,14 +298,19 @@ const paintCell = (
   return align === "right" ? `${pad}${painted}` : `${painted}${pad}`;
 };
 
+const flattenLineBreaks = (text: string): string => text.replace(/\r\n|\r|\n/gu, " ");
+
 const pushStackedTable = (
   lines: string[],
-  block: UiTableBlock,
+  columns: ReadonlyArray<UiTableColumn>,
   normalizedRows: ReadonlyArray<ReadonlyArray<NormalizedCell>>,
   budget: number,
   ctx: PaintContext,
 ): void => {
-  const fieldLabels = block.columns.slice(1).map((column) => column.label.toLowerCase());
+  const fieldLabels = columns.slice(1).map((column, index) => {
+    const label = column.label.toLowerCase();
+    return label.length > 0 ? label : `column ${index + 2}`;
+  });
   const labelWidth = fieldLabelWidth(fieldLabels, Math.max(1, budget - DETAIL_INDENT));
   normalizedRows.forEach((row, rowIndex) => {
     if (rowIndex > 0) lines.push(bodyLine("", ctx));
@@ -312,11 +318,11 @@ const pushStackedTable = (
     const headStyle = makeSegmentStyle(head, ctx);
     pushWrapped(lines, head.text, budget, 0, 0, each(headStyle), ctx);
     const fields: UiField[] = [];
-    for (let col = 1; col < block.columns.length; col += 1) {
+    for (let col = 1; col < columns.length; col += 1) {
       const cell = row[col];
       if (cell === undefined || cell.text.length === 0) continue;
       fields.push({
-        label: block.columns[col]?.label.toLowerCase() ?? String(col),
+        label: fieldLabels[col - 1] ?? `column ${col + 1}`,
         value: cell.text,
         ...(cell.href === undefined ? {} : { href: cell.href }),
       });
@@ -332,12 +338,17 @@ const pushTableBlock = (lines: string[], block: UiTableBlock, budget: number, ct
     pushWrapped(lines, block.empty ?? "(none)", budget, 0, 0, each(dimText), ctx);
     return;
   }
-  const colCount = block.columns.length;
+  const colCount = Math.max(block.columns.length, ...block.rows.map((row) => row.length));
   if (colCount === 0) return;
 
-  const headerLabels = block.columns.map((column) => column.label.toUpperCase());
+  const columns: ReadonlyArray<UiTableColumn> = Array.from({ length: colCount }, (_, index) => {
+    const column = block.columns[index];
+    return column === undefined ? { label: "" } : { ...column, label: flattenLineBreaks(column.label) };
+  });
+  const headerLabels = columns.map((column) => column.label.toUpperCase());
+  const hasHeader = headerLabels.some((label) => label.length > 0);
   const normalizedRows = block.rows.map((row) =>
-    block.columns.map((_, index) => normalizeTableCell(row[index] ?? "")),
+    columns.map((_, index) => normalizeTableCell(row[index] ?? "")),
   );
   const anyEmbeddedLineBreak = normalizedRows.some((row) => row.some((cell) => hasLineBreak(cell.text)));
   const widths = headerLabels.map((headerLabel, colIndex) =>
@@ -349,19 +360,21 @@ const pushTableBlock = (lines: string[], block: UiTableBlock, budget: number, ct
   const totalWidth = widths.reduce((sum, w) => sum + w, 0) + TABLE_GAP_WIDTH * Math.max(0, colCount - 1);
 
   if (!anyEmbeddedLineBreak && totalWidth <= budget) {
-    const header = block.columns
-      .map((column, index) => {
-        const label = headerLabels[index] ?? "";
-        return index === colCount - 1 && column.align !== "right"
-          ? label
-          : padCell(label, widths[index] ?? 0, column.align);
-      })
-      .join(TABLE_GAP);
-    lines.push(bodyLine(dimText(header), ctx));
+    if (hasHeader) {
+      const header = columns
+        .map((column, index) => {
+          const label = headerLabels[index] ?? "";
+          return index === colCount - 1 && column.align !== "right"
+            ? label
+            : padCell(label, widths[index] ?? 0, column.align);
+        })
+        .join(TABLE_GAP);
+      lines.push(bodyLine(dimText(header), ctx));
+    }
     for (const row of normalizedRows) {
       const rendered = row
         .map((cell, index) =>
-          paintCell(cell, widths[index] ?? 0, block.columns[index]?.align, index === colCount - 1, ctx),
+          paintCell(cell, widths[index] ?? 0, columns[index]?.align, index === colCount - 1, ctx),
         )
         .join(TABLE_GAP);
       lines.push(bodyLine(rendered, ctx));
@@ -373,7 +386,7 @@ const pushTableBlock = (lines: string[], block: UiTableBlock, budget: number, ct
   const prefixWidth =
     colCount > 1 ? widths.slice(0, -1).reduce((sum, w) => sum + w, 0) + TABLE_GAP_WIDTH * (colCount - 1) : 0;
   const lastBudget = budget - prefixWidth;
-  const lastCol = block.columns[colCount - 1];
+  const lastCol = columns[colCount - 1];
   const lastHeaderLabel = headerLabels[colCount - 1] ?? "";
   const minLast = Math.max(displayWidth(lastHeaderLabel), Math.min(MIN_LAST_COLUMN_WIDTH, budget));
   const prefixHasLineBreak = normalizedRows.some((row) =>
@@ -381,18 +394,20 @@ const pushTableBlock = (lines: string[], block: UiTableBlock, budget: number, ct
   );
 
   if (colCount > 1 && !prefixHasLineBreak && lastCol?.align !== "right" && lastBudget >= minLast) {
-    const header = [
-      ...block.columns
-        .slice(0, -1)
-        .map((column, index) => padCell(headerLabels[index] ?? "", widths[index] ?? 0, column.align)),
-      lastHeaderLabel,
-    ].join(TABLE_GAP);
-    lines.push(bodyLine(dimText(header), ctx));
+    if (hasHeader) {
+      const header = [
+        ...columns
+          .slice(0, -1)
+          .map((column, index) => padCell(headerLabels[index] ?? "", widths[index] ?? 0, column.align)),
+        lastHeaderLabel,
+      ].join(TABLE_GAP);
+      lines.push(bodyLine(dimText(header), ctx));
+    }
     const contPad = " ".repeat(prefixWidth);
     for (const row of normalizedRows) {
       const prefix = row
         .slice(0, -1)
-        .map((cell, index) => paintCell(cell, widths[index] ?? 0, block.columns[index]?.align, false, ctx))
+        .map((cell, index) => paintCell(cell, widths[index] ?? 0, columns[index]?.align, false, ctx))
         .join(TABLE_GAP);
       const lastCell = row[colCount - 1] ?? { text: "" };
       const lastStyle = makeSegmentStyle(lastCell, ctx);
@@ -406,7 +421,7 @@ const pushTableBlock = (lines: string[], block: UiTableBlock, budget: number, ct
     return;
   }
 
-  pushStackedTable(lines, block, normalizedRows, budget, ctx);
+  pushStackedTable(lines, columns, normalizedRows, budget, ctx);
 };
 
 const pushKvBlock = (lines: string[], block: UiKvBlock, budget: number, ctx: PaintContext): void => {
@@ -620,7 +635,7 @@ const formatCompactDocument = (doc: UiDocument, options: UiPaintOptions): string
   const blocks = doc.blocks ?? [];
   const nextSteps = doc.nextSteps ?? [];
   const glyph = doc.tone === undefined ? "" : `${toneGlyph(doc.tone)} `;
-  const titleRaw = truncateToWidth(`${glyph}${doc.title}`, Math.max(1, width));
+  const titleRaw = truncateToWidth(`${glyph}${flattenLineBreaks(doc.title)}`, Math.max(1, width));
   const styledTitle =
     doc.tone === undefined
       ? `${options.palette.bold}${titleRaw}${options.palette.reset}`
@@ -632,7 +647,7 @@ const formatCompactDocument = (doc: UiDocument, options: UiPaintOptions): string
       : blocks.length === 0 && nextSteps.length === 0 && doc.footer !== undefined && doc.footer.length > 0
         ? doc.footer
         : undefined;
-  const footerInlined = doc.subtitle === undefined && inlineCandidate !== undefined;
+  let footerInlined = false;
 
   if (
     inlineCandidate !== undefined &&
@@ -640,6 +655,7 @@ const formatCompactDocument = (doc: UiDocument, options: UiPaintOptions): string
     displayWidth(titleRaw) + 2 + displayWidth(inlineCandidate) <= width
   ) {
     lines.push(`${styledTitle}  ${dimText(inlineCandidate)}`);
+    footerInlined = doc.subtitle === undefined;
   } else {
     lines.push(styledTitle);
     if (doc.subtitle !== undefined) {
@@ -684,7 +700,7 @@ export const formatPreparedRailDocument = (doc: UiDocument, options: UiPaintOpti
   const ctx: PaintContext = { ...options, compact: false };
   const lines: string[] = [];
 
-  const title = truncateToWidth(doc.title, Math.max(1, width - 3));
+  const title = truncateToWidth(flattenLineBreaks(doc.title), Math.max(1, width - 3));
   const styledTitle =
     doc.tone === undefined
       ? `${options.palette.bold}${title}${options.palette.reset}`

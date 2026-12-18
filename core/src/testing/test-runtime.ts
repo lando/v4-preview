@@ -410,9 +410,11 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
         }),
       document: (doc, options) =>
         Effect.sync(() => {
+          const body = options?.plain ?? formatPlainUiDocument(doc);
+          if (body.length === 0) return;
           calls.renderer.push({
             stream: options?.channel === "stderr" ? "stderr" : "stdout",
-            chunk: `${formatPlainUiDocument(doc)}\n`,
+            chunk: body.endsWith("\n") ? body : `${body}\n`,
           });
         }),
     },

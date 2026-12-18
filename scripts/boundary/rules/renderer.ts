@@ -55,7 +55,11 @@ export const rendererRule = {
       return;
     }
     for (const edge of edges) {
-      if (edge.specifier === "@lando/renderer/ui" || edge.specifier.startsWith("@lando/renderer/ui/")) {
+      if (
+        edge.specifier === "@lando/renderer" ||
+        edge.specifier === "@lando/renderer/ui" ||
+        edge.specifier.startsWith("@lando/renderer/ui/")
+      ) {
         context.report({
           line: edge.line,
           detail: `direct ${edge.specifier} import (use @lando/sdk/ui + renderer-boundary)`,

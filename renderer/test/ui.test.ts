@@ -441,4 +441,55 @@ describe("formatPlainDocument", () => {
       ].join("\n"),
     );
   });
+
+  test("preserves compact verdict footer on narrow widths when it does not fit inline", () => {
+    const out = stripAnsi(
+      formatRailDocument(
+        uiDocument({
+          title: "Stopped my-long-application-name",
+          tone: "info",
+          variant: "compact",
+          footer: "0 services stopped",
+        }),
+        { color: false, columns: 30 },
+      ),
+    );
+    const lines = out.split("\n");
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(lines[0]).toContain("Stopped my-long-application");
+    expect(out).toContain("0 services stopped");
+  });
+
+  test("flattens table header line breaks and preserves extra cells beyond declared columns", () => {
+    const doc = uiDocument({
+      title: "Edge\ncase",
+      blocks: [uiTable(["a\nb", "c"], [["x", "y", "EXTRA"]]), uiTable([], [["only-a", "only-b"]])],
+    });
+    const rail = stripAnsi(formatRailDocument(doc, { color: false, columns: 80 }));
+    expect(rail).toContain("╭─ Edge case");
+    expect(rail).toContain("│ A B");
+    expect(rail).toContain("EXTRA");
+    expect(rail).toContain("only-a");
+    expect(rail).toContain("only-b");
+    for (const line of rail.split("\n").slice(1)) {
+      expect(line.startsWith("│") || line.startsWith("╰")).toBe(true);
+    }
+
+    const plain = formatPlainDocument(doc);
+    expect(plain).toContain("a b");
+    expect(plain).toContain("EXTRA");
+    expect(plain).toContain("only-a");
+    expect(plain).toContain("only-b");
+  });
+
+  test("escapes bare carriage returns in plain documents while normalizing CRLF", () => {
+    const doc = uiDocument({
+      title: "Status",
+      blocks: [uiRows([{ label: "web", value: "ok\rFAKE-OK" }]), uiCode("first\r\nsecond")],
+    });
+    const plain = formatPlainDocument(doc);
+    expect(plain).not.toContain("\r");
+    expect(plain).toContain("web: ok\\u000dFAKE-OK");
+    expect(plain).toContain("first\nsecond");
+  });
 });

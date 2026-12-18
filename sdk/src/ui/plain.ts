@@ -14,9 +14,9 @@ import type {
 } from "./schema.ts";
 
 const escapeControls = (text: string): string =>
-  text.replace(
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: neutralize terminal controls in plain text too.
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu,
+  text.replaceAll("\r\n", "\n").replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: neutralize terminal controls including bare CR in plain text.
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu,
     (control) => `\\u${control.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
@@ -36,22 +36,31 @@ const formatRows = (block: UiRowsBlock): ReadonlyArray<string> => {
 
 const formatTable = (block: UiTableBlock): ReadonlyArray<string> => {
   if (block.rows.length === 0) return [block.empty ?? "(none)"];
-  if (block.columns.length === 0) return [];
-  const header = block.columns.map((column) => column.label);
-  const rows = block.rows.map((row) => block.columns.map((_, index) => cellText(row[index] ?? "")));
+  const colCount = Math.max(block.columns.length, ...block.rows.map((row) => row.length));
+  if (colCount === 0) return [];
+  const columns = Array.from({ length: colCount }, (_, index) => {
+    const column = block.columns[index];
+    return column === undefined
+      ? { label: "" }
+      : { ...column, label: column.label.replace(/\r\n|\r|\n/gu, " ") };
+  });
+  const header = columns.map((column) => column.label);
+  const rows = block.rows.map((row) => columns.map((_, index) => cellText(row[index] ?? "")));
   const widths = header.map((label, colIndex) =>
     Math.max(Bun.stringWidth(label), ...rows.map((row) => Bun.stringWidth(row[colIndex] ?? ""))),
   );
   const formatLine = (cells: ReadonlyArray<string>): string =>
     cells
       .map((cell, index) => {
-        const align = block.columns[index]?.align;
+        const align = columns[index]?.align;
         if (index === cells.length - 1 && align !== "right") return cell;
         const pad = " ".repeat(Math.max(0, (widths[index] ?? 0) - Bun.stringWidth(cell)));
         return align === "right" ? `${pad}${cell}` : `${cell}${pad}`;
       })
       .join("  ");
-  return [formatLine(header), ...rows.map(formatLine)];
+  return header.some((label) => label.length > 0)
+    ? [formatLine(header), ...rows.map(formatLine)]
+    : rows.map(formatLine);
 };
 
 const formatKv = (block: UiKvBlock): ReadonlyArray<string> => {

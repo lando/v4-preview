@@ -192,6 +192,11 @@ describe("renderer boundary lint gate", () => {
       );
       await write(
         root,
+        "core/src/cli/commands/direct-root.ts",
+        'import { formatRailDocument } from "@lando/renderer";\nexport const h = formatRailDocument;\n',
+      );
+      await write(
+        root,
         "core/src/cli/renderer-terminal-plan.ts",
         'import { formatRailDocument } from "@lando/renderer/ui";\nexport const ok = formatRailDocument;\n',
       );
@@ -206,6 +211,7 @@ describe("renderer boundary lint gate", () => {
         ),
       ).toEqual([
         "core/src/cli/command-specs/direct-spec.ts:1:direct @lando/renderer/ui import (use @lando/sdk/ui + renderer-boundary)",
+        "core/src/cli/commands/direct-root.ts:1:direct @lando/renderer import (use @lando/sdk/ui + renderer-boundary)",
         "core/src/cli/commands/direct.ts:1:direct @lando/renderer/ui import (use @lando/sdk/ui + renderer-boundary)",
       ]);
     } finally {
