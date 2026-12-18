@@ -12,7 +12,16 @@ import {
 import { ManagedFileServiceFactory, layerFactory } from "@lando/managed-file/service";
 import type { ManagedFileAction } from "@lando/sdk/schema";
 import { ManagedFileService } from "@lando/sdk/services";
-import { type UiDiffEntry, type UiTone, uiDiff, uiDocument, uiKv, worstUiTone } from "@lando/sdk/ui";
+import {
+  type UiDiffEntry,
+  type UiSection,
+  type UiTone,
+  uiDiff,
+  uiDocument,
+  uiKv,
+  uiSection,
+  worstUiTone,
+} from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { type RenderContext, renderUiResult } from "../ui-render";
 
@@ -101,32 +110,38 @@ const diffKindFor = (verb: AgentSkillsVerb, action: ManagedFileAction): UiDiffEn
   return "unchanged";
 };
 
-export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderContext): string => {
-  const diff: UiDiffEntry[] = result.entries.map((entry) => {
-    const presented = presentEntry(result.verb, entry.action);
-    return {
-      kind: diffKindFor(result.verb, entry.action),
-      path: entry.path,
-      after: presented.label,
-    };
-  });
-  const tone =
-    result.entries.length === 0
-      ? "info"
-      : worstUiTone(result.entries.map((entry) => ACTION_TONE[entry.action]));
-  return renderUiResult(
+const buildAgentSkillsDiffBlock = (result: AgentSkillsResult) =>
+  uiDiff(
+    result.entries.map((entry): UiDiffEntry => {
+      const presented = presentEntry(result.verb, entry.action);
+      return {
+        kind: diffKindFor(result.verb, entry.action),
+        path: entry.path,
+        after: presented.label,
+      };
+    }),
+    {
+      empty:
+        result.verb === "remove"
+          ? "No Lando-owned agent skill files to remove."
+          : "No agent skill files written.",
+    },
+  );
+
+const agentSkillsTone = (result: AgentSkillsResult): UiTone =>
+  result.entries.length === 0
+    ? "info"
+    : worstUiTone(result.entries.map((entry) => ACTION_TONE[entry.action]));
+
+export const buildAgentSkillsSection = (result: AgentSkillsResult): UiSection =>
+  uiSection("agent skills", [buildAgentSkillsDiffBlock(result)], { tone: agentSkillsTone(result) });
+
+export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderContext): string =>
+  renderUiResult(
     uiDocument({
       title: result.verb === "remove" ? "Agent skills removed" : `${verbLabel(result.verb)} agent skills`,
-      tone,
-      blocks: [
-        uiKv([{ label: "App root", value: result.appRoot }]),
-        uiDiff(diff, {
-          empty:
-            result.verb === "remove"
-              ? "No Lando-owned agent skill files to remove."
-              : "No agent skill files written.",
-        }),
-      ],
+      tone: agentSkillsTone(result),
+      blocks: [uiKv([{ label: "App root", value: result.appRoot }]), buildAgentSkillsDiffBlock(result)],
       footer: `${result.entries.length} file${result.entries.length === 1 ? "" : "s"}`,
     }),
     ctx,
@@ -150,4 +165,3 @@ export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderC
       return lines.join("\n");
     },
   );
-};

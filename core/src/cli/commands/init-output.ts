@@ -4,7 +4,7 @@ import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { uiDocument, uiKv, uiList, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
-import { renderAgentSkillsResult } from "./agent-skills";
+import { buildAgentSkillsSection, renderAgentSkillsResult } from "./agent-skills";
 import type { InitAppResult } from "./init";
 import { renderInitReviewNext } from "./init-review";
 
@@ -18,9 +18,7 @@ export const renderInitCompletion = (
   );
   const sections = [
     ...(safeMessages.length === 0 ? [] : [uiSection("notes", [uiList(safeMessages, { style: "bullet" })])]),
-    ...(result.agentSkills === undefined
-      ? []
-      : [uiSection("agent skills", [uiList([renderAgentSkillsResult(result.agentSkills)])])]),
+    ...(result.agentSkills === undefined ? [] : [buildAgentSkillsSection(result.agentSkills)]),
   ];
   return renderUiResult(
     uiDocument({
