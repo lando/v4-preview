@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, AppId, ProviderId, type VolumeIdentity } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
 import { VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
+import { volumeInUseRemediation } from "../src/ephemeral-data-helpers.ts";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { type VolumeDeletionCandidate, deleteVolumeSnapshot } from "../src/teardown-volumes.ts";
 
@@ -113,6 +115,54 @@ test("a volume whose ownership no longer matches at the recheck is skipped and k
   expect(result.skipped).toEqual([{ appId, resource: name, reason: "volume changed after enumeration" }]);
   expect(result.retired.size).toBe(0);
   expect(settled).toEqual([]);
+});
+
+test("a message-only in-use delete keeps its holders and in-use remediation", async () => {
+  const redactor = {
+    redactString: (value: string) => value,
+    redactPrefix: (value: string) => value,
+    redactValue: (value: unknown) => value,
+  } satisfies Redactor;
+  const holder = {
+    Id: "holder-id",
+    Names: ["/running-holder"],
+    State: "running",
+    Labels: {},
+    Mounts: [{ Type: "volume", Name: name }],
+  };
+  const failure = await Effect.runPromise(
+    deleteVolumeSnapshot(
+      {
+        ctx: { providerId: ProviderId.make("test"), remediation: "Retry cleanup.", env: {}, redactor },
+        endpointNamespace: "test-daemon",
+        request: (request: EngineHttpRequest) =>
+          Effect.suspend(() => {
+            if (request.method === "GET" && request.path.startsWith("/containers/json?"))
+              return Effect.succeed({ status: 200, body: JSON.stringify([holder]) });
+            if (request.method === "GET")
+              return Effect.succeed({
+                status: 200,
+                body: JSON.stringify({ Name: name, Labels: labelsFor(generation) }),
+              });
+            return Effect.succeed({ status: 500, body: "volume is in use" });
+          }),
+      },
+      [candidate()],
+    ).pipe(
+      Effect.provide(makeTestStateStore().layer),
+      Effect.provideService(
+        VolumeReceipts,
+        VolumeReceipts.of({
+          settleGone: () => Effect.void,
+          settleAbsent: () => Effect.void,
+        }),
+      ),
+      Effect.flip,
+    ),
+  );
+  expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", operation: "bringDown.volume" });
+  expect(failure.message).toContain("running-holder (holder-id)");
+  expect(failure.remediation).toBe(volumeInUseRemediation(redactor));
 });
 
 test("a shared cache gone at the recheck retires the same way as one whose delete returns not-found", async () => {

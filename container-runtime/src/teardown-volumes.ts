@@ -11,7 +11,7 @@ import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/servi
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
-import { volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
+import { isVolumeInUse, volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
 import type { HelperReclaimOptions } from "./helper-owner.ts";
 import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema, volumeCoordinationKey } from "./native-volume-identity.ts";
@@ -115,8 +115,17 @@ const deleteCandidate = Effect.fnUntraced(function* (
     { name, recheck, reclaimStaleHolders: !shared },
   ).pipe(
     mapFailures((error) => {
+      if (!(error instanceof ProviderUnavailableError)) return error;
       const http = volumeRemovalHttpFailureOf(error);
       if (http === undefined) return error;
+      if (isVolumeInUse(http))
+        return new ProviderUnavailableError({
+          providerId: runtime.ctx.providerId,
+          operation: "bringDown.volume",
+          message: error.message,
+          remediation: error.remediation,
+          details: redactDetails({ name: http.name, status: http.status, body: http.body }, redactor),
+        });
       return teardownVolumeFailure(
         runtime.ctx,
         `Could not remove volume ${http.name} (HTTP ${http.status}).`,
