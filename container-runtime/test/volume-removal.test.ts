@@ -233,9 +233,11 @@ test("a shared cache 409 returns in-use without reclaiming holders", async () =>
     ),
   );
 
-  expect(outcome).toMatchObject({ outcome: "in-use" });
+  expect(outcome).toMatchObject({
+    outcome: "in-use",
+    holders: [{ id: "blocker", name: "blocker-container" }],
+  });
   expect(calls.some((call) => call.startsWith("DELETE /containers/"))).toBe(false);
-  expect(calls.some((call) => call.startsWith("GET /containers/"))).toBe(true);
 });
 
 test("an in-use answer that is not a 409 fails with the caller-neutral failure", async () => {

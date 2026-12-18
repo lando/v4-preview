@@ -3,7 +3,7 @@ export { recordCreatedVolume } from "../lifecycle/volume-initialization.ts";
 
 import { type RuntimeProviderShape, VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { volumeReceiptsLayer } from "../lifecycle/volume-removal.ts";
 
 export const withTestVolumeLocks = (provider: RuntimeProviderShape): RuntimeProviderShape => {
@@ -12,7 +12,7 @@ export const withTestVolumeLocks = (provider: RuntimeProviderShape): RuntimeProv
     Effect.serviceOption(VolumeReceipts).pipe(
       Effect.flatMap((port) =>
         effect.pipe(
-          Effect.provide(port._tag === "Some" ? storeLayer : Layer.merge(storeLayer, volumeReceiptsLayer)),
+          Effect.provide(Option.isSome(port) ? storeLayer : Layer.merge(storeLayer, volumeReceiptsLayer)),
         ),
       ),
     );

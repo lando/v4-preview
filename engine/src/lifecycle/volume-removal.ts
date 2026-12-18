@@ -36,8 +36,8 @@ export const settleGoneVolume = Effect.fn("Lifecycle.settleGoneVolume")(function
   yield* warnRetireFailed();
 });
 
-/** A volume is gone and its generation is unknown: read the receipt recorded under the key and,
- *  when its nativeName and ownerRoot match, settleGoneVolume(recorded.identity). */
+/** A volume is gone and its generation is unknown: retire the receipt recorded under its key
+ *  only when it names this volume and owner root. */
 export const settleAbsentVolume = Effect.fn("Lifecycle.settleAbsentVolume")(function* (volume: {
   readonly coordinationKey: string;
   readonly nativeName: string;

@@ -65,8 +65,9 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
   });
   const stateStore = makeTestStateStore().service;
   const idleFault = faults.includes("provider.idle-when-stopped");
-  const idle = Ref.makeUnsafe(false);
-  const pendingIdle = Ref.makeUnsafe(false);
+  // `settling`: a stop left no running container; the next status or runtime observation reports idle.
+  const runtime = Ref.makeUnsafe<"awake" | "settling" | "idle">("awake");
+  const wake = Ref.set(runtime, "awake");
   const settleIdle = (app: AppId) =>
     testProvider
       .list({ includeUnplanned: true, includeScratch: true })
@@ -74,26 +75,12 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
         Effect.flatMap((services) =>
           services.some((service) => service.app === app && service.status === "running")
             ? Effect.void
-            : Ref.set(pendingIdle, true),
+            : Ref.update(runtime, (state) => (state === "awake" ? "settling" : state)),
         ),
       );
-  const consumeIdle = () =>
-    Ref.get(idle).pipe(
-      Effect.flatMap((isIdle) =>
-        isIdle
-          ? Effect.succeed(true)
-          : Ref.get(pendingIdle).pipe(
-              Effect.flatMap((pending) =>
-                pending
-                  ? Ref.set(idle, true).pipe(
-                      Effect.tap(() => Ref.set(pendingIdle, false)),
-                      Effect.as(true),
-                    )
-                  : Effect.succeed(false),
-              ),
-            ),
-      ),
-    );
+  const consumeIdle = Ref.modify(runtime, (state) =>
+    state === "awake" ? [false, state] : [true, "idle" as const],
+  );
   const appliedState: PluginStateStore = {
     open: (spec) => stateStore.open({ ...spec, root: { path: appliedPlanStateRoot } }),
     withLock: (key, body) => stateStore.withLock(key, body),
@@ -149,12 +136,7 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
       const effect = testProvider
         .apply(plan, options)
         .pipe(Effect.tap(() => rememberAppliedPlan(appliedPlanCache, plan, options)));
-      return idleFault
-        ? effect.pipe(
-            Effect.tap(() => Ref.set(idle, false)),
-            Effect.tap(() => Ref.set(pendingIdle, false)),
-          )
-        : effect;
+      return idleFault ? effect.pipe(Effect.tap(() => wake)) : effect;
     },
     bringDown: (target, options) => {
       const effect = testProvider
@@ -168,8 +150,8 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
             testProvider
               .bringDownObserved(observed, containers)
               .pipe(Effect.tap(() => settleIdle(observed.app))),
-          ensureReady: Ref.set(idle, false).pipe(Effect.tap(() => Ref.set(pendingIdle, false))),
-          getStatus: consumeIdle().pipe(
+          ensureReady: wake,
+          getStatus: consumeIdle.pipe(
             Effect.flatMap((isIdle) =>
               isIdle
                 ? Effect.succeed({ state: "idle" as const, message: "idle (starts on demand)" })
@@ -177,9 +159,9 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
             ),
           ),
           list: (filter) =>
-            Ref.get(idle).pipe(
-              Effect.flatMap((isIdle) =>
-                isIdle
+            Ref.get(runtime).pipe(
+              Effect.flatMap((state) =>
+                state === "idle"
                   ? Effect.fail(
                       new ProviderUnavailableError({
                         providerId: testProvider.id,
@@ -217,7 +199,7 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
     appliedStateInventory: () => store.listAppliedPlans(appliedState),
     observeRuntime: idleFault
       ? Effect.gen(function* () {
-          const isIdle = yield* consumeIdle();
+          const isIdle = yield* consumeIdle;
           const plans = yield* appliedPlans;
           if (isIdle) return runtimeSnapshot(plans, [], "idle");
           const services = yield* provider.list({ includeUnplanned: true, includeScratch: true });

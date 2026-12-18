@@ -96,17 +96,13 @@ export const fixture = (overrides: Partial<RuntimeProviderShape> = {}) => {
 export const runScanner = <A, E>(
   providers: readonly RuntimeProviderShape[],
   use: (scanner: typeof ScratchResourceScanner.Service) => Effect.Effect<A, E | ScratchAppError>,
-  options: {
-    readonly stateStore?: ReturnType<typeof makeTestStateStore>;
-    readonly stateStoreShape?: StateStoreShape;
-  } = {},
-) => {
-  const stateStore = options.stateStore ?? makeTestStateStore();
-  return Effect.runPromise(
+  options: { readonly stateStore?: StateStoreShape } = {},
+) =>
+  Effect.runPromise(
     Effect.flatMap(ScratchResourceScanner, use).pipe(
       Effect.provide(ScratchResourceScanner.layer),
       Effect.provideService(PathsService, paths),
-      Effect.provideService(StateStore, options.stateStoreShape ?? stateStore.service),
+      Effect.provideService(StateStore, options.stateStore ?? makeTestStateStore().service),
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
@@ -121,6 +117,5 @@ export const runScanner = <A, E>(
       ),
     ),
   );
-};
 
 export const emptyProvider = { ...TestRuntimeProvider, id: "default" };

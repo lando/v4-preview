@@ -226,21 +226,9 @@ export class ScratchResourceScanner extends Context.Service<
             scannerError("gc", `Unable to prune provider resources for scratch app ${id}.`, cause),
           ),
         );
-        const byProvider = new Map<
-          (typeof uniqueVolumes)[number]["provider"],
-          Array<{
-            readonly ref: (typeof uniqueVolumes)[number]["ref"];
-            readonly identity: (typeof uniqueVolumes)[number]["identity"];
-          }>
-        >();
-        for (const { provider, ref, identity } of uniqueVolumes) {
-          const existing = byProvider.get(provider) ?? [];
-          existing.push({ ref, identity });
-          byProvider.set(provider, existing);
-        }
         const destroy = Effect.gen(function* () {
           let removed = false;
-          for (const [provider, volumes] of byProvider) {
+          for (const [provider, volumes] of Map.groupBy(uniqueVolumes, (volume) => volume.provider)) {
             yield* removeExactVolumes(provider, "scratch:gc", volumes, (volume, outcome) => {
               switch (outcome.outcome) {
                 case "removed":

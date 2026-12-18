@@ -223,7 +223,9 @@ test("prune retires the receipt of a volume another process already removed", as
     ),
   );
 
-  await runScanner([provider], (scanner) => scanner.pruneScratch(scratchId), { stateStore });
+  await runScanner([provider], (scanner) => scanner.pruneScratch(scratchId), {
+    stateStore: stateStore.service,
+  });
 
   expect(
     await Effect.runPromise(
@@ -290,8 +292,7 @@ test("volume reaping takes the exclusive physical-volume lock", async () => {
   };
 
   await runScanner([provider], (scanner) => scanner.pruneScratch(scratchId), {
-    stateStore,
-    stateStoreShape,
+    stateStore: stateStoreShape,
   });
 
   expect(locks).toContainEqual({
