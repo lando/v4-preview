@@ -1,5 +1,5 @@
-import type { DestroyAppOptions } from "@lando/sdk/app";
 import { dataRootStateOf } from "@lando/container-runtime/data-root-state";
+import type { DestroyAppOptions } from "@lando/sdk/app";
 import { AppResolveError } from "@lando/sdk/errors";
 import { BuiltImageCleanup, ProviderId } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";

@@ -567,9 +567,7 @@ test("prune with --approve does not sweep completed accelerated-start journals",
     expect(f.destroyed).toEqual([]);
 
     const withRootConsent = await Effect.runPromise(
-      prepareAppsGc({ yes: true }, { prune: true, orphansConfirmed: false }).pipe(
-        Effect.provide(layer),
-      ),
+      prepareAppsGc({ yes: true }, { prune: true, orphansConfirmed: false }).pipe(Effect.provide(layer)),
     );
     const swept = await Effect.runPromise(withRootConsent.prune.pipe(Effect.provide(layer)));
     expect(swept.completedJournalsRemoved).toBe(1);
