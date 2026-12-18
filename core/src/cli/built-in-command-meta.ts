@@ -1896,7 +1896,13 @@ const RAW_BUILT_IN_COMMAND_META = [
       remediation: "Run `lando templates:trust` from the CLI.",
     },
     flags: {
-      revoke: Flags.string({ description: "Revoke the approval with this receipt ID." }),
+      revoke: Flags.string({
+        description: "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
+      }),
+      "revoke-all": Flags.boolean({
+        default: false,
+        description: "Revoke all saved template approvals.",
+      }),
     },
   },
   {

@@ -219,13 +219,18 @@ test("default reviewed index admits only pinned files and preserves source prece
             confirm: ({ message, default: defaultAnswer }) =>
               Effect.sync(() => {
                 assert.equal(defaultAnswer, false);
-                assert.ok(
-                  message.includes(
-                    "Accepting saves approval for future runs with this exact source revision, destination, and file plan.",
-                  ),
-                );
+                assert.ok(message.includes("Template: Static website (static-site@1.0.0)"));
                 assert.ok(message.includes(join(root, destination)));
                 assert.ok(message.includes(commit));
+                assert.ok(message.includes("Files (3):"));
+                for (const file of ["README.md", "index.html", "styles.css"]) {
+                  assert.ok(message.includes(`  - ${file}`));
+                }
+                assert.ok(
+                  message.includes(
+                    "save approval for future runs with this exact source revision, destination, and file plan?",
+                  ),
+                );
                 prompts.push("consent");
                 return approve;
               }),
@@ -244,6 +249,9 @@ test("default reviewed index admits only pinned files and preserves source prece
     const declined = await pick("picker-denied", false);
     assert.equal(declined._tag, "Failure");
     assert.equal((declined.failure as { _tag: string })._tag, "TemplateConsentRequiredError");
+    assert.ok(
+      (declined.failure as { remediation: string }).remediation.includes(join(root, "picker-denied")),
+    );
     await assert.rejects(access(join(root, "picker-denied")), { code: "ENOENT" });
     assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
     const accepted = await pick("picker-approved", true);

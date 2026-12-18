@@ -688,7 +688,23 @@ const surfaces: ReadonlyArray<{
     name: "meta:templates:trust revoke empty",
     compact: true,
     render: (ctx) =>
-      renderedText(templateTrustSpec.render?.({ receipts: [], revoked: true }, undefined, ctx), ctx) ?? "",
+      renderedText(
+        templateTrustSpec.render?.(
+          { receipts: [], revoked: true, revokedId: "a".repeat(64) },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "meta:templates:trust revoke all",
+    compact: true,
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.({ receipts: [], revoked: true, revokedCount: 2 }, undefined, ctx),
+        ctx,
+      ) ?? "",
   },
 ];
 

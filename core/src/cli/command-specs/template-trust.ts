@@ -1,6 +1,8 @@
 import {
   TemplateConsent,
+  TemplateConsentSelector,
   listTemplateConsents,
+  revokeAllTemplateConsents,
   revokeTemplateConsent,
 } from "@lando/engine/templates/consent-receipts";
 import { CommandInputValidationError } from "@lando/sdk/errors";
@@ -10,17 +12,21 @@ import { Effect, Predicate, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { uiDocumentResult } from "../renderer-boundary";
 import { type LandoCommandSpec, embeddingExemptErrorForMeta } from "../spec/command-spec";
-import { specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
 const Result = Schema.Struct({
   receipts: Schema.Array(TemplateConsent),
   revoked: Schema.optionalKey(Schema.Boolean),
+  revokedCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  revokedId: Schema.optionalKey(TemplateConsent.fields.id),
 });
 
 type TemplateTrustResult = typeof Result.Type;
 
 const formatSource = (receipt: TemplateConsent): string =>
   receipt.revision === undefined ? receipt.locator : `${receipt.locator}@${receipt.revision}`;
+
+const approvalCountLabel = (count: number): string => `${count} ${count === 1 ? "approval" : "approvals"}`;
 
 const buildReceiptRows = (receipts: readonly TemplateConsent[]) =>
   uiRows(
@@ -36,16 +42,39 @@ const buildReceiptRows = (receipts: readonly TemplateConsent[]) =>
     { empty: "No saved template approvals." },
   );
 
-const buildTemplateTrustDocument = ({ receipts, revoked }: TemplateTrustResult): UiDocument => {
+const singleRevokeMessage = (revoked: boolean, revokedId: string | undefined): string => {
+  if (!revoked) return "Approval was already absent.";
+  if (revokedId !== undefined) return `Revoked approval ${escapeDiagnosticText(revokedId)}.`;
+  return "Approval revoked.";
+};
+
+const buildTemplateTrustDocument = ({
+  receipts,
+  revoked,
+  revokedCount,
+  revokedId,
+}: TemplateTrustResult): UiDocument => {
+  if (revokedCount !== undefined) {
+    return uiVerdict({
+      title: revokedCount > 0 ? "All template approvals revoked" : "No saved template approvals to revoke",
+      tone: revokedCount > 0 ? "ok" : "info",
+      variant: "compact",
+      subtitle:
+        revokedCount > 0 ? `Revoked ${approvalCountLabel(revokedCount)}.` : "No saved template approvals.",
+    });
+  }
   if (revoked !== undefined && receipts.length === 0) {
     return uiVerdict({
       title: revoked ? "Template approval revoked" : "Template approval not found",
       tone: revoked ? "ok" : "info",
       variant: "compact",
-      subtitle: "No saved template approvals.",
+      subtitle:
+        revoked && revokedId !== undefined
+          ? `${escapeDiagnosticText(revokedId)} — no saved template approvals remain.`
+          : "No saved template approvals.",
     });
   }
-  const footer = `${receipts.length} ${receipts.length === 1 ? "approval" : "approvals"}`;
+  const footer = approvalCountLabel(receipts.length);
   if (revoked === undefined) {
     return uiDocument({
       title: "Saved template approvals",
@@ -57,23 +86,33 @@ const buildTemplateTrustDocument = ({ receipts, revoked }: TemplateTrustResult):
   return uiDocument({
     title: "Saved template approvals",
     tone: revoked ? "ok" : "info",
-    blocks: [
-      uiCallout(revoked ? "Approval revoked." : "Approval was already absent.", {
-        tone: revoked ? "ok" : "info",
-      }),
-    ],
+    blocks: [uiCallout(singleRevokeMessage(revoked, revokedId), { tone: revoked ? "ok" : "info" })],
     sections: [uiSection("remaining approvals", [buildReceiptRows(receipts)])],
     footer,
   });
 };
 
-const renderPlainTemplateTrust = ({ receipts, revoked }: TemplateTrustResult): string => {
+const renderPlainTemplateTrust = ({
+  receipts,
+  revoked,
+  revokedCount,
+  revokedId,
+}: TemplateTrustResult): string => {
   const lines: string[] = [];
-  if (revoked !== undefined) lines.push(revoked ? "Approval revoked." : "Approval was already absent.");
+  if (revokedCount !== undefined) {
+    lines.push(
+      revokedCount > 0
+        ? `Revoked ${approvalCountLabel(revokedCount)}.`
+        : "No saved template approvals to revoke.",
+    );
+  } else if (revoked !== undefined) {
+    if (revoked && revokedId !== undefined) lines.push(`Revoked approval ${revokedId}.`);
+    else lines.push(revoked ? "Approval revoked." : "Approval was already absent.");
+  }
   for (const receipt of receipts) {
     lines.push(`${receipt.id}  ${formatSource(receipt)}  ${receipt.destination}`);
   }
-  if (receipts.length === 0) lines.push("No saved template approvals.");
+  if (receipts.length === 0 && revokedCount === undefined) lines.push("No saved template approvals.");
   return lines.map(escapeDiagnosticText).join("\n");
 };
 
@@ -85,20 +124,47 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
   run: Effect.fn("TemplateTrust.run")(function* (input: unknown) {
     if (!Predicate.isObject(input) || !("hostIo" in input) || input.hostIo !== "cli")
       return yield* embeddingExemptErrorForMeta(META);
-    const id = stringFlag(specFlagsOf(input), "revoke");
-    if (id === undefined) return { receipts: yield* listTemplateConsents() };
-    if (!Schema.is(TemplateConsent.fields.id)(id)) {
+    const flags = specFlagsOf(input);
+    const selector = stringFlag(flags, "revoke");
+    const revokeAll = booleanFlag(flags, "revoke-all") === true;
+    if (selector !== undefined && revokeAll) {
+      return yield* new CommandInputValidationError({
+        target: "meta:templates:trust",
+        kind: "flag",
+        field: "revoke-all",
+        reason: "conflict",
+        message: "Cannot combine --revoke with --revoke-all.",
+        remediation: "Pass either --revoke <id> or --revoke-all, not both.",
+      });
+    }
+    if (revokeAll) return yield* revokeAllTemplateConsents();
+    if (selector === undefined) return { receipts: yield* listTemplateConsents() };
+    if (!Schema.is(TemplateConsentSelector)(selector)) {
       return yield* new CommandInputValidationError({
         target: "meta:templates:trust",
         kind: "flag",
         field: "revoke",
         reason: "invalid",
-        message: "Expected a template approval receipt ID.",
+        message: "Expected a template approval receipt ID or an 8+ character lowercase hex prefix.",
         remediation: "Run `lando templates:trust` to see receipt IDs.",
       });
     }
-    const revoked = yield* revokeTemplateConsent(id);
-    return { receipts: yield* listTemplateConsents(), revoked };
+    const outcome = yield* revokeTemplateConsent(selector);
+    switch (outcome.status) {
+      case "ambiguous":
+        return yield* new CommandInputValidationError({
+          target: "meta:templates:trust",
+          kind: "flag",
+          field: "revoke",
+          reason: "ambiguous",
+          message: `Receipt ID prefix "${escapeDiagnosticText(selector)}" matched ${outcome.matches.length} saved approvals.`,
+          remediation: "Run `lando templates:trust` and pass a longer prefix or full receipt ID.",
+        });
+      case "revoked":
+        return { receipts: outcome.receipts, revoked: true, revokedId: outcome.id };
+      case "not-found":
+        return { receipts: outcome.receipts, revoked: false };
+    }
   }),
   render: (result) =>
     uiDocumentResult(buildTemplateTrustDocument(result), () => renderPlainTemplateTrust(result)),

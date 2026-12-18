@@ -625,13 +625,19 @@ version: 1.0.0
         expect(humanList.stdout).toContain(`${repoUrl}@${commit}`);
         expect(humanList.stdout).toContain(join(root, "saved-site"));
 
-        // Invalid --revoke inputs fail validation without touching receipts.
+        // Invalid --revoke inputs and conflicting --revoke/--revoke-all fail validation without touching receipts.
         expect((yield* invoke(2, ["templates:trust", "--revoke", ""])).error._tag).toBe(
           "MalformedCliFlagValueError",
         );
         expect((yield* invoke(2, ["templates:trust", "--revoke", "not-a-digest"])).error._tag).toBe(
           "CommandInputValidationError",
         );
+        expect((yield* invoke(2, ["templates:trust", "--revoke", receipt.id.slice(0, 7)])).error._tag).toBe(
+          "CommandInputValidationError",
+        );
+        expect(
+          (yield* invoke(2, ["templates:trust", "--revoke", receipt.id, "--revoke-all"])).error._tag,
+        ).toBe("CommandInputValidationError");
         expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([receipt]);
 
         // MCP refuses explicit --allow for meta:templates:trust and omits both apps:create and meta:templates:trust over stdio.
@@ -758,6 +764,7 @@ version: 1.0.0
           _tag: "TemplateConsentRequiredError",
           reason: "consent-required",
         });
+        expect(otherDest.error.remediation).toContain(`lando create ${locator} other-site --dry-run`);
         yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
         const otherPlan = yield* invoke(1, [
           "create",
@@ -786,9 +793,10 @@ version: 1.0.0
           reason: "consent-required",
         });
 
-        // Revoking removes the receipt and blocks replay.
-        const revoked = yield* invoke(0, ["templates:trust", "--revoke", receipt.id]);
-        expect(revoked.result).toEqual({ receipts: [], revoked: true });
+        // Revoking by unique hex prefix removes the receipt and blocks replay.
+        const prefix = receipt.id.slice(0, 12);
+        const revoked = yield* invoke(0, ["templates:trust", "--revoke", prefix]);
+        expect(revoked.result).toEqual({ receipts: [], revoked: true, revokedId: receipt.id });
         const revokedAgain = yield* invoke(0, ["templates:trust", "--revoke", receipt.id]);
         expect(revokedAgain.result).toEqual({ receipts: [], revoked: false });
         const afterRevoke = yield* invoke(1, [
@@ -802,6 +810,37 @@ version: 1.0.0
         expect(afterRevoke.error).toMatchObject({
           _tag: "TemplateConsentRequiredError",
           reason: "consent-required",
+        });
+
+        // Bulk --revoke-all clears multiple saved approvals and is idempotent when empty.
+        yield* invoke(0, [
+          "create",
+          locator,
+          "bulk-one",
+          "--answer",
+          "title=One",
+          "--trust",
+          "--no-interactive",
+        ]);
+        yield* invoke(0, [
+          "create",
+          locator,
+          "bulk-two",
+          "--answer",
+          "title=Two",
+          "--trust",
+          "--no-interactive",
+        ]);
+        expect((yield* invoke(0, ["templates:trust"])).result.receipts).toHaveLength(2);
+        expect((yield* invoke(0, ["templates:trust", "--revoke-all"])).result).toEqual({
+          receipts: [],
+          revoked: true,
+          revokedCount: 2,
+        });
+        expect((yield* invoke(0, ["templates:trust", "--revoke-all"])).result).toEqual({
+          receipts: [],
+          revoked: false,
+          revokedCount: 0,
         });
 
         // Dedicated conf root verifies drifted runnableDigest refusal/repair and fail-closed store errors vs --yes.
@@ -838,6 +877,23 @@ version: 1.0.0
         );
         expect(repaired.result.consent).toBe("trust");
         expect((yield* invoke(0, ["templates:trust"], isolated)).result.receipts).toEqual(savedEnvelope.data);
+
+        // Ambiguous prefix revocation fails validation and leaves both receipts intact.
+        const ambiguous = structuredClone(savedEnvelope);
+        ambiguous.data = [
+          { ...savedEnvelope.data[0], id: `deadbeef${"1".repeat(56)}` },
+          { ...savedEnvelope.data[0], id: `deadbeef${"2".repeat(56)}` },
+        ];
+        yield* Effect.promise(() => writeFile(receiptFile, JSON.stringify(ambiguous)));
+        const ambiguousRevoke = yield* invoke(2, ["templates:trust", "--revoke", "deadbeef"], isolated);
+        expect(ambiguousRevoke.error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          field: "revoke",
+          reason: "ambiguous",
+        });
+        expect((yield* invoke(0, ["templates:trust"], isolated)).result.receipts).toHaveLength(2);
+        yield* Effect.promise(() => writeFile(receiptFile, savedText));
+
         yield* Effect.promise(() => rm(join(root, "isolated-site"), { recursive: true }));
         expect(
           (yield* invoke(

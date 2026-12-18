@@ -5,6 +5,7 @@ import { Effect, Schema } from "effect";
 import type { TemplateConsentBinding } from "./consent-policy";
 
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
+export const TemplateConsentSelector = Schema.String.check(Schema.isPattern(/^[a-f0-9]{8,64}$/u));
 export const TemplateConsent = Schema.Struct({
   id: Digest,
   locator: Schema.NonEmptyString,
@@ -60,31 +61,39 @@ export const listTemplateConsents = Effect.fn("TemplateConsent.list")(function* 
   return (yield* bucket.get) ?? [];
 });
 
-type ConsentMutation =
-  | { readonly kind: "grant"; readonly receipt: TemplateConsent }
-  | { readonly kind: "revoke"; readonly id: string };
+export type RevokeTemplateConsentResult =
+  | { readonly status: "revoked"; readonly id: string; readonly receipts: readonly TemplateConsent[] }
+  | { readonly status: "not-found"; readonly receipts: readonly TemplateConsent[] }
+  | { readonly status: "ambiguous"; readonly matches: readonly string[] };
 
-const receiptState = (
+export interface RevokeAllTemplateConsentsResult {
+  readonly revoked: boolean;
+  readonly revokedCount: number;
+  readonly receipts: readonly TemplateConsent[];
+}
+
+const grantState = (
   existing: TemplateConsent | undefined,
-  mutation: ConsentMutation,
+  receipt: TemplateConsent,
 ): "absent" | "present" | "current" => {
   if (existing === undefined) return "absent";
-  if (mutation.kind === "grant" && sameConsent(existing, mutation.receipt)) return "current";
-  return "present";
+  return sameConsent(existing, receipt) ? "current" : "present";
 };
 
-const mutate = Effect.fnUntraced(function* (mutation: ConsentMutation) {
+export const grantTemplateConsent = Effect.fn("TemplateConsent.grant")(function* (
+  binding: TemplateConsentBinding,
+) {
   const bucket = yield* open();
-  const targetId = mutation.kind === "grant" ? mutation.receipt.id : mutation.id;
+  const receipt = consentForBinding(binding);
   return yield* bucket.mutate((current): Effect.Effect<StateWrite<typeof TemplateConsents.Type, boolean>> => {
     const receipts = current ?? [];
-    const existing = receipts.find(({ id }) => id === targetId);
-    const state = receiptState(existing, mutation);
-    const decision = planTransition(templateConsentTransitions, mutation.kind, state, (to) => {
-      const others = receipts.filter(({ id }) => id !== targetId);
-      const next = to === "current" && mutation.kind === "grant" ? [...others, mutation.receipt] : others;
-      return next.length === 0 ? null : next;
-    });
+    const existing = receipts.find(({ id }) => id === receipt.id);
+    const decision = planTransition(
+      templateConsentTransitions,
+      "grant",
+      grantState(existing, receipt),
+      () => [...receipts.filter(({ id }) => id !== receipt.id), receipt],
+    );
     switch (decision._tag) {
       case "Keep":
         return Effect.succeed({ _tag: "Keep", result: false });
@@ -100,7 +109,73 @@ const mutate = Effect.fnUntraced(function* (mutation: ConsentMutation) {
   });
 });
 
-export const grantTemplateConsent = (binding: TemplateConsentBinding) =>
-  mutate({ kind: "grant", receipt: consentForBinding(binding) });
+export const revokeTemplateConsent = Effect.fn("TemplateConsent.revoke")(function* (selector: string) {
+  const bucket = yield* open();
+  return yield* bucket.mutate(
+    (current): Effect.Effect<StateWrite<typeof TemplateConsents.Type, RevokeTemplateConsentResult>> => {
+      const receipts = current ?? [];
+      const matches = receipts.filter(({ id }) => id.startsWith(selector));
+      if (matches.length > 1) {
+        return Effect.succeed({
+          _tag: "Keep",
+          result: { status: "ambiguous", matches: matches.map(({ id }) => id) },
+        });
+      }
+      const target = matches[0];
+      if (target === undefined) {
+        const decision = planTransition(templateConsentTransitions, "revoke", "absent", () => null);
+        if (decision._tag === "Illegal") return Effect.die(decision.verdict);
+        return Effect.succeed({ _tag: "Keep", result: { status: "not-found", receipts } });
+      }
+      const remaining = receipts.filter(({ id }) => id !== target.id);
+      const decision = planTransition(templateConsentTransitions, "revoke", "present", () =>
+        remaining.length === 0 ? null : remaining,
+      );
+      switch (decision._tag) {
+        case "Keep":
+          return Effect.succeed({ _tag: "Keep", result: { status: "not-found", receipts } });
+        case "Write":
+          return Effect.succeed(
+            decision.value === null
+              ? { _tag: "Remove", result: { status: "revoked", id: target.id, receipts: [] } }
+              : {
+                  _tag: "Set",
+                  value: decision.value,
+                  result: { status: "revoked", id: target.id, receipts: remaining },
+                },
+          );
+        case "Illegal":
+          return Effect.die(decision.verdict);
+      }
+    },
+  );
+});
 
-export const revokeTemplateConsent = (id: string) => mutate({ kind: "revoke", id });
+export const revokeAllTemplateConsents = Effect.fn("TemplateConsent.revokeAll")(function* () {
+  const bucket = yield* open();
+  return yield* bucket.mutate(
+    (current): Effect.Effect<StateWrite<typeof TemplateConsents.Type, RevokeAllTemplateConsentsResult>> => {
+      const receipts = current ?? [];
+      const decision = planTransition(
+        templateConsentTransitions,
+        "revoke",
+        receipts.length === 0 ? "absent" : "present",
+        () => null,
+      );
+      switch (decision._tag) {
+        case "Keep":
+          return Effect.succeed({
+            _tag: "Keep",
+            result: { revoked: false, revokedCount: 0, receipts: [] },
+          });
+        case "Write":
+          return Effect.succeed({
+            _tag: "Remove",
+            result: { revoked: true, revokedCount: receipts.length, receipts: [] },
+          });
+        case "Illegal":
+          return Effect.die(decision.verdict);
+      }
+    },
+  );
+});

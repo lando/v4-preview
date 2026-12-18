@@ -208,7 +208,7 @@ lando doctor --section template-runs
 
 Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
 
-This section does not resume or undo a run, even with `--fix`. It reports unreadable journals and warns if it stops before checking every candidate.
+This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
 
 ## Inspect leftover snapshot images
 
@@ -288,22 +288,29 @@ expect(report.checks.every((check: { readonly section: string }) => check.sectio
 expect(report.skipped).toEqual([]);`} />
     </Step>
   </Scenario>
-  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal inventory without a provider or repair.">
+  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal and approval-store inventory without a provider or repair.">
     <Step name="inspect-template-run-journal">
       <Run runtime="library" displayCode="lando doctor --section template-runs" code={`const data = join(context.testDir, "template-run-data");
+const conf = join(context.testDir, "template-run-conf");
 const file = join(data, "template-runs", "f".repeat(64), "journal.json");
+const consents = join(conf, "template-consents.json");
 const args = ["doctor", "--section", "template-runs", "--format=json"];
-const options = { env: { LANDO_USER_DATA_ROOT: data } };
+const options = { env: { LANDO_USER_DATA_ROOT: data, LANDO_USER_CONF_ROOT: conf } };
 const clean = yield* context.runCli(args, options);
 expect(clean.exitCode).toBe(0);
 expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
 const unreadable = "{private-template-data";
 yield* Effect.promise(() => Bun.write(file, unreadable));
+yield* Effect.promise(() => Bun.write(consents, '{"version":1,"data":"private-consent-data"}'));
 const check = yield* context.runCli([...args, "--fix"], options);
 expect(check.exitCode).toBe(0);
-expect(JSON.parse(check.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" });
+const checks = JSON.parse(check.stdout).result.checks;
+expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" }));
+expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs", name: "template-consents", status: "warn", recovery: "manual" }));
 expect(check.stdout).not.toContain("private-template-data");
-expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);`} />
+expect(check.stdout).not.toContain("private-consent-data");
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":1,"data":"private-consent-data"}');`} />
     </Step>
   </Scenario>
   <Scenario id="listeners-no-plan" render={false} reason="The test provider cannot observe real container listeners; verify the no-applied-plan skip instead.">

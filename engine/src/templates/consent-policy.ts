@@ -1,4 +1,17 @@
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { Schema } from "effect";
+
+export const TemplateConsentVia = Schema.Literals([
+  "exempt",
+  "stored",
+  "yes",
+  "trust",
+  "trust-once",
+  "review",
+]);
+export type TemplateConsentVia = typeof TemplateConsentVia.Type;
+
+export const templateRunnableDigest = (template: unknown): string => sha256Hex(canonicalJson(template));
 
 const BuiltinTemplateCommand = Schema.Literals([
   "app:start",
@@ -99,14 +112,22 @@ type TemplateConsentRequest =
 interface TemplateConsentOptions {
   readonly canPrompt?: boolean;
   readonly request?: TemplateConsentRequest;
-  /** Previously granted user consent scopes supplied by a trusted caller. */
-  readonly hasStored?: (binding: TemplateConsentBinding) => boolean;
+  /** Files-only receipt lookup; cannot confer host authority and applies only to pure files steps. */
+  readonly hasFilesOnlyReceipt?: (binding: TemplateConsentBinding) => boolean;
+  /** Previously granted full consent scopes supplied by a trusted caller. */
   readonly stored?: readonly TemplateConsentBinding[];
 }
 
 export type TemplateConsentDecision = { readonly trustReasons: readonly TemplateTrustReason[] } & (
-  | { readonly kind: "allow"; readonly via: "exempt" | "stored" | "yes" | "trust-once" }
-  | { readonly kind: "allow"; readonly via: "trust" | "review"; readonly grant: TemplateConsentBinding }
+  | {
+      readonly kind: "allow";
+      readonly via: Extract<TemplateConsentVia, "exempt" | "stored" | "yes" | "trust-once">;
+    }
+  | {
+      readonly kind: "allow";
+      readonly via: Extract<TemplateConsentVia, "trust" | "review">;
+      readonly grant: TemplateConsentBinding;
+    }
   | {
       readonly kind: "prompt";
       readonly defaultAnswer: false;
@@ -184,7 +205,7 @@ function templateTrustReasons({ target, actions }: TemplateConsentScope): Templa
 /** Decide template consent only. Downstream command and project authorization are separate gates. */
 export function decideTemplateConsent(
   summary: TemplateConsentScope,
-  { canPrompt = false, request, stored = [], hasStored }: TemplateConsentOptions = {},
+  { canPrompt = false, request, stored = [], hasFilesOnlyReceipt }: TemplateConsentOptions = {},
 ): TemplateConsentDecision {
   const scope = snapshotConsentScope(summary);
   const trustReasons = templateTrustReasons(scope);
@@ -220,7 +241,7 @@ export function decideTemplateConsent(
     binding.hostExposures.length === 0 &&
     scope.actions.environments.length === 0 &&
     scope.actions.steps.every(({ kind }) => kind === "files") &&
-    hasStored?.(binding)
+    hasFilesOnlyReceipt?.(binding)
   ) {
     return { kind: "allow", via: "stored", trustReasons };
   }

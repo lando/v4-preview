@@ -3,12 +3,13 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { decideTemplateConsent } from "../../src/templates/consent-policy";
+import { decideTemplateConsent, templateRunnableDigest } from "../../src/templates/consent-policy";
 import {
   TEMPLATE_CONSENTS_VERSION,
   TemplateConsents,
   grantTemplateConsent,
   listTemplateConsents,
+  revokeAllTemplateConsents,
   revokeTemplateConsent,
   templateConsentId,
   templateConsentMatches,
@@ -21,7 +22,7 @@ test("durably records, updates, and revokes only the exact approved plan", async
       provenance: ["remote"],
       locator: "https://example.test/demo",
       revision: "1".repeat(40),
-      runnableDigest: "a".repeat(64),
+      runnableDigest: templateRunnableDigest({ id: "demo", version: "1.0.0" }),
     },
     target: { canonicalDestination: "/demo", mode: "new", occupancy: "missing-or-empty" },
     actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
@@ -46,33 +47,41 @@ test("durably records, updates, and revokes only the exact approved plan", async
       runnableDigest: plan.source.runnableDigest,
     },
   ]);
-  const hasStored = (binding: typeof accepted.grant) =>
+  const hasFilesOnlyReceipt = (binding: typeof accepted.grant) =>
     receipts.some((receipt) => templateConsentMatches(receipt, binding));
-  expect(decideTemplateConsent(plan, { hasStored })).toMatchObject({ kind: "allow", via: "stored" });
+  expect(decideTemplateConsent(plan, { hasFilesOnlyReceipt })).toMatchObject({
+    kind: "allow",
+    via: "stored",
+  });
   expect(
-    decideTemplateConsent({ ...plan, source: { ...plan.source, revision: "2".repeat(40) } }, { hasStored }),
+    decideTemplateConsent(
+      { ...plan, source: { ...plan.source, revision: "2".repeat(40) } },
+      { hasFilesOnlyReceipt },
+    ),
   ).toMatchObject({ kind: "deny" });
   expect(
     decideTemplateConsent(
       { ...plan, source: { ...plan.source, runnableDigest: "b".repeat(64) } },
-      { hasStored },
+      { hasFilesOnlyReceipt },
     ),
   ).toMatchObject({ kind: "deny" });
   expect(
     decideTemplateConsent(
       { ...plan, authority: { kind: "resolved", fingerprint: "changed" } },
-      { hasStored },
+      { hasFilesOnlyReceipt },
     ),
   ).toMatchObject({ kind: "deny" });
   const { revision: _revision, ...legacySource } = accepted.grant.source;
   const legacyId = sha256Hex(canonicalJson({ ...accepted.grant, source: legacySource }));
   expect(
-    decideTemplateConsent(plan, { hasStored: (binding) => templateConsentId(binding) === legacyId }),
+    decideTemplateConsent(plan, {
+      hasFilesOnlyReceipt: (binding) => templateConsentId(binding) === legacyId,
+    }),
   ).toMatchObject({ kind: "deny" });
   expect(
     decideTemplateConsent(
       { ...plan, target: { ...plan.target, canonicalDestination: "/other" } },
-      { hasStored },
+      { hasFilesOnlyReceipt },
     ),
   ).toMatchObject({ kind: "deny" });
 
@@ -102,15 +111,81 @@ test("durably records, updates, and revokes only the exact approved plan", async
   const drifted = await run(listTemplateConsents());
   expect(
     decideTemplateConsent(plan, {
-      hasStored: (binding) => drifted.some((receipt) => templateConsentMatches(receipt, binding)),
+      hasFilesOnlyReceipt: (binding) => drifted.some((receipt) => templateConsentMatches(receipt, binding)),
     }),
   ).toMatchObject({ kind: "deny" });
   expect(await run(grantTemplateConsent(accepted.grant))).toBe(true);
   expect(await run(grantTemplateConsent(accepted.grant))).toBe(false);
   expect(await run(listTemplateConsents())).toEqual(receipts);
 
-  expect(await run(revokeTemplateConsent(id))).toBe(true);
-  expect(await run(revokeTemplateConsent(id))).toBe(false);
+  expect(await run(revokeTemplateConsent(id))).toEqual({ status: "revoked", id, receipts: [] });
+  expect(await run(revokeTemplateConsent(id))).toEqual({ status: "not-found", receipts: [] });
   expect(await run(listTemplateConsents())).toEqual([]);
   expect(store.snapshot().has("userConf:template-consents.json")).toBe(false);
+});
+
+test("supports unambiguous prefix revocation, rejects ambiguous prefixes, and revokes all receipts", async () => {
+  const store = makeTestStateStore();
+  const run = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
+    Effect.runPromise(Effect.provide(effect, store.layer));
+  const sharedPrefix = "deadbeef";
+  const first = {
+    id: `${sharedPrefix}${"1".repeat(56)}`,
+    locator: "https://example.test/one",
+    revision: "1".repeat(40),
+    destination: "/one",
+    runnableDigest: "a".repeat(64),
+  };
+  const second = {
+    id: `${sharedPrefix}${"2".repeat(56)}`,
+    locator: "https://example.test/two",
+    revision: "2".repeat(40),
+    destination: "/two",
+    runnableDigest: "b".repeat(64),
+  };
+  await run(
+    Effect.gen(function* () {
+      const bucket = yield* store.service.open({
+        root: "userConf",
+        key: "template-consents.json",
+        schema: TemplateConsents,
+        version: TEMPLATE_CONSENTS_VERSION,
+        mode: 0o600,
+        lock: "advisory",
+        onCorrupt: "fail",
+      });
+      yield* bucket.set([first, second]);
+    }),
+  );
+
+  // Ambiguous prefix leaves the store untouched and returns both matching IDs.
+  expect(await run(revokeTemplateConsent(sharedPrefix))).toEqual({
+    status: "ambiguous",
+    matches: [first.id, second.id],
+  });
+  expect(await run(listTemplateConsents())).toEqual([first, second]);
+
+  // A unique prefix revokes only the matching receipt.
+  expect(await run(revokeTemplateConsent(`${sharedPrefix}1`))).toEqual({
+    status: "revoked",
+    id: first.id,
+    receipts: [second],
+  });
+  expect(await run(revokeTemplateConsent(`${sharedPrefix}1`))).toEqual({
+    status: "not-found",
+    receipts: [second],
+  });
+
+  // Bulk revoke removes remaining receipts and deletes the backing file.
+  expect(await run(revokeAllTemplateConsents())).toEqual({
+    revoked: true,
+    revokedCount: 1,
+    receipts: [],
+  });
+  expect(store.snapshot().has("userConf:template-consents.json")).toBe(false);
+  expect(await run(revokeAllTemplateConsents())).toEqual({
+    revoked: false,
+    revokedCount: 0,
+    receipts: [],
+  });
 });

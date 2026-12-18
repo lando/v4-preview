@@ -150,3 +150,62 @@ test("default doctor does not invoke the template inventory producer", async () 
   expect(report.checks).toEqual([]);
   expect(report.skipped).toEqual([]);
 });
+
+test("selected template-runs reports unreadable and newer-version template-consents without modifying the file", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "lando-doctor-template-consents-"));
+  try {
+    const root = await realpath(temp);
+    const token = "private-consent-test-token-42c49c271421";
+    const data = join(root, token, "data");
+    const conf = join(root, token, "conf");
+    const consentFile = join(conf, "template-consents.json");
+    await mkdir(conf, { recursive: true });
+    const env = { LANDO_USER_DATA_ROOT: data, LANDO_USER_CONF_ROOT: conf, TEST_ACCESS_TOKEN: token };
+    const factory = RuntimeLayerFactory.of({
+      make: () => {
+        throw new Error("provider runtime must remain lazy");
+      },
+      makeProviderInventory: () => {
+        throw new Error("provider inventory must remain lazy");
+      },
+    });
+    for (const [payload, reason] of [
+      ['{"version":1,"data":"private-corrupt-consent"}', "decode"],
+      ['{"version":99,"writtenBy":"9.9.9","data":[]}', "newer-version"],
+    ] as const) {
+      await writeFile(consentFile, payload);
+      const report = await Effect.runPromise(
+        resilientDoctorReport({ env, sections: ["template-runs"], fix: true }).pipe(
+          Effect.provideService(RuntimeLayerFactory, factory),
+          Effect.provideService(GlobalConfigSources, { env, sources: { user: false, env: true } }),
+        ),
+      );
+      const consentCheck = report.checks.find((check) => check.name === "template-consents");
+      expect(consentCheck).toMatchObject({
+        id: "template-runs/template-consents",
+        section: "template-runs",
+        name: "template-consents",
+        status: "warn",
+        recovery: "manual",
+        context: {
+          path: consentFile.replace(token, "[redacted]"),
+          reason,
+        },
+        solutions: [{ kind: "manual" }],
+      });
+      expect(consentCheck?.subject).toBeUndefined();
+      const rendered = [
+        JSON.stringify(report),
+        renderDoctorReport(report),
+        renderDoctorReportAsNdjson(report),
+      ];
+      for (const output of rendered) {
+        expect(output).not.toContain(token);
+        expect(output).not.toContain("private-corrupt-consent");
+      }
+      expect(await readFile(consentFile, "utf8")).toBe(payload);
+    }
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});
