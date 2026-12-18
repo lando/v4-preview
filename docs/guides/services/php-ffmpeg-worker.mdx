@@ -101,9 +101,7 @@ foreach (['uploads', 'jobs', 'outputs'] as $dir) {
 }
 
 $id = bin2hex(random_bytes(6));
-$extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-$extension = preg_match('/^[a-z0-9]{1,5}$/', $extension) ? $extension : 'bin';
-$source = "var/uploads/$id.$extension";
+$source = "var/uploads/$id.bin";
 if (!move_uploaded_file($file['tmp_name'], __DIR__ . "/$source")) {
     respond(500, ['error' => 'cannot store upload']);
 }
@@ -113,7 +111,7 @@ file_put_contents("$base/jobs/$id.json", json_encode($job, JSON_UNESCAPED_SLASHE
 respond(202, ['id' => $id, 'status' => 'queued']);
 ```
 
-PHP sets `$file['error']` to `UPLOAD_ERR_OK` only when the whole file arrived. A file over `upload_max_filesize` arrives with `UPLOAD_ERR_INI_SIZE` instead, so the check rejects it with `400`. The job ID is 12 hex characters, which keeps `?id=` from naming any other file.
+PHP sets `$file['error']` to `UPLOAD_ERR_OK` only when the whole file arrived. A file over `upload_max_filesize` arrives with `UPLOAD_ERR_INI_SIZE` instead, so the check rejects it with `400`. The job ID is 12 hex characters, which keeps `?id=` from naming any other file. Every upload is saved as `<id>.bin`, whatever the client called it, so a file named like a PHP script can't land in `var/uploads/` with an extension Apache would run.
 
 ## Write the worker
 

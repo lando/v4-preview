@@ -37,9 +37,7 @@ foreach (['uploads', 'jobs', 'outputs'] as $dir) {
 }
 
 $id = bin2hex(random_bytes(6));
-$extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-$extension = preg_match('/^[a-z0-9]{1,5}$/', $extension) ? $extension : 'bin';
-$source = "var/uploads/$id.$extension";
+$source = "var/uploads/$id.bin";
 if (!move_uploaded_file($file['tmp_name'], __DIR__ . "/$source")) {
     respond(500, ['error' => 'cannot store upload']);
 }
