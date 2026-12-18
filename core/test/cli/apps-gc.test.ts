@@ -21,6 +21,10 @@ const report: AppsGcReport = {
   roots: [],
   completedJournalsRemoved: 0,
   unreadableJournals: [],
+  orphanedDataRoots: [],
+  orphanScans: [],
+  orphans: [],
+  unmatchedApprovals: [],
   candidates: ["/missing/first", "/missing/second"].map((root) => ({
     root: AbsolutePath.make(root),
     apps: [AppId.make("app")],
@@ -81,6 +85,30 @@ test("apps:gc report is schema-valid and runs without confirmation", async () =>
   const result = await Effect.runPromise(runAppsGcCommand({ flags: {} }).pipe(Effect.provide(layer)));
   expect(Schema.is(AppsGcReport)(result)).toBe(true);
   expect(result).toMatchObject({ prune: false, candidates: [], roots: [] });
+  expect(result.orphanedDataRoots).toEqual([]);
+  expect(result.orphanScans).toEqual([]);
+  expect(result.orphans).toEqual([]);
+  expect(result.unmatchedApprovals).toEqual([]);
+});
+
+test("apps:gc rejects --approve without --prune before scanning", async () => {
+  const result = await Effect.runPromise(
+    runAppsGcCommand({ flags: { approve: [`v1:${"0".repeat(32)}`] } }).pipe(
+      Effect.provide(layer),
+      Effect.result,
+    ),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "CommandInputValidationError",
+      target: "apps:gc",
+      field: "approve",
+      kind: "flag",
+      reason: "requires",
+      message: "apps:gc: --approve requires --prune.",
+    },
+  });
 });
 
 test("apps:gc prune fails non-interactively without --yes", async () => {
@@ -154,6 +182,27 @@ test("apps:gc retains its batch result and exits nonzero when a confirmed root d
     ).toEqual({ ok: false, exitCode: 1 });
   }
   expect(appsGcSpec.completion?.(report, undefined)).toEqual({ ok: true, exitCode: 0 });
+  const orphan = (outcome: "reclaimed" | "retained" | "failed") => ({
+    dataRoot: "/missing/orphan",
+    provider: ProviderId.make("lando"),
+    approval: `v1:${"a".repeat(32)}`,
+    outcome,
+    reason: "details",
+    resources: [],
+  });
+  for (const outcome of ["failed", "retained"] as const)
+    expect(
+      appsGcSpec.completion?.({ ...report, prune: true, orphans: [orphan(outcome)] }, undefined),
+    ).toEqual({ ok: false, exitCode: 1 });
+  expect(
+    appsGcSpec.completion?.(
+      { ...report, prune: true, unmatchedApprovals: [`v1:${"b".repeat(32)}`] },
+      undefined,
+    ),
+  ).toEqual({ ok: false, exitCode: 1 });
+  expect(
+    appsGcSpec.completion?.({ ...report, prune: true, orphans: [orphan("reclaimed")] }, undefined),
+  ).toEqual({ ok: true, exitCode: 0 });
   const unreadableJournals = [
     {
       path: "/state/broken.json",
@@ -289,4 +338,46 @@ test("GC text preserves ownership errors when recorded state could not be establ
   };
   expect(renderAppsGcReport(failed)).toContain("Ownership directory is unreadable.");
   expect(appsGcConfirmation(failed, {})).toContain("Ownership directory is unreadable.");
+});
+
+test("GC lists orphaned data roots with their approve command and skipped orphan scans", () => {
+  const approval = `v1:${"a".repeat(32)}`;
+  const withOrphan: AppsGcReport = {
+    ...report,
+    orphanedDataRoots: [
+      {
+        dataRoot: "/missing/orphan",
+        provider: ProviderId.make("lando"),
+        engine: { fingerprint: "fp", endpoint: "/run/podman.sock" },
+        containers: [
+          { id: "c1", name: "app-web", app: "app", service: "web", running: true },
+        ],
+        networks: [{ id: "n1", name: "lando_bridge" }],
+        approval,
+        approveCommand: `lando apps:gc --prune --approve ${approval}`,
+      },
+    ],
+    orphanScans: [
+      {
+        provider: ProviderId.make("docker"),
+        status: "skipped",
+        reason: "engine-not-local",
+        endpoint: "tcp://host:2375",
+      },
+    ],
+  };
+  const confirmation = appsGcConfirmation(withOrphan, {});
+  expect(confirmation).toContain(
+    "Also removes 1 container(s) and 1 network(s) left by Lando data roots that no longer exist (/missing/orphan), with those containers' anonymous volumes. Named volumes are kept.",
+  );
+  expect(confirmation).toContain("cannot tell a deleted data root from one on an unmounted disk");
+  const output = renderAppsGcReport(withOrphan);
+  expect(output).toContain("Orphaned data roots:");
+  expect(output).toContain("/missing/orphan");
+  expect(output).toContain("/run/podman.sock");
+  expect(output).toContain("app-web");
+  expect(output).toContain("lando_bridge");
+  expect(output).toContain(`lando apps:gc --prune --approve ${approval}`);
+  expect(output).toContain("Orphan scans:");
+  expect(output).toContain("engine-not-local");
 });

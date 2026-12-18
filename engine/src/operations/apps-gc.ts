@@ -1,7 +1,11 @@
 import type { DestroyAppOptions } from "@lando/sdk/app";
 import { AppResolveError } from "@lando/sdk/errors";
 import { BuiltImageCleanup, ProviderId } from "@lando/sdk/schema";
-import { FileSystem, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  FileSystem,
+  PathsService,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
@@ -13,6 +17,15 @@ import { foreignRootReason } from "./apps-gc-foreign-reason.ts";
 import { destroyAppAtRoot } from "./destroy.ts";
 import { MissingAppRoot, MissingRootScan } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
+import {
+  OrphanedDataRoot as OrphanedDataRootSchema,
+  type OrphanOutcome,
+  OrphanOutcome as OrphanOutcomeSchema,
+  type OrphanResourceOutcome,
+  OrphanScan as OrphanScanSchema,
+  reclaimOrphanedRoot,
+  scanOrphanedDataRoots,
+} from "./orphaned-data-roots.ts";
 
 const RootFailure = Schema.Struct({
   _tag: Schema.String,
@@ -34,11 +47,21 @@ export const AppsGcReport = Schema.Struct({
   roots: Schema.Array(RootOutcome),
   completedJournalsRemoved: Schema.Number,
   unreadableJournals: Schema.Array(UnreadableStartJournal),
+  orphanedDataRoots: Schema.Array(OrphanedDataRootSchema),
+  orphanScans: Schema.Array(OrphanScanSchema),
+  orphans: Schema.Array(OrphanOutcomeSchema),
+  unmatchedApprovals: Schema.Array(Schema.String),
   builtImages: Schema.optionalKey(BuiltImageCleanup).annotate({
     description: "Aggregate built-image cleanup across pruned app roots.",
   }),
 });
 export type AppsGcReport = typeof AppsGcReport.Type;
+
+export interface AppsGcIntent {
+  readonly prune?: boolean;
+  readonly approved?: ReadonlyArray<string>;
+  readonly orphansConfirmed?: boolean;
+}
 
 const prepareOwners = Effect.fnUntraced(function* (providerIds: readonly string[]) {
   const registry = yield* RuntimeProviderRegistry;
@@ -54,7 +77,7 @@ const prepareOwners = Effect.fnUntraced(function* (providerIds: readonly string[
  */
 export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
   options: DestroyAppOptions = {},
-  intent: { readonly prune?: boolean } = {},
+  intent: AppsGcIntent = {},
 ) {
   const scanRoots = scanMissingAppRoots().pipe(Effect.provideService(TeardownProvider, options.providerId));
   const reported = yield* scanRoots;
@@ -73,6 +96,7 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
         )
       : [];
   const scan = launched.some(Boolean) ? yield* scanRoots : reported;
+  const orphanScan = yield* scanOrphanedDataRoots(scan.scans);
   const report: AppsGcReport = {
     candidates: scan.candidates,
     scans: scan.scans,
@@ -80,12 +104,20 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
     prune: false,
     roots: [],
     completedJournalsRemoved: 0,
+    orphanedDataRoots: orphanScan.rows,
+    orphanScans: orphanScan.scans,
+    orphans: [],
+    unmatchedApprovals: [],
   };
+  const observedScans = scan.scans.map(({ providerId, runtimeObserved }) => ({
+    providerId,
+    runtimeObserved,
+  }));
   return {
     report,
-    prune: withBuiltImageCleanupBatch(pruneAppsGc(report, scan.identities, options)).pipe(
-      Effect.map(({ result, builtImages }) => ({ ...result, builtImages })),
-    ),
+    prune: withBuiltImageCleanupBatch(
+      pruneAppsGc(report, scan.identities, options, intent, observedScans),
+    ).pipe(Effect.map(({ result, builtImages }) => ({ ...result, builtImages }))),
   };
 });
 
@@ -96,11 +128,27 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   confirmed: AppsGcReport,
   identities: ReadonlyMap<string, string>,
   options: DestroyAppOptions,
+  intent: AppsGcIntent,
+  observed: ReadonlyArray<{ readonly providerId: ProviderId; readonly runtimeObserved: boolean }>,
 ) {
   const roots: (typeof RootOutcome.Type)[] = [];
+  const orphans: OrphanOutcome[] = [];
   const fs = yield* FileSystem;
+  const paths = yield* PathsService;
+  const registry = yield* RuntimeProviderRegistry;
   const sweep = yield* sweepCompletedAcceleratedStarts(options.providerId);
-  for (const candidate of confirmed.candidates) {
+  const approvedTokens = new Set<string>(
+    intent.orphansConfirmed === true
+      ? confirmed.orphanedDataRoots.map((row) => row.approval)
+      : (intent.approved ?? []),
+  );
+  const unmatched = new Set<string>();
+  for (const token of intent.approved ?? []) {
+    if (!confirmed.orphanedDataRoots.some((row) => row.approval === token)) unmatched.add(token);
+  }
+  const pruneMissingRoots = intent.approved === undefined || options.yes === true;
+  if (pruneMissingRoots)
+    for (const candidate of confirmed.candidates) {
     const result = yield* withAppMutationLock(
       { id: candidate.apps[0] ?? candidate.root, root: candidate.root, kind: "user" },
       Effect.gen(function* () {
@@ -230,14 +278,97 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   const finalScan = yield* scanMissingAppRoots().pipe(
     Effect.provideService(TeardownProvider, options.providerId),
   );
-  for (const record of finalScan.candidates) {
-    if (confirmed.candidates.some((candidate) => candidate.root === record.root)) continue;
-    roots.push({
-      root: record.root,
-      providers: record.providers,
-      outcome: "retained",
-      confirmed: false,
-      reason: "Found after confirmation; not pruned.",
+  if (pruneMissingRoots)
+    for (const record of finalScan.candidates) {
+      if (confirmed.candidates.some((candidate) => candidate.root === record.root)) continue;
+      roots.push({
+        root: record.root,
+        providers: record.providers,
+        outcome: "retained",
+        confirmed: false,
+        reason: "Found after confirmation; not pruned.",
+      });
+    }
+  const approvedRows = confirmed.orphanedDataRoots.filter((row) => approvedTokens.has(row.approval));
+  const freshRows =
+    approvedRows.length === 0 ? [] : (yield* scanOrphanedDataRoots(observed)).rows;
+  const failedResources = (
+    resources: ReadonlyArray<
+      Pick<OrphanResourceOutcome, "kind" | "id" | "name">
+    >,
+    reason: string,
+  ): ReadonlyArray<OrphanResourceOutcome> =>
+    resources.map((resource) => ({
+      kind: resource.kind,
+      id: resource.id,
+      name: resource.name,
+      outcome: "failed" as const,
+      reason,
+    }));
+  for (const row of approvedRows) {
+    const freshRow = freshRows.find((candidate) => candidate.approval === row.approval);
+    if (freshRow === undefined) {
+      orphans.push({
+        dataRoot: row.dataRoot,
+        provider: row.provider,
+        approval: row.approval,
+        outcome: "retained",
+        reason: "Evidence changed after confirmation; run apps:gc again.",
+        resources: [],
+      });
+      continue;
+    }
+    const resources = [
+      ...freshRow.containers.map((container) => ({
+        kind: "container" as const,
+        id: container.id,
+        name: container.name,
+        dataRoot: freshRow.dataRoot,
+      })),
+      ...freshRow.networks.map((network) => ({
+        kind: "network" as const,
+        id: network.id,
+        name: network.name,
+        dataRoot: freshRow.dataRoot,
+      })),
+    ];
+    const selected = yield* Effect.result(registry.select(freshRow.provider));
+    if (Result.isFailure(selected)) {
+      orphans.push({
+        dataRoot: freshRow.dataRoot,
+        provider: freshRow.provider,
+        approval: row.approval,
+        outcome: "failed",
+        reason: selected.failure.message,
+        resources: failedResources(resources, selected.failure.message),
+      });
+      continue;
+    }
+    const remove = selected.success.removeDataRootResource;
+    if (remove === undefined) {
+      const reason = `Provider ${freshRow.provider} does not expose removeDataRootResource.`;
+      orphans.push({
+        dataRoot: freshRow.dataRoot,
+        provider: freshRow.provider,
+        approval: row.approval,
+        outcome: "failed",
+        reason,
+        resources: failedResources(resources, reason),
+      });
+      continue;
+    }
+    const reclaimed = yield* reclaimOrphanedRoot(
+      { remove: (resource, stillOrphaned) => remove(resource, stillOrphaned) },
+      resources,
+      paths.platform,
+    );
+    orphans.push({
+      dataRoot: freshRow.dataRoot,
+      provider: freshRow.provider,
+      approval: row.approval,
+      outcome: reclaimed.outcome,
+      reason: reclaimed.reason,
+      resources: reclaimed.resources,
     });
   }
   return {
@@ -246,6 +377,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     scans: finalScan.scans,
     roots,
     completedJournalsRemoved: sweep.removed,
+    orphanedDataRoots: confirmed.orphanedDataRoots.filter((row) => !approvedTokens.has(row.approval)),
+    orphans,
+    unmatchedApprovals: [...unmatched],
     unreadableJournals: [
       ...new Map(
         [...confirmed.unreadableJournals, ...sweep.unreadable, ...finalScan.unreadableJournals].map(

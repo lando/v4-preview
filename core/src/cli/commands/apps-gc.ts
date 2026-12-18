@@ -16,6 +16,20 @@ const holdings = (root: AppsGcReport["candidates"][number]): string =>
     .filter((part) => part !== undefined)
     .join(", ") || "recorded state only";
 
+const orphanHoldings = (row: AppsGcReport["orphanedDataRoots"][number]): string =>
+  `containers: ${row.containers.map((container) => container.name).join(", ") || "none"}; networks: ${row.networks.map((network) => network.name).join(", ") || "none"}`;
+
+const orphanScanLine = (scan: AppsGcReport["orphanScans"][number]): string =>
+  `${scan.provider}: ${scan.status}${scan.reason === undefined ? "" : ` (${scan.reason})`}${scan.endpoint === undefined ? "" : ` ${scan.endpoint}`}${scan.errorTag === undefined ? "" : ` ${scan.errorTag}`}${scan.message === undefined ? "" : `: ${scan.message}`}`;
+
+const skippedOrFailedOrphanScans = (report: AppsGcReport) =>
+  report.orphanScans.filter((scan) => scan.status !== "scanned");
+
+const orphanOutcomeDetail = (orphan: AppsGcReport["orphans"][number]): string =>
+  orphan.resources.length === 0
+    ? orphan.reason
+    : `${orphan.reason} (${orphan.resources.map((resource) => `${resource.kind} ${resource.name}: ${resource.outcome}${resource.reason === undefined ? "" : ` ${resource.reason}`}`).join("; ")})`;
+
 export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   const incomplete = report.scans.filter(
     (scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined),
@@ -41,18 +55,31 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
       ? [
           uiSection("results", [
             uiRows(
-              report.roots.map((root) => ({
-                label: root.root,
-                tone:
-                  root.outcome === "failed"
-                    ? ("error" as const)
-                    : root.outcome === "retained"
-                      ? ("warn" as const)
-                      : ("ok" as const),
-                value: root.outcome,
-                detail: root.reason,
-                ...(root.error === undefined ? {} : { remedy: root.error.remediation }),
-              })),
+              [
+                ...report.roots.map((root) => ({
+                  label: root.root,
+                  tone:
+                    root.outcome === "failed"
+                      ? ("error" as const)
+                      : root.outcome === "retained"
+                        ? ("warn" as const)
+                        : ("ok" as const),
+                  value: root.outcome,
+                  detail: root.reason,
+                  ...(root.error === undefined ? {} : { remedy: root.error.remediation }),
+                })),
+                ...report.orphans.map((orphan) => ({
+                  label: `${orphan.dataRoot} (${orphan.provider})`,
+                  tone:
+                    orphan.outcome === "failed"
+                      ? ("error" as const)
+                      : orphan.outcome === "retained"
+                        ? ("warn" as const)
+                        : ("ok" as const),
+                  value: orphan.outcome,
+                  detail: orphanOutcomeDetail(orphan),
+                })),
+              ],
               { empty: "No missing app roots to prune." },
             ),
           ]),
@@ -67,6 +94,37 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
                 detail: holdings(root),
               })),
               { empty: "No missing app roots." },
+            ),
+          ]),
+        ]),
+    ...(report.orphanedDataRoots.length === 0
+      ? []
+      : [
+          uiSection("Orphaned data roots", [
+            uiRows(
+              report.orphanedDataRoots.map((row) => ({
+                label: row.dataRoot,
+                tone: "warn" as const,
+                value: `${row.provider} ${row.engine.endpoint}`,
+                detail: orphanHoldings(row),
+                remedy: row.approveCommand,
+              })),
+            ),
+          ]),
+        ]),
+    ...(skippedOrFailedOrphanScans(report).length === 0
+      ? []
+      : [
+          uiSection("orphan scans", [
+            uiRows(
+              skippedOrFailedOrphanScans(report).map((scan) => ({
+                label: scan.provider,
+                tone: scan.status === "failed" ? ("error" as const) : ("warn" as const),
+                value: scan.reason ?? scan.status,
+                ...(scan.message !== undefined || scan.endpoint !== undefined
+                  ? { detail: scan.message ?? scan.endpoint }
+                  : {}),
+              })),
             ),
           ]),
         ]),
@@ -116,10 +174,13 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   ];
   const hasFailed =
     report.unreadableJournals.length > 0 ||
-    report.roots.some((root) => root.confirmed && root.outcome === "failed");
+    report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
+    report.orphans.some((orphan) => orphan.outcome === "failed");
   const nextSteps = report.prune
-    ? undefined
-    : report.candidates.length === 0
+    ? report.orphanedDataRoots.length === 0
+      ? undefined
+      : ["lando apps:gc --prune --approve <token>"]
+    : report.candidates.length === 0 && report.orphanedDataRoots.length === 0
       ? undefined
       : report.candidates.some((root) => !root.fileSyncCopiesRemovable)
         ? ["lando apps:gc --prune"]
@@ -146,6 +207,7 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
       report.candidates.some((root) => root.providers.includes(scan.providerId)),
   );
   const unobserved = incomplete.filter((scan) => !explained.includes(scan)).map((scan) => scan.providerId);
+  const orphanScans = skippedOrFailedOrphanScans(report);
   return [
     `${report.candidates.length} missing app root${report.candidates.length === 1 ? "" : "s"}.`,
     ...report.unreadableJournals.map(
@@ -157,11 +219,32 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
       ? []
       : [`Not observed (their containers and volumes are not listed): ${unobserved.join(", ")}.`]),
     ...(report.prune
-      ? report.roots.map(
-          (root) =>
-            `${root.outcome}: ${root.root}: ${root.reason}${root.error === undefined ? "" : ` ${root.error.remediation}`}`,
-        )
+      ? [
+          ...report.roots.map(
+            (root) =>
+              `${root.outcome}: ${root.root}: ${root.reason}${root.error === undefined ? "" : ` ${root.error.remediation}`}`,
+          ),
+          ...report.orphans.flatMap((orphan) => [
+            `${orphan.outcome}: ${orphan.dataRoot} (${orphan.provider}): ${orphanOutcomeDetail(orphan)}`,
+            ...orphan.resources.map(
+              (resource) =>
+                `  ${resource.kind} ${resource.name}: ${resource.outcome}${resource.reason === undefined ? "" : `: ${resource.reason}`}`,
+            ),
+          ]),
+        ]
       : report.candidates.map((root) => `${root.root} (${root.providers.join(", ")}: ${holdings(root)})`)),
+    ...(report.orphanedDataRoots.length === 0
+      ? []
+      : [
+          "Orphaned data roots:",
+          ...report.orphanedDataRoots.map(
+            (row) =>
+              `${row.dataRoot} (${row.provider} ${row.engine.endpoint}): ${orphanHoldings(row)}; ${row.approveCommand}`,
+          ),
+        ]),
+    ...(orphanScans.length === 0
+      ? []
+      : [`Orphan scans: ${orphanScans.map(orphanScanLine).join("; ")}`]),
     ...report.candidates
       .filter((root) => !root.fileSyncCopiesRemovable)
       .map(
@@ -169,7 +252,12 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
           `${root.root}: file-sync copies kept. Lando cannot remove this provider's file-sync copies of a deleted app yet; rerun without --volumes to remove everything else.`,
       ),
     ...(report.prune
-      ? [`Removed ${report.completedJournalsRemoved} completed journal documents.`]
+      ? [
+          `Removed ${report.completedJournalsRemoved} completed journal documents.`,
+          ...(report.orphanedDataRoots.length === 0
+            ? []
+            : ["Run lando apps:gc --prune --approve <token> to remove an orphaned data root."]),
+        ]
       : [
           report.candidates.some((root) => !root.fileSyncCopiesRemovable)
             ? "Run lando apps:gc --prune to clean up while keeping data and file-sync copies of app files."

@@ -1,6 +1,6 @@
-import { AppsGcReport, prepareAppsGc } from "@lando/engine/operations/apps-gc";
+import { AppsGcReport, type AppsGcIntent, prepareAppsGc } from "@lando/engine/operations/apps-gc";
 import type { DestroyAppOptions } from "@lando/sdk/app";
-import { MalformedCliFlagValueError } from "@lando/sdk/errors";
+import { CommandInputValidationError, MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
@@ -63,6 +63,11 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
     `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
     ...(candidates.length === 0 ? ["(none)"] : []),
+    ...(report.orphanedDataRoots.length === 0
+      ? []
+      : [
+          `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
+        ]),
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...report.scans
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
@@ -74,20 +79,38 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
 
 export const runAppsGcCommand = Effect.fn("AppsGcCommand.run")(function* (input: unknown) {
   const flags = specFlagsOf(input);
+  const prune = booleanFlag(flags, "prune");
+  const approved = stringArrayFlag(flags, "approve");
+  if (approved.length > 0 && !prune)
+    return yield* new CommandInputValidationError({
+      target: "apps:gc",
+      field: "approve",
+      kind: "flag",
+      reason: "requires",
+      message: "apps:gc: --approve requires --prune.",
+      remediation: "Run `lando apps:gc --prune --approve <token>` with a token from `lando apps:gc`.",
+    });
   const provider = stringFlag(flags, "provider");
+  const yes = booleanFlag(flags, "yes");
   const options: DestroyAppOptions = {
     ...(provider === undefined ? {} : { providerId: ProviderId.make(provider) }),
     volumes: booleanFlag(flags, "volumes") || booleanFlag(flags, "purge"),
     purgeCaches: booleanFlag(flags, "purge-caches"),
     purgeSnapshots: booleanFlag(flags, "purge"),
-    yes: booleanFlag(flags, "yes"),
+    yes,
   };
-  const prepared = yield* prepareAppsGc(options, { prune: booleanFlag(flags, "prune") });
-  if (!booleanFlag(flags, "prune")) return prepared.report;
-  yield* requireConfirmation({
-    yes: options.yes === true,
-    message: appsGcConfirmation(prepared.report, options),
-  });
+  const intent: AppsGcIntent = {
+    prune,
+    ...(approved.length === 0 ? {} : { approved }),
+    orphansConfirmed: prune && approved.length === 0 && !yes,
+  };
+  const prepared = yield* prepareAppsGc(options, intent);
+  if (!prune) return prepared.report;
+  if (approved.length === 0)
+    yield* requireConfirmation({
+      yes,
+      message: appsGcConfirmation(prepared.report, options),
+    });
   return yield* prepared.prune;
 });
 
@@ -98,7 +121,9 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
   render: (report) => uiDocumentResult(buildAppsGcDocument(report), () => renderPlainAppsGcReport(report)),
   completion: (report) =>
     report.prune &&
-    (report.unreadableJournals.length > 0 ||
+    (report.unmatchedApprovals.length > 0 ||
+      report.unreadableJournals.length > 0 ||
+      report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
       report.roots.some(
         (root) => root.confirmed && (root.outcome === "failed" || root.outcome === "retained"),
       ))
