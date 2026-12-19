@@ -7,7 +7,19 @@ import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { ctx, plan, service } from "./fixtures/environment-values.ts";
 import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
-test.each(["signaled", "stopped", "joining", "running", "http-error", "unresponsive"] as const)(
+// `gone-*`: the engine dropped the exec session because the container run it belonged to ended.
+const outcomes = [
+  "signaled",
+  "stopped",
+  "joining",
+  "running",
+  "http-error",
+  "unresponsive",
+  "gone-restarted",
+  "gone-exited",
+] as const;
+
+test.each(outcomes)(
   "a stalled cancellation disconnects and inspects the owned exec (%s)",
   async (outcome) => {
     const started = Deferred.makeUnsafe<void>();
@@ -16,6 +28,7 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
     let inspections = 0;
     let nonce: string | undefined;
     let signaled = false;
+    let containerInspections = 0;
     const controlCommands: string[][] = [];
     const api: EngineHttpApi = {
       request: (request) => {
@@ -40,6 +53,8 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
           inspections++;
           expect(attached?.aborted).toBe(true);
           if (outcome === "unresponsive") return Effect.never;
+          if (outcome === "gone-restarted" || outcome === "gone-exited")
+            return Effect.succeed({ status: 404, body: JSON.stringify({ message: "no such exec session" }) });
           return Effect.succeed({
             status: outcome === "http-error" ? 500 : 200,
             body: JSON.stringify({
@@ -53,6 +68,7 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
             }),
           });
         }
+        const preflight = request.method === "GET" && containerInspections++ === 0;
         return Effect.succeed({
           status: 200,
           body: JSON.stringify(
@@ -60,6 +76,15 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
               ? { Id: "owned" }
               : {
                   Id: "container",
+                  State:
+                    preflight || outcome === "gone-restarted"
+                      ? {
+                          Status: "running",
+                          StartedAt: preflight ? "2026-12-18T10:00:00Z" : "2026-12-18T10:00:05Z",
+                        }
+                      : outcome === "gone-exited"
+                        ? { Status: "exited" }
+                        : { Status: "running", StartedAt: "2026-12-18T10:00:00Z" },
                   Mounts: [
                     {
                       Source: fixtureHelperMount.source,
@@ -124,7 +149,11 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
       return [];
     });
     expect(errors).toEqual(
-      outcome === "signaled" || outcome === "stopped" || outcome === "joining"
+      outcome === "signaled" ||
+        outcome === "stopped" ||
+        outcome === "joining" ||
+        outcome === "gone-restarted" ||
+        outcome === "gone-exited"
         ? []
         : [
             expect.objectContaining({

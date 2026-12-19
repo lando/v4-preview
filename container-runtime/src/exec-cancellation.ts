@@ -4,18 +4,15 @@ import { runProbe } from "@lando/sdk/probe";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import type { ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Duration, Effect, Exit, Schema, type Scope } from "effect";
-import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
-import { supervisionFailure } from "./exec-launch.ts";
+import type { ProviderErrorContext } from "./engine-api.ts";
+import { type SupervisedTarget, supervisedInstanceEnded, supervisionFailure } from "./exec-launch.ts";
 import { exec as transportExec } from "./podman/exec-transport.ts";
 
 /** The exec supervision owns while it runs and after its caller stopped reading. */
-export interface SupervisedExec {
-  readonly api: EngineHttpApi;
+export interface SupervisedExec extends SupervisedTarget {
   readonly ctx: ProviderErrorContext;
   readonly plan: AppPlanBase;
   readonly target: ExecTarget;
-  readonly containerId: string;
-  readonly helper: string;
   readonly nonce: string;
   readonly signal: AbortSignal | undefined;
 }
@@ -46,6 +43,8 @@ interface ExecObservation {
   readonly exitCode: number | undefined;
 }
 
+const KILLED_WITH_INSTANCE: ExecObservation = { running: false, pid: undefined, exitCode: 137 };
+
 const unavailable = (exec: SupervisedExec, cause?: unknown) =>
   new ProviderUnavailableError({
     providerId: exec.ctx.providerId,
@@ -63,7 +62,12 @@ const inspectExec = (exec: SupervisedExec, execId: string): Effect.Effect<ExecOb
       method: "GET",
       path: `/exec/${encodeURIComponent(execId)}/json`,
     });
-    if (response.status < 200 || response.status >= 300) return yield* Effect.fail(unavailable(exec));
+    if (response.status < 200 || response.status >= 300) {
+      // The engine drops an exec's session when the container run it belonged to ends, and that end
+      // SIGKILLed the exec: observe it as such rather than as a lost provider.
+      if (yield* supervisedInstanceEnded(exec)) return KILLED_WITH_INSTANCE;
+      return yield* Effect.fail(unavailable(exec));
+    }
     const state = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ExecState))(response.body).pipe(
       mapFailures((cause) => unavailable(exec, cause)),
     );

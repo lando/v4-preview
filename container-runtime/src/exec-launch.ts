@@ -2,17 +2,17 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlanBase, ContainerHelperTarget } from "@lando/sdk/schema";
 import type { ExecTarget, ProviderError } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { containerHelperDelivery } from "./container-helper.ts";
 import { hasContainerHelperMount } from "./container-helper-mount-proof.ts";
-import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
 import { serviceNotRunning } from "./engine-errors.ts";
 import { terminalSizeArgument } from "./exec-control.ts";
 import { InspectMounts, InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
 import type { ResolveContainerHelper } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
 import { EXEC_UMASK_COMPENSATION, EXEC_UMASK_IF_ZERO_FLAG } from "./podman/exec-umask.ts";
-import { runObservationFromInspectState } from "./run-observation.ts";
+import { restartCountFromInspect, runObservationFromInspectState } from "./run-observation.ts";
 
 /** The helper options every supervised exec needs from its provider assembly. */
 export interface SupervisedTargetOptions {
@@ -52,6 +52,19 @@ const Container = Schema.Struct({
   Config: Schema.optionalKey(
     Schema.Struct({ Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
   ),
+  RestartCount: Schema.optionalKey(Schema.Unknown),
+});
+const decodeContainer = Schema.decodeUnknownOption(Schema.fromJsonString(Container));
+
+/** One run of a container: a restart keeps the container id but starts a new run. */
+interface ContainerInstance {
+  readonly startedAt: string | undefined;
+  readonly restartCount: number | undefined;
+}
+
+const containerInstance = (container: typeof Container.Type): ContainerInstance => ({
+  startedAt: container.State?.StartedAt,
+  restartCount: restartCountFromInspect(container),
 });
 
 export interface SupervisedTarget {
@@ -59,6 +72,8 @@ export interface SupervisedTarget {
   readonly containerId: string;
   /** The container path of the helper this CLI delivered. */
   readonly helper: string;
+  /** The container run the preflight inspection observed. */
+  readonly instance: ContainerInstance;
 }
 
 /**
@@ -117,7 +132,57 @@ export const inspectSupervisedTarget = (
       )
     )
       return yield* Effect.fail(supervisionFailure(scope, "helper-mount-missing"));
-    return { api, containerId: container.Id, helper: delivery.executable };
+    return {
+      api,
+      containerId: container.Id,
+      helper: delivery.executable,
+      instance: containerInstance(container),
+    };
+  });
+
+const instanceEnded = (preflight: ContainerInstance, container: typeof Container.Type): boolean => {
+  const status = runObservationFromInspectState(container.State).status;
+  switch (status) {
+    case "running":
+    case "paused":
+    case "unknown": {
+      const current = containerInstance(container);
+      return current.startedAt !== preflight.startedAt || current.restartCount !== preflight.restartCount;
+    }
+    case "absent":
+    case "created":
+    case "restarting":
+    case "removing":
+    case "exited":
+    case "dead":
+      return true;
+    default:
+      return status satisfies never;
+  }
+};
+
+/**
+ * Whether the container run a supervised exec started in has ended: the container is gone or not
+ * running, or it started again since the preflight inspection. The kernel kills every process in a
+ * container's pid namespace when that run ends, so an exec observed this way was SIGKILLed with it.
+ * One container inspection; an inspection that fails or cannot be decoded proves nothing (`false`).
+ */
+export const supervisedInstanceEnded = (target: SupervisedTarget): Effect.Effect<boolean> =>
+  Effect.suspend(() => {
+    const request = target.api.request;
+    if (request === undefined) return Effect.succeed(false);
+    return request({
+      method: "GET",
+      path: `/containers/${encodeURIComponent(target.containerId)}/json`,
+    }).pipe(
+      Effect.map((response) => {
+        if (response.status === 404) return true;
+        if (!isSuccessStatus(response.status)) return false;
+        const container = decodeContainer(response.body);
+        return Option.isSome(container) && instanceEnded(target.instance, container.value);
+      }),
+      Effect.catch(() => Effect.succeed(false)),
+    );
   });
 
 /**
