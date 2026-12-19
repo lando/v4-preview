@@ -295,7 +295,8 @@ export const COMMAND_WARNING_CODES = {
   LANDO_EXEC_CONTAINER_ENDED: {
     summary:
       "The container run an exec belonged to ended while the command was running, so the kernel killed the command with it.",
-    remediation: "Check the service logs with `lando logs -s <service>` to see why the container stopped.",
+    remediation:
+      "Check the service logs with `lando logs -s <service>` to see why the container stopped or restarted.",
     context: {
       service: "Service whose container run ended while the command was running.",
       state: "Container state the provider observed after that run ended.",

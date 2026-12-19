@@ -369,7 +369,7 @@ export const execContainerEndedWarning = (
 ): LandoCommandWarning => ({
   code: "LANDO_EXEC_CONTAINER_ENDED",
   message: execContainerEndedMessage(service, containerEnded.state),
-  remediation: `Run \`lando logs -s ${service}\` to see why the container stopped.`,
+  remediation: `Run \`lando logs -s ${service}\` to see why the container stopped or restarted.`,
   context: { service, state: containerEnded.state },
 });
 

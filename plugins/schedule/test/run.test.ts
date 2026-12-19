@@ -318,7 +318,7 @@ describe("schedule:run", () => {
         code: "LANDO_EXEC_CONTAINER_ENDED",
         body: expect.stringMatching(/restarted/u),
         context: { service: "web-schedule", state: "running" },
-        remediation: "Run `lando logs -s web-schedule` to see why the container stopped.",
+        remediation: expect.stringContaining("`lando logs -s web-schedule`"),
       },
     ]);
   });

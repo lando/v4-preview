@@ -12,7 +12,7 @@ test.each([
   expect(warning).toMatchObject({
     code: "LANDO_EXEC_CONTAINER_ENDED",
     message: expect.stringMatching(outcome),
-    remediation: "Run `lando logs -s worker` to see why the container stopped.",
+    remediation: expect.stringContaining("`lando logs -s worker`"),
     context: { service: "worker", state },
   });
 });
