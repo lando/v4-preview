@@ -150,7 +150,8 @@ func runCreateProjectHooks(s *scaffold, manifest *scaffoldManifest, options crea
 		}
 		if err := s.runCommand(s.appRoot, "composer", arguments...); err != nil {
 			return errors.New(
-				"create-project could not install dependencies; fix the Composer error and rerun lando composer install.",
+				"create-project could not install dependencies. Resolve the Composer error, then rerun the same lando create-project command to resume. " +
+					"If Composer blocked a dependency because of a security advisory, keep the checks enabled and use a compatible fixed release.",
 			)
 		}
 		manifest.Hooks["composer-install"] = true

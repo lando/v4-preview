@@ -126,6 +126,7 @@ func fakeCreateComposer(command string, positional []string, env map[string]stri
 		return 0
 	case "install":
 		if env["LANDO_TEST_COMPOSER_FAIL_INSTALL"] == "1" {
+			fmt.Fprintln(os.Stderr, "synthetic Composer failure")
 			return 42
 		}
 		_ = os.MkdirAll("vendor", 0o755)
