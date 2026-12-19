@@ -99,7 +99,7 @@ const resolvePlan = Effect.fnUntraced(function* (
   if (target !== undefined) return target.plan;
   const landofileService = yield* LandofileService;
   const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  return yield* AppPlanner.use((planner) => planner.plan(landofile));
+  return yield* AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" }));
 });
 
 /**

@@ -107,6 +107,7 @@ for (const scenario of [
               Effect.flatMap((compiled) =>
                 planApp(
                   {
+                    purpose: "create",
                     landofile: compiled,
                     providerCapabilities: TestRuntimeProvider.capabilities,
                     appRoot: root,

@@ -65,6 +65,7 @@ const fixtureFor = async (event: string) => {
       fixture.root,
       refreshAppCache({
         capabilities: "declared-first",
+        purpose: "create",
         cwd: fixture.root,
         cacheRoot: fixture.cacheRoot,
       }).pipe(Effect.provide(layer)),

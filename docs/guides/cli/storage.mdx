@@ -16,6 +16,8 @@ Run `lando storage:list` from your app directory before choosing what to reset. 
 lando storage:list
 ```
 
+`storage:list` and `storage:prune` plan the app for the containers and volumes it already has, so a setting that only a new container would be refused for, such as a supervised service's reserved `stop_signal`, doesn't block them. `storage:reset` starts the service, so it still refuses that setting.
+
 The list doesn't start the runtime. If Lando can't inspect a volume, it reports its presence as `unknown`. The **Unused volumes** section lists app-owned data volumes no longer in the plan, and says what holds each one. A stopped container can still hold a volume. An unavailable inventory isn't the same as an empty one.
 
 Use `lando storage:list --format=json` for scripts. Read the planned volumes from `result.stores`. Check `result.unused.observed` before reading `result.unused.volumes`. Each unused volume has a `usage.kind`:

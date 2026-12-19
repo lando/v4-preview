@@ -60,7 +60,7 @@ describe("service type resolve input", () => {
       compileTestLandofile(landofile).pipe(
         Effect.flatMap((compiled) =>
           planApp(
-            { landofile: compiled, providerCapabilities: capabilities },
+            { purpose: "create", landofile: compiled, providerCapabilities: capabilities },
             Layer.succeed(PluginRegistry, pluginRegistry),
           ),
         ),

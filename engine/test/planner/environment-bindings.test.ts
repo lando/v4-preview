@@ -48,7 +48,7 @@ const planFile = (file: string, feature?: AppFeatureDefinition) =>
     const registry = yield* PluginRegistry;
     const fileSystem = yield* FileSystem;
     return yield* planApp(
-      { landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
+      { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
       Layer.mergeAll(
         Layer.succeed(PluginRegistry, {
           ...registry,

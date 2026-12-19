@@ -137,7 +137,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,options?:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
+      "plan:(landofile:LoadScopedLandofile,options:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [

@@ -53,7 +53,7 @@ export const globalRestart = Effect.fn("GlobalRestart.restart")(
     // A placement mismatch would only surface in the start phase; refuse before stopping the router.
     yield* globalCreateProviderId();
     // Resolve the debugger address before stopping anything so discovery failures leave services running.
-    const current = yield* loadGlobalPlan();
+    const current = yield* loadGlobalPlan({ purpose: "create" });
     const preparedOverlays =
       current.materialized && hasDebuggerConsumer(current.plan)
         ? yield* prepareDebuggerOverlay(current.plan)

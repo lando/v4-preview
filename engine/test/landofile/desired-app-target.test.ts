@@ -3,7 +3,7 @@ import { NotImplementedError } from "@lando/sdk/errors";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
-import { planDesiredApp, resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
+import { planExistingApp, resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { plan as observedPlan } from "../subsystems/gpg-agent/fixture.ts";
 
@@ -46,7 +46,9 @@ test.each([
     }),
   );
   // When
-  const target = await Effect.runPromise(resolveDesiredAppTarget(source).pipe(Effect.provide(layer)));
+  const target = await Effect.runPromise(
+    resolveDesiredAppTarget(source, "create").pipe(Effect.provide(layer)),
+  );
   // Then: only a live plan is marked as one activation can trust
   expect(target).toEqual({
     plan,
@@ -67,7 +69,7 @@ test("preserves the planner failure when desired planning fails", async () => {
   );
   // When
   const result = await Effect.runPromise(
-    resolveDesiredAppTarget("live").pipe(Effect.provide(layer), Effect.result),
+    resolveDesiredAppTarget("live", "create").pipe(Effect.provide(layer), Effect.result),
   );
   // Then
   expect(Result.isFailure(result)).toBe(true);
@@ -83,14 +85,14 @@ test("returns only the plan and Landofile when planning without a target", async
     Layer.succeed(AppPlanner, {
       plan: (_input, options) =>
         Effect.sync(() => {
-          planned.push(options?.capabilities);
+          planned.push([options?.capabilities, options?.purpose]);
           return plan;
         }),
     }),
   );
   // When
-  const result = await Effect.runPromise(planDesiredApp.pipe(Effect.provide(layer)));
+  const result = await Effect.runPromise(planExistingApp.pipe(Effect.provide(layer)));
   // Then
   expect(result).toEqual({ plan, landofile });
-  expect(planned).toEqual(["available"]);
+  expect(planned).toEqual([["available", "existing"]]);
 });

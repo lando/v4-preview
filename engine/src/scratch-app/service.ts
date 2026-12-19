@@ -628,7 +628,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     const plan = yield* withDiscoveryCwd(
       cwd,
       planner
-        .plan(named, { kind: "scratch", capabilities: { placed: placement } })
+        .plan(named, { kind: "scratch", purpose: "create", capabilities: { placed: placement } })
         .pipe(
           Effect.provideService(RuntimeProviderRegistry, providerRegistry),
           Effect.provideService(DeferFullForkExposureCheck, fullFork),

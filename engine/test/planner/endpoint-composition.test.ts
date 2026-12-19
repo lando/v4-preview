@@ -67,6 +67,7 @@ const plan = (service: Readonly<Record<string, unknown>>) =>
     const registry = yield* PluginRegistry;
     return yield* planApp(
       {
+        purpose: "create",
         landofile: yield* compileTestLandofile(
           {
             name: "endpoint-replay",
