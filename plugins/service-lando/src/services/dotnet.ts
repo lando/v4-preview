@@ -11,7 +11,7 @@ import {
   primaryPortSelector,
   servicePortEndpoints,
 } from "./_port-helpers.ts";
-import { applyAuthoredProcessFields } from "./_process-helpers.ts";
+import { applyAuthoredProcessFields, applyRuntimeProcess } from "./_process-helpers.ts";
 
 export const DEFAULT_PORT = 5000;
 export const DOTNET_LISTENER = {
@@ -41,10 +41,10 @@ const applyDotnetFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS["9.0"] });
-  ctx.setCommand(service.command ?? [...DEFAULT_COMMAND]);
+  const keepAlive = applyRuntimeProcess(ctx, DEFAULT_COMMAND);
   const port = selectPort(service);
   ctx.addEnv("ASPNETCORE_HTTP_PORTS", String(port));
-  ctx.setListenerAuthority(applicationAuthority(DOTNET_LISTENER, port, service));
+  ctx.setListenerAuthority(applicationAuthority(DOTNET_LISTENER, port, keepAlive));
   ctx.addStorage({
     store: NUGET_CACHE.store,
     target: NUGET_CACHE.target,
