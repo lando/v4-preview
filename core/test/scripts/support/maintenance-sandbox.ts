@@ -74,7 +74,7 @@ case "$1 \${2-}" in
   "auth setup-git") ;;
   "pr list") if [ -f "$state/number" ]; then cat "$state/number"; fi ;;
   "pr view") slurp "$state/title"; title=$REPLY; slurp "$state/body"; printf '{"title":%s,"body":%s}\\n' "$(json "$title")" "$(json "$REPLY")" ;;
-  "pr create") printf '7\\n' > "$state/number"; printf '%s' "$title" > "$state/title"; cp "$body_file" "$state/body" ;;
+  "pr create") if [ -f "$state/fail-create" ]; then rm "$state/fail-create"; exit 1; fi; printf '7\\n' > "$state/number"; printf '%s' "$title" > "$state/title"; cp "$body_file" "$state/body" ;;
   "pr edit") printf '%s' "$title" > "$state/title"; cp "$body_file" "$state/body" ;;
   "api users/${SLUG}[bot]") printf '4242\\n' ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;

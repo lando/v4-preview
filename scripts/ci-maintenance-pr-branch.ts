@@ -3,8 +3,11 @@ import { join } from "node:path";
 
 // Shared by both maintenance jobs. The publish job installs no dependencies, so this imports only builtins.
 
-export const run = (cmd: readonly string[], options: { readonly allowFail?: boolean } = {}) => {
-  const proc = Bun.spawnSync([...cmd], { stdout: "pipe", stderr: "pipe" });
+export const run = (
+  cmd: readonly string[],
+  options: { readonly env?: Record<string, string | undefined>; readonly allowFail?: boolean } = {},
+) => {
+  const proc = Bun.spawnSync([...cmd], { env: options.env ?? process.env, stdout: "pipe", stderr: "pipe" });
   const stdout = proc.stdout.toString();
   const stderr = proc.stderr.toString();
   if (proc.exitCode !== 0 && !options.allowFail) {

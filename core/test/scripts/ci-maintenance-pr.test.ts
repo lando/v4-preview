@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   APP_TOKEN,
@@ -131,6 +131,35 @@ describe.skipIf(process.platform === "win32")("ci-maintenance-pr", () => {
     expect(published.exitCode, published.stderr).toBe(0);
     expect(originHead(sb, BRANCH)).toBe(before);
     expect(prWrites(published.calls).map((call) => call.args[1])).toEqual(["create"]);
+  });
+
+  test("a retried publish finds its own push and still opens the PR", async () => {
+    const sb = await makeSandbox();
+    const bump = await prepareAndCheck(sb, { prepare: writeOwned("pin 2") }, "pins: 1 to 2");
+    await writeFile(join(sb.ghState, "fail-create"), "");
+    expect((await publish(sb, bump)).exitCode).not.toBe(0);
+    const pushed = originHead(sb, BRANCH);
+    expect(pushed).toBeDefined();
+
+    const retry = await publish(sb, bump);
+
+    expect(retry.exitCode, retry.stderr).toBe(0);
+    expect(originHead(sb, BRANCH)).toBe(pushed);
+    expect(prWrites(retry.calls).map((call) => call.args[1])).toEqual(["create"]);
+  });
+
+  test("owned files keep their exact bytes and non-ASCII names", async () => {
+    const sb = await makeSandbox();
+    const bump = await prepareAndCheck(sb, { prepare: "printf 'caf\\351\\n' > 'owned/café.txt'" }, "latin-1");
+
+    const published = await publish(sb, bump);
+
+    expect(published.exitCode, published.stderr).toBe(0);
+    const blob = Bun.spawnSync(["git", "cat-file", "blob", `${BRANCH}:owned/café.txt`], {
+      cwd: sb.origin,
+      env: sb.gitEnv,
+    });
+    expect([...blob.stdout]).toEqual([0x63, 0x61, 0x66, 0xe9, 0x0a]);
   });
 
   test("check fails when the report hook writes an empty title", async () => {

@@ -124,8 +124,6 @@ export const check = async (): Promise<void> => {
   const emptyTree = run(["git", "hash-object", "-t", "tree", "/dev/null"]).stdout.trim();
   await Bun.write(files.title, `${title}\n`);
   await Bun.write(files.report, `${report}\n`);
-  await Bun.write(
-    files.patch,
-    run(["git", "diff", "--cached", "--binary", emptyTree, "--", ...ownedPaths]).stdout,
-  );
+  // Git writes the patch itself, so owned files that are not UTF-8 keep their bytes.
+  run(["git", "diff", "--cached", "--binary", `--output=${files.patch}`, emptyTree, "--", ...ownedPaths]);
 };
