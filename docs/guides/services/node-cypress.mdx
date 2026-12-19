@@ -29,7 +29,7 @@ services:
     type: "node:22"
     image: cypress/included:16.6.0
     entrypoint: []
-    scanner: false
+    endpoints: []
     environment:
       DISPLAY: desktop:0
   desktop:
@@ -42,7 +42,7 @@ tooling:
     wrapper: true
 ```
 
-The official `cypress/included` image bundles Cypress and browsers (Chrome, Firefox, and Edge) with their system libraries, so this demo needs no `npm install`. Because that image sets `ENTRYPOINT ["cypress", "run"]`, `entrypoint: []` clears it so the Node service stays running with its idle command between test runs.
+The official `cypress/included` image bundles Cypress, Chrome, and Firefox with their system libraries, so this demo needs no `npm install`. Its x86-64 build also includes Edge; the ARM64 build that Apple Silicon and other ARM hosts pull does not. Because that image sets `ENTRYPOINT ["cypress", "run"]`, `entrypoint: []` clears it so the Node service stays running with its idle command between test runs.
 
 `desktop` starts an X11 display at `:0` and serves it over noVNC. Setting `DISPLAY: desktop:0` on `e2e` sends headed runs and `cypress open` to that display over the app network.
 
@@ -67,7 +67,7 @@ Save this as `cypress.config.mjs`:
 ```js fixture="cypress-demo/cypress.config.mjs"
 export default {
   e2e: {
-    baseUrl: process.env.CYPRESS_BASE_URL ?? "http://web:3000",
+    baseUrl: "http://web:3000",
     supportFile: false,
   },
 };
@@ -137,11 +137,11 @@ The Cypress window appears on the `desktop` tab. Pick **E2E Testing**, choose a 
 
 ## Understand the service settings
 
-`baseUrl` defaults to `http://web:3000` because the browser runs inside `e2e`, where `localhost` means `e2e`, not `web`. If your app requires proxy HTTPS or host-header routing, override `CYPRESS_BASE_URL` with your routed URL; see [Reach services by name](../subsystems/service-dns.mdx) for which hostname to use where.
+`baseUrl` is `http://web:3000` because the browser runs inside `e2e`, where `localhost` means `e2e`, not `web`. Cypress reads a `CYPRESS_BASE_URL` environment variable as an override for `baseUrl`. If your app requires proxy HTTPS or host-header routing, set `CYPRESS_BASE_URL` to your routed URL under `environment:` on `e2e`; the next `lando start` applies it. See [Reach services by name](../subsystems/service-dns.mdx) for which hostname to use where.
 
 The Node service type mounts the app at `/app` and supplies the idle command that keeps `e2e` running. Because `e2e` specifies a custom `image:`, it runs the Node version baked into `cypress/included` rather than the `22` in its service type, and Lando plans no home store for `e2e`. Set `home.path` if you want one; see [Keep a service home across rebuilds and reach your host](./home-and-host.mdx).
 
-`scanner: false` keeps `e2e` out of the HTTP URL check during `lando start`, since Cypress makes outgoing requests and does not listen on a web port.
+Without `endpoints: []`, the Node type would plan its default `3000` listener for `e2e`, so `lando info` would print an `e2e` URL that nothing answers. An explicit `endpoints:` list replaces the type's endpoints, and an empty one leaves `e2e` with no URL for `lando start` to check.
 
 To update Cypress later, bump the pinned `cypress/included` tag in `.lando.yml` and run `lando rebuild -y -s e2e`. If your project also installs `cypress` in `package.json`, keep the package version aligned with the image tag.
 
@@ -159,7 +159,7 @@ To update Cypress later, bump the pinned `cypress/included` tag in `.lando.yml` 
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"cypress/included:16\\.6\\.0\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"e2e\":\\s*\\{[^}]*\"entrypoint\":\\s*\\[\\s*\\][\\s\\S]*\"scanner\":\\s*false" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"e2e\":\\s*\\{[^}]*\"entrypoint\":\\s*\\[\\s*\\][\\s\\S]*\"endpoints\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DISPLAY\":\\s*\"desktop:0\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"desktop\":\\s*\\{\\s*\"type\":\\s*\"desktop\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cypress\":\\s*\\{[^}]*\"service\":\\s*\"e2e\"" } }} />
@@ -182,6 +182,7 @@ To update Cypress later, bump the pinned `cypress/included` tag in `.lando.yml` 
     </Step>
     <Step name="desktop">
       <Run command="lando info" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "e2e") | (.routes + .connections) | length][0]'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
       <Fetch url="{{route:desktop}}/" expect={{ status: 200, body: { regex: "noVNC_loading" } }} />
       <Fetch url="{{route:desktop}}/defaults.json" expect={{ status: 200, body: { regex: "\"autoconnect\":\\s*true" } }} />
     </Step>

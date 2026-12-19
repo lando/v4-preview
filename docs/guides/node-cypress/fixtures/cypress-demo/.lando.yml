@@ -9,7 +9,7 @@ services:
     type: "node:22"
     image: cypress/included:16.6.0
     entrypoint: []
-    scanner: false
+    endpoints: []
     environment:
       DISPLAY: desktop:0
   desktop:
