@@ -63,8 +63,7 @@ const inspectExec = (exec: SupervisedExec, execId: string): Effect.Effect<ExecOb
       path: `/exec/${encodeURIComponent(execId)}/json`,
     });
     if (response.status < 200 || response.status >= 300) {
-      // The engine drops an exec's session when the container run it belonged to ends, and that end
-      // SIGKILLed the exec: observe it as such rather than as a lost provider.
+      // Engines can discard the exec session before cancellation can inspect it.
       if (yield* supervisedInstanceEnded(exec)) return KILLED_WITH_INSTANCE;
       return yield* Effect.fail(unavailable(exec));
     }

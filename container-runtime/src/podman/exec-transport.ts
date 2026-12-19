@@ -58,10 +58,7 @@ export interface ExecOptions {
   readonly onExecCreated?: (id: string) => void;
   readonly onExecStarted?: () => void;
   /**
-   * Asked only when the completion inspection cannot report an exit: the engine no longer answers
-   * for the session, or still reports it running after the attach ended. Its result proves the
-   * container run the exec belonged to has ended, which SIGKILLed the exec, and names the container
-   * state the provider observed; `undefined` leaves the completion inspection's failure.
+   * Check for an ended container run only when the exit is missing or is 137.
    */
   readonly instanceEnded?: Effect.Effect<ExecContainerEnded | undefined>;
   /** A supervisor may keep draining to join the exec after its caller has stopped reading. */
@@ -207,7 +204,6 @@ const createExec = Effect.fnUntraced(function* (
   return execId;
 });
 
-/** One exec inspection: the exit status, still running, or an engine that no longer answers for the session. */
 type ExecInspection =
   | { readonly _tag: "exited"; readonly exitCode: number }
   | { readonly _tag: "running" }
@@ -235,13 +231,12 @@ const inspectExecState = Effect.fnUntraced(function* (
   if (decoded.Running === true) return { _tag: "running" };
   const exitCode = decoded.ExitCode;
   if (typeof exitCode !== "number" || !Number.isInteger(exitCode) || exitCode < 0 || exitCode > 255) {
-    yield* Effect.fail(
+    return yield* Effect.fail(
       execFailure(session, {
         message: `provider-${session.ctx.providerId} exec inspect response did not include an exit code.`,
         details: httpResponseDetails(response),
       }),
     );
-    return { _tag: "exited", exitCode: 1 };
   }
 
   return { _tag: "exited", exitCode };
@@ -250,11 +245,6 @@ const inspectExecState = Effect.fnUntraced(function* (
 // The kernel SIGKILLs every process in a container's pid namespace when the container's run ends.
 const KILLED_WITH_INSTANCE = 137;
 
-/**
- * An exec the engine cannot report on died with its container run when that run has ended (the
- * engine discards the sessions of a run that ended, racing the completion inspection). Otherwise the
- * inspection's failure stands.
- */
 const exitWithInstance = (
   session: ExecSession,
   error: ServiceExecError,
@@ -267,10 +257,7 @@ const exitWithInstance = (
     ),
   );
 
-/**
- * An engine-reported exit status; a SIGKILL is checked against the container run because a
- * container that stops or restarts also returns 137 and the kernel killed the exec with it.
- */
+// A command can also be SIGKILLed without its container run ending.
 const reportedExit = (session: ExecSession, exitCode: number): Effect.Effect<ExecExit> =>
   exitCode !== KILLED_WITH_INSTANCE || session.instanceEnded === undefined
     ? Effect.succeed({ exitCode })
@@ -312,7 +299,7 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
   completedExit: Ref.Ref<ExecExit | undefined>,
   completionAbort: AbortController,
   lastOutputAt: Ref.Ref<number>,
-): Effect.fn.Return<void, ExecError> {
+): Effect.fn.Return<ExecExit, ExecError> {
   // A not-yet-started Podman exec also reports Running=false, ExitCode=0.
   // Begin inspecting only after /start has returned its response headers.
   yield* Effect.promise(() => responseStarted);
@@ -332,16 +319,11 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
       Effect.flatMap((inspection): Effect.Effect<ExecPollOutcome, ExecError> => {
         switch (inspection._tag) {
           case "exited":
-            return reportedExit(session, inspection.exitCode).pipe(
-              Effect.map((exit): ExecPollOutcome => exit),
-            );
-          // A polled exec that still runs is the expected answer, not a lost session.
+            return reportedExit(session, inspection.exitCode);
           case "running":
             return Effect.succeed("running");
           case "unanswered":
-            return exitWithInstance(session, inspection.error).pipe(
-              Effect.map((exit): ExecPollOutcome => exit),
-            );
+            return exitWithInstance(session, inspection.error);
           default:
             return inspection satisfies never;
         }
@@ -395,6 +377,7 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
     ),
   );
   completionAbort.abort();
+  return outcome;
 });
 
 export const interruptOnSignal = (signal: AbortSignal | undefined): Effect.Effect<void> =>
@@ -600,18 +583,6 @@ export const execStream = (
                               completedExit,
                               completionAbort,
                               lastOutputAt,
-                            ).pipe(
-                              Effect.andThen(Ref.get(completedExit)),
-                              Effect.flatMap((completed) =>
-                                completed === undefined
-                                  ? Effect.fail(
-                                      execFailure(session, {
-                                        message: "Container exec completion omitted its exit status.",
-                                        details: { execId },
-                                      }),
-                                    )
-                                  : Effect.succeed(completed),
-                              ),
                             )
                           : inspectExec(session, execId),
                     ),

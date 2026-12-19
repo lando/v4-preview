@@ -137,7 +137,7 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
   // With a live sink the job's output streams as it runs and stays out of the result;
   // without one (YAML, a caller that does not stream) it is collected into the result.
   const sink = yield* Effect.serviceOption(StreamFrameSink);
-  const result = yield* collectExecStream(
+  const { containerEnded, ...result } = yield* collectExecStream(
     provider.execStream(
       { app: planned.id, service: sidecarName, plan: planned },
       {
@@ -160,19 +160,13 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
         }),
     },
   );
-  if (result.containerEnded !== undefined) {
+  if (containerEnded !== undefined) {
     const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
     if (events !== undefined) {
-      const warning = execContainerEndedWarning(String(sidecarName), result.containerEnded);
+      const warning = execContainerEndedWarning(sidecarName, containerEnded);
       const timestamp = yield* DateTime.now;
       yield* events.publish(commandWarningEvent(warning, timestamp)).pipe(Effect.ignore);
     }
   }
-  return {
-    service: job.service,
-    name: job.name,
-    exitCode: result.exitCode,
-    ...(result.stdout === undefined ? {} : { stdout: result.stdout }),
-    ...(result.stderr === undefined ? {} : { stderr: result.stderr }),
-  };
+  return { service: job.service, name: job.name, ...result };
 });

@@ -72,7 +72,6 @@ export interface SupervisedTarget {
   readonly containerId: string;
   /** The container path of the helper this CLI delivered. */
   readonly helper: string;
-  /** The container run the preflight inspection observed. */
   readonly instance: ContainerInstance;
 }
 
@@ -167,11 +166,7 @@ const instanceEnded = (
 };
 
 /**
- * The container state when the run a supervised exec started in has ended: the container is
- * gone or not running, or it started again since the preflight inspection. The kernel kills
- * every process in a container's pid namespace when that run ends, so an exec observed this
- * way was SIGKILLed with it. One container inspection; an inspection that fails or cannot be
- * decoded proves nothing (`undefined`).
+ * A failed or undecodable inspection does not prove the run ended.
  */
 export const supervisedInstanceEnded = (
   target: SupervisedTarget,

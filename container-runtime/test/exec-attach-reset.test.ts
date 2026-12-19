@@ -34,7 +34,7 @@ const fixture = () => {
       }),
     },
   });
-  const request: EngineHttpApi["request"] = (input) =>
+  const request: NonNullable<EngineHttpApi["request"]> = (input) =>
     Effect.succeed({
       status: 200,
       body: JSON.stringify(input.method === "POST" ? { Id: "exec-1" } : { Running: false, ExitCode: 0 }),
@@ -97,14 +97,12 @@ test("preserves stdout and exit zero when the attach socket resets in the respon
 
 test("an engine-reported SIGKILL carries the observed state only when the container run ended", async () => {
   const { ctx, plan, target, request } = fixture();
-  if (request === undefined) throw new TypeError("fixture requires an API request");
-  const baseRequest = request;
   const execInspection =
     (body: object): NonNullable<EngineHttpApi["request"]> =>
     (input) =>
       input.method === "GET" && input.path === "/exec/exec-1/json"
         ? Effect.succeed({ status: 200, body: JSON.stringify(body) })
-        : baseRequest(input);
+        : request(input);
   let asked = 0;
   let ended: { readonly state: "running" } | undefined;
   const instanceEnded = Effect.sync(() => {
@@ -150,8 +148,6 @@ test("an engine-reported SIGKILL carries the observed state only when the contai
 
 test("an unanswered completion inspection asks the container and attaches its observed state", async () => {
   const { ctx, plan, target, request } = fixture();
-  if (request === undefined) throw new TypeError("fixture requires an API request");
-  const baseRequest = request;
   let asked = 0;
   const proved = await Effect.runPromise(
     Effect.scoped(
@@ -168,7 +164,7 @@ test("an unanswered completion inspection asks the container and attaches its ob
                       status: 404,
                       body: JSON.stringify({ message: "no such exec session" }),
                     })
-                  : baseRequest(input),
+                  : request(input),
               stream: () => Stream.empty,
             },
             ctx,
