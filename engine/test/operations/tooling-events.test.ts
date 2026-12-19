@@ -84,6 +84,10 @@ const harness = (input: {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const executed: string[] = [];
+  const shellCalls: Array<{
+    readonly source: string;
+    readonly env: Readonly<Record<string, string | undefined>> | undefined;
+  }> = [];
   const targets: string[] = [];
   const frames: StreamFrameSinkFrame[] = [];
   const selections: string[] = [];
@@ -212,6 +216,7 @@ const harness = (input: {
       ShellRunner.of({
         exec: (source, options) =>
           Effect.suspend(() => {
+            shellCalls.push({ source, env: options?.env });
             const label = [source, ...(options?.argv ?? [])][2] ?? source;
             const exitCode = record(label);
             if (label !== input.waitForAbort) return Effect.succeed({ exitCode, stdout: "", stderr: "" });
@@ -257,6 +262,7 @@ const harness = (input: {
   return {
     redaction,
     executed,
+    shellCalls,
     targets,
     frames,
     selections,
@@ -391,7 +397,12 @@ test.each(["", false, 0])(
     });
     const result = await h.run("build");
     expect(result._tag).toBe("Success");
-    expect(h.executed).toEqual([`echo "${value}"`, "build-body"]);
+    expect(h.executed).toHaveLength(2);
+    expect(h.executed[1]).toBe("build-body");
+    const host = h.shellCalls[0];
+    const binding = Object.entries(host?.env ?? {}).find(([, candidate]) => candidate === String(value));
+    expect(binding).toBeDefined();
+    expect(host?.source).toContain(binding?.[0] ?? "<missing>");
   },
 );
 

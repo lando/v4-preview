@@ -43,6 +43,7 @@ import {
 import {
   TestRuntimeProvider,
   makeAppPlanFixture,
+  makeServicePlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -74,6 +75,7 @@ import {
 } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import * as ProviderExec from "../../src/services/tooling-engine.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import * as hostProxyWorker from "../../src/subsystems/host-proxy/worker.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
@@ -129,6 +131,31 @@ test("publishes the supplied event before running its steps", async () => {
   );
   // Then
   expect(order).toEqual(["pre-start", "step"]);
+});
+
+test("an event service template names the authored field and source of an unknown target", async () => {
+  const plan = await compileAuthoredEventPlan(eventPlan(), {
+    "post-start": [{ cmd: ":", service: "svc-{{ event.target }}" }],
+  });
+  const result = await Effect.runPromise(
+    runAppEvent(plan, "post-start", { target: "nosuch" }).pipe(
+      Effect.provide(
+        ProviderExec.layer.pipe(Layer.provide(testEnvironmentResolverLayerFor(makeRedactionService()))),
+      ),
+      Effect.provide(eventRuntime([])),
+      Effect.result,
+    ),
+  );
+
+  expect(result._tag).toBe("Failure");
+  expect(result._tag === "Failure" && result.failure._tag).toBe("LandofileEventStepFailedError");
+  if (result._tag !== "Failure" || result.failure._tag !== "LandofileEventStepFailedError") return;
+  expect({ ...result.failure }).toMatchObject({
+    outputTail: expect.stringContaining("svc-nosuch"),
+    remediation: expect.stringContaining("events.post-start.0.service"),
+  });
+  expect(result.failure.outputTail).toContain("events.post-start.0.service");
+  expect(result.failure.outputTail).toContain("event.target");
 });
 
 test("publishes a post event and warns instead of failing when its step fails", async () => {
@@ -335,6 +362,7 @@ const eventRuntime = (
   canonical: EventCommandExecutorInput[] = [],
   failures: ReadonlySet<string> = new Set(),
   canonicalFailure?: ToolingCompileError | ToolingCommandLookupError,
+  output?: (invocation: ToolingInvocation) => string,
 ) => {
   const redaction = makeRedactionService();
   const resolver = testEnvironmentResolverLayerFor(redaction);
@@ -367,7 +395,9 @@ const eventRuntime = (
               tool: invocation.tool,
               service: invocation.service ?? ":lando",
               exitCode: failures.has(label) ? 7 : 0,
-              stdout: failures.has(label) ? `secret-output${"x".repeat(3_988)}` : label,
+              stdout: failures.has(label)
+                ? `secret-output${"x".repeat(3_988)}`
+                : (output?.(invocation) ?? label),
               stderr: "",
             };
           }),
@@ -516,16 +546,20 @@ describe("runAppEvent tooling-step kernel", () => {
   test("preserves the resolved user and working directory on direct command event steps", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [
-        {
-          cmd: "whoami",
-          service: "appserver",
-          user: "www-data",
-          dir: PortablePath.make("/workspace/subdir"),
-        },
-      ],
-    });
+    const name = ServiceName.make("appserver");
+    const plan = withProjectEvents(
+      { ...eventPlan(), services: { [name]: makeServicePlanFixture({ name }) } },
+      {
+        "pre-start": [
+          {
+            cmd: "whoami",
+            service: "appserver",
+            user: "www-data",
+            dir: PortablePath.make("/workspace/subdir"),
+          },
+        ],
+      },
+    );
 
     // When
     await Effect.runPromise(runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime(invocations))));
@@ -552,11 +586,18 @@ describe("runAppEvent tooling-step kernel", () => {
     await Effect.runPromise(runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime(invocations))));
 
     // Then
-    expect(invocations.map(({ cwd, commands }) => ({ cwd, command: commands[0]?.[2] }))).toEqual([
-      { cwd: "/workspace/loop", command: "inspect-'web' \"$@\"" },
-      { cwd: "/workspace/loop", command: "inspect-'db' \"$@\"" },
-      { cwd: "/workspace/deferred", command: 'cleanup "$@"' },
+    expect(invocations.map(({ cwd }) => cwd)).toEqual([
+      "/workspace/loop",
+      "/workspace/loop",
+      "/workspace/deferred",
     ]);
+    for (const [index, value] of ["web", "db"].entries()) {
+      const invocation = invocations[index];
+      const binding = Object.entries(invocation?.env ?? {}).find(([, candidate]) => candidate === value);
+      expect(binding).toBeDefined();
+      expect(invocation?.commands[0]?.[2]).toContain(binding?.[0] ?? "<missing>");
+    }
+    expect(invocations[2]?.commands[0]?.[2]).toBe('cleanup "$@"');
   });
 
   test("publishes resolved task output only after redacting task variables", async () => {
@@ -566,7 +607,12 @@ describe("runAppEvent tooling-step kernel", () => {
       attachEffectiveTooling(eventPlan(), { named: { cmd: "{{ vars.API_TOKEN }}" } }),
       { "pre-start": [{ task: "named", vars: { API_TOKEN: "resolved-secret-value" } }] },
     );
-    const runtime = eventRuntime(invocations);
+    const runtime = eventRuntime(invocations, [], new Set(), undefined, (invocation) => {
+      const binding = Object.values(invocation.env ?? {}).find(
+        (value) => typeof value === "string" && value === "resolved-secret-value",
+      );
+      return typeof binding === "string" ? binding : "<missing>";
+    });
 
     // When
     const details = await Effect.runPromise(
@@ -582,7 +628,12 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(published).not.toContain("resolved-secret-value");
     expect(details).toHaveLength(1);
     expect(details[0]?.line).toContain("[redacted]");
-    expect(invocations[0]?.commands[0]?.[2]).toContain("resolved-secret-value");
+    const invocation = invocations[0];
+    const binding = Object.entries(invocation?.env ?? {}).find(
+      ([, candidate]) => candidate === "resolved-secret-value",
+    );
+    expect(binding).toBeDefined();
+    expect(invocation?.commands[0]?.[2]).toContain(binding?.[0] ?? "<missing>");
   });
 
   test("redacts resolved task variables from host shell lifecycle events", async () => {
@@ -620,8 +671,8 @@ describe("runAppEvent tooling-step kernel", () => {
             Layer.mergeAll(eventRuntime(invocations), hostShellRunnerLayer, approvedToolingFixture(root)),
           ),
         ),
-        (argv, env) => {
-          expect(argv.join(" ")).toContain(secret);
+        (_argv, env) => {
+          expect(Object.values(env)).toContain(secret);
           expect(env.EVENT_TASK_TOKEN).toBeUndefined();
           return { stdout: `${secret}:unset`, stderr: secret };
         },
@@ -632,8 +683,9 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(published.pre).toHaveLength(1);
     expect(published.post).toHaveLength(1);
     expect(published.details.map((detail) => detail.line)).toEqual(["[redacted]:unset", "[redacted]"]);
-    expect(published.pre[0]?.command).toContain("[redacted]");
-    expect(published.post[0]?.command).toContain("[redacted]");
+    expect(published.pre[0]?.command).not.toContain(secret);
+    expect(published.post[0]?.command).not.toContain(secret);
+    expect(JSON.stringify(published.pre[0]?.env)).toContain("[redacted]");
     expect(published.post[0]?.stdout).toBe("");
     expect(published.post[0]?.stderr).toBe("");
     const payload = JSON.stringify(published);
@@ -790,15 +842,19 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const payload = { _tag: "pre-start", nested: { value: "exact" }, sequence: 17 };
+    const name = ServiceName.make("svc-17");
     const plan = await compileAuthoredEventPlan(
-      attachEffectiveTooling(eventPlan(), {
-        named: {
-          cmds: ["first-{{ vars.selected }}", "second-{{ vars.selected }}"],
-          service: "svc-{{ vars.selected }}",
-          dir: PortablePath.make("/tmp/{{ vars.selected }}"),
-          env: { VALUE: "{{ vars.selected }}" },
+      attachEffectiveTooling(
+        { ...eventPlan(), services: { [name]: makeServicePlanFixture({ name }) } },
+        {
+          named: {
+            cmds: ["first-{{ vars.selected }}", "second-{{ vars.selected }}"],
+            service: "svc-{{ vars.selected }}",
+            dir: PortablePath.make("/tmp/{{ vars.selected }}"),
+            env: { VALUE: "{{ vars.selected }}" },
+          },
         },
-      }),
+      ),
       {
         "pre-start": [
           { for: ["a", "b"], cmd: "{{ event.nested.value }}-{{ item }}" },
@@ -813,32 +869,29 @@ describe("runAppEvent tooling-step kernel", () => {
     );
 
     // Then
-    expect(invocations.map(({ service, cwd, env, commands }) => ({ service, cwd, env, commands }))).toEqual([
-      {
-        service: undefined,
-        cwd: undefined,
-        env: undefined,
-        commands: [["sh", "-c", "'exact'-'a' \"$@\"", "lando-tooling"]],
-      },
-      {
-        service: undefined,
-        cwd: undefined,
-        env: undefined,
-        commands: [["sh", "-c", "'exact'-'b' \"$@\"", "lando-tooling"]],
-      },
-      {
-        service: "svc-17",
-        cwd: "/tmp/17",
-        env: { VALUE: "17" },
-        commands: [["sh", "-c", "first-'17' \"$@\"", "lando-tooling"]],
-      },
-      {
-        service: "svc-17",
-        cwd: "/tmp/17",
-        env: { VALUE: "17" },
-        commands: [["sh", "-c", "second-'17' \"$@\"", "lando-tooling"]],
-      },
+    expect(invocations).toHaveLength(4);
+    expect(invocations.map(({ service, cwd }) => ({ service, cwd }))).toEqual([
+      { service: undefined, cwd: undefined },
+      { service: undefined, cwd: undefined },
+      { service: "svc-17", cwd: "/tmp/17" },
+      { service: "svc-17", cwd: "/tmp/17" },
     ]);
+    for (const [index, expected] of [
+      { exact: "exact", item: "a" },
+      { exact: "exact", item: "b" },
+      { VALUE: "17", selected: "17" },
+      { VALUE: "17", selected: "17" },
+    ].entries()) {
+      const invocation = invocations[index];
+      const command = invocation?.commands[0]?.[2] ?? "";
+      for (const value of Object.values(expected)) {
+        const binding = Object.entries(invocation?.env ?? {}).find(([, candidate]) => candidate === value);
+        expect(binding).toBeDefined();
+        expect(command).toContain(binding?.[0] ?? "<missing>");
+      }
+      if (index < 2) expect(invocation?.env).toMatchObject({ LANDO_BOUND_VALUE_0: "exact" });
+      else expect(invocation?.env).toMatchObject({ VALUE: "17", LANDO_BOUND_VALUE_0: "17" });
+    }
   });
 
   test("does not borrow an event-step payload from mutable event history", async () => {

@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 
 export const recordingEngine = (
   executed: string[],
@@ -10,9 +11,11 @@ export const recordingEngine = (
     readonly commands: ReadonlyArray<ReadonlyArray<string>>;
     readonly tool: string;
     readonly service?: string;
+    readonly env?: Readonly<Record<string, unknown>>;
   }) =>
     Effect.sync(() => {
-      const name = invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool;
+      const command = invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool;
+      const name = expandBoundEnvironment(command, invocation.env);
       executed.push(name);
       afterStep?.(name);
       return {
