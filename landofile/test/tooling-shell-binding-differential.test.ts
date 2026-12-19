@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { ShellDialect } from "@lando/sdk/landofile/execution-sites";
@@ -230,6 +230,10 @@ const fixedRefusalCases: readonly FixedRefusalCase[] = [
 ];
 
 const isLinux = process.platform === "linux";
+const test = bunTest.skipIf(!isLinux);
+if (!isLinux)
+  bunTest.skip("tooling shell differential runs on Linux, where container shells are available", () => {});
+
 const CI = Boolean(process.env.CI) && !["0", "false"].includes(String(process.env.CI).toLowerCase());
 const dash = Bun.which("dash");
 const bash = Bun.which("bash");
@@ -240,18 +244,13 @@ const posixShells: readonly { readonly name: string; readonly path: string }[] =
   ...(busybox === null ? [] : [{ name: "busybox", path: busybox }]),
 ];
 
-test.skipIf(!(isLinux && CI))("Linux CI requires dash and bash on PATH", () => {
+bunTest.skipIf(!(isLinux && CI))("Linux CI requires dash, bash, and BusyBox on PATH", () => {
   expect(dash, "dash is required for the tooling shell differential").not.toBeNull();
   expect(bash, "bash is required for the tooling shell differential").not.toBeNull();
+  expect(busybox, "BusyBox is required for the tooling shell differential").not.toBeNull();
 });
-for (const shell of ["dash", "bash", "busybox"] as const) {
-  const missing = shell === "dash" ? dash === null : shell === "bash" ? bash === null : busybox === null;
-  if (missing && shell === "busybox")
-    test.skipIf(true)(
-      `${shell} sh tooling binding differential (skipped: busybox not installed on PATH)`,
-      () => {},
-    );
-}
+if (isLinux && busybox === null)
+  bunTest.skip("BusyBox sh tooling binding differential (busybox not installed on PATH)", () => {});
 
 const fixedContext = (testCase: { readonly context?: ExpressionContext }): ExpressionContext =>
   testCase.context ?? { flags: { v: HOSTILE }, args: { v: HOSTILE } };
