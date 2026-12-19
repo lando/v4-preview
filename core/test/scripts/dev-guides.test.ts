@@ -289,7 +289,14 @@ describe("pruneOrphanGeneratedGuides", () => {
 });
 
 describe.serial("dev:guides one-shot pipeline", () => {
-  beforeAll(prepareFixtureWorkspace, 60_000);
+  beforeAll(async () => {
+    // Exercise the real nested runner without per-test success lines, even on verbose hosts.
+    const { root } = await fixtureWorkspace();
+    const bunfig = Bun.file(resolve(root, "bunfig.toml"));
+    const quiet = (await bunfig.text()).replace(/^\[test\]$/m, "[test]\nonlyFailures = true");
+    expect(Bun.TOML.parse(quiet)).toMatchObject({ test: { onlyFailures: true } });
+    await Bun.write(bunfig, quiet);
+  }, 60_000);
 
   test("fixture guides are outside source discovery and Git's tracked tree", async () => {
     const guideId = "dev-guides-isolation";
