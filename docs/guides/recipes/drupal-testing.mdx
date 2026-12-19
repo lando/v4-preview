@@ -239,10 +239,10 @@ lando exec appserver --user=root -- rm -rf web/sites/simpletest web/sites/defaul
 Then remove the app's containers, including `chrome`:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Volumes stay unless you pass `--volumes` or `--purge`.
+Without `--keep-data`, Lando deletes the app's named data volumes, including the Drupal database.
 
 ## Verify the resolved config
 

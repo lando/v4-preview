@@ -637,10 +637,10 @@ test("an identity-less applied plan blocks a purge of an unreachable engine", as
   expect(error).toMatchObject({ _tag: "UninstallUnattributableRecordsError" });
   expect((error as { message: string }).message).toContain(appRoot);
   expect((error as { remediation: string }).remediation).toContain(
-    `\`lando destroy --provider=podman --yes\` from ${appRoot}`,
+    `\`lando destroy --provider=podman --keep-data --yes\` from ${appRoot}`,
   );
   expect((error as { remediation: string }).remediation).toContain(
-    `\`lando destroy --root ${appRoot} --provider=podman --yes\``,
+    `\`lando destroy --root ${appRoot} --provider=podman --keep-data --yes\``,
   );
   // Nothing was deleted, and the record is still there to be destroyed.
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeDefined();
@@ -721,10 +721,10 @@ test("a waiver cannot drop a record that names no engine", async () => {
   expect((error as { message: string }).message).toContain(String(orphanRoot));
   expect((error as { message: string }).message).toContain("--forget-engine");
   expect((error as { remediation: string }).remediation).toContain(
-    `\`lando destroy --provider=podman --yes\` from ${orphanRoot}`,
+    `\`lando destroy --provider=podman --keep-data --yes\` from ${orphanRoot}`,
   );
   expect((error as { remediation: string }).remediation).toContain(
-    `\`lando destroy --root ${orphanRoot} --provider=podman --yes\``,
+    `\`lando destroy --root ${orphanRoot} --provider=podman --keep-data --yes\``,
   );
   // Nothing was removed: both records are still there to be destroyed.
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("claimed")))).toBeDefined();

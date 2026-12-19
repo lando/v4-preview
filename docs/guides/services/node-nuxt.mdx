@@ -262,10 +262,10 @@ expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url"
 
 ## Tear down
 
-`lando destroy -y` removes the app's containers and networks, and keeps your source files and the app's named data volumes. Add `--volumes` to delete those volumes too, including `web`'s `node_modules` volume. To reset only `web`'s `node_modules` volume and keep the app, run `lando storage:reset -s web --path /app/node_modules`. See [Reset the volume at one path](../cli/storage.mdx#reset-the-volume-at-one-path).
+`lando destroy --keep-data` removes the app's containers and networks, and keeps your source files and the app's named data volumes. Omit `--keep-data` to delete those volumes too, including `web`'s `node_modules` volume. To reset only `web`'s `node_modules` volume and keep the app, run `lando storage:reset -s web --path /app/node_modules`. See [Reset the volume at one path](../cli/storage.mdx#reset-the-volume-at-one-path).
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Next

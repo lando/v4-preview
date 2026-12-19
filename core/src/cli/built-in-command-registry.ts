@@ -90,7 +90,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:config:translate": () => loadAppConfig().then((m) => m.appConfigTranslateSpec),
   "app:config:unset": () => loadAppConfig().then((m) => m.appConfigUnsetSpec),
   "app:config:validate": () => loadAppConfig().then((m) => m.appConfigValidateSpec),
-  "app:destroy": () => loadAppLifecycle().then((m) => m.destroySpec),
+  "app:destroy": () => import("./command-specs/app-destroy").then((m) => m.destroySpec),
   "app:exec": () => loadAppExec().then((m) => m.execSpec),
   "app:includes:update": () => loadAppExtensions().then((m) => m.appIncludesUpdateSpec),
   "app:includes:verify": () => loadAppExtensions().then((m) => m.appIncludesVerifySpec),

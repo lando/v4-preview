@@ -143,7 +143,9 @@ The times are UTC. Lando reads the sidecar's state without starting anything, so
 
 Lando redacts a run's output before the list shows it, in text, in JSON, and to MCP clients alike. A line such as `API_TOKEN=abc123` shows as `API_TOKEN=[redacted]`, and the app's own secret values are masked wherever they appear. When a stream printed more than Lando kept, its kept output starts mid-line, so Lando drops that partial first line: it may hold the end of a secret whose name was cut off.
 
-The scheduler keeps this history inside the sidecar, in a directory under `/tmp`. It survives `lando stop` and `lando start`. A change that recreates the sidecar starts a new history: editing `schedule:`, `lando rebuild`, and `lando destroy`. The exception is a service that mounts a volume or bind at `/tmp`: the sidecar shares that mount, so the history lives there and survives. A `tmpfs` at `/tmp` keeps the history private to the container, so `lando schedule:list` can't read it, and `scheduler.detail` says so.
+The scheduler keeps its history under `/tmp` in the sidecar. It survives `lando stop` and `lando start`. Editing `schedule:`, running `lando rebuild`, or destroying the app normally starts a new history when Lando recreates the sidecar.
+
+If the service mounts storage at `/tmp`, the sidecar shares it. A host bind keeps the history even after `lando destroy`. An app-owned named data volume survives a rebuild but needs `lando destroy --keep-data` to survive teardown. A `tmpfs` keeps the history private to the container, so `lando schedule:list` can't read it, and `scheduler.detail` says so.
 
   <Scenario id="job-status" layer="e2e" timeout={600000} render={false} reason="Prove that timed runs, manual runs, redacted output tails, skips, allowed overlap, log lines, and a stopped scheduler appear as documented">
     <Step name="scaffold">

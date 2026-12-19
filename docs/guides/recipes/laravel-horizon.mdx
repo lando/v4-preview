@@ -198,10 +198,10 @@ lando artisan horizon:forget JOB_UUID
 
 ## Tear down
 
-This removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`; those flags delete data.
+Use `--keep-data` to remove containers and networks without deleting the app's named data volumes.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>

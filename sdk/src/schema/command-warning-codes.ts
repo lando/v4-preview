@@ -484,7 +484,7 @@ export const COMMAND_WARNING_CODES = {
     summary:
       "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers.",
     remediation:
-      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.",
+      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
     context: {
       owner: "App whose operation triggered the update, or global for a global service operation.",
       networks: "Comma-separated app networks the router could not join, update or leave.",

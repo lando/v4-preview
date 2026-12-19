@@ -145,7 +145,7 @@ export const makeResourceOwnershipStore = (
           operation: "resource-ownership",
           message: `App name ${plan.name} is still assigned to the project at ${previous.root}. Stopping that project does not release its name.`,
           remediation:
-            "Change `name:` in this project's .lando.yml and run `lando start` again. To release the runtime name instead, run `lando destroy` from the other project, only if you intend to tear it down.",
+            "Change `name:` in this project's .lando.yml and run `lando start` again. To release the runtime name instead, run `lando destroy --keep-data` from the other project, only if you intend to tear it down.",
           details: { root: previous.root, app: plan.id, name: plan.name, reason: "name-reserved" },
         }),
       );

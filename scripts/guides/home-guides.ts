@@ -1006,6 +1006,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "user-app-destroy",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["core/src/cli/command-specs/app-destroy.ts"],
+  },
+  {
     feature: "user-app-info",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: [

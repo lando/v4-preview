@@ -360,10 +360,10 @@ If your editor can't save a scaffolded file, see [Who owns your app files](./fil
 From the app directory, remove the app containers and networks while keeping your source, Postgres data, and installed packages:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Add `--volumes` only if you also want to delete the app's volumes, including every row in Postgres. Back up anything you want to keep first.
+Omit `--keep-data` only if you also want to delete the app's volumes, including every row in Postgres. Back up anything you want to keep first.
 
 ## Keep building
 

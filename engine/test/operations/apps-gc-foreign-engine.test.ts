@@ -179,7 +179,7 @@ test("a root recorded on another engine is reported with both endpoints and neve
   expect(elsewhere?.reason).toContain(f.current.endpoint);
   // The named command carries the real root and provider, so it can be run as printed.
   expect(elsewhere?.reason).toContain(
-    `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --yes`,
+    `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --keep-data --yes`,
   );
   expect(elsewhere?.reason).not.toContain("<id>");
   // The root this engine does hold is handled normally.
@@ -236,10 +236,10 @@ test("a root this engine partly holds and another engine also holds is retained"
   // Mixed: the destroy removes this engine's leftovers and forgets the other engine's records, and
   // no reconnect suggestion appears because reconnecting cannot converge.
   expect(retained?.reason).toContain(
-    `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --yes`,
+    `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --keep-data --yes`,
   );
   expect(retained?.reason).toContain(
-    "removes this engine's leftovers and forgets the other engine's records for lando",
+    "forgets the other engine's records for lando, which removes nothing on that engine",
   );
   expect(retained?.reason).toContain("keeps being reported until every one has run");
   expect(retained?.reason).not.toContain("Reconnect to that engine and retry");

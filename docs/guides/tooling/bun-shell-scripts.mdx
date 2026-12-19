@@ -986,7 +986,7 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
   </Scenario>
 </Guide>
 
-If you started the app for the smoke test, run `lando destroy -y` when you are done to remove its containers and networks. `dist/` and `.env` stay on your host until you delete them.
+If you started the app for the smoke test, run `lando destroy --keep-data` when you are done to remove its containers and networks. `dist/` and `.env` stay on your host until you delete them.
 
 ## Add related tooling
 

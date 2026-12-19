@@ -110,7 +110,7 @@ On macOS and Windows, an absent API endpoint and a managed machine inspected as 
 
 On Linux and WSL, Lando's shutdown receipt establishes idle after a quiescent `lando poweroff`, or when the receipt comes from an earlier boot, provided the API is absent and no managed processes match. Each launch invalidates the receipt before starting the service. Doctor passes `selected-provider` for idle, and `lando list` reports apps as `stopped`. Without valid receipt evidence, runtime state remains unknown; process observations alone cannot prove workloads stopped. HTTP, protocol, permission, and timeout failures remain failures rather than becoming idle.
 
-To remove an app while runtime state is unknown, use `lando destroy`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
+To remove an app while runtime state is unknown and keep its named data volumes, use `lando destroy --keep-data`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
 
 JSON reports keep these entries in `result.skipped`, separate from
 `result.checks`. Each entry has a `section` and a `reason`, plus a `check` name
@@ -394,7 +394,7 @@ lando info
 
 That finishes the attempt with its existing sync sessions and history. `lando restart` and `lando rebuild` finish it first too, then do their own work.
 
-`lando stop` and `lando destroy` work from any phase, as long as the attempt's sessions and sync targets still check out as this app's and nothing you wrote could be lost. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **`--volumes` still means your app's data volumes**; leave it off to keep that data.
+`lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
 Start refuses to finish an attempt in three cases:
 
@@ -461,8 +461,9 @@ folder. Without `--volumes`, file-sync targets and their owning journal stay
 and keep being reported. A target that cannot be verified, or an unavailable
 engine, leaves the targets and journal in place with a reported failure.
 
-To target only one missing root, `lando destroy --root <path> --volumes` remains
-available; replace `<path>` with that root and quote it if needed.
+To target only one missing root, use `lando destroy --root <path> --keep-data`;
+replace `<path>` with that root and quote it if needed. Unlike `apps:gc --prune`,
+`destroy --root` deletes data volumes by default.
 `lando doctor --fix` never cleans up these resources. Check again after cleanup:
 
 ```sh

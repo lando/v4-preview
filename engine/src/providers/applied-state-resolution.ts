@@ -352,8 +352,8 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         reason: "ambiguous",
         detail: "applied-state",
         remediation: renamed
-          ? `Run \`lando start\`, \`lando stop\`, or \`lando destroy\` in ${selectedRoot} to reconcile the app names its Landofile no longer selects.`
-          : `From ${selectedRoot}, remove unwanted realizations with ${providerIds.map((id) => `\`lando destroy --provider=${id} --yes\``).join(" or ")}, then run the same command again.`,
+          ? `Run \`lando start\`, \`lando stop\`, or \`lando destroy --keep-data\` in ${selectedRoot} to reconcile the app names its Landofile no longer selects.`
+          : `From ${selectedRoot}, remove unwanted realizations with ${providerIds.map((id) => `\`lando destroy --provider=${id} --keep-data --yes\``).join(" or ")}, then run the same command again.`,
       }),
     );
   });

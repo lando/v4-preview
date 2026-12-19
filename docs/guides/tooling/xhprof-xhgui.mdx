@@ -242,13 +242,13 @@ These checks exercise the declared services, `ini:` setting, mount, and tooling.
 
 ## Keep or remove the profiles
 
-`lando destroy -y` removes the app's containers and networks but keeps its data volumes, including the `profiles` database. Saved runs and the installed profiler are still there after the next start:
+`lando destroy --keep-data` removes the app's containers and networks but keeps its data volumes, including the `profiles` database. Saved runs and the installed profiler are still there after the next start:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Add `--volumes` only when you want to delete the app's data volumes, including every saved profile. Your source files stay on the host.
+Omit `--keep-data` only when you want to delete the app's data volumes, including every saved profile. Your source files stay on the host.
 
 ## Next
 

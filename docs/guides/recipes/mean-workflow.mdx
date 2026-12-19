@@ -158,10 +158,10 @@ That adds `cache` (`type: redis`) and sets `REDIS_URL=redis://cache:6379` on `ap
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

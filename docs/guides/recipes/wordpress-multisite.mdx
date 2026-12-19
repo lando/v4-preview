@@ -125,10 +125,10 @@ The first prints `<title>Team Blog`, which proves the wildcard route, the certif
 
 ## Tear down
 
-Destroy removes the containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+Use `--keep-data` to remove containers and networks without deleting the WordPress database.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>

@@ -256,10 +256,10 @@ lando ssh --service web
 
 ## Destroy the app
 
-`lando destroy -y` removes containers and networks. Volumes, including the Postgres data, stay unless you pass `--volumes` or `--purge`.
+Use `--keep-data` to remove containers and networks without deleting the app's named volumes, including the Postgres data.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Next

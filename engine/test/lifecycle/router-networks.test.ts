@@ -156,8 +156,8 @@ describe("router app network reconcile", () => {
       code: "LANDO_ROUTER_APP_NETWORK_FAILED",
       context: { owner: "shop", networks: "lando-blog,lando-cart" },
     });
-    expect(warnings[0]?.remediation).toContain("`lando destroy`");
-    expect(warnings[0]?.remediation).toContain("`lando destroy --root <path>`");
+    expect(warnings[0]?.remediation).toContain("`lando destroy --keep-data`");
+    expect(warnings[0]?.remediation).toContain("`lando destroy --root <path> --keep-data`");
     expect(warnings[0]?.body).toContain("lando-blog: connect refused.");
     expect(warnings[0]?.body).toContain("lando-cart: not owned.");
   });

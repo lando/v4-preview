@@ -56,7 +56,7 @@ describe("guide links", () => {
   test("continues checking scenarios when a prose link fails", () => {
     expect(
       lint(
-        '[PHP](../php/)\n\n<Guide><Scenario id="start" layer="e2e"><Step name="start"><Cleanup /><Run command="lando destroy -y" /></Step></Scenario></Guide>',
+        '[PHP](../php/)\n\n<Guide><Scenario id="start" layer="e2e"><Step name="start"><Cleanup /><Run command="lando destroy -y --keep-data" /></Step></Scenario></Guide>',
       ).map(({ code }) => code),
     ).toEqual(["guide.link.source-path", "guide.scenario.e2e-destroy-volumes"]);
   });

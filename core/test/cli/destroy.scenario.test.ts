@@ -61,7 +61,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
-import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-destroy.ts";
 import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
@@ -828,24 +828,35 @@ describe("lando destroy", () => {
     });
   });
 
-  test("relative --root resolves against cwd and destroys the recorded missing app", async () => {
-    await withTempCwd(async (parent) => {
-      const root = AbsolutePath.make(join(parent, "gone"));
-      const desired = {
-        ...plan,
-        root,
-        identity: { appRoot: root, ownerKey: ownerKey(root) },
-      };
-      const appliedPlan = appliedPlanRecord(desired);
-      const harness = makeDestroyLayer({ plannedApp: desired, appliedPlanEvidence: true });
-      const io = createBufferedRendererIO();
-      await withCwd(parent, () => runDestroyCli(["--root", "gone", "--yes"], harness, io, "plain"));
-      expect(harness.evidenceRoots.length).toBeGreaterThan(0);
-      expect(harness.evidenceRoots.every((candidate) => candidate === root)).toBe(true);
-      expect(harness.destroyCalls).toHaveLength(1);
-      expect(harness.destroyCalls[0]?.target.plan).toEqual(appliedPlan);
-    });
-  });
+  test.each([
+    { flags: [], removesData: true },
+    { flags: ["--keep-data"], removesData: false },
+  ])(
+    "relative --root resolves against cwd and removes data: $removesData",
+    async ({ flags, removesData }) => {
+      await withTempCwd(async (parent) => {
+        const root = AbsolutePath.make(join(parent, "gone"));
+        const desired = {
+          ...plan,
+          root,
+          identity: { appRoot: root, ownerKey: ownerKey(root) },
+        };
+        const appliedPlan = appliedPlanRecord(desired);
+        const harness = makeDestroyLayer({ plannedApp: desired, appliedPlanEvidence: true });
+        const io = createBufferedRendererIO();
+        await withCwd(parent, () => runDestroyCli(["--root", "gone", "-y", ...flags], harness, io, "json"));
+        expect(harness.evidenceRoots.length).toBeGreaterThan(0);
+        expect(harness.evidenceRoots.every((candidate) => candidate === root)).toBe(true);
+        expect(harness.destroyCalls).toHaveLength(1);
+        expect(harness.destroyCalls[0]?.target.plan).toEqual(appliedPlan);
+        expect(harness.volumes.has("test_destroy_database_data")).toBe(!removesData);
+        expect(JSON.parse(io.stdout())).toMatchObject({
+          ok: true,
+          result: { dataVolumesRemoved: removesData },
+        });
+      });
+    },
+  );
 
   test("renders the proxy-unavailable warning through the production destroy command boundary", async () => {
     // Given
@@ -875,7 +886,7 @@ describe("lando destroy", () => {
       `${renderDestroyAppResult({
         app: "test-destroy",
         servicesDestroyed: ["database", "web"],
-        dataVolumesRemoved: false,
+        dataVolumesRemoved: true,
         cacheVolumesRemoved: false,
         snapshotsRemoved: 0,
       })}\n`,
@@ -901,7 +912,7 @@ describe("lando destroy", () => {
         result: {
           app: "test-destroy",
           servicesDestroyed: ["database", "web"],
-          dataVolumesRemoved: false,
+          dataVolumesRemoved: true,
           cacheVolumesRemoved: false,
         },
       },
@@ -1110,6 +1121,18 @@ describe("lando destroy", () => {
         cacheVolumesRemoved: false,
         skipped: [{ appId: plan.id, resource: "lando-cache-npm", reason: "in use" }],
       },
+    });
+  });
+
+  test("CLI can purge caches while keeping named data", async () => {
+    const harness = makeDestroyLayer();
+    const io = createBufferedRendererIO();
+    await runDestroyCli(["-y", "--keep-data", "--purge-caches"], harness, io, "json");
+    expect(harness.volumes.has("test_destroy_database_data")).toBe(true);
+    expect(harness.volumes.has("lando-cache-npm")).toBe(false);
+    expect(JSON.parse(io.stdout())).toMatchObject({
+      ok: true,
+      result: { dataVolumesRemoved: false, cacheVolumesRemoved: true, snapshotsRemoved: 0 },
     });
   });
 

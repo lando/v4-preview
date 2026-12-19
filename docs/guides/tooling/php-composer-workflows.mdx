@@ -70,7 +70,7 @@ image builds at the same time. They may wait for each other while Lando creates
 or starts their containers, not for the rest of the start. See
 [Wait for another command to finish](../cli/everyday-commands.mdx#wait-for-another-command-to-finish).
 
-`lando destroy --purge-caches` destroys the current app and can remove its
+`lando destroy --keep-data --purge-caches` tears down the app but keeps its data volumes. It can remove its
 other shared caches too, even those another app created. If another container still references the
 volume (even a stopped one), or Lando can't confirm it's the shared cache,
 Lando keeps it, says why, and finishes the rest of the teardown. After a

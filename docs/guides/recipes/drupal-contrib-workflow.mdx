@@ -243,11 +243,11 @@ change. An interrupted first build resumes where it stopped.
 
 ## Destroy the app
 
-This removes containers and networks. Add `--volumes` only if you also want to
+This removes containers and networks. Omit `--keep-data` only if you also want to
 delete the Drupal site and database. The extension checkout stays on the host.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Verify the resolved config

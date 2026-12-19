@@ -249,10 +249,10 @@ The model should no longer appear in the running-model list. It remains in `land
 To remove the app containers and networks while keeping downloaded models, run:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-The `ollama-models` volume stays. Starting the same app again on the same provider reuses it. Adding `--volumes` to destroy deletes the app's data volumes, including these models; download them again if you need them afterward. To delete only one model while Ollama is running, use `lando ollama rm smollm2:135m`, then confirm it is absent from `lando ollama list`.
+The `ollama-models` volume stays. Starting the same app again on the same provider reuses it. Omitting `--keep-data` deletes the app's data volumes, including these models; download them again if you need them afterward. To delete only one model while Ollama is running, use `lando ollama rm smollm2:135m`, then confirm it is absent from `lando ollama list`.
 
 ## Continue with related guides
 

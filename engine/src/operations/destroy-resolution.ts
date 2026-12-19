@@ -52,7 +52,7 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
           reason: "mismatch",
           detail: "root-exists",
           message: `The app folder ${candidate} still exists.`,
-          remediation: `Run lando destroy from inside ${candidate}. --root is only for app folders that no longer exist.`,
+          remediation: `Run \`lando destroy --keep-data\` from inside ${candidate} to retain named data volumes. --root is only for app folders that no longer exist.`,
         }),
       );
   }

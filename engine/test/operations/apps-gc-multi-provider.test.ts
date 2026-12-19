@@ -174,8 +174,8 @@ test("a foreign and an observed provider on one root name a command for each", a
   const retained = pruned.roots.find((root) => root.root === f.shared.root);
   expect(retained?.outcome).toBe("retained");
   expect(printedDestroyCommands(retained?.reason ?? "")).toEqual([
-    `\`lando destroy --root ${f.shared.root} --provider=docker --yes\``,
-    `\`lando destroy --root ${f.shared.root} --provider=podman --yes\``,
+    `\`lando destroy --root ${f.shared.root} --provider=docker --keep-data --yes\``,
+    `\`lando destroy --root ${f.shared.root} --provider=podman --keep-data --yes\``,
   ]);
   expect(retained?.reason).toContain("this engine still holds leftovers");
   expect(retained?.reason).toContain("removes this engine's leftovers for docker");
@@ -184,7 +184,7 @@ test("a foreign and an observed provider on one root name a command for each", a
   expect(retained?.reason).not.toContain("recorded only on");
   const podmanOnly = pruned.roots.find((root) => root.root === f.podmanOnly.root);
   expect(printedDestroyCommands(podmanOnly?.reason ?? "")).toEqual([
-    `\`lando destroy --root ${f.podmanOnly.root} --provider=podman --yes\``,
+    `\`lando destroy --root ${f.podmanOnly.root} --provider=podman --keep-data --yes\``,
   ]);
   const ownership = [
     { providerId: "docker", roots: [String(f.own.root), String(f.shared.root)] },
@@ -205,7 +205,9 @@ test("a foreign provider and an unverified provider both appear in the reason", 
   const retained = pruned.roots.find((root) => root.root === f.shared.root);
   expect(retained?.outcome).toBe("retained");
   // The foreign engine keeps its forget-only command, and the unverified provider is not dropped.
-  expect(retained?.reason).toContain(`lando destroy --root ${f.shared.root} --provider=podman --yes`);
+  expect(retained?.reason).toContain(
+    `lando destroy --root ${f.shared.root} --provider=podman --keep-data --yes`,
+  );
   expect(retained?.reason).toContain("forgets podman's records; nothing is removed on that engine");
   expect(retained?.reason).not.toContain("recorded only on");
   expect(retained?.reason).not.toMatch(/`lando destroy[^`]*`\s*(?:or|and)\s*`lando destroy/u);

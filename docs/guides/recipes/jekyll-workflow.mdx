@@ -41,7 +41,7 @@ lando bundle install
 
 `jekyll new` rewrites the Gemfile (Minima theme, `jekyll-feed`, and friends). `--skip-bundle` stops it from running Bundler on its own, so `lando bundle install` is what lands those gems before you build or serve.
 
-Bundler installs gems into `vendor/bundle/` (the service sets `BUNDLE_PATH`). That directory is a volume that belongs to the service, so the gems don't appear in your project directory. Anything else under `vendor/` is ordinary project content. `lando destroy` leaves the gems in place.
+Bundler installs gems into `vendor/bundle/` (the service sets `BUNDLE_PATH`). That directory is a volume that belongs to the service, so the gems don't appear in your project directory. Anything else under `vendor/` is ordinary project content. `lando destroy --keep-data` leaves the gems in place. Plain `lando destroy` removes them.
 
 Confirm a one-off build:
 
@@ -255,10 +255,10 @@ lando restart
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

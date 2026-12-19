@@ -173,7 +173,7 @@ On a fresh clone, run `lando start` from the app directory. Stock Python prepare
 
 Run `lando restart` after changing dependencies while the app is running. A `lando start` that keeps every consumer running leaves the environment alone. Unchanged inputs need no package index access. Local `-r` and `-c` files inside the app are tracked, but changes to the contents of editable or local packages aren't. Installation is additive; removing a line doesn't uninstall the package. Use `pip freeze --local` to record only project-installed packages.
 
-Services such as `web` and `worker` share one environment when their Python toolchain and image build, app mount source and target, user, and platform match. A change to those inputs can select a fresh store. Ad-hoc installs survive restarts, rebuilds, and a plain `lando destroy` as long as the environment stays compatible. Lando repairs an invalid venv before installing requirements again; ad-hoc packages aren't restored in that case.
+Services such as `web` and `worker` share one environment when their Python toolchain and image build, app mount source and target, user, and platform match. A change to those inputs can select a fresh store. Ad-hoc installs survive restarts, rebuilds, and `lando destroy --keep-data` as long as the environment stays compatible. Lando repairs an invalid venv before installing requirements again; ad-hoc packages aren't restored in that case.
 
 `lando start` and `lando info` show `python-env` as a completed job, with a suffix on each job name if the app has multiple Python environments. If installation fails, the services that use it cannot start. Run `lando logs -s python-env` (or use the suffixed job name), fix `requirements.txt`, and retry `lando start`.
 

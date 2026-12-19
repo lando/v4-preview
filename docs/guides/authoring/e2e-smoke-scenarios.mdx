@@ -42,8 +42,10 @@ timeout, which defaults to `60000`.
 
 Rules the generator and linter enforce:
 
-- Put `<Cleanup />` and `lando destroy -y --volumes` (or `--purge`) in the
-  same step. The harness runs that step once after the other steps, even if the
+- Put `<Cleanup />` and `lando destroy -y` in the same step. `--volumes` is
+  optional. Use `--purge` to remove snapshots too. Don't use `--keep-data`:
+  the linter rejects it because retained volumes can block the next run.
+  The harness runs that step once after the other steps, even if the
   scenario fails or is interrupted. Keep teardown safe to run before the app
   exists. The provider is shared, so a leaked app can break the next run.
 - `<Run runtime="library">` cannot appear in an e2e scenario. The binary is

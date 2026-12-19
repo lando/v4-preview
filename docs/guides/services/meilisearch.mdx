@@ -244,10 +244,10 @@ These checks exercise the declared services, tooling, and app plan. They don't v
 
 ## Keep or remove the index data
 
-`lando destroy -y` removes app containers and networks but keeps the `lando-<data-name>--<service>--meilisearch-data` volume, so the index remains available after the next start:
+`lando destroy --keep-data` removes app containers and networks but keeps the `lando-<data-name>--<service>--meilisearch-data` volume, so the index remains available after the next start:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Only add `--volumes` when you intend to delete the app's persistent volumes, including its indexes and the Node dependency volume. Back up anything you need first. Your source files stay on the host.
+Omit `--keep-data` only when you intend to delete the app's persistent volumes, including its indexes and the Node dependency volume. Back up anything you need first. Your source files stay on the host.

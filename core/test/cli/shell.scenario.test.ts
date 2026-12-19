@@ -335,7 +335,7 @@ describe("shellApp — shell modes", () => {
 
     expect(error._tag).toBe("AppPlacementError");
     expect(error.message).toContain("unix:///first/podman.sock");
-    expect(error.remediation).toContain("lando destroy --provider=lando --yes");
+    expect(error.remediation).toContain("lando destroy --provider=lando --keep-data --yes");
     expect(observed).toEqual([]);
   });
 

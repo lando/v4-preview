@@ -296,7 +296,7 @@ Lint also reports provider capability problems under `landofile.capability`, suc
 
 ## Tear down
 
-`lando destroy -y` removes the app's containers and its app-owned networks, including `lando-networks-demo_backend`. The external `mailstack_default` network and the project that owns it are untouched.
+`lando destroy --keep-data` removes the app's containers and its app-owned networks, including `lando-networks-demo_backend`. The external `mailstack_default` network and the project that owns it are untouched.
 
 ## Next
 

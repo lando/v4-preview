@@ -228,7 +228,7 @@ Validate the app's Landofile against the schema.
 
 ## `lando app:destroy`
 
-Destroy the current Lando app (preserves named volumes unless --purge or --volumes).
+Destroy the current Lando app and its data volumes, including databases.
 
 Aliases: `lando destroy`
 
@@ -236,11 +236,12 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data. |
+| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
 | `--purge-caches` | Remove cache storage volumes and built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
-| `--volumes` | Also remove app/service-scoped storage volumes. |
+| `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando app:exec`

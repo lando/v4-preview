@@ -137,8 +137,7 @@ test.each([
         failure: {
           message:
             "Lando cannot remove this provider's file-sync copies of a deleted app yet (lando). The copies are kept.",
-          remediation:
-            "Rerun without --volumes to remove everything else and keep the file-sync copies and their ownership journal.",
+          remediation: expect.stringContaining("`lando destroy --root` with --keep-data"),
         },
       });
   } else {
