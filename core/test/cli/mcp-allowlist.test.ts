@@ -71,21 +71,22 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test("db:creds:apply is never-allowed and stays out of defaults even if self-allowed", () => {
-    const id = "db:creds:apply";
-    expect(isMcpAllowlistForbidden(id)).toBe(true);
-    expect(isMcpNeverAllowed(id)).toBe(true);
-    expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
-    expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
-    expect(
-      computeMcpDefaultAllowlist([{ id, mcpAllowed: true, flags: { yes: { type: "boolean" } } }]),
-    ).toEqual([]);
-    const catalog = buildCatalog({
-      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
-      commandEntries: [],
-      effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
-    });
-    expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
+  test("db:creds:apply and meta:templates:trust are never-allowed and stay out of defaults even if self-allowed", () => {
+    for (const id of ["db:creds:apply", "meta:templates:trust"]) {
+      expect(isMcpAllowlistForbidden(id)).toBe(true);
+      expect(isMcpNeverAllowed(id)).toBe(true);
+      expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
+      expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
+      expect(
+        computeMcpDefaultAllowlist([{ id, mcpAllowed: true, flags: { yes: { type: "boolean" } } }]),
+      ).toEqual([]);
+      const catalog = buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        commandEntries: [],
+        effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
+      });
+      expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
+    }
   });
 
   test("does not flag read-only / lateral ids", () => {

@@ -1,5 +1,8 @@
+import { join } from "node:path";
 import { readTemplateRunInventory } from "@lando/engine/template-run/journal";
-import { Effect } from "effect";
+import { listTemplateConsents } from "@lando/engine/templates/consent-receipts";
+import { PathsService } from "@lando/sdk/services";
+import { Effect, Result } from "effect";
 import { passCheckNamed, warnCheck } from "./doctor-check-builders";
 import type { DoctorFinding } from "./doctor-contract";
 
@@ -74,6 +77,30 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
         ],
       }),
     );
+
+  const consents = yield* listTemplateConsents().pipe(Effect.result);
+  if (Result.isFailure(consents)) {
+    const error = consents.failure;
+    const path = redact(
+      error.path ?? join((yield* PathsService).roots.userConfRoot, "template-consents.json"),
+    );
+    checks.push(
+      warnCheck({
+        name: "template-consents",
+        recovery: "manual",
+        context: {
+          path,
+          reason: error.reason,
+          ...(error.storedVersion === undefined ? {} : { storedVersion: String(error.storedVersion) }),
+          ...(error.supportedVersion === undefined
+            ? {}
+            : { supportedVersion: String(error.supportedVersion) }),
+          ...(error.writtenBy === undefined ? {} : { writtenBy: redact(error.writtenBy) }),
+        },
+        solutions: [{ kind: "manual", description: redact(error.remediation) }],
+      }),
+    );
+  }
 
   return checks.length === 0 ? [passCheckNamed({ name: "template-runs", context: {} })] : checks;
 });

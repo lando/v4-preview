@@ -311,6 +311,8 @@ const makeFakeApi = () => {
         const imageResponse = imageInspectAndPullResponse(images, request);
         if (imageResponse !== undefined) return imageResponse;
 
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -874,6 +876,8 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
         calls.push(request);
         const imageResponse = imageInspectAndPullResponse(images, request);
         if (imageResponse !== undefined) return imageResponse;
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };

@@ -440,6 +440,10 @@ export const ProviderCapabilities = Schema.Struct({
     description:
       "Whether the provider runs a command in a temporary container created from a planned service (`runEphemeralService`); omission means unsupported.",
   }),
+  dataRootResources: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Lists and removes containers and networks by their data-root label; omission means unsupported.",
+  }),
   serviceInit: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether native service init is supported; omission means unsupported.",
   }),

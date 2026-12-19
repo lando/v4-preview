@@ -1,4 +1,5 @@
 import { scanMissingAppRoots } from "@lando/engine/operations/missing-app-roots";
+import { scanOrphanedDataRoots } from "@lando/engine/operations/orphaned-data-roots";
 import { FileSystem, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { warnCheck } from "./doctor-check-builders";
@@ -50,6 +51,53 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
     );
   const copiesRemovable = inventory.success.candidates.every((root) => root.fileSyncCopiesRemovable);
   const command = `lando apps:gc --prune${copiesRemovable ? " --volumes" : ""}${inventory.success.candidates.some((root) => root.cacheVolumes.length > 0) ? " --purge-caches" : ""}`;
+  const orphanScan = yield* scanOrphanedDataRoots(inventory.success.scans).pipe(
+    Effect.provideService(RuntimeProviderRegistry, registry.value),
+  );
+  const orphanChecks: DoctorFinding[] = [
+    ...orphanScan.rows.map(
+      (row): DoctorFinding =>
+        warnCheck({
+          name: "orphaned-data-root",
+          recovery: "manual",
+          subject: redact(row.dataRoot),
+          context: {
+            provider: redact(row.provider),
+            endpoint: redact(row.engine.endpoint),
+            containers: row.containers.map((container) => redact(container.name)),
+            networks: row.networks.map((network) => redact(network.name)),
+          },
+          solutions: [
+            {
+              kind: "manual",
+              command: redact(row.approveCommand),
+              description: redact(
+                "Containers and networks left by a Lando data root that no longer exists. Review them with lando apps:gc; this command removes only this root's leftovers and keeps named volumes.",
+              ),
+            },
+          ],
+        }),
+    ),
+    ...orphanScan.scans
+      .filter((scan) => scan.status === "failed")
+      .map((scan): DoctorFinding => {
+        const message = scan.message ?? "the orphan scan failed";
+        return warnCheck({
+          name: "orphaned-data-root-scan",
+          recovery: "manual",
+          subject: redact(scan.provider),
+          context: { error: redact(message) },
+          solutions: [
+            {
+              kind: "manual",
+              description: redact(
+                `Lando could not scan ${scan.provider} for orphaned data roots: ${message} Fix that problem, then rerun lando doctor.`,
+              ),
+            },
+          ],
+        });
+      }),
+  ];
   return [
     ...scanChecks,
     ...inventory.success.candidates.map((record): DoctorFinding => {
@@ -86,5 +134,6 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
         solutions: [{ kind: "manual", description: redact(description), command: redact(command) }],
       });
     }),
+    ...orphanChecks,
   ];
 });

@@ -151,6 +151,14 @@ export const runProviderContract = Effect.fnUntraced(function* (
     "appNetworkAttach requires reconcileAppNetworks",
     provider.capabilities,
   );
+  const hasDataRootResources =
+    provider.listDataRootResources !== undefined && provider.removeDataRootResource !== undefined;
+  yield* requireContract(
+    (provider.capabilities.dataRootResources === true) === hasDataRootResources &&
+      (provider.listDataRootResources !== undefined) === (provider.removeDataRootResource !== undefined),
+    "dataRootResources capability is declared exactly when both members are present",
+    provider.capabilities,
+  );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
     yield* requireContract(
       (provider.capabilities as Readonly<Record<string, unknown>>)[key] !== undefined,
@@ -446,6 +454,65 @@ export const runProviderContract = Effect.fnUntraced(function* (
     .list({ app: TEST_APP_ID })
     .pipe(providerContractStep("list resolves for the contract fixture"));
   yield* requireContract(Array.isArray(listed), "list returns an array of service runtime snapshots", listed);
+
+  if (provider.capabilities.dataRootResources === true) {
+    const listDataRootResources = provider.listDataRootResources;
+    const removeDataRootResource = provider.removeDataRootResource;
+    if (listDataRootResources === undefined || removeDataRootResource === undefined) {
+      yield* requireContract(false, "dataRootResources declares both members", provider.capabilities);
+    } else {
+      const resources = yield* listDataRootResources.pipe(
+        providerContractStep("listDataRootResources resolves for the contract fixture"),
+      );
+      yield* requireContract(
+        Array.isArray(resources),
+        "listDataRootResources returns an array of data-root resources",
+        resources,
+      );
+      const listedContainer = resources.find((resource) => resource.kind === "container");
+      const row = listed.find((candidate) => candidate.containerId !== undefined);
+      const target =
+        listedContainer !== undefined
+          ? listedContainer
+          : row?.containerId === undefined
+            ? undefined
+            : {
+                kind: "container" as const,
+                id: row.containerId,
+                name: "contract-renamed-container",
+                dataRoot: "/contract-orphaned-data-root",
+              };
+      if (target !== undefined) {
+        const outcome = yield* removeDataRootResource(target, Effect.succeed(false)).pipe(
+          providerContractStep("removeDataRootResource resolves with stillOrphaned false"),
+        );
+        yield* requireContract(
+          outcome === "changed",
+          "removeDataRootResource returns changed when stillOrphaned is false",
+          outcome,
+        );
+        if (listedContainer !== undefined) {
+          const after = yield* listDataRootResources.pipe(
+            providerContractStep("listDataRootResources lists the unchanged resource"),
+          );
+          yield* requireContract(
+            after.some((resource) => resource.kind === target.kind && resource.id === target.id),
+            "a changed data-root resource stays listed",
+            after,
+          );
+        } else {
+          const after = yield* provider
+            .list({ app: TEST_APP_ID })
+            .pipe(providerContractStep("list lists the unchanged container"));
+          yield* requireContract(
+            after.some((candidate) => candidate.containerId === target.id),
+            "a changed data-root resource stays listed",
+            after,
+          );
+        }
+      }
+    }
+  }
 
   yield* checkBringDownDispositions(
     provider,

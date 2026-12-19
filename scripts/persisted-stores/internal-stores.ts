@@ -45,6 +45,11 @@ import {
   TemplateRunJournal,
   templateRunTransitions,
 } from "../../engine/src/template-run/journal-state.ts";
+import {
+  TEMPLATE_CONSENTS_VERSION,
+  TemplateConsents,
+  templateConsentTransitions,
+} from "../../engine/src/templates/consent-receipts.ts";
 import { TUNNEL_REGISTRY_VERSION, TunnelRegistryEntries } from "../../engine/src/tunnel/registry-migrate.ts";
 import {
   UPDATE_HANDOFF_RECEIPT_VERSION,
@@ -150,6 +155,13 @@ export const INTERNAL_PERSISTED_STORES = [
     version: HOST_APPROVAL_VERSION,
     source: { file: "engine/src/project-approval/store.ts", schema: "HostApprovals" },
     lifecycle: { presence: hostApprovalTransitions },
+  },
+  {
+    id: "template-consents",
+    schema: TemplateConsents,
+    version: TEMPLATE_CONSENTS_VERSION,
+    source: { file: "engine/src/templates/consent-receipts.ts", schema: "TemplateConsents" },
+    lifecycle: { membership: { of: "[]", transitions: templateConsentTransitions } },
   },
   {
     id: "template-run",

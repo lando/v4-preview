@@ -88,6 +88,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-create-project",
     guide: "docs/guides/cli/create-project.mdx",
     sources: [
+      "core/src/cli/command-specs/template-trust.ts",
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
       "core/src/cli/templates/files.ts",
@@ -97,6 +98,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/merges.ts",
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",
+      "engine/src/templates/consent-receipts.ts",
       "scaffold/src/template.ts",
     ],
   },
@@ -450,6 +452,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
+  {
+    feature: "orphaned-data-root-reclaim",
+    guide: "docs/guides/cli/everyday-commands.mdx",
+    sources: [
+      "engine/src/operations/orphaned-data-roots.ts",
+      "container-runtime/src/data-root-resources.ts",
+      "container-runtime/src/data-root-state.ts",
     ],
   },
   {

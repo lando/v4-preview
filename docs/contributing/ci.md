@@ -395,6 +395,8 @@ Runners that forward `SIGINT` and `SIGTERM` (`test:selection`, `test:affected --
 
 A bare `bun test <path>` has no runner, so the test preload creates the tree, and only a serial run on Linux removes it, after the last file's `afterAll`. `--parallel`, `--isolate`, `--rerun-each`, `--bail`, and hard signals leave it. Other hosts always leave it: Bun hides `--isolate` and `--rerun-each` from `process.argv` there, so the preload cannot tell when removal is safe.
 
+`bun scripts/live-test-roots.ts reap --under <dir> [--yes]` removes leftover containers, networks, and named volumes below a disposable test-root directory. It applies the same missing-root and local-engine rules as `lando apps:gc --prune`, plus named volumes, and it needs a `--under` directory the current user owns because a root whose deepest existing ancestor has another owner is treated as unknown.
+
 ### Rerun a failing property test
 
 Tests that call `checkProperty` from `test/property.ts` use a fixed seed, so rerunning the file on the same commit generates the same inputs. Set `LANDO_PROPERTY_SEED` to any string to run a different deterministic set:

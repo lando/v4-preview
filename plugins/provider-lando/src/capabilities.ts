@@ -139,6 +139,7 @@ export const providerLandoCapabilitiesForPlatform = (
     bindMountPerformance: bindMountPerformanceForPlatform(family),
     serializesVolumeCopyUp: true,
     volumeSnapshot: "native",
+    dataRootResources: true,
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,

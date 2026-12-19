@@ -29,6 +29,12 @@ export const memberCalls = {
   isAvailable: (p) => p.isAvailable,
   appliedPlans: (p) => required(p.appliedPlans),
   cleanupOwnedResources: (p) => required(p.cleanupOwnedResources)(plan.root, { volumes: false }),
+  listDataRootResources: (p) => required(p.listDataRootResources),
+  removeDataRootResource: (p) =>
+    required(p.removeDataRootResource)(
+      { kind: "container", id: "contract", name: "contract", dataRoot: plan.root },
+      Effect.succeed(false),
+    ),
   planHostChanges: (p) => required(p.planHostChanges)({ force: false }),
   setup: (p) => p.setup({ force: false }),
   ensureReady: (p) => required(p.ensureReady),
