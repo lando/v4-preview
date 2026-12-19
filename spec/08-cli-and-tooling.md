@@ -649,6 +649,8 @@ Bind data in string commands, var `sh`, and event command leaves with hybrid env
 
 In shell text, raw MUST occupy a whole unquoted argument word, never command position, a redirection operand, adjacent text, or quotes. A nonbreaking space is a word character and does not satisfy the word boundary. Bind each element separately as its own generated reference, preserving empty elements; an empty tail contributes zero words. Only an argv element exactly equal to `{{ raw }}` splices the array, and final argv needs a nonempty executable.
 
+For a refused scalar interpolation, the remediation MUST also offer binding the value in the command's `env` map (task `env` or `cmds[].env` for task steps) and reading the variable where the shell treats it as data.
+
 **Consumption.** Any read of `flags.x` or `args.x` in a command, step env/dir/user/service, var definition, or var sh consumes that input. Service selectors consume their flag, including per-var selectors. Unattributable computed or whole-group reads consume the group; raw reads consume the tail. Lower and append only unconsumed input to the last step; tasks without bindings preserve normal forwarding. Shared preparation orders admission/binding, pure static checks, consumption, residual lowering, plan redaction, dynamic capture, command binding, and compilation. Static reference, target grammar, and raw-placement refusals precede shell evaluation. Unknown declared-member references are lint-only `landofile.tooling` findings with closest-name suggestions and invocation `ToolingCompileError`; they do not prevent planning unrelated tasks.
 
 #### 8.5.5 Dynamic service resolution

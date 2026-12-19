@@ -37,7 +37,7 @@ export const shellBindingError = (site: InvocationSite) =>
   new ToolingCompileError({
     tool: "<tooling-task>",
     message: `Cannot safely bind invocation data at ${site.source.path.join(".")} in this shell context.`,
-    remediation: `Move the interpolation at ${site.source.path.join(".")} to an ordinary argument outside backticks, heredocs, arithmetic, \`[[ ... ]]\`, parameter expansions, and dollar-prefixed quotes. Place raw alone in an unquoted argument, never as the executable or a redirection operand.`,
+    remediation: `Move the interpolation at ${site.source.path.join(".")} to an ordinary argument outside backticks, heredocs, arithmetic, \`[[ ... ]]\`, parameter expansions, and dollar-prefixed quotes. For a scalar, you can instead bind it in the command's env map and read it as "$NAME" where the shell treats it as data. Place raw alone in an unquoted argument, never as the executable or a redirection operand.`,
   });
 
 const secretBindingError = (site: InvocationSite, context: string, references: readonly string[]) => {
