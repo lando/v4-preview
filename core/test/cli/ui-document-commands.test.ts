@@ -1588,6 +1588,31 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     expect(text).toMatch(/Host events\s*:\s*1/u);
   });
 
+  test("redacts complete summary fields before escaping the document and its plain fallback", () => {
+    const token = "fixture\tvalue";
+    const ctx = { ...ttyCtx(), redact: (value: string) => (value === token ? "[redacted]" : value) };
+    const value = {
+      source: "merged" as const,
+      layerFiles: ["one\ntwo", token],
+      landofile: {
+        name: "sample\tapp",
+        recipe: { id: token, version: "v1\nnext" },
+        services: { [token]: {} },
+      },
+    };
+    const summary = appConfigSpec.render?.(value, { flags: { summary: true } }, ctx);
+    if (summary === undefined || typeof summary === "string" || summary._tag !== "UiDocument")
+      throw new Error("Expected app config summary");
+    expect(summary.doc.subtitle).toBe("sample\\u0009app · merged");
+    for (const context of [ttyCtx(), plainNonTtyCtx]) {
+      const output = stripAnsi(renderDocumentOrText(summary, context));
+      expect(output.match(/\[redacted\]/gu)).toHaveLength(3);
+      expect(output).toContain("sample\\u0009app");
+      expect(output).toContain("v1\\u000anext");
+      expect(output).toContain("one\\u000atwo");
+    }
+  });
+
   test("keeps get, non-raw --path projections, and bare --format=yaml undecorated on a TTY", () => {
     const decorated = ttyCtx(80);
     expect(

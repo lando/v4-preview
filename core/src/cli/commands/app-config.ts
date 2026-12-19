@@ -100,7 +100,7 @@ const authoredMetadata = (landofile: unknown) => {
     isPlainRecord(mapping.recipe) &&
     typeof mapping.recipe.version === "string" &&
     mapping.recipe.version.trim().length > 0
-      ? mapping.recipe.version.trim()
+      ? mapping.recipe.version
       : undefined;
   return {
     name: typeof mapping.name === "string" ? mapping.name : undefined,
@@ -116,11 +116,10 @@ const hostEventTone = (status: "active" | "skipped" | "deduped"): UiTone =>
 // These filenames travel to the presenter only, outside AppConfigResultSchema.
 type LayerMetadata = { readonly layerFiles?: readonly string[] };
 
-// Keep whole names so the renderer can redact complete tokens before painting.
-const servicePreview = (services: readonly string[]): string => {
+const servicePreview = (services: readonly string[], field: (text: string) => string): string => {
   const shown: string[] = [];
   for (const name of services.slice(0, 3)) {
-    const escaped = escapeDiagnosticText(name);
+    const escaped = field(name);
     if ([...shown, escaped].join(", ").length > 48) break;
     shown.push(escaped);
   }
@@ -141,14 +140,17 @@ const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
 const presentAppConfigView = (
   result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }> & LayerMetadata,
   summary: boolean,
+  redact: RenderContext["redact"],
 ): UiDocumentResult => {
+  // Both summary renderers use these fields. Match whole values before escaping or measuring them.
+  const field = (text: string) => (summary ? escapeDiagnosticText(redact?.(text) ?? text) : text);
   const plain = () => tableRender(result);
   if ("layers" in result) {
     const path = "path" in result ? result.path : undefined;
     const count = result.layers.length;
     const footer = `${count} ${count === 1 ? "layer" : "layers"} · raw`;
     if (summary) {
-      const files = result.layers.map(({ file }) => basename(file));
+      const files = result.layers.map(({ file }) => field(basename(file)));
       return summaryResult([{ label: "Layers", value: files.join(", ") || "(none)" }], "raw layers", footer);
     }
     let lines = 0;
@@ -178,27 +180,23 @@ const presentAppConfigView = (
   }
 
   const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
-  const app = ("app" in result ? result.app : undefined) ?? authored.name ?? "";
+  const app = field(("app" in result ? result.app : undefined) ?? authored.name ?? "");
   const { services } = authored;
   const kv: UiKvItem[] = [
     app.length > 0 ? { label: "App", value: app } : { label: "App", value: "(none)", muted: true },
   ];
   if (authored.recipe !== undefined) {
-    kv.push({
-      label: "Recipe",
-      value:
-        authored.recipeVersion === undefined
-          ? authored.recipe
-          : `${authored.recipe} ${authored.recipeVersion}`,
-    });
+    const recipe = field(authored.recipe);
+    const version = authored.recipeVersion === undefined ? undefined : field(authored.recipeVersion).trim();
+    kv.push({ label: "Recipe", value: version === undefined ? recipe : `${recipe} ${version}` });
   }
   kv.push(
     services.length === 0
       ? { label: "Services", value: "(none)", muted: true }
-      : { label: "Services", value: summary ? servicePreview(services) : services.join(", ") },
+      : { label: "Services", value: summary ? servicePreview(services, field) : services.join(", ") },
   );
 
-  if (result.layerFiles?.length) kv.push({ label: "Layers", value: result.layerFiles.join(", ") });
+  if (result.layerFiles?.length) kv.push({ label: "Layers", value: result.layerFiles.map(field).join(", ") });
 
   const sources = "sources" in result ? (result.sources ?? []) : [];
   const hostEvents = "hostEvents" in result ? (result.hostEvents ?? []) : [];
@@ -282,6 +280,7 @@ export const presentAppConfigResult = (
   result: AppConfigResult & LayerMetadata,
   format: "json" | "yaml" | "table" = "table",
   summary = false,
+  redact?: RenderContext["redact"],
 ): UiDocumentResult | string => {
   if ("subcommand" in result && result.subcommand !== undefined) {
     if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Landofile");
@@ -309,7 +308,7 @@ export const presentAppConfigResult = (
     return emitLandofileYaml({ ...Schema.encodeSync(LandofileShape)(result.landofile) });
   if (format !== "table") return tableRender(result);
   if ("path" in result && !("layers" in result)) return "value" in result ? tableRender(result) : "";
-  return presentAppConfigView(result, summary && !("path" in result));
+  return presentAppConfigView(result, summary && !("path" in result), redact);
 };
 
 export const renderAppConfigResult = (

@@ -74,9 +74,9 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
     },
   },
   redactionTokens: appConfigRedactionTokens,
-  render: (result, input) => {
+  render: (result, input, ctx) => {
     const format = appConfigOptionsFromInput(input).format ?? "table";
-    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"));
+    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"), ctx?.redact);
   },
 };
 
