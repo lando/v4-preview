@@ -82,6 +82,7 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
     target ?? (yield* resolveDesiredAppTarget("live", "create")),
     {
       capabilities: "live",
+      purpose: "create",
     },
   );
   const plan = reconciled.plan;

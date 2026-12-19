@@ -243,7 +243,9 @@ test("activation re-plans a target built from an existing-container plan", async
         const landofile = yield* loadUserLandofile(yield* LandofileService);
         const plan = yield* planLoadedApp(landofile, { capabilities: "live", purpose: "existing" });
         const target = plannedAppTarget(plan, landofile, { capabilities: "live", purpose: "existing" });
-        return yield* reconcileAppDataIdentity(target, { capabilities: "live" }).pipe(Effect.result);
+        return yield* reconcileAppDataIdentity(target, { capabilities: "live", purpose: "create" }).pipe(
+          Effect.result,
+        );
       }).pipe(Effect.provide(h.layer)),
     );
     // Then it replans for creation and refuses the withheld knob instead of creating from the plan

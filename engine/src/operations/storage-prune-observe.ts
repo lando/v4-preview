@@ -31,6 +31,7 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
 ) {
   const { app, plan } = yield* reconcileAppDataIdentity(desired, {
     capabilities: "available",
+    purpose: "existing",
     readOnly: true,
   });
   const { pending } = yield* readJournal(app);

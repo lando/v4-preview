@@ -158,7 +158,7 @@ function activate<A, E, R, TE, TR>(
         const reviewed = request.operation === "start" ? request.reviewed : undefined;
         const target: DesiredAppTarget = yield* reconcileDesiredDataIdentity(
           yield* requireDesiredTarget(yield* resolved),
-          { capabilities: "live" },
+          { capabilities: "live", purpose: "create" },
         );
         const plan = target.plan;
         let scoped = false;
