@@ -13,7 +13,7 @@ import {
 } from "@lando/engine/templates/consent-receipts";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { CommandInputValidationError } from "@lando/sdk/errors";
+import { CommandInputValidationError, TemplateConsentRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiSection } from "@lando/sdk/ui";
@@ -91,16 +91,6 @@ interface ConsentOptions {
   readonly trust: boolean;
   readonly nonInteractive: boolean;
 }
-
-class TemplateConsentRequiredError extends Schema.TaggedError<TemplateConsentRequiredError>()(
-  "TemplateConsentRequiredError",
-  {
-    message: Schema.String,
-    reason: Schema.String,
-    trustReasons: Schema.Array(Schema.String),
-    remediation: Schema.NonEmptyString,
-  },
-) {}
 
 const PROMPT_FILE_LIMIT = 10;
 

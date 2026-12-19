@@ -528,7 +528,7 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 ls -a demo
 ```
 
-`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, or a matching saved approval, Lando shows the planned files, asks for confirmation in a terminal (defaulting to no), and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes` or `--trust`.
+`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, or a matching saved approval, Lando shows the planned files, asks for confirmation in a terminal (defaulting to no), and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes` or `--trust`. SDK consumers can import this error schema from `@lando/sdk/errors`.
 
 `--trust` approves without selecting defaults in an interactive session and saves approval for that exact source revision, runnable digest, destination, and file plan. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
 
