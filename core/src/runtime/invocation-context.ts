@@ -7,6 +7,7 @@ import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
 import type { LandoEvent, RuntimeProviderRegistry } from "@lando/sdk/services";
+import type { NpmRegistryTransport } from "@lando/source-acquisition";
 import { Context, type Layer } from "effect";
 
 export type AuthoringPhase = "kit-payload" | "kit-materialization" | "kit-readback" | BatchPhase;
@@ -34,6 +35,7 @@ export interface CliInvocationContext {
   readonly io: RendererIO;
   readonly setExitCode: (code: number) => void;
   readonly providerRegistry?: Layer.Layer<RuntimeProviderRegistry>;
+  readonly requiredPluginRegistry?: NpmRegistryTransport;
   readonly serviceLayers?: ReadonlyArray<Layer.Layer<never, unknown>>;
   readonly observeAuthoring?: (evidence: AuthoringEvidence) => void;
   readonly observeEvent?: (event: LandoEvent) => void;

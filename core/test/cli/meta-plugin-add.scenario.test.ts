@@ -224,6 +224,98 @@ test("required template package refuses lifecycle declarations before publicatio
   expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
 });
 
+test
+  .skipIf(process.platform === "win32")
+  .each(["approve", "decline", "failed activation", "preview", "noninteractive"] as const)(
+  "native create required plugin: %s",
+  async (mode) => {
+    const readOnly = mode === "preview" || mode === "noninteractive";
+    const spec = "@fixture/template-required";
+    const starter = join(userDataRoot, "starter");
+    await mkdir(join(starter, "files"), { recursive: true });
+    await writeFile(
+      join(starter, "template.yml"),
+      `id: starter
+title: Starter
+description: Offline required plugin
+version: 1.0.0
+requires:
+  plugins: ["${spec}"]
+`,
+    );
+    await writeFile(join(starter, "files/README"), "created");
+    const bytes = await makeNpmTarball({
+      "package.json": pluginPackageJson(spec, "1.2.3", {
+        entry: mode === "failed activation" ? "missing.js" : undefined,
+      }),
+    });
+    const child = join(userDataRoot, "invocation.ts");
+    await writeFile(
+      child,
+      `
+import { runCli } from ${JSON.stringify(new URL("../../src/cli/run.ts", import.meta.url).pathname)};
+import { processInvocationContext } from ${JSON.stringify(new URL("../../src/runtime/invocation-context.ts", import.meta.url).pathname)};
+await runCli({
+  argv: ${JSON.stringify(["create", "./starter", "destination", ...(mode === "preview" ? ["--dry-run"] : mode === "noninteractive" ? ["--no-interactive"] : [])])},
+  rootUrl: ${JSON.stringify(new URL("../../bin/lando.ts", import.meta.url).href)},
+  context: {
+    ...processInvocationContext(),
+    requiredPluginRegistry: {
+      registryFor: () => "https://registry.example/",
+      packument: async (name) => {
+        await Bun.write("registry-request", name);
+        if (name !== ${JSON.stringify(spec)}) throw new Error("Unexpected offline package");
+        return ${JSON.stringify(packumentFor(spec, bytes))};
+      },
+      tarball: async () => Buffer.from(${JSON.stringify(Buffer.from(bytes).toString("base64"))}, "base64"),
+    },
+  },
+});
+`,
+    );
+    let output = "";
+    let prompted = false;
+    const proc = Bun.spawn([process.execPath, child], {
+      cwd: userDataRoot,
+      env: {
+        ...process.env,
+        TERM: "xterm",
+        LANDO_NO_OPENTUI_PROMPTS: "1",
+        LANDO_USER_CACHE_ROOT: join(userDataRoot, "cache"),
+        LANDO_USER_CONF_ROOT: join(userDataRoot, "conf"),
+        LANDO_USER_DATA_ROOT: userDataRoot,
+      },
+      signal: AbortSignal.timeout(25_000),
+      terminal: {
+        cols: 100,
+        rows: 30,
+        data: (terminal, data) => {
+          output += new TextDecoder().decode(data);
+          if (!prompted && output.includes("Trust this plugin for the current Lando session?")) {
+            prompted = true;
+            terminal.write(mode === "decline" ? "\r" : "y\r");
+          }
+        },
+      },
+    });
+    try {
+      const exit = await proc.exited;
+      const approved = mode === "approve";
+      expect(prompted, output).toBe(!readOnly);
+      expect(await exists(join(userDataRoot, "registry-request"))).toBe(!readOnly);
+      expect(exit, output).toBe(approved ? 0 : 1);
+      expect(await exists(join(userDataRoot, "destination", "README"))).toBe(approved);
+      expect(await exists(join(pluginsRoot, "registry.json"))).toBe(!readOnly && mode !== "decline");
+      if (mode === "failed activation") expect(output).toContain("This template requires plugin");
+    } finally {
+      proc.terminal?.close();
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      await proc.exited;
+    }
+  },
+  30_000,
+);
+
 const failureError = (exit: Exit.Exit<unknown, unknown>): unknown => {
   if (exit._tag !== "Failure") throw new Error("expected failure");
   const found = Cause.findErrorOption(exit.cause);

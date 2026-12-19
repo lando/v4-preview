@@ -44,6 +44,11 @@ installed. The error's `reason` is `declined` or `non-interactive`, and its
 remediation names the `--trust` command to run once you've reviewed the
 package. See [Trust plugin postinstall](./trust-postinstall.mdx).
 
+When interactive `lando create` needs to install a missing plugin, it asks for
+session trust even if that package name already has saved trust. The prompt
+defaults to No. Packages that declare installation scripts must be installed
+separately with `lando plugin:add`.
+
 Lando checks the downloaded tarball against the first hash in the registry's
 `dist.integrity` before anything is unpacked. When that hash is missing,
 malformed, or uses an algorithm Lando doesn't support, it checks the older

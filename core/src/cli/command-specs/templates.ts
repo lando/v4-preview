@@ -14,10 +14,10 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiList, uiSection, uiTable } from "@lando/sdk/ui";
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Context, Effect, Option, Predicate, Schema } from "effect";
 import { makePromiseInteractionPrompter } from "../../interaction/prompter";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { RefreshPluginGraph } from "../../runtime/layers/plugins";
+import { RefreshPluginGraph } from "../../runtime/refresh-plugin-graph";
 import { builtInMeta } from "../built-in-command-meta";
 import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
 import { pluginAdd } from "../commands/plugin-add";
@@ -307,7 +307,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
   operation: "create" | "describe" | "validate",
   picking: boolean,
 ) {
-  const { cwd, io } = yield* CliInvocation;
+  const { cwd, io, requiredPluginRegistry } = yield* CliInvocation;
   const mode = "new" as const;
   const template = yield* loadTemplate(ref, cwd, homedir());
   const { source } = template;
@@ -392,7 +392,16 @@ const runTemplate = Effect.fn("Template.create")(function* (
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
   const plan = planFiles(root, children, verifyOutput);
-  let ordinary = yield* plan;
+  const canInstall =
+    !dryRun &&
+    operation === "create" &&
+    nativePrompt &&
+    flags.yes !== true &&
+    flags.trust !== true &&
+    flags["no-interactive"] !== true &&
+    !resolveNonInteractive({ isTTY: io.stdinIsTTY === true });
+  // Keep the existing plan-first diagnostics for invocations that cannot install.
+  const initialPlan = canInstall ? undefined : yield* plan;
   const applications = [root, ...children.values()];
   const requirements = missingTemplatePlugins(
     applications,
@@ -400,17 +409,9 @@ const runTemplate = Effect.fn("Template.create")(function* (
   );
   const missing = yield* requirements;
   const firstMissing = missing[0];
+  let refreshed = Context.empty();
   if (firstMissing !== undefined) {
-    if (
-      dryRun ||
-      operation !== "create" ||
-      !nativePrompt ||
-      flags.yes === true ||
-      flags.trust === true ||
-      flags["no-interactive"] === true ||
-      resolveNonInteractive({ isTTY: io.stdinIsTTY === true })
-    )
-      return yield* missingPlugin(firstMissing);
+    if (!canInstall) return yield* missingPlugin(firstMissing);
     const refresh = yield* Effect.serviceOption(RefreshPluginGraph);
     if (Option.isNone(refresh)) return yield* missingPlugin(firstMissing);
     const interaction = yield* InteractionService;
@@ -421,13 +422,15 @@ const runTemplate = Effect.fn("Template.create")(function* (
       const installed = yield* pluginAdd({
         spec,
         requiredPackage: spec,
+        ...(requiredPluginRegistry === undefined ? {} : { npmRegistry: requiredPluginRegistry }),
         interaction: makePromiseInteractionPrompter(interaction),
       });
       if (installed.entry === undefined) return yield* missingPlugin(spec);
       const entry = installed.entry;
       const path = yield* Effect.tryPromise({ try: () => realpath(entry), catch: () => missingPlugin(spec) });
       activated.set(spec, { version: installed.pluginVersion, path });
-      graph = yield* refresh.value.refresh;
+      refreshed = yield* refresh.value.refresh;
+      graph = Context.getUnsafe(refreshed, PluginContributionGraph);
       for (const [name, identity] of activated) {
         if (
           !graph.plugins.some(
@@ -435,19 +438,21 @@ const runTemplate = Effect.fn("Template.create")(function* (
               candidate.manifest.name === name &&
               candidate.manifest.version === identity.version &&
               candidate.source === "user" &&
-              candidate.implementation?.realpath === identity.path &&
+              candidate.packageRoot?.canonical === identity.path &&
               candidate.loadFailure === undefined,
           )
         )
           return yield* missingPlugin(name);
       }
     }
-    const unresolved = yield* requirements.pipe(Effect.provideService(PluginContributionGraph, graph));
+    const unresolved = yield* requirements.pipe(Effect.provide(refreshed));
     if (unresolved[0] !== undefined) return yield* missingPlugin(unresolved[0]);
-    ordinary = yield* plan.pipe(Effect.provideService(PluginContributionGraph, graph));
   }
+  const ordinary = initialPlan ?? (yield* plan.pipe(Effect.provide(refreshed)));
   const plugin = bundledPlugin
-    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput).pipe(
+        Effect.provide(refreshed),
+      )
     : undefined;
   const { steps } = ordinary;
   const messages =
@@ -463,8 +468,8 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const backups = dryRun
     ? []
     : plugin === undefined
-      ? yield* publish(destination, outputs)
-      : yield* publishPluginFiles(destination, plugin);
+      ? yield* publish(destination, outputs).pipe(Effect.provide(refreshed))
+      : yield* publishPluginFiles(destination, plugin).pipe(Effect.provide(refreshed));
   return {
     ...identity,
     mode,

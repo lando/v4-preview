@@ -537,6 +537,10 @@ requires:
 
 Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. A local child template inherits each prerequisite it leaves unspecified. An inherited template locator resolves from the template that declared it. Bundled templates can be dependencies of local templates. Only local templates can declare `requires.templates`. The files-only Git workflow doesn't accept `requires`.
 
+## Require a plugin
+
+List registry package names under `requires.plugins` when a local or bundled template needs them. If a required plugin is missing, interactive `lando create` shows a separate trust prompt before installation. The prompt defaults to No. Preview and non-interactive creation report the missing plugin and show the standalone install command. Use that command for a package that declares an install script. Creation writes the destination only after the required plugin is active.
+
 ## Read the destination, not the template directory
 
 For a local or bundled template, project expressions refer to the destination you pass to `lando create`. When that directory doesn't exist, `project.landofile` has no value, `fs.exists("input.txt")` is false, and `glob("**/*.txt")` is empty. Guard file reads with an existence check. Lando doesn't fall back to files beside `template.yml` or in the directory you ran the command from.

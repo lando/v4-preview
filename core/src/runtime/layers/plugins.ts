@@ -4,21 +4,11 @@ import * as ConfigTranslatorRegistryLayer from "@lando/engine/plugins/config-tra
 import * as PluginContributionGraphLayer from "@lando/engine/plugins/contribution-graph";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { EventService } from "@lando/sdk/services";
-import { Context, Effect, Layer, type Scope } from "effect";
+import { Context, Effect, Layer, Scope } from "effect";
 import { BuiltInCommandCatalog } from "../../cli/built-in-command-catalog-service.ts";
 import { builtInCommandEntries } from "../../cli/built-in-command-registry.ts";
+import { RefreshPluginGraph } from "../refresh-plugin-graph.ts";
 import { type MinimalBootstrapLayerInputs, minimalBootstrapLayerFor } from "./minimal.ts";
-
-export class RefreshPluginGraph extends Context.Service<
-  RefreshPluginGraph,
-  {
-    readonly refresh: Effect.Effect<
-      PluginContributionGraphLayer.PluginContributionGraphShape,
-      unknown,
-      Scope.Scope
-    >;
-  }
->()("@lando/core/RefreshPluginGraph") {}
 
 export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerInputs<R>) => {
   const minimalRuntimeGraph = minimalBootstrapLayerFor(inputs);
@@ -43,17 +33,26 @@ export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerIn
   const configTranslatorRegistryLayer = ConfigTranslatorRegistryLayer.layerWith(bundledPluginModules()).pipe(
     Layer.provide(Layer.merge(minimalRuntimeLayer, contributionGraphLayer)),
   );
-  return Layer.mergeAll(
+  const base = Layer.mergeAll(
     minimalRuntimeLayer,
     contributionGraphLayer,
-    Layer.succeed(RefreshPluginGraph, {
-      refresh: Effect.map(Layer.build(Layer.fresh(contributionGraphLayer)), (context) =>
-        Context.get(context, PluginContributionGraphLayer.PluginContributionGraph),
-      ),
-    }),
     pluginRegistryLayer,
     deprecationRegistryLayer,
     configTranslatorRegistryLayer,
     Layer.suspend(() => BuiltInCommandCatalog.layerWith(builtInCommandEntries)),
+  );
+  return Layer.merge(
+    base,
+    Layer.effect(
+      RefreshPluginGraph,
+      Effect.map(Effect.context<Layer.Services<typeof base>>(), (dependencies) => ({
+        refresh: Effect.flatMap(Scope.Scope, (scope) =>
+          Layer.buildWithScope(Layer.fresh(base), scope).pipe(
+            Effect.provide(dependencies),
+            Effect.map((context) => context as Context.Context<never>),
+          ),
+        ),
+      })),
+    ),
   ).pipe(Layer.tap((context) => inputs.lifecycle.complete("plugins", Context.get(context, EventService))));
 };

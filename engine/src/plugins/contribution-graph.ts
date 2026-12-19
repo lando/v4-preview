@@ -33,6 +33,7 @@ import {
 import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
 import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
 import { type DiscoveredPlugin, systemPluginsFromModules } from "./plugin-discovery.ts";
+import type { PluginPackageRoot } from "./plugin-module-path.ts";
 import { pluginSelectionDirectories } from "./selection.ts";
 
 export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "explicit";
@@ -40,6 +41,7 @@ export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "
 export interface LoadedPluginContribution extends DiscoveredPlugin {
   readonly source: PluginContributionSource;
   readonly entry?: LandoPluginModule;
+  readonly packageRoot?: PluginPackageRoot;
   readonly implementation?: PluginImplementation;
   readonly implementationStable?: boolean;
   /** Why this selected plugin's entry failed to import; only its own contributions fail. */
