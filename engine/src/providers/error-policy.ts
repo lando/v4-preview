@@ -18,6 +18,8 @@ export const withProviderErrorRedaction = (
   const {
     appliedPlans,
     cleanupOwnedResources,
+    listDataRootResources,
+    removeDataRootResource,
     planHostChanges,
     ensureReady,
     occupiedPublishPorts,
@@ -48,6 +50,13 @@ export const withProviderErrorRedaction = (
       : {
           cleanupOwnedResources: (root, options) =>
             effect(cleanupOwnedResources.call(runtime, root, options)),
+        }),
+    ...(listDataRootResources === undefined ? {} : { listDataRootResources: effect(listDataRootResources) }),
+    ...(removeDataRootResource === undefined
+      ? {}
+      : {
+          removeDataRootResource: (resource, stillOrphaned) =>
+            effect(removeDataRootResource.call(runtime, resource, stillOrphaned)),
         }),
     ...(planHostChanges === undefined
       ? {}

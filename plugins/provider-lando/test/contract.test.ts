@@ -242,6 +242,8 @@ const makeFakeApi = () => {
 
         const createdNetwork = recordNetworkCreate(request, networks);
         if (createdNetwork !== undefined) return createdNetwork;
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -454,6 +456,8 @@ const makeFakeApiWithHooks = () => {
         }
         const createdNetwork = recordNetworkCreate(request, networks);
         if (createdNetwork !== undefined) return createdNetwork;
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };

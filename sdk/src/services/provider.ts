@@ -37,6 +37,8 @@ import type {
   ArtifactRemovalRequest,
   ArtifactSelector,
   CommandWarning,
+  DataRootResource,
+  DataRootResourceRemoval,
   DoctorResourceNameQuery,
   EngineIdentity,
   FileSyncSessionSpec,
@@ -629,6 +631,21 @@ export class RuntimeProvider extends Context.Service<
       root: AbsolutePath,
       options: OwnedResourcesCleanupOptions,
     ) => Effect.Effect<OwnedResourcesCleanupResult, ProviderError>;
+    /**
+     * Every container and network on this engine carrying `dev.lando.data-root`, whatever root it
+     * names. Read-only. Never starts the engine. Present exactly when capabilities.dataRootResources.
+     */
+    readonly listDataRootResources?: Effect.Effect<ReadonlyArray<DataRootResource>, ProviderError>;
+    /**
+     * Removes exactly this object. Re-inspects it by id first: gone gives `absent`, another name or
+     * data-root label gives `changed`. Then runs `stillOrphaned`; false gives `changed`. Then stops
+     * and removes a container together with its anonymous volumes, or removes a network. Never
+     * removes a named volume.
+     */
+    readonly removeDataRootResource?: (
+      resource: DataRootResource,
+      stillOrphaned: Effect.Effect<boolean>,
+    ) => Effect.Effect<DataRootResourceRemoval, ProviderError>;
     /**
      * Inspect the host read-only and propose the host changes setup needs. Never mutates the
      * host, downloads, or prompts. Absent means the provider needs no host changes.

@@ -143,6 +143,7 @@
     "./operations/logs": "./src/operations/logs.ts",
     "./operations/logs-build": "./src/operations/logs-build.ts",
     "./operations/missing-app-roots": "./src/operations/missing-app-roots.ts",
+    "./operations/orphaned-data-roots": "./src/operations/orphaned-data-roots.ts",
     "./operations/planned-service-artifact": "./src/operations/planned-service-artifact.ts",
     "./operations/plugin-install": "./src/operations/plugin-install.ts",
     "./operations/plugin-link": "./src/operations/plugin-link.ts",
