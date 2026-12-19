@@ -306,7 +306,10 @@ test("a var sh with its own env reaches a host command with both bindings", asyn
   // Then
   expect(prepared).toMatchObject({ _tag: "Success" });
   if (prepared._tag === "Failure") return;
-  expect(prepared.success.normalized.steps[0]?.cmd).toContain(`${SECRET_A}-${SECRET_B}`);
+  expect(prepared.success.invocations[0]?.env).toMatchObject({
+    LANDO_BOUND_VALUE_0: `${SECRET_A}-${SECRET_B}`,
+  });
+  expect(prepared.success.invocations[0]?.commands[0]?.[2]).toContain("LANDO_BOUND_VALUE_0");
 });
 
 test("a container var command receives its authored secret env", async () => {

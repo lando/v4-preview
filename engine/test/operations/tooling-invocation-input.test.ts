@@ -246,6 +246,36 @@ test("raw is refused when named input is declared", async () => {
   });
 });
 
+test("raw placement uses the site's Bun dialect on :host and POSIX in a service", async () => {
+  const host = { service: ":host", cmd: "printf '%s' x;#c {{ raw }}" };
+  const hostResult = await admit(host, { _tag: "RawArgv", argv: ["v"] });
+  expect(hostResult).toMatchObject({ _tag: "Success" });
+  const container = { service: "web", cmd: "printf '%s' x;#c {{ raw }}" };
+  const containerResult = await admit(container, { _tag: "RawArgv", argv: ["v"] });
+  expect(containerResult).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ToolingCompileError", message: expect.stringContaining("raw must occupy") },
+  });
+});
+
+test("raw placement defers a template service target only when the dialects disagree", async () => {
+  const deferred = {
+    service: "{{ vars.target }}",
+    vars: { target: ":host" },
+    cmd: "printf '%s' x;#c {{ raw }}",
+  };
+  expect(await admit(deferred, { _tag: "RawArgv", argv: ["v"] })).toMatchObject({ _tag: "Success" });
+  const refused = {
+    service: "{{ vars.target }}",
+    vars: { target: ":host" },
+    cmd: "echo '{{ raw }}'",
+  };
+  expect(await admit(refused, { _tag: "RawArgv", argv: ["v"] })).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ToolingCompileError", message: expect.stringContaining("raw must occupy") },
+  });
+});
+
 test.each([
   { env: { VALUE: "{{ raw }}" } },
   { dir: PortablePath.make("{{ raw }}") },

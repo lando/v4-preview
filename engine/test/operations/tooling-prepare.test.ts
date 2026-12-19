@@ -57,8 +57,16 @@ const fixtureShell = ShellRunner.of({
         break;
       case "echo fixture-overflow":
         return yield* emit("stdout", "x".repeat(65_537)).pipe(Effect.andThen(Effect.never));
-      default:
+      default: {
+        const bound = Object.values(options?.env ?? {}).find(
+          (value): value is string => typeof value === "string",
+        );
+        if (command.startsWith("printf '%s' ") && bound !== undefined) {
+          yield* emit("stdout", bound);
+          break;
+        }
         return yield* Effect.die("Unexpected shell command in tooling preparation fixture");
+      }
     }
     return { exitCode, stdout: "", stderr: "" };
   }),
@@ -251,8 +259,13 @@ test.each([":host", "container"])(
       },
     });
     expect(result).toMatchObject({ _tag: "Success" });
-    if (result._tag === "Success")
-      expect(result.success.invocations[0]?.commands[0]?.[2]).toContain(process.cwd());
+    if (result._tag !== "Success") return;
+    const invocation = result.success.invocations[0];
+    const binding = Object.entries(invocation?.env ?? {}).find(
+      ([, value]) => typeof value === "string" && value.includes(process.cwd()),
+    );
+    expect(binding).toBeDefined();
+    expect(invocation?.commands[0]?.[2]).toContain(binding?.[0] ?? "<missing>");
   },
 );
 
@@ -316,10 +329,11 @@ test("binds declared input in var shell text before capture and consumes it once
     { _tag: "RawArgv", argv: [`--name=${value}`] },
   );
   expect(result).toMatchObject({ _tag: "Success" });
-  if (result._tag === "Success")
-    expect(result.success.invocations[0]?.commands).toEqual([
-      ["sh", "-c", `echo '${literalInput}' "$@"`, "lando-tooling"],
-    ]);
+  if (result._tag !== "Success") return;
+  const command = result.success.invocations[0]?.commands[0];
+  expect(command?.slice(0, 2)).toEqual(["sh", "-c"]);
+  expect(command).toHaveLength(4);
+  expect(result.success.invocations[0]?.env).toMatchObject({ LANDO_BOUND_VALUE_0: literalInput });
 });
 
 test("refuses raw placement before any dynamic command starts", async () => {

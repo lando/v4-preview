@@ -6,9 +6,10 @@
  * config examples that name an env var stay readable. Lando's guides and load
  * errors tell users to write bare `$NAME` or `"$NAME"` for `:host` commands
  * (Bun Shell expands `$NAME` but not `${NAME}`), `$${NAME}` is the Landofile
- * escape for a literal `${NAME}`, and lowered secret bindings read a quoted
- * `"$LANDO_BOUND_SECRET_<hex>"` word that a shell-escaped copy keeps as
- * `\"$LANDO_BOUND_SECRET_<hex>\"`.
+ * escape for a literal `${NAME}`, and lowered tooling bindings read a quoted
+ * `"$LANDO_BOUND_SECRET_<hex>"` or `"$LANDO_BOUND_VALUE_<n>"` word that a
+ * shell-escaped copy keeps as `\"$LANDO_BOUND_SECRET_<hex>\"` or
+ * `\"$LANDO_BOUND_VALUE_<n>\"`.
  *
  * A value is complete when it is exactly one reference, bare, inside double
  * quotes, or inside double quotes with an EQUAL backslash run on both sides.

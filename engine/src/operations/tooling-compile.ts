@@ -203,19 +203,22 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
                 ),
               );
         const bound = input.bindings?.commands.get(input.task.cmd !== undefined ? "cmd" : `cmds.${index}`);
-        const clash = Object.entries(bound ?? {}).find(([name, ref]) => {
+        const clash = Object.entries(bound ?? {}).find(([name, binding]) => {
           const existing =
             input.env !== undefined && Object.hasOwn(input.env, name) ? input.env[name] : undefined;
-          return (
-            existing !== undefined &&
-            !(Schema.is(SecretRef)(existing) && existing.reference === ref.reference)
+          if (existing === undefined) return false;
+          if (typeof binding === "string") return true;
+          return !(
+            binding._tag === "SecretRef" &&
+            Schema.is(SecretRef)(existing) &&
+            existing.reference === binding.reference
           );
         });
         if (clash !== undefined)
           return yield* Effect.fail(
             new ToolingCompileError({
               tool: input.name,
-              message: `Cannot lower the secret reference in ${input.name}: the generated binding ${clash[0]} is already set in the invocation environment.`,
+              message: `Cannot bind tooling data in ${input.name}: the generated binding ${clash[0]} is already set in the invocation environment.`,
               remediation: `Remove ${clash[0]} from the environment passed to ${input.name}; Lando owns that generated name.`,
             }),
           );

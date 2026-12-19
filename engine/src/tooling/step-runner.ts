@@ -9,7 +9,9 @@ import {
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError, ToolingCompileError, ToolingStepConditionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type { PublicRouteFact, SecretRef } from "@lando/sdk/schema";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { shellDialectForService } from "@lando/sdk/landofile/execution-sites";
+import type { EnvironmentValue, PublicRouteFact } from "@lando/sdk/schema";
 import { Environment, EventForSelector, PortablePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { compileSelector } from "./step-compiler.ts";
@@ -91,11 +93,15 @@ export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, c
   });
   const locate = (cause: unknown): ConfigExpressionError =>
     compiledValueError(cause, { filePath: "<tooling-step>", pendingSites: sites });
-  const bindings: Record<string, SecretRef> = {};
+  const bindings: Record<string, EnvironmentValue> = {};
   if (leaf.kind === "cmd") {
+    // The service site is part of `sites` and already instantiated into `value`, so a
+    // `service: "{{ ... }}"` template that resolves to `:host` classifies with Bun Shell.
+    const dialect = shellDialectForService(isPlainRecord(value) ? value.service : undefined);
     for (const site of sites.filter((site) => site.path[0] === "command")) {
       const bound = yield* Effect.try({
-        try: () => bindToolingShellSite(site, context, new Set(Object.keys(context.vars ?? {})), leaf.env),
+        try: () =>
+          bindToolingShellSite(site, context, new Set(Object.keys(context.vars ?? {})), leaf.env, dialect),
         catch: (cause) =>
           cause instanceof ToolingCompileError || cause instanceof ConfigExpressionError
             ? cause
