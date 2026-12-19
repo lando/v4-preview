@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StateStoreError } from "@lando/sdk/errors";
 import {
+  EventService,
   InteractionService,
+  type LandoEvent,
   type SelectSpec,
   type StateBucketSpec,
   StateStore,
@@ -22,6 +24,8 @@ import { createSpec } from "../../src/cli/command-specs/templates";
 import { runCli } from "../../src/cli/index";
 import { CliInvocation } from "../../src/runtime/invocation-context";
 import { makeLandoRuntime } from "../../src/runtime/layer";
+
+import { makeTestEventService } from "../../src/testing/test-runtime-events";
 
 const canonical = "https://raw.githubusercontent.com/lando/v4-preview/main/source-index.json";
 test("default reviewed index admits only pinned files and preserves source precedence", async () => {
@@ -82,7 +86,18 @@ test("default reviewed index admits only pinned files and preserves source prece
       );
     });
 
+    const events: LandoEvent[] = [];
+    const assertLifecycle = (expected: readonly object[]) =>
+      assert.deepEqual(
+        events
+          .filter((event) => "scope" in event && event.scope === "template")
+          .map(({ timestamp: _timestamp, ...event }) => event),
+        expected,
+      );
+    const acquisition = { _tag: "pre-template-acquire", scope: "template", sourceKind: "index" };
+    const acquired = { ...acquisition, _tag: "post-template-acquire", outcome: "success" };
     const run = async (code: number, ...argv: string[]) => {
+      events.length = 0;
       const io = createBufferedRendererIO({ stdin: "" });
       let exit = 0;
       await runCli({
@@ -92,7 +107,10 @@ test("default reviewed index admits only pinned files and preserves source prece
           cwd: root,
           env,
           io,
-          serviceLayers: [Layer.succeed(HttpClient.HttpClient, client)],
+          serviceLayers: [
+            Layer.succeed(HttpClient.HttpClient, client),
+            Layer.succeed(EventService, makeTestEventService(events)),
+          ],
           setExitCode: (value) => {
             exit = value;
           },
@@ -102,6 +120,23 @@ test("default reviewed index admits only pinned files and preserves source prece
       return JSON.parse(io.stdout());
     };
 
+    const directStart = { ...acquisition, sourceKind: "git" };
+    const directEnd = { ...acquired, sourceKind: "git" };
+    await run(0, "create", input, "direct-approved", "--yes");
+    assertLifecycle([directStart, directEnd]);
+    for (const file of ["README.md", "index.html", "styles.css"]) {
+      assert.deepEqual(
+        await readFile(join(root, "direct-approved", file)),
+        await readFile(join(templateRoot, "files", file)),
+      );
+    }
+    const directDenied = await run(1, "create", input, "direct-denied");
+    assert.equal(directDenied.error._tag, "TemplateConsentRequiredError");
+    assertLifecycle([directStart, directEnd]);
+    await assert.rejects(access(join(root, "direct-denied")), { code: "ENOENT" });
+    await run(1, "create", input.replace("#starters/static-site", "#missing"), "direct-missing", "--yes");
+    assertLifecycle([directStart, { ...directEnd, outcome: "failure" }]);
+    await assert.rejects(access(join(root, "direct-missing")), { code: "ENOENT" });
     await run(0, "create", input, "--describe");
     assert.equal(indexRequests, 0);
     const invalid = await run(1, "create", "index:Bad_Name", "--describe");
@@ -164,18 +199,21 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(bundled.result.id, "hugo");
     assert.equal(indexRequests, 7);
     const denied = await run(1, "create", "index:static-site", "denied");
+    assertLifecycle([acquisition, acquired]);
     assert.equal(denied.error._tag, "TemplateConsentRequiredError");
     await assert.rejects(access(join(root, "denied")), { code: "ENOENT" });
     const wrong = JSON.parse(document);
     wrong.entries[0].runnableDigest = "a".repeat(64);
     responseText = JSON.stringify(wrong);
     const mismatch = await run(1, "create", "index:static-site", "mismatch", "--trust");
+    assertLifecycle([acquisition, { ...acquired, outcome: "failure" }]);
     assert.equal(mismatch.error.kind, "index-mismatch");
     await assert.rejects(access(join(root, "mismatch")), { code: "ENOENT" });
     responseText = document;
     const described = await run(0, "templates:describe", "static-site");
     assert.equal(described.result.source.kind, "index");
     const applied = await run(0, "create", "index:static-site", "online", "--yes");
+    assertLifecycle([acquisition, acquired]);
     assert.equal(applied.result.source.kind, "index");
     responseText = "{";
     const malformedWithCache = await run(1, "create", "index:static-site", "--describe");
