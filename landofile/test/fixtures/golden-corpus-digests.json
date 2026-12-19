@@ -1447,6 +1447,10 @@
       "digest": "b2453461315ca83ebbfd4e4eb1c6b74967ca88f4c6354d022b51d264029936c2"
     },
     {
+      "fixture": "docs/guides/node-cypress/fixtures/cypress-demo",
+      "digest": "2b22ccd15a62e530886ad19fc392346356f889862a46aec79b72ee2292883d5e"
+    },
+    {
       "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
       "digest": "d5bab8cdfb1f1db4fc2e8604c95a77f12261b4ba3923fed79b6f21d23a91fff2"
     },
