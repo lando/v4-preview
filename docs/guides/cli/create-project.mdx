@@ -511,6 +511,8 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --describe
 
 `@v1` selects a tag. You can also use a branch or a full commit. Leave it off for the repository's default branch. `#site` selects the directory that contains `template.yml`. Omit it if the template is at the repository root. Keep credentials out of the URL.
 
+For Git templates, including ones from the reviewed index, `--describe` shows template details without reading `--answers`. Preview and apply still read and validate that file.
+
 Suppose `--describe` lists `--title`. Use that flag to answer the question. If a question uses a reserved name like `name`, use `--answer name=value` instead; `--name` still selects the project directory. You can also use `--answer title=Welcome` or pass a JSON answer file with `--answers`.
 
 ```sh
