@@ -110,7 +110,8 @@ warning, unless a routed 502 or 504 turns out to be a missing listener (see belo
 The tree finishes with the number of URLs that answered, or counts of errors,
 unreachable URLs, and `expected` checks. `expected` is neither a success nor an
 error. If a Node, Python, Ruby, Go, or .NET service is running its default idle
-command and has nothing listening on its planned port, Lando reports `expected`
+command, including on a custom image whose entrypoint `entrypoint: []` clears,
+and has nothing listening on its planned port, Lando reports `expected`
 on the first attempt. Start your server (for example, `lando npm start` for Node)
 or set `command:` in the Landofile; the check's `next` carries that instruction,
 and its `detail` says what was observed. A server configured with `command:` still
@@ -308,6 +309,11 @@ re-enabling requests you disabled for the whole machine.
     </Step>
     <Step name="unanswered-url-warning">
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/): [^\"]+\",\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
+    </Step>
+    <Step name="cleared-entrypoint-stays-idle">
+      <Run command="lando app:config:set services.idle.entrypoint '[]' --type yaml" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"owner\":\\s*\"application\"[^}]*\"keepAlive\":\\s*true" } }} />
     </Step>
   </Scenario>
 
