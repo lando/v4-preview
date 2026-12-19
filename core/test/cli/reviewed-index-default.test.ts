@@ -241,6 +241,48 @@ test("default reviewed index admits only pinned files and preserves source prece
       assert.deepEqual(await readFile(join(root, "offline", file)), expected);
     }
     offline = false;
+    await writeFile(join(root, "invalid-answers.json"), '{"name":42}');
+    for (const [kind, locator] of [
+      ["direct", input],
+      ["index", "index:static-site"],
+    ] as const) {
+      const destination = `metadata-${kind}`;
+      const command = ["create", locator, destination];
+      const metadata = await run(0, ...command, "--describe");
+      for (const file of ["missing-answers.json", "invalid-answers.json"]) {
+        assert.deepEqual(await run(0, ...command, "--describe", "--answers", file), metadata);
+        for (const mode of ["--dry-run", "--trust"]) {
+          const refused = await run(1, ...command, mode, "--answers", file);
+          assert.equal(refused.error.message, "Expected a JSON file of string answers.");
+          assertLifecycle([]);
+        }
+      }
+      const inline = await run(2, ...command, "--describe", "--answer", "malformed");
+      assert.equal(inline.error.message, "Invalid or duplicate template answer.");
+      assertLifecycle([]);
+      const extraDestination = `${destination}-extra`;
+      const excess = await run(1, ...command, extraDestination, "--describe");
+      assert.equal(excess.error.message, "Expected only one destination.");
+      await assert.rejects(access(join(root, extraDestination)), { code: "ENOENT" });
+      for (const mode of ["--dry-run", "--trust"]) {
+        const precedence = await run(
+          1,
+          ...command,
+          extraDestination,
+          mode,
+          "--answer",
+          "malformed",
+          "--answers",
+          "missing-answers.json",
+        );
+        assert.equal(precedence.error.message, "Expected a JSON file of string answers.");
+        assertLifecycle([]);
+      }
+      await assert.rejects(access(join(root, destination)), { code: "ENOENT" });
+    }
+    await assert.rejects(access(join(env.LANDO_USER_CONF_ROOT, "template-consents.json")), {
+      code: "ENOENT",
+    });
     const pick = async (destination: string, approve: boolean) => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];
