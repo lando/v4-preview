@@ -290,7 +290,7 @@ export const compileTemplateDeclarations = (
   const values = source.values ?? {};
   // Schedule each value as soon as the answers it reads have been collected.
   const scheduled = new Map<string, number>();
-  const dependencies = (expression: string) => {
+  const dependencies = (expression: string, requireNamedReferences = true) => {
     const ast = parse(expression);
     if (Result.isFailure(ast)) return Result.fail(ast.failure);
     let after = 0;
@@ -299,7 +299,7 @@ export const compileTemplateDeclarations = (
       ["values", scheduled],
     ] as const) {
       const references = expressionScopeMembers(ast.success, scope);
-      if (!references.analyzable)
+      if (requireNamedReferences && !references.analyzable)
         return Result.fail(invalidManifest("Reference answers and values by name."));
       for (const member of references.members) {
         const index = available.get(member);
@@ -324,6 +324,12 @@ export const compileTemplateDeclarations = (
       if (Result.isFailure(result)) return Result.fail(result.failure);
       if (result.success > index)
         return Result.fail(invalidManifest(`Question ${question.name} can only use earlier answers.`));
+    }
+  }
+  for (const [index, merge] of merges.entries()) {
+    for (const segment of merge.path.split("/")) {
+      const result = dependencies(segment, false);
+      if (Result.isFailure(result)) return Result.fail(manifestAt(`Merge ${index + 1} path`, result.failure));
     }
   }
   for (const [index, step] of steps.entries()) {
