@@ -38,6 +38,21 @@ export const dumpCompleteness = (family: SqlFamily): DumpCompletenessRule | unde
   }
 };
 
+/** True only for mysql: MariaDB's sandbox line must stay in place for a mariadb target. */
+export const stripsMariadbSandboxDirective = (family: SqlFamily): boolean => {
+  switch (family) {
+    case "mysql":
+      return true;
+    case "mariadb":
+    case "postgres":
+    case "mongodb":
+    case "mssql":
+      return false;
+    default:
+      return assertNever(family);
+  }
+};
+
 export type SqlCommandCreds = {
   readonly user: string;
   readonly database: string;

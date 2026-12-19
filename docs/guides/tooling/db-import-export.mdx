@@ -39,6 +39,8 @@ Before an import or seed changes anything, Lando reads the whole dump. An empty 
 
 This check catches a dump tool that stopped early. It can't prove the dump is valid: a dump edited by hand, or one whose ending was faked, gets past it, and the database client still reports errors in the statements themselves.
 
+MariaDB 10.11.8+ and 11.4.2+ dumps begin with `/*!999999\- enable the sandbox mode */`. The MySQL client rejects that line (`ERROR at line 1: Unknown command '\-'`). Importing or seeding into a `mysql` service strips that first line from the bytes Lando feeds the client, from a file or stdin, gzip, zstd, or plain. Your original dump file is not modified. A `mariadb` service keeps the line so MariaDB's sandbox protection stays on.
+
 MySQL, MariaDB, and Postgres execute the dump through the client without automatically resetting the database first; what changes depends on the dump statements. MongoDB restores its archive without automatically dropping collections. SQL Server uses `sqlcmd` backup and restore files, and its restore replaces the target database.
 
 Postgres exports include `DROP IF EXISTS` statements for the objects in the dump,

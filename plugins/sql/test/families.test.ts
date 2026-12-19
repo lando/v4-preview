@@ -12,6 +12,7 @@ import {
   loadCommand,
   parseObservedVersion,
   resetCommand,
+  stripsMariadbSandboxDirective,
   versionCommand,
 } from "../src/families.ts";
 import { mssqlBackupCommand, mssqlBackupServicePath, mssqlPrepareBackupCommand } from "../src/mssql.ts";
@@ -51,6 +52,16 @@ describe("isSqlServiceType", () => {
   test("is true only when the type maps to a family", () => {
     expect(isSqlServiceType("mysql:8.0")).toBe(true);
     expect(isSqlServiceType("redis")).toBe(false);
+  });
+});
+
+describe("stripsMariadbSandboxDirective", () => {
+  test("is true only for mysql", () => {
+    expect(stripsMariadbSandboxDirective("mysql")).toBe(true);
+    expect(stripsMariadbSandboxDirective("mariadb")).toBe(false);
+    expect(stripsMariadbSandboxDirective("postgres")).toBe(false);
+    expect(stripsMariadbSandboxDirective("mongodb")).toBe(false);
+    expect(stripsMariadbSandboxDirective("mssql")).toBe(false);
   });
 });
 

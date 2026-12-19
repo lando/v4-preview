@@ -29,7 +29,7 @@ import {
   registerSqlLiteralCredentials,
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { countCommand, dumpCompleteness } from "./families.ts";
+import { countCommand, dumpCompleteness, stripsMariadbSandboxDirective } from "./families.ts";
 import { confirmOrFail, publishTree } from "./progress.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
 import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
@@ -290,6 +290,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           stagingDir: deps.stagingDir,
           privateFileAccess: deps.privateFileAccess,
           completeness: dumpCompleteness(target.family),
+          stripMariadbSandboxDirective: stripsMariadbSandboxDirective(target.family),
           ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
         })
       : undefined;
