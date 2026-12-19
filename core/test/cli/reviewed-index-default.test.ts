@@ -131,15 +131,14 @@ test("default reviewed index admits only pinned files and preserves source prece
       );
     }
     const assertConsentRefusal = (error: unknown, locator: string, destination: string) => {
-      const refusal = Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
-      assert.equal(refusal._tag, "TemplateConsentRequiredError");
-      assert.equal(refusal.message, "The template was not approved. No project files were written.");
-      assert.equal(refusal.reason, "consent-required");
-      assert.deepEqual(refusal.trustReasons, []);
-      assert.equal(
-        refusal.remediation,
-        `Review with \`lando create ${locator} ${destination} --dry-run\`, then run the CLI with --yes (one-time) or --trust (save approval).`,
-      );
+      assert.deepEqual(error, {
+        _tag: "TemplateConsentRequiredError",
+        message: "The template was not approved. No project files were written.",
+        reason: "consent-required",
+        trustReasons: [],
+        remediation: `Review with \`lando create ${locator} ${destination} --dry-run\`, then run the CLI with --yes (one-time) or --trust (save approval).`,
+      });
+      Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
     };
     const directDenied = await run(1, "create", input, "direct-denied");
     assertConsentRefusal(directDenied.error, input, "direct-denied");
