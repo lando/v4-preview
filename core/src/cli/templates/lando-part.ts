@@ -18,8 +18,8 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, type TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
-import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { type Output, TemplateTargetError, type checkOutput, conflict } from "./files";
+import { portableTemplateInstancePattern } from "./instance-name";
 import { decodeCandidate, inspectLandoCandidate } from "./lando-candidate";
 import { type ResolvedTemplateRecipe, prepareTemplateRecipe } from "./lando-recipe";
 
@@ -164,7 +164,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
       remediation:
         "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
     });
-  if (part.fragment !== undefined && (!literalLandoName.test(instance) || !isSafePathSegment(instance)))
+  if (part.fragment !== undefined && !portableTemplateInstancePattern.test(instance))
     return yield* invalidManifest("The Lando fragment needs an instance name that is a portable file name.");
   const rootPath = TEMPLATE_LANDOFILE;
   const rootFile = join(destination.path, rootPath);

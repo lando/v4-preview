@@ -29,6 +29,7 @@ import { LANDO_FLAGS } from "../lando-flags";
 import { parseAnswerFlags, readAnswersFile, resolveInteractivityGate } from "../prompts/answer-flags";
 import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { type LoadedTemplate, TemplateConflictError, TemplateTargetError, bundledTemplate } from "./files";
+import { portableTemplateInstancePattern } from "./instance-name";
 
 const reserved = new Set([
   ...Object.keys(builtInMeta("apps:create").flags ?? {}),
@@ -512,9 +513,8 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
               message: `Name the instance for template step ${address}`,
               default: suggested,
               validate: {
-                pattern: templateProjectNamePattern.source,
-                message:
-                  "Start with a letter or digit and use only letters, digits, hyphens, or underscores.",
+                pattern: portableTemplateInstancePattern.source,
+                message: "Enter an instance name that is a portable file name.",
               },
             })
           : suggested);

@@ -1796,6 +1796,78 @@ lando:
     expect(root.match(new RegExp(`\\.lando/${name}\\.yml`, "g"))).toHaveLength(1);
 }, 60_000);
 
+test.skipIf(process.platform === "win32")(
+  "accepts portable nested instance names at the terminal",
+  async () => {
+    await using site = await fixture();
+    const child = join(site.root, "starter/child");
+    await mkdir(child, { recursive: true });
+    await writeFile(
+      join(child, "template.yml"),
+      `id: child
+title: Child
+description: Nested instance fixture
+version: 1.0.0
+lando:
+  fragment:
+    agentEnv: false
+`,
+    );
+    await site.manifest(`steps:
+  - id: inherited
+    template: ./child
+  - id: custom
+    template: ./child
+    path: extras
+`);
+    const name = "_My API.v2";
+    const destination = join(site.root, name);
+    let output = "";
+    const decoder = new TextDecoder();
+    const proc = Bun.spawn({
+      cmd: [...cli, "create", "./starter", destination],
+      cwd: site.root,
+      env: { ...site.env, TERM: "xterm-256color", LANDO_NO_OPENTUI_PROMPTS: "1" },
+      signal: AbortSignal.timeout(20_000),
+      terminal: {
+        rows: 30,
+        cols: 100,
+        data: (_terminal, data) => {
+          output += decoder.decode(data, { stream: true });
+        },
+      },
+    });
+    const waitFor = async (message: string) => {
+      for (let attempt = 0; attempt < 500 && proc.exitCode === null; attempt++) {
+        if (output.includes(message)) return;
+        await Bun.sleep(20);
+      }
+      throw new Error(`Missing terminal output "${message}": ${Bun.stripANSI(output)}`);
+    };
+    try {
+      await waitFor(`Name the instance for template step inherited (default: ${name}):`);
+      proc.terminal?.write("\r");
+      await waitFor("Name the instance for template step custom (default: extras):");
+      proc.terminal?.write("CoM1.txt\r");
+      await waitFor("Enter an instance name that is a portable file name");
+      await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+      proc.terminal?.write("Custom API.v2\r");
+      expect(await proc.exited, Bun.stripANSI(output)).toBe(0);
+      const root = await readFile(join(destination, ".lando.yml"), "utf8");
+      for (const instance of [name, "Custom API.v2"]) {
+        const fragment = `.lando/${instance}.yml`;
+        expect(root).toContain(fragment);
+        expect(await readFile(join(destination, fragment), "utf8")).toBe("agentEnv: false\n");
+      }
+    } finally {
+      proc.terminal?.close();
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      await proc.exited;
+    }
+  },
+  30_000,
+);
+
 test("shares a default instance through files-only steps and refuses colliding fragment paths", async () => {
   await using site = await fixture();
   const wrapper = join(site.root, "starter/wrapper");
