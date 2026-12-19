@@ -295,24 +295,6 @@ service, site sync, and tooling. They do not download Drupal:
     </Step>
   </Scenario>
 
-  <Scenario id="extension-smoke" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove that start builds a working site around a module checkout">
-    <Step name="init">
-      <UseFixture name="example-module" />
-      <Run command="lando init . --recipe drupal-contrib --name=contrib-smoke --yes --answer=project=example" />
-    </Step>
-    <Step name="start">
-      <Run command="lando start" />
-      <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^11\\." } }} />
-      <Verify command="lando composer show drush/drush --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?13\\." } }} />
-      <Verify command="lando phpunit tests/src/Unit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
-      <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y --volumes" />
-    </Step>
-  </Scenario>
-
   <Scenario id="extension-journey" layer="e2e" timeout={1500000} render={false} reason="Exercise tests, linters, site install, and dependency sync on Drupal 11.4, then move the same site to PHP 8.5 and Drupal 12">
     <Step name="init">
       <UseFixture name="example-module" />

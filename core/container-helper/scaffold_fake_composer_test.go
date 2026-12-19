@@ -142,7 +142,7 @@ func fakeDrupalComposer(command, workingDir string, arguments []string, mode str
 		if len(arguments) < 2 {
 			return 2
 		}
-		target := arguments[1]
+		target := arguments[len(arguments)-1]
 		writeFakeJSON(filepath.Join(target, "composer.json"), map[string]any{
 			"require": map[string]string{"drupal/core-recommended": "^11.4"},
 			"extra":   json.RawMessage(`{"drupal-scaffold":{"locations":{"web-root":"web/"}},"installer-paths":{"web/core":["type:drupal-core"],"web/modules/contrib/{$name}":["type:drupal-module"],"drush/Commands/contrib/{$name}":["type:drupal-drush"]}}`),
