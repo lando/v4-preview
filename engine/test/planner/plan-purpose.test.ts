@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COMMAND_SUPERVISION_EXTENSION_KEY } from "@lando/container-runtime/command-supervision";
 import { type ProviderCapabilities, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
@@ -81,6 +82,29 @@ const knobAndPortApp = (root: string) =>
     root,
   );
 
+/** A supervised service whose stop signal the helper cannot deliver to it. */
+const undeliverableStopSignal = (root: string) =>
+  withAppRoot(
+    {
+      name: "plan-purpose",
+      services: {
+        [ServiceName.make("web")]: {
+          type: "python:3.12",
+          home: false,
+          command: "python -m http.server",
+          stop_signal: "SIGCHLD",
+        },
+      },
+    },
+    root,
+  );
+
+const stopKnobs = (): ProviderCapabilities => ({
+  ...TestRuntimeProvider.capabilities,
+  composeSpec: "native",
+  composeKnobs: { supported: ["stop_signal"] },
+});
+
 const plan = async (
   capabilities: ProviderCapabilities,
   fixture: (root: string) => object,
@@ -155,6 +179,32 @@ describe("plan purpose", () => {
     // Then the refusal stands, because the command identity is a plan field
     expect(result).toMatchObject({
       failure: { _tag: "CapabilityError", capability: "projectUserMapping" },
+    });
+  });
+
+  test("an existing-purpose plan derives a supervised service whose stop signal cannot be delivered", async () => {
+    // Given a supervised service authored with SIGCHLD as its stop signal
+    // When the app is planned for containers that already exist
+    const result = await plan(stopKnobs(), undeliverableStopSignal, "existing");
+    // Then planning derives the supervised service, because no container is created with that signal
+    expect(Result.isSuccess(result)).toBe(true);
+    if (Result.isSuccess(result)) {
+      expect(result.success.services[ServiceName.make("web")]?.extensions).toMatchObject({
+        [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run",
+      });
+    }
+  });
+
+  test("a create-purpose plan refuses a supervised stop signal at its authored field", async () => {
+    // Given the same supervised service
+    // When the app is planned for creation
+    const result = await plan(stopKnobs(), undeliverableStopSignal, "create");
+    // Then the refusal names the Landofile field the author has to correct
+    expect(result).toMatchObject({
+      failure: {
+        _tag: "LandofileValidationError",
+        issues: [expect.objectContaining({ path: ["services", "web", "stop_signal"] })],
+      },
     });
   });
 });

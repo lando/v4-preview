@@ -408,6 +408,7 @@ function* assemblePlan(
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
       yield* assertPlanCreateAdmission({
         purpose,
+        appRoot,
         capabilityContext,
         plan: { ...cached, events: cachedEvents },
         activations: preparedApp.activations,
@@ -543,6 +544,7 @@ function* assemblePlan(
   );
   yield* assertPlanCreateAdmission({
     purpose,
+    appRoot,
     capabilityContext,
     plan,
     activations: preparedApp.activations,

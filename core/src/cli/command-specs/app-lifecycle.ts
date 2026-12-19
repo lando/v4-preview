@@ -80,7 +80,7 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
 const runStartCommand = (input: unknown) => {
   const options = startOptionsFromInput(input);
   return withIncompleteStartNotice(
-    Effect.andThen(refreshAppCache({ capabilities: "live" }), startApp(options)),
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
     {
       verb: "start",
       ...(options.services === undefined ? {} : { services: options.services }),
@@ -127,7 +127,7 @@ export const restartSpec = {
   run: (input) => {
     const options = restartOptionsFromInput(input);
     return withIncompleteStartNotice(
-      Effect.andThen(refreshAppCache({ capabilities: "live" }), restartApp(options)),
+      Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), restartApp(options)),
       {
         verb: "restart",
         ...(options.services === undefined ? {} : { services: options.services }),
@@ -152,7 +152,7 @@ export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (inpu
   const yes = booleanFlag(flags, "yes");
   yield* requireConfirmation({ yes, message: rebuildConfirmationMessage(options.services) });
   return yield* withIncompleteStartNotice(
-    Effect.andThen(refreshAppCache({ capabilities: "live" }), rebuildApp(options)),
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),
     {
       verb: "rebuild",
       ...(options.services === undefined ? {} : { services: options.services }),
@@ -265,7 +265,7 @@ export const openSpec: LandoCommandSpec<OpenAppResult> = {
 export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {
   ...builtInMeta("app:cache:refresh"),
   resultSchema: AppCacheRefreshResultSchema,
-  run: () => refreshAppCache({ capabilities: "declared-first" }),
+  run: () => refreshAppCache({ capabilities: "declared-first", purpose: "create" }),
   render: (result) =>
     uiDocumentResult(buildAppCacheRefreshDocument(result), () => renderPlainAppCacheRefreshResult(result)),
 };

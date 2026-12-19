@@ -115,9 +115,6 @@ const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
   return { plan, landofile };
 });
 
-/** The current folder's app planned against whatever its provider can answer now. */
-export const planDesiredApp = planDesired({ capabilities: "available" });
-
 /**
  * The current folder's app planned for a command that acts on its existing service containers,
  * such as `exec` or a tooling task: the same plan fields, without the capability refusals that only

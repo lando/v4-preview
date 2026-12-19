@@ -35,7 +35,7 @@ Lando caches the planned app so later commands can skip a full plan. On the host
 - Add or remove a `.bun.sh` script, or edit a script's front matter
 - Upgrade Lando itself
 
-The next command just works. A fast rebuild prints nothing. In a terminal, one that takes longer than about half a second prints one line that names the cause, such as `Updating this app's commands (Landofile changed)...`. The rebuild is the same work this command does: it plans the Landofile and may fetch and pin includes, but it never starts services or the provider.
+The next command just works. A fast rebuild prints nothing. In a terminal, one that takes longer than about half a second prints one line that names the cause, such as `Updating this app's commands (Landofile changed)...`. The rebuild is the same work this command does: it plans the Landofile and may fetch and pin includes, but it never starts services or the provider. It skips the checks that only matter when Lando creates containers, such as a supervised service's [`stop_signal`](../services/stop-cleanly.mdx#set-the-signal-and-grace-period), so your tasks keep running on a started app. `lando app:cache:refresh`, `lando start`, `lando restart`, and `lando rebuild` still report those.
 
 An environment-only correction also clears an unavailable task. For example, if a flag default reads `{{ env.DEPLOY_TARGET }}` and that value is outside the declared choices, set it to an allowed value and retry. Help and invocation both pick up the correction without editing the Landofile or refreshing manually. Lando stores a hash for this freshness check, not the environment values.
 

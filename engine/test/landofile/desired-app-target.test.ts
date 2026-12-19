@@ -3,7 +3,7 @@ import { NotImplementedError } from "@lando/sdk/errors";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
-import { planDesiredApp, resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
+import { planExistingApp, resolveDesiredAppTarget } from "../../src/landofile/app-resolution.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { plan as observedPlan } from "../subsystems/gpg-agent/fixture.ts";
 
@@ -83,14 +83,14 @@ test("returns only the plan and Landofile when planning without a target", async
     Layer.succeed(AppPlanner, {
       plan: (_input, options) =>
         Effect.sync(() => {
-          planned.push(options?.capabilities);
+          planned.push([options?.capabilities, options?.purpose]);
           return plan;
         }),
     }),
   );
   // When
-  const result = await Effect.runPromise(planDesiredApp.pipe(Effect.provide(layer)));
+  const result = await Effect.runPromise(planExistingApp.pipe(Effect.provide(layer)));
   // Then
   expect(result).toEqual({ plan, landofile });
-  expect(planned).toEqual(["available"]);
+  expect(planned).toEqual([["available", "existing"]]);
 });

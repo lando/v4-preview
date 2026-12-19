@@ -3,6 +3,7 @@ import type { AppPlan, ProviderCapabilities, ProviderId, ServicePlan } from "@la
 import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { ActivationPlan } from "../services/app-feature-types.ts";
+import { assertSupervisedStopSettings } from "./command-supervision.ts";
 import {
   type CapabilityContext,
   appFeatureCapabilityError,
@@ -52,13 +53,15 @@ const appFeatureRefusals = (
  *
  * One admission for a fresh plan and for a plan read back from the app-plan cache, so a cached
  * plan can never admit a create that a fresh plan refuses. The caller's `purpose` decides whether
- * the creation-only refusals (Compose knobs and fields, native init and one-off event-step
- * containers, networks, resources, publication, route networking, app features) fail it;
+ * the creation-only refusals (supervised stop settings, Compose knobs and fields, native init and
+ * one-off event-step containers, networks, resources, publication, route networking, app features)
+ * fail it;
  * project-user mapping is a plan field and is asserted either way. Agent sockets are asserted while the services resolve (a fresh plan) and again at
  * activation by the overlay admission, so a cached plan cannot reach provider action without one.
  */
 export const assertPlanCreateAdmission = Effect.fnUntraced(function* (input: {
   readonly purpose: AppPlanPurpose;
+  readonly appRoot: string;
   readonly capabilityContext: CapabilityContext;
   readonly plan: AppPlan;
   readonly activations: ReadonlyArray<ActivationPlan>;
@@ -67,7 +70,9 @@ export const assertPlanCreateAdmission = Effect.fnUntraced(function* (input: {
   const { purpose, capabilityContext: context, plan } = input;
   const { provider, capabilities } = context;
   // Creation-only refusals, in the order the planner raised them before assembly owned them:
-  // app features, then each service's resources and publication, then route networking.
+  // supervised stop settings, app features, then each service's resources and publication, then
+  // route networking.
+  yield* creationOnly(purpose, assertSupervisedStopSettings(input.appRoot, plan.services));
   yield* creationOnlyFailures(purpose, appFeatureRefusals(provider, capabilities, input.activations));
   for (const service of Object.values(plan.services)) {
     const intent = serviceResourceIntent(service);
