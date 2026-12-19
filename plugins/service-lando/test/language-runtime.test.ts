@@ -239,6 +239,7 @@ for (const fixture of fixtures) {
       });
       // Then
       expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
+      expect(plan.entrypoint).toEqual([]);
       expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
     });
 

@@ -16,13 +16,12 @@ const entrypointText = (config: Described): string => {
     return `lando-park holds the container (${argvText(config.entrypoint ?? [])})`;
   const supervision = config.supervision;
   if (supervision !== undefined) {
-    const wrapped =
-      supervision.wraps === "image"
-        ? "the image entrypoint"
-        : argvText(config.entrypoint?.slice(config.entrypoint.indexOf("--") + 1) ?? []);
-    return `${supervision.helper} wraps ${wrapped}`;
+    if (supervision.wraps === "image") return `${supervision.helper} wraps the image entrypoint`;
+    const wrapped = config.entrypoint?.slice(config.entrypoint.indexOf("--") + 1) ?? [];
+    return wrapped.length === 0 ? supervision.helper : `${supervision.helper} wraps ${argvText(wrapped)}`;
   }
-  return config.entrypoint === undefined ? "image default" : argvText(config.entrypoint);
+  if (config.entrypoint === undefined) return "image default";
+  return config.entrypoint.length === 0 ? "none" : argvText(config.entrypoint);
 };
 
 const commandText = (config: Described): string => {

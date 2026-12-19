@@ -1,0 +1,6 @@
+name: node-tool-image
+services:
+  e2e:
+    type: "node:22"
+    image: cypress/included:16.6.0
+    endpoints: []
