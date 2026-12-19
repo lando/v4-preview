@@ -148,6 +148,35 @@ describe.skipIf(process.platform === "win32")("ci-maintenance-pr", () => {
     expect(prWrites(retry.calls).map((call) => call.args[1])).toEqual(["create"]);
   });
 
+  test("a push with the proposal's owned files and other changes is not adopted", async () => {
+    const sb = await makeSandbox();
+    const bump = await prepareAndCheck(sb, { prepare: writeOwned("pin 2") }, "pins: 1 to 2");
+    const personPush = await personCommit(sb, BRANCH, {
+      [OWNED_FILE]: "pin 2\n",
+      "extra.txt": "other work\n",
+    });
+
+    const published = await publish(sb, bump);
+
+    expect(published.exitCode, published.stderr).toBe(0);
+    expect(originHead(sb, BRANCH)).toBe(personPush);
+    expect(prWrites(published.calls)).toEqual([]);
+  });
+
+  test("a push of the same tree on unrelated history is not adopted", async () => {
+    const sb = await makeSandbox();
+    const bump = await prepareAndCheck(sb, { prepare: writeOwned("pin 2") }, "pins: 1 to 2");
+    const twin = await personCommit(sb, "twin", { [OWNED_FILE]: "pin 2\n" });
+    const orphan = git(sb, sb.person, ["commit-tree", `${twin}^{tree}`, "-m", "unrelated history"]);
+    git(sb, sb.person, ["push", "-q", "origin", `${orphan}:refs/heads/${BRANCH}`]);
+
+    const published = await publish(sb, bump);
+
+    expect(published.exitCode, published.stderr).toBe(0);
+    expect(originHead(sb, BRANCH)).toBe(orphan);
+    expect(prWrites(published.calls)).toEqual([]);
+  });
+
   test("owned files keep their exact bytes and non-ASCII names", async () => {
     const sb = await makeSandbox();
     const bump = await prepareAndCheck(sb, { prepare: "printf 'caf\\351\\n' > 'owned/café.txt'" }, "latin-1");

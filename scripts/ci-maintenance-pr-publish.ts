@@ -29,12 +29,12 @@ export const mergeReportSection = (currentBody: string, reportSection: string): 
   return [...lines.slice(0, startIdx), reportSection, ...lines.slice(endIdx + 1)].join("\n");
 };
 
-// The proposal's owned content as a tree, built in a scratch index so the checkout stays untouched.
-const proposalTree = async (
+// Lists the proposal's paths from a scratch index, so a tampered proposal fails before the checkout changes.
+const refuseUnownedPaths = async (
   patch: string,
   indexFile: string,
   ownedPaths: readonly string[],
-): Promise<string> => {
+): Promise<void> => {
   const env = { ...process.env, GIT_INDEX_FILE: indexFile };
   if ((await Bun.file(patch).size) > 0) run(["git", "apply", "--cached", patch], { env });
   const tree = run(["git", "write-tree"], { env }).stdout.trim();
@@ -43,8 +43,10 @@ const proposalTree = async (
     .filter((path) => path !== "" && !isOwned(path, ownedPaths));
   if (outside.length > 0)
     throw new Error(`The proposal changes paths it does not own: ${outside.join(", ")}`);
-  return tree;
 };
+
+const isAncestor = (ancestor: string, descendant: string): boolean =>
+  run(["git", "merge-base", "--is-ancestor", ancestor, descendant], { allowFail: true }).exitCode === 0;
 
 const upsertPullRequest = async (
   branch: string,
@@ -96,7 +98,7 @@ export const publish = async (): Promise<void> => {
   const files = proposalFiles(state.proposalDir);
   const { title, report } = await readProposal(files);
   await mkdir(state.dir, { recursive: true });
-  const tree = await proposalTree(files.patch, join(state.dir, "proposal.index"), ownedPaths);
+  await refuseUnownedPaths(files.patch, join(state.dir, "proposal.index"), ownedPaths);
 
   const botName = `${appSlug}[bot]`;
   const botId = run(["gh", "api", `users/${botName}`, "--jq", ".id"]).stdout.trim();
@@ -107,15 +109,14 @@ export const publish = async (): Promise<void> => {
 
   const currentHead = remoteBranchHead(branch);
   if (currentHead !== undefined) run(["git", "fetch", "origin", `${branch}:refs/remotes/origin/${branch}`]);
-  if (currentHead !== branchHead) {
-    // A retried publish finds its own earlier push, which still needs its PR.
-    if (currentHead !== undefined && !ownedDiffers(ownedPaths, tree, currentHead)) {
-      await upsertPullRequest(branch, title, report, state.dir);
-      return;
-    }
-    console.log(
-      `::notice::${branch} changed while this run prepared its proposal; the next run reconciles it.`,
-    );
+  // A retried publish may find the commit it pushed before failing. Any other change is left for the next run.
+  const earlierPush = currentHead !== branchHead ? currentHead : undefined;
+  const moved = `::notice::${branch} changed while this run prepared its proposal; the next run reconciles it.`;
+  if (
+    currentHead !== branchHead &&
+    (earlierPush === undefined || !isAncestor(branchHead ?? startRevision, earlierPush))
+  ) {
+    console.log(moved);
     return;
   }
   reconcile(branch, { base: baseRevision, start: startRevision, branchHead }, freshSnapshot);
@@ -137,6 +138,14 @@ export const publish = async (): Promise<void> => {
   }
 
   const head = run(["git", "rev-parse", "HEAD"]).stdout.trim();
+  if (earlierPush !== undefined) {
+    if (run(["git", "diff", "--quiet", head, earlierPush], { allowFail: true }).exitCode !== 0) {
+      console.log(moved);
+      return;
+    }
+    await upsertPullRequest(branch, title, report, state.dir);
+    return;
+  }
   if (branchHead === undefined ? head !== startRevision : ownedDiffers(ownedPaths, branchHead, head)) {
     run(["git", "push", "origin", `HEAD:refs/heads/${branch}`]);
   } else if (branchHead === undefined) {
