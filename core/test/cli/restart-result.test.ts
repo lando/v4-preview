@@ -85,7 +85,7 @@ describe("restart result rendering", () => {
     expect(visible.startsWith("\n╭─ Restarted")).toBe(true);
     expect(visible).not.toMatch(/[╮╯┤]/u);
     expect(visible).not.toMatch(/\[(OK|WARN|FAIL|SKIP|INFO)\]/u);
-    expect(visible).toContain("│ Services");
+    expect(visible).toContain("├─ Services");
     expect(visible).toContain("│ ✓ web  running");
     expect(visible).toContain("Host        : https://demo.lndo.site/api, ");
     expect(visible).toContain("App Network : http://web:3000");

@@ -15,6 +15,7 @@ import {
   appConfig,
   appConfigRedactionTokens,
   describeAppConfig,
+  presentAppConfigResult,
   renderAppConfigResult,
 } from "../commands/app-config";
 import {
@@ -38,7 +39,7 @@ import {
   renderConfigTranslateResult,
 } from "../commands/app-config-translate";
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
-import { renderConfigKeyDescription } from "../commands/config-key-render";
+import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { runAppConfig } from "../config-command-runtime";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -73,9 +74,9 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
     },
   },
   redactionTokens: appConfigRedactionTokens,
-  render: (result, input, ctx) => {
+  render: (result, input) => {
     const format = appConfigOptionsFromInput(input).format ?? "table";
-    return renderAppConfigResult(result, format, ctx);
+    return presentAppConfigResult(result, format);
   },
 };
 
@@ -118,7 +119,7 @@ export const appConfigDescribeSpec: LandoCommandSpec<
   ...builtInMeta("app:config:describe"),
   resultSchema: ConfigDescribeResultSchema,
   run: (input) => describeAppConfig(appConfigOptionsFromInput(input)),
-  render: (result, _input, ctx) => renderConfigKeyDescription(result, "Landofile", ctx),
+  render: (result) => presentConfigKeyDescription(result, "Landofile"),
 };
 
 export const appConfigExplainSpec: LandoCommandSpec<AppConfigExplainResult> = {
@@ -223,8 +224,8 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
-  render: (result, input, ctx) =>
-    renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", ctx),
+  render: (result, input) =>
+    presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
 });
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");

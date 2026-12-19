@@ -1,7 +1,7 @@
 ⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨red⟩Setup readiness⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩provider · podman⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨dim⟩steps⟨dim-off⟩⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩steps⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨green⟩✓ runtime bundle⟨reset⟩⟨dim⟩  verified⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨red⟩✗ proxy⟨reset⟩⟨dim⟩  failed⟨dim-off⟩⟨reset⟩

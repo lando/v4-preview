@@ -42,12 +42,12 @@ import { LogsAppResult } from "@lando/engine/operations/logs";
 import { InfoAppResult, ProviderId, StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
-import { renderConfigKeyDescription } from "../commands/config-key-render";
+import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens } from "../commands/config-redaction";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
-  renderGlobalConfigResult,
+  presentGlobalConfigResult,
 } from "../commands/meta/global-config";
 import { type GlobalConfigResult, GlobalConfigResultSchema } from "../commands/meta/global-config-result";
 import { renderGlobalDestroyResult } from "../commands/meta/global-destroy";
@@ -127,7 +127,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
-  render: (result, input, ctx) => renderGlobalConfigResult(result, globalConfigFormatFromInput(input), ctx),
+  render: (result, input) => presentGlobalConfigResult(result, globalConfigFormatFromInput(input)),
 };
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
@@ -138,7 +138,7 @@ export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
   ...builtInMeta("meta:global:config:describe"),
   resultSchema: ConfigDescribeResultSchema,
   run: (input) => describeGlobalConfig(globalConfigOptionsFromInput(input)),
-  render: (result, _input, ctx) => renderConfigKeyDescription(result, "Global Landofile", ctx),
+  render: (result) => presentConfigKeyDescription(result, "Global Landofile"),
 };
 
 const makeGlobalConfigVerbSpec = (
@@ -148,7 +148,7 @@ const makeGlobalConfigVerbSpec = (
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
-  render: (result, input, ctx) => renderGlobalConfigResult(result, globalConfigFormatFromInput(input), ctx),
+  render: (result, input) => presentGlobalConfigResult(result, globalConfigFormatFromInput(input)),
 });
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");

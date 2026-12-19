@@ -1,6 +1,11 @@
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../renderer-boundary";
 import { configRedactionTokens } from "./config-redaction";
 
 const displayValue = (value: unknown): string => {
@@ -24,25 +29,24 @@ const displayValue = (value: unknown): string => {
   return `${escaped.length > 160 ? `${escaped.slice(0, 157)}...` : escaped} (${kind})`;
 };
 
+export interface ConfigWriteRenderInput {
+  readonly file: string;
+  readonly subcommand?: string | undefined;
+  readonly key?: string | undefined;
+  readonly value?: unknown;
+  readonly changed?: boolean | undefined;
+  readonly affectedPaths?: readonly string[] | undefined;
+  readonly dryRun?: boolean | undefined;
+  readonly merged?: boolean | undefined;
+  readonly editSavedLabel: string;
+}
+
 /**
  * A no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
  * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
  * elsewhere in the file.
  */
-export const renderConfigWriteResult = (
-  input: {
-    readonly file: string;
-    readonly subcommand?: string | undefined;
-    readonly key?: string | undefined;
-    readonly value?: unknown;
-    readonly changed?: boolean | undefined;
-    readonly affectedPaths?: readonly string[] | undefined;
-    readonly dryRun?: boolean | undefined;
-    readonly merged?: boolean | undefined;
-    readonly editSavedLabel: string;
-  },
-  ctx?: RenderContext,
-): string | undefined => {
+export const presentConfigWriteResult = (input: ConfigWriteRenderInput): UiDocumentResult | undefined => {
   const { file, key } = input;
   const dryRun = input.dryRun === true;
   const paths = input.affectedPaths ?? [];
@@ -75,7 +79,7 @@ export const renderConfigWriteResult = (
               { kind: noChange ? "unchanged" : "change", path: key, after: value },
               ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
             ];
-      return renderUiResult(
+      return uiDocumentResult(
         uiVerdict({
           title: noChange ? "Config unchanged" : dryRun ? "Config set (dry run)" : "Config updated",
           tone: noChange ? "info" : "ok",
@@ -85,7 +89,6 @@ export const renderConfigWriteResult = (
           diff,
           kv: [{ label: "File", value: file }],
         }),
-        ctx,
         () => {
           if (noChange) return `${file}: ${key} is already set to ${value} (no change).`;
           return (
@@ -104,7 +107,7 @@ export const renderConfigWriteResult = (
               { kind: noChange ? "unchanged" : "remove", path: key },
               ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
             ];
-      return renderUiResult(
+      return uiDocumentResult(
         uiVerdict({
           title: noChange ? "Config unchanged" : dryRun ? "Config unset (dry run)" : "Config updated",
           tone: noChange ? "info" : "ok",
@@ -114,7 +117,6 @@ export const renderConfigWriteResult = (
           diff,
           kv: [{ label: "File", value: file }, ...(diff.length === 0 ? extraPathKv : [])],
         }),
-        ctx,
         () => {
           if (noChange) return `${file}: ${key} was not present (no change).`;
           return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + pathSummary;
@@ -123,7 +125,7 @@ export const renderConfigWriteResult = (
     }
     case "edit": {
       const noChange = input.changed === false;
-      return renderUiResult(
+      return uiDocumentResult(
         uiVerdict({
           title: noChange ? "No edits made" : dryRun ? "Config edit (dry run)" : "Config saved",
           tone: noChange ? "info" : "ok",
@@ -142,7 +144,6 @@ export const renderConfigWriteResult = (
               }
             : {}),
         }),
-        ctx,
         () => {
           const saved = noChange
             ? `${file}: no edits made to ${input.editSavedLabel} (no change).`
@@ -155,17 +156,24 @@ export const renderConfigWriteResult = (
       );
     }
     case "validate":
-      return renderUiResult(
+      return uiDocumentResult(
         uiVerdict({
           title: "Config valid",
           tone: "ok",
           variant: "compact",
           subtitle: file,
         }),
-        ctx,
         () => `${file}: valid.`,
       );
     default:
       return undefined;
   }
+};
+
+export const renderConfigWriteResult = (
+  input: ConfigWriteRenderInput,
+  ctx?: RenderContext,
+): string | undefined => {
+  const presented = presentConfigWriteResult(input);
+  return presented === undefined ? undefined : renderDocumentOrText(presented, ctx);
 };

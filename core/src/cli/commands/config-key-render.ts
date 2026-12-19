@@ -1,14 +1,19 @@
 import type { ConfigKeyDescription } from "@lando/sdk/schema";
 import { type UiBlock, uiDocument, uiKv, uiTable, uiText } from "@lando/sdk/ui";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../renderer-boundary";
 
-export const renderConfigKeyDescription = (
+export const presentConfigKeyDescription = (
   description: ConfigKeyDescription,
   document: string,
-  ctx?: RenderContext,
-): string => {
+): UiDocumentResult => {
   const blocks: UiBlock[] = [];
-  if (description.description !== undefined) blocks.push(uiText(description.description));
+  if (description.description !== undefined)
+    blocks.push(uiText(description.description, { codeSpans: true }));
   if ("default" in description) {
     blocks.push(uiKv([{ label: "Default", value: JSON.stringify(description.default) }]));
   }
@@ -16,18 +21,17 @@ export const renderConfigKeyDescription = (
     blocks.push(
       uiTable(
         ["Key", "Takes"],
-        description.keys.map((child) => [child.key, child.summary]),
+        description.keys.map((child) => [child.key, { text: child.summary, codeSpans: true }]),
       ),
     );
   }
-  return renderUiResult(
+  return uiDocumentResult(
     uiDocument({
       title: description.key === "" ? document : description.key,
       tone: "info",
       subtitle: description.summary,
       ...(blocks.length === 0 ? {} : { blocks }),
     }),
-    ctx,
     () => {
       const lines = [
         `${description.key === "" ? document : `\`${description.key}\``} takes ${description.summary}.`,
@@ -43,3 +47,9 @@ export const renderConfigKeyDescription = (
     },
   );
 };
+
+export const renderConfigKeyDescription = (
+  description: ConfigKeyDescription,
+  document: string,
+  ctx?: RenderContext,
+): string => renderDocumentOrText(presentConfigKeyDescription(description, document), ctx);
