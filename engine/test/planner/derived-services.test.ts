@@ -26,7 +26,7 @@ const plan = (
   ).pipe(
     Effect.flatMap((landofile) =>
       planApp(
-        { landofile, providerCapabilities: capabilities },
+        { purpose: "create", landofile, providerCapabilities: capabilities },
         Layer.merge(Registry.layer, fileSyncEngineLayer({ ...TestFileSyncEngine, id: "mutagen" })),
       ),
     ),
@@ -102,6 +102,7 @@ test("reuses finalized ownership, log-redirect and config build inputs without f
         Effect.flatMap((landofile) =>
           planApp(
             {
+              purpose: "create",
               landofile,
               providerCapabilities: {
                 ...TestRuntimeProvider.capabilities,
@@ -270,6 +271,7 @@ test("derived worker preserves each-writer cache and planned-user data-tree init
         Effect.flatMap((landofile) =>
           planApp(
             {
+              purpose: "create",
               landofile,
               providerCapabilities: {
                 ...TestRuntimeProvider.capabilities,

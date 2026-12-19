@@ -93,6 +93,7 @@ const plan = Effect.fnUntraced(
     const fileSystem = withFileSystem ? yield* FileSystem : undefined;
     return yield* planApp(
       {
+        purpose: "create",
         landofile: yield* compileTestLandofile(landofile, appRootOf(landofile) ?? process.cwd()),
         providerCapabilities: TestRuntimeProvider.capabilities,
         kind,

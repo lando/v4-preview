@@ -39,6 +39,7 @@ import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { withAppRoot } from "../provenance-support.ts";
+import { stopKnobCapabilities } from "./existing-plan-purpose-support.ts";
 
 const providerId = ProviderId.make("test");
 
@@ -79,14 +80,41 @@ const document = (root: string): LandofileShape =>
     root,
   );
 
-const harness = async () => {
+/**
+ * A started app whose supervised service was later given a stop signal the helper cannot deliver,
+ * and a worker derived from it that inherits the signal. Only a create would carry it.
+ */
+const undeliverableStopDocument = (root: string): LandofileShape =>
+  withAppRoot(
+    {
+      name: "exec-existing",
+      agentEnv: false,
+      tooling: { probe: { service: "web", cmd: "echo tooling" } },
+      services: {
+        [ServiceName.make("web")]: {
+          type: "python:3.12",
+          home: false as const,
+          stop_signal: "SIGCHLD",
+        },
+        [ServiceName.make("worker")]: { from: ServiceName.make("web"), command: ["python", "worker.py"] },
+      },
+    } satisfies LandofileShape,
+    root,
+  );
+
+const harness = async (
+  fixture: {
+    readonly document: (root: string) => LandofileShape;
+    readonly capabilities: typeof TestRuntimeProvider.capabilities;
+  } = { document, capabilities: withholdingCapabilities },
+) => {
   const root = await mkdtemp(join(tmpdir(), "lando-exec-existing-"));
   const calls: CommandSpec[] = [];
   const targets: ExecTarget[] = [];
   const provider = {
     ...makeTestRuntimeProvider(),
     id: providerId,
-    capabilities: withholdingCapabilities,
+    capabilities: fixture.capabilities,
     execStream: (target: ExecTarget, spec: CommandSpec) => {
       targets.push(target);
       calls.push(spec);
@@ -103,7 +131,7 @@ const harness = async () => {
   const layer = Layer.mergeAll(
     Layer.succeed(
       LandofileService,
-      LandofileService.of({ discover: compileTestLandofile(document(root), root) }),
+      LandofileService.of({ discover: compileTestLandofile(fixture.document(root), root) }),
     ),
     AppPlannerLayer.layer.pipe(
       Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer, pathsServiceLayer())),
@@ -192,7 +220,7 @@ test("planning for creation still refuses the knob the provider withholds", asyn
   try {
     // When the plan an activation starts from is resolved
     const result = await Effect.runPromise(
-      resolveDesiredAppTarget("live").pipe(Effect.provide(h.layer), Effect.result),
+      resolveDesiredAppTarget("live", "create").pipe(Effect.provide(h.layer), Effect.result),
     );
     // Then start, restart, and rebuild still refuse what they cannot create
     expect(result).toMatchObject({
@@ -215,7 +243,9 @@ test("activation re-plans a target built from an existing-container plan", async
         const landofile = yield* loadUserLandofile(yield* LandofileService);
         const plan = yield* planLoadedApp(landofile, { capabilities: "live", purpose: "existing" });
         const target = plannedAppTarget(plan, landofile, { capabilities: "live", purpose: "existing" });
-        return yield* reconcileAppDataIdentity(target, { capabilities: "live" }).pipe(Effect.result);
+        return yield* reconcileAppDataIdentity(target, { capabilities: "live", purpose: "create" }).pipe(
+          Effect.result,
+        );
       }).pipe(Effect.provide(h.layer)),
     );
     // Then it replans for creation and refuses the withheld knob instead of creating from the plan
@@ -223,6 +253,60 @@ test("activation re-plans a target built from an existing-container plan", async
       _tag: "Failure",
       failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },
     });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+const undeliverableStop = { document: undeliverableStopDocument, capabilities: stopKnobCapabilities };
+
+test("exec runs in a supervised service whose stop signal only a create would carry", async () => {
+  // Given a started app whose supervised worker now inherits SIGCHLD as its stop signal
+  const h = await harness(undeliverableStop);
+  try {
+    // When
+    const result = await Effect.runPromise(
+      execApp({ service: "worker", command: ["echo", "ok"] }).pipe(Effect.provide(h.layer)),
+    );
+    // Then the command reaches the running container
+    expect(result).toMatchObject({ app: "exec-existing", service: "worker", command: ["echo", "ok"] });
+    expect(h.calls[0]?.command).toEqual(["echo", "ok"]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a tooling task runs in a service whose stop signal only a create would carry", async () => {
+  // Given the same started app
+  const h = await harness(undeliverableStop);
+  try {
+    // When
+    const result = await Effect.runPromise(runTooling({ name: "probe" }).pipe(Effect.provide(h.layer)));
+    // Then the task runs in its service
+    expect(result).toMatchObject({ service: "web", exitCode: 0 });
+    expect(h.calls[0]?.command.join(" ")).toContain("echo tooling");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("planning for creation refuses the inherited stop signal at the source's field", async () => {
+  // Given the same started app
+  const h = await harness(undeliverableStop);
+  try {
+    // When the plan an activation starts from is resolved
+    const result = await Effect.runPromise(
+      resolveDesiredAppTarget("live", "create").pipe(Effect.provide(h.layer), Effect.result),
+    );
+    // Then start, restart, and rebuild refuse it where the author set it
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "LandofileValidationError",
+        issues: [expect.objectContaining({ path: ["services", "web", "stop_signal"] })],
+      },
+    });
+    expect(h.calls).toHaveLength(0);
   } finally {
     await h.cleanup();
   }

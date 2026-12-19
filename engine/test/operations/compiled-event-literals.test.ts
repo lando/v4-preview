@@ -64,7 +64,7 @@ const fixture = async (source: string, hostEvents: HostEvents = {}) => {
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;
       return yield* planApp(
-        { landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
+        { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
         Layer.mergeAll(
           Layer.succeed(PluginRegistry, { ...registry, loadServiceType: () => Effect.succeed(serviceType) }),
           Layer.succeed(

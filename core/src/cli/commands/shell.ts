@@ -245,7 +245,7 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile));
+  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" }));
 
   if (options.service !== undefined && options.service.length > 0) {
     const io =

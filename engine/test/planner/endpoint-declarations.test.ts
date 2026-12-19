@@ -193,6 +193,7 @@ test("planning consumes the projected declarations once before applying features
     Effect.gen(function* () {
       return yield* planApp(
         {
+          purpose: "create",
           landofile: yield* compileTestLandofile(
             {
               name: "declarations",
@@ -303,6 +304,7 @@ test("declarations receive original feature config before planner-owned SSH subs
     Effect.gen(function* () {
       return yield* planApp(
         {
+          purpose: "create",
           landofile: yield* compileTestLandofile(
             {
               name: "original-config",

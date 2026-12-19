@@ -21,6 +21,7 @@ import { Effect, Layer, Schema } from "effect";
 import {
   type LoadGlobalPlanResult,
   loadGlobalPlan,
+  loadObservedGlobalPlan,
   readGlobalLandofile,
 } from "../../src/global-app/catalog.ts";
 import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
@@ -33,6 +34,8 @@ const withGlobalFiles = async <A>(
   use: (fixture: {
     readonly root: string;
     readonly load: () => Promise<LoadGlobalPlanResult>;
+    readonly loadObserved: () => Promise<Effect.Success<ReturnType<typeof loadObservedGlobalPlan>>>;
+    readonly plannedPurposes: ReadonlyArray<string>;
     readonly read: () => Promise<Effect.Success<ReturnType<typeof readGlobalLandofile>>>;
     readonly setPolicy: (policy: GlobalPolicy) => Promise<void>;
     readonly setCatalog: (catalog: ReadonlyArray<PluginManifest>) => void;
@@ -50,6 +53,7 @@ const withGlobalFiles = async <A>(
     distLandofile: dist,
     userLandofile: AbsolutePath.make(join(root, ".lando.yml")),
   };
+  const plannedPurposes: string[] = [];
   let catalog = options.catalog ?? [
     Schema.decodeUnknownSync(PluginManifest)({
       name: "@lando/service-lando",
@@ -105,8 +109,9 @@ const withGlobalFiles = async <A>(
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile) =>
+        plan: (landofile, options) =>
           Effect.gen(function* () {
+            plannedPurposes.push(options.purpose);
             const cwd = yield* discoveryCwd();
             expect(cwd).toBe(root);
             expect(landofile.document).toMatchObject({ name: "global", provider: "lando" });
@@ -122,7 +127,8 @@ const withGlobalFiles = async <A>(
       }),
     ),
   );
-  const load = () => Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+  const load = () => Effect.runPromise(loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)));
+  const loadObserved = () => Effect.runPromise(loadObservedGlobalPlan().pipe(Effect.provide(layer)));
   const read = () => Effect.runPromise(readGlobalLandofile().pipe(Effect.provide(layer)));
   const setPolicy = (policy: GlobalPolicy) =>
     Effect.runPromise(
@@ -160,6 +166,8 @@ const withGlobalFiles = async <A>(
     return await use({
       root,
       load,
+      loadObserved,
+      plannedPurposes,
       read,
       setPolicy,
       setEnablement,
@@ -740,5 +748,14 @@ test("literal missing dependencies still fail before the planner", async () => {
       'services:\n  mailpit:\n    depends_on: ["{{ app.name }}", missing]\n',
     );
     await expect(read()).rejects.toMatchObject({ _tag: "GlobalAppError", operation: "resolution" });
+  });
+});
+
+test("global observation plans existing while lifecycle loading plans create", async () => {
+  await withGlobalFiles(async ({ load, loadObserved, plannedPurposes }) => {
+    await loadObserved();
+    expect(plannedPurposes).toEqual(["existing"]);
+    await load();
+    expect(plannedPurposes).toEqual(["existing", "create"]);
   });
 });

@@ -98,8 +98,7 @@ interface AssembleInput {
   readonly appRoot: string;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
-  /** Defaults to `create`. */
-  readonly purpose?: AppPlanPurpose;
+  readonly purpose: AppPlanPurpose;
 }
 export interface PlanAppInput extends AssembleInput {
   /** Capabilities of the provider planning settles on, asked once. */
@@ -118,8 +117,7 @@ function* assemblePlan(
   AppPlannerError | PlanningInputUnavailableError,
   PluginRegistry | FileSyncPolicy
 > {
-  const { landofile: authoredLandofile, kind, mode } = input;
-  const purpose = input.purpose ?? "create";
+  const { landofile: authoredLandofile, kind, mode, purpose } = input;
   const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
   const contributionGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const plugins = loadedPluginImplementations(contributionGraph);
@@ -408,6 +406,7 @@ function* assemblePlan(
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
       yield* assertPlanCreateAdmission({
         purpose,
+        appRoot,
         capabilityContext,
         plan: { ...cached, events: cachedEvents },
         activations: preparedApp.activations,
@@ -543,6 +542,7 @@ function* assemblePlan(
   );
   yield* assertPlanCreateAdmission({
     purpose,
+    appRoot,
     capabilityContext,
     plan,
     activations: preparedApp.activations,

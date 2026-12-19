@@ -61,7 +61,9 @@ const planLandofileEvents = Effect.fnUntraced(function* (
   if (!present.success) return skip("info", `no Landofile in ${root}`);
   const landofileService = yield* LandofileService;
   const planned = yield* loadUserLandofileAt(landofileService, root).pipe(
-    Effect.flatMap((landofile) => AppPlanner.use((planner) => planner.plan(landofile))),
+    Effect.flatMap((landofile) =>
+      AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
+    ),
     Effect.map((plan): LandofileEventSource => ({ kind: "plan", plan })),
     Effect.catch((error) => Effect.succeed(skip("warn", loadFailure, errorText(error)))),
   );

@@ -462,6 +462,7 @@ const lintConfig = Effect.fnUntraced(function* (
     const planning = planResolvedApp({
       dataName,
       kind: "user",
+      purpose: "create",
       identity: { ...identity, dataName },
       landofile,
       appRoot: resolution.appRoot,

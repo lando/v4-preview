@@ -108,8 +108,7 @@ export interface AppPlanOptions {
   readonly readOnly?: boolean;
   /** Defaults to `available`. */
   readonly capabilities?: PlanCapabilitySource;
-  /** Defaults to `create`. */
-  readonly purpose?: AppPlanPurpose;
+  readonly purpose: AppPlanPurpose;
 }
 
 export class AppPlanner extends Context.Service<
@@ -117,7 +116,7 @@ export class AppPlanner extends Context.Service<
   {
     readonly plan: (
       landofile: LoadScopedLandofile,
-      options?: AppPlanOptions,
+      options: AppPlanOptions,
     ) => Effect.Effect<
       CurrentExecutableAppPlan,
       AppPlannerError | ProviderSelectionError,

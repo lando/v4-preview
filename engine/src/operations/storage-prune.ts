@@ -34,19 +34,23 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
   target?: ResolvedAppTarget,
   options?: { readonly prepare?: true },
 ) {
-  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly);
+  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly("existing"));
   const { plan, rows } =
     options?.prepare === true
       ? yield* withAppMutationLock(
           appLockTarget(initial.plan),
-          reloadAppTarget(initial, { readOnly: true, capabilities: "available" }).pipe(
+          reloadAppTarget(initial, { readOnly: true, capabilities: "available", purpose: "existing" }).pipe(
             Effect.flatMap((current) => observePruneTarget(current, "prepare")),
           ),
         )
       : yield* observePruneTarget(
           target === undefined
             ? initial
-            : yield* reloadAppTarget(target, { readOnly: true, capabilities: "available" }),
+            : yield* reloadAppTarget(target, {
+                readOnly: true,
+                capabilities: "available",
+                purpose: "existing",
+              }),
           "observe",
         );
   const volumes: readonly ListedVolume[] = rows.map(({ listed }) => listed);
@@ -146,7 +150,7 @@ const executePrune = Effect.fnUntraced(function* (input: {
   readonly progress: Ref.Ref<DeletionProgress>;
 }) {
   const owner = yield* observePruneTarget(
-    yield* reloadAppTarget(input.initial, { readOnly: true, capabilities: "available" }),
+    yield* reloadAppTarget(input.initial, { readOnly: true, capabilities: "available", purpose: "existing" }),
     "prepare",
   );
   const { plan, provider, rows } = owner;
@@ -228,7 +232,7 @@ export const pruneAppStorage = Effect.fn("StoragePrune.run")(function* (
   options?: PruneStorageOptions,
   target?: ResolvedAppTarget,
 ) {
-  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly);
+  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly("existing"));
   const progress = yield* Ref.make<DeletionProgress>({ deleted: [] });
   const run = withAppMutationLock(
     appLockTarget(initial.plan),

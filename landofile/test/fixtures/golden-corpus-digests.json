@@ -2060,6 +2060,10 @@
       "digest": "3c89944bcebbc76296deee163b366c0559692d24c38dbf1290874a4081542775"
     },
     {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-existing",
+      "digest": "291b2c42e078c2af5a821bf2c9490284c5302712d402f78635eb4f8b2c29e6d3"
+    },
+    {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-handler",
       "digest": "b8d266cc1c6ee042563b5a8396e9527285757d23f0f2d55fef769e7f93f6c19e"
     },

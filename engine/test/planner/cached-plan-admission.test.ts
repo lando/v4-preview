@@ -172,6 +172,31 @@ test("a published-port refusal withheld for creates never admits a create throug
   }
 });
 
+test("a supervised stop signal refused for creates never admits a create through the plan cache", async () => {
+  // Given an existing-purpose plan cached for a supervised service whose stop signal the helper
+  // cannot deliver
+  const h = await harness();
+  try {
+    const caps = capabilities({ composeSpec: "native", composeKnobs: { supported: ["stop_signal"] } });
+    const services = { web: python({ command: "python -m http.server", stop_signal: "SIGCHLD" }) };
+    const existing = await h.plan(services, caps, "existing");
+    expect(existing.result._tag).toBe("Success");
+    // When a create-purpose plan reads that entry back
+    const created = await h.plan(services, caps, "create");
+    // Then the cached plan is refused at the authored field
+    expect(created.cached).not.toBeNull();
+    expect(created.result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "LandofileValidationError",
+        issues: [expect.objectContaining({ path: ["services", "web", "stop_signal"] })],
+      },
+    });
+  } finally {
+    await h.cleanup();
+  }
+});
+
 test("an image-pull refusal withheld for creates never admits a create through the plan cache", async () => {
   // Given an existing-purpose plan cached while the provider cannot pull images
   const h = await harness();

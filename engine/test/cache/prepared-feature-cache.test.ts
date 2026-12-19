@@ -171,6 +171,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         Effect.gen(function* () {
           return yield* planApp(
             {
+              purpose: "create",
               landofile: yield* compileTestLandofile(
                 {
                   name: "prepared-cache",

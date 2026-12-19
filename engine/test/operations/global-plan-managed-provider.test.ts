@@ -101,7 +101,7 @@ describe("loadGlobalPlan host provider", () => {
       );
 
       const loaded = await Effect.runPromise(
-        loadGlobalPlan().pipe(
+        loadGlobalPlan({ purpose: "create" }).pipe(
           Effect.provide(layer),
           Effect.provideService(HostProviderOverride, ProviderId.make("docker")),
         ),

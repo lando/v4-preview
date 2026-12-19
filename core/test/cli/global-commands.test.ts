@@ -831,7 +831,7 @@ const applyGlobalDist = async (
   await materializeDist(harness, services);
   const plan = await Effect.runPromise(
     Effect.gen(function* () {
-      const loaded = yield* loadGlobalPlan();
+      const loaded = yield* loadGlobalPlan({ purpose: "create" });
       if (!loaded.materialized) throw new Error("expected global plan");
       const registry = yield* RuntimeProviderRegistry;
       const provider = yield* registry.select(loaded.plan);
@@ -3734,7 +3734,9 @@ describe("meta:global command effects", () => {
       );
       // When the config view and global plan read the effective configuration.
       const result = await Effect.runPromise(globalConfig().pipe(Effect.provide(harness.layer)));
-      const loaded = await Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(harness.layer)));
+      const loaded = await Effect.runPromise(
+        loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(harness.layer)),
+      );
       // Then display and planning both preserve the generated map and authored marker.
       if (!("landofile" in result)) throw new Error("expected full global config view");
       expect(result.landofile.services?.[ServiceName.make("proxy")]?.environment).toEqual({
