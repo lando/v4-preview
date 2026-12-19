@@ -94,8 +94,10 @@ test.skipIf(socket === undefined)(
         const result = await Effect.runPromise(
           plane.removeVolume({ app: fixture.plan.id, store: retained }, generation).pipe(Effect.result),
         );
-        expect(Result.isFailure(result)).toBe(true);
-        if (Result.isFailure(result)) expect(result.failure.message).toContain(id);
+        if (Result.isFailure(result)) throw result.failure;
+        expect(result.success.outcome).toBe("in-use");
+        if (result.success.outcome === "in-use")
+          expect(result.success.holders.map((holder) => holder.id)).toContain(id);
         expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
       };
       await blocked(firstId);
