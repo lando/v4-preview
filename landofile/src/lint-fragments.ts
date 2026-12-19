@@ -97,7 +97,9 @@ const expressionFinding = (
 ): ConfigLintViolation | undefined => {
   if (
     issue.kind === "unexpected" ||
-    (issue.reason !== undefined && issue.reason !== "unsupported-expression")
+    (issue.reason !== undefined &&
+      issue.reason !== "unsupported-expression" &&
+      issue.reason !== "unsupported-secret-reference")
   )
     return issue;
   const value = valueAtPath(source.document, issue.path);

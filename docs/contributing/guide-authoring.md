@@ -152,6 +152,12 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
 - Set `skip={{ reason: "Waiting for a provider fix", until: "Next release" }}`
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.
+- On a `render={false}` default-layer scenario, `faults` injects an in-memory
+  failure: `router.apply-routes` fails route publication, and
+  `provider.idle-when-stopped` makes the scenario provider report `idle` after
+  a stop leaves no running container, refuse `list` while idle, and revive on
+  `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
+  `faults`.
 
 For `platforms` and `skip`, a value set on a frontmatter `variants` cell wins
 over the scenario prop. When neither sets one, the guide's top-level

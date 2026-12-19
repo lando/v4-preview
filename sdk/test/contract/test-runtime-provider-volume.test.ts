@@ -206,8 +206,9 @@ test("public removal replaces a service volume generation and its initialized cr
         expect((yield* second.login(password)).exitCode).toBe(1);
         // An omitted ref scope addresses app storage, not service storage.
         yield* provider.removeVolume({ app: plan.id, store }, recreatedGeneration);
-        const stale = yield* Effect.flip(provider.removeVolume(first.volume.ref, generation));
-        expect(stale._tag).toBe("VolumeOperationError");
+        expect(yield* provider.removeVolume(first.volume.ref, generation)).toEqual({
+          outcome: "changed",
+        });
         expect(yield* provider.listVolumes({ app: plan.id, store, scope: "service" })).toEqual([
           second.volume,
         ]);
@@ -306,12 +307,12 @@ test("removing a mounted volume fails until its container is removed", async () 
         const volume = volumes[0];
         if (volume?.instanceId === undefined)
           throw new TypeError("The fixture did not assign a volume generation.");
+        const { containerId } = yield* provider.inspect(target);
+        if (containerId === undefined) throw new TypeError("The fixture did not start a container.");
         yield* provider.bringDown({ app: plan.id, plan }, { containers: "stop" });
-        const blocked = yield* Effect.flip(provider.removeVolume(volume.ref, volume.instanceId));
-        expect(blocked).toMatchObject({
-          _tag: "VolumeOperationError",
-          operation: "removeVolume",
-          inUseBy: ["lando-myapp--web"],
+        expect(yield* provider.removeVolume(volume.ref, volume.instanceId)).toEqual({
+          outcome: "in-use",
+          holders: [{ id: containerId, name: "lando-myapp--web" }],
         });
         expect(yield* provider.listVolumes({ app: plan.id, store })).toEqual([volume]);
         yield* provider.bringDown({ app: plan.id, plan }, { containers: "remove", volumes: false });
@@ -392,13 +393,14 @@ test("a container mounting the volume through a subpath still blocks its removal
         const located = yield* provider.locateVolume({ app: subpathPlan.id, store, scope: "service" });
         const generation = located.identity?.generation;
         if (generation === undefined) throw new TypeError("The fixture did not create the store.");
-        const refused = yield* Effect.exit(
-          provider.removeVolume({ app: subpathPlan.id, store, scope: "service" }, generation),
-        );
-        expect(Exit.isFailure(refused)).toBe(true);
+        expect(
+          yield* provider.removeVolume({ app: subpathPlan.id, store, scope: "service" }, generation),
+        ).toMatchObject({ outcome: "in-use" });
         const container = yield* provider.inspect({ app: subpathPlan.id, service, plan: subpathPlan });
         yield* provider.bringDownObserved(container, "remove");
-        yield* provider.removeVolume({ app: subpathPlan.id, store, scope: "service" }, generation);
+        expect(
+          yield* provider.removeVolume({ app: subpathPlan.id, store, scope: "service" }, generation),
+        ).toEqual({ outcome: "removed" });
         expect(
           (yield* provider.locateVolume({ app: subpathPlan.id, store, scope: "service" })).presence,
         ).toBe("absent");

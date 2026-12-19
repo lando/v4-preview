@@ -8,6 +8,7 @@
  */
 
 export { inlineMountContentMask } from "./inline-content.ts";
+export { type SensitiveInputFieldSpec, collectSensitiveInputTokens } from "./input-redaction.ts";
 export {
   type RedactionMatch,
   type TieredRedactionValues,
@@ -41,6 +42,7 @@ export {
   type ValueRedactionScope,
   redactSecretField,
   redactValueWith,
+  resolveRedactedObjectKey,
 } from "./value-redaction.ts";
 
 /** Container transport credentials recovered only for app output redaction. */

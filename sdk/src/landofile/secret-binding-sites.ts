@@ -1,6 +1,72 @@
+import { SchemaAST as AST } from "effect";
+import { LandofileShape } from "../schema/landofile.ts";
+import { type SecretReferenceSiteKind, getSecretReferenceSite } from "../schema/secret-site-annotation.ts";
 import { type ExecutionSiteMatch, executionSiteAt } from "./execution-site-paths.ts";
 
 type ConfigPath = readonly (string | number)[];
+
+const expandAst = (node: AST.AST): ReadonlyArray<AST.AST> => {
+  const ast = AST.toEncoded(node);
+  switch (ast._tag) {
+    case "Union":
+      return ast.types.flatMap(expandAst);
+    case "Suspend":
+      return expandAst(ast.thunk());
+    case "Declaration":
+      return ast.typeParameters.flatMap(expandAst);
+    default:
+      return [ast];
+  }
+};
+
+const stepSchemaChildren = (node: AST.AST, key: string | number): ReadonlyArray<AST.AST> => {
+  const ast = AST.toEncoded(node);
+  switch (ast._tag) {
+    case "Union":
+      return ast.types.flatMap((member) => stepSchemaChildren(member, key));
+    case "Suspend":
+      return stepSchemaChildren(ast.thunk(), key);
+    case "Declaration":
+      return ast.typeParameters.flatMap((parameter) => stepSchemaChildren(parameter, key));
+    case "Arrays": {
+      if (typeof key !== "number") return [];
+      const element = ast.elements[key] ?? ast.rest[0];
+      return element === undefined ? [] : [element];
+    }
+    case "Objects": {
+      if (typeof key !== "string") return [];
+      const properties = ast.propertySignatures
+        .filter((property) => property.name === key)
+        .map((property) => property.type);
+      // Named fields take precedence over open `x-*` index signatures; index signatures stay
+      // key-pattern-agnostic so an invalid sibling map key does not trigger spurious secret errors.
+      return properties.length > 0 ? properties : ast.indexSignatures.map((index) => index.type);
+    }
+    default:
+      return [];
+  }
+};
+
+/**
+ * Where a Landofile value admits a direct `${secret:...}` reference, derived directly from the
+ * canonical `LandofileShape` schema annotations: a `binding` site turns it into a secret binding,
+ * a `lowered-command` site substitutes it when the command runs.
+ */
+export const secretReferenceSite = (path: ConfigPath): SecretReferenceSiteKind | undefined => {
+  let nodes: ReadonlyArray<AST.AST> = [LandofileShape.ast];
+  for (const segment of path) {
+    nodes = nodes.flatMap((node) => stepSchemaChildren(node, segment));
+    if (nodes.length === 0) return undefined;
+  }
+  const stringLeaves = nodes
+    .flatMap(expandAst)
+    .filter((ast) => ast._tag === "String" || ast._tag === "TemplateLiteral");
+  const [firstLeaf] = stringLeaves;
+  if (firstLeaf === undefined) return undefined;
+  const first = getSecretReferenceSite(firstLeaf);
+  if (first === undefined) return undefined;
+  return stringLeaves.every((leaf) => getSecretReferenceSite(leaf) === first) ? first : undefined;
+};
 
 /** The authored value sites where `${secret:...}` creates a binding, in documentation order. */
 export const SECRET_BINDING_SITES: ReadonlyArray<{
@@ -28,7 +94,7 @@ export const SECRET_BINDING_SITES: ReadonlyArray<{
     matches: (path) =>
       (path[0] === "tooling" &&
         ((path[2] === "env" && path.length === 4) ||
-          (path[2] === "cmds" && path[4] === "env" && path.length === 6))) ||
+          (path[2] === "cmds" && typeof path[3] === "number" && path[4] === "env" && path.length === 6))) ||
       (path[0] === "toolingDefaults" && path[1] === "env" && path.length === 3),
   },
   {
@@ -44,8 +110,7 @@ export const SECRET_BINDING_SITES: ReadonlyArray<{
   },
 ];
 
-export const eligibleBindingPath = (path: ConfigPath): boolean =>
-  SECRET_BINDING_SITES.some((site) => site.matches(path));
+export const eligibleBindingPath = (path: ConfigPath): boolean => secretReferenceSite(path) === "binding";
 
 /**
  * Shell command strings Lando lowers itself when the task or step runs: the generated command
@@ -108,19 +173,11 @@ interface SecretCommandBinding {
 
 /** The env binding that reaches the command at `path`, or undefined when `path` is not a lowered command site. */
 export const secretCommandBinding = (path: ConfigPath): SecretCommandBinding | undefined => {
+  if (secretReferenceSite(path) !== "lowered-command") return undefined;
   const match = executionSiteAt(path);
   return match === undefined
     ? undefined
     : SECRET_LOWERED_COMMAND_SITES.find((site) => site.matches(match, path))?.binding(path);
-};
-
-/**
- * Where a Landofile value admits a direct `${secret:...}` reference: a `binding` site turns it into
- * a secret binding, a `lowered-command` site substitutes it when the command runs.
- */
-export const secretReferenceSite = (path: ConfigPath): "binding" | "lowered-command" | undefined => {
-  if (eligibleBindingPath(path)) return "binding";
-  return secretCommandBinding(path) === undefined ? undefined : "lowered-command";
 };
 
 const disjunction = (sites: ReadonlyArray<{ readonly label: string }>) =>

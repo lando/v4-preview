@@ -1,16 +1,10 @@
 import { connectionAuthority, effectiveRoutePath } from "@lando/engine/operations/connection-url";
 import { activeHostHttpUrls } from "@lando/engine/operations/service-connections";
-import {
-  type SummaryDocument,
-  type SummaryRow,
-  formatQuietSummary,
-  worstSummaryTone,
-} from "@lando/renderer/summary";
 /** `lando start` result rendering. */
 import type { StartAppResult } from "@lando/sdk/app";
 import type { CheckResult, ServiceConnection, ServiceRoute, StartedService } from "@lando/sdk/schema";
-import type { RenderContext } from "../renderer-boundary";
-import { isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import { type UiDocument, type UiRow, uiList, uiRows, uiSection, worstUiTone } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { checkSuffix } from "./check-suffix";
 import { ROUTE_PATTERN_OPEN_NOTE, appNetworkText, connectionText, routeText } from "./connection-summary";
 import { START_STATUS_TONES, lifecycleLine, serviceRowsText, summaryToneFromTable } from "./service-summary";
@@ -61,7 +55,7 @@ const checkEndpoint = (service: StartedService, check: CheckResult): string | un
 const endpointRows = (
   endpoints: readonly Endpoint[],
   checks: ReadonlyMap<string, readonly CheckResult[]>,
-): readonly SummaryRow[] => {
+): readonly UiRow[] => {
   const httpsAuthorities = new Set(
     endpoints.flatMap((row) =>
       row.binding === "assigned" && row.state === "active" && row.protocol === "https"
@@ -95,7 +89,7 @@ const serviceNoun = (count: number): string => (count === 1 ? "service" : "servi
 /** Readiness verdict shared by the start, rebuild, and restart summaries. */
 export const startOutcome = (
   result: Pick<StartAppResult, "app" | "servicesStarted">,
-): Pick<SummaryDocument, "tone" | "subtitle" | "nextCommands" | "footer"> => {
+): Pick<UiDocument, "tone" | "subtitle" | "nextCommands" | "footer"> => {
   const parked = result.servicesStarted.filter((service) => service.parked === true).length;
   const ready = result.servicesStarted.filter(
     (service) => service.parked !== true && ["running", "healthy", "ready"].includes(service.state),
@@ -110,7 +104,7 @@ export const startOutcome = (
     tone:
       result.servicesStarted.length === 0
         ? "info"
-        : worstSummaryTone([
+        : worstUiTone([
             ...result.servicesStarted.map((service) => startStatusTone(service.state)),
             ...(remaining.length === 0 ? [] : ["warn" as const]),
           ]),
@@ -133,7 +127,7 @@ export const startOutcome = (
 export const buildStartSummary = (
   result: StartAppResult,
   action: "start" | "rebuild" = "start",
-): SummaryDocument => {
+): UiDocument => {
   const routes = result.servicesStarted.flatMap((service) => service.routes);
   const urls = uniqueEndpoints([
     ...result.servicesStarted.flatMap((service) => service.connections.filter((row) => row.scope === "host")),
@@ -168,47 +162,34 @@ export const buildStartSummary = (
     ...startOutcome(result),
     sections: [
       ...(urls.length > 0 || patterns.length === 0
-        ? [
-            {
-              title: "Host",
-              rows: endpointRows(urls, checks),
-              ...(urls.length === 0 ? { notes: ["No published endpoints."] } : {}),
-            },
-          ]
+        ? [uiSection("Host", [uiRows(endpointRows(urls, checks), { empty: "No published endpoints." })])]
         : []),
       ...(patterns.length === 0
         ? []
         : [
-            {
-              title: "Route patterns",
-              rows: endpointRows(patterns, checks),
-              notes: [ROUTE_PATTERN_OPEN_NOTE],
-            },
+            uiSection("Route patterns", [
+              uiRows(endpointRows(patterns, checks)),
+              uiList([ROUTE_PATTERN_OPEN_NOTE]),
+            ]),
           ]),
-      {
-        title: "Services",
-        rows,
-        ...(rows.length === 0 ? { notes: ["No services were started."] } : {}),
-      },
+      uiSection("Services", [uiRows(rows, { empty: "No services were started." })]),
       ...(parkedNames.length === 0
         ? []
         : [
-            {
-              title: "Parked",
-              rows: parkedNames.map((name) => ({ label: name })),
-              notes: [
+            uiSection("Parked", [
+              uiRows(parkedNames.map((name) => ({ label: name }))),
+              uiList([
                 `Lando's holding process runs in place of ${parkedNames.length === 1 ? "this service's own command" : "these services' own commands"}. Run \`lando start\` to run ${parkedNames.length === 1 ? "it" : "them"}, which discards files written outside the app and its storage.`,
-              ],
-            },
+              ]),
+            ]),
           ]),
       ...(result.servicesStayedDown === undefined || result.servicesStayedDown.length === 0
         ? []
         : [
-            {
-              title: "Stayed down",
-              rows: result.servicesStayedDown.map((name) => ({ label: name })),
-              notes: ["Run `lando start` to start them."],
-            },
+            uiSection("Stayed down", [
+              uiRows(result.servicesStayedDown.map((name) => ({ label: name }))),
+              uiList(["Run `lando start` to start them."]),
+            ]),
           ]),
     ],
   };
@@ -219,7 +200,7 @@ export const expectedCheckMessages = (checks: readonly CheckResult[] = []): stri
     check.verdict === "expected" ? [check.message ?? check.detail ?? `${check.url} · expected`] : [],
   );
 
-const renderPlainStartAppResult = (result: StartAppResult): string => {
+export const renderPlainStartAppResult = (result: StartAppResult): string => {
   const services = serviceRowsText(result.servicesStarted);
   const parked = result.servicesStarted.flatMap((service) => (service.parked === true ? [service.name] : []));
   const ready =
@@ -242,8 +223,7 @@ const renderPlainStartAppResult = (result: StartAppResult): string => {
   return [summary, ...parkedNote, ...expectedCheckMessages(result.checks)].join("\n");
 };
 
-export const renderStartAppResult = (result: StartAppResult, ctx?: RenderContext): string => {
-  if (isDecoratedContext(ctx))
-    return `\n${formatQuietSummary(buildStartSummary(result), summaryPaintOptions(ctx))}`;
-  return renderPlainStartAppResult(result);
-};
+export const renderStartAppResult = (result: StartAppResult, ctx?: RenderContext): string =>
+  renderUiResult(buildStartSummary(result), ctx, () => renderPlainStartAppResult(result), {
+    leadingNewline: true,
+  });

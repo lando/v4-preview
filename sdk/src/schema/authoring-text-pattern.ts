@@ -14,12 +14,20 @@ const nested = (depth: number): string =>
   String.raw`\{(?:[^'"{}]|${QUOTED}${depth === 0 ? "" : `|${nested(depth - 1)}`})*\}`;
 const TAG_BODY = String.raw`(?:[^'"{}]|${QUOTED}|${nested(2)}|\}(?!\}))+`;
 const TAG = String.raw`\{\{(?!#|\{\{)${TAG_BODY}\}\}`;
-const EXPRESSION_TOKEN = String.raw`\$\{secret:[^}]+\}|${TAG}`;
+const SECRET_EXPRESSION_TOKEN = String.raw`\$\{secret:[^}]+\}|${TAG}`;
 /** One `{{ }}` tag and nothing around it, as a non-text site's expression arm publishes it. */
 export const wholeTagPattern = new RegExp(`^${TAG}(?![\\s\\S])`);
-/** Text with no unescaped braced shell parameter, as the plain-text arm of a string site publishes it. */
-export const shellFreeTextPattern = new RegExp(`^(?:${TEXT_TOKEN}|${EXPRESSION_TOKEN})*(?![\\s\\S])`);
-/** Text holding at least one interpolation or secret reference and no braced shell parameter. */
+/** Text with no braced shell parameter or secret reference, for ordinary string sites. */
+export const shellFreeTextPattern = new RegExp(`^(?:${TEXT_TOKEN}|${TAG})*(?![\\s\\S])`);
+/** Text holding at least one `{{ }}` interpolation and no braced shell parameter or secret reference. */
 export const compositeTemplatePattern = new RegExp(
-  `^(?:${TEXT_TOKEN})*(?:${EXPRESSION_TOKEN})(?:${TEXT_TOKEN}|${EXPRESSION_TOKEN})*(?![\\s\\S])`,
+  `^(?:${TEXT_TOKEN})*(?:${TAG})(?:${TEXT_TOKEN}|${TAG})*(?![\\s\\S])`,
+);
+/** Text with no braced shell parameter, admitting `${secret:...}` at binding and lowered command sites. */
+export const secretShellFreeTextPattern = new RegExp(
+  `^(?:${TEXT_TOKEN}|${SECRET_EXPRESSION_TOKEN})*(?![\\s\\S])`,
+);
+/** Text holding at least one interpolation or secret reference, for secret-admitting sites. */
+export const secretCompositeTemplatePattern = new RegExp(
+  `^(?:${TEXT_TOKEN})*(?:${SECRET_EXPRESSION_TOKEN})(?:${TEXT_TOKEN}|${SECRET_EXPRESSION_TOKEN})*(?![\\s\\S])`,
 );

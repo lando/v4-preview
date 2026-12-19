@@ -103,7 +103,7 @@ const harness = (root: string, onScript: (site: string | undefined) => void) => 
           id: "silent",
           capabilities: RENDERER_CAPABILITIES_NONE,
           message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-          output: { stdout: () => Effect.void, stderr: () => Effect.void },
+          output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
         }),
       ),
       Context.add(RedactionService, redaction),

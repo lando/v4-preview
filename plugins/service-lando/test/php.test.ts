@@ -66,7 +66,7 @@ test.each([
 test.each([
   "ghcr.io/library/php:8.3-apache-bookworm",
   "localhost/php:8.3-apache-bookworm",
-  "php:8.3-apache-bookworm@sha256:abc",
+  `php:8.3-apache-bookworm@sha256:${"a".repeat(64)}`,
 ])("retains custom PHP identity for %s", (image) => {
   const service = decodeService({ type: "php:8.3", image });
   expect(resolvePhpRuntimePolicy(service, "8.3", "apache").artifactSource).toBe("image");

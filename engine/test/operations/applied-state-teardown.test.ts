@@ -357,6 +357,7 @@ const makeLayer = (input: {
     removeVolume: (ref: { readonly store: string }, expectedGeneration: string) =>
       Effect.sync(() => {
         removedVolumes.push({ store: ref.store, generation: expectedGeneration });
+        return { outcome: "removed" as const };
       }),
     bringDownObserved: (observed: ServiceRuntimeInfo) =>
       Effect.sync(() => {
@@ -805,7 +806,7 @@ describe("applied-state teardown", () => {
           message: `The app folder path ${root} cannot be resolved.`,
           remediation:
             kind === "dangling-symlink"
-              ? `Part of ${root} is a symlink whose target no longer exists. Remove or fix that symlink, then rerun lando destroy --root ${root}.`
+              ? `Part of ${root} is a symlink whose target no longer exists. Remove or fix that symlink, then run the same command again.`
               : `Check that you can read every folder in ${root}, then rerun.`,
         });
         expect(harness.evidenceRoots).toEqual([]);

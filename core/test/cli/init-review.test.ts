@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PassThrough, Writable } from "node:stream";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { layerPlainService } from "@lando/renderer/runtime";
 import { ConfigError, InteractionCancelledError } from "@lando/sdk/errors";
@@ -214,7 +215,7 @@ describe("prepared init presentation", () => {
       columns,
       redact: (value) => value,
     });
-    expect(output.split("\n")).toContain(`  ${review.appRoot}`);
+    expect(stripAnsi(output).split("\n")).toContain(`│ ${review.appRoot}`);
   });
 
   test("renders redacted diagnostic detail and remediation before the decision", async () => {

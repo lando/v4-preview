@@ -1,10 +1,13 @@
-⟨bold⟩⟨pink⟩╭─ APP INFO [INFO]  myapp · running ─────────────╮⟨reset⟩
-⟨pink⟩├─ services ─────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨green⟩[OK] 你好世界-appserver · running⟨reset⟩              ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨amber⟩[WARN] 데이터베이스-primary · starting⟨reset⟩         ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨green⟩[OK] キャッシュ-redis · running⟨reset⟩                ⟨pink⟩│⟨reset⟩
-⟨pink⟩├─ urls ─────────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨green⟩[OK] appserver · https://myapp.lando.site⟨reset⟩      ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨cyan⟩  internal :⟨reset⟩                                   ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨cyan⟩  http://appserver.myapp.internal:8080⟨reset⟩         ⟨pink⟩│⟨reset⟩
-⟨pink⟩╰─⟨reset⟩⟨dim⟩⟨pink⟩ 3 services · 1 url ⟨dim-off⟩⟨reset⟩⟨pink⟩───────────────────────────╯⟨reset⟩
+⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨cyan⟩App info⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩myapp · running⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩services⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨green⟩✓ 你好世界-appserver⟨reset⟩⟨dim⟩  running⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨amber⟩! 데이터베이스-primary⟨reset⟩⟨dim⟩  starting⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨green⟩✓ キャッシュ-redis⟨reset⟩⟨dim⟩  running⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩urls⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨green⟩✓ appserver⟨reset⟩⟨dim⟩  https://myapp.lando.site⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩   ⟨dim⟩internal :⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩   http://appserver.myapp.internal:8080
+⟨pink⟩╰─⟨reset⟩ ⟨dim⟩3 services · 1 url⟨dim-off⟩⟨reset⟩

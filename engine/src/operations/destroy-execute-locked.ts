@@ -166,6 +166,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       hostProxy: target !== undefined,
       proxy: destroyRoutesTaskDeclared(plan, proxy),
     },
+    outcome: (result: { readonly outcome: NonNullable<DestroyAppResult["outcome"]> }) => result.outcome,
     work: Effect.fnUntraced(function* (tree) {
       yield* plan.missingStart?.terminate ?? Effect.void;
       const retired = yield* plan.retire ?? Effect.succeed(undefined);
@@ -256,6 +257,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
             });
             observationSources.push(removed.shutdownObservations);
             receiptSources.push(removed.containers);
+            skipped = [...skipped, ...(removed.skipped ?? [])];
             for (const service of removed.services) services.add(service);
             volumesRemoved = addVolumeRemovalCounts(volumesRemoved, removed.volumesRemoved);
             changed ||=
@@ -280,7 +282,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       }
       if (fileSync !== undefined && !targetRetired) yield* fileSync.complete;
       if (plan.missingStart !== undefined) {
-        volumesRemoved = addVolumeRemovalCounts(volumesRemoved, yield* plan.missingStart.removeTargets);
+        const missing = yield* plan.missingStart.removeTargets;
+        volumesRemoved = addVolumeRemovalCounts(volumesRemoved, missing.volumesRemoved);
+        skipped = [...skipped, ...missing.skipped];
         yield* plan.missingStart.complete;
         changed = true;
       }
@@ -300,6 +304,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           });
           observationSources.push(removed.shutdownObservations);
           receiptSources.push(removed.containers);
+          skipped = [...skipped, ...(removed.skipped ?? [])];
           for (const service of removed.services) services.add(service);
           volumesRemoved = addVolumeRemovalCounts(volumesRemoved, removed.volumesRemoved);
           changed ||=

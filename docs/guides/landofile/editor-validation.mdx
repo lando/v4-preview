@@ -75,9 +75,12 @@ contents. The published schema lists both tags under
 
 The editor schema is a draft-07 closed object generated from the same Effect
 Schema `lando` decodes with. It covers structure: unknown keys, wrong types,
-ranges, enums, required fields, and service names. A key under `services:`
-must use dot-separated DNS labels of at most 63 characters each and 253
-characters overall. Letters, digits, underscores, and interior hyphens are allowed.
+ranges, enums, required fields, service `image:` references, and service names.
+A key under `services:` must use dot-separated DNS labels of at most 63
+characters each and 253 characters overall. Letters, digits, underscores, and
+interior hyphens are allowed. It also enforces Lando's authoring expression
+rules inside `x-*` extension values and flags `${secret:...}` references outside
+[admitted secret sites](../config/secret-stores.mdx#where-references-resolve).
 
 For service `environment:` and tooling or event `env:`, use a map with concrete
 values or a list of `KEY=value` strings. Use `KEY=` or `KEY: ""` for an empty

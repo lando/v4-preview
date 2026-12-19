@@ -1,3 +1,4 @@
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import {
   type ConfigTranslateDiagnostic,
@@ -19,6 +20,29 @@ import {
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
 import { slugifyAppName } from "./naming.ts";
+
+const encodeExtensionLiterals = (value: unknown): unknown => {
+  if (typeof value === "string") return encodeExpressionLiteral(value);
+  if (Array.isArray(value)) {
+    let changed = false;
+    const mapped = value.map((item) => {
+      const next = encodeExtensionLiterals(item);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? mapped : value;
+  }
+  if (hasPlainObjectPrototype(value) && !isLegacyTagged(value)) {
+    let changed = false;
+    const entries = Object.entries(value).map(([entryKey, entryValue]) => {
+      const next = encodeExtensionLiterals(entryValue);
+      if (next !== entryValue) changed = true;
+      return [entryKey, next] as const;
+    });
+    return changed ? Object.fromEntries(entries) : value;
+  }
+  return value;
+};
 
 const nameAssignments = (
   sources: ReadonlyArray<Lando3Source>,
@@ -197,7 +221,7 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
         }
         break;
       default:
-        if (key.startsWith("x-")) fragment[key] = value;
+        if (key.startsWith("x-")) fragment[key] = encodeExtensionLiterals(value);
     }
   }
   return {

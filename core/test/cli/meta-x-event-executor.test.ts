@@ -45,6 +45,7 @@ const makeHarness = () => {
     output: {
       stdout: () => Effect.void,
       stderr: () => Effect.void,
+      document: () => Effect.void,
     },
   } satisfies Context.Service.Shape<typeof Renderer>;
   return {

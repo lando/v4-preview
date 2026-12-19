@@ -10,7 +10,11 @@ import {
   EXPRESSION_CAUSE_SUGGESTION,
   PLAIN_TEXT_SLOT_REJECTION,
 } from "./authoring-issue-metadata.ts";
-import { compositeTemplatePattern, wholeTagPattern } from "./authoring-text-pattern.ts";
+import {
+  compositeTemplatePattern,
+  secretCompositeTemplatePattern,
+  wholeTagPattern,
+} from "./authoring-text-pattern.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 // The published name for the expression value kinds, as an authoring site requires them.
@@ -87,21 +91,30 @@ export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
-const slots = new Map<AuthoringExpressionExpectedType, Schema.Codec<AuthoringExpression, string>>();
+const slots = new Map<string, Schema.Codec<AuthoringExpression, string>>();
 
 // JSON Schema approximates syntax only; parsed scope/type checks remain authoritative.
 export const wholeTemplatePattern = wholeTagPattern;
 
 export const authoringExpressionSlot = (
   expectedType: AuthoringExpressionExpectedType,
+  options?: { readonly admitSecrets?: boolean },
 ): Schema.Codec<AuthoringExpression, string> => {
-  const cached = slots.get(expectedType);
+  const admitSecrets = expectedType === "string" && options?.admitSecrets === true;
+  const cacheKey = `${expectedType}:${admitSecrets}`;
+  const cached = slots.get(cacheKey);
   if (cached !== undefined) return cached;
+  const pattern =
+    expectedType === "string"
+      ? admitSecrets
+        ? secretCompositeTemplatePattern
+        : compositeTemplatePattern
+      : wholeTemplatePattern;
   const slot = Schema.String.check(
     Schema.makeFilter(() => true, {
       "~structural": true,
       toJsonSchema: () => ({
-        pattern: (expectedType === "string" ? compositeTemplatePattern : wholeTemplatePattern).source,
+        pattern: pattern.source,
       }),
     }),
   ).pipe(
@@ -116,15 +129,26 @@ export const authoringExpressionSlot = (
           const template = parsed.success;
           if (!hasExpression(template))
             return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
-          const admission = admitExpression(template, landofileFragmentPolicy(expectedType));
+          const admission = admitExpression(
+            template,
+            landofileFragmentPolicy(expectedType, {
+              secretReferences: admitSecrets ? "admit" : "reject",
+            }),
+          );
           if (admission._tag === "Rejected") {
             const [cause] = admission.causes;
             const { message, suggestion } = expressionCauseText(cause);
+            const reason =
+              cause._tag === "ShellParameter"
+                ? "unsupported-expression"
+                : cause._tag === "SecretNotAdmitted"
+                  ? "unsupported-secret-reference"
+                  : undefined;
             return fail(message, {
               [EXPRESSION_CAUSE]: JSON.stringify(cause),
               [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
               // Lint uses the shared reason to attach site-specific advice.
-              ...(cause._tag === "ShellParameter" ? { "lando/issue-reason": "unsupported-expression" } : {}),
+              ...(reason === undefined ? {} : { "lando/issue-reason": reason }),
             });
           }
           const { scopes, secretReferences } = admission.analysis;
@@ -143,6 +167,6 @@ export const authoringExpressionSlot = (
       }),
     ),
   );
-  slots.set(expectedType, slot);
+  slots.set(cacheKey, slot);
   return slot;
 };

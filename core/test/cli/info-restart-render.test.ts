@@ -2,11 +2,14 @@ import { expect, test } from "bun:test";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, result, service } from "./info-storage-fixtures.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 const restartField = (restartCount: number | undefined) =>
-  buildInfoSummary(
-    result(service("web", undefined, restartCount === undefined ? {} : { restartCount })),
-  ).sections[0]?.rows[0]?.fields?.find((field) => field.label === "restarts");
+  sectionRows(
+    docSections(
+      buildInfoSummary(result(service("web", undefined, restartCount === undefined ? {} : { restartCount }))),
+    )[0],
+  )[0]?.fields?.find((field) => field.label === "restarts");
 
 test("shows a positive restart count on both human surfaces", () => {
   const info = result(service("web", undefined, { restartCount: 2 }));

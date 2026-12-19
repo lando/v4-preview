@@ -198,7 +198,6 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
   function* (
     root: string,
     options: DestroyAppOptions = {},
-    retryCommand?: string,
   ): Effect.fn.Return<
     DestroyAppResult,
     DestroyAppError | FileIoError | FileNotFoundError | FilePermissionError,
@@ -209,11 +208,10 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
         desired: Effect.succeed(undefined),
         snapshotRoots: candidates,
         missingRoot: true,
-        ...(retryCommand === undefined ? {} : { retryCommand }),
       }),
     );
   },
-  (effect, _root: string, options?: DestroyAppOptions, _retryCommand?: string) =>
+  (effect, _root: string, options?: DestroyAppOptions) =>
     options?.providerId === undefined
       ? effect
       : Effect.provideService(effect, TeardownProvider, options.providerId),

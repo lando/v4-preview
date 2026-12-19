@@ -4,7 +4,6 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { formatSummary } from "@lando/renderer/summary";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
@@ -15,11 +14,12 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report.ts";
 import { SetupNetworkTrustError } from "../../src/cli/commands/setup-network-trust.ts";
 import { renderStartAppResult } from "../../src/cli/commands/start-result.ts";
-import { runWithRendererHandling, summaryPaintOptions } from "../../src/cli/renderer-boundary.ts";
+import { runWithRendererHandling, uiDocumentResult } from "../../src/cli/renderer-boundary.ts";
 import { connections } from "./connection-fixtures";
 
 const planService = (
@@ -426,17 +426,14 @@ describe("runWithRendererHandling redaction", () => {
           subtitle: "complete",
           tone: "ok" as const,
           sections: [
-            {
-              title: "runtime",
-              rows: [{ label: "provider", tone: "ok" as const, value: "lando" }],
-            },
+            uiSection("runtime", [uiRows([{ label: "provider", tone: "ok" as const, value: "lando" }])]),
           ],
         }),
         {
           runtime: csiParamProbeLayer,
           rendererMode: "lando",
           io,
-          render: (doc, ctx) => formatSummary(doc, summaryPaintOptions(ctx)),
+          render: (doc) => uiDocumentResult(doc),
           formatError: ({ error }) => String(error),
           setExitCode: () => undefined,
         },

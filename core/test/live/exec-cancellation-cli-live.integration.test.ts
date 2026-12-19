@@ -7,7 +7,7 @@ import { containerHelperDelivery } from "@lando/container-runtime/container-help
 import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { APP_PLAN_CACHE_HEADER_BYTES } from "@lando/engine/cache/app-plan";
-import { retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
+import { markTempRootDirectory, retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
 import { makeLandoPaths } from "@lando/paths";
 import { CurrentExecutableAppPlan, StreamFrame } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -58,6 +58,7 @@ for (const variant of variants.flatMap((entry) =>
         if (variant.command === undefined) throw new Error("Missing compiled CLI");
         const command = variant.command;
         const root = await mkdtemp(join(tmpdir(), "lando-cli-cancel-"));
+        await markTempRootDirectory(root);
         const name = `cli-cancel-${crypto.randomUUID()}`;
         const env = {
           ...Object.fromEntries(

@@ -21,7 +21,7 @@ test.each(["service", "standalone"] as const)(
       id: "plain",
       capabilities: RENDERER_CAPABILITIES_NONE,
       message: { info: write, warn: write, error: write },
-      output: { stdout: write, stderr: write },
+      output: { stdout: write, stderr: write, document: () => Effect.void },
     } satisfies Context.Service.Shape<typeof Renderer>;
     const service = makeRedactionService();
     const delegated: string[] = [];

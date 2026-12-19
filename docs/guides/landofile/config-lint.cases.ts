@@ -94,7 +94,7 @@ services:
           );
         const lint = () => context.runCli("lando app:config:lint --format=json", { env });
         yield* write(
-          '    image: node:$NODE_VERSION\n    volumes:\n      - $PWD/data:/data\n    ports:\n      - "$PORT:80"',
+          '    image: alpine\n    volumes:\n      - $PWD/data:/data\n    ports:\n      - "$PORT:80"',
         );
         const warned = yield* lint();
         expect(warned.exitCode).toBe(1);
@@ -109,15 +109,22 @@ services:
           expect.objectContaining({
             rule: "landofile.literal-shell-parameter",
             severity: "warning",
-            path: ["services", "web", "image"],
-            message: "`$NODE_VERSION` is literal text here. Lando does not expand it.",
-            suggestion: `If you meant your host's value, write "node:{{ env.NODE_VERSION }}".`,
-          }),
-          expect.objectContaining({
-            rule: "landofile.literal-shell-parameter",
-            severity: "warning",
             path: ["services", "web", "volumes", 0],
             suggestion: `If you meant a path in your app directory, write "./data:/data".`,
+          }),
+        ]);
+        yield* write("    image: node:$NODE_VERSION");
+        const badImage = yield* lint();
+        expect(badImage.exitCode).toBe(1);
+        expect(JSON.parse(badImage.stdout).result.violations).toEqual([
+          expect.objectContaining({
+            rule: "landofile.validation",
+            reason: "image.invalid-reference",
+            severity: "error",
+            path: ["services", "web", "image"],
+            scopes: ["fragment", "effective"],
+            suggestion:
+              'Lando reads $NODE_VERSION as literal text. Write "node:{{ env.NODE_VERSION }}" to read the host value.',
           }),
         ]);
         yield* write(
@@ -177,7 +184,10 @@ services:
         );
         const mixed = yield* context.runCli("lando app:config:lint --format=json");
         expect(mixed.exitCode).toBe(1);
-        expect(JSON.parse(mixed.stdout).result).toMatchObject({
+        const mixedResult = JSON.parse(mixed.stdout).result;
+        expect(mixedResult).toMatchObject({
+          file: fragment,
+          landofile,
           valid: false,
           violations: expect.arrayContaining([
             expect.objectContaining({
@@ -198,7 +208,145 @@ services:
         });
         const text = yield* context.runCli("lando app:config:lint");
         expect(text.exitCode).toBe(1);
+        expect(text.stdout.split("\n")[0]).toBe(`${fragment}: 4 config lint findings (across 3 files).`);
         expect(text.stdout).toContain("  .lando/scripts/bad.bun.sh: error [script.front-matter]");
+      }),
+  },
+  {
+    id: "malformed-image-reference",
+    reason: "Malformed service image references fail lint and start validation before provider pull.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const landofile = join(context.testDir, ".lando.yml");
+        for (const image of ["Node:22", "node:latest:x"]) {
+          yield* Effect.promise(() =>
+            Bun.write(
+              landofile,
+              `name: bad-image\nservices:\n  web:\n    type: lando\n    image: ${JSON.stringify(image)}\n    command: sleep infinity\n`,
+            ),
+          );
+          const lint = yield* context.runCli("lando app:config:lint --format=json");
+          expect(lint.exitCode).toBe(1);
+          expect(JSON.parse(lint.stdout).result).toMatchObject({
+            valid: false,
+            violations: [
+              expect.objectContaining({
+                rule: "landofile.validation",
+                reason: "image.invalid-reference",
+                severity: "error",
+                path: ["services", "web", "image"],
+                scopes: ["fragment", "effective"],
+              }),
+            ],
+          });
+          const start = yield* context.runCli("lando start --format=json");
+          expect(start.exitCode).toBe(1);
+          const resultFrame = start.stdout
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+            .find((frame) => frame._tag === "result");
+          expect(resultFrame?.envelope?.error).toMatchObject({
+            _tag: "LandofileValidationError",
+            issues: [
+              expect.objectContaining({
+                reason: "image.invalid-reference",
+                path: ["services", "web", "image"],
+              }),
+            ],
+          });
+        }
+      }),
+  },
+  {
+    id: "secret-and-extension-authoring-parity",
+    reason:
+      "Misplaced secret references and x-* extension values fail at both fragment and effective scopes.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const landofile = join(context.testDir, ".lando.yml");
+        yield* Effect.promise(() =>
+          Bun.write(
+            landofile,
+            [
+              "name: parity-demo",
+              'x-note: "${HOME}"',
+              "services:",
+              "  web:",
+              "    type: nginx",
+              '    command: "echo ${secret:API_TOKEN}"',
+              "",
+            ].join("\n"),
+          ),
+        );
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode).toBe(1);
+        expect(JSON.parse(lint.stdout).result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "landofile.load",
+              reason: "unsupported-expression",
+              severity: "error",
+              path: ["x-note"],
+              scopes: ["fragment", "effective"],
+            }),
+            expect.objectContaining({
+              rule: "landofile.load",
+              reason: "unsupported-secret-reference",
+              severity: "error",
+              path: ["services", "web", "command"],
+              scopes: ["fragment", "effective"],
+            }),
+          ]),
+        );
+      }),
+  },
+  {
+    id: "depends-on-overlay-missing-condition",
+    reason: "An unrelated base depends_on list entry does not synthesize a condition for a local map entry.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const landofile = join(context.testDir, ".lando.yml");
+        const local = join(context.testDir, ".lando.local.yml");
+        yield* Effect.promise(() =>
+          Bun.write(
+            landofile,
+            [
+              "name: depends-overlay",
+              "services:",
+              "  cache:",
+              "    type: redis:7",
+              "  db:",
+              "    type: postgres:16",
+              "  web:",
+              "    type: nginx",
+              "    depends_on:",
+              "      - cache",
+              "",
+            ].join("\n"),
+          ),
+        );
+        yield* Effect.promise(() =>
+          Bun.write(local, "services:\n  web:\n    depends_on:\n      db:\n        restart: true\n"),
+        );
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode).toBe(1);
+        expect(JSON.parse(lint.stdout).result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "landofile.validation",
+              severity: "error",
+              path: ["services", "web", "depends_on", "db", "condition"],
+              source: expect.objectContaining({ file: local }),
+            }),
+          ]),
+        );
       }),
   },
 ];

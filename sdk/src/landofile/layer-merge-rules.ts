@@ -48,6 +48,22 @@ const dependencyEntries = (value: unknown): ReadonlyArray<unknown> | undefined =
   }
   return projected;
 };
+const withShortFormCondition = (value: unknown): unknown =>
+  isPlainRecord(value) && !Object.hasOwn(value, "condition")
+    ? { condition: "service_started", ...value }
+    : value;
+
+const defaultFinalize = <O>(
+  _leftRaw: unknown,
+  _rightRaw: unknown,
+  merged: ReadonlyArray<{ readonly value: unknown; readonly origins: O }>,
+): { readonly value: unknown; readonly children: ReadonlyArray<readonly [string | number, O]> } => ({
+  value: merged.map((node) => node.value),
+  children: merged.map((node, index) => [index, node.origins] as const),
+});
+
+const identityEntry = (value: unknown): unknown => value;
+
 const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>["identity"]) => {
   switch (identity) {
     case "route-match":
@@ -64,6 +80,34 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
         key: fieldKey("service"),
         preserveDuplicates: false,
         matched: (value: unknown) => value,
+        // Short-form list entries imply `condition: service_started` when promoted into a map merge,
+        // while authored map entries keep only the fields they declared so missing conditions stay invalid.
+        normalizeEntry: (value: unknown, side: "left" | "right", leftRaw: unknown, rightRaw: unknown) =>
+          Array.isArray(leftRaw) !== Array.isArray(rightRaw) &&
+          Array.isArray(side === "left" ? leftRaw : rightRaw)
+            ? withShortFormCondition(value)
+            : value,
+        finalize: <O>(
+          leftRaw: unknown,
+          rightRaw: unknown,
+          merged: ReadonlyArray<{ readonly value: unknown; readonly origins: O }>,
+        ): { readonly value: unknown; readonly children: ReadonlyArray<readonly [string | number, O]> } => {
+          const dependencies = merged.flatMap((node) => {
+            if (!isPlainRecord(node.value) || typeof node.value.service !== "string") return [];
+            const { service, ...spec } = node.value;
+            return [{ service, spec, origins: node.origins }];
+          });
+          if (Array.isArray(leftRaw) && Array.isArray(rightRaw)) {
+            return {
+              value: dependencies.map(({ service }) => service),
+              children: dependencies.map(({ origins }, index) => [index, origins] as const),
+            };
+          }
+          return {
+            value: Object.fromEntries(dependencies.map(({ service, spec }) => [service, spec])),
+            children: dependencies.map(({ service, origins }) => [service, origins] as const),
+          };
+        },
       };
     case "log-id":
       return {
@@ -130,11 +174,15 @@ export const resolveLayerMergeRule = (root: Schema.Top, path: ReadonlyArray<stri
         entries,
         key: (_item: unknown): string | undefined => undefined,
         matched: (value: unknown) => value,
+        normalizeEntry: identityEntry,
+        finalize: defaultFinalize,
       }
     : {
         descriptor,
         parts: (value: unknown): ReadonlyArray<unknown> => [value],
         requiresUniqueKeys: false,
+        normalizeEntry: identityEntry,
+        finalize: defaultFinalize,
         ...ruleImplementation(descriptor.identity),
       };
 };

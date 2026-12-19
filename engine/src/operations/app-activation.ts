@@ -344,7 +344,7 @@ function activate<A, E, R, TE, TR>(
                   break;
                 case "restart":
                 case "rebuild": {
-                  const stopPreflight = yield* preflightStopApp(target);
+                  const stopPreflight = yield* preflightStopApp(target, { evidence: "applied" });
                   yield* preflightStartAppDrain(target, stopPreflight);
                   break;
                 }

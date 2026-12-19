@@ -47,10 +47,11 @@ test.each([
   ],
 ] as const)("assesses catalog home for %j", async (config, expected) => {
   // Given
-  const { user, ...rest } = { user: undefined, ...config };
+  const { user, image, ...rest } = { user: undefined, image: undefined, ...config };
   const service = {
     ...Schema.decodeUnknownSync(ServiceConfig)(rest),
     ...(user === undefined ? {} : { user }),
+    ...(image === undefined ? {} : { image }),
   };
   // When
   const result = await Effect.runPromise(

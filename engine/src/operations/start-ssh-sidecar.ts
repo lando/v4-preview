@@ -95,7 +95,7 @@ export const startSshSidecar = Effect.fnUntraced(function* (
         return Effect.isEffect(delivery) && upstream._tag === "volume" ? yield* delivery : upstream;
       }),
     {
-      success: "SSH agent sidecar ready",
+      success: () => "SSH agent sidecar ready",
       failure: "SSH agent sidecar unavailable",
       interrupt: "SSH agent sidecar interrupted",
     },

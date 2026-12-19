@@ -12,8 +12,10 @@ import {
   PromptValidationError,
 } from "@lando/sdk/errors";
 import { PluginTrustStore as PersistentPluginTrustStore } from "@lando/sdk/services";
+import { uiVerdict } from "@lando/sdk/ui";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { bunSelfInstall } from "./bun-self-runner";
 import type { PluginAddOptions } from "./plugin-add-options";
 import { ensureTrust, globalTrustStore } from "./plugin-add-trust";
@@ -228,15 +230,30 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
   Effect.map((result): PluginAddResult => result),
 );
 
-export const renderPluginAddResult = (result: PluginAddResult): string =>
-  [
-    `installed: ${result.pluginName}@${result.pluginVersion}`,
-    ...(result.gitCommit === undefined ? [] : [`git-commit: ${result.gitCommit}`]),
-    `trusted: ${result.trustSource}`,
-    `plugins-root: ${result.pluginsRoot}`,
-    ...(result.trusted
-      ? []
-      : [
-          `remediation: run \`lando meta:plugin:trust ${result.trustName}\` to allow the plugin postinstall path.`,
-        ]),
-  ].join("\n");
+export const renderPluginAddResult = (result: PluginAddResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: `Installed ${result.pluginName}@${result.pluginVersion}`,
+      tone: result.trusted ? "ok" : "warn",
+      subtitle: result.trusted ? `trusted (${result.trustSource})` : "untrusted",
+      kv: [
+        ...(result.gitCommit === undefined ? [] : [{ label: "Git commit", value: result.gitCommit }]),
+        { label: "Trust", value: result.trustSource, tone: result.trusted ? "ok" : "warn" },
+        { label: "Plugins root", value: result.pluginsRoot },
+      ],
+      ...(result.trusted ? {} : { nextSteps: [`lando meta:plugin:trust ${result.trustName}`] }),
+    }),
+    ctx,
+    () =>
+      [
+        `installed: ${result.pluginName}@${result.pluginVersion}`,
+        ...(result.gitCommit === undefined ? [] : [`git-commit: ${result.gitCommit}`]),
+        `trusted: ${result.trustSource}`,
+        `plugins-root: ${result.pluginsRoot}`,
+        ...(result.trusted
+          ? []
+          : [
+              `remediation: run \`lando meta:plugin:trust ${result.trustName}\` to allow the plugin postinstall path.`,
+            ]),
+      ].join("\n"),
+  );

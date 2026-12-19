@@ -19,6 +19,8 @@
   "types": "./src/index.ts",
   "exports": {
     "./data-root-purge": "./src/data-root-purge.ts",
+    "./data-root-resources": "./src/data-root-resources.ts",
+    "./data-root-state": "./src/data-root-state.ts",
     ".": "./src/index.ts",
     "./command-output": "./src/command-output.ts",
     "./command-supervision": "./src/command-supervision.ts",
@@ -79,6 +81,7 @@
     "./redact": "./src/redact.ts",
     "./engine-errors": "./src/engine-errors.ts",
     "./engine-json": "./src/engine-json.ts",
+    "./ephemeral-data-helpers": "./src/ephemeral-data-helpers.ts",
     "./dialect": "./src/dialect.ts",
     "./runtime-provider": "./src/runtime-provider.ts",
     "./image-pull": "./src/image-pull.ts",

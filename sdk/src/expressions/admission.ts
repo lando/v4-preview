@@ -85,16 +85,18 @@ export interface ExpressionAdmissionPolicy {
 
 /**
  * A fragment expression slot admits every Landofile scope and helper; the loader narrows them per
- * site. No site expands a braced shell parameter, so the slot refuses it as loading does.
+ * site. No site expands a braced shell parameter, and secret references are admitted only at
+ * binding and lowered-command sites (`secretReferenceSite`).
  */
 export const landofileFragmentPolicy = (
   kind: ExpressionValueKind | "not-text",
+  options?: { readonly secretReferences?: "admit" | "reject" },
 ): ExpressionAdmissionPolicy => ({
   knownScopes: LANDOFILE_EXPRESSION_SCOPES,
   admittedScopes: LANDOFILE_EXPRESSION_SCOPES,
   helpers: "known",
   shellParameters: "reject",
-  secretReferences: "admit",
+  secretReferences: options?.secretReferences ?? "reject",
   value: { kind, planTimeScopes: LANDOFILE_PLAN_TIME_SCOPES },
 });
 

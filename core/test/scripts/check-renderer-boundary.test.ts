@@ -176,4 +176,46 @@ describe("renderer boundary lint gate", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test("rejects direct @lando/renderer/ui imports in CLI command modules and specs", async () => {
+    const root = await makeFixtureRoot();
+    try {
+      await write(
+        root,
+        "core/src/cli/commands/direct.ts",
+        'import { formatRailDocument } from "@lando/renderer/ui";\nexport const f = formatRailDocument;\n',
+      );
+      await write(
+        root,
+        "core/src/cli/command-specs/direct-spec.ts",
+        'import { formatPlainDocument } from "@lando/renderer/ui";\nexport const g = formatPlainDocument;\n',
+      );
+      await write(
+        root,
+        "core/src/cli/commands/direct-root.ts",
+        'import { formatRailDocument } from "@lando/renderer";\nexport const h = formatRailDocument;\n',
+      );
+      await write(
+        root,
+        "core/src/cli/renderer-terminal-plan.ts",
+        'import { formatRailDocument } from "@lando/renderer/ui";\nexport const ok = formatRailDocument;\n',
+      );
+
+      const result = await checkRendererBoundary({ root });
+
+      expect(result.ok).toBe(false);
+      expect(
+        result.offenders.map(
+          (offender) =>
+            `${relative(root, offender.file).replaceAll("\\", "/")}:${offender.line}:${offender.match}`,
+        ),
+      ).toEqual([
+        "core/src/cli/command-specs/direct-spec.ts:1:direct @lando/renderer/ui import (use @lando/sdk/ui + renderer-boundary)",
+        "core/src/cli/commands/direct-root.ts:1:direct @lando/renderer import (use @lando/sdk/ui + renderer-boundary)",
+        "core/src/cli/commands/direct.ts:1:direct @lando/renderer/ui import (use @lando/sdk/ui + renderer-boundary)",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

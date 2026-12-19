@@ -5,6 +5,7 @@ import {
   ConfigExpressionError,
   GlobalAppError,
   GlobalAutoStartError,
+  HealthcheckTargetUnsupportedError,
   LandofileIncludeError,
   LandofileLoadError,
   LandofileParseError,
@@ -273,3 +274,44 @@ test("an unencodable success yields a schema-valid actionable fallback", () => {
   expect(envelope).toMatchObject({ ok: false, error: { _tag: "CommandResultEncodeError" } });
   expect(envelope.error?.remediation).toContain("--debug");
 });
+
+test.each(["readiness", "healthcheck"] as const)(
+  "HealthcheckTargetUnsupportedError preserves probeRole=%s on primary and additionalErrors without colliding with failure role (#3015)",
+  (probeRole) => {
+    const error = new HealthcheckTargetUnsupportedError({
+      service: "web",
+      probeRole,
+      target: "host",
+      message: `Provider "docker" does not support ${probeRole} target "host" for service "web".`,
+      remediation: "Use a supported probe target.",
+    });
+    const line = Effect.runSync(
+      encodeCommandResult({
+        command: "app:start",
+        resultSchema: Schema.Void,
+        outcome: {
+          _tag: "failure",
+          error,
+          additionalErrors: [{ role: "peer", error }],
+        },
+        redactor: identityRedactor,
+      }),
+    );
+    const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
+    expect(envelope.ok).toBe(false);
+    expect(envelope.error).toMatchObject({
+      _tag: "HealthcheckTargetUnsupportedError",
+      service: "web",
+      probeRole,
+      target: "host",
+    });
+    expect(envelope.error?.additionalErrors).toEqual([
+      expect.objectContaining({
+        _tag: "HealthcheckTargetUnsupportedError",
+        role: "peer",
+        probeRole,
+        target: "host",
+      }),
+    ]);
+  },
+);

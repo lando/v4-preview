@@ -59,7 +59,7 @@ test.each(["stop", "destroy"] as const)("global %s handles an idle applied owner
       command === "stop"
         ? await Effect.runPromise(globalStop().pipe(Effect.provide(harness.layer)))
         : await Effect.runPromise(globalDestroy({}).pipe(Effect.provide(harness.layer)));
-    expect(result.outcome).toBe(command === "stop" ? "stopped" : "destroyed");
+    expect(result.outcome).toBe(command === "stop" ? "unchanged" : "destroyed");
     expect(calls.filter((call) => call === "ensureReady")).toHaveLength(command === "stop" ? 0 : 1);
     expect(calls.filter((call) => call === "bringDown")).toHaveLength(command === "stop" ? 0 : 1);
     if (command === "stop") expect(statusReads).toBe(1);

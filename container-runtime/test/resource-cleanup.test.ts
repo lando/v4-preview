@@ -226,6 +226,7 @@ const ownershipFixture = (input: {
   readonly kind?: "container" | "volume" | "network";
   readonly labels?: Readonly<Record<string, string>>;
   readonly freshLabels?: Readonly<Record<string, string>>;
+  readonly recheckAbsent?: boolean;
   readonly status?: number;
   readonly transport?: boolean;
   readonly missingInventory?: boolean;
@@ -285,6 +286,8 @@ const ownershipFixture = (input: {
         calls.push(request);
         if (request.method === "GET") {
           inspections++;
+          if (input.recheckAbsent === true && inspections > 1)
+            return Effect.succeed({ status: 404, body: "" });
           const observedLabels =
             inspections > 1
               ? { ...labels, ...input.labels, ...input.freshLabels }
@@ -351,6 +354,27 @@ test("inventory leaves a replaced app volume alone", async () => {
     success: { skipped: [{ resource: "data", reason: "volume changed after enumeration" }] },
   });
   expect(fixture.retired).toEqual([]);
+  expect(fixture.calls.some(({ method }) => method === "DELETE")).toBe(false);
+});
+
+test("inventory retires an app volume deleted after enumeration", async () => {
+  // Given a recorded app volume whose re-inspection finds it already gone.
+  const fixture = ownershipFixture({ kind: "volume", recheckAbsent: true });
+
+  // When owned-resource cleanup runs with volume deletion requested.
+  const outcome = await fixture.run();
+
+  // Then the volume is neither skipped nor deleted, and its ownership record is retired.
+  expect(outcome).toMatchObject({
+    _tag: "Success",
+    success: {
+      servicesRemoved: [],
+      networksRemoved: 0,
+      volumesRemoved: { data: 0, cache: 0 },
+    },
+  });
+  if (outcome._tag === "Success") expect(outcome.success.skipped).toBeUndefined();
+  expect(fixture.retired).toMatchObject([{ kind: "volume", nativeName: "data" }]);
   expect(fixture.calls.some(({ method }) => method === "DELETE")).toBe(false);
 });
 

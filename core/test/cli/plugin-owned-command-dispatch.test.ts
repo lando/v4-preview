@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   LandoRuntimeBootstrapError,
@@ -107,7 +108,7 @@ const silentRenderer = Renderer.of({
   id: "test",
   capabilities: RENDERER_CAPABILITIES_NONE,
   message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-  output: { stdout: () => Effect.void, stderr: () => Effect.void },
+  output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
 } satisfies Context.Service.Shape<typeof Renderer>);
 
 const makeDbImportPlugin = () => {
@@ -587,3 +588,310 @@ test("pluginOwnedCommandEffect still rejects a --help it cannot answer", async (
     flag: "--help",
   });
 }, 15_000);
+
+test("pluginOwnedCommandEffect applies type-side schema redaction and line-stream redaction on human output (#3202)", async () => {
+  const SecretPluginResult = Schema.Struct({
+    password: Schema.String,
+    note: Schema.String,
+  });
+  const spec: ExecutableCommandSpec<typeof SecretPluginResult.Type, never, Renderer> = {
+    id: "db:echo",
+    summary: "Echoes a secret field to verify human result redaction.",
+    namespace: "db",
+    bootstrap: "minimal",
+    resultSchema: SecretPluginResult,
+    run: () =>
+      Effect.succeed({
+        password: "plugin-secret-password",
+        note: "unterminated 'quote token=plugin-inline-secret",
+      }),
+    render: ({ result }) =>
+      Effect.flatMap(Renderer, (renderer) =>
+        renderer.output.stdout(`password=${result.password}\nnote=${result.note}`),
+      ),
+  };
+  const stdout: string[] = [];
+  const captureRenderer = Renderer.of({
+    ...silentRenderer,
+    output: {
+      stdout: (line) =>
+        Effect.sync(() => stdout.push(typeof line === "string" ? line : new TextDecoder().decode(line))),
+      stderr: () => Effect.void,
+      document: () => Effect.void,
+    },
+  });
+
+  await Effect.runPromise(
+    pluginOwnedCommandEffect(spec, [], true).pipe(Effect.provideService(Renderer, captureRenderer)),
+  );
+
+  const output = stdout.join("\n");
+  expect(output).not.toContain("plugin-secret-password");
+  expect(output).not.toContain("plugin-inline-secret");
+  expect(output).toContain("password=[redacted]");
+  expect(output).toContain("token=[redacted]");
+});
+
+test("pluginOwnedCommandEffect preserves stdout/stderr interleaving and ANSI escape sequences during render (#3202)", async () => {
+  const SimpleResult = Schema.Struct({ label: Schema.String });
+  const spec: ExecutableCommandSpec<typeof SimpleResult.Type, unknown, Renderer> = {
+    id: "db:interleave",
+    summary: "Writes interleaved stderr and stdout with ANSI styling.",
+    namespace: "db",
+    bootstrap: "minimal",
+    resultSchema: SimpleResult,
+    run: () => Effect.succeed({ label: "ok" }),
+    render: () =>
+      Effect.flatMap(Renderer, (renderer) =>
+        renderer.output
+          .stderr("first-err\n")
+          .pipe(
+            Effect.andThen(renderer.output.stdout("\u001b[32mgreen-out\u001b[0m\n")),
+            Effect.andThen(renderer.output.stderr("second-err\n")),
+          ),
+      ),
+  };
+  const writes: string[] = [];
+  const captureRenderer = Renderer.of({
+    ...silentRenderer,
+    output: {
+      stdout: (chunk) =>
+        Effect.sync(() =>
+          writes.push(`stdout:${typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)}`),
+        ),
+      stderr: (chunk) =>
+        Effect.sync(() =>
+          writes.push(`stderr:${typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)}`),
+        ),
+      document: () => Effect.void,
+    },
+  });
+
+  await Effect.runPromise(
+    pluginOwnedCommandEffect(spec, [], true).pipe(Effect.provideService(Renderer, captureRenderer)),
+  );
+
+  expect(writes).toEqual([
+    "stderr:first-err\n",
+    "stdout:\u001b[32mgreen-out\u001b[0m\n",
+    "stderr:second-err\n",
+  ]);
+});
+
+test("pluginOwnedCommandEffect keeps split registered tokens redacted across stderr, messages, ANSI, and bytes (#3202)", async () => {
+  const SimpleResult = Schema.Struct({ ok: Schema.Boolean });
+  const secret = "interleaved-secret-canary";
+  const spec: ExecutableCommandSpec<typeof SimpleResult.Type, unknown, Renderer> = {
+    id: "db:interleave-secret",
+    summary: "Splits a registered secret across stderr, messages, ANSI, and raw bytes.",
+    namespace: "db",
+    bootstrap: "minimal",
+    resultSchema: SimpleResult,
+    redactionTokens: () => [secret],
+    run: () => Effect.succeed({ ok: true }),
+    render: () =>
+      Effect.flatMap(Renderer, (renderer) =>
+        Effect.gen(function* () {
+          yield* renderer.output.stdout("a interleaved-");
+          yield* renderer.output.stderr("progress\n");
+          yield* renderer.message.info("still running");
+          yield* renderer.output.stdout("secret-canary\n");
+          yield* renderer.output.stdout("b interleaved-");
+          yield* renderer.output.stdout("secret-canary\u001b[0m\n");
+          yield* renderer.output.stdout("\u001b[32minterleaved-");
+          yield* renderer.output.stdout("secret-canary\u001b[0m\n");
+          yield* renderer.output.stdout("c interleaved-");
+          yield* renderer.output.stdout(new TextEncoder().encode("secret-canary\n"));
+          yield* renderer.output.stdout("token='byte-open\n");
+          yield* renderer.output.stdout(new TextEncoder().encode("byte-continuation'\n"));
+          const reusable = new TextEncoder().encode("buffered-copy");
+          yield* renderer.output.stdout(reusable);
+          reusable.fill(88);
+          yield* renderer.output.stdout("\n");
+          yield* renderer.output.stdout("\u001b[32mpassword='colored-open\n");
+          yield* renderer.output.stdout("\u001b[32mcolored-continuation'\u001b[0m\n");
+          yield* renderer.message.warn("\u001b[31mtoken='msg-open\nmsg-continuation'\u001b[0m");
+        }),
+      ),
+  };
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const messages: string[] = [];
+  const warnings: string[] = [];
+  const captureRenderer = Renderer.of({
+    ...silentRenderer,
+    message: {
+      ...silentRenderer.message,
+      info: (body) => Effect.sync(() => messages.push(body)),
+      warn: (body) => Effect.sync(() => warnings.push(body)),
+    },
+    output: {
+      stdout: (chunk) =>
+        Effect.sync(() => stdout.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
+      stderr: (chunk) =>
+        Effect.sync(() => stderr.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
+      document: () => Effect.void,
+    },
+  });
+
+  await Effect.runPromise(
+    pluginOwnedCommandEffect(spec, [], true).pipe(Effect.provideService(Renderer, captureRenderer)),
+  );
+
+  const combinedStdout = stdout.join("");
+  expect(combinedStdout).not.toContain(secret);
+  expect(combinedStdout).not.toContain("interleaved-");
+  expect(combinedStdout).not.toContain("secret-canary");
+  expect(combinedStdout).not.toContain("byte-open");
+  expect(combinedStdout).not.toContain("byte-continuation");
+  expect(combinedStdout).not.toContain("colored-open");
+  expect(combinedStdout).not.toContain("colored-continuation");
+  expect(combinedStdout).toBe(
+    "a [redacted]\nb [redacted]\u001b[0m\n\u001b[32m[redacted]\u001b[0m\nc [redacted]\ntoken=[redacted]\nbuffered-copy\n\u001b[32mpassword=[redacted]\n",
+  );
+  expect(stderr.join("")).toBe("progress\n");
+  expect(messages).toEqual(["still running"]);
+  expect(warnings).toEqual(["\u001b[31mtoken=[redacted]"]);
+});
+
+test("pluginOwnedCommandEffect masks cross-chunk registered secrets and bounds open multiline holds (#3202)", async () => {
+  const SimpleResult = Schema.Struct({ ok: Schema.Boolean });
+  const secret = "split-chunk-secret-canary";
+  let chunksBeforeRenderEnd = 0;
+  const spec: ExecutableCommandSpec<typeof SimpleResult.Type, unknown, Renderer> = {
+    id: "db:stream-bounds",
+    summary: "Writes a split secret and an unbounded open construct.",
+    namespace: "db",
+    bootstrap: "minimal",
+    resultSchema: SimpleResult,
+    redactionTokens: () => [secret],
+    run: () => Effect.succeed({ ok: true }),
+    render: () =>
+      Effect.flatMap(Renderer, (renderer) =>
+        Effect.gen(function* () {
+          yield* renderer.output.stdout("prefix split-chunk-");
+          yield* renderer.output.stdout("secret-canary\n");
+          yield* renderer.output.stdout("token='open-line\n");
+          for (let line = 0; line < 135; line += 1) {
+            yield* renderer.output.stdout(`body-${line}\n`);
+          }
+          chunksBeforeRenderEnd = chunks.length;
+          yield* renderer.output.stdout("after-bound\n");
+        }),
+      ),
+  };
+  const chunks: string[] = [];
+  const captureRenderer = Renderer.of({
+    ...silentRenderer,
+    output: {
+      stdout: (chunk) =>
+        Effect.sync(() => chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))),
+      stderr: () => Effect.void,
+      document: () => Effect.void,
+    },
+  });
+
+  await Effect.runPromise(
+    pluginOwnedCommandEffect(spec, [], true).pipe(Effect.provideService(Renderer, captureRenderer)),
+  );
+
+  const output = chunks.join("");
+  expect(output).toContain("prefix [redacted]\n");
+  expect(output).not.toContain(secret);
+  expect(output).toContain("token=[redacted]\n");
+  expect(output).not.toContain("open-line");
+  expect(output).toContain("after-bound\n");
+  // The hold and suppression bounds release fail-closed before render completes.
+  expect(chunksBeforeRenderEnd).toBeGreaterThan(2);
+});
+
+test("pluginFlagDefinitions preserves numeric flag types and protects reserved format/json flags (#3223)", () => {
+  const defs = pluginFlagDefinitions({
+    flags: {
+      count: { type: "number", description: "Retry count" },
+      format: { type: "string", sensitive: true },
+      json: { type: "boolean", sensitive: true },
+    },
+  });
+  expect(defs.count?.type).toBe("number");
+  expect(defs.format?.sensitive).toBeUndefined();
+  expect(defs.json?.sensitive).toBeUndefined();
+});
+
+test("pluginOwnedCommandEffect registers sensitive flag and arg values even when flag validation fails (#3223)", async () => {
+  const secret = "plugin-effect-prevalidation-secret";
+  const spec: ExecutableCommandSpec<void, never, never> = {
+    id: "db:fail-early",
+    summary: "Fails flag validation before execution.",
+    namespace: "db",
+    bootstrap: "minimal",
+    flags: { note: { type: "string", sensitive: true } },
+    resultSchema: Schema.Void,
+    run: () => Effect.void,
+  };
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const redaction = yield* RedactionService;
+      const exit = yield* Effect.exit(pluginOwnedCommandEffect(spec, ["--note", secret, "--unknown"], false));
+      const redactor = yield* redaction.forProfile("secrets");
+      return { exit, redacted: redactor.redactString(`echo ${secret}`) };
+    }).pipe(Effect.provideService(Renderer, silentRenderer), Effect.provide(RedactionService.layer)),
+  );
+
+  expect(Exit.isFailure(result.exit)).toBe(true);
+  if (Exit.isFailure(result.exit)) {
+    expect(Cause.squash(result.exit.cause)).toMatchObject({ _tag: "UnknownCliFlagError", flag: "--unknown" });
+  }
+  expect(result.redacted).toBe("echo [redacted]");
+});
+
+test("tryPluginOwnedCommand redacts sensitive flag values on pre-command flag validation failure (#3223)", async () => {
+  const secret = "plugin-dispatch-prevalidation-secret";
+  const spec: ExecutableCommandSpec<void, never, never> = {
+    id: "db:fail-dispatch",
+    summary: "Fails CLI flag validation before running.",
+    namespace: "db",
+    bootstrap: "minimal",
+    flags: { note: { type: "string", sensitive: true } },
+    resultSchema: Schema.Void,
+    run: () => Effect.void,
+  };
+  const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+  const exitCodes: number[] = [];
+  const catalog = createPluginCommandCatalog({
+    acquireGraph: () =>
+      Effect.succeed({
+        commands: [
+          {
+            id: spec.id,
+            descriptor: { id: spec.id, summary: spec.summary ?? "" },
+            load: async () => spec,
+            pluginName: "@example/fail-dispatch",
+            source: "explicit",
+          },
+        ],
+        plugins: [],
+        globalPlugins: [],
+        certificateAuthorities: [],
+        hostContext: Context.empty(),
+      }),
+    context: {
+      ...processInvocationContext(),
+      io,
+      setExitCode: (code) => exitCodes.push(code),
+    },
+  });
+
+  const dispatched = await dispatchForTest(spec, [`--note=${secret}`, `--${secret}`], undefined, catalog, {
+    ...DEFAULT_CLI_OUTPUT_SELECTION,
+    resultFormat: "json",
+    rendererMode: "plain",
+  });
+
+  expect(dispatched).toBe(true);
+  expect(exitCodes).toEqual([2]);
+  expect(io.stdout()).not.toContain(secret);
+  expect(io.stderr()).not.toContain(secret);
+  expect(io.stdout()).toContain("[redacted]");
+});

@@ -1,15 +1,23 @@
 import { test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { InteractionService, type SelectSpec } from "@lando/sdk/services";
+import { StateStoreError } from "@lando/sdk/errors";
+import {
+  InteractionService,
+  type SelectSpec,
+  type StateBucketSpec,
+  StateStore,
+  type StateWrite,
+} from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input";
+import { templateTrustSpec } from "../../src/cli/command-specs/template-trust";
 import { createSpec } from "../../src/cli/command-specs/templates";
 import { runCli } from "../../src/cli/index";
 import { CliInvocation } from "../../src/runtime/invocation-context";
@@ -208,8 +216,21 @@ test("default reviewed index admits only pinned files and preserves source prece
                 prompts.push("destination");
                 return destination;
               }),
-            confirm: () =>
+            confirm: ({ message, default: defaultAnswer }) =>
               Effect.sync(() => {
+                assert.equal(defaultAnswer, false);
+                assert.ok(message.includes("Template: Static website (static-site@1.0.0)"));
+                assert.ok(message.includes(join(root, destination)));
+                assert.ok(message.includes(commit));
+                assert.ok(message.includes("Files (3):"));
+                for (const file of ["README.md", "index.html", "styles.css"]) {
+                  assert.ok(message.includes(`  - ${file}`));
+                }
+                assert.ok(
+                  message.includes(
+                    "save approval for future runs with this exact source revision, destination, and file plan?",
+                  ),
+                );
                 prompts.push("consent");
                 return approve;
               }),
@@ -228,7 +249,11 @@ test("default reviewed index admits only pinned files and preserves source prece
     const declined = await pick("picker-denied", false);
     assert.equal(declined._tag, "Failure");
     assert.equal((declined.failure as { _tag: string })._tag, "TemplateConsentRequiredError");
+    assert.ok(
+      (declined.failure as { remediation: string }).remediation.includes(join(root, "picker-denied")),
+    );
     await assert.rejects(access(join(root, "picker-denied")), { code: "ENOENT" });
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
     const accepted = await pick("picker-approved", true);
     assert.equal(accepted._tag, "Success");
     assert.ok("status" in accepted.success && accepted.success.status === "created");
@@ -238,6 +263,172 @@ test("default reviewed index admits only pinned files and preserves source prece
         await readFile(join(root, "picker-approved", file)),
         await readFile(join(templateRoot, "files", file)),
       );
+
+    const { receipts } = (await run(0, "templates:trust")).result;
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].locator, `${row.entries[0].locator.url}#${row.entries[0].locator.subdir}`);
+    assert.equal(receipts[0].revision, commit);
+    assert.equal(receipts[0].destination, join(root, "picker-approved"));
+    assert.equal(receipts[0].runnableDigest, row.entries[0].runnableDigest);
+    await rm(join(root, "picker-approved"), { recursive: true });
+
+    const receiptFile = join(env.LANDO_USER_CONF_ROOT, "template-consents.json");
+    const originalReceipt = await readFile(receiptFile, "utf8");
+    const { hostIo: _trustHost, ...embeddedTrust } = compiledCommandInputFromArgv("meta:templates:trust", [
+      "--revoke",
+      receipts[0].id,
+    ]);
+    const managementDenied = await Effect.runPromise(
+      templateTrustSpec
+        .run(embeddedTrust)
+        .pipe(
+          Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
+          Effect.result,
+        ),
+    );
+    assert.equal(managementDenied._tag, "Failure");
+    assert.equal((managementDenied.failure as { _tag: string })._tag, "NotImplementedError");
+    assert.equal(await readFile(receiptFile, "utf8"), originalReceipt);
+    const { hostIo: _hostIo, ...embedded } = compiledCommandInputFromArgv("apps:create", [
+      "index:static-site",
+      "picker-approved",
+      "--trust",
+    ]);
+    const unsupported = await Effect.runPromise(
+      createSpec
+        .run(embedded)
+        .pipe(
+          Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
+          Effect.result,
+        ),
+    );
+    assert.equal(unsupported._tag, "Failure");
+    assert.equal((unsupported.failure as { reason: string }).reason, "caller-not-authorized");
+    await assert.rejects(access(join(root, "picker-approved")), { code: "ENOENT" });
+
+    // Reviewed-index replay uses the interactive approval saved above, while a newer indexed revision asks again.
+    assert.equal((await run(0, "create", "index:static-site", "picker-approved")).result.consent, "stored");
+    await rm(join(root, "picker-approved"), { recursive: true });
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Different exact revision",
+    );
+    const changedRow = JSON.parse(document);
+    changedRow.entries[0].locator.commit = git("rev-parse", "HEAD");
+    await run(
+      0,
+      "create",
+      `${Bun.pathToFileURL(source).href}@${changedRow.entries[0].locator.commit}#starters/static-site`,
+      "--describe",
+    );
+    responseText = JSON.stringify(changedRow);
+    const changed = await run(1, "create", "index:static-site", "picker-approved");
+    assert.equal(changed.error.reason, "consent-required", JSON.stringify(changed.error));
+    await assert.rejects(access(join(root, "picker-approved")), { code: "ENOENT" });
+    responseText = document;
+    assert.equal((await run(0, "templates:trust", "--revoke", receipts[0].id)).result.revoked, true);
+
+    const runWithReceiptFault = (
+      destination: string,
+      fault: "read" | "write" | "publish",
+      ...approvalFlags: string[]
+    ) =>
+      Effect.runPromise(
+        createSpec
+          .run(
+            compiledCommandInputFromArgv("apps:create", [
+              input,
+              destination,
+              ...approvalFlags,
+              "--no-interactive",
+            ]),
+          )
+          .pipe(
+            Effect.updateService(StateStore, (store) => ({
+              ...store,
+              open: <A, I>(spec: StateBucketSpec<A, I>) =>
+                store.open(spec).pipe(
+                  Effect.map((bucket) => {
+                    if (spec.key !== "template-consents.json") return bucket;
+                    if (fault === "read")
+                      return {
+                        ...bucket,
+                        get: Effect.fail(
+                          new StateStoreError({
+                            reason: "io",
+                            operation: "get",
+                            remediation: "Retry after restoring the fixture receipt store.",
+                          }),
+                        ),
+                      };
+                    if (fault === "write")
+                      return {
+                        ...bucket,
+                        mutate: () =>
+                          Effect.fail(
+                            new StateStoreError({
+                              reason: "io",
+                              operation: "mutate",
+                              remediation: "Retry after restoring the fixture receipt store.",
+                            }),
+                          ),
+                      };
+                    return {
+                      ...bucket,
+                      mutate: <B, E>(update: (current: A | null) => Effect.Effect<StateWrite<A, B>, E>) =>
+                        bucket
+                          .mutate(update)
+                          .pipe(Effect.tap(() => Effect.promise(() => mkdir(join(root, destination))))),
+                    };
+                  }),
+                ),
+            })),
+            Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
+            Effect.provideService(CliInvocation, {
+              cwd: root,
+              env,
+              io: createBufferedRendererIO(),
+              setExitCode: () => undefined,
+            }),
+            Effect.result,
+          ),
+      );
+
+    const failedWrite = await runWithReceiptFault("failed-receipt", "write", "--trust", "--yes");
+    assert.equal(failedWrite._tag, "Failure");
+    assert.equal((failedWrite.failure as { _tag: string })._tag, "StateStoreError");
+    await assert.rejects(access(join(root, "failed-receipt")), { code: "ENOENT" });
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
+
+    // A new empty leaf appears after the receipt commits. Publication must refuse the changed target.
+    const failedPublication = await runWithReceiptFault("failed-publication", "publish", "--trust");
+    assert.equal(failedPublication._tag, "Failure");
+    assert.equal((failedPublication.failure as { _tag: string })._tag, "TemplateTargetError");
+    assert.deepEqual(await readdir(join(root, "failed-publication")), []);
+    const persisted = (await run(0, "templates:trust")).result.receipts;
+    assert.equal(persisted.length, 1);
+    await rmdir(join(root, "failed-publication"));
+    const retry = await run(0, "create", input, "failed-publication");
+    assert.equal(retry.result.consent, "stored");
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
+
+    const failedRead = await runWithReceiptFault("failed-read", "read");
+    assert.equal(failedRead._tag, "Failure");
+    assert.equal((failedRead.failure as { _tag: string })._tag, "StateStoreError");
+    await assert.rejects(access(join(root, "failed-read")), { code: "ENOENT" });
+    const oneTime = await runWithReceiptFault("one-time", "read", "--yes");
+    assert.equal(oneTime._tag, "Success");
+    assert.ok("consent" in oneTime.success);
+    assert.equal(oneTime.success.consent, "yes");
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
+    await rm(join(root, "one-time"), { recursive: true });
+    await rm(join(root, "failed-publication"), { recursive: true });
 
     // Listing exposes a shadow while winning bundled creation never requests an index.
     const shadow = JSON.parse(document);
@@ -293,4 +484,4 @@ test("default reviewed index admits only pinned files and preserves source prece
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-}, 60_000);
+}, 120_000);

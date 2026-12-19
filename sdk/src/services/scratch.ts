@@ -9,7 +9,13 @@ import type {
   ScratchAppNotFoundError,
   ScratchSourceUnresolvedError,
 } from "../errors/index.ts";
-import { type AbsolutePath, type AppRef, type IsolateMode, ServiceName } from "../schema/index.ts";
+import {
+  type AbsolutePath,
+  type AppRef,
+  type IsolateMode,
+  type OwnedResourcesCleanupResult,
+  ServiceName,
+} from "../schema/index.ts";
 import { exactRouteAddress, patternRouteAddress } from "../schema/route-address.ts";
 import type { ScratchForkExcludes } from "../schema/scratch-fork-excludes.ts";
 import type { ScratchSourceSummary } from "../schema/scratch-source.ts";
@@ -168,6 +174,8 @@ export interface ScratchGcReport {
   readonly candidates: ReadonlyArray<string>;
   readonly reaped: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
+  /** Volumes retained because their generation or ownership changed after enumeration. */
+  readonly skipped?: NonNullable<OwnedResourcesCleanupResult["skipped"]>;
 }
 
 export class ScratchAppService extends Context.Service<

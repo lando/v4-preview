@@ -1,34 +1,31 @@
-import { AppsGcReport, prepareAppsGc } from "@lando/engine/operations/apps-gc";
+import { type AppsGcIntent, AppsGcReport, prepareAppsGc } from "@lando/engine/operations/apps-gc";
 import type { DestroyAppOptions } from "@lando/sdk/app";
-import { MalformedCliFlagValueError } from "@lando/sdk/errors";
+import { CommandInputValidationError, MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
-import { renderAppsGcReport } from "../commands/apps-gc";
+import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
   type AppsListStatus,
   type ListServicesResult,
+  buildAppsListDocument,
   listServices,
   listServicesWithPrune,
-  renderAppsListResult,
+  renderPlainAppsListResult,
 } from "../commands/list";
 import {
   type PoweroffResult,
   PoweroffResultSchema,
+  buildPoweroffDocument,
   poweroff,
-  renderPoweroffResult,
+  renderPlainPoweroffResult,
 } from "../commands/poweroff";
+import { uiDocumentResult } from "../renderer-boundary";
 import { requireConfirmation } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import {
-  booleanFlag,
-  commandResultFormatAmong,
-  specFlagsOf,
-  stringArrayFlag,
-  stringFlag,
-} from "../spec/input-coercion";
+import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
 
 export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOptions): string => {
   const keptCopies = report.candidates.some((root) => !root.fileSyncCopiesRemovable);
@@ -66,6 +63,11 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
     `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
     ...(candidates.length === 0 ? ["(none)"] : []),
+    ...(report.orphanedDataRoots.length === 0
+      ? []
+      : [
+          `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
+        ]),
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...report.scans
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
@@ -77,20 +79,38 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
 
 export const runAppsGcCommand = Effect.fn("AppsGcCommand.run")(function* (input: unknown) {
   const flags = specFlagsOf(input);
+  const prune = booleanFlag(flags, "prune");
+  const approved = stringArrayFlag(flags, "approve");
+  if (approved.length > 0 && !prune)
+    return yield* new CommandInputValidationError({
+      target: "apps:gc",
+      field: "approve",
+      kind: "flag",
+      reason: "requires",
+      message: "apps:gc: --approve requires --prune.",
+      remediation: "Run `lando apps:gc --prune --approve <token>` with a token from `lando apps:gc`.",
+    });
   const provider = stringFlag(flags, "provider");
+  const yes = booleanFlag(flags, "yes");
   const options: DestroyAppOptions = {
     ...(provider === undefined ? {} : { providerId: ProviderId.make(provider) }),
     volumes: booleanFlag(flags, "volumes") || booleanFlag(flags, "purge"),
     purgeCaches: booleanFlag(flags, "purge-caches"),
     purgeSnapshots: booleanFlag(flags, "purge"),
-    yes: booleanFlag(flags, "yes"),
+    yes,
   };
-  const prepared = yield* prepareAppsGc(options, { prune: booleanFlag(flags, "prune") });
-  if (!booleanFlag(flags, "prune")) return prepared.report;
-  yield* requireConfirmation({
-    yes: options.yes === true,
-    message: appsGcConfirmation(prepared.report, options),
-  });
+  const intent: AppsGcIntent = {
+    prune,
+    ...(approved.length === 0 ? {} : { approved }),
+    orphansConfirmed: prune && approved.length === 0 && !yes,
+  };
+  const prepared = yield* prepareAppsGc(options, intent);
+  if (!prune) return prepared.report;
+  if (approved.length === 0)
+    yield* requireConfirmation({
+      yes,
+      message: appsGcConfirmation(prepared.report, options),
+    });
   return yield* prepared.prune;
 });
 
@@ -98,19 +118,18 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
   ...builtInMeta("apps:gc"),
   resultSchema: AppsGcReport,
   run: runAppsGcCommand,
-  render: renderAppsGcReport,
+  render: (report) => uiDocumentResult(buildAppsGcDocument(report), () => renderPlainAppsGcReport(report)),
   completion: (report) =>
     report.prune &&
-    (report.unreadableJournals.length > 0 ||
+    (report.unmatchedApprovals.length > 0 ||
+      report.unreadableJournals.length > 0 ||
+      report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
       report.roots.some(
         (root) => root.confirmed && (root.outcome === "failed" || root.outcome === "retained"),
       ))
       ? { ok: false, exitCode: 1 }
       : { ok: true, exitCode: 0 },
 };
-
-const extractListFormat = (input: unknown): "json" | "table" =>
-  commandResultFormatAmong(input, ["json", "table"], "table");
 
 const isAppsListStatus = (value: string): value is AppsListStatus =>
   (APPS_LIST_STATUSES as readonly string[]).includes(value);
@@ -163,10 +182,12 @@ export const listSpec: LandoCommandSpec<ListServicesResult> = {
     };
     return yield* prune ? listServicesWithPrune(options) : listServices(options);
   }),
-  render: (result, input, ctx) =>
-    renderAppsListResult(result, extractListFormat(input), ctx, {
-      filtered: appsListHasFiltersFromInput(input),
-    }),
+  render: (result, input) => {
+    const filtered = appsListHasFiltersFromInput(input);
+    return uiDocumentResult(buildAppsListDocument(result, { filtered }), () =>
+      renderPlainAppsListResult(result, { filtered }),
+    );
+  },
   completion: (result) =>
     (result.pruneFailures !== undefined && result.pruneFailures.length > 0) ||
     (result.inventoryFailures !== undefined && result.inventoryFailures.length > 0)
@@ -184,5 +205,6 @@ export const poweroffSpec: LandoCommandSpec<PoweroffResult> = {
       keepScratch: flags["keep-scratch"] === true,
     });
   },
-  render: (result) => renderPoweroffResult(result),
+  render: (result) =>
+    uiDocumentResult(buildPoweroffDocument(result), () => renderPlainPoweroffResult(result)),
 };

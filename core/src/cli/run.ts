@@ -6,16 +6,20 @@ import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import { ToolingInputError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
 import {
+  argDefinitionsForCommand,
+  bindCommandPositionals,
   commandRequestsPayloadStdout,
   compiledCommandInputFromArgv,
   flagDefinitionsForCommand,
   parseBuiltInCommandInput,
+  parseCommandTokens,
 } from "./command-input";
 import { installCurrentCompiledDecoders } from "./compiled-decoder-gate";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
@@ -521,10 +525,23 @@ const runCompiledCli = async (
           ...(signal === undefined ? {} : { signal }),
         });
         if (Result.isFailure(parsed)) {
+          const flagDefinitions = flagDefinitionsForCommand(entry.meta);
+          const argDefinitions = argDefinitionsForCommand(entry.meta);
+          const rawParsed = parseCommandTokens(tokens, flagDefinitions, {
+            strict: entry.meta.strict !== false,
+          });
+          const rawArgs = bindCommandPositionals(rawParsed.positionals, argDefinitions, {
+            includeEmptyMultiple: true,
+          }).args;
+          const sensitiveTokens = [
+            ...collectSensitiveInputTokens(rawParsed.flags, flagDefinitions),
+            ...collectSensitiveInputTokens(rawArgs, argDefinitions),
+          ];
           await runCompiledCommand(Effect.fail(parsed.failure), Layer.empty, () => undefined, {
             commandId: entry.id,
             selections,
             context,
+            ...(sensitiveTokens.length === 0 ? {} : { extraRedactionTokens: sensitiveTokens }),
             preCommand: true,
             usage: true,
           });

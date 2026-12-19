@@ -108,7 +108,7 @@ export type StartAppResult = typeof StartAppResult.Type;
 
 export const StopAppOutcome = Schema.Literals(["stopped", "unchanged"]).annotate({
   description:
-    "`stopped` when the operation stopped anything, or `unchanged` when there was nothing left running to stop.",
+    "`stopped` when the operation stopped a container, or `unchanged` when there was nothing left running to stop.",
 });
 export type StopAppOutcome = typeof StopAppOutcome.Type;
 

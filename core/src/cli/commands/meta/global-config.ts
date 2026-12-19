@@ -10,11 +10,19 @@ import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-p
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type LandofileShape, validationIssue } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
+import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { type EditorRunner, createDefaultEditorRunner } from "../../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../../runtime/invocation-context";
-import { renderConfigKeyDescription } from "../config-key-render";
-import { renderConfigWriteResult } from "../config-write-render";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../../renderer-boundary";
+import { presentConfigKeyDescription } from "../config-key-render";
+import { presentConfigWriteResult } from "../config-write-render";
+import { formatResolvedLandofileYaml } from "../config-yaml";
 import {
   compileGlobalConfigDocument,
   globalConfigDocument,
@@ -183,12 +191,12 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
   return { subcommand: "edit", ...outcome, filePath };
 });
 
-export const renderGlobalConfigResult = (
+export const presentGlobalConfigResult = (
   result: GlobalConfigResult,
   _format: "json" | "table" = "table",
-): string => {
+): UiDocumentResult | string => {
   void _format;
-  if (result.subcommand === "describe") return renderConfigKeyDescription(result, "Global Landofile");
+  if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
   if (result.subcommand === "get" || "path" in result) {
     const { value } = result;
     if (value === undefined) return "";
@@ -196,7 +204,7 @@ export const renderGlobalConfigResult = (
   }
   if (result.subcommand !== undefined) {
     return (
-      renderConfigWriteResult({
+      presentConfigWriteResult({
         file: result.filePath,
         subcommand: result.subcommand,
         key: "key" in result ? result.key : undefined,
@@ -210,14 +218,47 @@ export const renderGlobalConfigResult = (
     );
   }
   const services = Object.keys(result.landofile.services ?? {});
-  return [
-    `app\t${result.app}`,
-    `source\t${result.materialized ? "generated" : "not installed"}`,
-    `dist\t${result.distLandofile}`,
-    `overlay\t${result.userLandofile}`,
-    `services\t${services.length === 0 ? "(none)" : services.join(", ")}`,
-  ].join("\n");
+  const sourceLabel = result.materialized ? "generated" : "not installed";
+  const kv: UiKvItem[] = [
+    { label: "App", value: result.app },
+    { label: "Source", value: sourceLabel, tone: result.materialized ? "ok" : "skipped" },
+    { label: "Dist", value: result.distLandofile },
+    { label: "Overlay", value: result.userLandofile },
+    services.length === 0
+      ? { label: "Services", value: "(none)", muted: true }
+      : { label: "Services", value: services.join(", ") },
+  ];
+  const sections: UiSection[] = [];
+  if (result.materialized) {
+    const yaml = formatResolvedLandofileYaml(result.landofile);
+    if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
+  }
+  const serviceCount = `${services.length} ${services.length === 1 ? "service" : "services"}`;
+  return uiDocumentResult(
+    uiDocument({
+      title: "Global config",
+      tone: "info",
+      subtitle: `${result.app} · ${sourceLabel}`,
+      blocks: [uiKv(kv)],
+      ...(sections.length === 0 ? {} : { sections }),
+      footer: `${serviceCount} · ${sourceLabel}`,
+    }),
+    () =>
+      [
+        `app\t${result.app}`,
+        `source\t${sourceLabel}`,
+        `dist\t${result.distLandofile}`,
+        `overlay\t${result.userLandofile}`,
+        `services\t${services.length === 0 ? "(none)" : services.join(", ")}`,
+      ].join("\n"),
+  );
 };
+
+export const renderGlobalConfigResult = (
+  result: GlobalConfigResult,
+  format: "json" | "table" = "table",
+  ctx?: RenderContext,
+): string => renderDocumentOrText(presentGlobalConfigResult(result, format), ctx);
 
 /** Describes a global Landofile key from the Landofile schema; reads no global app state. */
 export const describeGlobalConfig = (options: Pick<GlobalConfigOptions, "key" | "path">) =>

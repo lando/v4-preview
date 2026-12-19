@@ -1,33 +1,70 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
+import {
+  type UiDocument,
+  type UiKvItem,
+  type UiListItem,
+  formatPlainUiDocument,
+  uiVerdict,
+} from "@lando/sdk/ui";
 import { Effect } from "effect";
 
 import type { DbCommandResult } from "../schemas.ts";
 
 /** Names the snapshot a restore used and the undo point an import, reset, or restore saved. */
-export const renderRecoveryHint = (result: DbCommandResult): string =>
-  [
-    ...(result.snapshotId === undefined
-      ? []
-      : [
-          `Restored snapshot ${result.snapshotId}${result.restoredSeries === undefined ? "" : ` (data series ${result.restoredSeries})`}.`,
-          ...(result.databaseLeftStopped === true ? ["The database was left stopped."] : []),
-        ]),
-    ...(result.recoverySnapshotId === undefined
-      ? []
-      : result.undoPrerequisite === undefined
-        ? [
-            `Saved recovery snapshot ${result.recoverySnapshotId}. To undo, run: lando db:restore ${result.recoverySnapshotId} --service ${result.service} --yes`,
-          ]
-        : [
-            `Saved recovery snapshot ${result.recoverySnapshotId}. Its data series is unverified. Before undoing this restore, independently verify the snapshot's data series and pin that series in the Landofile.`,
-          ]),
-    ...(result.nextStep === undefined ? [] : [result.nextStep]),
-  ].join("\n");
+export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument | undefined => {
+  if (
+    result.snapshotId === undefined &&
+    result.recoverySnapshotId === undefined &&
+    result.nextStep === undefined
+  ) {
+    return undefined;
+  }
+  const kv: UiKvItem[] = [{ label: "Service", value: result.service }];
+  if (result.recoverySnapshotId !== undefined) {
+    kv.push({ label: "Recovery snapshot", value: result.recoverySnapshotId });
+  }
+  const notes: UiListItem[] = [];
+  if (result.snapshotId !== undefined && result.databaseLeftStopped === true) {
+    notes.push({ text: "The database was left stopped.", tone: "warn" });
+  }
+  if (result.recoverySnapshotId !== undefined && result.undoPrerequisite !== undefined) {
+    notes.push({
+      text: "Its data series is unverified. Before undoing this restore, independently verify the snapshot's data series and pin that series in the Landofile.",
+      tone: "warn",
+    });
+  }
+  if (result.nextStep !== undefined) {
+    notes.push(result.nextStep);
+  }
+  const nextSteps =
+    result.recoverySnapshotId !== undefined && result.undoPrerequisite === undefined
+      ? [`lando db:restore ${result.recoverySnapshotId} --service ${result.service} --yes`]
+      : [];
+  const title =
+    result.snapshotId !== undefined
+      ? `Restored snapshot ${result.snapshotId}`
+      : result.recoverySnapshotId !== undefined
+        ? `Saved recovery snapshot ${result.recoverySnapshotId}`
+        : `Database updated · ${result.service}`;
+  return uiVerdict({
+    title,
+    tone: result.undoPrerequisite !== undefined || result.databaseLeftStopped === true ? "warn" : "ok",
+    ...(result.restoredSeries === undefined ? {} : { subtitle: `data series ${result.restoredSeries}` }),
+    kv,
+    ...(notes.length === 0 ? {} : { notes }),
+    ...(nextSteps.length === 0 ? {} : { nextSteps }),
+  });
+};
+
+export const renderRecoveryHint = (result: DbCommandResult): string => {
+  const doc = buildRecoveryHintDocument(result);
+  return doc === undefined ? "" : formatPlainUiDocument(doc);
+};
 
 export const render: NonNullable<ExecutableCommandSpec<DbCommandResult>["render"]> = ({ result }) => {
-  const text = renderRecoveryHint(result);
-  return text === ""
+  const doc = buildRecoveryHintDocument(result);
+  return doc === undefined
     ? Effect.void
-    : Renderer.pipe(Effect.flatMap((renderer) => renderer.output.stdout(`${text}\n`)));
+    : Renderer.pipe(Effect.flatMap((renderer) => renderer.output.document(doc)));
 };

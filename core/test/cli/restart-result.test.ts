@@ -6,6 +6,7 @@ import { PortNumber, type ServiceRoute } from "@lando/sdk/schema";
 import { buildRestartSummary, renderRestartAppResult } from "../../src/cli/commands/restart.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { connections, routeRow } from "./connection-fixtures";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 const pending: ServiceRoute = {
   hostMatch: "exact",
@@ -78,21 +79,24 @@ const plainLine =
   "restarted: connection-demo - web (running) Host: https://demo.lndo.site/api, http://demo.lndo.site/api, demo.lndo.site/pending → 3000/tcp [https; pending · not published; inactive] App Network: http://web:3000; database (stopped) Host: postgresql://lando@localhost:5432/appdb [inactive] App Network: postgresql://lando@database:5432/appdb [inactive]; 你好-worker (unknown) Host: http://localhost:4000 [unknown] App Network: http://你好-worker:4000 [unknown]; migrate (completed) no endpoints";
 
 describe("restart result rendering", () => {
-  test("groups each service with both scopes under the quiet Restarted summary", () => {
+  test("groups each service with both scopes under the open-right Restarted rail", () => {
     const output = renderRestartAppResult(result, decorated(80));
     const visible = stripAnsi(output);
-    expect(visible.startsWith("\nRestarted\n  connection-demo ")).toBe(true);
-    expect(visible).not.toMatch(/[╭╮╰╯├┤│─]/u);
-    expect(visible).toContain("Services\n  web  running\n    Host        : https://demo.lndo.site/api, ");
-    expect(visible).toContain("\n    App Network : http://web:3000\n");
-    expect(visible).toContain(
-      "\n  [SKIP] database  stopped\n    Host        : postgresql://lando@localhost:5432/appdb [inactive]\n",
-    );
-    expect(visible).toContain(
-      "\n  migrate  completed\n    Host        : not published\n    App Network : -\n",
-    );
-    expect(visible).toContain("\nNext\n  lando info\n");
-    expect(visible.trimEnd().endsWith("\n1 service ready; 1 completed; 1 stopped; 1 unknown")).toBe(true);
+    expect(visible.startsWith("\n╭─ Restarted")).toBe(true);
+    expect(visible).not.toMatch(/[╮╯┤]/u);
+    expect(visible).not.toMatch(/\[(OK|WARN|FAIL|SKIP|INFO)\]/u);
+    expect(visible).toContain("├─ Services");
+    expect(visible).toContain("│ ✓ web  running");
+    expect(visible).toContain("Host        : https://demo.lndo.site/api, ");
+    expect(visible).toContain("App Network : http://web:3000");
+    expect(visible).toContain("│ – database  stopped");
+    expect(visible).toContain("Host        : postgresql://lando@localhost:5432/appdb [inactive]");
+    expect(visible).toContain("│ ✓ migrate  completed");
+    expect(visible).toContain("Host        : not published");
+    expect(visible).toContain("App Network : -");
+    expect(visible).toContain("├─ next");
+    expect(visible).toContain("│ lando info");
+    expect(visible.trimEnd()).toContain("╰─ 1 service ready; 1 completed; 1 stopped; 1 unknown");
     for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(80);
   });
 
@@ -109,12 +113,12 @@ describe("restart result rendering", () => {
   test("keeps service rows and field labels whole in a 36-column terminal", () => {
     const lines = stripAnsi(renderRestartAppResult(result, decorated(36))).split("\n");
     for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(36);
-    expect(lines).toContain("  web  running");
-    expect(lines).toContain("  [SKIP] database  stopped");
-    expect(lines).toContain("  [INFO] 你好-worker  unknown");
-    expect(lines).toContain("  migrate  completed");
+    expect(lines.some((line) => line.includes("✓ web") && line.includes("running"))).toBe(true);
+    expect(lines.some((line) => line.includes("– database") && line.includes("stopped"))).toBe(true);
+    expect(lines.some((line) => line.includes("· 你好-worker") && line.includes("unknown"))).toBe(true);
+    expect(lines.some((line) => line.includes("✓ migrate") && line.includes("completed"))).toBe(true);
     const fieldLabels = lines.flatMap((line) => {
-      const match = /^ {4}(\S.*?) :/u.exec(line);
+      const match = /^│ {3}(\S.*?) :/u.exec(line);
       return match?.[1] === undefined ? [] : [match[1].trimEnd()];
     });
     expect(new Set(fieldLabels)).toEqual(new Set(["Host", "App Network"]));
@@ -128,8 +132,8 @@ describe("restart result rendering", () => {
     expect(summary.tone).toBe("warn");
     expect(summary.footer).toBe("1 service ready; 1 completed; 1 stopped; 1 unknown");
     expect(summary.nextCommands).toEqual(["info", "logs", "exec"]);
-    expect(summary.sections.map((section) => section.title)).toEqual(["Services"]);
-    expect(summary.sections[0]?.rows.map((row) => [row.label, row.tone])).toEqual([
+    expect(docSections(summary).map((section) => section.title)).toEqual(["Services"]);
+    expect(sectionRows(docSections(summary)[0]).map((row) => [row.label, row.tone])).toEqual([
       ["web", "ok"],
       ["database", "skipped"],
       ["你好-worker", "info"],
@@ -140,8 +144,9 @@ describe("restart result rendering", () => {
   test("reports an empty restart without inventing a service", () => {
     const summary = buildRestartSummary({ app: "empty", servicesStarted: [] });
     expect(summary.tone).toBe("info");
-    expect(summary.sections[0]?.rows).toEqual([]);
-    expect(summary.sections[0]?.notes).toHaveLength(1);
+    expect(sectionRows(docSections(summary)[0])).toEqual([]);
+    const block = docSections(summary)[0]?.blocks[0];
+    expect(block?._tag === "rows" ? block.empty : undefined).toBe("No services were restarted.");
   });
 
   test.each([

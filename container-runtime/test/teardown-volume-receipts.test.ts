@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { AbsolutePath, AppId, ProviderId, type VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
+import { VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { makeOwnedResourcesCleanup } from "../src/resource-cleanup.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
-import { GLOBAL_CACHE_OWNER } from "../src/volume-ownership.ts";
 
 const root = AbsolutePath.make("/apps/receipts");
 const providerId = ProviderId.make("test");
@@ -18,34 +18,47 @@ const labels = {
   ...volumeCreationLabels({ root, provider: providerId, id: appId, extensions: {} }, data),
   [VOLUME_INSTANCE_LABEL]: "current-generation",
 };
+const key = JSON.stringify(["endpoint:test-daemon", data.name]);
 
-const cache = { name: "npm-cache", kind: "cache", scope: "global" } as const;
+const recordingReceipts = () => {
+  const settledGone: VolumeIdentity[] = [];
+  const settledAbsent: Array<{
+    readonly coordinationKey: string;
+    readonly nativeName: string;
+    readonly ownerRoot: AbsolutePath;
+  }> = [];
+  const service = VolumeReceipts.of({
+    settleGone: (identity) =>
+      Effect.sync(() => {
+        settledGone.push(identity);
+      }),
+    settleAbsent: (volume) =>
+      Effect.sync(() => {
+        settledAbsent.push(volume);
+      }),
+  });
+  return { service, settledGone, settledAbsent };
+};
 
 const destroyVolumes = (input: {
-  readonly volumePresent: boolean;
-  readonly receiptGeneration: string;
-  readonly store?: typeof data | typeof cache;
-  readonly corruptReceipt?: boolean;
+  readonly inspect: (call: number) => Readonly<Record<string, string>> | undefined;
+  readonly delete?: () => { readonly status: number; readonly body: string };
+  readonly store?: {
+    readonly name: string;
+    readonly kind: "data" | "cache";
+    readonly scope: "app" | "global";
+  };
+  readonly receipts?: ReturnType<typeof recordingReceipts>;
+  readonly failSettle?: "info" | "get";
 }) =>
   Effect.gen(function* () {
     const store = input.store ?? data;
     const shared = store.scope === "global";
-    const key = JSON.stringify(["endpoint:test-daemon", store.name]);
     const state = makeTestStateStore();
-    yield* volumeInitialization(state.service, {
-      coordinationKey: key,
-      nativeName: store.name,
-      generation: input.receiptGeneration,
-      ownerRoot: shared ? GLOBAL_CACHE_OWNER : root,
-      origin: "created",
-    }).pipe(Effect.flatMap((api) => api.recordCreation));
-    if (input.corruptReceipt === true)
-      for (const file of state.snapshot().keys())
-        if (file.includes("volume-initialization")) yield* state.writeRaw(AbsolutePath.make(file), "{");
-    let present = input.volumePresent;
+    let inspections = 0;
     const cleanup = makeOwnedResourcesCleanup({
       ctx: { providerId, remediation: "Retry cleanup.", env: {} },
-      endpointNamespace: "test-daemon",
+      ...(input.failSettle === "info" ? {} : { endpointNamespace: "test-daemon" }),
       store: {
         ...makeResourceOwnershipStore(providerId),
         loadOwned: () =>
@@ -65,60 +78,164 @@ const destroyVolumes = (input: {
         retire: () => Effect.void,
       },
       api: {
-        request: ({ method }) =>
-          Effect.sync(() => {
-            if (!present) return { status: 404, body: "" };
-            if (method === "GET")
-              return { status: 200, body: JSON.stringify({ Name: data.name, Labels: labels }) };
-            present = false;
-            return { status: 204, body: "" };
+        request: ({ method, path }) =>
+          Effect.suspend(() => {
+            if (input.failSettle === "info" && method === "GET" && path === "/info")
+              return Effect.fail(
+                new ProviderUnavailableError({
+                  providerId,
+                  operation: "observeVolume",
+                  message: "engine info failed",
+                  remediation: "Retry cleanup.",
+                }),
+              );
+            if (method === "GET" && path.startsWith("/containers/json?"))
+              return Effect.succeed({ status: 200, body: "[]" });
+            if (path.startsWith("/volumes/")) {
+              if (method === "GET") {
+                inspections += 1;
+                if (input.failSettle === "get" && inspections === 2)
+                  return Effect.fail(
+                    new ProviderUnavailableError({
+                      providerId,
+                      operation: "observeVolume",
+                      message: "engine volume inspect failed",
+                      remediation: "Retry cleanup.",
+                    }),
+                  );
+                const observed = input.inspect(inspections);
+                return Effect.succeed(
+                  observed === undefined
+                    ? { status: 404, body: "" }
+                    : { status: 200, body: JSON.stringify({ Name: store.name, Labels: observed }) },
+                );
+              }
+              return Effect.succeed(input.delete?.() ?? { status: 204, body: "" });
+            }
+            return Effect.succeed({ status: 404, body: "" });
           }),
       },
     });
-    const result = yield* cleanup(root, { volumes: true, purgeCaches: shared }).pipe(
-      Effect.provide(state.layer),
-    );
-    if (input.corruptReceipt === true) return { result, remaining: null };
-    return { result, remaining: yield* readVolumeInitialization(state.service, key) };
+    const effect = cleanup(root, { volumes: true, purgeCaches: shared }).pipe(Effect.provide(state.layer));
+    const result = yield* input.receipts === undefined
+      ? effect
+      : effect.pipe(Effect.provideService(VolumeReceipts, input.receipts.service));
+    return { result, key };
   });
 
-test.each([
-  {
-    name: "removes the receipt of the generation it deleted",
-    volumePresent: true,
-    receiptGeneration: "current-generation",
-    kept: false,
-  },
-  {
-    name: "removes the leftover receipt of a volume that is already gone",
-    volumePresent: false,
-    receiptGeneration: "older-generation",
-    kept: false,
-  },
-  {
-    name: "keeps the receipt of another generation",
-    volumePresent: true,
-    receiptGeneration: "older-generation",
-    kept: true,
-  },
-])("volume teardown $name", async ({ volumePresent, receiptGeneration, kept }) => {
-  const { remaining } = await Effect.runPromise(destroyVolumes({ volumePresent, receiptGeneration }));
+test("removing a volume retires its exact candidate generation", async () => {
+  const receipts = recordingReceipts();
+  const { result } = await Effect.runPromise(destroyVolumes({ inspect: () => labels, receipts }));
 
-  expect(remaining?.identity.generation).toBe(kept ? receiptGeneration : undefined);
+  expect(result.volumesRemoved).toEqual({ data: 1, cache: 0 });
+  expect(receipts.settledGone).toEqual([
+    {
+      coordinationKey: key,
+      nativeName: data.name,
+      generation: "current-generation",
+      ownerRoot: root,
+      origin: "created",
+    },
+  ]);
+  expect(receipts.settledAbsent).toEqual([]);
 });
 
-test("volume teardown keeps its removal results when the receipt cannot be retired", async () => {
+test("a delete that answers not-found retires its exact candidate generation", async () => {
+  const receipts = recordingReceipts();
   const { result } = await Effect.runPromise(
-    destroyVolumes({ volumePresent: true, receiptGeneration: "current-generation", corruptReceipt: true }),
+    destroyVolumes({
+      inspect: () => labels,
+      delete: () => ({ status: 404, body: "" }),
+      receipts,
+    }),
   );
 
-  expect(result).toMatchObject({ volumesRemoved: { data: 1 } });
+  expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+  expect(receipts.settledGone).toEqual([
+    {
+      coordinationKey: key,
+      nativeName: data.name,
+      generation: "current-generation",
+      ownerRoot: root,
+      origin: "created",
+    },
+  ]);
 });
 
-test("an absent shared cache keeps its receipt for the apps that still share it", async () => {
-  const { remaining } = await Effect.runPromise(
-    destroyVolumes({ volumePresent: false, receiptGeneration: "shared-generation", store: cache }),
+test("an absent volume retires through settleAbsent with its key, name, and owner root", async () => {
+  const receipts = recordingReceipts();
+  const { result } = await Effect.runPromise(destroyVolumes({ inspect: () => undefined, receipts }));
+
+  expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+  expect(receipts.settledGone).toEqual([]);
+  expect(receipts.settledAbsent).toEqual([{ coordinationKey: key, nativeName: data.name, ownerRoot: root }]);
+});
+
+test.each(["info", "get"] as const)(
+  "a failed absent-volume receipt settlement (%s) does not fail cleanup",
+  async (failSettle) => {
+    const receipts = recordingReceipts();
+    const { result } = await Effect.runPromise(
+      destroyVolumes({ inspect: () => undefined, receipts, failSettle }),
+    );
+    expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+    expect(result.skipped ?? []).toEqual([]);
+    expect(receipts.settledGone).toEqual([]);
+    expect(receipts.settledAbsent).toEqual([]);
+  },
+);
+
+test("a volume changed after enumeration is skipped without settling its receipt", async () => {
+  const receipts = recordingReceipts();
+  const { result } = await Effect.runPromise(
+    destroyVolumes({
+      inspect: (call) =>
+        call === 1 ? labels : { ...labels, [VOLUME_INSTANCE_LABEL]: "replacement-generation" },
+      receipts,
+    }),
   );
 
-  expect(remaining?.identity.generation).toBe("shared-generation");
+  expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+  expect(result.skipped).toEqual([
+    { appId, resource: data.name, reason: "volume changed after enumeration" },
+  ]);
+  expect(receipts.settledGone).toEqual([]);
+});
+
+test("a volume held at delete fails teardown without settling its receipt", async () => {
+  const receipts = recordingReceipts();
+  const exit = await Effect.runPromise(
+    Effect.exit(
+      destroyVolumes({
+        inspect: () => labels,
+        delete: () => ({ status: 409, body: "volume is in use" }),
+        receipts,
+      }),
+    ),
+  );
+
+  expect(Exit.isFailure(exit)).toBe(true);
+  expect(receipts.settledGone).toEqual([]);
+});
+
+test("removal succeeds when no receipt port is in context", async () => {
+  const { result } = await Effect.runPromise(destroyVolumes({ inspect: () => labels }));
+
+  expect(result.volumesRemoved).toEqual({ data: 1, cache: 0 });
+});
+
+test("an absent shared cache leaves its receipt to the class owner", async () => {
+  const receipts = recordingReceipts();
+  const cache = { name: "npm-cache", kind: "cache", scope: "global" } as const;
+  const { result } = await Effect.runPromise(
+    destroyVolumes({
+      inspect: () => undefined,
+      store: cache,
+      receipts,
+    }),
+  );
+
+  expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+  expect(receipts.settledGone).toEqual([]);
+  expect(receipts.settledAbsent).toEqual([]);
 });

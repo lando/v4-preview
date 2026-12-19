@@ -257,9 +257,39 @@ Data you keep by leaving off
 `--volumes` is listed in the result. A failed root doesn't prevent the others from
 being cleaned up, but makes the command exit nonzero.
 
+If a Lando data root was deleted without uninstalling or destroying its apps, the
+containers and networks still labeled for that root are reported as orphaned data
+roots. The deleted root and the root running the command must share one local
+engine; a managed installation has its own engine under each data root. A data
+root counts as orphaned only when it is gone on a local engine endpoint, its
+runtime is running, and the filesystem ownership shows the missing path belonged to
+your user. Rows that cannot meet those conditions are skipped or stay unknown;
+`--format=json` reports each skipped provider in `result.orphanScans`.
+
+Each `orphanedDataRoots` row names the data root, its provider and engine endpoint,
+its containers and networks, and an approval token with the matching
+`lando apps:gc --prune --approve <token>` command. `lando doctor` reports the same
+command for each row. `--yes` confirms missing app roots only and never removes an
+orphaned data root. `lando apps:gc --prune` includes the listed orphan rows in its
+interactive confirmation and removes the approved ones after you accept. To remove
+one row without a prompt, pass its token with `--approve <token>`; repeat the flag
+for more rows. Without `--yes`, `--approve` leaves missing app roots untouched.
+
+An approved container is stopped and removed together with its anonymous volumes.
+Named volumes are never removed for an orphaned data root. Lando cannot tell a
+deleted data root from one on an unmounted disk or one that belongs to another WSL
+distro, container, or machine sharing this engine, which is why each row needs the
+prompt or its own token. Lando rechecks each approved row before removal. A root
+that exists again is kept and reported as retained. A container or network that
+changed while its root is still missing is also kept, reported as failed, and
+makes the command exit nonzero. If the fresh listing no longer matches the row's
+approval token, Lando removes nothing for that row and reports it retained so you
+can review the new evidence with `lando apps:gc`.
+
 ```sh
 lando apps:gc
 lando apps:gc --prune --volumes
+lando apps:gc --prune --approve <token>
 ```
 
 `lando doctor` points missing-folder findings at this command. To clean up just
@@ -274,7 +304,7 @@ lando destroy --root <path> --volumes
 
 `poweroff` reaches beyond this app. Run it only when you mean to stop every app. It stops each app at its recorded root through the same lifecycle as `lando stop`, skips apps whose containers have already exited, and keeps a stopped app's named volumes. `--keep-global` leaves shared host services such as the proxy up. `--keep-scratch` leaves scratch apps up. Either keep flag also leaves the managed runtime service running. If one app fails, the others still stop and the command reports every failure; the global app and runtime stay available for recovery. The next `lando start` brings back the global services that app uses, including Traefik and the SSH agent sidecar.
 
-When the managed runtime is positively identified as idle, `lando stop` finishes the app's host-side cleanup without starting it and reports that the runtime is idle and nothing was running. Its `:host` event steps still run; steps that would run in a service container are skipped with a notice. `lando destroy` starts or repairs the managed runtime holding the app's resources before checking and removing them, including when status is unknown after a crash, `wsl --terminate`, or an upgrade. `lando destroy --root` and `lando apps:gc --prune` prepare it the same way. If preparation fails, cleanup reports that error. Normal data-retention rules still apply.
+When the managed runtime is positively identified as idle, `lando stop` finishes the app's host-side cleanup without starting it and reports `unchanged`, with the runtime idle and nothing running. Its `:host` event steps still run; steps that would run in a service container are skipped with a notice. `lando destroy` starts or repairs the managed runtime holding the app's resources before checking and removing them, including when status is unknown after a crash, `wsl --terminate`, or an upgrade. `lando destroy --root` and `lando apps:gc --prune` prepare it the same way. If preparation fails, cleanup reports that error. Normal data-retention rules still apply.
 
 On macOS and Windows, an absent API and a managed machine inspected as stopped establish idle. On Linux and WSL, Lando's shutdown receipt establishes idle after a quiescent `poweroff` or when it comes from an earlier boot, provided the API is absent and no managed processes match. Each runtime launch invalidates that evidence first. Without valid receipt evidence, `lando list` reports `unknown` and stop fails closed; process observations alone cannot prove workloads stopped. Observation and stop never launch the runtime.
 

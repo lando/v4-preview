@@ -90,7 +90,7 @@ export type PlatformReadinessCell = {
   readonly bundleKey: string;
   readonly bundleMode: "current-commit" | "published" | "none";
   readonly cadence: "evidence";
-  readonly runsOn: string | readonly string[];
+  readonly runsOn: string;
 };
 
 export const PLATFORM_READINESS_CELLS: ReadonlyArray<PlatformReadinessCell> = [
@@ -109,37 +109,5 @@ export const PLATFORM_READINESS_CELLS: ReadonlyArray<PlatformReadinessCell> = [
     bundleMode: "current-commit",
     cadence: "evidence",
     runsOn: "ubuntu-24.04-arm",
-  },
-  {
-    id: "darwin-arm64",
-    provider: "lando",
-    bundleKey: "darwin-arm64",
-    bundleMode: "published",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "macOS", "ARM64"],
-  },
-  {
-    id: "darwin-x64",
-    provider: "docker",
-    bundleKey: "none",
-    bundleMode: "none",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "macOS", "X64"],
-  },
-  {
-    id: "windows-x64",
-    provider: "lando",
-    bundleKey: "win32-x64",
-    bundleMode: "current-commit",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "Windows", "X64"],
-  },
-  {
-    id: "windows-arm64",
-    provider: "lando",
-    bundleKey: "win32-arm64",
-    bundleMode: "current-commit",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "Windows", "ARM64"],
   },
 ] as const satisfies ReadonlyArray<PlatformReadinessCell>;

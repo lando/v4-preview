@@ -23,6 +23,7 @@ import {
 } from "@lando/sdk/schema";
 import { AppPlanner, PathsService, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
@@ -225,6 +226,100 @@ test("reports a volume something else removed after the locked inventory as gone
     removed: [],
     skipped: [{ store: queueStore, scope: "service", reason: "gone" }],
   });
+});
+
+test("a volume removed after the locked inventory retires its receipt and reports gone", async () => {
+  const provider = resetProvider();
+  let raced = false;
+  const f = pruneFixture({
+    provider,
+    wanted: without(queueStore),
+    harness: {
+      locateVolume: (ref, options) =>
+        raced || options?.metadataOnly === true || ref.store !== queueStore
+          ? provider.locateVolume(ref, options)
+          : provider.locateVolume(ref).pipe(
+              Effect.tap(({ identity }) => {
+                raced = true;
+                return identity === undefined ? Effect.void : provider.removeVolume(ref, identity.generation);
+              }),
+              Effect.andThen(provider.locateVolume(ref, options)),
+            ),
+    },
+  });
+  await f.seedUnheld();
+  const located = await Effect.runPromise(provider.locateVolume(volume(queueStore)));
+  const identity = located.identity;
+  if (identity === undefined) throw new Error("Expected the seeded queue volume identity.");
+  const readReceipt = () =>
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      return yield* readVolumeInitialization(store, identity.coordinationKey);
+    }).pipe(Effect.provide(f.layer));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      const initialization = yield* volumeInitialization(store, identity);
+      yield* initialization.recordCreation;
+    }).pipe(Effect.provide(f.layer)),
+  );
+  expect(await Effect.runPromise(readReceipt())).not.toBeNull();
+
+  expect(await Effect.runPromise(f.prune())).toEqual({
+    app: desired.name,
+    containersRemoved: [],
+    removed: [],
+    skipped: [{ store: queueStore, scope: "service", reason: "gone" }],
+  });
+  expect(await Effect.runPromise(readReceipt())).toBeNull();
+});
+
+test("a delete that answers absent after the locked recheck retires the receipt and is not unconfirmed", async () => {
+  const provider = resetProvider();
+  const failure = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "removeVolume",
+    message: "Connection dropped.",
+    remediation: "Reconnect.",
+  });
+  const f = pruneFixture({
+    provider,
+    wanted: without(dbStore, queueStore, webStore),
+    harness: {
+      providerOverrides: {
+        removeVolume: (ref, generation) =>
+          ref.store === queueStore
+            ? Effect.succeed({ outcome: "absent" as const })
+            : ref.store === webStore
+              ? Effect.fail(failure)
+              : provider.removeVolume(ref, generation),
+      },
+    },
+  });
+  await f.seedUnheld();
+  const located = await Effect.runPromise(provider.locateVolume(volume(queueStore)));
+  const identity = located.identity;
+  if (identity === undefined) throw new Error("Expected the seeded queue volume identity.");
+  const readReceipt = () =>
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      return yield* readVolumeInitialization(store, identity.coordinationKey);
+    }).pipe(Effect.provide(f.layer));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      const initialization = yield* volumeInitialization(store, identity);
+      yield* initialization.recordCreation;
+    }).pipe(Effect.provide(f.layer)),
+  );
+
+  const exit = await Effect.runPromiseExit(f.prune());
+  if (!Exit.isFailure(exit)) throw new TypeError("Expected the later delete to fail.");
+  expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+    error: failure,
+    failureContext: { storagePruned: [dbStore], storagePruneUnconfirmed: [webStore] },
+  });
+  expect(await Effect.runPromise(readReceipt())).toBeNull();
 });
 
 test("a holder found at the recheck that is this app's container beside a live helper is held by the app", async () => {
@@ -669,7 +764,7 @@ test.each(["interactive preview", "execution"] as const)(
   },
 );
 
-test("an owner that stays idle after preparation fails with a prune retry", async () => {
+test("an owner that stays idle after preparation fails with command-neutral remediation", async () => {
   const provider = resetProvider();
   const owner: RuntimeProviderShape = {
     ...provider,
@@ -684,9 +779,10 @@ test("an owner that stays idle after preparation fails with a prune retry", asyn
   });
   await f.seedUnheld();
   const before = await f.generation(queueStore);
-  expect(await Effect.runPromise(Effect.flip(f.prune()))).toMatchObject({
+  const failure = await Effect.runPromise(Effect.flip(f.prune()));
+  expect(failure).toMatchObject({
     _tag: "ProviderUnavailableError",
-    remediation: expect.stringContaining("retry storage:prune"),
+    remediation: expect.stringContaining("run the same command again"),
   });
   expect(await f.generation(queueStore)).toBe(before);
 });

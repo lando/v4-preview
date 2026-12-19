@@ -8,14 +8,16 @@ tags: [docs, cli, template, git]
 
 # Create project files from a template
 
-`lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires your approval each time.
+`lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires approval for the exact source and destination.
 
 Run `lando create` in a terminal to choose a bundled or reviewed Git template and enter a path to a new or empty folder. If you choose a reviewed Git template, Lando asks for approval before writing files.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
 In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
 Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
-For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation to approve writing to a new or empty folder.
+For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, or `--trust` to save approval for the exact source revision, runnable digest, destination, and planned files.
+An accepted terminal confirmation also saves that approval. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.
+If the destination changes after approval, Lando refuses to publish and keeps the saved approval so you can retry the same plan at the same missing or empty destination.
 The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
@@ -83,6 +85,8 @@ An additive merge into the same output keeps its mode. Files without a matching 
 
 If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
 
+A merge path that names an undeclared answer fails validation even if its files step is disabled. If the error names `Merge 1 path`, check the path on the first entry under `merges` for a misspelled answer or value.
+
 ### Ask for a multiline answer
 
 Use `type: editor` in a local or bundled template when an answer is easier to write across several lines:
@@ -129,6 +133,14 @@ If `lando create ./starter my-site` reports that Lando recorded a pending file u
         <Verify file="local-template/my-site/README.md" expect={{ regex: "Run the browser tests" }} />
       </Step>
     </Hidden>
+  </Scenario>
+  <Scenario id="invalid-merge-path" render={false} reason="Reject invalid merge paths even in disabled files steps">
+    <Step name="reject">
+      <UseFixture name="invalid-merge-path" />
+      <Verify command="lando create ./starter --describe --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
+      <Verify command="lando templates:validate ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
+      <Verify command="lando create ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
+    </Step>
   </Scenario>
   <Scenario id="create-help" render>
     <Step name="inspect-create-options">
@@ -514,7 +526,15 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 ls -a demo
 ```
 
-`--yes` uses defaults for unanswered questions and approves this run. Without it, Lando asks for confirmation in a terminal. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless you also pass `--yes` or `--trust`. `--trust` approves this run but doesn't select defaults in an interactive session. Lando doesn't save approval for later runs.
+`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, or a matching saved approval, Lando shows the planned files, asks for confirmation in a terminal (defaulting to no), and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes` or `--trust`.
+
+`--trust` approves without selecting defaults in an interactive session and saves approval for that exact source revision, runnable digest, destination, and file plan. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
+
+```sh
+lando templates:trust
+lando templates:trust --revoke <receipt-id>
+lando templates:trust --revoke-all
+```
 
 Omit `demo` to use the template's `id` as the directory name. Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. If a write fails partway through, check the directory for files already created before retrying.
 

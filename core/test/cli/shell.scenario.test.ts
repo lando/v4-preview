@@ -136,7 +136,7 @@ const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimePro
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Effect.die("not used") as never,
     exportArtifact: () => Effect.die("not used") as never,

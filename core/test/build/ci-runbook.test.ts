@@ -244,14 +244,15 @@ describe("ci runbook", () => {
     const runbook = await readText(runbookPath);
 
     // When: platform-readiness pins are located.
-    // Then: the runbook names the cells, virt labels, doctor, arm runner, docker fallback, and Hyper-V.
+    // Then: the runbook names the Linux cells, doctor, arm runner, and deferred macOS/Windows coverage.
     expect(runbook).toContain("platform-readiness");
-    expect(runbook).toContain("lando-virt");
+    expect(runbook).toContain("Linux x64 and Linux arm64 only");
     expect(runbook).toContain("scripts/platform-readiness-doctor.ts");
     expect(runbook).toContain("ubuntu-24.04-arm");
     expect(runbook).toContain("--provider=docker");
-    expect(runbook).toContain("Hyper-V");
     expect(runbook).toContain("source-build prerequisites");
+    expect(runbook).toContain("deferred until those runners exist");
+    expect(runbook).not.toContain("lando-virt");
   });
 
   test("documents Drupal journey", async () => {
@@ -264,8 +265,9 @@ describe("ci runbook", () => {
     expect(runbook).toContain("scripts/drupal-journey.ts");
     expect(runbook).toContain("lando info");
     expect(runbook).toContain("destroy -y");
-    expect(runbook).toContain("lando-virt");
+    expect(runbook).toContain("Linux x64 and Linux arm64 only");
     expect(runbook).toContain("--provider=docker");
+    expect(runbook).not.toContain("lando-virt");
   });
 
   test("documents Rails journey", async () => {
@@ -280,7 +282,8 @@ describe("ci runbook", () => {
     expect(runbook).toContain("lando rails");
     expect(runbook).toContain("lando bundle");
     expect(runbook).toContain("destroy -y");
-    expect(runbook).toContain("lando-virt");
+    expect(runbook).toContain("Linux x64 and Linux arm64 only");
     expect(runbook).toContain("--provider=docker");
+    expect(runbook).not.toContain("lando-virt");
   });
 });

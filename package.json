@@ -83,6 +83,7 @@
     "docs:preview": "bun run --filter='@lando/docs' preview",
     "docs:check": "bun run --filter='@lando/docs' check",
     "docs:test": "bun run test:selection docs",
+    "preview:ui": "bun run scripts/preview-ui.ts",
     "dev:guides": "bun run scripts/dev-guides.ts",
     "lint:guides": "bun run scripts/lint-guides.ts",
     "check:boundaries": "bun run scripts/check-boundaries.ts --all",

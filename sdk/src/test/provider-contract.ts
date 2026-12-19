@@ -7,6 +7,7 @@ import { mapFailures } from "../command-result/failure.ts";
 
 import {
   AbsolutePath,
+  AppId,
   type AppPlan,
   type BringDownOutcome,
   ComposePreservedPathKey,
@@ -16,10 +17,11 @@ import {
   PortablePath,
   ProviderCapabilities,
   ProviderId,
+  type VolumeIdentity,
   type VolumeRef,
   planDataId,
 } from "../schema/index.ts";
-import type { RuntimeProviderShape } from "../services/index.ts";
+import { type RuntimeProviderShape, VolumeReceipts } from "../services/index.ts";
 import { ProviderStatus } from "../services/provider.ts";
 import {
   type ContractFailure,
@@ -147,6 +149,14 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(
     provider.capabilities.appNetworkAttach !== true || typeof provider.reconcileAppNetworks === "function",
     "appNetworkAttach requires reconcileAppNetworks",
+    provider.capabilities,
+  );
+  const hasDataRootResources =
+    provider.listDataRootResources !== undefined && provider.removeDataRootResource !== undefined;
+  yield* requireContract(
+    (provider.capabilities.dataRootResources === true) === hasDataRootResources &&
+      (provider.listDataRootResources !== undefined) === (provider.removeDataRootResource !== undefined),
+    "dataRootResources capability is declared exactly when both members are present",
     provider.capabilities,
   );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
@@ -445,11 +455,74 @@ export const runProviderContract = Effect.fnUntraced(function* (
     .pipe(providerContractStep("list resolves for the contract fixture"));
   yield* requireContract(Array.isArray(listed), "list returns an array of service runtime snapshots", listed);
 
+  if (provider.capabilities.dataRootResources === true) {
+    const listDataRootResources = provider.listDataRootResources;
+    const removeDataRootResource = provider.removeDataRootResource;
+    if (listDataRootResources === undefined || removeDataRootResource === undefined) {
+      yield* requireContract(false, "dataRootResources declares both members", provider.capabilities);
+    } else {
+      const resources = yield* listDataRootResources.pipe(
+        providerContractStep("listDataRootResources resolves for the contract fixture"),
+      );
+      yield* requireContract(
+        Array.isArray(resources),
+        "listDataRootResources returns an array of data-root resources",
+        resources,
+      );
+      const listedContainer = resources.find((resource) => resource.kind === "container");
+      const row = listed.find((candidate) => candidate.containerId !== undefined);
+      const target =
+        listedContainer !== undefined
+          ? listedContainer
+          : row?.containerId === undefined
+            ? undefined
+            : {
+                kind: "container" as const,
+                id: row.containerId,
+                name: "contract-renamed-container",
+                dataRoot: "/contract-orphaned-data-root",
+              };
+      if (target !== undefined) {
+        const outcome = yield* removeDataRootResource(target, Effect.succeed(false)).pipe(
+          providerContractStep("removeDataRootResource resolves with stillOrphaned false"),
+        );
+        yield* requireContract(
+          outcome === "changed",
+          "removeDataRootResource returns changed when stillOrphaned is false",
+          outcome,
+        );
+        if (listedContainer !== undefined) {
+          const after = yield* listDataRootResources.pipe(
+            providerContractStep("listDataRootResources lists the unchanged resource"),
+          );
+          yield* requireContract(
+            after.some((resource) => resource.kind === target.kind && resource.id === target.id),
+            "a changed data-root resource stays listed",
+            after,
+          );
+        } else {
+          const after = yield* provider
+            .list({ app: TEST_APP_ID })
+            .pipe(providerContractStep("list lists the unchanged container"));
+          yield* requireContract(
+            after.some((candidate) => candidate.containerId === target.id),
+            "a changed data-root resource stays listed",
+            after,
+          );
+        }
+      }
+    }
+  }
+
   yield* checkBringDownDispositions(
     provider,
     testAppPlan,
     store === undefined ? undefined : { app: planDataId(testAppPlan), store },
   );
+  if (store !== undefined) {
+    yield* checkExactVolumeRemoval(provider, store);
+    yield* checkVolumeReceiptSettlement(provider, testAppPlan, store);
+  }
 
   const declaresConfigs =
     (provider.capabilities.composeProjectFields?.supported.includes("configs") ?? false) &&
@@ -669,6 +742,134 @@ export const runProviderContractMatrix = Effect.fnUntraced(function* (
   }
 
   return { providerName: options.providerName, results };
+});
+
+/** Exact generation removal reports absent, changed (keeping the volume), and removed outcomes. */
+const checkExactVolumeRemoval = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  storeName: string,
+): Effect.fn.Return<void, ContractFailure> {
+  yield* provider
+    .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
+    .pipe(providerContractStep("bringDown remove unmounts the contract volume before removal"));
+  const absent = yield* provider
+    .removeVolume({ app: TEST_APP_ID, store: `${storeName}-absent` }, "00000000-0000-4000-8000-000000000001")
+    .pipe(providerContractStep("removeVolume reports an absent volume"));
+  yield* requireContract(absent.outcome === "absent", "removing an absent volume returns absent", absent);
+  const listed = yield* provider
+    .listVolumes({ app: TEST_APP_ID, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves the contract volume"));
+  const volume = listed.find((candidate) => candidate.identity?.generation !== undefined);
+  yield* requireContract(volume !== undefined, "listVolumes reports the contract volume generation", listed);
+  if (volume === undefined) return;
+  const generation = volume.identity?.generation;
+  if (generation === undefined) return;
+  const wrong = `${generation}-wrong`;
+  const changed = yield* provider
+    .removeVolume(volume.ref, wrong)
+    .pipe(providerContractStep("removeVolume checks the expected generation"));
+  yield* requireContract(
+    changed.outcome === "changed",
+    "removing a volume with a wrong generation returns changed",
+    changed,
+  );
+  const stillListed = yield* provider
+    .listVolumes({ app: TEST_APP_ID, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves after a changed removal"));
+  yield* requireContract(
+    stillListed.some((candidate) => candidate.identity?.generation === generation),
+    "a changed removal leaves the volume listed",
+    stillListed,
+  );
+  const removed = yield* provider
+    .removeVolume(volume.ref, generation)
+    .pipe(providerContractStep("removeVolume removes the exact generation"));
+  yield* requireContract(
+    removed.outcome === "removed",
+    "removing the exact generation returns removed",
+    removed,
+  );
+  const after = yield* provider
+    .listVolumes({ app: TEST_APP_ID, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves after removal"));
+  yield* requireContract(
+    !after.some((candidate) => candidate.identity?.generation === generation),
+    "a removed volume is no longer listed",
+    after,
+  );
+});
+
+/** A recording VolumeReceipts proves bring-down retires exactly the volume generation it removed. */
+const checkVolumeReceiptSettlement = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  plan: AppPlan,
+  storeName: string,
+): Effect.fn.Return<void, ContractFailure> {
+  const appId = AppId.make(`lando-contract-receipts-${randomUUID()}`);
+  const receiptPlan = { ...plan, id: appId, name: String(appId), slug: String(appId) };
+  const settled: VolumeIdentity[] = [];
+  const receipts = VolumeReceipts.of({
+    settleGone: (identity) => Effect.sync(() => void settled.push(identity)),
+    settleAbsent: () => Effect.void,
+  });
+  yield* Effect.scoped(provider.apply(receiptPlan, { reconcile: true })).pipe(
+    providerContractStep("apply creates the contract volume for receipt settlement"),
+  );
+  yield* waitForProviderFixture(provider, { app: appId, service: TEST_SERVICE_NAME, plan: receiptPlan });
+  const listed = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves before receipt settlement"));
+  const expected = listed.find((candidate) => candidate.identity?.generation !== undefined)?.identity;
+  yield* requireContract(
+    expected !== undefined,
+    "listVolumes reports the contract volume before receipt settlement",
+    listed,
+  );
+  yield* provider
+    .bringDown({ app: appId }, { containers: "remove", volumes: true })
+    .pipe(
+      Effect.provideService(VolumeReceipts, receipts),
+      providerContractStep("bringDown removes the contract volume with receipt settlement"),
+    );
+  yield* requireContract(
+    settled.length === 1,
+    "bringDown with volumes retires exactly one volume receipt",
+    settled,
+  );
+  const [first] = settled;
+  yield* requireContract(
+    expected !== undefined &&
+      first !== undefined &&
+      first.coordinationKey === expected.coordinationKey &&
+      first.nativeName === expected.nativeName &&
+      first.generation === expected.generation &&
+      first.ownerRoot === expected.ownerRoot,
+    "bringDown retires the removed volume's identity",
+    { expected, settled },
+  );
+  yield* Effect.scoped(provider.apply(receiptPlan, { reconcile: true })).pipe(
+    providerContractStep("apply recreates the contract volume for volume-preserving bring-down"),
+  );
+  yield* waitForProviderFixture(provider, { app: appId, service: TEST_SERVICE_NAME, plan: receiptPlan });
+  const recreated = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves the recreated contract volume"));
+  yield* provider
+    .bringDown({ app: appId }, { containers: "remove", volumes: false })
+    .pipe(
+      Effect.provideService(VolumeReceipts, receipts),
+      providerContractStep("bringDown without volumes keeps the contract volume without settling"),
+    );
+  yield* requireContract(
+    settled.length === 1,
+    "bringDown with volumes false does not settle a volume receipt",
+    settled,
+  );
+  const remaining = recreated.find((candidate) => candidate.identity?.generation !== undefined);
+  if (remaining?.identity !== undefined)
+    yield* provider
+      .removeVolume(remaining.ref, remaining.identity.generation)
+      .pipe(providerContractStep("removeVolume cleans up the contract receipt volume"));
 });
 
 const receiptFor = (outcome: BringDownOutcome) =>

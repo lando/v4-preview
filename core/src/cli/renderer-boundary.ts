@@ -52,17 +52,21 @@ import {
   makeMachineResultEmitters,
 } from "./renderer-machine-output";
 import type { RendererMode, TraceSelection } from "./renderer-selection";
-import { type RenderContext, commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
+import { commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
 import { ResultTerminal } from "./result-terminal";
 import { type TerminalCommitter, type TerminalWrite, makeTerminalCommitter } from "./terminal-document";
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
+import type { RenderContext } from "./ui-render";
 
 export {
   type RenderContext,
+  type UiDocumentResult,
   contextAllowsHyperlinks,
   isDecoratedContext,
-  summaryPaintOptions,
-} from "./renderer-terminal-plan";
+  renderDocumentOrText,
+  renderUiResult,
+  uiDocumentResult,
+} from "./ui-render";
 
 type WarningWrite =
   | { readonly channel: "stderr"; readonly text: string }
@@ -256,6 +260,12 @@ export const runWithRendererHandling = async <A, E, R, RE>(
   };
   try {
     const output = resolveRunOutput(handlingOptions, sourceEnv);
+    if (
+      handlingOptions.extraRedactionTokens !== undefined &&
+      handlingOptions.extraRedactionTokens.length > 0
+    ) {
+      await Effect.runPromise(owner.service.registerValues(handlingOptions.extraRedactionTokens));
+    }
     const redactor = await Effect.runPromise(owner.service.forProfile("secrets", { sourceEnv }));
     const pipe = watchBrokenPipe();
     const committer = makeTerminalCommitter({
@@ -299,6 +309,7 @@ const runInvocation = async <A, E, R, RE>(
         ),
       options.invocation?.flags,
       run.redaction,
+      options.extraRedactionTokens,
     );
   }
   const { landoRenderer } = await import("./renderer/bundled-renderers");
@@ -420,7 +431,7 @@ const runInvocation = async <A, E, R, RE>(
       // run's own format, under the same committer, so each one is still reported exactly once.
       // They are painted with the registry as it is now, not only as it was at publication.
       const suffix =
-        routing.stdout === "human"
+        routing.stdout === "human" || routing.stdout === "report"
           ? warningSuffixWrites(
               options.rendererMode,
               commandWarnings.ledger,

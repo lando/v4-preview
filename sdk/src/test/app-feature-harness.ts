@@ -35,6 +35,15 @@ export interface AppFeatureContractService {
  */
 export type AppFeatureContractOutcome = "contributes" | "inactive" | "active-no-op";
 
+/** An invalid authored input an app feature must reject with a field- or service-attributed error. */
+export interface AppFeatureContractRejection {
+  readonly label: string;
+  readonly services: ReadonlyArray<AppFeatureContractService>;
+  readonly config?: Readonly<Record<string, unknown>>;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly expectedPath?: ReadonlyArray<string | number>;
+}
+
 /** Input the app-feature contract uses to execute a single app feature. */
 export interface AppFeatureContractHarness {
   readonly feature: AppFeatureDefinition;
@@ -49,6 +58,8 @@ export interface AppFeatureContractHarness {
   readonly env?: Readonly<Record<string, string>>;
   /** Receives the clone requests `apply` recorded, after the replay assertions pass. */
   readonly onRecordedClones?: (clones: ReadonlyArray<ClonedServiceRequest>) => void;
+  /** Invalid authored inputs that must fail with an attributed `ServiceFeatureError`, never bare `appFeatures`. */
+  readonly rejectedCases?: ReadonlyArray<AppFeatureContractRejection>;
 }
 
 /** The public app-feature view planning hands selectors and `apply`. */

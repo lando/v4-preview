@@ -69,9 +69,10 @@ describe("MySQL PHP client selection", () => {
   });
 
   test("Given a custom MySQL image and explicit PHP client, when planning, then it preserves both choices", async () => {
+    const customImage = `example/mysql-custom@sha256:${"deadbeef".repeat(8)}`;
     const appPlan = await planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3", dbClient: "mysql:9.7" },
-      [ServiceName.make("db")]: { type: "mysql", image: "example/mysql-custom@sha256:deadbeef", home: false },
+      [ServiceName.make("db")]: { type: "mysql", image: customImage, home: false },
     });
     const app = appPlan.services[ServiceName.make("app")];
     const db = appPlan.services[ServiceName.make("db")];
@@ -81,14 +82,15 @@ describe("MySQL PHP client selection", () => {
     );
 
     expect(db.type).toBe("mysql");
-    expect(db.artifact).toEqual({ kind: "ref", ref: "example/mysql-custom@sha256:deadbeef" });
+    expect(db.artifact).toEqual({ kind: "ref", ref: customImage });
     expect(String(mysqlStep?.command)).toContain("mysql-9.7-lts");
   });
 
   test("Given a custom MySQL image and PHP auto selection, when planning, then it requires explicit compatibility", async () => {
+    const customImage = `example/mysql-custom@sha256:${"deadbeef".repeat(8)}`;
     const planned = planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "mysql", image: "example/mysql-custom@sha256:deadbeef", home: false },
+      [ServiceName.make("db")]: { type: "mysql", image: customImage, home: false },
     });
 
     await expectRejects(planned, /unknown MySQL client compatibility.*dbClient/i);

@@ -4,7 +4,7 @@ import { type Socket, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderConfigError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type ImagePullProgressEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import { DateTime, Effect, Exit, Schema, Stream } from "effect";
 import type { PullDialect } from "../src/dialect.ts";
@@ -120,19 +120,20 @@ describe.each(dialects)("%s image pull dialect", (_name, dialect) => {
     "reports the requested digest among multiple RepoDigests for %s",
     async (policy) => {
       // Given
-      const reference = "team/helper@sha256:pinned";
+      const digest = `sha256:${"a".repeat(64)}`;
+      const reference = `team/helper@${digest}`;
       const api: EngineHttpApi = {
         request: () =>
           Effect.succeed({
             status: 200,
-            body: JSON.stringify({ RepoDigests: ["team/helper@sha256:other", reference] }),
+            body: JSON.stringify({ RepoDigests: [`team/helper@sha256:${"b".repeat(64)}`, reference] }),
           }),
         stream: () => Stream.empty,
       };
       // When
       const result = await Effect.runPromise(pullImage(api, reference, { ctx: dockerCtx, dialect, policy }));
       // Then
-      expect(result).toEqual({ ref: reference, digest: "sha256:pinned" });
+      expect(result).toEqual({ ref: reference, digest });
     },
   );
 
@@ -332,11 +333,12 @@ describe.each(dialects)("%s image pull dialect", (_name, dialect) => {
 
   test("publishes redacted progress events from a streaming response", async () => {
     // Given
-    const reference = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
+    const reference = "registry.internal/team/img:1.0";
+    const credentialUrl = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
 
     // When
     const { events, exit } = await runStreamPull(dialect, reference, [
-      bytes(`{"stream":"Trying to pull ${reference}..."}\n`),
+      bytes(`{"stream":"Trying to pull ${credentialUrl}..."}\n`),
       bytes('{"status":"Downloading","progressDetail":{"current":100,"total":200}}\n'),
     ]);
 
@@ -660,6 +662,12 @@ describe("pull failure handling", () => {
     { message: "registry request failed with status 401", expected: "registry-auth" },
     { message: "unable to retrieve auth token", expected: "registry-auth" },
     { message: "invalid username/password", expected: "registry-auth" },
+    {
+      message: 'parsing reference "busybox:$BB_TAG": invalid reference format',
+      expected: "invalid-reference",
+    },
+    { message: "repository name must be lowercase", expected: "invalid-reference" },
+    { message: "invalid image reference", expected: "invalid-reference" },
     { message: "manifest unknown", expected: "generic" },
     { message: "no such host", expected: "generic" },
     { message: "connection refused", expected: "generic" },
@@ -674,12 +682,13 @@ describe("pull failure handling", () => {
 
   test("uses registry-auth remediation and redacts an in-stream failure", async () => {
     // Given
-    const reference = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
+    const reference = "registry.internal/team/img:1.0";
+    const credentialUrl = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
 
     // When
     const failure = await Effect.runPromise(
       pullImage(
-        { stream: () => Stream.fromIterable([bytes(`{"error":"unauthorized for ${reference}"}\n`)]) },
+        { stream: () => Stream.fromIterable([bytes(`{"error":"unauthorized for ${credentialUrl}"}\n`)]) },
         reference,
         { ctx: landoCtx, dialect: libpodPullDialect },
       ).pipe(Effect.flip),
@@ -761,13 +770,14 @@ describe("pull failure handling", () => {
 
   test("redacts credentials from socket transport failures", async () => {
     // Given
-    const reference = `https://user:${unsafeText}@registry.internal/team/img:1.0`;
+    const ctx = { ...landoCtx, env: { REGISTRY_TOKEN: unsafeText } };
+    const reference = `registry.internal/team/img:${unsafeText}`;
 
     // When
     const failure = await withClosingSocket((socketPath) =>
       Effect.runPromise(
-        pullImage(makePodmanApiClient(socketPath, landoCtx), reference, {
-          ctx: landoCtx,
+        pullImage(makePodmanApiClient(socketPath, ctx), reference, {
+          ctx,
           dialect: libpodPullDialect,
         }).pipe(Effect.flip),
       ),
@@ -845,5 +855,157 @@ describe("pull failure handling", () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
+  });
+
+  test("rejects syntactically malformed image references before calling the engine API (#3665)", async () => {
+    const podmanCtx = {
+      providerId: "podman",
+      remediation: "Run `lando doctor --provider=podman` to inspect the Podman socket, then retry.",
+      env: {},
+    } as const;
+    let calls = 0;
+    const api: EngineHttpApi = {
+      request: () => {
+        calls += 1;
+        return Effect.succeed({ status: 200, body: "{}" });
+      },
+      stream: () => {
+        calls += 1;
+        return Stream.empty;
+      },
+    };
+    for (const bad of ["busybox:$BB_TAG", "Node:22", "node:latest:x", "localhost:4010/Node:22"]) {
+      const failure = await Effect.runPromise(
+        pullImage(api, bad, { ctx: podmanCtx, dialect: libpodPullDialect }).pipe(Effect.flip),
+      );
+      expect(failure).toBeInstanceOf(ProviderConfigError);
+      expect(failure.remediation).not.toContain("lando doctor");
+      expect(failure.remediation).toContain("image reference");
+      expect(failure.details).toMatchObject({ reference: bad, failureKind: "invalid-reference" });
+    }
+    const credentialFailure = await Effect.runPromise(
+      pullImage(api, `https://user:${unsafeText}@registry.internal/team/img:1.0`, {
+        ctx: podmanCtx,
+        dialect: libpodPullDialect,
+      }).pipe(Effect.flip),
+    );
+    expect(credentialFailure).toBeInstanceOf(ProviderConfigError);
+    expect(JSON.stringify(credentialFailure)).not.toContain(unsafeText);
+    expect(calls).toBe(0);
+  });
+
+  test("classifies daemon reference-parse and HTTP status failures accurately (#3665)", async () => {
+    const podmanCtx = {
+      providerId: "podman",
+      remediation: "Run `lando doctor --provider=podman` to inspect the Podman socket, then retry.",
+      env: {},
+    } as const;
+    const transportError = new ProviderUnavailableError({
+      providerId: "podman",
+      operation: "podman-api",
+      message: "Container runtime stream request failed with HTTP 500.",
+      details: {
+        status: 500,
+        body: JSON.stringify({
+          cause: "invalid reference format",
+          message: 'parsing reference "busybox:1.36": invalid reference format',
+        }),
+      },
+      remediation: podmanCtx.remediation,
+    });
+
+    const streamFailure = await Effect.runPromise(
+      pullImage({ stream: () => Stream.fail(transportError) }, "busybox:1.36", {
+        ctx: podmanCtx,
+        dialect: libpodPullDialect,
+      }).pipe(Effect.flip),
+    );
+    expect(streamFailure).toBeInstanceOf(ProviderConfigError);
+    expect(streamFailure.remediation).not.toContain("lando doctor");
+    expect(streamFailure.remediation).toContain("image reference");
+    expect(streamFailure.details).toMatchObject({ failureKind: "invalid-reference" });
+
+    const http400RefFailure = await Effect.runPromise(
+      pullImage(
+        {
+          request: () =>
+            Effect.succeed({
+              status: 400,
+              body: '{"message":"invalid reference format"}',
+            }),
+        },
+        "busybox:1.36",
+        { ctx: podmanCtx, dialect: libpodPullDialect },
+      ).pipe(Effect.flip),
+    );
+    expect(http400RefFailure).toBeInstanceOf(ProviderConfigError);
+    expect(http400RefFailure.details).toMatchObject({ failureKind: "invalid-reference" });
+
+    // An unrelated HTTP 400 (for example a bad platform parameter) stays generic and keeps provider remediation.
+    const http400OtherFailure = await Effect.runPromise(
+      pullImage(
+        {
+          request: () =>
+            Effect.succeed({
+              status: 400,
+              body: '{"message":"unsupported platform linux/bogus for localhost:4010/app"}',
+            }),
+        },
+        "localhost:4010/app:1.36",
+        { ctx: podmanCtx, dialect: libpodPullDialect },
+      ).pipe(Effect.flip),
+    );
+    expect(http400OtherFailure).toBeInstanceOf(ProviderUnavailableError);
+    expect(http400OtherFailure.remediation).toBe(podmanCtx.remediation);
+    expect(http400OtherFailure.details).toMatchObject({ failureKind: "generic" });
+
+    const frameFailure = await Effect.runPromise(
+      pullImage(
+        {
+          stream: () =>
+            Stream.fromIterable([
+              bytes('{"error":"parsing reference \\"busybox:1.36\\": invalid reference format"}\n'),
+            ]),
+        },
+        "busybox:1.36",
+        { ctx: podmanCtx, dialect: libpodPullDialect },
+      ).pipe(Effect.flip),
+    );
+    expect(frameFailure).toBeInstanceOf(ProviderConfigError);
+    expect(frameFailure.remediation).not.toContain("lando doctor");
+    expect(frameFailure.details).toMatchObject({
+      failureKind: "invalid-reference",
+      signature: "invalid-reference",
+    });
+
+    // An echoed malformed reference containing "401" stays invalid-reference; HTTP 401/403 classify as registry-auth;
+    // unrelated HTTP 400 errors (including ones naming a :4010 host) stay generic instead of blaming reference syntax.
+    expect(classifyPullFailure('parsing reference "localhost:4010/Node:22": invalid reference format')).toBe(
+      "invalid-reference",
+    );
+    expect(classifyPullFailure('parsing reference "busybox:$TAG_401": invalid reference format')).toBe(
+      "invalid-reference",
+    );
+    expect(classifyPullFailure("invalid reference format", 400)).toBe("invalid-reference");
+    expect(classifyPullFailure("denied by registry", 401)).toBe("registry-auth");
+    expect(classifyPullFailure("forbidden", 403)).toBe("registry-auth");
+    expect(classifyPullFailure("unsupported platform", 400)).toBe("generic");
+    expect(classifyPullFailure("bad parameter for localhost:4010/app", 400)).toBe("generic");
+
+    const port401Failure = await Effect.runPromise(
+      pullImage(
+        {
+          request: () =>
+            Effect.succeed({
+              status: 500,
+              body: '{"message":"parsing reference \\"localhost:4010/Node:22\\": invalid reference format"}',
+            }),
+        },
+        "localhost:4010/node:22",
+        { ctx: podmanCtx, dialect: libpodPullDialect },
+      ).pipe(Effect.flip),
+    );
+    expect(port401Failure).toBeInstanceOf(ProviderConfigError);
+    expect(port401Failure.details).toMatchObject({ failureKind: "invalid-reference" });
   });
 });

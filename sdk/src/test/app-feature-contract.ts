@@ -2,9 +2,11 @@ import { Cause, Effect, Exit, Result } from "effect";
 
 import { selectAppFeatureServices, triggeredAppFeatureServices } from "../app-features/index.ts";
 import { canonicalJson } from "../digest/index.ts";
+import { ServiceFeatureError } from "../errors/index.ts";
 import { ContractFailure, isNonEmptyString } from "./_shared.ts";
 import {
   type AppFeatureContractHarness,
+  type AppFeatureContractRejection,
   appFeatureServiceViews,
   makeRecordingAppFeatureContext,
 } from "./app-feature-harness.ts";
@@ -13,6 +15,7 @@ import { appEndpointDeclarations } from "./endpoint-declaration-contract.ts";
 export type {
   AppFeatureContractHarness,
   AppFeatureContractOutcome,
+  AppFeatureContractRejection,
   AppFeatureContractService,
 } from "./app-feature-harness.ts";
 
@@ -25,6 +28,76 @@ const appFeatureFailure = (assertion: string, details?: unknown): ContractFailur
 
 const requireAppFeature = (condition: boolean, assertion: string, details?: unknown) =>
   condition ? Effect.void : Effect.fail(appFeatureFailure(assertion, details));
+
+const verifyRejectedCase = Effect.fnUntraced(function* (
+  input: AppFeatureContractHarness,
+  rejected: AppFeatureContractRejection,
+): Effect.fn.Return<void, ContractFailure> {
+  const rejectedServices = appFeatureServiceViews(rejected.services);
+  const rejectedConfig = rejected.config ?? input.config;
+  const rejectedSelection = yield* Effect.result(
+    selectAppFeatureServices(
+      { featureId: input.feature.id, selectors: input.feature.selectors, config: rejectedConfig },
+      {
+        appName: input.appName,
+        appRoot: input.appRoot ?? "/srv/apps/myapp",
+        services: rejectedServices,
+        env: rejected.env ?? input.env ?? {},
+      },
+    ),
+  );
+  if (Result.isFailure(rejectedSelection)) {
+    return yield* Effect.fail(
+      appFeatureFailure(`rejected case "${rejected.label}" selects services`, rejectedSelection.failure),
+    );
+  }
+  const rejectedContext = makeRecordingAppFeatureContext({
+    harness: {
+      ...input,
+      services: rejected.services,
+      ...(rejectedConfig === undefined ? {} : { config: rejectedConfig }),
+    },
+    services: rejectedServices,
+    selectedNames: rejectedSelection.success,
+  });
+  const rejectedExit = yield* Effect.exit(input.feature.apply(rejectedContext.context));
+  if (Exit.isSuccess(rejectedExit)) {
+    return yield* Effect.fail(
+      appFeatureFailure(`rejected case "${rejected.label}" fails apply`, { label: rejected.label }),
+    );
+  }
+  const failure = Cause.findErrorOption(rejectedExit.cause);
+  const error = failure._tag === "Some" ? failure.value : undefined;
+  yield* requireAppFeature(
+    error instanceof ServiceFeatureError,
+    `rejected case "${rejected.label}" fails with ServiceFeatureError`,
+    error,
+  );
+  if (!(error instanceof ServiceFeatureError)) return;
+  const projectedPaths =
+    error.issues && error.issues.length > 0
+      ? error.issues.map((issue) =>
+          error.service === undefined || (issue.path[0] === "services" && issue.path[1] === error.service)
+            ? issue.path
+            : ["services", error.service, ...issue.path],
+        )
+      : error.service === undefined
+        ? []
+        : [["services", error.service]];
+  yield* requireAppFeature(
+    projectedPaths.some((path) => path.length > 0),
+    `rejected case "${rejected.label}" attributes its failure to an authored service or field`,
+    { service: error.service, issues: error.issues },
+  );
+  if (rejected.expectedPath !== undefined) {
+    const expected = canonicalJson(rejected.expectedPath);
+    yield* requireAppFeature(
+      projectedPaths.some((path) => canonicalJson(path) === expected),
+      `rejected case "${rejected.label}" reports expected authored path`,
+      { expected: rejected.expectedPath, actual: projectedPaths },
+    );
+  }
+});
 
 /**
  * Run the app-feature contract: a feature exposes a stable id/priority/apply
@@ -186,4 +259,8 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
   }
 
   input.onRecordedClones?.(first.clones);
+
+  for (const rejected of input.rejectedCases ?? []) {
+    yield* verifyRejectedCase(input, rejected);
+  }
 });

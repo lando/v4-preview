@@ -12,7 +12,7 @@ test("prepared scratch teardown stops containers before removing volumes", async
       expect(f.removedServices).toEqual([]);
       expect(yield* prepared.stop).toBe(true);
       expect(f.removedVolumes).toEqual([]);
-      expect(yield* prepared.destroy).toBe(true);
+      expect(yield* prepared.destroy).toEqual({ removed: true, skipped: [] });
     }),
   );
   // Then the observations and volume generation are preserved across both phases.
@@ -30,7 +30,7 @@ test("keep-volumes on a planless scratch removes only its containers", async () 
     Effect.gen(function* () {
       const prepared = yield* scanner.prepareScratch(scratchId, true);
       yield* prepared.stop;
-      expect(yield* prepared.destroy).toBe(false);
+      expect(yield* prepared.destroy).toEqual({ removed: false, skipped: [] });
     }),
   );
   // Then volume deletion is never requested.

@@ -178,11 +178,12 @@ test("redacts an escape-reconstructed secret in a failure message", () => {
   expect(envelope(line).error?.message).toBe(DOUBLE_REDACTED);
 });
 
-test("uses the last serialized property when redacted keys collide", () => {
+test("preserves all entries with disambiguated keys when redacted keys collide", () => {
   const redactor = createRedactor("secrets", { values: ["first-canary", "second-canary"] });
   const input = options({ "first-canary": "first", "second-canary": "second" }, redactor);
+  const expected = { [REDACTED]: "first", [`${REDACTED} (2)`]: "second" };
   const json = envelope(Effect.runSync(encodeCommandResult(input)));
-  expect(json.result).toEqual({ [REDACTED]: "second" });
+  expect(json.result).toEqual(expected);
   expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
   expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toEqual({ _tag: "result", envelope: json });
   expect(
@@ -191,7 +192,63 @@ test("uses the last serialized property when redacted keys collide", () => {
         encodeStreamEventFrame({ event: "task.detail", payload: input.outcome.value, redactor }),
       ),
     ),
-  ).toEqual({ _tag: "event", event: "task.detail", payload: { [REDACTED]: "second" } });
+  ).toEqual({ _tag: "event", event: "task.detail", payload: expected });
+});
+
+test("redacted key disambiguation avoids colliding with existing verbatim or suffixed sibling keys (#3016)", () => {
+  const redactor = createRedactor("secrets", { values: ["canary-a", "canary-b"] });
+  const input = options(
+    {
+      "app.canary-a": "from-a",
+      "app.canary-b": "from-b",
+      [`app.${REDACTED}`]: "verbatim",
+      [`app.${REDACTED} (2)`]: "existing-2",
+    },
+    redactor,
+  );
+  const encoded = Effect.runSync(encodeCommandResult(input));
+  const json = envelope(encoded);
+  expect(json.result).toEqual({
+    [`app.${REDACTED} (3)`]: "from-a",
+    [`app.${REDACTED} (4)`]: "from-b",
+    [`app.${REDACTED}`]: "verbatim",
+    [`app.${REDACTED} (2)`]: "existing-2",
+  });
+  expect(Effect.runSync(encodeCommandResult(options(json.result, redactor)))).toBe(encoded);
+});
+
+test("redacted key disambiguation never leaks a secret that appears in the suffix syntax (#3016)", () => {
+  const redactor = createRedactor("secrets", { values: ["alpha-canary", "beta-canary", "("] });
+  const input = options({ "alpha-canary": "one", "beta-canary": "two" }, redactor);
+  const encoded = Effect.runSync(encodeCommandResult(input));
+  const json = envelope(encoded);
+  expect(encoded).not.toContain("(");
+  expect(Object.values(json.result as Record<string, unknown>)).toEqual(["one", "two"]);
+  expect(Effect.runSync(encodeCommandResult(options(json.result, redactor)))).toBe(encoded);
+});
+
+test("redacted key disambiguation uses fixpoint-stable prefix keys when tail patterns swallow suffixes (#3016)", () => {
+  const redactor = createRedactor("secrets");
+  const input = options({ "token: alpha": true, "token: beta": false }, redactor);
+  const encoded = Effect.runSync(encodeCommandResult(input));
+  const json = envelope(encoded);
+  expect(json.result).toEqual({
+    [`token: ${REDACTED}`]: true,
+    [`(2) token: ${REDACTED}`]: false,
+  });
+  expect(Effect.runSync(encodeCommandResult(options(json.result, redactor)))).toBe(encoded);
+
+  // Even when a disambiguation marker is itself a registered secret, it never leaks unredacted.
+  const markerSecretRedactor = createRedactor("secrets", { values: ["(2)"] });
+  const markerEncoded = Effect.runSync(
+    encodeCommandResult(options({ "token: alpha": true, "token: beta": false }, markerSecretRedactor)),
+  );
+  const markerJson = envelope(markerEncoded);
+  expect(markerEncoded).not.toContain("(2)");
+  expect(Object.values(markerJson.result as Record<string, unknown>)).toEqual([true, false]);
+  expect(Effect.runSync(encodeCommandResult(options(markerJson.result, markerSecretRedactor)))).toBe(
+    markerEncoded,
+  );
 });
 
 test("preserves untouched escaped strings and primitive spans with an identity redactor", () => {

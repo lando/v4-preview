@@ -1,9 +1,12 @@
 # Renderer-Lando Design System
 
-Use this contract when changing the bundled `lando` renderer's TTY task trees.
-The layout uses an open-right left rail, one status glyph per row, and a final
-verdict. It is a terminal surface, not a web interface; plain and machine output
-stay undecorated.
+Use this contract when changing the bundled `lando` renderer's TTY surfaces —
+both live task trees and static command output (summaries, tables, key-value
+cards, lists, and verdicts). Every decorated surface shares one visual language:
+the open-right Lando-pink left rail (`╭─` / `│` / `├─` / `╰─`), single-cell
+status glyphs, and a dim footer verdict. It is a terminal surface, not a web
+interface; plain, JSON, verbose, non-TTY, and raw/scriptable commands stay
+undecorated.
 
 ## 0. Research Log
 
@@ -52,7 +55,7 @@ Rules:
 - `never` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under `never`, retain the `▶` selection indicator and `▬` tab underline, and preserve the terminal's cursor color. Standalone decision confirmations render inline as plain text. Preview, search, wizard header, breadcrumbs, and validation text follow the same per-driver theme.
 - `always` styles a non-TTY stream: chromatic SGR, boxed information, warning, and lock-wait notices on stderr, decorated result summaries on stdout, and dimmed failure details, laid out at `COLUMNS` when it is a positive integer and at 80 columns otherwise. Narration stays one line per event. `always` never enables a live region, raw-mode input, prompts, OSC 99 notifications, OSC 8 hyperlinks, or QR codes.
 - The CLI resolves the mode once as `RendererNarrationIO.colorMode`, and `streamStyle(isTTY, mode)` from `@lando/sdk/renderer` derives `styled` (TTY or `always`) and `color` (`styled` and not `never`) per stream. Renderer code never reads the environment.
-- Title text is bold default, not pink. Footer copy is dim default, not pink.
+- Title text is bold default (or tone-bold when a static document carries a verdict tone), never pink. Footer copy is dim default, not pink.
 - Pink is rail chrome, the active moving spinner glyph, and the opt-in brand icon. It is not a status
   color and must not paint labels, static `·`, wrap continuations, durations,
   or footers.
@@ -173,6 +176,34 @@ A quiet tree that was open around that upkeep, the `Global services` phase of a 
 - **Line mode**: a tree's lines are held until it settles or stops being quiet. They are written, oldest tree first, when a step writes output, warns, fails, or finishes work that was not cached, when any other line or payload is written, when the tree has been open for one second, or when the command ends with the tree still open. The output is the line stream in event order without the trees that were left out. A terminal whose live region cannot start narrates lines by the same rule.
 - **Events**: every renderer receives the same events. plain, JSON, and verbose narrate all of them.
 
+### Static command documents (`@lando/sdk/ui`)
+
+All human-facing static command output (built-in commands via `UiDocumentResult`
+and plugin commands via `Renderer.output.document`) uses declarative
+`@lando/sdk/ui` documents painted in the same visual language as the live task
+tree. Command specs and modules never import `@lando/renderer/ui` directly
+(enforced by the `renderer` boundary rule). Closed boxes (`╮`/`╯`), fill dashes,
+and `[OK]`/`[WARN]`/`[FAIL]` status chips are retired.
+
+- **Variants**:
+  - **Panel (`variant: "panel"`, default)**: open-right pink rail (`╭─` / `│` / `├─ next` / `╰─ {footer}`). Counts and summaries belong in `footer` so `╰─` carries the bottom verdict.
+  - **Compact (`variant: "compact"`)**: lightweight 1–2 line glyph-led verdict (`✓ {title}  {subtitle}`) with 2-space indented concise body and `↳ {step}` hints — used for quick single-action confirmations (`share:stop`, `plugin:remove`, `plugin:unlink`, `plugin:trust`, `config:set`, `remote:add`, `remote:remove`, `app:trust --revoke`, `scratch:stop`/`destroy`, no-op `stop`/`destroy`) so trivial actions do not open a multi-line frame. Documents with `sections` always render as `panel`.
+- **Frame (`panel`)**:
+  - Header: `╭─ {title}` — pink `╭─`, bold default title (or tone-bold when the document carries a verdict `tone`). Optional dim subtitle directly beneath under `│ `.
+  - Body: optional top-level `blocks`, followed by zero or more titled `sections` (separated by a blank `│` rail line and a `├─ {title}` branch with pink `├─`, dim section title, and optional tone glyph).
+  - Next steps: `├─ next` divider (pink `├─`, dim `next`), followed by cyan command lines (`│ {step}`).
+  - Footer: `╰─ {footer}` (pink `╰─`, dim footer wrapped cleanly without overflowing width; bare `╰─` when omitted).
+- **Blocks** (composable inside document `blocks` or any `section.blocks`):
+  - **Status rows (`rows`)**: single-cell status glyphs (`✓` ok, `!` warn, `✗` error, `·` info, `◌` pending, `–` skipped) plus label and optional dim value (keeping the two-space gap and dim value styling even when the value wraps onto continuation lines). Optional `fields` render either packed (`a: 1 · b: 2`, default) or column-aligned (`label : value`, `fieldLayout: "aligned"`). Optional dim `detail`, hanging `↳ {remedy}` with cyan backtick code spans, OSC 8 `href`, and `muted` rows.
+  - **Tables (`table`)**: dim uppercase column headers normalized automatically by the rail painter, grapheme/CJK display-width aligned cells, optional cell `tone` (with glyph), `href`, `muted`, `codeSpans` (opt-in cyan backtick spans), and right/left column alignment. When the terminal is too narrow to keep the table within column budget, rows automatically stack into labeled `label : value` cards under the rail so nothing overflows or clips. Empty tables render a dim empty message (`(none)` by default).
+  - **Key-value lists (`kv`)**: aligned dim labels (`label : value`) under the rail with automatic stacking when a label is too wide, plus optional per-item `tone`, `href`, `codeSpans`, `detail`, and `remedy`.
+  - **Lists (`list`)**: plain or bulleted (`• `) items under the rail with optional `tone`, `href`, `codeSpans`, `detail`, and `remedy`.
+  - **Prose (`text`)**: word-wrapped paragraph under the rail with optional `tone`, `dim`, and cyan backtick code spans.
+  - **Code / verbatim (`code`)**: verbatim lines under the rail so copyable paths, diffs, and untyped snippets stay unwrapped and preserve exact whitespace and bytes. When `language` is `yaml`/`yml` or `json`, applies restrained 16-color styling — cyan mapping keys (`--status-info`), dim structural punctuation and comments (`--text-dim`), and default foreground values (monochrome under `--color=never`) — and wraps overflow lines cleanly inside the rail budget.
+  - **Diffs (`diff`)**: semantic change rows with explicit non-color markers (`+ ` green add, `~ ` amber change, `- ` red remove, `· ` dim unchanged), optional dim `before → after` / value trailer (staying dim across wrap continuations), and optional dim `detail`.
+  - **Callouts (`callout`)**: prominent tone-headed notice (`! Preview  Dry run — no files were written.`) with optional cyan backtick code spans and hanging `↳ {remedy}` — used uniformly for dry-run previews, refusals, and safety notices.
+- **Plain and machine modes**: `--renderer=plain`, non-TTY streams without forced color (`--color=always`, `LANDO_COLOR=always`, `color: always`, `FORCE_COLOR`, or `CLICOLOR_FORCE`), CI, and JSON never emit rail glyphs, chromatic SGR, or OSC 8 hyperlinks (`verbose` publishes the `color` capability on TTY stderr or forced color unless color mode is `never`, without rail framing). Raw/scriptable commands and projections (`version`, `shellenv`, `app:config get`, non-raw `app:config --path`, resolved `app:config --format=yaml`, `global:config get`/`--path`, `config get`/`--path`, `config:translate` preview, `logs`, `exec`, `ssh`, `shell`, `bun`, `x`, `events:follow`) write raw output directly without a document frame.
+
 ### Information and warning messages
 
 - **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space. A warning's notice text is its body plus its remediation, joined by a space, or by a line break when the body spans lines.
@@ -271,4 +302,3 @@ No right `╮` / `╯`, no fill dashes, no boxed panels.
 | Item | Location | Why accepted | Owner / Exit |
 | --- | --- | --- | --- |
 | Right-rail style helpers still exist | `styleBodyFrame` / `styleBottomFrame` | Framer still knows how to paint a closed box that this grammar never emits | Leave until a closed-frame surface returns |
-| Summary panels keep their own chrome | summary goldens | Out of scope for the quiet task-tree grammar | Separate summary pass |

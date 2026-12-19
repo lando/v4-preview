@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access, mkdtemp, stat } from "node:fs/promises";
+import { access, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { reapTempRoots } from "@lando/engine/testing/temp-root-reap";
@@ -7,6 +7,7 @@ import {
   type RetirementResult,
   TEMP_PODMAN_ROOT_SETUP_ARGS,
   type TempRootRetirement,
+  markTempRootDirectory,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
@@ -63,15 +64,29 @@ async function allocateLiveTestRoots(env: Env, cwd: string): Promise<TempRootRet
     return undefined;
   }
   await assertLiveTestBinary(cwd, env);
-  return ownedLiveTestRoots(await mkdtemp(join(tmpdir(), "lando-live-test-roots-")), endpoint, env, cwd);
+  const directory = await mkdtemp(join(tmpdir(), "lando-live-test-roots-"));
+  try {
+    await markTempRootDirectory(directory);
+  } catch (cause) {
+    await rm(directory, { recursive: true, force: true });
+    throw cause;
+  }
+  return ownedLiveTestRoots(directory, endpoint, env, cwd);
 }
 
 /** The roots, environment, and CLI the runner binds to one owned directory and endpoint. */
-function ownedLiveTestRoots(directory: string, endpoint: string, env: Env, cwd: string): TempRootRetirement {
+function ownedLiveTestRoots(
+  directory: string,
+  endpoint: string,
+  env: Env,
+  cwd: string,
+  requireOnlyRecognizedContents = false,
+): TempRootRetirement {
   const binary = resolveLiveTestBinaryPath(cwd, env);
   return {
     directory,
     endpoint,
+    requireOnlyRecognizedContents,
     command: [binary],
     env: Object.freeze({
       ...env,
@@ -195,6 +210,7 @@ if (import.meta.main) {
     command === "reap" &&
     directory === "--under" &&
     under &&
+    under.trim() !== "" &&
     !under.startsWith("--") &&
     (yes === undefined || yes === "--yes") &&
     extra.length === 0 &&
@@ -227,7 +243,15 @@ if (import.meta.main) {
       process.exit(1);
     }
   }
-  if (command !== "retire" || directory === undefined || !endpoint) {
+  if (
+    command !== "retire" ||
+    directory === undefined ||
+    directory.trim() === "" ||
+    under !== undefined ||
+    yes !== undefined ||
+    extra.length > 0 ||
+    !endpoint
+  ) {
     console.error(
       "usage: LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directory>\n" +
         "       LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts reap --under <directory> [--yes]\n" +
@@ -245,7 +269,7 @@ if (import.meta.main) {
     }
     throw error;
   }
-  const owned = ownedLiveTestRoots(resolve(directory), endpoint, process.env, process.cwd());
+  const owned = ownedLiveTestRoots(resolve(directory), endpoint, process.env, process.cwd(), true);
   const result = await retireTempRoots(owned);
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.retained.length > 0 || result.failed.length > 0 ? 1 : 0);

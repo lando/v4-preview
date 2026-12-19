@@ -31,6 +31,29 @@ test("tracing classifies command flags as structural names rather than env names
   );
 });
 
+test("tracing retains non-secret-named sensitive flag tokens across spans and forwarded redaction tokens (#3223)", async () => {
+  const selection = resolveTrace({ argv: ["--trace"], env: {} });
+  const planted = "sensitive-header-trace-canary";
+  await withCommandTracing(
+    selection,
+    async (capture, tokens) => {
+      expect(tokens).toContain(planted);
+      await Effect.runPromise(
+        Effect.useSpan(
+          "lando probe",
+          { root: true, attributes: { detail: `saw ${planted}` } },
+          () => Effect.void,
+        ).pipe(Effect.provideService(Tracer.Tracer, capture.tracer)),
+      );
+      expect(JSON.stringify(capture.snapshot())).not.toContain(planted);
+      expect(capture.snapshot().spans[0]?.attributes).toMatchObject({ detail: "saw [redacted]" });
+    },
+    { header: planted },
+    undefined,
+    [planted],
+  );
+});
+
 test("includes a complete trace in success and failure envelopes with secrets redacted", async () => {
   for (const failure of [false, true]) {
     const secret = `env-secret-669-${failure}`;

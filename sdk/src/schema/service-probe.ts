@@ -41,7 +41,7 @@ export const probeTargetError = (
   return new HealthcheckTargetUnsupportedError({
     service: String(service),
     target: probe.executionTarget ?? "service",
-    role,
+    probeRole: role,
     message: hostNetworkProbe
       ? "HTTP and TCP probes run inside the service container, not on the CLI host."
       : nativeUnsupported

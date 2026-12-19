@@ -89,8 +89,8 @@ test.each([
   [["toolingDefaults", "env"], false],
   [["events", "e", "x", "env", "K"], false],
   [["events", "e", 0, "env"], false],
-  // Preserve the existing matcher contract: only event indices are type-checked.
-  [["tooling", "t", "cmds", "x", "env", "K"], true],
+  // `cmds` is an array; string keys do not address an element's env map.
+  [["tooling", "t", "cmds", "x", "env", "K"], false],
 ] as const)("eligibleBindingPath(%j) is %s", (path, expected) => {
   // Given a candidate authored path.
   // When

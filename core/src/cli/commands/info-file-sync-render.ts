@@ -1,6 +1,6 @@
-import type { SummaryField, SummaryRow, SummarySection } from "@lando/renderer/summary";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { FileSyncInfo, FileSyncPolicyInfo, FileSyncPolicyReason } from "@lando/sdk/schema";
+import { type UiField, type UiRow, type UiSection, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 
 const reasons = {
   "explicit-engine": "Selected in global config",
@@ -35,8 +35,8 @@ const modeLabel = (mode: FileSyncPolicyInfo["services"][number]["mode"], engineI
   }
 };
 
-const policyRow = (policy: FileSyncPolicyInfo, label: string): SummaryRow => {
-  const fields: SummaryField[] = [];
+const policyRow = (policy: FileSyncPolicyInfo, label: string): UiRow => {
+  const fields: UiField[] = [];
   for (const service of policy.services) {
     if (service.mode === "absent") continue;
     const name = escapeDiagnosticText(service.service);
@@ -72,12 +72,12 @@ const policyRow = (policy: FileSyncPolicyInfo, label: string): SummaryRow => {
     }
   }
   const value = modeLabel(policy.reason === "absent-app-mount" ? "absent" : policy.mode, policy.engineId);
-  return { label, value, detail: reasons[policy.reason], fields };
+  return { label, value, detail: reasons[policy.reason], fields, fieldLayout: "aligned" };
 };
 
-export const fileSyncSection = (info: FileSyncInfo | undefined): SummarySection | undefined => {
+const fileSyncRowsAndNotes = (info: FileSyncInfo | undefined) => {
   if (info === undefined || (info.applied === undefined && info.planned === undefined)) return undefined;
-  const rows: SummaryRow[] = [];
+  const rows: UiRow[] = [];
   if (info.applied !== undefined) rows.push(policyRow(info.applied, "applied"));
   if (
     info.planned !== undefined &&
@@ -85,29 +85,31 @@ export const fileSyncSection = (info: FileSyncInfo | undefined): SummarySection 
   ) {
     rows.push(policyRow(info.planned, info.pendingChange ? "next start" : "planned"));
   }
-  return {
-    title: "project files",
-    rows,
-    ...(info.pendingChange
-      ? { notes: ["Run `lando start` to apply the planned change safely."] }
-      : info.applied !== undefined && info.planned === undefined
-        ? {
-            notes: [
-              "Desired policy unavailable. Run `lando app:cache:refresh` to inspect desired configuration.",
-            ],
-          }
-        : {}),
-  };
+  const notes = info.pendingChange
+    ? ["Run `lando start` to apply the planned change safely."]
+    : info.applied !== undefined && info.planned === undefined
+      ? ["Desired policy unavailable. Run `lando app:cache:refresh` to inspect desired configuration."]
+      : [];
+  return { rows, notes };
+};
+
+export const fileSyncSection = (info: FileSyncInfo | undefined): UiSection | undefined => {
+  const data = fileSyncRowsAndNotes(info);
+  if (data === undefined) return undefined;
+  return uiSection("project files", [
+    uiRows(data.rows),
+    ...(data.notes.length === 0 ? [] : [uiList(data.notes, { style: "bullet" })]),
+  ]);
 };
 
 export const plainFileSyncLines = (info: FileSyncInfo | undefined): readonly string[] => {
-  const section = fileSyncSection(info);
-  if (section === undefined) return [];
+  const data = fileSyncRowsAndNotes(info);
+  if (data === undefined) return [];
   return [
-    ...section.rows.flatMap((row) => [
+    ...data.rows.flatMap((row) => [
       `project-files\t${row.label}\t${row.value}\t${row.detail}`,
       ...(row.fields ?? []).map(({ label, value }) => `project-files\t${row.label}\t${label}\t${value}`),
     ]),
-    ...(section.notes ?? []).map((note) => `project-files\tnote\t${note}`),
+    ...data.notes.map((note) => `project-files\tnote\t${note}`),
   ];
 };

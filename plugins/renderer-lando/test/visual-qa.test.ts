@@ -136,9 +136,10 @@ describe("summary visual golden frames", () => {
         const captured = captureSummaryFrame(fixture.doc, columns);
         expect(hasBareCsiTail(captured.styled)).toBe(false);
         expect(captured.tokenized).not.toContain(ESC);
-        // Summaries pad every line to the exact width.
+        // Open-right rail summaries stay within width and never emit right-side box walls.
         for (const line of captured.lines) {
-          expect(displayWidth(line), `line not exactly ${columns} cols:\n${line}`).toBe(columns);
+          expect(displayWidth(line), `line over ${columns} cols:\n${line}`).toBeLessThanOrEqual(columns);
+          expect(line).not.toMatch(/[╮╯┤]/u);
         }
         const name = goldenName("summary", fixture.id, columns);
         const golden = readOrWriteGolden(name, captured.tokenized);
@@ -159,6 +160,16 @@ describe("summary visual golden frames", () => {
       100,
     );
     expect(captured.tokenized).toContain("[redacted]");
+  });
+
+  test("compact verdict fixture omits panel rail chrome while staying within width", () => {
+    const fixture = SUMMARY_FIXTURES.find((f) => f.id === "compact-verdict");
+    if (fixture === undefined) throw new Error("missing compact-verdict fixture");
+    const captured = captureSummaryFrame(fixture.doc, 80);
+    expect(captured.tokenized).not.toContain("╭─");
+    expect(captured.tokenized).not.toContain("╰─");
+    expect(captured.tokenized).toContain("✓ Config updated");
+    expect(captured.tokenized).toContain("~ telemetry.enabled");
   });
 });
 

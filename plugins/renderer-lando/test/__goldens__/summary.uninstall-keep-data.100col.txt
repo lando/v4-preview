@@ -1,12 +1,17 @@
-⟨bold⟩⟨pink⟩╭─ UNINSTALL PLAN [WARN]  dry-run · keep-data ─────────────────────────────────────────────────────╮⟨reset⟩
-⟨pink⟩├─ toolchain ──────────────────────────────────────────────────────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨dim⟩[SKIP] managed provider runtime · skipped⟨dim-off⟩⟨reset⟩                                                        ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨cyan⟩  target : /home/u/.local/share/lando/providers/provider-lando⟨reset⟩                                   ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨cyan⟩  Remove Lando-managed runtime bundles when present.⟨reset⟩                                             ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨green⟩[OK] installed binary · owned by Lando⟨reset⟩                                                           ⟨pink⟩│⟨reset⟩
-⟨pink⟩├─ data ───────────────────────────────────────────────────────────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨dim⟩[SKIP] user data roots · preserved⟨dim-off⟩⟨reset⟩                                                               ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨amber⟩[WAIT] owned caches · rerun with --purge⟨reset⟩                                                         ⟨pink⟩│⟨reset⟩
-⟨pink⟩├─ next steps ─────────────────────────────────────────────────────────────────────────────────────┤⟨reset⟩
-⟨pink⟩│⟨reset⟩   • Rerun `lando uninstall --yes` after reviewing this plan.                                     ⟨pink⟩│⟨reset⟩
-⟨pink⟩╰─⟨reset⟩⟨dim⟩⟨pink⟩ 11 steps reviewed ⟨dim-off⟩⟨reset⟩⟨pink⟩──────────────────────────────────────────────────────────────────────────────╯⟨reset⟩
+⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨amber⟩Uninstall plan⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩dry-run · keep-data⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩toolchain⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩– managed provider runtime⟨dim-off⟩⟨reset⟩⟨dim⟩  skipped⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩   ⟨dim⟩target : ⟨dim-off⟩⟨reset⟩/home/u/.local/share/lando/providers/provider-lando
+⟨pink⟩│⟨reset⟩   ⟨dim⟩Remove Lando-managed runtime bundles when present.⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨green⟩✓ installed binary⟨reset⟩⟨dim⟩  owned by Lando⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩data⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨dim⟩– user data roots⟨dim-off⟩⟨reset⟩⟨dim⟩  preserved⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨amber⟩◌ owned caches⟨reset⟩⟨dim⟩  rerun with --purge⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩next⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩ ⟨cyan⟩Rerun `lando uninstall --yes` after reviewing this plan.⟨default-fg⟩
+⟨pink⟩╰─⟨reset⟩ ⟨dim⟩11 steps reviewed⟨dim-off⟩⟨reset⟩

@@ -123,6 +123,7 @@ const harnessAt = (
     removeVolume: (ref: VolumeInfo["ref"]) =>
       Effect.sync(() => {
         removedVolumes.push(ref.store);
+        return { outcome: "removed" as const };
       }),
     bringDown: (target: { readonly plan?: AppPlanBase }) =>
       Effect.sync(() => {

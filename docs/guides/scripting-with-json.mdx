@@ -89,7 +89,11 @@ frames under `--format json`: `stdout` and `stderr` frames carry output,
 `event` frames carry progress and lifecycle events as they happen, and a
 single result frame comes last. `lando start --format=json` and
 `lando rebuild --format=json` stream their events the same way, so a script
-sees each service's progress while the command runs. If the reader falls far
+sees each service's progress while the command runs. Lifecycle event frames
+(`cli-*-init`, `cli-*-run`, `cli-*-error`) include safe declared flag values
+(booleans, numbers, enumerated options, and dispatcher selections such as
+`format`, `renderer`, `color`, and `log-level`) while keeping free-text,
+secret-named, and `sensitive` flag values masked. If the reader falls far
 enough behind that Lando drops events instead of stalling, the result frame's
 `envelope.warnings` carries `LANDO_EVENT_FRAMES_DROPPED` with the count.
 Source and compiled `--format json` are identical because both use the same
@@ -389,6 +393,51 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     </Step>
   </Scenario>
 
+  <Scenario id="lifecycle-event-safe-flags" render={false} reason="Regression for #3223: lifecycle events expose safe dispatcher and declared flag values while masking free-text flags">
+    <Step name="inspect-start-init-flags">
+      <UseFixture name="project-script" />
+      <Run runtime="library" displayCode="lando start --format=json --renderer=plain --color=never" code={`const okRun = yield* context.runCli(["start", "--format=json", "--renderer=plain", "--color=never"]);
+expect(okRun.exitCode).toBe(0);
+const okFrames = okRun.stdout.trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line));
+const okInit = okFrames.find((frame) => frame._tag === "event" && frame.event === "cli-app:start-init");
+expect(okInit?.payload?.flags).toMatchObject({
+  format: "json",
+  json: true,
+  renderer: "plain",
+  color: "never",
+});
+const maskedRun = yield* context.runCli(["start", "--format=json", "--service", "private-svc"]);
+expect(maskedRun.exitCode).toBe(1);
+const maskedFrames = maskedRun.stdout.trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line));
+const maskedInit = maskedFrames.find((frame) => frame._tag === "event" && frame.event === "cli-app:start-init");
+expect(maskedInit?.payload?.flags).toMatchObject({
+  format: "json",
+  json: true,
+  service: "[redacted] (1 values)",
+});
+expect(JSON.stringify(maskedInit?.payload?.flags)).not.toContain("private-svc");
+const destroy = yield* context.runCli(["destroy", "-y"]);
+expect(destroy.exitCode).toBe(0);`} />
+    </Step>
+    <Step name="cleanup-lifecycle-event-safe-flags">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="doctor-ndjson-terminal-warnings" render={false} reason="Regression for #2897: doctor --format=ndjson keeps warnings in the terminal result frame and paints them on stderr">
+    <Step name="inspect-doctor-ndjson-stream">
+      <Run runtime="library" displayCode="lando doctor --section mcp --format=ndjson" code={`const configFile = join(context.testDir, "host", "config", "config.yml");
+yield* Effect.promise(() => Bun.write(configFile, "unknownDoctorWarningKey: true\n"));
+const run = yield* context.runCli(["doctor", "--section", "mcp", "--format=ndjson"]);
+const frames = run.stdout.trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line));
+const last = frames.at(-1);
+expect(last?._tag).toBe("result");
+expect(last?.envelope?.command).toBe("meta:doctor");
+expect(last?.envelope?.warnings?.length).toBeGreaterThan(0);
+expect(run.stderr).toContain("unknownDoctorWarningKey");`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="select-streaming-result" render={false} reason="Selections write only the terminal result of a streaming command">
     <Step name="scaffold-app">
       <Run command="lando init . --recipe node-postgres --name=select-demo --yes" />
@@ -647,7 +696,9 @@ Two more values exist, and a command offers them only when it produces them.
 frames as `--format=json`. `lando doctor` offers it as a per-check stream: one
 `doctor.check` event for each check, one `doctor.skip` event for each skipped
 entry, then a result frame whose `result` holds the report's `version`,
-`provider`, and `summary`. That frame's `ok` and the exit code match what
+`provider`, and `summary` and whose `warnings` list keeps every admitted
+warning, including warnings raised before narration began or during teardown
+(which also appear once on stderr). That frame's `ok` and the exit code match what
 `--format=json` gives for the same report. `--jq` and `--json=<keys>` select
 inside an envelope, so use them with `--format=json` or `--format=yaml`, not
 `ndjson`. Ask a command for a

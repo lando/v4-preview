@@ -294,7 +294,7 @@ const makeInfoLayer = (
     locateVolume: () => Effect.die("not used"),
     volumeHolders: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Stream.die("not used"),
     exportVolume: () => Stream.empty,
@@ -834,7 +834,7 @@ describe("lando info — resolved log sources", () => {
       locateVolume: () => Effect.die("not used"),
       volumeHolders: () => Effect.die("not used"),
       listVolumes: () => Effect.succeed([]),
-      removeVolume: () => Effect.void,
+      removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
       copyToService: () => Effect.die("not used"),
       copyFromService: () => Stream.die("not used"),
       exportVolume: () => Stream.empty,
@@ -894,8 +894,9 @@ describe("lando info — resolved log sources", () => {
         `log-source\terror\tconsole/stderr\tconsole\t${serviceLogs ? "available" : "unavailable"}`,
       );
       expect(
-        buildInfoSummary(result).sections[0]?.rows[0]?.fields?.find((field) => field.label === "log sources")
-          ?.value,
+        sectionRows(docSections(buildInfoSummary(result))[0])[0]?.fields?.find(
+          (field) => field.label === "log sources",
+        )?.value,
       ).toContain("error (console/stderr)");
     },
   );
@@ -928,8 +929,9 @@ describe("lando info — resolved log sources", () => {
     const rendered = renderInfoAppResult(result);
     expect(rendered).toContain("`lando logs`");
     expect(
-      buildInfoSummary(result).sections[0]?.rows[0]?.fields?.find((field) => field.label === "log details")
-        ?.value,
+      sectionRows(docSections(buildInfoSummary(result))[0])[0]?.fields?.find(
+        (field) => field.label === "log details",
+      )?.value,
     ).toContain("`lando logs`");
   });
 
@@ -943,3 +945,4 @@ describe("lando info — resolved log sources", () => {
 });
 
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";

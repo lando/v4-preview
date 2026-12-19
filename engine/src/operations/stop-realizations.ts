@@ -1,10 +1,11 @@
 import type { StopAppResult } from "@lando/sdk/app";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type {
-  AbsolutePath,
-  AppPlanBase,
-  ContainerBringDownReceipt,
-  ServiceShutdownObservation,
+import {
+  type AbsolutePath,
+  type AppPlanBase,
+  type ContainerBringDownReceipt,
+  type ServiceShutdownObservation,
+  isIdleRunStatus,
 } from "@lando/sdk/schema";
 import {
   type AppliedOrphanGroup,
@@ -84,6 +85,7 @@ export const stopOrphans = Effect.fn("AppOperation.stopOrphans")(function* (inpu
           Effect.gen(function* () {
             const provider = yield* registry.select(plan);
             for (const service of group.services) {
+              if (isIdleRunStatus(service.status)) continue;
               const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(service, "stop");
               observationSources.push(shutdownObservations);
               receipts.push(receipt);

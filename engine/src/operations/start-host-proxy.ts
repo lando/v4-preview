@@ -247,7 +247,7 @@ export const startHostProxyRunLandoSession = Effect.fnUntraced(function* (
         );
       }),
     {
-      success: `${plan.name} host-proxy ready`,
+      success: () => `${plan.name} host-proxy ready`,
       failure: `${plan.name} host-proxy failed`,
       interrupt: `${plan.name} host-proxy interrupted`,
     },

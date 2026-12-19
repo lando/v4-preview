@@ -19,9 +19,11 @@ import { discoverForOperation } from "@lando/landofile/operation-discovery";
 import { LandofileNotFoundError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { LandofileService, PathsService } from "@lando/sdk/services";
+import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context.ts";
 import { builtInMeta } from "../built-in-command-meta.ts";
+import { uiDocumentResult } from "../renderer-boundary.ts";
 import type { LandoCommandSpec } from "../spec/command-spec.ts";
 import { booleanFlag, specFlagsOf } from "../spec/input-coercion.ts";
 
@@ -101,8 +103,31 @@ export const appTrustSpec = {
   run,
   render: ({ appRoot, action, files }) => {
     const root = escapeDiagnosticText(appRoot);
-    if (action === "revoked") return `Revoked project host approvals for ${root}.`;
-    if (files.length === 0) return `No project host access to approve in ${root}.`;
-    return [`Approved project host access for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n");
+    if (action === "revoked") {
+      return uiDocumentResult(
+        uiVerdict({
+          title: "Project host approvals revoked",
+          tone: "ok",
+          variant: "compact",
+          subtitle: root,
+        }),
+        `Revoked project host approvals for ${root}.`,
+      );
+    }
+    return uiDocumentResult(
+      uiVerdict({
+        title: files.length === 0 ? "No project host access to approve" : "Project host access approved",
+        tone: files.length === 0 ? "info" : "ok",
+        ...(files.length === 0 ? { variant: "compact" as const } : {}),
+        subtitle: root,
+        rows: files.map((file) => ({ label: escapeDiagnosticText(file), tone: "ok" })),
+        ...(files.length === 0
+          ? {}
+          : { footer: `${files.length} ${files.length === 1 ? "file" : "files"} approved` }),
+      }),
+      files.length === 0
+        ? `No project host access to approve in ${root}.`
+        : [`Approved project host access for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n"),
+    );
   },
 } satisfies LandoCommandSpec<typeof AppTrustResult.Type>;

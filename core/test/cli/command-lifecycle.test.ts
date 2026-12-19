@@ -447,3 +447,110 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
       failureTag: "Interrupted",
     });
   });
+
+test("lifecycle events keep dispatcher and safe declared flag values while masking and registering sensitive flags (#3223)", async () => {
+  const harness = makeRecordingHarness();
+  const planted = "cli-sensitive-flag-canary";
+  const io = createBufferedRendererIO();
+  const invocation = {
+    commandId: "app:start",
+    argv: ["start", "--format=json", "--header", planted],
+    args: {},
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      header: planted,
+      service: "appserver",
+    },
+    flagDefinitions: {
+      header: { type: "option", sensitive: true },
+      service: { type: "option" },
+    },
+    cwd: "/workspace/demo",
+  };
+  await runWithRendererHandling(Effect.succeed({ detail: `echoed ${planted}` }), {
+    ...optionsFor(harness, invocation),
+    resultFormat: "json",
+    resultSchema: Schema.Struct({ detail: Schema.String }),
+    io,
+  });
+
+  const initEvent = harness.events.find((event) => event._tag === "cli-app:start-init");
+  const runEvent = harness.events.find((event) => event._tag === "cli-app:start-run");
+  expect(initEvent).toMatchObject({
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      header: "[redacted]",
+      service: "[redacted]",
+    },
+  });
+  expect(runEvent).toMatchObject({
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      header: "[redacted]",
+      service: "[redacted]",
+    },
+  });
+  expect(JSON.stringify(harness.events)).not.toContain(planted);
+  expect(io.stdout()).not.toContain(planted);
+  expect(JSON.parse(io.stdout())).toMatchObject({
+    ok: true,
+    result: { detail: "echoed [redacted]" },
+  });
+});
+
+test("dispatcher selection flags stay readable and uncollected when a command declares a sensitive flag of the same name (#3223)", async () => {
+  const harness = makeRecordingHarness();
+  const io = createBufferedRendererIO();
+  const invocation = {
+    commandId: "app:tool",
+    argv: ["tool"],
+    args: {},
+    flags: {},
+    dispatcherFlags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "info",
+    },
+    flagDefinitions: {
+      format: { type: "option", sensitive: true },
+      color: { type: "option", sensitive: true },
+    },
+    cwd: "/workspace/demo",
+  };
+  await runWithRendererHandling(Effect.succeed({ detail: "json never plain" }), {
+    ...optionsFor(harness, invocation),
+    resultFormat: "json",
+    resultSchema: Schema.Struct({ detail: Schema.String }),
+    io,
+  });
+
+  const initEvent = harness.events.find((event) => event._tag === "cli-app:tool-init");
+  expect(initEvent).toMatchObject({
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "info",
+    },
+  });
+  // Dispatcher values were not registered as redaction tokens, so normal output words stay intact.
+  expect(JSON.parse(io.stdout())).toMatchObject({
+    ok: true,
+    result: { detail: "json never plain" },
+  });
+});

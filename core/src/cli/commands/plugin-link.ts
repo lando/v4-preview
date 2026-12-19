@@ -8,8 +8,10 @@ import {
 } from "@lando/engine/operations/plugin-link";
 import { type LandoCommandError, NotImplementedError, PluginManifestError } from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
+import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
 export class PluginLinkConflictError extends Schema.TaggedError<PluginLinkConflictError>()(
@@ -116,10 +118,22 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
   return { pluginName: manifest.name, linkedPath, registryEntry };
 });
 
-export const renderPluginLinkResult = (result: PluginLinkResult): string =>
-  [
-    `plugin-link: ${result.pluginName}`,
-    `linked-path: ${result.linkedPath}`,
-    `registry-entry: ${result.registryEntry}`,
-    "result: linked",
-  ].join("\n");
+export const renderPluginLinkResult = (result: PluginLinkResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: `Linked ${result.pluginName}`,
+      tone: "ok",
+      kv: [
+        { label: "Linked path", value: result.linkedPath },
+        { label: "Registry entry", value: result.registryEntry },
+      ],
+    }),
+    ctx,
+    () =>
+      [
+        `plugin-link: ${result.pluginName}`,
+        `linked-path: ${result.linkedPath}`,
+        `registry-entry: ${result.registryEntry}`,
+        "result: linked",
+      ].join("\n"),
+  );

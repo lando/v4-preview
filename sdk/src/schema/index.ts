@@ -89,6 +89,7 @@ export * from "./config-translate.ts";
 export * from "./config-view.ts";
 export * from "./container-destination.ts";
 export * from "./container-helper.ts";
+export * from "./data-root-resource.ts";
 export * from "./data-transfer.ts";
 export * from "./database-connection.ts";
 export * from "./default-key.ts";
@@ -151,7 +152,7 @@ export {
   routeHostnameMatchSource,
   routeHostnameUrlProblem,
 } from "./hostname.ts";
-export * from "./image-reference.ts";
+export { canonicalImageReference, isValidImageReference, sameImageReference } from "./image-reference.ts";
 export * from "./json-schema.ts";
 export { getEditorJsonSchema } from "./json-schema-editor.ts";
 export * from "./keymap.ts";

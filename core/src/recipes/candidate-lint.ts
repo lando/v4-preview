@@ -36,6 +36,7 @@ const atDestination = (result: ConfigLintResult, root: string, destination: stri
   return {
     ...result,
     file: text(result.file),
+    landofile: text(result.landofile),
     violations: result.violations.map((violation) => ({
       ...violation,
       message: text(violation.message),

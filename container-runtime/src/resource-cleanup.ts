@@ -148,7 +148,7 @@ export const makeOwnedResourcesCleanup = (input: {
           providerId: input.ctx.providerId,
           operation: "resource-ownership",
           message: `Container ${resource.nativeName} is recorded for this app, but ${reason}, so Lando did not remove it.`,
-          remediation: `Inspect container ${resource.nativeName} with your container runtime and remove it there if it is a leftover, then retry.`,
+          remediation: `Inspect container ${resource.nativeName} with your container runtime and remove it there if it is a leftover, then run the same command again.`,
           details: { container: resource.nativeName, ...details },
         });
       if (

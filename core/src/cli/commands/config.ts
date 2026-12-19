@@ -1,12 +1,18 @@
 import type { ConfigResult } from "@lando/engine/operations/config";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { type UiKvItem, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
 import { TELEMETRY_RETENTION_POLICY_DOC } from "@lando/telemetry/policy";
-import { renderConfigKeyDescription } from "./config-key-render";
-import { renderConfigWriteResult } from "./config-write-render";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../renderer-boundary";
+import { presentConfigKeyDescription } from "./config-key-render";
+import { presentConfigWriteResult } from "./config-write-render";
+import { formatConfigValueYaml, pruneConfigValue } from "./config-yaml";
 
-const formatTable = (value: unknown): string => {
-  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
-    return value === undefined ? "" : String(value);
-  }
+const flattenTableEntries = (value: Record<string, unknown>): ReadonlyArray<readonly [string, string]> => {
   const flat: Array<[string, string]> = [];
   const walk = (obj: Record<string, unknown>, prefix: string): void => {
     for (const [k, v] of Object.entries(obj)) {
@@ -18,19 +24,72 @@ const formatTable = (value: unknown): string => {
       }
     }
   };
-  walk(value as Record<string, unknown>, "");
+  walk(value, "");
+  return flat;
+};
+
+const formatTable = (value: unknown): string => {
+  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
+    return value === undefined ? "" : String(value);
+  }
+  const flat = flattenTableEntries(value as Record<string, unknown>);
   const keyWidth = Math.max(3, ...flat.map(([k]) => k.length));
   const lines = [`${"KEY".padEnd(keyWidth)}  VALUE`];
   for (const [k, v] of flat) lines.push(`${k.padEnd(keyWidth)}  ${v}`);
   return lines.join("\n");
 };
 
-export const renderConfigResult = (result: ConfigResult): string => {
-  if (result.subcommand === "describe") return renderConfigKeyDescription(result, "config.yml");
+const countConfigEntries = (value: Record<string, unknown>): number => {
+  let count = 0;
+  for (const entry of Object.values(value)) {
+    if (isPlainRecord(entry)) {
+      count += Object.keys(entry).length === 0 ? 1 : countConfigEntries(entry);
+    } else {
+      count += 1;
+    }
+  }
+  return count;
+};
+
+const presentConfigView = (
+  title: string,
+  value: unknown,
+  sourceLabel: "raw" | "resolved",
+): UiDocumentResult | string => {
+  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
+    return value === undefined ? "" : String(value);
+  }
+  const pruned = pruneConfigValue(value);
+  const record = isPlainRecord(pruned) ? pruned : (value as Record<string, unknown>);
+  const count = isPlainRecord(pruned) ? countConfigEntries(pruned) : Object.keys(record).length;
+  return uiDocumentResult(
+    uiDocument({
+      title,
+      tone: "info",
+      subtitle: sourceLabel,
+      blocks: [
+        count === 0
+          ? uiText("No config entries.", { dim: true })
+          : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
+      ],
+      footer: `${count} ${count === 1 ? "setting" : "settings"} · ${sourceLabel}`,
+    }),
+    () => formatTable(value),
+  );
+};
+
+export const presentConfigResult = (result: ConfigResult): UiDocumentResult | string => {
+  if (result.subcommand === "describe") return presentConfigKeyDescription(result, "config.yml");
   if (result.subcommand === "get" || (result.subcommand === "view" && result.key !== undefined))
     return formatTable(result.value);
-  if ("config" in result || "raw" in result) return formatTable(result.raw ?? result.config);
-  const writeResult = renderConfigWriteResult({
+  if ("config" in result || "raw" in result) {
+    return presentConfigView(
+      "Lando config",
+      result.raw ?? result.config,
+      result.raw !== undefined ? "raw" : "resolved",
+    );
+  }
+  const writeResult = presentConfigWriteResult({
     file: result.configPath ?? "",
     subcommand: result.subcommand,
     key: result.key,
@@ -42,16 +101,36 @@ export const renderConfigResult = (result: ConfigResult): string => {
     editSavedLabel: "config",
   });
   if (writeResult !== undefined) return writeResult;
-  const target =
-    result.telemetry !== undefined
-      ? {
-          telemetry: result.telemetry,
-          ...(result.changed === undefined ? {} : { changed: result.changed }),
-          ...(result.configPath === undefined ? {} : { configPath: result.configPath }),
-          policy: TELEMETRY_RETENTION_POLICY_DOC,
-        }
-      : result.value !== undefined
-        ? result.value
-        : (result.raw ?? result.config ?? {});
-  return formatTable(target);
+  if (result.telemetry !== undefined) {
+    const target = {
+      telemetry: result.telemetry,
+      ...(result.changed === undefined ? {} : { changed: result.changed }),
+      ...(result.configPath === undefined ? {} : { configPath: result.configPath }),
+      policy: TELEMETRY_RETENTION_POLICY_DOC,
+    };
+    const kv: UiKvItem[] = [
+      {
+        label: "Telemetry",
+        value: `${result.telemetry.enabled ? "enabled" : "disabled"} (${result.telemetry.source})`,
+        tone: result.telemetry.enabled ? "ok" : "skipped",
+      },
+      ...(result.changed === undefined ? [] : [{ label: "Changed", value: result.changed ? "yes" : "no" }]),
+      ...(result.configPath === undefined ? [] : [{ label: "Config", value: result.configPath }]),
+      { label: "Policy", value: TELEMETRY_RETENTION_POLICY_DOC },
+    ];
+    return uiDocumentResult(
+      uiDocument({
+        title: "Telemetry config",
+        tone: "info",
+        blocks: [uiKv(kv)],
+        footer: result.telemetry.enabled ? "telemetry enabled" : "telemetry disabled",
+      }),
+      () => formatTable(target),
+    );
+  }
+  const target = result.value !== undefined ? result.value : (result.raw ?? result.config ?? {});
+  return presentConfigView("Lando config", target, "resolved");
 };
+
+export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string =>
+  renderDocumentOrText(presentConfigResult(result), ctx);

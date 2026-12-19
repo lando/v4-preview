@@ -147,6 +147,29 @@ describe("resolveEventCommandTarget", () => {
     );
   });
 
+  test("accepts boolean sensitive on flags and args and rejects non-boolean sensitive declarations", async () => {
+    const valid = Object.assign(makePluginSpec(), {
+      flags: { header: { type: "string", sensitive: true } },
+      args: { credential: { type: "string", sensitive: true } },
+    });
+    const loaded = await Effect.runPromise(loadPluginSpec(valid.id, "fixture", async () => valid));
+    expect(loaded.flags?.header?.sensitive).toBe(true);
+    expect(loaded.args?.credential?.sensitive).toBe(true);
+
+    for (const invalid of [
+      { flags: { header: { type: "string", sensitive: "yes" } } },
+      { args: { file: { type: "string", sensitive: "yes" } } },
+    ]) {
+      const spec = Object.assign(makePluginSpec(), invalid);
+      const result = await Effect.runPromise(
+        Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
+      );
+      expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
+        PluginDescriptorMismatchError,
+      );
+    }
+  });
+
   for (const [name, yes] of [
     ["string type", { type: "string" }],
     ["automatic confirmation", { type: "boolean", default: true }],

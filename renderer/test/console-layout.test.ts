@@ -1,19 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  boxBody,
-  boxBottom,
-  boxSeparator,
-  boxTop,
   dimText,
   displayWidth,
   fieldLabelWidth,
   hyperlink,
   linkKnownHttpUrls,
+  paintRail,
   resolveSummaryWidth,
   stripAnsi,
-  styleBoxBottom,
-  toneChip,
+  toneGlyph,
   truncateToWidth,
   wrapFieldToWidth,
   wrapToWidth,
@@ -222,53 +218,17 @@ test("resolveSummaryWidth reads unknown column counts as the default width", () 
   }
 });
 
-describe("box helpers", () => {
-  const W = 40;
-
-  test("boxTop renders a left-anchored title capped to width", () => {
-    const line = stripAnsi(boxTop("UNINSTALL PLAN", W));
-    expect(line.startsWith("╭─ UNINSTALL PLAN ")).toBe(true);
-    expect(displayWidth(line)).toBe(W);
-    expect(line.endsWith("╮")).toBe(true);
-  });
-
-  test("boxBottom and boxSeparator match the width with their glyphs", () => {
-    const bottom = stripAnsi(boxBottom("11 steps", W, undefined, palette));
-    expect(displayWidth(bottom)).toBe(W);
-    expect(bottom.endsWith("╯")).toBe(true);
-    const sep = stripAnsi(boxSeparator("next steps", W));
-    expect(displayWidth(sep)).toBe(W);
-    expect(sep.startsWith("├─ next steps ")).toBe(true);
-    expect(sep.endsWith("┤")).toBe(true);
-  });
-
-  test("boxBody pads to width with side borders and preserves wide-char alignment", () => {
-    const body = stripAnsi(boxBody("你好 service", W, undefined, palette));
-    expect(displayWidth(body)).toBe(W);
-    expect(body.startsWith("│ ")).toBe(true);
-    expect(body.endsWith(" │")).toBe(true);
-  });
-
-  test("boxBody truncates content that exceeds the inner width", () => {
-    const body = stripAnsi(boxBody("x".repeat(100), W, undefined, palette));
-    expect(displayWidth(body)).toBe(W);
-    expect(body).toContain("…");
-  });
-});
-
-describe("toneChip", () => {
-  test("produces a bracketed text chip per tone", () => {
-    expect(stripAnsi(toneChip("ok"))).toBe("[OK]");
-    expect(stripAnsi(toneChip("warn"))).toBe("[WARN]");
-    expect(stripAnsi(toneChip("error"))).toBe("[FAIL]");
-    expect(stripAnsi(toneChip("info"))).toBe("[INFO]");
-    expect(stripAnsi(toneChip("pending"))).toBe("[WAIT]");
-    expect(stripAnsi(toneChip("skipped"))).toBe("[SKIP]");
-  });
-
-  test("status is never color-only: the chip carries readable text", () => {
-    const chip = toneChip("error");
-    expect(stripAnsi(chip)).toBe("[FAIL]");
+describe("toneGlyph", () => {
+  test("produces a single-cell glyph per tone", () => {
+    expect(toneGlyph("ok")).toBe("✓");
+    expect(toneGlyph("warn")).toBe("!");
+    expect(toneGlyph("error")).toBe("✗");
+    expect(toneGlyph("info")).toBe("·");
+    expect(toneGlyph("pending")).toBe("◌");
+    expect(toneGlyph("skipped")).toBe("–");
+    for (const tone of ["ok", "warn", "error", "info", "pending", "skipped"] as const) {
+      expect(displayWidth(toneGlyph(tone))).toBe(1);
+    }
   });
 });
 
@@ -430,7 +390,7 @@ describe("linkKnownHttpUrls", () => {
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
-  test("leaves a framed multi-break wrapped head plain when the first line equals a shorter endpoint", () => {
+  test("leaves a rail-framed multi-break wrapped head plain when the first line equals a shorter endpoint", () => {
     const shortUrl = "http://localhost:80";
     const longUrl = "http://localhost:8080/very/long/extra/path";
     const label = "endpoints";
@@ -439,9 +399,7 @@ describe("linkKnownHttpUrls", () => {
     const lines = wrapFieldToWidth(label, longUrl, label.length, innerWidth - 2);
     expect(lines[0]?.endsWith(shortUrl)).toBe(true);
     expect(lines.length).toBeGreaterThan(2);
-    const framed = lines
-      .map((segment) => boxBody(`  ${segment}`, width, (line) => styleBoxBottom(line, palette), palette))
-      .join("\n");
+    const framed = lines.map((segment) => `${paintRail("│", palette)}   ${dimText(segment)}`).join("\n");
     expect(stripAnsi(framed)).toContain(shortUrl);
     expect(stripAnsi(framed)).not.toContain(longUrl);
     const out = linkKnownHttpUrls(framed, [shortUrl, longUrl]);
@@ -449,13 +407,12 @@ describe("linkKnownHttpUrls", () => {
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
-  test("links a shorter endpoint on its own framed line when a longer prefix sibling is also known", () => {
+  test("links a shorter endpoint on its own rail-framed line when a longer prefix sibling is also known", () => {
     const shortUrl = "http://localhost:80";
     const longUrl = "http://localhost:8080";
     const other = "http://example.com/other";
-    const width = 80;
     const framed = [shortUrl, other]
-      .map((url) => boxBody(`  endpoints : ${url}`, width, (line) => styleBoxBottom(line, palette), palette))
+      .map((url) => `${paintRail("│", palette)}   ${dimText(`endpoints : ${url}`)}`)
       .join("\n");
     const out = linkKnownHttpUrls(framed, [shortUrl, longUrl, other]);
     expect(out).toContain(hyperlink(shortUrl, shortUrl));
@@ -467,5 +424,13 @@ describe("linkKnownHttpUrls", () => {
     const url = "http://localhost:8080";
     const already = `${ESC}]8;;${url}${BEL}${url}${ESC}]8;;${BEL}`;
     expect(linkKnownHttpUrls(`${already} ${url}`, [url])).toBe(`${already} ${hyperlink(url, url)}`);
+  });
+
+  test("links a URL immediately preceded by a CSI SGR reset after a dim field prefix", () => {
+    const url = "http://localhost:3000";
+    const styled = `${paintRail("│", palette)}   ${dimText("Host : ")}${url}`;
+    expect(linkKnownHttpUrls(styled, [url])).toBe(
+      `${paintRail("│", palette)}   ${dimText("Host : ")}${hyperlink(url, url)}`,
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { isProviderError, redactProviderError } from "@lando/redaction/provider-error";
-import { mapDefectCause, mapStreamFailures } from "@lando/sdk/command-result";
+import { mapDefectCause, mapFailureCause, mapStreamCause } from "@lando/sdk/command-result";
 import type { SecretStoreError, ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlanBase, BuildStep } from "@lando/sdk/schema";
 import type {
@@ -63,6 +63,17 @@ export const runAppBuildStep = Effect.fn("BuildOrchestrator.runAppBuildStep")(fu
   const { command, step } = appStep;
   const started = performance.now();
   let exitCode: number | undefined;
+  const sanitizeProviderCause = (cause: Cause.Cause<ProviderError>): Cause.Cause<ProviderError> =>
+    mapDefectCause(
+      mapFailureCause(cause, (failure) =>
+        isSecretStoreError(failure) ? failure : redactProviderError(failure, input.redaction.redactor),
+      ),
+      (defect) => {
+        if (!isProviderError(defect)) return input.redaction.redactor.redactValue(defect);
+        if (isSecretStoreError(defect)) return defect;
+        return redactProviderError(defect, input.redaction.redactor);
+      },
+    );
   const providerFailure = yield* input.provider
     .execStream(
       { app: input.plan.id, service: step.service, ...(step.user === undefined ? {} : { user: step.user }) },
@@ -70,39 +81,26 @@ export const runAppBuildStep = Effect.fn("BuildOrchestrator.runAppBuildStep")(fu
     )
     .pipe(
       Stream.scoped,
-      mapStreamFailures((failure) =>
-        isSecretStoreError(failure) ? failure : redactProviderError(failure, input.redaction.redactor),
+      mapStreamCause((cause) => Effect.failCause(sanitizeProviderCause(cause))),
+      Stream.runForEach((chunk) =>
+        "exitCode" in chunk
+          ? Effect.sync(() => {
+              exitCode = chunk.exitCode;
+            })
+          : output.write(chunk.kind, chunk.chunk),
       ),
-      Stream.catchCause((cause) =>
-        Stream.failCause(
-          mapDefectCause(cause, (defect) => {
-            if (!isProviderError(defect)) return input.redaction.redactor.redactValue(defect);
-            if (isSecretStoreError(defect)) return defect;
-            return redactProviderError(defect, input.redaction.redactor);
-          }),
-        ),
-      ),
-      Stream.catchCause((cause) => {
+      Effect.as<ProviderError | undefined>(undefined),
+      Effect.catchCause((cause) => {
         const reason = cause.reasons[0];
         // Only a single ordinary provider failure is a scheduler disposition. Mixed causes and secrets propagate intact.
         return cause.reasons.length === 1 &&
           reason !== undefined &&
           Cause.isFailReason(reason) &&
+          isProviderError(reason.error) &&
           !isSecretStoreError(reason.error)
-          ? Stream.make(reason.error)
-          : Stream.failCause(cause);
+          ? Effect.succeed(reason.error)
+          : Effect.failCause(cause);
       }),
-      Stream.runFoldEffect(
-        (): ProviderError | undefined => undefined,
-        (failure, chunk) => {
-          if ("_tag" in chunk) return Effect.succeed(chunk);
-          if ("exitCode" in chunk) {
-            exitCode = chunk.exitCode;
-            return Effect.succeed(failure);
-          }
-          return output.write(chunk.kind, chunk.chunk).pipe(Effect.as(failure));
-        },
-      ),
     );
   yield* output.end;
   const completion: AppBuildStepCompletion =

@@ -129,7 +129,13 @@ describe("renderConfigLintResult", () => {
   };
 
   test("a valid result renders cleanly and does not flip the exit code", () => {
-    const result: ConfigLintResult = { app: "ok", file: "/x/.lando.yml", valid: true, violations: [] };
+    const result: ConfigLintResult = {
+      app: "ok",
+      file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
+      valid: true,
+      violations: [],
+    };
     restoreExitCode(() => {
       const before = process.exitCode;
       const text = renderConfigLintResult(result, unredacted);
@@ -142,6 +148,7 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = {
       app: "ok",
       file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
       valid: true,
       violations: [
         {
@@ -168,6 +175,7 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = {
       app: "bad",
       file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
       valid: false,
       violations: [
         {
@@ -192,6 +200,7 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = {
       app: "bad",
       file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
       valid: false,
       violations: [
         { rule: "landofile.validation", severity: "error", path: ["bogus"], message: "is unexpected" },

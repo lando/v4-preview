@@ -367,7 +367,7 @@ services:
           user: root
 ```
 
-`TZ` has to be a zone name spelled exactly as the zone database spells it, capitalization included. Lando checks it when it plans the app, before it builds or starts anything. A POSIX rule string such as `EST5EDT,M3.2.0,M11.1.0`, or `america/chicago` in lowercase, fails `lando start` with `LandofileValidationError`. The message names the service and its `TZ` value, and the remediation names a zone such as `America/Chicago` or `UTC`:
+`TZ` has to be a zone name spelled exactly as the zone database spells it, capitalization included. Lando checks it when it plans the app, before it builds or starts anything. A POSIX rule string such as `EST5EDT,M3.2.0,M11.1.0`, or `america/chicago` in lowercase, fails `lando start` with `LandofileValidationError` at `services.<name>.environment.TZ` and reports a `landofile.validation` error at that path in `lando app:config:lint`. The message names the service and its `TZ` value, and the remediation names a zone such as `America/Chicago` or `UTC`:
 
   <Scenario id="rejected-zone" render>
     <Step name="scaffold">
@@ -377,8 +377,10 @@ services:
       <Run command="lando start --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "TZ=EST5EDT,M3[.]2[.]0,M11[.]1[.]0[\\s\\S]*America/Chicago" }} />
     </Step>
-    <Hidden reason="A zone name in the wrong case is rejected the same way">
-      <Step name="start-rejected-case">
+    <Hidden reason="Both start and lint locate the timezone error at services.appserver.environment.TZ and reject wrong-case names">
+      <Step name="verify-path-and-case">
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"appserver\",\\s*\"environment\",\\s*\"TZ\"\\s*\\]" } }} />
+        <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"appserver\",\\s*\"environment\",\\s*\"TZ\"\\s*\\]" } }} />
         <Run command="lando app:config:set services.appserver.environment.TZ america/chicago" />
         <Run command="lando start --format=json" expectExit={1} />
         <Verify errorTag="LandofileValidationError" expect={{ regex: "TZ=america/chicago" }} />

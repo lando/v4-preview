@@ -3,7 +3,9 @@ import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-wr
 
 import { type ConfigError, NotImplementedError } from "@lando/sdk/errors";
 import { PluginTrustStore } from "@lando/sdk/services";
+import { uiDocument, uiList, uiSection, uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot } from "./plugin-roots";
 
 const REGISTRY_NAME_RE = /^(@[^/]+\/)?[a-z0-9][a-z0-9._-]*$/i;
@@ -131,22 +133,67 @@ export const pluginTrustRevoke = Effect.fn("PluginTrust.revoke")(function* (inpu
   return { kind: "revoke", pluginName: name };
 });
 
-export const renderPluginTrustResult = (result: PluginTrustResult): string =>
-  `trusted-plugin: ${result.pluginName}`;
+export const renderPluginTrustResult = (result: PluginTrustResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: "Plugin trusted",
+      tone: "ok",
+      variant: "compact",
+      subtitle: result.pluginName,
+    }),
+    ctx,
+    () => `trusted-plugin: ${result.pluginName}`,
+  );
 
-export const renderPluginTrustAuthoringRootResult = (result: PluginTrustAuthoringRootResult): string =>
-  `trusted-authoring-root: ${result.path}`;
+export const renderPluginTrustAuthoringRootResult = (
+  result: PluginTrustAuthoringRootResult,
+  ctx?: RenderContext,
+): string =>
+  renderUiResult(
+    uiVerdict({
+      title: "Authoring root trusted",
+      tone: "ok",
+      variant: "compact",
+      subtitle: result.path,
+    }),
+    ctx,
+    () => `trusted-authoring-root: ${result.path}`,
+  );
 
 const listSection = (heading: string, values: ReadonlyArray<string>): string =>
   values.length === 0
     ? `${heading}: []`
     : [`${heading}:`, ...values.map((value) => `  - ${value}`)].join("\n");
 
-export const renderPluginTrustListResult = (result: PluginTrustListResult): string =>
-  [
-    listSection("trusted-plugins", result.trustedPlugins),
-    listSection("trusted-authoring-roots", result.trustedAuthoringRoots),
-  ].join("\n");
+export const renderPluginTrustListResult = (result: PluginTrustListResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiDocument({
+      title: "Trusted plugins",
+      tone: "info",
+      sections: [
+        uiSection("Trusted plugins", [uiList(result.trustedPlugins, { empty: "No trusted plugins." })]),
+        uiSection("Trusted authoring roots", [
+          uiList(result.trustedAuthoringRoots, { empty: "No trusted authoring roots." }),
+        ]),
+      ],
+      footer: `${result.trustedPlugins.length} plugins · ${result.trustedAuthoringRoots.length} authoring roots`,
+    }),
+    ctx,
+    () =>
+      [
+        listSection("trusted-plugins", result.trustedPlugins),
+        listSection("trusted-authoring-roots", result.trustedAuthoringRoots),
+      ].join("\n"),
+  );
 
-export const renderPluginTrustRevokeResult = (result: PluginTrustRevokeResult): string =>
-  `revoked-plugin: ${result.pluginName}`;
+export const renderPluginTrustRevokeResult = (result: PluginTrustRevokeResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: "Plugin trust revoked",
+      tone: "ok",
+      variant: "compact",
+      subtitle: result.pluginName,
+    }),
+    ctx,
+    () => `revoked-plugin: ${result.pluginName}`,
+  );

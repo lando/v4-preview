@@ -183,9 +183,9 @@ describe("public alpha contract", () => {
     expect(ciDocs).not.toContain("4.0.0-alpha.N");
   });
 
-  test("requires live setup doctor Drupal and Rails on every compile target in CI acceptance", async () => {
+  test("requires live setup doctor Drupal and Rails on Linux x64 and Linux arm64 in CI acceptance", async () => {
     const criteria = platformAcceptance(await readText(ciPath));
-    expect(criteria).toContain("all six compile targets");
+    expect(criteria).toContain("Linux x64 and Linux arm64 only");
     expect(criteria).toContain("Live `lando setup` and `lando doctor`");
     expect(criteria).toContain("Drupal canonical journey");
     expect(criteria).toContain("Rails canonical journey");
@@ -209,25 +209,31 @@ describe("public alpha contract", () => {
     expect(ciDocs).not.toContain("Historical Alpha CI was Linux x64 only");
   });
 
-  test("names six-target live gates when contributing CI platform acceptance is read", async () => {
+  test("names Linux live gates when contributing CI platform acceptance is read", async () => {
     const scope = platformAcceptance(await readText(resolve(repoRoot, "docs/contributing/ci.md")));
-    expect(scope).toContain("six compile targets");
+    expect(scope).toContain("Linux x64 and Linux arm64 only");
     expect(scope).toContain("Compile smoke is not acceptance");
     expect(scope).toContain("platform-readiness");
     expect(scope).toContain("drupal-journey");
     expect(scope).toContain("rails-journey");
-    expect(scope).toContain("lando-virt");
-    expect(scope).toContain("a missing runner is an error, not a skip");
+    expect(scope).toContain("deferred until those runners exist");
+    expect(scope).not.toContain("lando-virt");
+    expect(scope).not.toContain("a missing runner is an error, not a skip");
   });
 
-  test("keeps six-cell jobs in platform-readiness Drupal journey and Rails journey workflows", async () => {
+  test("keeps Linux x64 and Linux arm64 jobs in platform-readiness Drupal journey and Rails journey workflows", async () => {
     const readiness = await readText(resolve(repoRoot, ".github/workflows/platform-readiness.yml"));
     const drupal = await readText(resolve(repoRoot, ".github/workflows/drupal-journey.yml"));
     const rails = await readText(resolve(repoRoot, ".github/workflows/rails-journey.yml"));
-    for (const platform of CI_PLATFORMS) {
-      expect(readiness).toContain(`platform-readiness-${platform.id}:`);
-      expect(drupal).toContain(`drupal-journey-${platform.id}:`);
-      expect(rails).toContain(`rails-journey-${platform.id}:`);
+    for (const id of ["linux-x64", "linux-arm64"] as const) {
+      expect(readiness).toContain(`platform-readiness-${id}:`);
+      expect(drupal).toContain(`drupal-journey-${id}:`);
+      expect(rails).toContain(`rails-journey-${id}:`);
+    }
+    for (const id of ["darwin-x64", "darwin-arm64", "windows-x64", "windows-arm64"] as const) {
+      expect(readiness).not.toContain(`platform-readiness-${id}:`);
+      expect(drupal).not.toContain(`drupal-journey-${id}:`);
+      expect(rails).not.toContain(`rails-journey-${id}:`);
     }
   });
 

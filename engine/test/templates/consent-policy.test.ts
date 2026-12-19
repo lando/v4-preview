@@ -3,6 +3,7 @@ import {
   type TemplateConsentScope,
   type TemplateTrustReason,
   decideTemplateConsent,
+  templateConsentCovers,
 } from "../../src/templates/consent-policy";
 
 const base: TemplateConsentScope = {
@@ -352,4 +353,22 @@ describe("template consent decisions", () => {
     expect(prompt.binding).toEqual(bindingFor(base));
     expect(prompt.actions).toEqual(base.actions);
   });
+});
+
+test("files-only stored approval does not confer project host authority", () => {
+  const files: TemplateConsentScope = {
+    ...base,
+    actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
+  };
+  const decision = decideTemplateConsent(files, { hasFilesOnlyReceipt: () => true });
+  expect(decision).toMatchObject({ kind: "allow", via: "stored" });
+  expect(templateConsentCovers(decision, files)).toBe(false);
+  const withExposure: TemplateConsentScope = {
+    ...files,
+    actions: { ...files.actions, hostExposures: ["fixture-exposure"] },
+  };
+  expect(decideTemplateConsent(withExposure, { hasFilesOnlyReceipt: () => true })).toMatchObject({
+    kind: "deny",
+  });
+  expect(decideTemplateConsent(base, { hasFilesOnlyReceipt: () => true })).toMatchObject({ kind: "deny" });
 });

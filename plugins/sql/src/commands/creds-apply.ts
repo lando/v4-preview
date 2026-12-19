@@ -6,8 +6,58 @@ import {
   Renderer,
   UserAppResolver,
 } from "@lando/sdk/services";
+import { type UiDocument, type UiKvItem, type UiListItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { readAdminPassword } from "../admin-password.ts";
+
+const buildCredsApplyDocument = (result: DatabaseCredentialConvergenceResult): UiDocument => {
+  if (result.outcome === "already-matched") {
+    return uiVerdict({
+      title: "Database credentials matched",
+      tone: "ok",
+      variant: "compact",
+      subtitle: result.service,
+      notes: ["Database credentials already match the Landofile."],
+    });
+  }
+  const preview = result.outcome === "planned";
+  const kv: UiKvItem[] = [{ label: "Service", value: result.service }];
+  const diff = result.changedMembers.map((member) => ({
+    kind: "change" as const,
+    path: member,
+    after: preview ? "would update" : "updated",
+  }));
+  const notes: UiListItem[] = [];
+  if (result.databaseCreation !== undefined) {
+    notes.push(
+      `${preview ? "Would create" : "Created"} the empty database ${result.databaseCreation.database}. Existing data stays where it is.`,
+    );
+  }
+  if (result.adminAdoption === true) {
+    notes.push(`${preview ? "Would install" : "Installed"} the Lando-managed database administrator.`);
+  }
+  const nextSteps: string[] = [];
+  if (preview) nextSteps.push(`lando db:creds:apply --service ${result.service} --yes`);
+  if (result.next !== undefined) nextSteps.push(result.next);
+  return uiVerdict({
+    title: preview
+      ? `Database credentials preview · ${result.service}`
+      : `Repaired database credentials · ${result.service}`,
+    tone: preview ? "info" : "ok",
+    ...(preview
+      ? {
+          callout: uiCallout("Dry run — no credentials were changed.", {
+            tone: "warn",
+            title: "Preview",
+          }),
+        }
+      : {}),
+    diff,
+    kv,
+    ...(notes.length === 0 ? {} : { notes }),
+    ...(nextSteps.length === 0 ? {} : { nextSteps }),
+  });
+};
 
 export const spec = {
   id: "db:creds:apply",
@@ -48,25 +98,6 @@ export const spec = {
   }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;
-    if (result.outcome === "already-matched") {
-      return yield* renderer.output.stdout("Database credentials already match the Landofile.\n");
-    }
-    const preview = result.outcome === "planned";
-    const fields = result.changedMembers.join(", ");
-    const lines = [
-      `${preview ? "Would repair" : "Repaired"} database credentials for ${result.service}${fields ? `: ${fields}` : ""}.`,
-    ];
-    if (result.databaseCreation !== undefined) {
-      lines.push(
-        `${preview ? "Would create" : "Created"} the empty database ${result.databaseCreation.database}. Existing data stays where it is.`,
-      );
-    }
-    if (result.adminAdoption === true) {
-      lines.push(`${preview ? "Would install" : "Installed"} the Lando-managed database administrator.`);
-    }
-    if (preview) lines.push("Use --yes to apply.");
-    if (result.next !== undefined)
-      lines.push(`Run \`${result.next}\` to refresh Lando-managed container configuration.`);
-    return yield* renderer.output.stdout(`${lines.join("\n")}\n`);
+    yield* renderer.output.document(buildCredsApplyDocument(result));
   }),
 } as const satisfies ExecutableCommandSpec<DatabaseCredentialConvergenceResult>;
