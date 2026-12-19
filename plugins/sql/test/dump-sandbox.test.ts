@@ -19,6 +19,9 @@ const concatBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
 
 const SANDBOX_LF = "/*!999999\\- enable the sandbox mode */\n";
 const SANDBOX_CRLF = "/*!999999\\- enable the sandbox mode */\r\n";
+const SANDBOX_SPACE_LF = "/*!999999\\- enable the sandbox mode */ \n";
+const SANDBOX_SPACE_CRLF = "/*!999999\\- enable the sandbox mode */ \r\n";
+const SANDBOX_MARIADB_COMPAT = "/*M!999999\\- enable the sandbox mode */ \n";
 const MYSQL_BODY =
   "-- MySQL dump 10.13  Distrib 8.4.3\n--\nCREATE TABLE t (id int);\n-- Dump completed on 2026-11-04 10:00:00\n";
 const MARIADB_BODY =
@@ -37,9 +40,11 @@ const applyStrip = async (chunks: ReadonlyArray<Uint8Array>): Promise<Uint8Array
 };
 
 describe("MariaDB sandbox directive stripping", () => {
-  test("the CRLF form is 40 bytes", () => {
-    expect(encode(SANDBOX_CRLF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES);
-    expect(encode(SANDBOX_LF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 1);
+  test("the space-plus-CRLF form is 41 bytes", () => {
+    expect(encode(SANDBOX_SPACE_CRLF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES);
+    expect(encode(SANDBOX_SPACE_LF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 1);
+    expect(encode(SANDBOX_CRLF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 1);
+    expect(encode(SANDBOX_LF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 2);
   });
 
   describe("byte transform", () => {
@@ -51,6 +56,21 @@ describe("MariaDB sandbox directive stripping", () => {
     test("strips the CRLF directive from a single chunk", async () => {
       const input = encode(`${SANDBOX_CRLF}${MYSQL_BODY}`);
       expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
+    });
+
+    test("strips the mariadb-dump space-before-newline form", async () => {
+      const input = encode(`${SANDBOX_SPACE_LF}${MYSQL_BODY}`);
+      expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
+    });
+
+    test("strips the space-plus-CRLF form", async () => {
+      const input = encode(`${SANDBOX_SPACE_CRLF}${MYSQL_BODY}`);
+      expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
+    });
+
+    test("does not strip MariaDB's /*M! compatibility comment", async () => {
+      const input = encode(`${SANDBOX_MARIADB_COMPAT}${MYSQL_BODY}`);
+      expect(await applyStrip([input])).toEqual(input);
     });
 
     test("passes through a dump that does not start with the directive", async () => {
@@ -73,6 +93,12 @@ describe("MariaDB sandbox directive stripping", () => {
       const input = encode(`${SANDBOX_CRLF}${MYSQL_BODY}`);
       const cr = encode(SANDBOX_CRLF).byteLength - 1;
       expect(await applyStrip([input.subarray(0, cr), input.subarray(cr)])).toEqual(encode(MYSQL_BODY));
+    });
+
+    test("handles a split between the trailing space and LF", async () => {
+      const input = encode(`${SANDBOX_SPACE_LF}${MYSQL_BODY}`);
+      const space = encode(SANDBOX_SPACE_LF).byteLength - 1;
+      expect(await applyStrip([input.subarray(0, space), input.subarray(space)])).toEqual(encode(MYSQL_BODY));
     });
 
     test("flushes a short non-matching input with no newline", async () => {
@@ -129,6 +155,17 @@ describe("MariaDB sandbox directive stripping", () => {
           ),
         ),
       );
+
+    test("strips the mariadb-dump space-before-newline line from an uncompressed mysql import", async () => {
+      const path = join(root, "dump.sql");
+      const original = `${SANDBOX_SPACE_LF}${MYSQL_BODY}`;
+      await writeFile(path, original);
+      const exit = await prepare({ file: path, family: "mysql" });
+      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
+      expect(exit.value.path).not.toBe(path);
+      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
+      expect(await readFile(path, "utf8")).toBe(original);
+    });
 
     test("strips line 1 from an uncompressed mysql import without modifying the source file", async () => {
       const path = join(root, "dump.sql");

@@ -4,8 +4,8 @@
  * Matching is byte-for-byte on the ASCII directive plus LF or CRLF; no TextDecoder round-trip.
  */
 
-/** Longest sandbox prefix: ASCII directive plus CRLF. */
-export const MARIADB_SANDBOX_PREFIX_BYTES = 40;
+/** Longest sandbox prefix: ASCII directive, optional space, and CRLF. */
+export const MARIADB_SANDBOX_PREFIX_BYTES = 41;
 
 const MARIADB_SANDBOX_DIRECTIVE = Uint8Array.of(
   0x2f,
@@ -68,13 +68,17 @@ export const mariadbSandboxDirectiveDecision = (bytes: Uint8Array): MariadbSandb
     if (bytes[i] !== MARIADB_SANDBOX_DIRECTIVE[i]) return { kind: "keep" };
   }
   if (bytes.byteLength <= MARIADB_SANDBOX_DIRECTIVE.byteLength) return { kind: "pending" };
-  const after = bytes[MARIADB_SANDBOX_DIRECTIVE.byteLength];
-  if (after === LF) return { kind: "strip", skip: MARIADB_SANDBOX_DIRECTIVE.byteLength + 1 };
+  let offset = MARIADB_SANDBOX_DIRECTIVE.byteLength;
+  // mariadb-dump writes a space before the newline: `*/ \n`.
+  if (bytes[offset] === 0x20) {
+    offset += 1;
+    if (bytes.byteLength === offset) return { kind: "pending" };
+  }
+  const after = bytes[offset];
+  if (after === LF) return { kind: "strip", skip: offset + 1 };
   if (after === CR) {
-    if (bytes.byteLength === MARIADB_SANDBOX_DIRECTIVE.byteLength + 1) return { kind: "pending" };
-    if (bytes[MARIADB_SANDBOX_DIRECTIVE.byteLength + 1] === LF) {
-      return { kind: "strip", skip: MARIADB_SANDBOX_DIRECTIVE.byteLength + 2 };
-    }
+    if (bytes.byteLength === offset + 1) return { kind: "pending" };
+    if (bytes[offset + 1] === LF) return { kind: "strip", skip: offset + 2 };
     return { kind: "keep" };
   }
   return { kind: "keep" };
