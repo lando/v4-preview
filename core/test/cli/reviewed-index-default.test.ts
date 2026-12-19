@@ -4,7 +4,7 @@ import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { StateStoreError } from "@lando/sdk/errors";
+import { StateStoreError, TemplateConsentRequiredError } from "@lando/sdk/errors";
 import {
   EventService,
   InteractionService,
@@ -14,7 +14,7 @@ import {
   StateStore,
   type StateWrite,
 } from "@lando/sdk/services";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -130,8 +130,19 @@ test("default reviewed index admits only pinned files and preserves source prece
         await readFile(join(templateRoot, "files", file)),
       );
     }
+    const assertConsentRefusal = (error: unknown, locator: string, destination: string) => {
+      const refusal = Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
+      assert.equal(refusal._tag, "TemplateConsentRequiredError");
+      assert.equal(refusal.message, "The template was not approved. No project files were written.");
+      assert.equal(refusal.reason, "consent-required");
+      assert.deepEqual(refusal.trustReasons, []);
+      assert.equal(
+        refusal.remediation,
+        `Review with \`lando create ${locator} ${destination} --dry-run\`, then run the CLI with --yes (one-time) or --trust (save approval).`,
+      );
+    };
     const directDenied = await run(1, "create", input, "direct-denied");
-    assert.equal(directDenied.error._tag, "TemplateConsentRequiredError");
+    assertConsentRefusal(directDenied.error, input, "direct-denied");
     assertLifecycle([directStart, directEnd]);
     await assert.rejects(access(join(root, "direct-denied")), { code: "ENOENT" });
     await run(1, "create", input.replace("#starters/static-site", "#missing"), "direct-missing", "--yes");
@@ -200,7 +211,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(indexRequests, 7);
     const denied = await run(1, "create", "index:static-site", "denied");
     assertLifecycle([acquisition, acquired]);
-    assert.equal(denied.error._tag, "TemplateConsentRequiredError");
+    assertConsentRefusal(denied.error, "index:static-site", "denied");
     await assert.rejects(access(join(root, "denied")), { code: "ENOENT" });
     const wrong = JSON.parse(document);
     wrong.entries[0].runnableDigest = "a".repeat(64);

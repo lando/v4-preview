@@ -1027,6 +1027,7 @@
       "SshError",
       "StateStoreError",
       "SubscriberLevelMismatchError",
+      "TemplateConsentRequiredError",
       "ToolExtractError",
       "ToolInstallPathError",
       "ToolManifestError",
