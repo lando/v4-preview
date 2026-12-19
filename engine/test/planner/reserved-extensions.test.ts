@@ -20,7 +20,7 @@ const planProgram = (service: Readonly<Record<string, unknown>>, appRoot: string
       appRoot,
     );
     const result = yield* planApp(
-      { landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
+      { purpose: "create", landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
       Layer.mergeAll(
         Registry.layerWith({ app: false, user: false }, bundledPluginModules()),
         BunFileSystem.layer,

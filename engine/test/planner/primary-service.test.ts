@@ -98,7 +98,7 @@ test.each([
         events: { "post-start": [{ cmd: "echo hi", service: "app" }] },
       });
       return yield* planApp(
-        { landofile, providerCapabilities },
+        { purpose: "create", landofile, providerCapabilities },
         Layer.mergeAll(registry, Layer.succeed(ConfigService, yield* ConfigService)),
       );
     }).pipe(Effect.provide(hostEvents)),
@@ -115,7 +115,7 @@ test("elects a primary after whole-document materialization", async () => {
         primary: "app{{ services.web.port }}",
         services: { web: { type: "php:8.3" }, app80: appConfig },
       }),
-      (landofile) => planApp({ landofile, providerCapabilities }, registry),
+      (landofile) => planApp({ purpose: "create", landofile, providerCapabilities }, registry),
     ),
   );
   expect(plan.primaryService).toBe(ServiceName.make("app80"));
@@ -135,7 +135,7 @@ test("reports an unknown authored primary at the source of the effective selecti
         ],
         { appRoot: root, file },
       ),
-      (landofile) => planApp({ landofile, providerCapabilities }, registry),
+      (landofile) => planApp({ purpose: "create", landofile, providerCapabilities }, registry),
     ).pipe(Effect.result),
   );
   if (!Result.isFailure(result) || !(result.failure instanceof LandofileValidationError))

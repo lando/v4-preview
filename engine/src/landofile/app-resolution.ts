@@ -75,7 +75,7 @@ export const loadUserLandofileFile = (filePath: string) =>
 interface PlanLoadedOptions {
   readonly capabilities: PlanCapabilitySource;
   readonly readOnly?: boolean;
-  readonly purpose?: AppPlanPurpose;
+  readonly purpose: AppPlanPurpose;
 }
 
 export const planLoadedApp = Effect.fnUntraced(function* (
@@ -85,7 +85,7 @@ export const planLoadedApp = Effect.fnUntraced(function* (
   const planner = yield* AppPlanner;
   return yield* planner.plan(landofile, {
     capabilities: options.capabilities,
-    ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
+    purpose: options.purpose,
     ...(options.readOnly === true ? { readOnly: true } : {}),
   });
 });
@@ -123,15 +123,16 @@ const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
  */
 export const planExistingApp = planDesired({ capabilities: "available", purpose: "existing" });
 
-export const resolveDesiredAppTarget = (capabilities: PlanCapabilitySource) =>
-  Effect.map(planDesired({ capabilities }), ({ plan, landofile }) =>
-    plannedAppTarget(plan, landofile, { capabilities, purpose: "create" }),
+export const resolveDesiredAppTarget = (capabilities: PlanCapabilitySource, purpose: AppPlanPurpose) =>
+  Effect.map(planDesired({ capabilities, purpose }), ({ plan, landofile }) =>
+    plannedAppTarget(plan, landofile, { capabilities, purpose }),
   );
-export const resolveDesiredAppTargetReadOnly = withReadOnlyLandofile(
-  Effect.map(planDesired({ capabilities: "available", readOnly: true }), ({ plan, landofile }) =>
-    plannedAppTarget(plan, landofile, { capabilities: "available", purpose: "create" }),
-  ),
-);
+export const resolveDesiredAppTargetReadOnly = (purpose: AppPlanPurpose) =>
+  withReadOnlyLandofile(
+    Effect.map(planDesired({ capabilities: "available", readOnly: true, purpose }), ({ plan, landofile }) =>
+      plannedAppTarget(plan, landofile, { capabilities: "available", purpose }),
+    ),
+  );
 
 /**
  * Loads the Landofile at exactly `root` and plans it. A Landofile in a parent folder
@@ -183,14 +184,17 @@ const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(f
   return {
     ...plannedAppTarget(plan, landofile, {
       capabilities: options.capabilities,
-      purpose: options.purpose ?? "create",
+      purpose: options.purpose,
     }),
     ...(source === undefined ? {} : { source }),
   } satisfies DesiredAppTarget;
 });
 
-export const resolveDesiredAppTargetAtRoot = (root: AbsolutePath, capabilities: PlanCapabilitySource) =>
-  desiredTargetAtRoot(root, { capabilities, readOnly: false });
+export const resolveDesiredAppTargetAtRoot = (
+  root: AbsolutePath,
+  capabilities: PlanCapabilitySource,
+  purpose: AppPlanPurpose,
+) => desiredTargetAtRoot(root, { capabilities, readOnly: false, purpose });
 /**
  * Reloads the target's own Landofile at its pinned root, never falling back from an explicit source
  * to directory discovery. `readOnly` refuses an unfinished transaction instead of repairing it.

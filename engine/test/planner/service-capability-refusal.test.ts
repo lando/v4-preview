@@ -67,6 +67,7 @@ const plan = async (services: Readonly<Record<string, "emulated" | "invalid">>) 
         const registry = yield* PluginRegistry;
         return yield* planApp(
           {
+            purpose: "create",
             landofile: yield* compileTestLandofile(landofile, root),
             providerCapabilities: TestRuntimeProvider.capabilities,
           },

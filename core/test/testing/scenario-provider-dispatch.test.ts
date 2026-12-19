@@ -55,7 +55,7 @@ const appliedServices = async (provider: ScenarioProvider, app: string): Promise
 const planAndApply = async (provider: ScenarioProvider, root: string): Promise<AppPlan> => {
   await import("../../src/runtime/bundled-plugins.ts");
   const target = await Effect.runPromise(
-    withDiscoveryCwd(root, resolveDesiredAppTarget("live")).pipe(
+    withDiscoveryCwd(root, resolveDesiredAppTarget("live", "create")).pipe(
       Effect.provide(makeLandoRuntime({ bootstrap: "app", cwd: root, plugins: { policy: "bundled-only" } })),
       Effect.provideService(CliInvocation, {
         cwd: root,

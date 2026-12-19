@@ -225,7 +225,7 @@ test("planning for creation still refuses the knob the provider withholds", asyn
   try {
     // When the plan an activation starts from is resolved
     const result = await Effect.runPromise(
-      resolveDesiredAppTarget("live").pipe(Effect.provide(h.layer), Effect.result),
+      resolveDesiredAppTarget("live", "create").pipe(Effect.provide(h.layer), Effect.result),
     );
     // Then start, restart, and rebuild still refuse what they cannot create
     expect(result).toMatchObject({
@@ -299,7 +299,7 @@ test("planning for creation refuses the inherited stop signal at the source's fi
   try {
     // When the plan an activation starts from is resolved
     const result = await Effect.runPromise(
-      resolveDesiredAppTarget("live").pipe(Effect.provide(h.layer), Effect.result),
+      resolveDesiredAppTarget("live", "create").pipe(Effect.provide(h.layer), Effect.result),
     );
     // Then start, restart, and rebuild refuse it where the author set it
     expect(result).toMatchObject({

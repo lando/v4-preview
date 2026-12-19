@@ -814,7 +814,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           const planner = yield* AppPlanner;
           const service = yield* ScratchAppService;
           const landofile = yield* withDiscoveryCwd(dir, landofileService.discover);
-          const sourcePlan = yield* planner.plan(landofile);
+          const sourcePlan = yield* planner.plan(landofile, { purpose: "create" });
           const sourceSnapshot = JSON.stringify(sourcePlan);
           const handle = yield* Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true }));
           return { handle, sourcePlan, sourceSnapshot };

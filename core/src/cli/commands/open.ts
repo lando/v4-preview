@@ -195,7 +195,7 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   const plan = yield* observedAppPlan(
     resolved?.plan ??
       (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
-        AppPlanner.use((planner) => planner.plan(landofile)),
+        AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
       )),
   );
 

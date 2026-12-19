@@ -459,7 +459,11 @@ export const withStorageResetActivation = <A, E, R>(
     activate(
       request.reviewed === undefined
         ? Effect.succeed(request.target)
-        : reloadAppTarget(request.reviewed.target, { readOnly: false, capabilities: "live" }),
+        : reloadAppTarget(request.reviewed.target, {
+            readOnly: false,
+            capabilities: "live",
+            purpose: "create",
+          }),
       request,
       body,
     ),

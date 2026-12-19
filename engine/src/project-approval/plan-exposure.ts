@@ -17,7 +17,7 @@ export const planExposureGate = Effect.fnUntraced(function* (
     readonly landofile: LoadScopedLandofile;
     readonly kind?: AppRef["kind"];
     readonly mode?: "validate";
-    readonly purpose?: AppPlanPurpose;
+    readonly purpose: AppPlanPurpose;
     readonly scratchOwner?: ExposureInput["scratchOwner"];
   },
   {
@@ -27,7 +27,7 @@ export const planExposureGate = Effect.fnUntraced(function* (
   }: Pick<KnownEventSetResolution, "landofile" | "provenance" | "globalConfig">,
 ) {
   if (input.mode === "validate") return (_plan: CurrentExecutableAppPlan) => Effect.void;
-  const create = (input.purpose ?? "create") === "create";
+  const create = input.purpose === "create";
   const defer = input.kind === "scratch" && (yield* DeferFullForkExposureCheck);
   const approve = create && !defer ? yield* requireProjectExposure : undefined;
   const compiled = retainGeneratedGlobalDefaults(input.landofile, {

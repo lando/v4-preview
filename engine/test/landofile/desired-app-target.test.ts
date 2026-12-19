@@ -46,7 +46,9 @@ test.each([
     }),
   );
   // When
-  const target = await Effect.runPromise(resolveDesiredAppTarget(source).pipe(Effect.provide(layer)));
+  const target = await Effect.runPromise(
+    resolveDesiredAppTarget(source, "create").pipe(Effect.provide(layer)),
+  );
   // Then: only a live plan is marked as one activation can trust
   expect(target).toEqual({
     plan,
@@ -67,7 +69,7 @@ test("preserves the planner failure when desired planning fails", async () => {
   );
   // When
   const result = await Effect.runPromise(
-    resolveDesiredAppTarget("live").pipe(Effect.provide(layer), Effect.result),
+    resolveDesiredAppTarget("live", "create").pipe(Effect.provide(layer), Effect.result),
   );
   // Then
   expect(Result.isFailure(result)).toBe(true);

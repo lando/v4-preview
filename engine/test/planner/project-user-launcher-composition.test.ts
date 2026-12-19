@@ -80,6 +80,7 @@ const plan = (
       );
       const result = yield* planApp(
         {
+          purpose: "create",
           landofile,
           providerCapabilities: {
             ...TestRuntimeProvider.capabilities,

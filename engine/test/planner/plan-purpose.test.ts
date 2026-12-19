@@ -108,17 +108,14 @@ const stopKnobs = (): ProviderCapabilities => ({
 const plan = async (
   capabilities: ProviderCapabilities,
   fixture: (root: string) => object,
-  purpose?: "create" | "existing",
+  purpose: "create" | "existing",
 ) => {
   const root = await mkdtemp(join(tmpdir(), "lando-plan-purpose-"));
   try {
     return await Effect.runPromise(
       compileTestLandofile(fixture(root), root).pipe(
         Effect.flatMap((landofile) =>
-          planApp(
-            { landofile, providerCapabilities: capabilities, ...(purpose === undefined ? {} : { purpose }) },
-            PluginRegistryLayer.layer,
-          ),
+          planApp({ landofile, providerCapabilities: capabilities, purpose }, PluginRegistryLayer.layer),
         ),
         Effect.result,
       ),
@@ -132,7 +129,7 @@ describe("plan purpose", () => {
   test("a create-purpose plan fails while the provider withholds a Compose knob", async () => {
     // Given an app started while its provider realized deploy.resources, and a provider that now withholds it
     // When the app is planned for creation
-    const result = await plan(withholding(), resourceLimited);
+    const result = await plan(withholding(), resourceLimited, "create");
     // Then the create request it would send is refused
     expect(result).toMatchObject({
       failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },
@@ -155,7 +152,7 @@ describe("plan purpose", () => {
     // publish, and a provider that realizes the knob
     const unpublished = { ...TestRuntimeProvider.capabilities, hostPortPublish: "none" as const };
     // When the app is planned for creation
-    const result = await plan(unpublished, knobAndPortApp);
+    const result = await plan(unpublished, knobAndPortApp, "create");
     // Then publication is reported first, as it was before the admission was one function
     expect(result).toMatchObject({
       failure: { _tag: "PublicationUnsupportedError", capability: "hostPortPublish" },
@@ -165,7 +162,7 @@ describe("plan purpose", () => {
   test("the same plan reports its withheld Compose knob once ports can publish", async () => {
     // Given the same plan under a provider that publishes host ports
     // When the app is planned for creation
-    const result = await plan(TestRuntimeProvider.capabilities, knobAndPortApp);
+    const result = await plan(TestRuntimeProvider.capabilities, knobAndPortApp, "create");
     // Then the knob the provider withholds is the remaining refusal
     expect(result).toMatchObject({
       failure: { _tag: "CapabilityError", capability: "composeSpec", key: "deploy.resources" },

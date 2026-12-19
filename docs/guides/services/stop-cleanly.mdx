@@ -88,7 +88,7 @@ services:
 
 Lando applies both settings when it creates the container. To see the values a service's container has now, read `services[].stop` in `lando info --format=json`, as shown in [Check the stop signal and grace period](../tutorial/app-lifecycle.mdx#check-the-stop-signal-and-grace-period).
 
-Set `stop_signal` yourself even when your image declares one. Lando doesn't use the image's stop signal for a `command:` you set. You can't use `SIGCHLD` or `SIGURG`, because Lando uses them itself. `lando start`, `lando restart`, and `lando rebuild` reject either one at the service's `stop_signal` field before they create a container. Commands that use containers the app already has, such as `lando exec`, tooling, and `lando logs`, don't check it, so they keep working while you fix the value.
+Set `stop_signal` yourself even when your image declares one. Lando doesn't use the image's stop signal for a `command:` you set. You can't use `SIGCHLD` or `SIGURG`, because Lando uses them itself. `lando start`, `lando restart`, and `lando rebuild` reject either one at the service's `stop_signal` field before they create a container. Commands that work with the app's existing containers or storage, such as `lando exec`, tooling, `lando logs`, `lando open`, `lando share`, `lando pull`, `lando push`, `lando stop`, `lando destroy`, `lando storage:list`, `lando storage:prune`, and database commands such as `db:restore`, `db:seed`, and `db:creds:apply`, don't check it, so they keep working while you fix the value.
 
 
   <Scenario id="stop-signal-refused-only-on-create" render={false} reason="An undeliverable supervised stop signal is refused only when Lando creates containers, never by commands that use the running ones">
@@ -104,14 +104,21 @@ Set `stop_signal` yourself even when your image declares one. Lando doesn't use 
       <Verify command="lando logs -s app --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
       <Verify command="lando shell --service app --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"ok\":true[\\s\\S]*\"fileSync\":\\s*\\{\\s*\"planned\":" } }} />
+      <Verify command="lando open --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando storage:prune --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
     </Step>
     <Step name="create-refuses">
       <Run command="lando restart --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"stop_signal\"\\s*\\]" }} />
     </Step>
     <Step name="teardown">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"ok\":true[\\s\\S]*\"landofileEvents\":\\s*\\{\\s*\"status\":\\s*\"ran\"" } }} />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"ok\":true[\\s\\S]*\"landofileEvents\":\\s*\\{\\s*\"status\":\\s*\"ran\"" } }} />
       <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
-      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Run command="lando open --print --format=json" expectExit={1} />
+      <Verify errorTag="OpenTargetUnresolvedError" expect={{ regex: "\"app\":\"node-stop-existing\"" }} />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"ok\":true[\\s\\S]*\"app\":\"node-stop-existing\"" } }} />
       <Cleanup />
     </Step>
   </Scenario>
