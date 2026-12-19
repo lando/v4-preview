@@ -166,7 +166,8 @@ const CANCEL_BUDGET = Duration.millis(1500);
  * and has settled. When the engine never accepted the start, nothing launched and the aborted
  * request was this exec's only start attempt: one inspection proves it, because such an exec reports
  * `Running: false` with no `Pid`. Otherwise one control exec signals the supervisor by nonce and the
- * inspection confirms the payload stopped.
+ * inspection confirms the payload stopped; a refused control exec is settled when one container
+ * inspection shows the run the exec started in has ended.
  */
 export const cancelWedgedExec = (
   session: SupervisedExecCancel,
@@ -177,7 +178,16 @@ export const cancelWedgedExec = (
       const state = yield* inspectExec(session, execId);
       if (!state.running && state.pid === undefined) return;
     }
-    yield* signalSupervisor(session);
+    // A container whose run ended refuses the control exec, and that end already killed the payload.
+    const ended = yield* signalSupervisor(session).pipe(
+      Effect.as(false),
+      Effect.catch((error) =>
+        Effect.flatMap(supervisedInstanceEnded(session), (instance) =>
+          instance === undefined ? Effect.fail(error) : Effect.succeed(true),
+        ),
+      ),
+    );
+    if (ended) return;
     yield* awaitExecStopped(session, execId, JOIN);
   }).pipe(
     Effect.interruptible,

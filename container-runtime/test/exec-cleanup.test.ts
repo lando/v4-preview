@@ -7,7 +7,8 @@ import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { ctx, plan, service } from "./fixtures/environment-values.ts";
 import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
-// `gone-*`: the engine dropped the exec session because the container run it belonged to ended.
+// `gone-*`: the engine dropped the exec session because the container run it belonged to ended;
+// `gone-refused` also refuses the control exec because the container is no longer running.
 const outcomes = [
   "signaled",
   "stopped",
@@ -17,6 +18,7 @@ const outcomes = [
   "unresponsive",
   "gone-restarted",
   "gone-exited",
+  "gone-refused",
 ] as const;
 
 test.each(outcomes)(
@@ -39,7 +41,11 @@ test.each(outcomes)(
           if (body.Cmd[1] === "exec-signal") {
             controlCommands.push([...body.Cmd]);
             expect(body.User).toBe("node");
-            return Effect.succeed({ status: 200, body: JSON.stringify({ Id: "control" }) });
+            return Effect.succeed(
+              outcome === "gone-refused"
+                ? { status: 409, body: JSON.stringify({ message: "container is not running" }) }
+                : { status: 200, body: JSON.stringify({ Id: "control" }) },
+            );
           }
           nonce = body.Cmd[3];
           expect(nonce).toMatch(/^[a-f0-9]{32}$/u);
@@ -53,7 +59,7 @@ test.each(outcomes)(
           inspections++;
           expect(attached?.aborted).toBe(true);
           if (outcome === "unresponsive") return Effect.never;
-          if (outcome === "gone-restarted" || outcome === "gone-exited")
+          if (outcome === "gone-restarted" || outcome === "gone-exited" || outcome === "gone-refused")
             return Effect.succeed({ status: 404, body: JSON.stringify({ message: "no such exec session" }) });
           return Effect.succeed({
             status: outcome === "http-error" ? 500 : 200,
@@ -82,7 +88,7 @@ test.each(outcomes)(
                           Status: "running",
                           StartedAt: preflight ? "2026-12-18T10:00:00Z" : "2026-12-18T10:00:05Z",
                         }
-                      : outcome === "gone-exited"
+                      : outcome === "gone-exited" || outcome === "gone-refused"
                         ? { Status: "exited" }
                         : { Status: "running", StartedAt: "2026-12-18T10:00:00Z" },
                   Mounts: [
@@ -134,7 +140,9 @@ test.each(outcomes)(
         return { elapsed: (yield* Clock.currentTimeMillis) - begin, exit: exit.value };
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(inspections).toBe(outcome === "joining" ? 4 : outcome === "running" ? 11 : 1);
+    expect(inspections).toBe(
+      outcome === "joining" ? 4 : outcome === "running" ? 11 : outcome === "gone-refused" ? 0 : 1,
+    );
     expect(controlCommands).toEqual([
       [expect.stringContaining("/run/lando/helper/"), "exec-signal", "--nonce", nonce, "INT"],
     ]);
@@ -153,7 +161,8 @@ test.each(outcomes)(
         outcome === "stopped" ||
         outcome === "joining" ||
         outcome === "gone-restarted" ||
-        outcome === "gone-exited"
+        outcome === "gone-exited" ||
+        outcome === "gone-refused"
         ? []
         : [
             expect.objectContaining({
