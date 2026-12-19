@@ -173,7 +173,15 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
           }
           return "untrusted";
         }
-        return ensureTrust({ packageName: trustName, manifestName: manifest.name }, options, persistentStore);
+        return ensureTrust(
+          {
+            packageName: trustName,
+            manifestName: manifest.name,
+            ...(options.requiredPackage === undefined ? {} : { requiredVersion: manifest.version }),
+          },
+          options,
+          persistentStore,
+        );
       },
       catch: (cause) => cause,
     }).pipe(Effect.catch((cause) => (isTrustFailure(cause) ? Effect.fail(cause) : Effect.die(cause))));

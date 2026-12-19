@@ -27,7 +27,12 @@ const trustRequired = (
   });
 
 export const ensureTrust = async (
-  identity: { readonly packageName: string; readonly manifestName: string; readonly gitCommit?: string },
+  identity: {
+    readonly packageName: string;
+    readonly manifestName: string;
+    readonly requiredVersion?: string;
+    readonly gitCommit?: string;
+  },
   options: PluginAddOptions,
   persistentStore?: typeof PersistentPluginTrustStore.Service,
 ): Promise<"flag" | "persistent" | "prompt" | "session"> => {
@@ -58,7 +63,7 @@ export const ensureTrust = async (
       ? await (options.interaction ?? makePromiseInteractionPrompter(makeInteractionService())).confirm({
           message:
             gitCommit === undefined
-              ? `Plugin ${identity.manifestName} will run as TRUSTED HOST CODE.\nTrust this plugin for the current Lando session?`
+              ? `Plugin ${identity.manifestName}${identity.requiredVersion === undefined ? "" : `@${identity.requiredVersion}`} will run as TRUSTED HOST CODE.\nTrust this plugin for the current Lando session?`
               : `Plugin ${identity.manifestName} from ${options.spec} at ${gitCommit} will run as TRUSTED HOST CODE.\nTrust this installation only?`,
           name: "trust",
           default: false,

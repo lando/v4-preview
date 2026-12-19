@@ -226,11 +226,12 @@ test("required template package refuses lifecycle declarations before publicatio
 
 test
   .skipIf(process.platform === "win32")
-  .each(["approve", "decline", "failed activation", "preview", "noninteractive"] as const)(
+  .each(["approve", "decline", "failed activation", "preview", "noninteractive", "second decline"] as const)(
   "native create required plugin: %s",
   async (mode) => {
     const readOnly = mode === "preview" || mode === "noninteractive";
     const spec = "@fixture/template-required";
+    const second = "@fixture/template-second";
     const starter = join(userDataRoot, "starter");
     await mkdir(join(starter, "files"), { recursive: true });
     await writeFile(
@@ -240,7 +241,7 @@ title: Starter
 description: Offline required plugin
 version: 1.0.0
 requires:
-  plugins: ["${spec}"]
+  plugins: ${JSON.stringify(mode === "second decline" ? [spec, second] : [spec])}
 `,
     );
     await writeFile(join(starter, "files/README"), "created");
@@ -248,6 +249,9 @@ requires:
       "package.json": pluginPackageJson(spec, "1.2.3", {
         entry: mode === "failed activation" ? "missing.js" : undefined,
       }),
+    });
+    const secondBytes = await makeNpmTarball({
+      "package.json": pluginPackageJson(second, "1.2.3", { entry: undefined }),
     });
     const child = join(userDataRoot, "invocation.ts");
     await writeFile(
@@ -264,17 +268,18 @@ await runCli({
       registryFor: () => "https://registry.example/",
       packument: async (name) => {
         await Bun.write("registry-request", name);
+        if (name === ${JSON.stringify(second)}) return ${JSON.stringify(packumentFor(second, secondBytes))};
         if (name !== ${JSON.stringify(spec)}) throw new Error("Unexpected offline package");
         return ${JSON.stringify(packumentFor(spec, bytes))};
       },
-      tarball: async () => Buffer.from(${JSON.stringify(Buffer.from(bytes).toString("base64"))}, "base64"),
+      tarball: async ({ dist }) => dist.tarball.includes("template-second") ? Buffer.from(${JSON.stringify(Buffer.from(secondBytes).toString("base64"))}, "base64") : Buffer.from(${JSON.stringify(Buffer.from(bytes).toString("base64"))}, "base64"),
     },
   },
 });
 `,
     );
     let output = "";
-    let prompted = false;
+    let prompts = 0;
     const proc = Bun.spawn([process.execPath, child], {
       cwd: userDataRoot,
       env: {
@@ -291,9 +296,9 @@ await runCli({
         rows: 30,
         data: (terminal, data) => {
           output += new TextDecoder().decode(data);
-          if (!prompted && output.includes("Trust this plugin for the current Lando session?")) {
-            prompted = true;
-            terminal.write(mode === "decline" ? "\r" : "y\r");
+          if ((output.match(/Trust this plugin for the current Lando session\?/gu)?.length ?? 0) > prompts) {
+            prompts++;
+            terminal.write(mode === "decline" || (mode === "second decline" && prompts === 2) ? "\r" : "y\r");
           }
         },
       },
@@ -301,12 +306,23 @@ await runCli({
     try {
       const exit = await proc.exited;
       const approved = mode === "approve";
-      expect(prompted, output).toBe(!readOnly);
+      expect(prompts, output).toBe(readOnly ? 0 : mode === "second decline" ? 2 : 1);
       expect(await exists(join(userDataRoot, "registry-request"))).toBe(!readOnly);
       expect(exit, output).toBe(approved ? 0 : 1);
       expect(await exists(join(userDataRoot, "destination", "README"))).toBe(approved);
       expect(await exists(join(pluginsRoot, "registry.json"))).toBe(!readOnly && mode !== "decline");
-      if (mode === "failed activation") expect(output).toContain("This template requires plugin");
+      if (!readOnly) expect(output).toContain(`Plugin ${spec}@1.2.3 will run as TRUSTED HOST CODE`);
+      if (mode === "second decline") {
+        const registry = await readFile(join(pluginsRoot, "registry.json"), "utf8");
+        expect(registry).toContain(spec);
+        expect(registry).not.toContain(second);
+      }
+      if (mode === "failed activation" || mode === "second decline") {
+        expect(output).toContain("The project was not created.");
+        expect(output).toContain(`${spec}@1.2.3 (${mode === "failed activation" ? "inactive" : "active"})`);
+        expect(output).toContain("lando plugin:remove");
+        expect(output).not.toContain(`${second}@1.2.3 (active)`);
+      }
     } finally {
       proc.terminal?.close();
       if (proc.exitCode === null) proc.kill("SIGKILL");

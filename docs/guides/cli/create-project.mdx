@@ -539,7 +539,7 @@ Use `lando templates:describe ./starter` or `lando create ./starter --describe` 
 
 ## Require a plugin
 
-List registry package names under `requires.plugins` when a local or bundled template needs them. If a required plugin is missing, interactive `lando create` shows a separate trust prompt before installation. The prompt defaults to No. Preview and non-interactive creation report the missing plugin and show the standalone install command. Use that command for a package that declares an install script. Creation writes the destination only after the required plugin is active.
+List registry package names under `requires.plugins`. If a required plugin is missing, interactive `lando create` asks whether to trust it for this session. The default is No. Preview and noninteractive create do not install plugins; they show the command to install the missing plugin separately. Packages with installation scripts also need to be installed separately. Lando writes the project only after it verifies that the required plugins are active.
 
 ## Read the destination, not the template directory
 

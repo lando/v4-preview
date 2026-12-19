@@ -302,6 +302,22 @@ const resolveDestination = Effect.fnUntraced(function* (
   }
 });
 
+class TemplatePluginContinuationError extends Schema.TaggedError<TemplatePluginContinuationError>()(
+  "TemplatePluginContinuationError",
+  {
+    message: Schema.String,
+    remediation: Schema.String,
+    recordedPlugins: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        version: Schema.String,
+        status: Schema.Literals(["active", "inactive", "unverified"]),
+      }),
+    ),
+    failureCode: Schema.optionalKey(Schema.String),
+  },
+) {}
+
 const runTemplate = Effect.fn("Template.create")(function* (
   { ref, tokens, flags, nativePrompt }: ReturnType<typeof request> & { readonly ref: string },
   operation: "create" | "describe" | "validate",
@@ -390,110 +406,146 @@ const runTemplate = Effect.fn("Template.create")(function* (
       ...(dryRun || flags["no-interactive"] === true || !nativePrompt ? {} : { editorCwd: cwd }),
     },
   );
-  const verifyOutput = recovering ? checkOutputPath : undefined;
-  const plan = planFiles(root, children, verifyOutput);
-  const canInstall =
-    !dryRun &&
-    operation === "create" &&
-    nativePrompt &&
-    flags.yes !== true &&
-    flags.trust !== true &&
-    flags["no-interactive"] !== true &&
-    !resolveNonInteractive({ isTTY: io.stdinIsTTY === true });
-  // Keep the existing plan-first diagnostics for invocations that cannot install.
-  const initialPlan = canInstall ? undefined : yield* plan;
-  const applications = [root, ...children.values()];
-  const requirements = missingTemplatePlugins(
-    applications,
-    operation === "validate" || flags["dry-run"] !== true,
-  );
-  const missing = yield* requirements;
-  const firstMissing = missing[0];
-  let refreshed = Context.empty();
-  if (firstMissing !== undefined) {
-    if (!canInstall) return yield* missingPlugin(firstMissing);
-    const refresh = yield* Effect.serviceOption(RefreshPluginGraph);
-    if (Option.isNone(refresh)) return yield* missingPlugin(firstMissing);
-    const interaction = yield* InteractionService;
-    if (!(yield* interaction.isInteractive)) return yield* missingPlugin(firstMissing);
-    let graph = yield* PluginContributionGraph;
-    const activated = new Map<string, { version: string; path: string }>();
-    for (const spec of missing) {
-      const installed = yield* pluginAdd({
-        spec,
-        requiredPackage: spec,
-        ...(requiredPluginRegistry === undefined ? {} : { npmRegistry: requiredPluginRegistry }),
-        interaction: makePromiseInteractionPrompter(interaction),
-      });
-      if (installed.entry === undefined) return yield* missingPlugin(spec);
-      const entry = installed.entry;
-      const path = yield* Effect.tryPromise({ try: () => realpath(entry), catch: () => missingPlugin(spec) });
-      activated.set(spec, { version: installed.pluginVersion, path });
-      refreshed = yield* refresh.value.refresh;
-      graph = Context.getUnsafe(refreshed, PluginContributionGraph);
-      for (const [name, identity] of activated) {
-        if (
-          !graph.plugins.some(
+  const recordedPlugins = new Map<
+    string,
+    { version: string; status: "active" | "inactive" | "unverified" }
+  >();
+  let publicationStarted = false;
+  return yield* Effect.gen(function* () {
+    const verifyOutput = recovering ? checkOutputPath : undefined;
+    const plan = planFiles(root, children, verifyOutput);
+    const canInstall =
+      !dryRun &&
+      operation === "create" &&
+      nativePrompt &&
+      flags.yes !== true &&
+      flags.trust !== true &&
+      flags["no-interactive"] !== true &&
+      !resolveNonInteractive({ isTTY: io.stdinIsTTY === true });
+    // Keep the existing plan-first diagnostics for invocations that cannot install.
+    const initialPlan = canInstall ? undefined : yield* plan;
+    const applications = [root, ...children.values()];
+    const requirements = missingTemplatePlugins(
+      applications,
+      operation === "validate" || flags["dry-run"] !== true,
+    );
+    const missing = yield* requirements;
+    const firstMissing = missing[0];
+    let refreshed = Context.empty();
+    if (firstMissing !== undefined) {
+      if (!canInstall) return yield* missingPlugin(firstMissing);
+      const refresh = yield* Effect.serviceOption(RefreshPluginGraph);
+      if (Option.isNone(refresh)) return yield* missingPlugin(firstMissing);
+      const interaction = yield* InteractionService;
+      if (!(yield* interaction.isInteractive)) return yield* missingPlugin(firstMissing);
+      let graph = yield* PluginContributionGraph;
+      const activated = new Map<string, { version: string; path: string }>();
+      for (const spec of missing) {
+        const installed = yield* pluginAdd({
+          spec,
+          requiredPackage: spec,
+          ...(requiredPluginRegistry === undefined ? {} : { npmRegistry: requiredPluginRegistry }),
+          interaction: makePromiseInteractionPrompter(interaction),
+        });
+        recordedPlugins.set(spec, { version: installed.pluginVersion, status: "unverified" });
+        if (installed.entry === undefined) return yield* missingPlugin(spec);
+        // pluginAdd returns the installed package directory in entry, including manifest-only packages.
+        const packageRoot = installed.entry;
+        const path = yield* Effect.tryPromise({
+          try: () => realpath(packageRoot),
+          catch: () => missingPlugin(spec),
+        });
+        activated.set(spec, { version: installed.pluginVersion, path });
+        refreshed = yield* refresh.value.refresh;
+        graph = Context.getUnsafe(refreshed, PluginContributionGraph);
+        for (const [name, identity] of activated) {
+          const active = graph.plugins.some(
             (candidate) =>
               candidate.manifest.name === name &&
               candidate.manifest.version === identity.version &&
               candidate.source === "user" &&
               candidate.packageRoot?.canonical === identity.path &&
               candidate.loadFailure === undefined,
-          )
-        )
-          return yield* missingPlugin(name);
+          );
+          recordedPlugins.set(name, { version: identity.version, status: active ? "active" : "inactive" });
+          if (!active) return yield* missingPlugin(name);
+        }
       }
+      const unresolved = yield* requirements.pipe(Effect.provide(refreshed));
+      if (unresolved[0] !== undefined) return yield* missingPlugin(unresolved[0]);
     }
-    const unresolved = yield* requirements.pipe(Effect.provide(refreshed));
-    if (unresolved[0] !== undefined) return yield* missingPlugin(unresolved[0]);
-  }
-  const ordinary = initialPlan ?? (yield* plan.pipe(Effect.provide(refreshed)));
-  const plugin = bundledPlugin
-    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput).pipe(
-        Effect.provide(refreshed),
-      )
-    : undefined;
-  const { steps } = ordinary;
-  const messages =
-    plugin === undefined
-      ? ordinary.messages
-      : [
-          ...ordinary.messages,
-          dryRun
-            ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
-            : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
-        ];
-  const outputs = plugin?.outputs ?? ordinary.outputs;
-  const backups = dryRun
-    ? []
-    : plugin === undefined
-      ? yield* publish(destination, outputs).pipe(Effect.provide(refreshed))
-      : yield* publishPluginFiles(destination, plugin).pipe(Effect.provide(refreshed));
-  return {
-    ...identity,
-    mode,
-    instance,
-    destination,
-    dryRun,
-    ...(ordinary.fragments.length === 0 ? {} : { fragments: ordinary.fragments }),
-    valid: true as const,
-    answers,
-    files: outputs.map(({ path, content, action, replaced }) => ({
-      path,
-      action,
-      digest: sha256Hex(content),
-      replaced: replaced ?? false,
-    })),
-    steps: steps.map(({ id, kind, active }) => ({
-      id,
-      kind,
-      status: !active ? ("skipped" as const) : dryRun ? ("planned" as const) : ("completed" as const),
-    })),
-    messages,
-    backups,
-    started: false as const,
-  };
+    const ordinary = initialPlan ?? (yield* plan.pipe(Effect.provide(refreshed)));
+    const plugin = bundledPlugin
+      ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput).pipe(
+          Effect.provide(refreshed),
+        )
+      : undefined;
+    const { steps } = ordinary;
+    const messages =
+      plugin === undefined
+        ? ordinary.messages
+        : [
+            ...ordinary.messages,
+            dryRun
+              ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
+              : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
+          ];
+    const outputs = plugin?.outputs ?? ordinary.outputs;
+    publicationStarted = !dryRun;
+    const backups = dryRun
+      ? []
+      : plugin === undefined
+        ? yield* publish(destination, outputs).pipe(Effect.provide(refreshed))
+        : yield* publishPluginFiles(destination, plugin).pipe(Effect.provide(refreshed));
+    return {
+      ...identity,
+      mode,
+      instance,
+      destination,
+      dryRun,
+      ...(ordinary.fragments.length === 0 ? {} : { fragments: ordinary.fragments }),
+      valid: true as const,
+      answers,
+      files: outputs.map(({ path, content, action, replaced }) => ({
+        path,
+        action,
+        digest: sha256Hex(content),
+        replaced: replaced ?? false,
+      })),
+      steps: steps.map(({ id, kind, active }) => ({
+        id,
+        kind,
+        status: !active ? ("skipped" as const) : dryRun ? ("planned" as const) : ("completed" as const),
+      })),
+      messages,
+      backups,
+      started: false as const,
+    };
+  }).pipe(
+    Effect.catch((error) => {
+      if (recordedPlugins.size === 0) return Effect.fail<unknown>(error);
+      const recorded = [...recordedPlugins].map(([name, detail]) => ({ name, ...detail }));
+      const tag =
+        Predicate.isObject(error) &&
+        "_tag" in error &&
+        typeof error._tag === "string" &&
+        /^[A-Za-z][A-Za-z0-9]{0,79}$/u.test(error._tag)
+          ? error._tag
+          : undefined;
+      const summary = recorded
+        .map(({ name, version, status }) => `${name}@${version} (${status})`)
+        .join(", ");
+      return Effect.fail(
+        new TemplatePluginContinuationError({
+          message: `${publicationStarted ? "Project publication did not complete." : "The project was not created."} Plugins recorded: ${summary}.`,
+          remediation:
+            "Inspect plugin diagnostics with lando doctor. Use lando plugin:remove to remove a recorded plugin before installing a repaired package.",
+          recordedPlugins: recorded,
+          ...(tag === undefined ? {} : { failureCode: tag }),
+        }),
+      );
+    }),
+  );
 });
 
 function render(result: typeof ResultSchema.Type) {
