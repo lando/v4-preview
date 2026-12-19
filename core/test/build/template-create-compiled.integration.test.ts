@@ -17,7 +17,6 @@ import { join, resolve } from "node:path";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
-import { describeLandoExposures } from "../../src/cli/templates/lando-part";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -1556,31 +1555,49 @@ test("refuses declarative exposure for both preview and create without writing",
         type: node:lts
         volumes:
           - "/fixture-only/outside:/example"
+    agent:
+      sandboxes:
+        sandbox-key-sentinel:
+          mount: ro
 `);
   for (const flags of [[], ["--dry-run"]]) {
     const denied = await site.run(1, "create", site.destination, "--yes", ...flags);
     expect(denied.error).toMatchObject({
       _tag: "TemplatePolicyError",
-      hostExposures: [expect.stringContaining("services.<redacted>")],
+      hostExposures: expect.arrayContaining([
+        "bind-mount: services.<redacted>.volumes.0",
+        "agent-sandbox: agent.sandboxes.<redacted>",
+      ]),
     });
     expect(JSON.stringify(denied.error)).not.toContain("/fixture-only/outside");
+    expect(JSON.stringify(denied.error)).not.toContain("sandbox-key-sentinel");
     await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }
 }, 60_000);
 
-test("redacts authored sandbox keys in exposure descriptions", () => {
-  const path = ["agent", "sandboxes", "sandbox-key-sentinel"];
-  expect(
-    describeLandoExposures([
-      {
-        kind: "agent-sandbox",
-        status: "declared",
-        path,
-        source: { file: ".lando.yml", layer: "canonical", path },
-      },
-    ]),
-  ).toEqual(["agent-sandbox: agent.sandboxes.<redacted>"]);
-});
+test("rejects a Git parent before acquiring anything", async () => {
+  await using site = await fixture();
+  let requests = 0;
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      requests++;
+      return new Response(null, { status: 404 });
+    },
+  });
+  await site.manifest(`extends: git:${server.url}parent.git`);
+  for (const args of [["templates:describe"], ["create", site.destination, "--yes"]] as const) {
+    const [command, ...flags] = args;
+    const denied = await site.run(1, command, ...flags);
+    expect(denied.error).toMatchObject({
+      _tag: "TemplateManifestError",
+      message: expect.stringContaining("extends"),
+    });
+  }
+  expect(requests).toBe(0);
+  await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
 
 test("matches selected conflicts by resolved source rather than a shared manifest ID", async () => {
   await using site = await fixture();

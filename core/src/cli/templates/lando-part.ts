@@ -116,7 +116,7 @@ const checkAuthoredAuthority = Effect.fnUntraced(function* (value: Record<string
     );
 });
 
-export const describeLandoExposures = (exposures: readonly ProjectHostItem[]) => [
+const describeLandoExposures = (exposures: readonly ProjectHostItem[]) => [
   ...new Set(
     exposures.map(({ kind, path }) => {
       // Named service and sandbox entries are authored keys.

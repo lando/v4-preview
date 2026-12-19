@@ -11,6 +11,10 @@ const identifier = Schema.String.check(
   Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_-]*$/u),
 );
 const text = Schema.String.check(Schema.isPattern(/\S/u));
+const parentTemplateLocator = patternString(
+  /^(?:[a-z0-9][a-z0-9-]*|(?:\.{1,2}[/\\]|~[/\\]|[/\\]|[a-zA-Z]:[/\\]|[^:\\/\r\n]+\\)[^\r\n]*)$/u,
+  { message: "Expected a bundled template ID or a local template path." },
+);
 const fileModeMessage =
   'Expected a quoted octal mode from "0400" to "0777", such as "0755". Owner-read permission lets Lando verify the file after an interruption.';
 const fileMode = Schema.String.annotate({
@@ -112,7 +116,7 @@ const TemplateApplicationStepSource = Schema.Struct({
   group: templateFileStepFields.group,
 }).annotate({
   identifier: "TemplateApplicationStepSource",
-  description: "Named application of a bundled template, supported only in standalone local templates.",
+  description: "Application of a bundled or local template within a local template.",
 });
 
 const { authors, tags, deprecated } = RecipeSource.fields;
@@ -139,8 +143,8 @@ export const TemplateSource = Schema.Struct({
   tags,
   deprecated: deprecated.annotate({ description: "Template deprecation guidance." }),
   extends: Schema.optionalKey(
-    text.annotate({
-      description: "One parent template locator, supported for local templates only.",
+    parentTemplateLocator.annotate({
+      description: "One bundled template ID or local directory as the parent of a local template.",
     }),
   ),
   target: Schema.optionalKey(
