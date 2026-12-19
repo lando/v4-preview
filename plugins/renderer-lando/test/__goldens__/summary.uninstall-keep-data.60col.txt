@@ -1,7 +1,7 @@
 ⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨amber⟩Uninstall plan⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩dry-run · keep-data⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨dim⟩toolchain⟨dim-off⟩⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩toolchain⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩– managed provider runtime⟨dim-off⟩⟨reset⟩⟨dim⟩  skipped⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩   ⟨dim⟩target :⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩   /home/u/.local/share/lando/providers/provider-lando
@@ -9,7 +9,7 @@
 ⟨pink⟩│⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨green⟩✓ installed binary⟨reset⟩⟨dim⟩  owned by Lando⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩
-⟨pink⟩│⟨reset⟩ ⟨dim⟩data⟨dim-off⟩⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩data⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩– user data roots⟨dim-off⟩⟨reset⟩⟨dim⟩  preserved⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨amber⟩◌ owned caches⟨reset⟩⟨dim⟩  rerun with --purge⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩

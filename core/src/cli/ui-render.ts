@@ -82,3 +82,11 @@ export const renderUiResult = (
   if (plain !== undefined) return typeof plain === "function" ? plain() : plain;
   return formatPlainDocument(doc, ctx?.redact === undefined ? {} : { redact: ctx.redact });
 };
+
+/** Materialize either a declarative {@link UiDocumentResult} or a plain string for direct string callers. */
+export const renderDocumentOrText = (result: UiDocumentResult | string, ctx?: RenderContext): string =>
+  typeof result === "string"
+    ? result
+    : renderUiResult(result.doc, ctx, result.plain, {
+        ...(result.leadingNewline === true ? { leadingNewline: true } : {}),
+      });

@@ -56,9 +56,9 @@ describe("rebuild result rendering", () => {
     const visible = stripAnsi(output);
     expect(visible).toContain("\n╭─ Rebuilt\n│ windows-cms-final is ready");
     expect(visible).not.toMatch(/[╮╯┤]/u);
-    expect(visible).toContain("│ Host\n");
+    expect(visible).toContain("├─ Host\n");
     expect(visible).toContain("https://windows-cms-final.lndo.site:444");
-    expect(visible).toContain("│ Services");
+    expect(visible).toContain("├─ Services");
     expect(visible).toContain("│ ✓ appserver  running");
     expect(visible).toContain("App Network: http://appserver:80");
     expect(visible).toContain("│ ✓ database  running");

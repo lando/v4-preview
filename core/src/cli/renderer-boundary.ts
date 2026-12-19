@@ -60,8 +60,10 @@ import type { RenderContext } from "./ui-render";
 
 export {
   type RenderContext,
+  type UiDocumentResult,
   contextAllowsHyperlinks,
   isDecoratedContext,
+  renderDocumentOrText,
   renderUiResult,
   uiDocumentResult,
 } from "./ui-render";

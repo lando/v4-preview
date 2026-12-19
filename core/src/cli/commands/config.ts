@@ -1,9 +1,16 @@
 import type { ConfigResult } from "@lando/engine/operations/config";
-import { uiDocument, uiTable } from "@lando/sdk/ui";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { type UiKvItem, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
 import { TELEMETRY_RETENTION_POLICY_DOC } from "@lando/telemetry/policy";
-import { type RenderContext, renderUiResult } from "../renderer-boundary";
-import { renderConfigKeyDescription } from "./config-key-render";
-import { renderConfigWriteResult } from "./config-write-render";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../renderer-boundary";
+import { presentConfigKeyDescription } from "./config-key-render";
+import { presentConfigWriteResult } from "./config-write-render";
+import { formatConfigValueYaml, pruneConfigValue } from "./config-yaml";
 
 const flattenTableEntries = (value: Record<string, unknown>): ReadonlyArray<readonly [string, string]> => {
   const flat: Array<[string, string]> = [];
@@ -32,64 +39,88 @@ const formatTable = (value: unknown): string => {
   return lines.join("\n");
 };
 
-const renderConfigTable = (title: string, value: unknown, ctx?: RenderContext): string => {
+const presentConfigView = (
+  title: string,
+  value: unknown,
+  sourceLabel: "raw" | "resolved",
+): UiDocumentResult | string => {
   if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
     return value === undefined ? "" : String(value);
   }
-  const flat = flattenTableEntries(value as Record<string, unknown>);
-  return renderUiResult(
+  const pruned = pruneConfigValue(value);
+  const record = isPlainRecord(pruned) ? pruned : (value as Record<string, unknown>);
+  const topLevelKeys = Object.keys(record).length;
+  const flat = flattenTableEntries(record);
+  const count = flat.length > 0 ? flat.length : topLevelKeys;
+  return uiDocumentResult(
     uiDocument({
       title,
       tone: "info",
+      subtitle: sourceLabel,
       blocks: [
-        uiTable(
-          ["Key", "Value"],
-          flat.map(([key, entryValue]) => [key, entryValue]),
-          { empty: "No config entries." },
-        ),
+        topLevelKeys === 0
+          ? uiText("No config entries.", { dim: true })
+          : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
       ],
+      footer: `${count} ${count === 1 ? "setting" : "settings"} · ${sourceLabel}`,
     }),
-    ctx,
     () => formatTable(value),
   );
 };
 
-export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string => {
-  if (result.subcommand === "describe") return renderConfigKeyDescription(result, "config.yml", ctx);
+export const presentConfigResult = (result: ConfigResult): UiDocumentResult | string => {
+  if (result.subcommand === "describe") return presentConfigKeyDescription(result, "config.yml");
   if (result.subcommand === "get" || (result.subcommand === "view" && result.key !== undefined))
     return formatTable(result.value);
   if ("config" in result || "raw" in result) {
-    return renderConfigTable(
-      result.raw !== undefined ? "Lando config (raw)" : "Lando config",
+    return presentConfigView(
+      "Lando config",
       result.raw ?? result.config,
-      ctx,
+      result.raw !== undefined ? "raw" : "resolved",
     );
   }
-  const writeResult = renderConfigWriteResult(
-    {
-      file: result.configPath ?? "",
-      subcommand: result.subcommand,
-      key: result.key,
-      value: result.value,
-      changed: result.changed,
-      affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
-      dryRun: result.dryRun,
-      merged: result.merged,
-      editSavedLabel: "config",
-    },
-    ctx,
-  );
+  const writeResult = presentConfigWriteResult({
+    file: result.configPath ?? "",
+    subcommand: result.subcommand,
+    key: result.key,
+    value: result.value,
+    changed: result.changed,
+    affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
+    dryRun: result.dryRun,
+    merged: result.merged,
+    editSavedLabel: "config",
+  });
   if (writeResult !== undefined) return writeResult;
-  const target =
-    result.telemetry !== undefined
-      ? {
-          telemetry: result.telemetry,
-          ...(result.changed === undefined ? {} : { changed: result.changed }),
-          ...(result.configPath === undefined ? {} : { configPath: result.configPath }),
-          policy: TELEMETRY_RETENTION_POLICY_DOC,
-        }
-      : result.value !== undefined
-        ? result.value
-        : (result.raw ?? result.config ?? {});
-  return renderConfigTable(result.telemetry !== undefined ? "Telemetry config" : "Lando config", target, ctx);
+  if (result.telemetry !== undefined) {
+    const target = {
+      telemetry: result.telemetry,
+      ...(result.changed === undefined ? {} : { changed: result.changed }),
+      ...(result.configPath === undefined ? {} : { configPath: result.configPath }),
+      policy: TELEMETRY_RETENTION_POLICY_DOC,
+    };
+    const kv: UiKvItem[] = [
+      {
+        label: "Telemetry",
+        value: `${result.telemetry.enabled ? "enabled" : "disabled"} (${result.telemetry.source})`,
+        tone: result.telemetry.enabled ? "ok" : "skipped",
+      },
+      ...(result.changed === undefined ? [] : [{ label: "Changed", value: result.changed ? "yes" : "no" }]),
+      ...(result.configPath === undefined ? [] : [{ label: "Config", value: result.configPath }]),
+      { label: "Policy", value: TELEMETRY_RETENTION_POLICY_DOC },
+    ];
+    return uiDocumentResult(
+      uiDocument({
+        title: "Telemetry config",
+        tone: "info",
+        blocks: [uiKv(kv)],
+        footer: result.telemetry.enabled ? "telemetry enabled" : "telemetry disabled",
+      }),
+      () => formatTable(target),
+    );
+  }
+  const target = result.value !== undefined ? result.value : (result.raw ?? result.config ?? {});
+  return presentConfigView("Lando config", target, "resolved");
 };
+
+export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string =>
+  renderDocumentOrText(presentConfigResult(result), ctx);

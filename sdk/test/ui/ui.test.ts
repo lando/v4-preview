@@ -28,11 +28,11 @@ describe("@lando/sdk/ui", () => {
       blocks: [
         uiTable(
           ["NAME", { label: "PORT", align: "right" }],
-          [["web", { text: "8080", tone: "ok", glyph: true }]],
+          [["web", { text: "8080", tone: "ok", glyph: true, codeSpans: true }]],
           { empty: "none" },
         ),
-        uiKv([{ label: "root", value: "/tmp/demo", href: "file:///tmp/demo" }]),
-        uiList(["note one", { text: "note two", tone: "warn" }], { style: "bullet" }),
+        uiKv([{ label: "root", value: "/tmp/demo", href: "file:///tmp/demo", codeSpans: true }]),
+        uiList(["note one", { text: "note `two`", tone: "warn", codeSpans: true }], { style: "bullet" }),
         uiText("Run `lando info` for details.", { dim: true, codeSpans: true }),
         uiCode("name: demo\nservices: {}", { language: "yaml" }),
         uiDiff([
@@ -96,11 +96,27 @@ describe("@lando/sdk/ui", () => {
         ]),
         uiTable(
           ["COL SECRET"],
-          [["cell SECRET", { text: "obj SECRET", tone: "ok", href: "https://example.com/t/SECRET" }]],
+          [
+            [
+              "cell SECRET",
+              { text: "obj SECRET", tone: "ok", href: "https://example.com/t/SECRET", codeSpans: true },
+            ],
+          ],
           { empty: "empty SECRET" },
         ),
-        uiKv([{ label: "kv SECRET", value: "kvv SECRET", detail: "kvd SECRET", remedy: "kvr SECRET" }]),
-        uiList(["list SECRET", { text: "objl SECRET", detail: "ld SECRET", remedy: "lr SECRET" }]),
+        uiKv([
+          {
+            label: "kv SECRET",
+            value: "kvv SECRET",
+            detail: "kvd SECRET",
+            remedy: "kvr SECRET",
+            codeSpans: true,
+          },
+        ]),
+        uiList([
+          "list SECRET",
+          { text: "objl SECRET", detail: "ld SECRET", remedy: "lr SECRET", codeSpans: true },
+        ]),
         uiText("text SECRET", { dim: true }),
         uiCode("code SECRET", { language: "yaml-SECRET" }),
         uiDiff(
@@ -131,6 +147,18 @@ describe("@lando/sdk/ui", () => {
     expect(JSON.stringify(redacted)).not.toContain("SECRET");
     expect(redacted.tone).toBe("warn");
     expect(redacted.nextCommands).toEqual(["info"]);
+    const tableBlock = redacted.blocks?.[1];
+    const kvBlock = redacted.blocks?.[2];
+    const listBlock = redacted.blocks?.[3];
+    expect(
+      tableBlock?._tag === "table" &&
+        typeof tableBlock.rows[0]?.[1] === "object" &&
+        tableBlock.rows[0][1].codeSpans,
+    ).toBe(true);
+    expect(kvBlock?._tag === "kv" && kvBlock.items[0]?.codeSpans).toBe(true);
+    expect(
+      listBlock?._tag === "list" && typeof listBlock.items[1] === "object" && listBlock.items[1].codeSpans,
+    ).toBe(true);
   });
 
   test("uiVerdict supports compact variant, diff, callout, and plain formatting", () => {

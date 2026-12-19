@@ -66,14 +66,14 @@ describe("formatRailDocument", () => {
         "╭─ Needs attention",
         "│ Lando 4.0.0 · provider lando",
         "│",
-        "│ provider",
+        "├─ provider",
         "│ ! preferred-host-ports",
         "│   host: 127.0.0.1 · ports: 80,443",
         "│   ↳ Stop the process holding the port. Run `lando restart`.",
         "│",
         "│ ✗ host-proxy-transport  3×",
         "│",
-        "│ mcp",
+        "├─ mcp",
         "│ ✓ mcp  pass",
         "│",
         "├─ next",
@@ -112,7 +112,7 @@ describe("formatRailDocument", () => {
       [
         "╭─ my-app",
         "│",
-        "│ services",
+        "├─ services",
         "│ ✓ web  running",
         "│   type     : php",
         "│   provider : lando",
@@ -371,6 +371,243 @@ describe("formatRailDocument", () => {
     );
     expect(chromaticSGR.test(mono)).toBe(false);
     expect(stripAnsi(mono)).toBe("✓ Tunnel stopped  sess-1");
+  });
+
+  test("keeps wrapped row and diff values dim with a two-space gap from their toned head", () => {
+    const doc = uiDocument({
+      title: "Findings",
+      tone: "error",
+      blocks: [
+        uiRows([
+          {
+            label: "services.web.unknown_key",
+            tone: "error",
+            value: "[landofile.validation] Expected no excess property on this service definition",
+          },
+          {
+            label: "resolve",
+            tone: "skipped",
+            value:
+              "Resolve checks and final planning did not run because no effective Landofile was available.",
+          },
+        ]),
+        uiDiff([
+          {
+            kind: "change",
+            path: "services.appserver.url",
+            before: "https://old-demo.lndo.site",
+            after: "https://new-demo.lndo.site",
+          },
+        ]),
+      ],
+    });
+
+    const out = formatRailDocument(doc, { columns: 80 });
+    const lines = out.split("\n");
+    for (const line of lines) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(80);
+    }
+    const errFirst = lines.find((line) => line.includes("services.web.unknown_key"));
+    const errCont = lines.find((line) => line.includes("on this service definition"));
+    expect(errFirst).toContain(`${RED}✗ services.web.unknown_key${ESC}[0m${ESC}[2m  [landofile.validation]`);
+    expect(errCont).toBeDefined();
+    expect(errCont).not.toContain(RED);
+    expect(errCont).toContain(`${ESC}[2m`);
+    expect(stripAnsi(errCont ?? "")).toStartWith("│   ");
+
+    const skipFirst = lines.find((line) => line.includes("– resolve"));
+    expect(stripAnsi(skipFirst ?? "")).toContain("– resolve  Resolve checks");
+
+    const diffFirst = lines.find((line) => line.includes("services.appserver.url"));
+    const diffCont = lines.find((line) => line.includes("new-demo.lndo.site"));
+    expect(diffFirst).toContain(
+      `${AMBER}~ services.appserver.url${ESC}[0m${ESC}[2m  https://old-demo.lndo.site`,
+    );
+    expect(diffCont).not.toContain(AMBER);
+    expect(diffCont).toContain(`${ESC}[2m`);
+  });
+
+  test("paints opt-in inline code spans across table cells, kv items, and list items", () => {
+    const doc = uiDocument({
+      title: "Schema",
+      tone: "info",
+      blocks: [
+        uiTable(
+          ["Key", "Takes"],
+          [
+            ["agentEnv", { text: "`true` or `false`", codeSpans: true }],
+            [
+              "tooling",
+              {
+                text: "a mapping of names to mappings, `false`, or text of at least 1 character",
+                codeSpans: true,
+              },
+            ],
+          ],
+        ),
+        uiKv([{ label: "Hint", value: "Pass `--format=yaml` to export raw YAML.", codeSpans: true }]),
+        uiList([{ text: "Run `lando app:config:lint` to check syntax.", codeSpans: true }], {
+          style: "bullet",
+        }),
+      ],
+    });
+
+    const wide = formatRailDocument(doc, { columns: 80 });
+    expect(wide).toContain(`${CYAN}\`true\`${ESC}[39m or ${CYAN}\`false\`${ESC}[39m`);
+    expect(wide).toContain(`${CYAN}\`--format=yaml\`${ESC}[39m`);
+    expect(wide).toContain(`${CYAN}\`lando app:config:lint\`${ESC}[39m`);
+
+    const narrow = formatRailDocument(doc, { columns: 36 });
+    for (const line of narrow.split("\n")) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(36);
+    }
+    expect(narrow).toContain(`${CYAN}\`true\`${ESC}[39m`);
+
+    const mono = formatRailDocument(doc, { columns: 80, color: false });
+    expect(chromaticSGR.test(mono)).toBe(false);
+    expect(stripAnsi(mono)).toContain("`true` or `false`");
+  });
+
+  test("preserves outer tone color after closing code spans and keeps wrapped stacked labels dim", () => {
+    const doc = uiDocument({
+      title: "Tone & codeSpans",
+      tone: "info",
+      blocks: [
+        uiText("Before `cmd` after text", { tone: "warn", codeSpans: true }),
+        uiList([{ text: "Check `lando info` right now", tone: "ok", codeSpans: true }], { style: "bullet" }),
+        uiTable(
+          ["Key", "Note"],
+          [["cfg", { text: "Use `lando config` here", tone: "warn", codeSpans: true }]],
+        ),
+        uiKv([
+          {
+            label: "very long field label that wraps",
+            value: "Run `lando info` soon",
+            tone: "ok",
+            codeSpans: true,
+          },
+        ]),
+      ],
+    });
+
+    const wide = formatRailDocument(doc, { columns: 80 });
+    // After closing backtick, foreground restores to amber/green rather than defaultFg.
+    expect(wide).toContain(`${AMBER}Before ${CYAN}\`cmd\`${AMBER} after text${ESC}[0m`);
+    expect(wide).toContain(`${GREEN}✓ Check ${CYAN}\`lando info\`${GREEN} right now${ESC}[0m`);
+    expect(wide).toContain(`${AMBER}Use ${CYAN}\`lando config\`${AMBER} here${ESC}[0m`);
+    expect(wide).toContain(`${GREEN}✓ Run ${CYAN}\`lando info\`${GREEN} soon${ESC}[0m`);
+
+    // Multi-line wrapped stacked KV label stays dim across all label lines while value keeps green + cyan code span.
+    const narrow = formatRailDocument(doc, { columns: 26 });
+    const narrowLines = narrow.split("\n");
+    for (const line of narrowLines) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(26);
+    }
+    const labelLine1 = narrowLines.find((line) => stripAnsi(line).includes("very long field"));
+    const labelLine2 = narrowLines.find((line) => stripAnsi(line).includes("wraps :"));
+    expect(labelLine1).toContain(`${ESC}[2m`);
+    expect(labelLine1).not.toContain(GREEN);
+    expect(labelLine2).toContain(`${ESC}[2m`);
+    expect(labelLine2).not.toContain(GREEN);
+  });
+
+  test("styles yaml and json code blocks with 16-color tokens while respecting width and monochrome", () => {
+    const yaml = [
+      "# app config",
+      "name: demo-app",
+      "services:",
+      "  appserver:",
+      "    type: php:8.3",
+      "    cmd: |",
+      "      echo literal: value",
+      "events:",
+      "  post-start:",
+      '    - "hello: world"',
+      "    - 'single: quoted'",
+      "    - { inline: map }",
+      "    - run: |",
+      "        echo nested: literal",
+      "      service: appserver",
+      "    - - |2- # indent-before-chomp with comment",
+      "        in_block: 1",
+      "      - after_block: 2",
+      "commands:",
+      "  app:info: enabled",
+      "proxy:",
+      "  appserver:",
+      "    - https://demo-app.lndo.site/very/long/path/segment/for/wrapping",
+    ].join("\n");
+    const json = '{\n  "name": "demo-app",\n  "port": 8080\n}';
+    const doc = uiDocument({
+      title: "App config",
+      tone: "info",
+      sections: [
+        uiSection("YAML", [uiCode(yaml, { language: "yaml" })]),
+        uiSection("JSON", [uiCode(json, { language: "json" })]),
+      ],
+    });
+
+    const wide = formatRailDocument(doc, { columns: 80 });
+    for (const line of wide.split("\n")) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(80);
+    }
+    expect(wide).toContain(`${ESC}[2m# app config`);
+    expect(wide).toContain(`${CYAN}name${ESC}[39m${ESC}[2m:${ESC}[22m${ESC}[0m demo-app`);
+    expect(wide).toContain(`${CYAN}type${ESC}[39m${ESC}[2m:${ESC}[22m${ESC}[0m php:8.3`);
+    // Block scalar body stays unstyled literal content, while sibling keys/items after block scalars resume highlighting.
+    expect(wide).not.toContain(`${CYAN}echo literal`);
+    expect(wide).not.toContain(`${CYAN}echo nested`);
+    expect(wide).not.toContain(`${CYAN}in_block`);
+    expect(wide).toContain(`${CYAN}service${ESC}[39m${ESC}[2m:${ESC}[22m${ESC}[0m appserver`);
+    expect(wide).toContain(`${CYAN}after_block${ESC}[39m${ESC}[2m:${ESC}[22m${ESC}[0m 2`);
+    // Unquoted YAML keys containing non-separator colons still highlight.
+    expect(wide).toContain(`${CYAN}app:info${ESC}[39m${ESC}[2m:${ESC}[22m${ESC}[0m enabled`);
+    // Quoted scalars, flow mappings, and URLs in sequences are not misread as mapping keys.
+    expect(wide).not.toContain(`${CYAN}"hello`);
+    expect(wide).not.toContain(`${CYAN}'single`);
+    expect(wide).not.toContain(`${CYAN}{ inline`);
+    expect(wide).not.toContain(`${CYAN}https`);
+    // JSON key highlighted in cyan.
+    expect(wide).toContain(`${CYAN}"name"${ESC}[39m${ESC}[2m:${ESC}[22m${ESC}[0m "demo-app",`);
+    // Non-wrapped YAML lines preserve exact visible text.
+    expect(stripAnsi(wide)).toContain("│     type: php:8.3");
+    expect(stripAnsi(wide)).toContain("│       echo literal: value");
+
+    // Narrow 40-col wraps long YAML lines cleanly inside the rail.
+    const narrow = formatRailDocument(doc, { columns: 40 });
+    for (const line of narrow.split("\n")) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(40);
+    }
+
+    // Deeply indented lines and tab-indented lines never emit ghost blank rail lines or exceed width.
+    const edgeDoc = uiDocument({
+      title: "Edges",
+      blocks: [
+        uiRows([{ label: "ok", tone: "ok", value: "   \n   " }]),
+        uiCode("            deep_key: value\nkey:\tval\twith\ttabs\tand\tmore\ttext", { language: "yaml" }),
+      ],
+    });
+    const tight = formatRailDocument(edgeDoc, { columns: 20 });
+    const tightVisible = stripAnsi(tight).split("\n");
+    for (const line of tightVisible) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(20);
+      expect(line).not.toContain("\t");
+    }
+    // No spurious blank rail line between the row/block separator and `deep_key`.
+    expect(tightVisible.filter((line) => line === "│")).toHaveLength(1);
+    expect(tightVisible.some((line) => /^│\s+$/u.test(line))).toBe(false);
+
+    // Monochrome emits no chromatic SGR.
+    const mono = formatRailDocument(doc, { columns: 80, color: false });
+    expect(chromaticSGR.test(mono)).toBe(false);
+    expect(stripAnsi(mono)).toContain("│ name: demo-app");
+
+    // Untyped verbatim code blocks stay unwrapped so copyable paths survive verbatim.
+    const longPath = `/tmp/${"segment-".repeat(12)}file.yml`;
+    const verbatim = stripAnsi(
+      formatRailDocument(uiDocument({ title: "Path", blocks: [uiCode(longPath)] }), { columns: 40 }),
+    );
+    expect(verbatim.split("\n")).toContain(`│ ${longPath}`);
   });
 });
 

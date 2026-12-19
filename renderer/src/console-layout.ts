@@ -431,6 +431,25 @@ const wrapFieldValueToWidth = (value: string, width: number): ReadonlyArray<stri
   return lines;
 };
 
+/**
+ * Wrap a single verbatim line to `width` columns without collapsing leading
+ * indentation, returning `[line]` unchanged when it already fits. Normalizes
+ * tabs to two spaces so width measurement matches terminal cell expansion and
+ * drops spurious leading blank chunks when indentation exceeds `width`.
+ */
+export const wrapVerbatimToWidth = (line: string, width: number): ReadonlyArray<string> => {
+  const normalized = line.includes("\t") ? line.replace(/\t/gu, "  ") : line;
+  const budget = Math.max(1, width);
+  if (displayWidth(normalized) <= budget) return [normalized];
+  const segments = wrapFieldValueToWidth(normalized, budget);
+  const trimmed = segments.map((segment, index) =>
+    index < segments.length - 1 ? segment.trimEnd() : segment,
+  );
+  if (normalized.trim().length === 0) return trimmed;
+  const firstNonEmpty = trimmed.findIndex((segment) => segment.length > 0);
+  return firstNonEmpty <= 0 ? trimmed : trimmed.slice(firstNonEmpty);
+};
+
 /** Each embedded line break in a field value starts a new physical row. */
 const wrapFieldValueLines = (value: string, width: number): ReadonlyArray<string> =>
   value.split(LINE_BREAKS).flatMap((part) => wrapFieldValueToWidth(part, width));
@@ -520,24 +539,34 @@ export const paintToneBold = (tone: UiTone, text: string, csi: TerminalPalette):
 export const cyanText = (text: string, csi: TerminalPalette): string =>
   csi.cyan === "" ? text : `${csi.cyan}${text}${csi.defaultFg}`;
 
+/** Foreground escape to restore after an inline cyan span inside toned text. */
+export const toneForeground = (tone: UiTone, csi: TerminalPalette): string => {
+  const color = csi[TONE_COLOR[tone]];
+  return color === csi.dim ? csi.defaultFg : color;
+};
+
 /**
  * Paint backtick-quoted spans cyan across already-wrapped lines. A span that
  * wraps stays painted on its continuation line; backticks stay visible so the
  * text still reads as code without color.
  */
-export const paintCodeSpans = (lines: ReadonlyArray<string>, csi: TerminalPalette): ReadonlyArray<string> => {
+export const paintCodeSpans = (
+  lines: ReadonlyArray<string>,
+  csi: TerminalPalette,
+  restoreFg = csi.defaultFg,
+): ReadonlyArray<string> => {
   if (csi.cyan === "") return lines;
   let inCode = false;
   return lines.map((line) => {
     let out = inCode ? csi.cyan : "";
     for (const ch of line) {
       if (ch === "`") {
-        out += inCode ? `${ch}${csi.defaultFg}` : `${csi.cyan}${ch}`;
+        out += inCode ? `${ch}${restoreFg}` : `${csi.cyan}${ch}`;
         inCode = !inCode;
       } else {
         out += ch;
       }
     }
-    return inCode ? `${out}${csi.defaultFg}` : out;
+    return inCode ? `${out}${restoreFg}` : out;
   });
 };
