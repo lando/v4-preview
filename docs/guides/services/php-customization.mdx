@@ -57,6 +57,8 @@ provider. Changing `dbClient` changes the build key, so the next `lando start`
 rebuilds that image. A custom `image:` or `build.context` still validates the
 option but skips the install steps.
 
+PHP can install MariaDB clients for 10.11, 11.4, and 11.8. If automatic selection recognizes a MariaDB series with no matching client, it stops instead of picking a different series. Set `dbClient: false` on the PHP service or choose a supported client after checking compatibility with your database.
+
 Oracle MySQL clients use Oracle's signed Bookworm APT repository on amd64. On Linux arm64, Lando installs pinned Oracle EL9 client RPM payloads: 8.0.46, 8.4.11, or 9.7.2 to match the selected series. All four package SHA256 checks must pass before extraction. Lando installs the client libraries and plugin paths without running RPM install scripts. Other architectures stop with `Unsupported architecture`; no MariaDB or wrong-series MySQL client is substituted.
 
 The arm64 support policy covers the default `caching_sha2_password` authentication only. Live arm64 build, connection, and dump/restore verification is still pending; the pinned artifacts and generated commands are not proof of a working connection. LDAP/SASL authentication is not supported: Oracle's optional LDAP plugin requires `libsasl2.so.3`, which Bookworm does not provide.

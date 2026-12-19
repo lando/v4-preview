@@ -1,3 +1,4 @@
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { AppFeatureContext, AppFeatureDefinition, AppFeatureServiceView } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -23,7 +24,7 @@ const uniqueVersions = (versions: ReadonlyArray<string>): ReadonlyArray<string> 
 
 export const PHP_DB_CLIENT_VERSIONS = {
   mysql: [...MYSQL_VERSIONS],
-  mariadb: uniqueVersions(["10.6", ...MARIADB_VERSIONS]),
+  mariadb: [...MARIADB_VERSIONS],
   postgres: uniqueVersions(["14", ...POSTGRES_VERSIONS]),
   mongodb: uniqueVersions(["6", ...(mongodbServiceType.versions ?? ["7"]), "8"]),
 } as const;
@@ -72,22 +73,26 @@ export const resolvePhpDbClient = (value: unknown): PhpDbClientSelection => {
 const compareVersions = (left: string, right: string): number =>
   left.localeCompare(right, undefined, { numeric: true });
 
+type UnsupportedMariaDb = {
+  readonly kind: "unsupported-mariadb";
+  readonly serviceName: string;
+  readonly version: string;
+};
+
 type ClientDetection =
+  | UnsupportedMariaDb
   | { readonly kind: "known"; readonly install: ClientInstall }
   | { readonly kind: "unknown-mysql"; readonly serviceName: string };
 
 const resolvedVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceView): string | undefined => {
   const recorded = view.resolutionMetadata?.[DATABASE_CLIENT_VERSION_KEY];
-  if (typeof recorded === "string") {
-    return versionsFor(family).includes(recorded) ? recorded : undefined;
-  }
+  if (typeof recorded === "string") return recorded;
   const image = view.normalizedConfig.image;
   const build = view.normalizedConfig.build;
   if (image === undefined || (build !== undefined && "context" in build)) return undefined;
   const repository = family === "mongodb" ? "mongo" : family;
   const depth = family === "mariadb" || family === "mysql" ? 2 : 1;
-  const candidate = officialImageSeries(image, repository, depth);
-  return candidate !== undefined && versionsFor(family).includes(candidate) ? candidate : undefined;
+  return officialImageSeries(image, repository, depth);
 };
 
 const familyFromService = (view: AppFeatureServiceView): ClientDetection | undefined => {
@@ -98,21 +103,25 @@ const familyFromService = (view: AppFeatureServiceView): ClientDetection | undef
   if (family === "mysql" && separator <= 0 && view.normalizedConfig.image !== undefined) {
     return { kind: "unknown-mysql", serviceName: view.serviceName };
   }
-  const requested =
-    separator <= 0
-      ? (resolvedVersionFor(family, view) ?? PHP_DB_CLIENT_DEFAULTS[family])
-      : serviceType.slice(separator + 1);
-  return versionsFor(family).includes(requested)
-    ? { kind: "known", install: { family, version: requested } }
+  const version = separator <= 0 ? resolvedVersionFor(family, view) : serviceType.slice(separator + 1);
+  if (version !== undefined && versionsFor(family).includes(version)) {
+    return { kind: "known", install: { family, version } };
+  }
+  if (family === "mariadb" && version !== undefined) {
+    return { kind: "unsupported-mariadb", serviceName: view.serviceName, version };
+  }
+  return separator <= 0
+    ? { kind: "known", install: { family, version: PHP_DB_CLIENT_DEFAULTS[family] } }
     : undefined;
 };
 
 export const detectPhpDbClients = (
   views: ReadonlyArray<AppFeatureServiceView>,
-): ReadonlyArray<ClientInstall> => {
+): ReadonlyArray<ClientInstall> | UnsupportedMariaDb => {
   const highest = new Map<PhpDbClientFamily, string>();
   for (const view of views) {
     const detection = familyFromService(view);
+    if (detection?.kind === "unsupported-mariadb") return detection;
     if (detection?.kind === "unknown-mysql") {
       throw new ServiceConfigIssue(
         ["dbClient"],
@@ -164,9 +173,23 @@ const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatu
     if (policy.artifactSource === "stock")
       selections.set(service.serviceName, resolvePhpDbClient(service.normalizedConfig.dbClient));
   }
-  const detected = [...selections.values()].some((selection) => selection.mode === "auto")
-    ? detectPhpDbClients(ctx.selected)
-    : [];
+  const automatic = [...selections]
+    .filter(([, selection]) => selection.mode === "auto")
+    .map(([name]) => name);
+  const detected = automatic.length > 0 ? detectPhpDbClients(ctx.selected) : [];
+  if ("kind" in detected) {
+    const clients = versionsFor("mariadb")
+      .map((version) => `mariadb:${version}`)
+      .join(", ");
+    const message = `Automatic client selection on ${automatic.join(", ")} failed for database service "${detected.serviceName}" running MariaDB ${detected.version}.`;
+    return yield* new ServiceFeatureError({
+      feature: ctx.featureId,
+      ...(automatic.length === 1 ? { service: automatic[0] } : {}),
+      message,
+      remediation: `Set dbClient: false on the PHP service or check compatibility before choosing one of ${clients}.`,
+      issues: automatic.map((name) => ({ path: ["services", name, "dbClient"], message })),
+    });
+  }
   ctx.forEachSelected((mutator) => {
     const selection = selections.get(mutator.service.serviceName);
     if (selection === undefined) return;
