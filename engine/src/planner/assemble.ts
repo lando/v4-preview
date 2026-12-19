@@ -98,7 +98,6 @@ interface AssembleInput {
   readonly appRoot: string;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
-  /** What the caller does with the plan; the caller must state it. */
   readonly purpose: AppPlanPurpose;
 }
 export interface PlanAppInput extends AssembleInput {

@@ -6,10 +6,6 @@ import type {
 import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect, absurd } from "effect";
 
-/**
- * A refusal planning raises when the provider cannot realize part of a plan, or when a supervised
- * service's stop settings cannot be delivered by the container it would be created with.
- */
 type CreationRefusal = CapabilityError | PublicationUnsupportedError | LandofileValidationError;
 
 /**

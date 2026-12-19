@@ -49,15 +49,9 @@ const appFeatureRefusals = (
   );
 
 /**
- * Every provider capability a completed plan asks of the provider that would create it.
- *
- * One admission for a fresh plan and for a plan read back from the app-plan cache, so a cached
- * plan can never admit a create that a fresh plan refuses. The caller's `purpose` decides whether
- * the creation-only refusals (supervised stop settings, Compose knobs and fields, native init and
- * one-off event-step containers, networks, resources, publication, route networking, app features)
- * fail it;
- * project-user mapping is a plan field and is asserted either way. Agent sockets are asserted while the services resolve (a fresh plan) and again at
- * activation by the overlay admission, so a cached plan cannot reach provider action without one.
+ * Fresh and cached plans share admission so a plan cached for `existing` cannot bypass create
+ * checks. Project-user mapping is required for both purposes because it determines command
+ * identity. Activation rechecks agent sockets, which fresh plans check during service resolution.
  */
 export const assertPlanCreateAdmission = Effect.fnUntraced(function* (input: {
   readonly purpose: AppPlanPurpose;
@@ -69,9 +63,7 @@ export const assertPlanCreateAdmission = Effect.fnUntraced(function* (input: {
 }) {
   const { purpose, capabilityContext: context, plan } = input;
   const { provider, capabilities } = context;
-  // Creation-only refusals, in the order the planner raised them before assembly owned them:
-  // supervised stop settings, app features, then each service's resources and publication, then
-  // route networking.
+  // Preserve the refusal order from before these checks moved into admission.
   yield* creationOnly(purpose, assertSupervisedStopSettings(input.appRoot, plan.services));
   yield* creationOnlyFailures(purpose, appFeatureRefusals(provider, capabilities, input.activations));
   for (const service of Object.values(plan.services)) {

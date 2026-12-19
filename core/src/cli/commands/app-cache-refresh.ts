@@ -60,9 +60,8 @@ export interface AppCacheRefreshOptions {
    */
   readonly capabilities: "live" | "declared-first";
   /**
-   * `existing` for a rebuild that only routes or lists commands against the containers the app
-   * already has; `create` when the caller checks or goes on to create them, so a refresh reports
-   * what a create would refuse.
+   * Automatic command-index rebuilds use `existing`; explicit refresh uses `create` to report
+   * what a subsequent start would refuse.
    */
   readonly purpose: AppPlanPurpose;
   readonly env?: Readonly<Record<string, string | undefined>>;

@@ -8,12 +8,12 @@ import { LandofileValidationError, ProviderUnavailableError } from "@lando/sdk/e
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   LandofileShape,
   LoadScopedLandofile,
   PortNumber,
   PortablePath,
   ProviderId,
+  type ServiceDataVersion,
   ServiceName,
   SnapshotInfo,
   appliedPlanRecord,
@@ -34,7 +34,7 @@ import {
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
-  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -42,22 +42,13 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
-import { familyFromServiceType } from "../src/families.ts";
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const series = (image: string) =>
-  ({
-    label: "MySQL",
-    target: PortablePath.make("/var/lib/mysql"),
-    series: { image, depth: 2, records: [], upgrade: "in-place" as const },
-    refusals: [],
-  }) as const;
-
-test("SQL commands plan desired state as existing so a create-only stop signal does not hide it", async () => {
+test("restore reads the desired series even when create planning would refuse the app", async () => {
   const root = mkdtempSync(join(tmpdir(), "lando-sql-plan-purpose-"));
   roots.push(root);
   const providerId = ProviderId.make("test");
@@ -89,14 +80,19 @@ test("SQL commands plan desired state as existing so a create-only stop signal d
       ],
       extensions: {},
       connection: {
-        family: familyFromServiceType("mysql:8.0") ?? "mysql",
+        family: "mysql",
         port: PortNumber.make(3306),
         creds: { user: "lando", password: "test-only", database: "sql-app" },
       },
-      dataVersion: series("8.0"),
+      dataVersion: {
+        label: "MySQL",
+        target: PortablePath.make("/var/lib/mysql"),
+        series: { image: "8.0", depth: 2, records: [], upgrade: "in-place" },
+        refusals: [],
+      } satisfies ServiceDataVersion,
     }),
   };
-  const applied: AppPlan = makeAppPlanFixture({
+  const desired = makeExecutableAppPlanFixture({
     id: AppId.make("sql-app"),
     name: "sql-app",
     slug: "sql-app",
@@ -106,15 +102,7 @@ test("SQL commands plan desired state as existing so a create-only stop signal d
     services,
     primaryService: undefined,
   });
-  const desired = {
-    ...applied,
-    valueModel: 1 as const,
-    services: {
-      ...services,
-      database: { ...services.database, dataVersion: series("8.0") },
-    },
-  };
-  const recorded = appliedPlanRecord(applied);
+  const recorded = appliedPlanRecord(desired);
   const snapshot = SnapshotInfo.make({
     owner: identity,
     id: "snap-1",
@@ -140,12 +128,7 @@ test("SQL commands plan desired state as existing so a create-only stop signal d
   });
   const provider = {
     ...TestRuntimeProvider,
-    id: "test",
-    capabilities: {
-      ...TestRuntimeProvider.capabilities,
-      composeSpec: "native" as const,
-      composeKnobs: { supported: ["stop_signal" as const] },
-    },
+    id: providerId,
     observeVolume: () =>
       Effect.succeed({
         ref: { app: AppId.make("sql-app"), store: "sql-app_database_data" },
@@ -163,7 +146,7 @@ test("SQL commands plan desired state as existing so a create-only stop signal d
         new ProviderUnavailableError({
           providerId: "test",
           operation: "inspect",
-          message: "Reached the runtime provider after planning existing state.",
+          message: "The runtime provider is unavailable.",
           remediation: "Retry when the provider answers.",
         }),
       ),
@@ -263,7 +246,6 @@ test("SQL commands plan desired state as existing so a create-only stop signal d
     failure: {
       _tag: "ProviderUnavailableError",
       operation: "inspect",
-      message: expect.stringContaining("Reached the runtime provider"),
     },
   });
 });

@@ -17,6 +17,8 @@ services:
     stop_signal: SIGCHLD
 `;
 
+const fixture = { document: supervisedStopDocument({ name: "teardown-existing" }), yaml };
+
 const events = Layer.succeed(
   EventService,
   EventService.of({
@@ -32,10 +34,7 @@ const events = Layer.succeed(
 
 test("stop resolves the Landofile's desired app for existing containers", async () => {
   // Given a root with a stop-signal Landofile and no applied plan
-  const h = await makeExistingPlanHarness({
-    document: supervisedStopDocument({ name: "teardown-existing" }),
-    yaml,
-  });
+  const h = await makeExistingPlanHarness(fixture);
   try {
     // When
     const result = await Effect.runPromise(
@@ -56,10 +55,7 @@ test("stop resolves the Landofile's desired app for existing containers", async 
 
 test("destroy resolves the Landofile's desired app for existing containers", async () => {
   // Given the same root with a stop-signal Landofile and no applied plan
-  const h = await makeExistingPlanHarness({
-    document: supervisedStopDocument({ name: "teardown-existing" }),
-    yaml,
-  });
+  const h = await makeExistingPlanHarness(fixture);
   try {
     // When
     const result = await Effect.runPromise(

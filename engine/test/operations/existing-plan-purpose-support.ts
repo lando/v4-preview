@@ -29,16 +29,16 @@ import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
-export const providerId = ProviderId.make("test");
+const providerId = ProviderId.make("test");
 
-/** Capabilities that realize a supervised stop signal, so only the purpose decides whether it is refused. */
+// The provider supports the knob; only Lando's supervisor refuses SIGCHLD.
 export const stopKnobCapabilities = {
   ...TestRuntimeProvider.capabilities,
   composeSpec: "native" as const,
   composeKnobs: { supported: ["stop_signal" as const] },
 };
 
-export const supervisedStopService = {
+const supervisedStopService = {
   type: "python:3.12",
   home: false as const,
   command: "python -m http.server",
@@ -49,25 +49,19 @@ export const supervisedStopDocument = (input: {
   readonly name: string;
   readonly services?: NonNullable<LandofileShape["services"]>;
   readonly remotes?: LandofileShape["remotes"];
-}): LandofileShape =>
-  ({
-    name: input.name,
-    agentEnv: false,
-    services: {
-      [ServiceName.make("app")]: supervisedStopService,
-      ...input.services,
-    },
-    ...(input.remotes === undefined ? {} : { remotes: input.remotes }),
-  }) satisfies LandofileShape;
+}): LandofileShape => ({
+  name: input.name,
+  agentEnv: false,
+  services: {
+    [ServiceName.make("app")]: supervisedStopService,
+    ...input.services,
+  },
+  ...(input.remotes === undefined ? {} : { remotes: input.remotes }),
+});
 
-/**
- * A tmp app root whose real AppPlanner sees a supervised service with an undeliverable stop
- * signal. Planning for `create` refuses it; planning for `existing` derives it.
- */
 export const makeExistingPlanHarness = async (input: {
   readonly document: LandofileShape;
   readonly yaml?: string;
-  readonly providerOverrides?: Partial<RuntimeProviderShape>;
 }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-existing-plan-purpose-"));
   if (input.yaml !== undefined) await writeFile(join(root, ".lando.yml"), input.yaml);
@@ -76,7 +70,6 @@ export const makeExistingPlanHarness = async (input: {
     ...TestRuntimeProvider,
     id: providerId,
     capabilities: stopKnobCapabilities,
-    ...input.providerOverrides,
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
@@ -84,10 +77,6 @@ export const makeExistingPlanHarness = async (input: {
     resolveAppliedPlan: () => Effect.succeed(applied),
     readAppliedPlanStrict: () => Effect.succeed(applied),
     appliedPlansFor: () => Effect.succeed(applied === undefined ? [] : [applied]),
-    resolveTeardownEvidence: () =>
-      Effect.succeed(
-        applied === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan: applied },
-      ),
   });
   const paths = makeLandoPaths({
     userDataRoot: join(root, "data"),
@@ -121,11 +110,8 @@ export const makeExistingPlanHarness = async (input: {
   );
   return {
     root,
-    provider,
-    registry,
-    paths,
     layer,
-    setApplied: (plan: AppPlanBase | undefined) => {
+    setApplied: (plan: AppPlanBase) => {
       applied = plan;
     },
     cleanup: () => rm(root, { recursive: true, force: true }),

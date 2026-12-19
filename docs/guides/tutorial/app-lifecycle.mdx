@@ -494,7 +494,7 @@ lando start
 lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'
 ```
 
-`info` keeps answering even when the new value is one `lando start` refuses, such as a `stop_signal` Lando can't deliver. Only `lando start`, `lando restart`, and `lando rebuild` report that value, at the field to fix.
+`lando info` still reports on your app if you set a `stop_signal` Lando can't deliver. Commands that create containers, such as `lando start`, report the field you need to fix.
 
 See [Set the signal and grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) for what the two settings do.
 

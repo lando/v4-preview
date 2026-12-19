@@ -245,7 +245,6 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  // A shell joins a container the app already has or the host, so it never creates one.
   const plan = yield* AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" }));
 
   if (options.service !== undefined && options.service.length > 0) {

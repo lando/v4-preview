@@ -88,8 +88,7 @@ services:
 
 Lando applies both settings when it creates the container. To see the values a service's container has now, read `services[].stop` in `lando info --format=json`, as shown in [Check the stop signal and grace period](../tutorial/app-lifecycle.mdx#check-the-stop-signal-and-grace-period).
 
-Set `stop_signal` yourself even when your image declares one. Lando doesn't use the image's stop signal for a `command:` you set. You can't use `SIGCHLD` or `SIGURG`, because Lando uses them itself. `lando start`, `lando restart`, and `lando rebuild` reject either one at the service's `stop_signal` field before they create a container. Commands that work with the app's existing containers or storage, such as `lando exec`, tooling, `lando logs`, `lando open`, `lando share`, `lando pull`, `lando push`, `lando stop`, `lando destroy`, `lando storage:list`, `lando storage:prune`, and database commands such as `db:restore`, `db:seed`, and `db:creds:apply`, don't check it, so they keep working while you fix the value.
-
+Set `stop_signal` yourself even when your image declares one. Lando doesn't use the image's stop signal for a `command:` you set. You can't use `SIGCHLD` or `SIGURG`, because Lando uses them itself. Commands such as `lando start`, `lando restart`, and `lando rebuild` reject these signals before creating containers and point to the service's `stop_signal` field. Commands that work with existing containers or storage, such as `lando exec` and `lando storage:list`, skip this check.
 
   <Scenario id="stop-signal-refused-only-on-create" render={false} reason="An undeliverable supervised stop signal is refused only when Lando creates containers, never by commands that use the running ones">
     <Step name="start">

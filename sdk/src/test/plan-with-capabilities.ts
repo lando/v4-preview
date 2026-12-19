@@ -8,7 +8,7 @@ import { makeTestRuntimeProviderRegistry } from "./runtime-provider-registry.ts"
 /**
  * Plans through the real `AppPlanner` as if whichever provider the plan names answered live with
  * `capabilities`. For tests of what planning does with a capability set, not of how the planner
- * chooses one. `purpose` defaults to `create` for existing test callers.
+ * chooses one. Defaults to testing create admission.
  */
 export const planWithCapabilities = (
   landofile: LoadScopedLandofile,

@@ -75,7 +75,6 @@ export const infoAppWithObservations = Effect.fn("AppOperation.info")(function* 
     }
   } else {
     landofile = resolution?.landofile;
-    // Info reports the containers the app has and the plan it would apply next; it creates none.
     if (landofile === undefined) ({ plan, landofile } = yield* planExistingApp);
     else plan = yield* planLoadedApp(landofile, { capabilities: "available", purpose: "existing" });
     desiredPlan = plan;

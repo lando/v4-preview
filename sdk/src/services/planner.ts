@@ -108,7 +108,6 @@ export interface AppPlanOptions {
   readonly readOnly?: boolean;
   /** Defaults to `available`. */
   readonly capabilities?: PlanCapabilitySource;
-  /** What the caller does with the plan; the caller must state it. */
   readonly purpose: AppPlanPurpose;
 }
 

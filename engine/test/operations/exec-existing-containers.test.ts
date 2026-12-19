@@ -39,6 +39,7 @@ import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { withAppRoot } from "../provenance-support.ts";
+import { stopKnobCapabilities } from "./existing-plan-purpose-support.ts";
 
 const providerId = ProviderId.make("test");
 
@@ -100,12 +101,6 @@ const undeliverableStopDocument = (root: string): LandofileShape =>
     } satisfies LandofileShape,
     root,
   );
-
-const stopKnobCapabilities = {
-  ...TestRuntimeProvider.capabilities,
-  composeSpec: "native" as const,
-  composeKnobs: { supported: ["stop_signal" as const] },
-};
 
 const harness = async (
   fixture: {

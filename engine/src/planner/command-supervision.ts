@@ -40,10 +40,6 @@ export const stampCommandSupervision = (input: StampCommandSupervisionInput): Se
     : { ...input.extensions, [COMMAND_SUPERVISION_EXTENSION_KEY]: mode };
 };
 
-/**
- * Refuses a supervised service's stop settings that the helper cannot deliver. Only a create
- * request carries them, so a caller acting on existing containers never asks for this.
- */
 export const assertSupervisedStopSettings = (
   appRoot: string,
   services: Readonly<Record<string, ServicePlan>>,
@@ -55,7 +51,7 @@ export const assertSupervisedStopSettings = (
       const issue = commandSupervisionStopIssue(service);
       if (issue === undefined) return Effect.void;
       // A derived service inherits its stop settings, so the source owns the field to correct.
-      const owner = derivedServiceSource(service) ?? String(service.name);
+      const owner = derivedServiceSource(service) ?? service.name;
       const path = ["services", owner, issue.field];
       return Effect.fail(
         new LandofileValidationError({
