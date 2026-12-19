@@ -7,13 +7,13 @@ tags: [docs, node, cypress, testing, tooling, service]
 
 # Run Cypress end-to-end tests against your app
 
-Add an `e2e` service on the official `cypress/included` image and a [`desktop` service](./desktop.mdx) to run Cypress tests headless from your terminal or interactively in a host browser tab. The browser reaches your app by service name over the app network, and interactive `cypress open` renders through noVNC without host X11 setup on macOS, Windows, or Linux.
+Run your Cypress tests in an `e2e` service on the official `cypress/included` image, with Cypress and its browsers already installed. The browser reaches your app by service name, and you run the suite headless with `lando cypress run`. Add a [`desktop` service](./desktop.mdx) to watch headed runs and use `cypress open` in a host browser tab, without host X11 setup on macOS, Windows, or Linux.
 
 You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Use a new app directory for this demo; in an existing project, merge the examples instead of replacing your files.
 
 This setup is for testing your own trusted app. The `cypress/included` image runs as root, which disables Chromium's sandbox. Don't use this configuration to browse untrusted sites.
 
-## Configure the app, test runner, and desktop
+## Configure the app and test service
 
 Save this as `.lando.yml` in your app directory:
 
@@ -28,12 +28,7 @@ services:
   e2e:
     type: "node:22"
     image: cypress/included:16.6.0
-    entrypoint: []
     endpoints: []
-    environment:
-      DISPLAY: desktop:0
-  desktop:
-    type: desktop
 tooling:
   cypress:
     service: e2e
@@ -42,9 +37,7 @@ tooling:
     wrapper: true
 ```
 
-The official `cypress/included` image bundles Cypress, Chrome, and Firefox with their system libraries, so this demo needs no `npm install`. Its x86-64 build also includes Edge; the ARM64 build that Apple Silicon and other ARM hosts pull does not. Because that image sets `ENTRYPOINT ["cypress", "run"]`, `entrypoint: []` clears it so the Node service stays running with its idle command between test runs.
-
-`desktop` starts an X11 display at `:0` and serves it over noVNC. Setting `DISPLAY: desktop:0` on `e2e` sends headed runs and `cypress open` to that display over the app network.
+The official `cypress/included` image bundles Cypress, Chrome, and Firefox with their system libraries, so this demo needs no `npm install`. Its x86-64 build also includes Edge; the ARM64 build that Apple Silicon and other ARM hosts pull does not.
 
 ## Add the app and one test
 
@@ -87,7 +80,7 @@ describe("home page", () => {
 
 ## Run tests headless
 
-Run these commands from the app directory on your host. The first `lando start` pulls `cypress/included:16.6.0` and builds the `desktop` image, so it takes longer than later starts:
+Run these commands from the app directory on your host. The first `lando start` pulls `cypress/included:16.6.0`, so it takes longer than later starts:
 
 ```sh
 lando start
@@ -108,15 +101,17 @@ lando cypress run --browser chrome --spec cypress/e2e/home.cy.js
 
 A failing test exits non-zero through `lando cypress`, so you can use it as a script gate. See the [Cypress CLI reference](https://docs.cypress.io/app/references/command-line) for browser, reporter, and filter flags.
 
-## Open Cypress interactively in a browser tab
+## Watch headed runs and open Cypress interactively
 
-Headed runs and `cypress open` draw their windows on `desktop:0`. Find the `desktop` URL from your host terminal:
+Headed runs and `cypress open` draw browser windows, so they need a display. Add a [`desktop` service](./desktop.mdx) and point `e2e` at its display. From the app directory on your host, run:
 
 ```sh
-lando info
+lando app:config:set services.desktop.type desktop
+lando app:config:set services.e2e.environment.DISPLAY desktop:0
+lando start
 ```
 
-Open the `desktop` URL `lando info` prints in a host browser tab. The noVNC client connects automatically and shows an empty desktop. No host X11 server or port forwarding is required on macOS, Windows, or Linux.
+`desktop` runs a virtual display with a window manager and shows it in a browser tab through noVNC. With `DISPLAY` set to `desktop:0`, Cypress and its browsers in `e2e` draw their windows on that display over the app network. The first start with `desktop` builds its image, so it takes longer than later starts. Run `lando info` and open the `desktop` URL it prints in a host browser tab; the viewer connects automatically and shows an empty desktop. No host X11 server or port forwarding is required.
 
 Watch a headed run in that tab:
 
@@ -124,7 +119,7 @@ Watch a headed run in that tab:
 lando cypress run --browser chrome --headed
 ```
 
-Chrome opens on the virtual desktop, runs `home.cy.js`, and closes, and your terminal reports `All specs passed!`.
+Chrome opens on the virtual desktop, runs `home.cy.js`, and closes, and your terminal reports `All specs passed!`. Without `--headed`, runs stay headless even with `DISPLAY` set.
 
 Launch the interactive Cypress app in the same tab. It stays running until you close the window or press Ctrl+C in your terminal:
 
@@ -139,7 +134,7 @@ The Cypress window appears on the `desktop` tab. Pick **E2E Testing**, choose a 
 
 `baseUrl` is `http://web:3000` because the browser runs inside `e2e`, where `localhost` means `e2e`, not `web`. Cypress reads a `CYPRESS_BASE_URL` environment variable as an override for `baseUrl`. If your app requires proxy HTTPS or host-header routing, set `CYPRESS_BASE_URL` to your routed URL under `environment:` on `e2e`; the next `lando start` applies it. See [Reach services by name](../subsystems/service-dns.mdx) for which hostname to use where.
 
-The Node service type mounts the app at `/app` and supplies the idle command that keeps `e2e` running. Because `e2e` specifies a custom `image:`, it runs the Node version baked into `cypress/included` rather than the `22` in its service type, and Lando plans no home store for `e2e`. Set `home.path` if you want one; see [Keep a service home across rebuilds and reach your host](./home-and-host.mdx).
+The Node service type mounts the app at `/app` and keeps `e2e` running with an idle command. The image's own entrypoint, `cypress run`, doesn't start: with no `command:`, Lando runs the idle command in its place, and `lando cypress` runs the Cypress command you pass. See [custom images on Node services](./node.mdx#pin-the-service-type). Because `e2e` specifies a custom `image:`, it runs the Node version baked into `cypress/included` rather than the `22` in its service type, and Lando plans no home store for `e2e`. Set `home.path` if you want one; see [Keep a service home across rebuilds and reach your host](./home-and-host.mdx).
 
 Without `endpoints: []`, the Node type would plan its default `3000` listener for `e2e`, so `lando info` would print an `e2e` URL that nothing answers. An explicit `endpoints:` list replaces the type's endpoints, and an empty one leaves `e2e` with no URL for `lando start` to check.
 
@@ -147,7 +142,7 @@ To update Cypress later, bump the pinned `cypress/included` tag in `.lando.yml` 
 
 ## Check the config
 
-`lando app:config:lint` validates the Landofile and `lando app:config` prints the resolved config without starting containers. These checks confirm the services, environment, and tooling entry without launching a browser:
+`lando app:config:lint` validates the Landofile and `lando app:config` prints the resolved config without starting containers. These checks confirm the services and the tooling entry without launching a browser:
 
 <Guide>
   <Scenario id="reader-path" render>
@@ -156,20 +151,15 @@ To update Cypress later, bump the pinned `cypress/included` tag in `.lando.yml` 
     </Step>
     <Step name="confirm-config">
       <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"cypress/included:16\\.6\\.0\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"e2e\":\\s*\\{[^}]*\"entrypoint\":\\s*\\[\\s*\\][\\s\\S]*\"endpoints\":\\s*\\[\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DISPLAY\":\\s*\"desktop:0\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"desktop\":\\s*\\{\\s*\"type\":\\s*\"desktop\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cypress\":\\s*\\{[^}]*\"service\":\\s*\"e2e\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\\[\\s*\"cypress\"\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cypress\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"node\"\\s*,\\s*\"server\\.mjs\"\\s*\\]" } }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.web | [.type, (.port | tostring), (.command | join(" "))] | join(" ")'`} expect={{ stdout: "node:22 3000 node server.mjs\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.e2e | [.type, .image, (.endpoints | tojson)] | join(" ")'`} expect={{ stdout: "node:22 cypress/included:16.6.0 []\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.tooling.cypress | [.service, .dir, (.cmd | join(" ")), (.wrapper | tostring)] | join(" ")'`} expect={{ stdout: "e2e /app cypress true\n" }} />
     </Step>
   </Scenario>
 
-  <Scenario id="run-and-open" layer="e2e" timeout={600000} render={false} reason="Run Cypress headless and headed against web, check the desktop noVNC route, and verify cypress open renders on the desktop display">
+  <Scenario id="run-and-open" layer="e2e" timeout={600000} render={false} reason="Run Cypress headless against web, add the desktop service, check its noVNC route, run headed, and verify cypress open renders on the desktop display">
     <Step name="scaffold">
       <UseFixture name="cypress-demo" />
       <Run command="lando start" />
@@ -180,9 +170,17 @@ To update Cypress later, bump the pinned `cypress/included` tag in `.lando.yml` 
       <Verify command="lando cypress run --browser chrome" expect={{ stdout: { regex: "All specs passed!" } }} />
       <Verify command="lando cypress run --browser chrome --spec cypress/e2e/home.cy.js" expect={{ stdout: { regex: "All specs passed!" } }} />
     </Step>
+    <Hidden reason="The idle command runs in place of the image's cypress run entrypoint, and e2e has no URL">
+      <Step name="idle-e2e">
+        <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "e2e") | .createConfig.entrypoint | tojson'`} expect={{ stdout: "[]\n" }} />
+        <Verify command={`lando info --jq '[.result.services[] | select(.service == "e2e") | (.routes + .connections) | length][0]'`} expect={{ stdout: "0\n" }} />
+      </Step>
+    </Hidden>
     <Step name="desktop">
+      <Run command="lando app:config:set services.desktop.type desktop" />
+      <Run command="lando app:config:set services.e2e.environment.DISPLAY desktop:0" />
+      <Run command="lando start" />
       <Run command="lando info" />
-      <Verify command={`lando info --jq '[.result.services[] | select(.service == "e2e") | (.routes + .connections) | length][0]'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
       <Fetch url="{{route:desktop}}/" expect={{ status: 200, body: { regex: "noVNC_loading" } }} />
       <Fetch url="{{route:desktop}}/defaults.json" expect={{ status: 200, body: { regex: "\"autoconnect\":\\s*true" } }} />
     </Step>
