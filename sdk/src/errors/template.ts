@@ -6,6 +6,6 @@ export class TemplateConsentRequiredError extends Schema.TaggedError<TemplateCon
     message: Schema.String,
     reason: Schema.String,
     trustReasons: Schema.Array(Schema.String),
-    remediation: Schema.NonEmptyString,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}
