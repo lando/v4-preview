@@ -10,20 +10,21 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  actions: write
-  contents: write
+  actions: read
+  contents: read
   issues: write
-  pull-requests: write
+  pull-requests: read
 
 jobs:
   bump:
     uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
     with:
       name: test-timings-refresh
       branch: automation/test-timings-refresh
       owned-paths: .bun-test-timings.json
       fresh-snapshot: true
-      dispatch-ci: false
       prepare-from-main: |
         bun run scripts/propose-test-timings.ts "$BASE_REVISION" "$MAINT_STATE_DIR"
         if [ ! -f "$MAINT_STATE_DIR/.bun-test-timings.json" ]; then

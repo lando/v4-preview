@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { mergeReportSection } from "../../../scripts/ci-maintenance-pr.ts";
+import { mergeReportSection } from "../../../scripts/ci-maintenance-pr-publish.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const workflowsDir = resolve(repoRoot, ".github/workflows");
@@ -23,6 +23,16 @@ const EXPRESSION = /\$\{\{(?<body>.*?)\}\}/gu;
 type WorkflowJob = {
   readonly env?: Record<string, unknown>;
   readonly if?: unknown;
+  readonly permissions?: Readonly<Record<string, unknown>>;
+  readonly secrets?: Readonly<Record<string, unknown>>;
+  readonly steps?: ReadonlyArray<{
+    readonly env?: Readonly<Record<string, unknown>>;
+    readonly id?: string;
+    readonly run?: string;
+    readonly uses?: string;
+    readonly with?: Readonly<Record<string, unknown>>;
+  }>;
+  readonly uses?: string;
   readonly strategy?: {
     readonly matrix?: {
       readonly include?: ReadonlyArray<Record<string, unknown>>;
@@ -34,6 +44,7 @@ type Workflow = {
   readonly on?: {
     readonly pull_request?: unknown;
   };
+  readonly permissions?: Readonly<Record<string, unknown>>;
   readonly jobs?: Record<string, WorkflowJob>;
 };
 
@@ -210,5 +221,56 @@ describe("workflow job-level env contexts", () => {
     );
     expect(mergeReportSection(`${end}\n${start}\nold`, section)).toBe(section);
     expect(mergeReportSection("unmarked body", section)).toBe(section);
+  });
+
+  test("maintenance PRs publish from a job that holds the App token and runs no hook or dependency", async () => {
+    const workflows = await readWorkflows();
+    const jobs = workflows.find(([file]) => file === "_maintenance.yml")?.[1].jobs ?? {};
+    const publishSteps = jobs.publish?.steps ?? [];
+    const mint = publishSteps.find((step) => step.uses?.startsWith("actions/create-github-app-token@"));
+    expect(mint?.id).toBeTruthy();
+    expect(mint?.with).toEqual({
+      "client-id": "${{ vars.LANDO_AUTOMATION_APP_CLIENT_ID }}",
+      "private-key": "${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}",
+      "permission-contents": "write",
+      "permission-pull-requests": "write",
+    });
+
+    // Steps in one job share a runner, so the token lives in a job that runs nothing the bump job can change.
+    const token = `\${{ steps.${mint?.id}.outputs.token }}`;
+    const publish = publishSteps.find((step) => step.run === "bun run scripts/ci-maintenance-pr.ts publish");
+    expect(publish?.env?.GH_TOKEN).toBe(token);
+    expect(
+      publishSteps.filter((step) => JSON.stringify(step).includes(token)).map((step) => step.run),
+    ).toEqual([publish?.run]);
+    expect(JSON.stringify(jobs.publish)).not.toMatch(/inputs\.(?:prepare|check-and-report|test-selection)/u);
+    expect(publishSteps.find((step) => step.uses === "./.github/actions/setup-ci")?.with).toEqual({
+      install: "false",
+    });
+    expect(JSON.stringify(jobs.bump)).not.toContain("LANDO_AUTOMATION_APP");
+    for (const job of [jobs.bump, jobs.publish]) {
+      const checkout = job?.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
+      expect(checkout?.with?.token).toBeUndefined();
+      expect(checkout?.with?.["persist-credentials"]).toBe(false);
+    }
+    expect(jobs.bump?.permissions).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });
+    expect(jobs.publish?.permissions).toEqual({ contents: "read" });
+
+    // A called workflow can't raise the caller's permissions, so every caller grants what its jobs request.
+    const level = (value: unknown): number => ["none", "read", "write"].indexOf(String(value ?? "none"));
+    const requested = Object.values(jobs).flatMap((job) => Object.entries(job.permissions ?? {}));
+    const callers = workflows.flatMap(([file, workflow]) =>
+      Object.values(workflow.jobs ?? {})
+        .filter((job) => job.uses === "./.github/workflows/_maintenance.yml")
+        .map((job) => ({ file, job, granted: job.permissions ?? workflow.permissions ?? {} })),
+    );
+    expect(callers.length).toBeGreaterThan(0);
+    for (const { file, job, granted } of callers) {
+      expect(job.secrets?.LANDO_AUTOMATION_APP_PRIVATE_KEY).toBe(
+        "${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}",
+      );
+      const missing = requested.filter(([scope, value]) => level(granted[scope]) < level(value));
+      expect({ file, missing }).toEqual({ file, missing: [] });
+    }
   });
 });
