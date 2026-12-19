@@ -7,8 +7,10 @@ import {
 } from "@lando/sdk/errors";
 import { AbsolutePath, type EngineIdentity, LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
 import {
+  EventService,
   type ExecChunk,
   type ExecTarget,
+  type LandoEvent,
   type CommandSpec as ProviderCommandSpec,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -120,6 +122,7 @@ const makeRuntime = (
     readonly recordedEngine?: EngineIdentity;
     readonly engineIdentity?: EngineIdentity;
     readonly omitExit?: boolean;
+    readonly ended?: { readonly state: "running" | "exited" };
   } = {},
 ) => {
   const execs: Array<{ readonly target: ExecTarget; readonly command: ProviderCommandSpec }> = [];
@@ -143,7 +146,8 @@ const makeRuntime = (
         const exit = Stream.fromEffect(
           Effect.sync((): ExecChunk => {
             order.push("exit");
-            return { exitCode: failed ? 3 : 0 };
+            if (options.ended === undefined) return { exitCode: failed ? 3 : 0 };
+            return { exitCode: 137, containerEnded: options.ended };
           }),
         );
         return Stream.concat(Stream.fromIterable(output), exit);
@@ -160,6 +164,7 @@ const makeRuntime = (
     readAppliedPlanStrict: () =>
       options.protection === undefined ? Effect.succeed(plan) : Effect.fail(options.protection),
   });
+  const published: LandoEvent[] = [];
   const layer = Layer.mergeAll(
     Layer.succeed(
       UserAppResolver,
@@ -169,10 +174,12 @@ const makeRuntime = (
       }),
     ),
     Layer.succeed(RuntimeProviderRegistry, registry),
+    Layer.mock(EventService, { publish: (event) => Effect.sync(() => void published.push(event)) }),
   );
   return {
     execs,
     order,
+    published,
     run: (name: string, service?: string) =>
       Effect.runPromise(
         runScheduleJob({ name, ...(service === undefined ? {} : { service }) }).pipe(Effect.provide(layer)),
@@ -290,6 +297,30 @@ describe("schedule:run", () => {
     });
     expect(runtime.order).toEqual(["frame:stdout"]);
     expect(runtime.execs).toHaveLength(1);
+  });
+
+  test("omits containerEnded and publishes LANDO_EXEC_CONTAINER_ENDED when the sidecar container ends", async () => {
+    const runtime = makeRuntime({ ended: { state: "running" } });
+
+    const result = await runtime.run("ok");
+
+    expect(result).toEqual({
+      service: "web",
+      name: "ok",
+      exitCode: 137,
+      stdout: "job-stdout\n",
+      stderr: "",
+    });
+    expect(result).not.toHaveProperty("containerEnded");
+    expect(runtime.published).toMatchObject([
+      {
+        _tag: "message.warn",
+        code: "LANDO_EXEC_CONTAINER_ENDED",
+        body: expect.stringMatching(/restarted/u),
+        context: { service: "web-schedule", state: "running" },
+        remediation: expect.stringContaining("`lando logs -s web-schedule`"),
+      },
+    ]);
   });
 
   test("executes through the scheduler's client in the sidecar that runs the job, without a user or cwd override", async () => {

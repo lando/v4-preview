@@ -814,6 +814,10 @@
       "digest": "4d4a6072168455d04799ecb027de410d565489e59cbb512b70335c57b021e4b9"
     },
     {
+      "fixture": "docs/guides/exec/fixtures/exec-restart",
+      "digest": "9f76007ad151fba8be64d36b655793d46a2697ee29205d995e9edf3e3beb9d7f"
+    },
+    {
       "fixture": "docs/guides/expressions/fixtures/expressions-bound-password-helper",
       "digest": "00b87b024aaf9e185c4ea5f1bcfc66c09a813c4b73731ee576a3cf3d9707aacd"
     },
