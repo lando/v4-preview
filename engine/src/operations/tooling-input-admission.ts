@@ -109,7 +109,7 @@ export const protectSuppliedValues = Effect.fnUntraced(function* (input: Tooling
     }
   }
   const redaction = yield* Effect.serviceOption(RedactionService);
-  if (Option.isSome(redaction)) yield* redaction.value.registerValues(tokens);
+  if (Option.isSome(redaction)) yield* redaction.value.registerValues(tokens, { match: "whole-token" });
   return tokens;
 });
 
@@ -151,7 +151,7 @@ export const admitToolingTask = Effect.fnUntraced(function* (input: {
     const redaction = yield* Effect.serviceOption(RedactionService);
     const redactor = Option.isSome(redaction)
       ? yield* redaction.value.forProfile("secrets")
-      : createRedactor("secrets", { values: suppliedValues });
+      : createRedactor("secrets", { wholeTokenValues: suppliedValues });
     return yield* Effect.fail(new ToolingCompileError(projectToolingDiagnostic(checked.failure, redactor)));
   }
   const declaration = checked.success.input;

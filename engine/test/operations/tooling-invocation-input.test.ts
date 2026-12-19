@@ -104,6 +104,35 @@ test.each(
   },
 );
 
+test.each([true, false])(
+  "a malformed task masks one-letter input only at token boundaries (redaction service: %s)",
+  async (withService) => {
+    const path = "/app/cmd c --x=c x=c 'c' key:c end/.lando.yml";
+    const task = { service: ":host", cmd: "echo '{{ raw }}'" };
+    const refusal = admitToolingTask({
+      name: "inspect",
+      task,
+      source: { path, task: "inspect" },
+      sites: authoredInvocationSites(task, path),
+      input: { _tag: "RawArgv", argv: ["c"] },
+    }).pipe(Effect.result);
+    const result = await Effect.runPromise(
+      withService ? refusal.pipe(Effect.provideService(RedactionService, makeRedactionService())) : refusal,
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ToolingCompileError",
+        message: expect.stringContaining("tooling.inspect.cmd"),
+        source: {
+          path: "/app/cmd [redacted] --x=[redacted] x=[redacted] '[redacted]' key:[redacted] end/.lando.yml",
+        },
+        issues: [{ reason: "raw-placement", path: ["tooling", "inspect", "cmd"] }],
+      },
+    });
+  },
+);
+
 test("consuming one flag still forwards an unconsumed verbose flag", async () => {
   const result = await admit(
     { cmd: "echo {{ flags.name }}", flags: { name: {}, verbose: { boolean: true } } },
@@ -166,19 +195,19 @@ test("a task without bindings retains declared forwarding", async () => {
   expect(result).toMatchObject({ _tag: "Success", success: { argv: ["--name=team", "--verbose"] } });
 });
 
-test("successful admission registers sensitive inputs without redacting ordinary values", async () => {
+test("successful admission masks even one-letter sensitive inputs inside words", async () => {
   const redaction = makeRedactionService();
   const result = await Effect.runPromise(
     admitToolingTask({
       name: "inspect",
       task: { cmd: "echo", flags: { label: {}, credential: { sensitive: true } } },
-      input: { _tag: "RawArgv", argv: ["--label=public-label", "--credential=private-value"] },
+      input: { _tag: "RawArgv", argv: ["--label=public-label", "--credential=q"] },
       source: { path: "/app/tasks.yml", task: "inspect" },
     }).pipe(Effect.result, Effect.provideService(RedactionService, redaction)),
   );
   expect(result._tag).toBe("Success");
   const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
-  expect(redactor.redactString("public-label private-value")).toBe("public-label [redacted]");
+  expect(redactor.redactString("public-label q request")).toBe("public-label [redacted] re[redacted]uest");
 });
 
 test("unknown input references fail at their authored path with a closest name", async () => {
