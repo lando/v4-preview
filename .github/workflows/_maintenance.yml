@@ -53,6 +53,12 @@ jobs:
     permissions:
       actions: read # The timing refresh reads CI runs and artifacts with GITHUB_TOKEN.
       contents: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.prepare.outputs.changed }}
+      base-revision: ${{ steps.prepare.outputs.base-revision }}
+      start-revision: ${{ steps.prepare.outputs.start-revision }}
+      branch-head: ${{ steps.prepare.outputs.branch-head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,13 +88,53 @@ jobs:
         if: steps.prepare.outputs.changed == 'true'
         env:
           MAINT_BRANCH: ${{ inputs.branch }}
+          MAINT_OWNED_PATHS: ${{ inputs.owned-paths }}
           MAINT_CHECK_AND_REPORT: ${{ inputs.check-and-report }}
         run: bun run scripts/ci-maintenance-pr.ts check
+
+      - name: Upload maintenance proposal
+        if: steps.prepare.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maintenance-proposal
+          path: ${{ runner.temp }}/maintenance-proposal/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
+  # Holds the write token, so it runs only main's publisher, with no dependencies installed, on the
+  # bump job's proposal as data. Nothing the bump job or the rolling branch can change runs here.
+  publish:
+    needs: [bump]
+    if: needs.bump.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          install: 'false'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maintenance-proposal
+          path: ${{ runner.temp }}/maintenance-proposal
 
       # A push or PR made with GITHUB_TOKEN starts no unattended CI, so publish with the App's token.
       - name: Mint maintenance App token
         id: app-token
-        if: steps.prepare.outputs.changed == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.LANDO_AUTOMATION_APP_CLIENT_ID }}
@@ -97,23 +143,19 @@ jobs:
           permission-pull-requests: write
 
       - name: Publish maintenance PR
-        if: steps.prepare.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          MAINT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           MAINT_BRANCH: ${{ inputs.branch }}
           MAINT_OWNED_PATHS: ${{ inputs.owned-paths }}
           MAINT_FRESH_SNAPSHOT: ${{ inputs.fresh-snapshot }}
-          MAINT_BASE_REVISION: ${{ steps.prepare.outputs.base-revision }}
+          MAINT_BASE_REVISION: ${{ needs.bump.outputs.base-revision }}
+          MAINT_START_REVISION: ${{ needs.bump.outputs.start-revision }}
+          MAINT_BRANCH_HEAD: ${{ needs.bump.outputs.branch-head }}
         run: bun run scripts/ci-maintenance-pr.ts publish
 
-      - name: Upload test results
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/upload-test-results
-        with:
-          job-index: ${{ strategy.job-index }}
-
   report-failure:
-    needs: [bump]
+    needs: [bump, publish]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
