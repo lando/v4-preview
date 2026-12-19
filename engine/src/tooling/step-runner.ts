@@ -95,8 +95,6 @@ export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, c
     compiledValueError(cause, { filePath: "<tooling-step>", pendingSites: sites });
   const bindings: Record<string, EnvironmentValue> = {};
   if (leaf.kind === "cmd") {
-    // The service site is part of `sites` and already instantiated into `value`, so a
-    // `service: "{{ ... }}"` template that resolves to `:host` classifies with Bun Shell.
     const dialect = shellDialectForService(isPlainRecord(value) ? value.service : undefined);
     for (const site of sites.filter((site) => site.path[0] === "command")) {
       const bound = yield* Effect.try({

@@ -157,7 +157,6 @@ export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
   readonly lookupKey: string;
   readonly task: ToolingTaskShape;
   readonly source: ToolingSource;
-  /** Generated execution-scoped secret bindings from the resolved task shape. */
   readonly bindings?: ToolingShellBindings;
   readonly serviceExpressions?: Parameters<typeof toolingServiceSelection>[0]["serviceExpressions"];
 }

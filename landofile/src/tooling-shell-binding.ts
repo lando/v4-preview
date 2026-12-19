@@ -26,7 +26,6 @@ import { shellDialectsFor } from "./tooling-shell-dialects.ts";
 /** Namespace for the execution-scoped bindings Lando generates for lowered secret references. */
 export const BOUND_SECRET_PREFIX = "LANDO_BOUND_SECRET_";
 
-/** Namespace for the execution-scoped bindings Lando generates for tooling data values. */
 const BOUND_VALUE_PREFIX = "LANDO_BOUND_VALUE_";
 
 /** Stable generated environment name for one raw `${secret:...}` reference. */
@@ -114,10 +113,8 @@ export const bindToolingShellSite = (
   const bind = (resolved: ShellDialect) => {
     const bindings = new Map<string, SecretRef>();
     const values = new Map<string, string>();
-    let valueIndex = 0;
     const bindValue = (value: string, insertion: "unquoted" | "single" | "double"): string => {
-      const name = `${BOUND_VALUE_PREFIX}${valueIndex}`;
-      valueIndex += 1;
+      const name = `${BOUND_VALUE_PREFIX}${values.size}`;
       values.set(name, value);
       return loweredBindingText(insertion, name);
     };

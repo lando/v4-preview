@@ -9,11 +9,7 @@ import {
 import type { ParsedPendingSite, ToolingTaskShape } from "@lando/sdk/schema";
 import { shellDialectsFor } from "./tooling-shell-dialects.ts";
 
-const refusedInDialect = (
-  text: string,
-  next: ReturnType<typeof nextShellSegment>,
-  dialect: ShellDialect,
-): boolean => {
+const refusedInDialect = (text: string, dialect: ShellDialect): boolean => {
   const position = shellContext(text, dialect);
   return (
     position.refused ||
@@ -21,8 +17,7 @@ const refusedInDialect = (
     position.quote !== undefined ||
     position.word !== "" ||
     !position.command ||
-    position.redirect ||
-    !(next === undefined || (next.kind === "LiteralSegment" && isShellWordBoundary(next.text)))
+    position.redirect
   );
 };
 
@@ -57,11 +52,10 @@ export const rawPlacementRefused = (site: ParsedPendingSite, task: ToolingTaskSh
         if (!raw.analyzable || raw.members.size > 0) {
           if (unresolvedPrefix) return false;
           const next = nextShellSegment(site.template.segments, index, segment.trimRight);
-          // A template-valued service target has no known dialect at admission: refuse only when
-          // both dialects refuse, so the placement check defers an ambiguous site to binding.
-          const dialect = toolingShellDialect(task, site.path);
-          if (shellDialectsFor(dialect).every((candidate) => refusedInDialect(text, next, candidate)))
+          if (next !== undefined && (next.kind !== "LiteralSegment" || !isShellWordBoundary(next.text)))
             return true;
+          const dialect = toolingShellDialect(task, site.path);
+          if (shellDialectsFor(dialect).every((candidate) => refusedInDialect(text, candidate))) return true;
         } else unresolvedPrefix = true;
         text += "'value'";
         break;

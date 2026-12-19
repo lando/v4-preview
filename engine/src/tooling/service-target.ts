@@ -33,16 +33,13 @@ export const toolingServiceSelection = (
   const { lookupKey, source, serviceExpressions } = input;
   const effectivePath = ["tooling", lookupKey, ...path];
   const authoredPath = source.locate?.(effectivePath)?.path;
-  const site = serviceExpressions?.sites.find(
+  const template = serviceExpressions?.sites.find(
     (candidate) =>
       candidate.path.length === path.length && candidate.path.every((segment, i) => segment === path[i]),
-  );
+  )?.template;
   return {
     path: authoredPath?.at(-1) === "service" ? authoredPath : effectivePath,
-    template:
-      site?.template.segments.every((segment) => segment.kind === "LiteralSegment") === true
-        ? undefined
-        : site?.template,
+    template: template?.segments.some((segment) => segment.kind !== "LiteralSegment") ? template : undefined,
     flag: ref?.kind === "flag" ? ref.flag : undefined,
     variable: path[0] === "vars" && typeof path[1] === "string" ? path[1] : undefined,
     varEdit: (name) => {
