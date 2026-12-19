@@ -170,6 +170,14 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
     </Step>
   </Scenario>
 
+  <Scenario id="lint-other-answers" render={false} reason="A clean default must not hide a finding in another variant.">
+    <Step name="lint-nondefault-webroot">
+      <UseFixture name="variant-lint" />
+      <Run command="lando meta recipes validate ./ --format=json" expectExit={1} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs, .result.variants[0].result.violations[0].source.path]'`} expectExit={1} expect={{ stdout: "[false,true,true,[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"]]\n" }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="lint-names-local-parent" render={false} reason="A candidate finding on an inherited value names the local parent that declares it.">
     <Step name="validate-child-of-parent-with-webroot">
       <UseFixture name="local-parent-webroot" />

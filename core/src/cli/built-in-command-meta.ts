@@ -1942,7 +1942,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:recipes:validate",
     namespace: "meta",
-    summary: "Validate a recipe and lint the Landofile its default answers generate.",
+    summary: "Validate a recipe and lint generated Landofiles across answer variants.",
     bootstrap: "plugins",
     appIndependent: true,
     topLevelAlias: "recipes:validate",

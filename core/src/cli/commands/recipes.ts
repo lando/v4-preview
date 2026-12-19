@@ -16,16 +16,17 @@ import {
   uiText,
 } from "@lando/sdk/ui";
 import type { SourceSession } from "@lando/source-acquisition";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { getRecipeCatalog } from "../../recipes/catalog";
 import { renderRecipeCatalog } from "../../recipes/catalog-render";
 import { compileResolvedRecipe } from "../../recipes/compiled-source";
-import { prepareRecipeInit } from "../../recipes/prepared-init";
+import { type PreparedRecipeInit, prepareRecipeInit } from "../../recipes/prepared-init";
 import { resolveRecipeSource } from "../../recipes/resolved-source";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { resolveRecipeRef } from "../../recipes/source";
 import { mapSourceAcquisitionError } from "../../recipes/source-session";
 import type { RecipeTsConsent } from "../../recipes/ts-consent";
+import { variantAnswers } from "../../recipes/variant-answers";
 import type { DiagnosticReport } from "../diagnostic-report";
 import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
 import { buildConfigLintBlocks, renderConfigLintResult } from "./app-config-lint";
@@ -80,30 +81,31 @@ export const RecipesDescribeResultSchema = Schema.Struct({
   ...RecipeReadinessFields,
 });
 export type RecipesDescribeResult = typeof RecipesDescribeResultSchema.Type;
-const RecipeCandidateLintSchema = Schema.Union([
-  Schema.Struct({
-    status: Schema.Literal("not-checked").annotate({
-      description: "An option has no default (see missingAnswers); nothing was linted.",
-    }),
-  }),
-  Schema.Struct({
-    status: Schema.Literals(["checked", "partial"]).annotate({
-      description: "partial: result.skipped lists checks that could not run.",
-    }),
-    answers: Schema.Record(Schema.String, Schema.Unknown).annotate({
-      description: "Answers the candidate was prepared with; other variants are not checked.",
-    }),
-    result: ConfigLintResult,
-  }),
-]).annotate({ description: "Config lint of the files init would write with the default answers." });
+const Answers = Schema.Record(Schema.String, Schema.Unknown);
+const CandidateLint = Schema.Struct({
+  status: Schema.Literals(["checked", "partial"]),
+  answers: Answers,
+  result: ConfigLintResult.annotate({ description: "Config lint." }),
+}).annotate({ identifier: "RecipeCandidateLint" });
+const DefaultLint = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("not-checked") }),
+  CandidateLint,
+]).annotate({ description: "Default answers." });
+const VariantLint = Schema.Union([
+  CandidateLint,
+  Schema.Struct({ status: Schema.Literal("blocked"), answers: Answers, stage: Schema.String }),
+]);
 export const RecipesValidateResultSchema = Schema.Struct({
-  valid: Schema.Boolean.annotate({ description: "The source compiles and lint found no error." }),
+  valid: Schema.Boolean.annotate({ description: "No variant errors." }),
   id: Schema.String,
   source: Schema.String,
   prompts: Schema.Number,
   files: Schema.Number,
   ...RecipeReadinessFields,
-  lint: RecipeCandidateLintSchema,
+  lint: DefaultLint,
+  variants: Schema.Array(VariantLint),
+  fixedOptions: Schema.Array(Schema.String),
+  truncated: Schema.Boolean,
 });
 export type RecipesValidateResult = typeof RecipesValidateResultSchema.Type;
 
@@ -134,13 +136,13 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
   });
   const compiled = yield* compileResolvedRecipe(resolution);
   const encoder = yield* Effect.promise(loadRecipeEncoder);
-  const preparation = yield* prepareRecipeInit({
+  const request = {
     compiled,
     appRoot: options.cwd,
     appName: defaultAppNameFromCwd(options.cwd),
-    answers: {},
     encoder,
-  });
+  };
+  const preparation = yield* prepareRecipeInit({ ...request, answers: {} });
   const prepared = preparation.status === "ready" ? preparation : undefined;
   const readiness =
     preparation.status === "requires-input"
@@ -157,7 +159,7 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
           historyEligible: compiled.historyEligible,
           preview: preparation.preview,
         };
-  return { manifest: compiled.manifest, source: resolved.source, readiness, compiled, resolution, prepared };
+  return { manifest: compiled.manifest, source: resolved.source, readiness, request, resolution, prepared };
 });
 
 const inspectRecipe = Effect.fn("Recipes.inspect")(function* (
@@ -208,29 +210,52 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
   path: string,
   options: InspectRecipeOptions,
 ) {
-  const { manifest, source, readiness, compiled, resolution, prepared } = yield* inspectRecipe(
+  const { manifest, source, readiness, request, resolution, prepared } = yield* inspectRecipe(
     path,
     options,
     true,
   );
-  const lint: RecipesValidateResult["lint"] =
-    prepared === undefined
-      ? { status: "not-checked" }
-      : yield* Effect.promise(() => import("../../recipes/candidate-lint")).pipe(
-          // Lazy: only validate pulls in the lint graph; describe and list stay on the cold path.
-          Effect.flatMap(({ hostPlugins, lintRecipeCandidate }) =>
-            Effect.flatMap(hostPlugins, (plugins) =>
-              lintRecipeCandidate({ prepared, compiled, resolution, plugins }),
-            ),
-          ),
-          Effect.map((result) => ({
-            status: (result.skipped?.length ?? 0) > 0 ? ("partial" as const) : ("checked" as const),
-            answers: prepared.answers,
-            result,
-          })),
-        );
+  const { answers, fixedOptions, truncated } = variantAnswers(
+    request.compiled.snapshot,
+    readiness.missingAnswers,
+  );
+  let lint: RecipesValidateResult["lint"] = { status: "not-checked" };
+  const variants: (typeof VariantLint.Type)[] = [];
+  if (prepared || answers.length > 0) {
+    const { hostPlugins, lintRecipeCandidate } = yield* Effect.promise(
+      () => import("../../recipes/candidate-lint"),
+    );
+    const plugins = yield* hostPlugins;
+    const check = Effect.fnUntraced(function* (candidate: PreparedRecipeInit) {
+      const result = yield* lintRecipeCandidate({
+        prepared: candidate,
+        compiled: request.compiled,
+        resolution,
+        plugins,
+      });
+      return {
+        status: result.skipped?.length ? "partial" : "checked",
+        answers: candidate.answers,
+        result,
+      } as const;
+    });
+    if (prepared) lint = yield* check(prepared);
+    for (const values of answers) {
+      const outcome = yield* Effect.result(prepareRecipeInit({ ...request, answers: values }));
+      if (Result.isFailure(outcome)) {
+        variants.push({ status: "blocked", answers: values, stage: outcome.failure.stage });
+      } else if (outcome.success.status === "ready") {
+        variants.push(yield* check(outcome.success));
+      }
+    }
+  }
   return {
-    valid: lint.status === "not-checked" || lint.result.valid,
+    valid:
+      (lint.status === "not-checked" || lint.result.valid) &&
+      variants.every((v) => v.status !== "blocked" && v.result.valid),
+    variants,
+    fixedOptions,
+    truncated,
     id: manifest.id,
     source,
     prompts: initOptionPrompts(manifest).length,
@@ -244,7 +269,7 @@ export const renderRecipesDescribeResult = (result: RecipesDescribeResult, ctx?:
     { label: "Source", value: result.source },
     {
       label: "Readiness",
-      value: `${result.readiness} (preparation only; generated Landofile not linted)`,
+      value: `${result.readiness} (preparation only; run lando meta recipes validate for lint)`,
       tone: result.readiness === "ready" ? "ok" : "warn",
     },
     { label: "History eligible", value: String(result.historyEligible) },
@@ -281,7 +306,7 @@ export const renderRecipesDescribeResult = (result: RecipesDescribeResult, ctx?:
         `${result.id} ${result.version} - ${result.title}`,
         result.description,
         `source: ${result.source}`,
-        `readiness: ${result.readiness} (preparation only; the generated Landofile is not linted)`,
+        `readiness: ${result.readiness} (preparation only; run lando meta recipes validate for lint)`,
         `history eligible: ${result.historyEligible}`,
         ...(result.missingAnswers.length === 0
           ? []
@@ -298,6 +323,23 @@ export const renderRecipesValidateResult = (
 ): DiagnosticReport => ({
   _tag: "DiagnosticReport",
   compose: (redact) => {
+    const notes: string[] = [];
+    const reports: { label: string; result: ConfigLintResult }[] = [];
+    if (result.lint.status === "not-checked") {
+      notes.push(`No default candidate. Missing answers: ${result.missingAnswers.map(redact).join(", ")}.`);
+    } else {
+      reports.push({ label: "Config lint (default answers)", result: result.lint.result });
+    }
+    if (result.fixedOptions.length)
+      notes.push(`Options not varied: ${result.fixedOptions.map(redact).join(", ")}.`);
+    if (result.truncated) notes.push("Variant limit reached. Some answer combinations were not checked.");
+    for (const variant of result.variants) {
+      const label = Object.entries(variant.answers)
+        .map(([key, value]) => `${redact(key)}=${redact(JSON.stringify(value))}`)
+        .join(", ");
+      if (variant.status === "blocked") notes.push(`${label}: preparation blocked at ${variant.stage}.`);
+      else reports.push({ label: `${label} (${variant.status})`, result: variant.result });
+    }
     if (isDecoratedContext(ctx)) {
       const kv: UiKvItem[] = [
         { label: "Recipe", value: redact(result.id) },
@@ -311,31 +353,15 @@ export const renderRecipesValidateResult = (
       ];
       const blocks: UiBlock[] = [uiKv(kv)];
       const sections: UiSection[] = [];
-      const { lint } = result;
-      switch (lint.status) {
-        case "not-checked":
-          blocks.push(
-            uiText(
-              `Generated Landofile not linted: no default answer for ${result.missingAnswers.map(redact).join(", ")}.`,
-              { tone: "warn" },
-            ),
-          );
-          break;
-        case "checked":
-        case "partial": {
-          const { rows, skipped } = buildConfigLintBlocks(lint.result, redact);
-          sections.push(
-            uiSection("Config lint", [uiRows(rows, { empty: "No config lint findings." })], {
-              tone: lint.result.valid ? "ok" : "error",
-            }),
-          );
-          if (skipped.length > 0) {
-            sections.push(uiSection("Not checked", [uiRows(skipped)], { tone: "warn" }));
-          }
-          break;
-        }
-        default:
-          lint satisfies never;
+      for (const note of notes) blocks.push(uiText(note, { tone: "warn" }));
+      for (const report of reports) {
+        const { rows, skipped } = buildConfigLintBlocks(report.result, redact);
+        sections.push(
+          uiSection(report.label, [uiRows(rows, { empty: "No config lint findings." })], {
+            tone: report.result.valid ? "ok" : "error",
+          }),
+        );
+        if (skipped.length > 0) sections.push(uiSection("Not checked", [uiRows(skipped)], { tone: "warn" }));
       }
       const { redact: _skipDoubleRedact, ...paintCtx } = ctx ?? {};
       return renderUiResult(
@@ -350,24 +376,11 @@ export const renderRecipesValidateResult = (
       );
     }
     const summary = `${redact(result.source)} ${result.valid ? "is a valid recipe" : "is not a valid recipe"} (id: ${redact(result.id)}; readiness: ${result.readiness}; history eligible: ${result.historyEligible}).`;
-    const { lint } = result;
-    switch (lint.status) {
-      case "not-checked":
-        return [
-          summary,
-          `Generated Landofile not linted: no default answer for ${result.missingAnswers.map(redact).join(", ")}.`,
-        ].join("\n");
-      case "checked":
-      case "partial":
-        return [
-          summary,
-          "",
-          "Config lint of the Landofile the default answers generate:",
-          renderConfigLintResult(lint.result, redact),
-        ].join("\n");
-      default:
-        return lint satisfies never;
-    }
+    return [
+      summary,
+      ...notes,
+      ...reports.flatMap((report) => ["", report.label, renderConfigLintResult(report.result, redact)]),
+    ].join("\n");
   },
 });
 const argsFromInput = (input: unknown): Record<string, unknown> => {
