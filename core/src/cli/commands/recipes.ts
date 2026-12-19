@@ -30,6 +30,7 @@ import { variantAnswers } from "../../recipes/variant-answers";
 import type { DiagnosticReport } from "../diagnostic-report";
 import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
 import { buildConfigLintBlocks, renderConfigLintResult } from "./app-config-lint";
+import { lintComponent } from "./config-lint-rendering";
 import { defaultAppNameFromCwd } from "./init-app-name";
 import { initOptionPrompts } from "./init-option-answers";
 import { loadRecipeEncoder } from "./init-preparation";
@@ -333,7 +334,9 @@ export const renderRecipesValidateResult = (
     const checked = candidates.filter(({ status }) => status === "checked").length;
     const partial = candidates.filter(({ status }) => status === "partial").length;
     const blocked = candidates.filter(({ status }) => status === "blocked").length;
-    const coverage = `Config lint: ${checked} fully checked, ${partial} with skipped checks, ${blocked} blocked.`;
+    const target =
+      result.lint.status === "not-checked" ? "" : ` for ${lintComponent(redact)(result.lint.result.file)}`;
+    const coverage = `Config lint${target}: ${checked} fully checked, ${partial} with skipped checks, ${blocked} blocked.`;
     if (result.lint.status === "not-checked") {
       notes.push(`Default skipped. Missing answers: ${result.missingAnswers.map(redact).join(", ")}.`);
     }
