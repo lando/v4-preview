@@ -224,7 +224,11 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
   const describe = flags.describe === true;
   const dryRun = input.readOnly === true || flags["dry-run"] === true;
   const { cwd } = yield* CliInvocation;
-  const answerSources = yield* readTemplateAnswers({ flags, cwd, operation: "create-git" });
+  const answerSources = yield* readTemplateAnswers({
+    flags: describe ? { ...flags, answers: undefined } : flags,
+    cwd,
+    operation: "create-git",
+  });
   const name = yield* projectName(flags);
   if (input.locator.startsWith("plugin:"))
     return yield* new TemplateSourceError({
