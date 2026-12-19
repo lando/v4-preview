@@ -39,8 +39,9 @@ on:
         required: true
         type: string
     secrets:
+      # Optional so a missing key fails the token step, where report-failure files an issue, instead of the whole run at startup.
       LANDO_AUTOMATION_APP_PRIVATE_KEY:
-        required: true
+        required: false
 
 permissions: {}
 
@@ -77,18 +78,25 @@ jobs:
           bun run codegen
           bun run test:selection ${{ inputs.test-selection }}
 
+      - name: Verify maintenance proposal
+        if: steps.prepare.outputs.changed == 'true'
+        env:
+          MAINT_BRANCH: ${{ inputs.branch }}
+          MAINT_CHECK_AND_REPORT: ${{ inputs.check-and-report }}
+        run: bun run scripts/ci-maintenance-pr.ts check
+
       # A push or PR made with GITHUB_TOKEN starts no unattended CI, so publish with the App's token.
       - name: Mint maintenance App token
         id: app-token
         if: steps.prepare.outputs.changed == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.LANDO_AUTOMATION_APP_ID }}
+          client-id: ${{ vars.LANDO_AUTOMATION_APP_CLIENT_ID }}
           private-key: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Verify and publish maintenance PR
+      - name: Publish maintenance PR
         if: steps.prepare.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -96,7 +104,6 @@ jobs:
           MAINT_OWNED_PATHS: ${{ inputs.owned-paths }}
           MAINT_FRESH_SNAPSHOT: ${{ inputs.fresh-snapshot }}
           MAINT_BASE_REVISION: ${{ steps.prepare.outputs.base-revision }}
-          MAINT_CHECK_AND_REPORT: ${{ inputs.check-and-report }}
         run: bun run scripts/ci-maintenance-pr.ts publish
 
       - name: Upload test results

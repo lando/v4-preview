@@ -541,7 +541,7 @@ LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/tes
 
 Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test builds and starts each major at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
 
-Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, and runs the same test selection before publishing. The PR then runs its selected CI profile. The workflow does not auto-merge.
+Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, and runs the same test selection before publishing. The PR's own CI selects the `providers` profile, which runs the service-lando live integration tests, including the Tomcat test, on Linux x64. The workflow does not auto-merge.
 
 ## Update the Xdebug pins
 
@@ -565,18 +565,20 @@ The daily `xdebug-bump` workflow builds only changed pins before it opens or upd
 
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main`, reconciles each rolling branch, and commits only changes to owned paths. It uses a repository-scoped GitHub App installation token to push the branch and create or edit the PR. Opening a PR or pushing a new commit to it starts its `pull_request` CI without manual run approval. The selected checks appear on the PR. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main`, reconciles each rolling branch, and commits only changes to owned paths. After the caller's hooks and test selection pass, it mints a repository-scoped GitHub App installation token, and only the publish step sees it. That step pushes the branch and creates or edits the PR. Because the App, not `GITHUB_TOKEN`, opens the PR and pushes its commits, each new head starts the PR's `pull_request` CI without manual run approval, and the selected checks, including the required `ci` check, appear on the PR. The workflow never force-pushes or auto-merges.
 
 ### Set up the maintenance GitHub App
 
-A `lando` organization maintainer must configure the App before enabling this workflow on `main`:
+The publish step needs a GitHub App that a `lando` organization owner registers once:
 
 1. In the `lando` organization's **Settings → Developer settings → GitHub Apps**, register a private App. Turn off the webhook and give the App **Read & write** access to **Contents** and **Pull requests** under **Repository permissions**.
 2. From the App's settings, select **Install App** and install it on the `lando` organization. Choose **Only select repositories** and select `lando/v4-preview`.
-3. On the App's **General** page, copy its numeric **App ID** and generate a private key.
-4. In `lando/v4-preview` under **Settings → Secrets and variables → Actions**, create the repository variable `LANDO_AUTOMATION_APP_ID` with the App ID. Create the repository secret `LANDO_AUTOMATION_APP_PRIVATE_KEY` with the full contents of the downloaded PEM file.
+3. On the App's **General** page, copy its **Client ID** and generate a private key.
+4. In `lando/v4-preview` under **Settings → Secrets and variables → Actions**, create the repository variable `LANDO_AUTOMATION_APP_CLIENT_ID` with the Client ID. Create the repository secret `LANDO_AUTOMATION_APP_PRIVATE_KEY` with the full contents of the downloaded PEM file.
 
-After the workflow change lands, wait for a scheduled maintenance run that has a proposal to publish, or run its caller manually on `main`. Confirm that a `pull_request` run starts without approval and that `ci` appears on the PR's Checks tab for the new head. An unchanged head does not start another run. If token creation fails, check the repository variable, secret, and App installation permissions. The workflow does not fall back to `GITHUB_TOKEN` for publication.
+To confirm the setup, run a maintenance caller manually on `main` when it has a proposal to publish, or wait for a scheduled run that has one. A `pull_request` run should start without approval, and `ci` should appear on the PR's Checks tab for the new head. A run that only edits the PR body leaves the head unchanged and starts no CI.
+
+Runs with nothing to publish never mint a token, so they pass without the App. When a run does have a proposal and the variable or secret is missing, or the App is not installed on the repository, the **Mint maintenance App token** step fails and `report-failure` files the automation failure issue with that step's log. The workflow does not fall back to `GITHUB_TOKEN` for publication.
 
 ### Understand failure reporting and caller hooks
 
@@ -584,7 +586,7 @@ The `report-failure` job runs on `main` after every run that was not cancelled a
 
 The automation owns the PR title and the body text between `<!-- maintenance-report:start -->` and `<!-- maintenance-report:end -->`. A marker counts only when it starts a line, so a sentence can quote one. Text outside the markers survives every run, so put review notes and `Closes #N` lines there. The section ends at the first end marker and starts at the nearest start marker above it. If no start marker comes before the first end marker, the next run replaces the whole body with the marked report.
 
-Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. The runner then checks both working-tree and pending-branch owned-path differences. `check-and-report` runs before any publication and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Hook failures stop publication.
+Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. The runner then checks both working-tree and pending-branch owned-path differences. `check-and-report` runs in its own step before the App token exists and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Hook failures stop publication.
 
 Owned-path detection includes staged and untracked outputs. Commits include only owned paths, even when a hook stages an unrelated file.
 

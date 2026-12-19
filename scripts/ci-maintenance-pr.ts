@@ -160,23 +160,33 @@ const prepare = async (): Promise<void> => {
   await writeOutput({ changed: "true", "base-revision": baseRevision });
 };
 
+const readProposal = async (
+  state: ReturnType<typeof statePaths>,
+): Promise<{ readonly title: string; readonly report: string }> => {
+  const title = (await Bun.file(state.titleFile).text()).trim();
+  if (!title) throw new Error("Maintenance check-and-report produced an empty PR title.");
+  return { title, report: (await Bun.file(state.bodyFile).text()).replace(/\n$/u, "") };
+};
+
+// Runs the caller's hook in its own step, so repository code never sees the publishing token.
+const check = async (): Promise<void> => {
+  const state = statePaths();
+  runBash(process.env.MAINT_CHECK_AND_REPORT ?? "", {
+    BRANCH: requireEnv("MAINT_BRANCH"),
+    MAINT_STATE_DIR: state.dir,
+    MAINT_TITLE_FILE: state.titleFile,
+    MAINT_BODY_FILE: state.bodyFile,
+  });
+  await readProposal(state);
+};
+
 const publish = async (): Promise<void> => {
   const branch = requireEnv("MAINT_BRANCH");
   const ownedPaths = requireEnv("MAINT_OWNED_PATHS").split(/\s+/u).filter(Boolean);
   const freshSnapshot = process.env.MAINT_FRESH_SNAPSHOT === "true";
   const baseRevision = process.env.MAINT_BASE_REVISION ?? "";
   const state = statePaths();
-
-  runBash(process.env.MAINT_CHECK_AND_REPORT ?? "", {
-    BRANCH: branch,
-    MAINT_STATE_DIR: state.dir,
-    MAINT_TITLE_FILE: state.titleFile,
-    MAINT_BODY_FILE: state.bodyFile,
-  });
-
-  const title = (await Bun.file(state.titleFile).text()).trim();
-  if (!title) throw new Error("Maintenance check-and-report produced an empty PR title.");
-  const report = (await Bun.file(state.bodyFile).text()).replace(/\n$/u, "");
+  const { title, report } = await readProposal(state);
 
   const porcelain = run([
     "git",
@@ -255,11 +265,13 @@ const main = async (): Promise<void> => {
   const mode = process.argv[2];
   if (mode === "prepare") {
     await prepare();
+  } else if (mode === "check") {
+    await check();
   } else if (mode === "publish") {
     await publish();
   } else {
     throw new Error(
-      `Usage: bun run scripts/ci-maintenance-pr.ts <prepare|publish> (got: ${mode ?? "<none>"})`,
+      `Usage: bun run scripts/ci-maintenance-pr.ts <prepare|check|publish> (got: ${mode ?? "<none>"})`,
     );
   }
 };

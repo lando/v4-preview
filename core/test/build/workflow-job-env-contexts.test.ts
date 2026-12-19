@@ -230,7 +230,7 @@ describe("workflow job-level env contexts", () => {
     const mint = steps.find((step) => step.uses?.startsWith("actions/create-github-app-token@"));
     expect(mint?.id).toBeTruthy();
     expect(mint?.with).toEqual({
-      "app-id": "${{ vars.LANDO_AUTOMATION_APP_ID }}",
+      "client-id": "${{ vars.LANDO_AUTOMATION_APP_CLIENT_ID }}",
       "private-key": "${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}",
       "permission-contents": "write",
       "permission-pull-requests": "write",
@@ -245,6 +245,8 @@ describe("workflow job-level env contexts", () => {
     expect(steps.filter((step) => JSON.stringify(step).includes(token)).map((step) => step.run)).toEqual([
       publish?.run,
     ]);
+    // Caller hooks and test selections run repository code, so none of them may reach the publish step.
+    expect(JSON.stringify(publish)).not.toMatch(/inputs\.(?:prepare|check-and-report|test-selection)/u);
     expect(bump?.permissions).toEqual({ actions: "read", contents: "read" });
 
     // A called workflow can't raise the caller's permissions, so every caller grants what its jobs request.
