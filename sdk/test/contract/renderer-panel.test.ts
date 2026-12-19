@@ -2,104 +2,76 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   PANEL_RESPONSE_MAX_BYTES,
+  type RendererPanelContractInput,
   decodePanelView,
   encodePanelView,
   runRendererPanelContract,
 } from "@lando/sdk/test";
-import { Effect, Exit } from "effect";
+import { Effect } from "effect";
 
 const fixturesDir = join(import.meta.dir, "../fixtures/panels");
 
-const makeCtx = () => ({
+// Allow for worker startup on busy CI runners, even when testing the default render deadline.
+const readyDeadlineMs = 20_000;
+const renderDeadlineMs = 1_000;
+
+const context = {
   size: { columns: 80, rows: 1 },
   event: {
-    _tag: "message.info" as const,
+    _tag: "message.info",
     body: "panel-fixture",
     timestamp: "2026-07-17T00:00:00.000Z",
   },
-});
+} as const;
+
+const runPanel = (
+  manifestId: string,
+  options: Partial<Pick<RendererPanelContractInput, "renderDeadlineMs" | "contexts">> = {},
+) =>
+  Effect.runPromise(
+    runRendererPanelContract({
+      modulePath: join(fixturesDir, `${manifestId}.ts`),
+      manifestId,
+      readyDeadlineMs,
+      contexts: [context],
+      ...options,
+    }),
+  );
 
 describe("Renderer panel contract suite", () => {
-  test("ready handshake + deterministic pure render over isolated worker", async () => {
-    const exit = await Effect.runPromiseExit(
-      runRendererPanelContract({
-        modulePath: join(fixturesDir, "status-ok.ts"),
-        manifestId: "status-ok",
-        contexts: [makeCtx() as never, makeCtx() as never],
-        renderDeadlineMs: 100,
-      }),
-    );
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.dropped).toBe(false);
-      expect(exit.value.lastGood).toBeDefined();
-      expect(exit.value.lastGood?.[0]?.[0]?.text).toContain("ok:80x1");
-      // Determinism: two identical contexts yield identical last-good content
-      expect(exit.value.lastGood?.[0]?.[0]?.tone).toBe("success");
-    }
-  });
+  test("isolated worker returns the final view after two render requests", async () => {
+    const result = await runPanel("status-ok", { renderDeadlineMs, contexts: [context, context] });
+    expect(result.dropped, result.dropReason).toBe(false);
+    expect(result.lastGood?.[0]?.[0]?.text).toBe("ok:80x1:message.info");
+    expect(result.lastGood?.[0]?.[0]?.tone).toBe("success");
+  }, 30_000);
 
   test("normative render deadline still drops a late panel", async () => {
-    const exit = await Effect.runPromiseExit(
-      runRendererPanelContract({
-        modulePath: join(fixturesDir, "status-delayed.ts"),
-        manifestId: "status-delayed",
-        contexts: [makeCtx() as never],
-      }),
-    );
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.dropped).toBe(true);
-      expect(exit.value.lastGood).toBeUndefined();
-    }
-  });
+    const result = await runPanel("status-delayed");
+    expect(result.dropReason).toBe("timeout after 8ms");
+    expect(result.dropped).toBe(true);
+    expect(result.lastGood).toBeUndefined();
+  }, 30_000);
 
   test("test-scoped render deadline allows a timely panel response", async () => {
-    const exit = await Effect.runPromiseExit(
-      runRendererPanelContract({
-        modulePath: join(fixturesDir, "status-delayed.ts"),
-        manifestId: "status-delayed",
-        contexts: [makeCtx() as never],
-        renderDeadlineMs: 100,
-      }),
-    );
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.dropped).toBe(false);
-      expect(exit.value.lastGood?.[0]?.[0]?.text).toBe("delayed");
-    }
-  });
+    const result = await runPanel("status-delayed", { renderDeadlineMs });
+    expect(result.dropped, result.dropReason).toBe(false);
+    expect(result.lastGood?.[0]?.[0]?.text).toBe("delayed");
+  }, 30_000);
 
   test("invalid oversize PanelView drops the panel (never clips)", async () => {
-    const exit = await Effect.runPromiseExit(
-      runRendererPanelContract({
-        modulePath: join(fixturesDir, "status-oversize.ts"),
-        manifestId: "status-oversize",
-        contexts: [makeCtx() as never],
-      }),
-    );
-    // Worker returns failure or host drops on decode — either path marks dropped / no last-good
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.dropped || exit.value.lastGood === undefined).toBe(true);
-    } else {
-      expect(Exit.isFailure(exit)).toBe(true);
-    }
-  });
+    const result = await runPanel("status-oversize", { renderDeadlineMs });
+    expect(result.dropReason).toBe("PanelView row count exceeds 8");
+    expect(result.dropped).toBe(true);
+    expect(result.lastGood).toBeUndefined();
+  }, 30_000);
 
   test("thrown render drops the panel", async () => {
-    const exit = await Effect.runPromiseExit(
-      runRendererPanelContract({
-        modulePath: join(fixturesDir, "status-throw.ts"),
-        manifestId: "status-throw",
-        contexts: [makeCtx() as never],
-      }),
-    );
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value.dropped || exit.value.lastGood === undefined).toBe(true);
-    } else {
-      expect(Exit.isFailure(exit)).toBe(true);
-    }
-  });
+    const result = await runPanel("status-throw", { renderDeadlineMs });
+    expect(result.dropReason).toBe("intentional panel throw");
+    expect(result.dropped).toBe(true);
+    expect(result.lastGood).toBeUndefined();
+  }, 30_000);
 
   test("binary PanelView encoding stays within the 5129-byte response ceiling", () => {
     const view = [
