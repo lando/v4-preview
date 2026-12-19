@@ -340,7 +340,7 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     source,
     parent,
     inheritedAssets,
-    ...(parent.kind === "local" && declaration.requires === undefined
+    ...(parent.kind === "local" && declaration.requires?.templates === undefined
       ? { requirementsRoot: parent.requirementsRoot ?? parent.root }
       : {}),
     ...(parent.kind === "local" && declaration.conflicts === undefined

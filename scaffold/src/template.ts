@@ -306,6 +306,8 @@ export const compileTemplateDeclarations = (
     return Result.fail(
       invalidManifest("Only standalone local templates support applying bundled templates."),
     );
+  if (kind === "bundled" && (source.requires?.templates?.length ?? 0) > 0)
+    return Result.fail(invalidManifest("Bundled templates cannot declare requires.templates."));
   const steps = [...normalizeFileMessageDeclarations(source.steps ?? [], hasDefaultFiles)];
   const landoSteps = steps.filter((step) => "lando" in step);
   if (landoSteps.length > 1 || (landoSteps.length > 0 && source.lando === undefined))
@@ -322,9 +324,6 @@ export const compileTemplateDeclarations = (
   }
   const requiredTemplates = [...(source.requires?.templates ?? []).entries()].reverse();
   for (const [index, requirement] of requiredTemplates) {
-    // Bundled IDs identify catalog entries. Local applications are checked after path resolution.
-    if (kind === "bundled" && requirement === source.id)
-      return Result.fail(invalidManifest("A template cannot require itself."));
     const id = requiredTemplateStepId(requirement, index);
     steps.unshift({ id, instance: id, template: requirement });
   }
@@ -726,7 +725,7 @@ export const compileLocalTemplateChild = (
     mergePositions.push(matches[0]);
   }
   const { rules: _rules, questions: _questions, values: _values, merges: _merges, ...identity } = child;
-  const requires = child.requires ?? parent.requires;
+  const requires = child.requires === undefined ? parent.requires : { ...parent.requires, ...child.requires };
   const compiled = compileTemplateDeclarations(
     {
       ...identity,

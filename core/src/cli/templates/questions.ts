@@ -202,9 +202,11 @@ export const templateArguments = Effect.fnUntraced(function* (
   return { destination, explicit: { ...explicit, ...named }, ...interaction };
 });
 
+const templateProjectNamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u;
+
 export const projectName = (flags: Readonly<Record<string, unknown>>) => {
   const name = stringFlag(flags, "name");
-  if (name !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name))
+  if (name !== undefined && !templateProjectNamePattern.test(name))
     return Effect.fail(
       new TemplateTargetError({
         message: "Invalid project name.",
@@ -509,7 +511,11 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
               type: "text",
               message: `Name the instance for template step ${address}`,
               default: suggested,
-              validate: { pattern: "^[a-z][a-z0-9-]{0,62}$", message: "Use lowercase kebab-case." },
+              validate: {
+                pattern: templateProjectNamePattern.source,
+                message:
+                  "Start with a letter or digit and use only letters, digits, hyphens, or underscores.",
+              },
             })
           : suggested);
       if (typeof instance !== "string")

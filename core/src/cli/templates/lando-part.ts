@@ -18,11 +18,15 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, type TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
-import { type Output, type checkOutput, conflict } from "./files";
+import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
+import { type Output, TemplateTargetError, type checkOutput, conflict } from "./files";
 import { decodeCandidate, inspectLandoCandidate } from "./lando-candidate";
 import { type ResolvedTemplateRecipe, prepareTemplateRecipe } from "./lando-recipe";
 
 type LandoPart = NonNullable<TemplateSource["lando"]>;
+
+// A destination-derived name can contain spaces or dots. Keep it literal in generated YAML.
+const literalLandoName = /^[a-zA-Z0-9._ -]+$/u;
 
 export const TEMPLATE_LANDOFILE = ".lando.yml";
 
@@ -154,11 +158,16 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
   const { part, scopes, planned, verifyOutput } = input;
   const { instance } = scopes;
   const destination = input.projectDestination;
-  if (!/^[a-z][a-z0-9-]{0,62}$/u.test(instance))
-    return yield* invalidManifest("The Lando part needs a lowercase kebab-case project name.");
+  if (!literalLandoName.test(input.appName) || input.appName.trim() !== input.appName)
+    return yield* new TemplateTargetError({
+      message: "Invalid project name for a Lando template.",
+      remediation:
+        "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
+    });
+  if (part.fragment !== undefined && (!literalLandoName.test(instance) || !isSafePathSegment(instance)))
+    return yield* invalidManifest("The Lando fragment needs an instance name that is a portable file name.");
   const rootPath = TEMPLATE_LANDOFILE;
   const rootFile = join(destination.path, rootPath);
-  const fragmentPath = `.lando/${instance}.yml`;
   const outputs = new Map<string, Output>();
   const messages: string[] = [];
   const encode = new TextEncoder();
@@ -220,6 +229,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
       messages,
       fragment: undefined,
     };
+  const fragmentPath = `.lando/${instance}.yml`;
   if (planned.has(fragmentPath) || outputs.has(fragmentPath)) return yield* conflict(fragmentPath);
   yield* verifyOutput(destination.path, fragmentPath);
   const fragment = yield* renderTemplateFragment(part.fragment, scopes);

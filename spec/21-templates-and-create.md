@@ -237,7 +237,7 @@ Each planned step has an effective ID: its authored ID, otherwise its one-based 
 **Relationships.** With no project record, a template describes its own presence:
 
 - `detect` is an expression over `project` that is true when the template has already been applied.
-- `requires.templates` lists templates that must be present. Each is skipped when its `detect` is true, and otherwise applied first in the same run.
+- In a local template, `requires.templates` lists templates that must be present. Each is skipped when its `detect` is true, and otherwise applied first in the same run. Inheritance retains unspecified `requires` fields. A relative template locator resolves from the template that declared the list.
 - `conflicts` lists templates that must be absent, judged by their `detect` and by the templates selected in the same run.
 - `checks` is a list of `{ assert, message }` over `project` and answers. A false assertion stops the run with `TemplateRequirementError` and its message before anything is written.
 

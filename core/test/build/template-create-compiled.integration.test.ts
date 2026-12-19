@@ -1465,6 +1465,67 @@ lando:
   expect(merged.stdout).toContain("site-info");
 }, 60_000);
 
+test("preserves valid create names in recipe roots and fragment filenames", async () => {
+  await using site = await fixture();
+  await site.manifest(`lando:
+  recipe: node-api
+  options:
+    database: none
+  fragment:
+    agentEnv: false
+`);
+  for (const [folder, name, flags] of [
+    ["named-api", "2_API", ["--name", "2_API"]],
+    ["My API2", "My API2", []],
+  ] as const) {
+    const destination = join(site.root, folder);
+    const created = await site.run(0, "create", destination, "--yes", ...flags);
+    expect(created.result.fragments).toEqual([
+      { path: `.lando/${name}.yml`, root: ".lando.yml", included: true },
+    ]);
+    const root = Bun.YAML.parse(await readFile(join(destination, ".lando.yml"), "utf8"));
+    expect(root).toMatchObject({ name, includes: [`.lando/${name}.yml`] });
+  }
+  for (const [folder, name, tag] of [
+    ["invalid-explicit", "bad/name", "TemplateTargetError"],
+    ["reserved-fragment", "CON", "TemplateManifestError"],
+    ["invalid%default", undefined, "TemplateTargetError"],
+  ] as const) {
+    const destination = join(site.root, folder);
+    const args = name === undefined ? [] : ["--name", name];
+    const refused = await site.run(1, "create", destination, "--yes", ...args);
+    expect(refused.error._tag).toBe(tag);
+    await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+
+  // A recipe-only child uses the root app name, even if its own instance isn't a fragment filename.
+  const child = join(site.root, "starter/recipe-only");
+  await mkdir(child);
+  await writeFile(
+    join(child, "template.yml"),
+    `id: recipe-only
+title: Recipe only
+description: Prepare the project recipe.
+version: 1.0.0
+lando:
+  recipe: node-api
+  options:
+    database: none
+`,
+  );
+  await site.manifest(`steps:
+  - id: setup
+    template: ./recipe-only
+    path: docs/_assets
+`);
+  const destination = join(site.root, "recipe-only");
+  const recipe = await site.run(0, "create", destination, "--name", "3_Root", "--yes");
+  expect(recipe.result.fragments).toBeUndefined();
+  expect(Bun.YAML.parse(await readFile(join(destination, ".lando.yml"), "utf8"))).toMatchObject({
+    name: "3_Root",
+  });
+}, 60_000);
+
 test("generates a minimal root for a fragment-only create", async () => {
   await using site = await fixture();
   await site.manifest(`target: either
@@ -1767,6 +1828,21 @@ lando:
   const collision = await site.run(1, "create", other, "--name", "shared", "--yes");
   expect(collision.error).toMatchObject({ _tag: "TemplateConflictError", path: ".lando/shared.yml" });
   await expect(lstat(other)).rejects.toMatchObject({ code: "ENOENT" });
+
+  await site.manifest(`steps:
+  - id: lower
+    template: ./wrapper
+    path: lower/shared
+  - id: upper
+    template: ./wrapper
+    path: upper/Shared
+`);
+  const caseCollision = await site.run(1, "create", other, "--yes");
+  expect(caseCollision.error).toMatchObject({
+    _tag: "TemplateConflictError",
+    path: ".lando/Shared.yml",
+  });
+  await expect(lstat(other)).rejects.toMatchObject({ code: "ENOENT" });
 }, 60_000);
 
 test("resolves requirement identity before rejecting self or cyclic local dependencies", async () => {
@@ -2026,6 +2102,58 @@ lando:
   expect(root).toContain("recipeId: node-api");
   expect(root).toContain(".lando/require-1.yml");
   expect(await readFile(join(site.destination, ".lando/require-1.yml"), "utf8")).toContain("agentEnv: false");
+}, 60_000);
+
+test("inherits requirement fields and resolves template lists at the declaring layer", async () => {
+  await using site = await fixture();
+  const starter = join(site.root, "starter");
+  const mid = join(starter, "mid");
+  const base = join(mid, "base");
+  const writeManifest = (directory: string, id: string, body: string) =>
+    writeFile(
+      join(directory, "template.yml"),
+      `id: ${id}\ntitle: Fixture\ndescription: Inherited requirement fixture\nversion: 1.0.0\n${body}`,
+    );
+  const sources = [
+    [join(base, "dependency"), "base-dependency", "base"],
+    [join(mid, "dependency"), "mid-dependency", "middle"],
+    [join(starter, "dependency"), "root-dependency", "root"],
+  ] as const;
+  for (const [directory, id, contents] of sources) {
+    await mkdir(join(directory, "files"), { recursive: true });
+    await writeManifest(directory, id, "");
+    await writeFile(join(directory, "files/dependency.txt"), contents);
+  }
+  await writeManifest(base, "base", "requires:\n  templates: [./dependency]\n");
+  const middle = "extends: ./base\nrequires:\n  lando: '*'\n";
+  await writeManifest(mid, "mid", middle);
+  await site.manifest("extends: ./mid\n");
+  await site.run(0, "create", site.destination, "--yes");
+  expect(await readFile(join(site.destination, "dependency.txt"), "utf8")).toBe("base");
+
+  await writeManifest(mid, "mid", `${middle}  templates: [./dependency]\n`);
+  await site.manifest("extends: ./mid\nrequires:\n  plugins: ['@fixture/missing']\n");
+  expect((await site.run(0, "templates:describe")).result.requires).toEqual({
+    lando: "*",
+    templates: ["./dependency"],
+    plugins: ["@fixture/missing"],
+  });
+  const middleDestination = join(site.root, "middle");
+  const missing = await site.run(1, "create", middleDestination, "--yes");
+  expect(missing.error._tag).toBe("TemplateRequirementError");
+  await expect(lstat(middleDestination)).rejects.toMatchObject({ code: "ENOENT" });
+  await site.manifest("extends: ./mid\n");
+  await site.run(0, "create", middleDestination, "--yes");
+  expect(await readFile(join(middleDestination, "dependency.txt"), "utf8")).toBe("middle");
+
+  await site.manifest("extends: ./mid\nrequires:\n  templates: [./dependency]\n");
+  const rootDestination = join(site.root, "replacement");
+  await site.run(0, "create", rootDestination, "--yes");
+  expect(await readFile(join(rootDestination, "dependency.txt"), "utf8")).toBe("root");
+  expect((await site.run(0, "templates:describe")).result.requires).toEqual({
+    lando: "*",
+    templates: ["./dependency"],
+  });
 }, 60_000);
 
 test("ordinary file steps cannot replace a generated Lando fragment", async () => {

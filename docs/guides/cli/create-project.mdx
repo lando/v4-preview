@@ -531,7 +531,7 @@ requires:
   lando: ">=4.1 <5"
 ```
 
-Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. A local child template inherits its parent's requirement unless it declares a new one. The files-only Git workflow doesn't accept `requires`.
+Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. A local child template inherits each prerequisite it leaves unspecified. An inherited template locator resolves from the template that declared it. Bundled templates can be dependencies of local templates. Only local templates can declare `requires.templates`. The files-only Git workflow doesn't accept `requires`.
 
 ## Read the destination, not the template directory
 

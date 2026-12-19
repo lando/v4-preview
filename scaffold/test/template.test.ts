@@ -12,6 +12,15 @@ import {
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
 
+test.each(["demo", "another-bundled-id", "./local", "https://example.invalid/template"])(
+  "rejects a bundled template dependency during catalog compilation: %s",
+  (locator) => {
+    const source = `${base}\nrequires:\n  templates: [${JSON.stringify(locator)}]\n`;
+    const error = Result.getOrThrow(Result.flip(compileTemplateSource(source, false, "bundled")));
+    expect(error.message).toContain("Bundled templates cannot declare requires.templates.");
+  },
+);
+
 const conditionalMerge = (path: string) => `${base}
 questions:
   - name: enabled
