@@ -133,7 +133,16 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
 
     if (
       options.requiredPackage !== undefined &&
-      (yield* Effect.promise(() => packageDeclaresInstallLifecycle(packageDir)))
+      (yield* Effect.tryPromise({
+        try: () => packageDeclaresInstallLifecycle(packageDir),
+        catch: () =>
+          new PluginManifestError({
+            message: "Invalid required plugin lifecycle metadata.",
+            pluginName: manifest.name,
+            issues: [{ path: ["scripts"], message: "Expected a scripts mapping." }],
+            remediation: "Correct the plugin package metadata.",
+          }),
+      }))
     )
       return yield* new NotImplementedError({
         commandId: "meta:plugin:add",

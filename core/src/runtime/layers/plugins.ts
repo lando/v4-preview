@@ -4,10 +4,21 @@ import * as ConfigTranslatorRegistryLayer from "@lando/engine/plugins/config-tra
 import * as PluginContributionGraphLayer from "@lando/engine/plugins/contribution-graph";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { EventService } from "@lando/sdk/services";
-import { Context, Layer } from "effect";
+import { Context, Effect, Layer, type Scope } from "effect";
 import { BuiltInCommandCatalog } from "../../cli/built-in-command-catalog-service.ts";
 import { builtInCommandEntries } from "../../cli/built-in-command-registry.ts";
 import { type MinimalBootstrapLayerInputs, minimalBootstrapLayerFor } from "./minimal.ts";
+
+export class RefreshPluginGraph extends Context.Service<
+  RefreshPluginGraph,
+  {
+    readonly refresh: Effect.Effect<
+      PluginContributionGraphLayer.PluginContributionGraphShape,
+      unknown,
+      Scope.Scope
+    >;
+  }
+>()("@lando/core/RefreshPluginGraph") {}
 
 export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerInputs<R>) => {
   const minimalRuntimeGraph = minimalBootstrapLayerFor(inputs);
@@ -35,6 +46,11 @@ export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerIn
   return Layer.mergeAll(
     minimalRuntimeLayer,
     contributionGraphLayer,
+    Layer.succeed(RefreshPluginGraph, {
+      refresh: Effect.map(Layer.build(Layer.fresh(contributionGraphLayer)), (context) =>
+        Context.get(context, PluginContributionGraphLayer.PluginContributionGraph),
+      ),
+    }),
     pluginRegistryLayer,
     deprecationRegistryLayer,
     configTranslatorRegistryLayer,

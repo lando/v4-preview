@@ -1,6 +1,8 @@
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
@@ -12,11 +14,15 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiList, uiSection, uiTable } from "@lando/sdk/ui";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
+import { makePromiseInteractionPrompter } from "../../interaction/prompter";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { RefreshPluginGraph } from "../../runtime/layers/plugins";
 import { builtInMeta } from "../built-in-command-meta";
 import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
+import { pluginAdd } from "../commands/plugin-add";
 import { isMachineResultFormat } from "../format-flags";
+import { resolveNonInteractive } from "../prompts/answer-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
@@ -41,7 +47,7 @@ import {
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
-import { checkTemplateRequirements } from "../templates/requirements";
+import { missingPlugin, missingTemplatePlugins } from "../templates/requirements";
 import { loadReviewedIndex } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
 
@@ -301,7 +307,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
   operation: "create" | "describe" | "validate",
   picking: boolean,
 ) {
-  const { cwd } = yield* CliInvocation;
+  const { cwd, io } = yield* CliInvocation;
   const mode = "new" as const;
   const template = yield* loadTemplate(ref, cwd, homedir());
   const { source } = template;
@@ -385,7 +391,61 @@ const runTemplate = Effect.fn("Template.create")(function* (
     },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
-  const ordinary = yield* planFiles(root, children, verifyOutput);
+  const plan = planFiles(root, children, verifyOutput);
+  let ordinary = yield* plan;
+  const applications = [root, ...children.values()];
+  const requirements = missingTemplatePlugins(
+    applications,
+    operation === "validate" || flags["dry-run"] !== true,
+  );
+  const missing = yield* requirements;
+  const firstMissing = missing[0];
+  if (firstMissing !== undefined) {
+    if (
+      dryRun ||
+      operation !== "create" ||
+      !nativePrompt ||
+      flags.yes === true ||
+      flags.trust === true ||
+      flags["no-interactive"] === true ||
+      resolveNonInteractive({ isTTY: io.stdinIsTTY === true })
+    )
+      return yield* missingPlugin(firstMissing);
+    const refresh = yield* Effect.serviceOption(RefreshPluginGraph);
+    if (Option.isNone(refresh)) return yield* missingPlugin(firstMissing);
+    const interaction = yield* InteractionService;
+    if (!(yield* interaction.isInteractive)) return yield* missingPlugin(firstMissing);
+    let graph = yield* PluginContributionGraph;
+    const activated = new Map<string, { version: string; path: string }>();
+    for (const spec of missing) {
+      const installed = yield* pluginAdd({
+        spec,
+        requiredPackage: spec,
+        interaction: makePromiseInteractionPrompter(interaction),
+      });
+      if (installed.entry === undefined) return yield* missingPlugin(spec);
+      const entry = installed.entry;
+      const path = yield* Effect.tryPromise({ try: () => realpath(entry), catch: () => missingPlugin(spec) });
+      activated.set(spec, { version: installed.pluginVersion, path });
+      graph = yield* refresh.value.refresh;
+      for (const [name, identity] of activated) {
+        if (
+          !graph.plugins.some(
+            (candidate) =>
+              candidate.manifest.name === name &&
+              candidate.manifest.version === identity.version &&
+              candidate.source === "user" &&
+              candidate.implementation?.realpath === identity.path &&
+              candidate.loadFailure === undefined,
+          )
+        )
+          return yield* missingPlugin(name);
+      }
+    }
+    const unresolved = yield* requirements.pipe(Effect.provideService(PluginContributionGraph, graph));
+    if (unresolved[0] !== undefined) return yield* missingPlugin(unresolved[0]);
+    ordinary = yield* plan.pipe(Effect.provideService(PluginContributionGraph, graph));
+  }
   const plugin = bundledPlugin
     ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
     : undefined;
@@ -400,10 +460,6 @@ const runTemplate = Effect.fn("Template.create")(function* (
             : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
         ];
   const outputs = plugin?.outputs ?? ordinary.outputs;
-  yield* checkTemplateRequirements(
-    [root, ...children.values()],
-    operation === "validate" || flags["dry-run"] !== true,
-  );
   const backups = dryRun
     ? []
     : plugin === undefined
