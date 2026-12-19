@@ -25,7 +25,7 @@ import { artifactBuildFailure } from "./build-artifact-failure.ts";
 import { withBuiltArtifactsLock } from "./build-artifact-lock.ts";
 import { BUILT_ARTIFACT_STORE_LABEL, artifactBuildName } from "./build-artifact-name.ts";
 import {
-  artifactProgressSummary,
+  artifactProgress,
   cachedArtifactOutcome,
   resolvedArtifactOutcome,
 } from "./build-artifact-outcomes.ts";
@@ -131,7 +131,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
             : undefined;
           yield* progress.startTask(service, recordedTranscript);
           yield* publishArtifactBuildStepSkip(events, context, step);
-          yield* progress.completeTask(service, artifactProgressSummary(service.name, outcome));
+          yield* progress.completeTask(service, artifactProgress(service.name, outcome));
           return { service: serviceWithArtifact(service, artifact), buildKey, dispatched: false, outcome };
         }
       }
@@ -250,7 +250,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         timestamp: yield* timestamp,
       });
       const outcome = resolvedArtifactOutcome(artifact, builds);
-      yield* progress.completeTask(service, artifactProgressSummary(service.name, outcome));
+      yield* progress.completeTask(service, artifactProgress(service.name, outcome));
       return { service: serviceWithArtifact(service, artifact), buildKey, dispatched: true, outcome };
     }),
   ).pipe(

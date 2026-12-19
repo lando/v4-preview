@@ -233,6 +233,32 @@ describe("@lando/sdk/task-progress controller", () => {
     expect(byTag(publisher.events, "task.tree.complete")[0]?.durationMs).toBe(450);
   });
 
+  test("publishes a skipped disposition without a summary and preserves legacy duration arguments", async () => {
+    const publisher = collectPublisher();
+    const tree = makeTaskTree(publisher, {
+      parentId: "build",
+      label: "Build",
+      children: [
+        { id: "web", label: "Web" },
+        { id: "db", label: "Database" },
+      ],
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* tree.start;
+        yield* tree.startTask("web");
+        yield* tree.completeTask("web", "web cached", 27);
+        yield* tree.startTask("db");
+        yield* tree.completeTask("db", undefined, 0, "skipped");
+      }),
+    );
+    const [web, db] = byTag(publisher.events, "task.complete");
+    expect(web).toMatchObject({ summary: "web cached", durationMs: 27 });
+    expect(web).not.toHaveProperty("disposition");
+    expect(db).toMatchObject({ disposition: "skipped", durationMs: 0 });
+    expect(db).not.toHaveProperty("summary");
+  });
+
   test("emits transcriptPath on startTask when provided", async () => {
     const publisher = collectPublisher();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");

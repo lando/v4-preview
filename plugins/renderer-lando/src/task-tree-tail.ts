@@ -12,7 +12,6 @@ import {
   type TreeState,
   renderLogicalFrame,
   renderTreeFrame,
-  styleFrame,
 } from "./task-tree-render.ts";
 
 export { TASK_DETAIL_TAIL_CAPACITY, TaskDetailRing, csi };
@@ -142,6 +141,8 @@ export class TaskTreeViewModel implements TaskTreeInteractionModel {
         task.status = "done";
         task.warned = asString(event.outcome) === "warn";
         task.info = event.outcome === "info";
+        task.disposition =
+          event.disposition === "cached" || event.disposition === "skipped" ? event.disposition : undefined;
         task.summary = asString(event.summary);
         task.durationMs = asNumber(event.durationMs);
         this.#spinningTaskIds.delete(taskId);
@@ -190,11 +191,11 @@ export class TaskTreeViewModel implements TaskTreeInteractionModel {
   }
 
   frameLines(): ReadonlyArray<string> {
-    return styleFrame(renderLogicalFrame(this.renderState()), this.#color);
+    return renderLogicalFrame(this.renderState(), this.#color);
   }
 
   treeFrameLines(): ReadonlyArray<string> {
-    return styleFrame(renderTreeFrame(this.renderState()), this.#color);
+    return renderTreeFrame(this.renderState(), this.#color);
   }
 
   renderState(): TaskTreeRenderState {

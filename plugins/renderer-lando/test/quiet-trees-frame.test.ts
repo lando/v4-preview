@@ -95,7 +95,7 @@ afterEach(() => {
 });
 
 describe("terminal frame of quiet trees", () => {
-  const cachedBuild = block("build-app", "web", [completed("web", "web cached")]);
+  const cachedBuild = block("build-app", "web", [completed("web", "web cached", undefined, "cached")]);
   const apply = block("apply-app", "api", [completed("api", "api (running)")]);
 
   test("narrates lines without the quiet trees when the live region cannot start", async () => {
@@ -139,7 +139,7 @@ describe("terminal frame of quiet trees", () => {
       ...cachedBuild.slice(2),
     ]);
 
-    expect(lastPaint(calls)).toEqual(["╭─ app:start", "│ ✓ web  cached  1ms", "╰─ done  40ms"]);
+    expect(lastPaint(calls)).toEqual(["╭─ app:start", "│ ✓ web cached  1ms", "╰─ done  40ms"]);
     expect(calls.at(-1)).toEqual({ kind: "release" });
   });
 });

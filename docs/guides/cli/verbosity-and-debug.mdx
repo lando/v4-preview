@@ -49,10 +49,10 @@ An unknown mode fails with `RendererSelectionError`.
 
 The default renderer keeps two kinds of step out of your progress when they finish in under a second with nothing to report:
 
-- A build in which every step was cached.
+- A build in which every step was cached or skipped.
 - The checks that the global services your app needs, such as the router, are running. The phase around those checks keeps one row per global service in a terminal. Piped, it keeps one line, such as `▶ quiet-progress-demo global services ready (1 ✓ · 0 ✗) (24ms)`.
 
-Every other step is shown in full. A step of either kind is shown in full too when it warns, fails, prints output, or takes a second or longer, or when a warning appears while it runs. A build in which any step ran lists all of its steps and marks the cached ones.
+Every other step is shown in full. A step of either kind is shown in full too when it warns, fails, reports a neutral result, prints output, or takes a second or longer, or when a warning appears while it runs. A build in which any step ran lists all of its steps and marks the cached and skipped ones.
 
 `--renderer=plain` narrates every step:
 

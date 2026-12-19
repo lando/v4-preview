@@ -1,6 +1,5 @@
 import type { LandoEvent } from "@lando/sdk/services";
 
-import { isIdleCompletion } from "./task-tree-render.ts";
 import { isTaskTreeStartEvent } from "./task-tree-tail.ts";
 
 /**
@@ -28,7 +27,7 @@ interface OpenTree {
   /** A step wrote output, warned, failed, or a notice appeared: the reader needs the whole tree. */
   eventful: boolean;
   settled: number;
-  /** Settled steps whose summary says they reused or skipped their work. */
+  /** Settled steps that reused or skipped their work. */
   idle: number;
   /** Settled steps that reported no summary at all. */
   silent: number;
@@ -110,11 +109,10 @@ export class QuietTreeLedger {
         });
       case "task.complete":
         return this.#child(event, (tree) => {
-          const summary = stringField(event, "summary");
           tree.settled += 1;
           if (event.outcome === "warn" || event.outcome === "info") tree.eventful = true;
-          else if (summary === undefined) tree.silent += 1;
-          else if (isIdleCompletion(summary)) tree.idle += 1;
+          else if (event.disposition === "cached" || event.disposition === "skipped") tree.idle += 1;
+          else if (stringField(event, "summary") === undefined) tree.silent += 1;
         });
       case "task.tree.complete": {
         const parentId = stringField(event, "parentId");

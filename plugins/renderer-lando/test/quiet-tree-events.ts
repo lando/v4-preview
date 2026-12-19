@@ -48,12 +48,18 @@ export const started = (taskId: string, parentId: string): LandoEvent =>
     label: taskId,
     timestamp,
   });
-export const completed = (taskId: string, summary?: string, outcome?: "warn" | "info"): LandoEvent =>
+export const completed = (
+  taskId: string,
+  summary?: string,
+  outcome?: "warn" | "info",
+  disposition?: TaskCompleteEvent["disposition"],
+): LandoEvent =>
   Schema.decodeUnknownSync(TaskCompleteEvent)({
     _tag: "task.complete",
     taskId,
     ...(summary === undefined ? {} : { summary }),
     ...(outcome === undefined ? {} : { outcome }),
+    ...(disposition === undefined ? {} : { disposition }),
     durationMs: 1,
     timestamp,
   });
