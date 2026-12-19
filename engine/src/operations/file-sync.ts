@@ -108,7 +108,7 @@ export const terminateFileSyncSessions = Effect.fnUntraced(function* (
         engineId: engine.id,
         sessionRef: String(comparableExpected[0]?.ref ?? app.id),
         message: "File sync sessions changed while app writers were stopping.",
-        remediation: "Inspect and repair the file sync sessions before retrying destroy.",
+        remediation: "Inspect and repair the file sync sessions, then run the same command again.",
       }),
     );
   }

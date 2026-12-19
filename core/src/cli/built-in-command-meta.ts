@@ -912,7 +912,8 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "apps:gc",
     namespace: "apps",
-    summary: "Report or clean up user apps whose folders no longer exist.",
+    summary:
+      "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
     bootstrap: "provider",
     flags: {
       prune: Flags.boolean({
@@ -932,7 +933,12 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Delete cache volumes and built images.",
       }),
       provider: Flags.string({ description: "Inspect and clean up only this provider." }),
-      yes: yesFlag("Skip the confirmation prompt."),
+      approve: Flags.string({
+        multiple: true,
+        description:
+          "With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+      }),
+      yes: yesFlag("Skip the confirmation prompt for missing app roots. Never approves orphaned data roots."),
     },
   },
   {
@@ -961,9 +967,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       describe: Flags.boolean({ description: "Show the template questions without applying it." }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
-      yes: yesFlag("Use default answers and approve a Git template for this run."),
+      yes: yesFlag("Use default answers and approve a Git template for this run only."),
       trust: Flags.boolean({
-        description: "Approve a Git template for this run without selecting defaults.",
+        description:
+          "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",
       }),
     },
   },
@@ -1880,6 +1887,27 @@ const RAW_BUILT_IN_COMMAND_META = [
       template: Args.string({
         description: "Bundled template ID or local template directory.",
         ignoreStdin: true,
+      }),
+    },
+  },
+  {
+    id: "meta:templates:trust",
+    namespace: "meta",
+    summary: "List or revoke saved template approvals.",
+    bootstrap: "minimal",
+    topLevelAlias: true,
+    aliases: ["templates:trust"],
+    embeddingExempt: {
+      reason: "Saved template approvals are managed only through the native CLI.",
+      remediation: "Run `lando templates:trust` from the CLI.",
+    },
+    flags: {
+      revoke: Flags.string({
+        description: "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
+      }),
+      "revoke-all": Flags.boolean({
+        default: false,
+        description: "Revoke all saved template approvals.",
       }),
     },
   },

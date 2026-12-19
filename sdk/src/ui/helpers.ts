@@ -66,6 +66,7 @@ const redactTableCell = (cell: UiTableCell, redact: (text: string) => string): U
         ...(cell.glyph === undefined ? {} : { glyph: cell.glyph }),
         ...(cell.href === undefined ? {} : { href: redact(cell.href) }),
         ...(cell.muted === undefined ? {} : { muted: cell.muted }),
+        ...(cell.codeSpans === undefined ? {} : { codeSpans: cell.codeSpans }),
       };
 
 const redactKvItem = (item: UiKvItem, redact: (text: string) => string): UiKvItem => ({
@@ -76,6 +77,7 @@ const redactKvItem = (item: UiKvItem, redact: (text: string) => string): UiKvIte
   ...(item.detail === undefined ? {} : { detail: redact(item.detail) }),
   ...(item.remedy === undefined ? {} : { remedy: redact(item.remedy) }),
   ...(item.muted === undefined ? {} : { muted: item.muted }),
+  ...(item.codeSpans === undefined ? {} : { codeSpans: item.codeSpans }),
 });
 
 const redactListItem = (item: UiListItem, redact: (text: string) => string): UiListItem =>
@@ -88,6 +90,7 @@ const redactListItem = (item: UiListItem, redact: (text: string) => string): UiL
         ...(item.detail === undefined ? {} : { detail: redact(item.detail) }),
         ...(item.remedy === undefined ? {} : { remedy: redact(item.remedy) }),
         ...(item.muted === undefined ? {} : { muted: item.muted }),
+        ...(item.codeSpans === undefined ? {} : { codeSpans: item.codeSpans }),
       };
 
 const redactBlock = (block: UiBlock, redact: (text: string) => string): UiBlock => {

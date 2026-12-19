@@ -107,7 +107,9 @@ export const registerParityCases = (backend: "fake" | "live") => {
           provenance: volume.provenance,
         })),
       ).toEqual([{ ref: { app, store: name, scope: "app" }, instanceId: generation, provenance: "known" }]);
-      expect(await Effect.runPromise(plane.removeVolume({ app, store: name }, generation))).toBeUndefined();
+      expect(await Effect.runPromise(plane.removeVolume({ app, store: name }, generation))).toEqual({
+        outcome: "removed",
+      });
       const inspected = await Effect.runPromise(
         request({ method: "GET", path: `/volumes/${encodeURIComponent(name)}` }),
       );

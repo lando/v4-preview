@@ -695,24 +695,25 @@ Flags:
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--trust` | Approve a Git template for this run without selecting defaults. |
-| `--yes, -y` | Use default answers and approve a Git template for this run. |
+| `--trust` | Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan. |
+| `--yes, -y` | Use default answers and approve a Git template for this run only. |
 
 ## `lando apps:gc`
 
-Report or clean up user apps whose folders no longer exist.
+Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.
 
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--approve` | With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing. |
 | `--provider` | Inspect and clean up only this provider. |
 | `--prune` | Confirm once, then clean up the reported missing app roots. |
 | `--purge` | Delete data volumes, file-sync copies of app files, and snapshots. |
 | `--purge-caches` | Delete cache volumes and built images. |
 | `--volumes` | Delete data volumes and file-sync copies of app files. |
-| `--yes, -y` | Skip the confirmation prompt. |
+| `--yes, -y` | Skip the confirmation prompt for missing app roots. Never approves orphaned data roots. |
 
 ## `lando apps:init`
 
@@ -1689,6 +1690,19 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+
+## `lando meta:templates:trust`
+
+List or revoke saved template approvals.
+
+Aliases: `lando templates:trust`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--revoke` | Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix. |
+| `--revoke-all` | Revoke all saved template approvals. |
 
 ## `lando meta:templates:validate`
 

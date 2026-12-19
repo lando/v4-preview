@@ -11,6 +11,54 @@ import {
 } from "../src/template.ts";
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
+
+test.each(["demo", "another-bundled-id", "./local", "https://example.invalid/template"])(
+  "rejects a bundled template dependency during catalog compilation: %s",
+  (locator) => {
+    const source = `${base}\nrequires:\n  templates: [${JSON.stringify(locator)}]\n`;
+    const error = Result.getOrThrow(Result.flip(compileTemplateSource(source, false, "bundled")));
+    expect(error.message).toContain("Bundled templates cannot declare requires.templates.");
+  },
+);
+
+const conditionalMerge = (path: string) => `${base}
+questions:
+  - name: enabled
+    type: confirm
+    message: Include settings?
+    default: false
+values:
+  folder: '{{ answers.enabled ? "settings" : "" }}'
+steps:
+  - id: settings
+    when: '{{ answers.enabled }}'
+    files: {}
+merges:
+  - path: ${JSON.stringify(path)}
+    format: json
+    set:
+      enabled: true
+`;
+
+test.each(["{{ answers. }}", "{{ answers.missing }}", "{{ values.missing }}", "{{ env.HOME }}"])(
+  "rejects an invalid merge path even under a conditional files step (%s)",
+  (segment) => {
+    const error = Result.getOrThrow(
+      Result.flip(compileTemplateSource(conditionalMerge(`${segment}/config.json`), false)),
+    );
+    expect(error._tag).toBe("TemplateManifestError");
+    expect(error.message).toContain("Merge 1 path");
+  },
+);
+
+test.each([
+  "{{ values.folder }}/config.json",
+  "{{ values[answers.enabled ? 'folder' : 'other'] }}/config.json",
+])("compiles a conditional merge path using a derived value (%s)", (path) => {
+  const compiled = Result.getOrThrow(compileTemplateSource(conditionalMerge(path), false));
+  expect(compiled.merges[0]?.path).toBe(path);
+});
+
 test("standalone compilation refuses an unresolved bundled parent", () => {
   const error = Result.getOrThrow(
     Result.flip(compileTemplateSource(`${base}\nextends: drupal-module`, false)),
@@ -19,7 +67,7 @@ test("standalone compilation refuses an unresolved bundled parent", () => {
 });
 
 test.each(["", "    step: upstream\n"])(
-  "rejects a bundled parent merge rather than reassigning or reattributing it (%j)",
+  "keeps a bundled parent merge assigned to its original files step (%j)",
   (selector) => {
     const parent = Result.getOrThrow(
       compileTemplateSource(
@@ -42,22 +90,23 @@ steps:
   - files: {}
 `),
     );
-    const error = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, true)));
-    expect(error.message).toContain("cannot use parent merges");
+    const compiled = Result.getOrThrow(compileLocalTemplateChild(child, parent, true));
+    expect(compiled.source.assignments).toEqual([0]);
+    expect(compiled.source.merges).toEqual(parent.merges);
   },
 );
 
 test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
-  "refuses to inherit parent prerequisites that are not composed: %j",
+  "preserves inherited prerequisites: %j",
   (prerequisites) => {
     const parent = Result.getOrThrow(compileTemplateSource(base, true));
     const child = Result.getOrThrow(
       parseTemplateSource(`${base.replace("id: demo", "id: child")}\nextends: demo`),
     );
-    const error = Result.getOrThrow(
-      Result.flip(compileLocalTemplateChild(child, { ...parent, ...prerequisites }, false)),
+    const compiled = Result.getOrThrow(
+      compileLocalTemplateChild(child, { ...parent, ...prerequisites }, false),
     );
-    expect(error.message).toContain("requirements that inheritance does not support");
+    expect(compiled.source).toMatchObject(prerequisites);
   },
 );
 
@@ -156,15 +205,10 @@ test("admits mappings only to declared child questions", () => {
   expect(failure.message).toContain("module.typo");
 });
 
-test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
-  "refuses nested child prerequisites that are not evaluated: %j",
-  (prerequisites) => {
-    const failure = Result.getOrThrow(
-      Result.flip(validateTemplateApplication(mappedApplication, { ...mappedChild(), ...prerequisites })),
-    );
-    expect(failure.message).toContain("Step module: bundled template requirements are not supported");
-  },
-);
+test("admits nested templates whose checks are evaluated in the run", () => {
+  const child = { ...mappedChild(), checks: [{ assert: "{{ false }}", message: "Stop" }] };
+  expect(Result.isSuccess(validateTemplateApplication(mappedApplication, child))).toBe(true);
+});
 
 test.each([
   ["{{ values.machine }}", true],
@@ -188,12 +232,21 @@ test.each([
   if (Result.isFailure(compiled)) expect(compiled.failure.message).toContain("Answer module.project");
 });
 
-test("does not compose nested templates through extends", () => {
+test("retains nested template steps in a child declaration", () => {
   const parent = Result.getOrThrow(compileTemplateSource(base, true));
   const child = Result.getOrThrow(
-    parseTemplateSource(`${base}\nextends: demo\nsteps:\n  - id: module\n    template: drupal-module`),
+    parseTemplateSource(
+      `${base.replace("id: demo", "id: child")}
+extends: demo
+steps:
+  - id: module
+    template: drupal-module
+`,
+      "local",
+    ),
   );
-  expect(Result.isFailure(compileLocalTemplateChild(child, parent, false))).toBe(true);
+  const composed = Result.getOrThrow(compileLocalTemplateChild(child, parent, false));
+  expect(composed.source.steps[1]).toEqual({ id: "module", template: "drupal-module" });
 });
 
 test("inserts the implicit files step before assigning merges", () => {

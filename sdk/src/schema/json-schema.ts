@@ -14,6 +14,7 @@ import { AppPlan } from "./app-plan.ts";
 import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
+import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { DeprecationNotice, DeprecationNoticeJsonShape, getSchemaDeprecation } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { getJsonSchemaWithDeprecations } from "./json-schema-deprecations.ts";
@@ -163,6 +164,8 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ServiceInfo,
   StartedService,
   CheckResult,
+  DataRootResource,
+  DataRootResourceRemoval,
   InfoAppResult,
   ExecAppResult,
   ShareStopAppResult,

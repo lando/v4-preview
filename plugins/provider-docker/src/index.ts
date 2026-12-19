@@ -231,6 +231,7 @@ export const dockerCapabilitiesForHost = (
     bindMountPerformance: vmMediated ? "slow" : "native",
     serializesVolumeCopyUp: false,
     volumeSnapshot: "none",
+    dataRootResources: true,
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,

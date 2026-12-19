@@ -185,7 +185,9 @@ describe("bring-down failure contract", () => {
 
     expect(failure._tag).toBe("ProviderUnavailableError");
     expect(failure.operation).toBe("bringDown.stop");
-    expect(failure.remediation).toContain("lando stop");
+    expect(failure.remediation).toBe(
+      "Run `lando doctor` to inspect the runtime, then run the same command again.",
+    );
     expect(details.service).toBe("web");
     expect(details.notAttemptedServices).toEqual(["db"]);
     expect(details.shutdownObservations?.map((entry) => entry.service)).toEqual(["cache"]);

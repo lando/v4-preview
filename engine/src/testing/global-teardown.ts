@@ -228,6 +228,7 @@ export const globalTeardownHarness = async (
     removeVolume: () =>
       Effect.sync(() => {
         calls.push("removeVolume");
+        return { outcome: "removed" as const };
       }),
   };
   const fileSystem = await Effect.runPromise(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));

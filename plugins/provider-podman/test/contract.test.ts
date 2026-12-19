@@ -247,6 +247,8 @@ const makeFakeApi = () => {
           networks.set(body.Name, { Id: body.Name, ...body });
           return { status: 201, body: "{}" };
         }
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -801,6 +803,8 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
           networks.set(body.Name, { Id: body.Name, ...body });
           return { status: 201, body: "{}" };
         }
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };

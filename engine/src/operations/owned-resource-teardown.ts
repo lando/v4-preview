@@ -188,7 +188,7 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
             providerId: hints.providerId,
             operation: "cleanupOwnedResources",
             message: "The ownership inventory provider is unavailable or cannot clean up resources.",
-            remediation: "Restore the owning provider before retrying teardown.",
+            remediation: "Restore the owning provider, then run the same command again.",
           }),
         );
       if ((yield* provider.getStatus).state === "idle")
@@ -197,7 +197,8 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
             providerId: hints.providerId,
             operation: "cleanupOwnedResources",
             message: "The owning runtime is still idle; stored resources could not be inspected or removed.",
-            remediation: "Inspect the runtime readiness failure with `lando doctor`, then retry destroy.",
+            remediation:
+              "Inspect the runtime readiness failure with `lando doctor`, then run the same command again.",
           }),
         );
       return (cleanupRoot: AbsolutePath, cleanupOptions: OwnedResourcesCleanupOptions) =>

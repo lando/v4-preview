@@ -1,0 +1,9 @@
+name: orphan-leftovers
+primary: app
+router:
+  enabled: false
+services:
+  app:
+    type: lando
+    image: busybox:1.37
+    command: sleep infinity

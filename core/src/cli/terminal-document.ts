@@ -24,7 +24,12 @@ export type TerminalWrite =
   | { readonly channel: "stdout"; readonly text: string | Uint8Array }
   | { readonly channel: "stderr"; readonly text: string | Uint8Array }
   | { readonly channel: "warning"; readonly text: string }
-  | { readonly channel: "document"; readonly doc: UiDocument; readonly leadingNewline?: boolean };
+  | {
+      readonly channel: "document";
+      readonly doc: UiDocument;
+      readonly leadingNewline?: boolean;
+      readonly plain?: string;
+    };
 
 /** Everything a run writes once its runtime has closed. */
 export interface TerminalDocument {
@@ -37,11 +42,12 @@ export const diagnosticLine = (text: string): TerminalWrite => ({ channel: "stde
 export const warningMessage = (text: string): TerminalWrite => ({ channel: "warning", text });
 export const documentWrite = (
   doc: UiDocument,
-  options?: { readonly leadingNewline?: boolean | undefined },
+  options?: { readonly leadingNewline?: boolean | undefined; readonly plain?: string | undefined },
 ): TerminalWrite => ({
   channel: "document",
   doc,
   ...(options?.leadingNewline === true ? { leadingNewline: true } : {}),
+  ...(options?.plain === undefined ? {} : { plain: options.plain }),
 });
 
 /**
@@ -60,11 +66,16 @@ const writeEntry = (renderer: Renderer["Service"], entry: TerminalWrite): Effect
       return renderer.output.stderr(entry.text);
     case "warning":
       return Effect.orDie(renderer.message.warn(entry.text));
-    case "document":
-      return renderer.output.document(
-        entry.doc,
-        entry.leadingNewline === true ? { leadingNewline: true } : undefined,
-      );
+    case "document": {
+      const opts =
+        entry.leadingNewline === true || entry.plain !== undefined
+          ? {
+              ...(entry.leadingNewline === true ? { leadingNewline: true } : {}),
+              ...(entry.plain === undefined ? {} : { plain: entry.plain }),
+            }
+          : undefined;
+      return renderer.output.document(entry.doc, opts);
+    }
     default:
       return entry satisfies never;
   }

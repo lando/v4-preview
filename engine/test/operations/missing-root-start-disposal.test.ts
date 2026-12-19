@@ -119,6 +119,7 @@ test.each([
                 removeVolume: () =>
                   Effect.sync(() => {
                     calls.push("remove-target");
+                    return { outcome: "removed" as const };
                   }),
               }),
           }),

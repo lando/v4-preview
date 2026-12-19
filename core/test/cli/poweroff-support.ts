@@ -96,6 +96,7 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
     removeVolume: (ref: { readonly store: string }) =>
       Effect.sync(() => {
         calls.push(`remove-volume:${ref.store}`);
+        return { outcome: "removed" as const };
       }),
   };
   const snapshot: ProviderRuntimeSnapshot = {

@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { removeExactVolumes, volumeInUseFailure } from "../lifecycle/volume-removal.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { openJournal, readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
@@ -16,17 +17,13 @@ import { type PendingStart, digest, pendingStartTransitions } from "./accelerate
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 
 export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMissingRootStartDisposal")(
-  function* (
-    app: AppRef,
-    record: PendingStart,
-    options: { readonly volumes: boolean; readonly retryCommand: string },
-  ) {
+  function* (app: AppRef, record: PendingStart, options: { readonly volumes: boolean }) {
     const failure = (message: string) =>
       new FileSyncStopError({
         engineId: record.engineId,
         sessionRef: record.appId,
         message,
-        remediation: `Restore access to the recorded provider ${record.providerId} and file-sync engine ${record.engineId}, then retry \`${options.retryCommand}\` with the same options. Keep journal attempt ${record.attemptId} until its file-sync copies are removed.`,
+        remediation: `Restore access to the recorded provider ${record.providerId} and file-sync engine ${record.engineId}, then run the same command again with the same options. Keep journal attempt ${record.attemptId} until its file-sync copies are removed.`,
       });
     const recordedApp: AppRef = { kind: "user", id: AppId.make(record.appId), root: app.root };
     const selected = yield* TeardownProvider;
@@ -119,6 +116,11 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
       removeTargets: options.volumes
         ? Effect.gen(function* () {
             let data = 0;
+            const skipped: Array<{
+              readonly appId: AppId;
+              readonly resource: string;
+              readonly reason: string;
+            }> = [];
             for (const { target, volume } of targets) {
               const located = yield* provider.locateVolume({
                 app: AppId.make(record.appId),
@@ -133,12 +135,34 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
                 return yield* Effect.fail(
                   failure(`File-sync target ${target.volumeName} appeared after its absence was verified.`),
                 );
-              yield* provider.removeVolume(volume.ref, volume.identity.generation);
-              data++;
+              const candidate = { ref: volume.ref, identity: volume.identity };
+              yield* removeExactVolumes(provider, "destroy", [candidate], (entry, outcome) => {
+                switch (outcome.outcome) {
+                  case "removed":
+                    return Effect.sync(() => {
+                      data += 1;
+                    });
+                  case "absent":
+                    return Effect.void;
+                  case "changed":
+                    return Effect.sync(() => {
+                      skipped.push({
+                        appId: AppId.make(record.appId),
+                        resource: entry.identity.nativeName,
+                        reason: "volume changed after enumeration",
+                      });
+                    });
+                  case "in-use":
+                    return Effect.fail(volumeInUseFailure(provider.id, entry.ref, outcome.holders));
+                  default:
+                    return outcome satisfies never;
+                }
+              });
             }
-            return { data, cache: 0 } satisfies VolumeRemovalCounts;
+            const volumesRemoved: VolumeRemovalCounts = { data, cache: 0 };
+            return { volumesRemoved, skipped };
           })
-        : Effect.succeed(noVolumesRemoved),
+        : Effect.succeed({ volumesRemoved: noVolumesRemoved, skipped: [] }),
       complete:
         !options.volumes && record.targets.length > 0
           ? Effect.void

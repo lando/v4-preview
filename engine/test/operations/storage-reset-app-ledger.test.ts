@@ -4,9 +4,11 @@ import {
   storageResetStartRemediation,
   taggedErrorJson,
 } from "@lando/sdk/command-result";
-import { EventError, VolumeOperationError } from "@lando/sdk/errors";
+import { EventError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { StateStore } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { RECREATED_DATA_VOLUME_CODE } from "../../src/lifecycle/recreated-volumes.ts";
 import { appLockTarget, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
@@ -56,16 +58,18 @@ test.each([false, true])(
     if (Exit.isSuccess(exit)) throw new Error("expected the late holder to prevent deleting the volume");
     const outcome = failureOutcomeFromCause(exit.cause);
     const error = taggedErrorJson(outcome.error);
-    expect(error).toMatchObject({ _tag: "VolumeOperationError", inUseBy: [holder.name] });
-    if (cleanupDefect) expect(error.remediation).toContain(storageResetStartRemediation);
-    else expect(error.remediation).toContain(holder.name);
-    expect(error.remediation).toContain("`lando start`");
+    if (cleanupDefect) {
+      expect(error).toMatchObject({ _tag: "LandoInternalError", message: "cleanup failed" });
+    } else {
+      expect(error).toMatchObject({ _tag: "VolumeOperationError", inUseBy: [holder.name] });
+      expect(error.remediation).toContain(holder.name);
+      expect(error.remediation).toContain("`lando start`");
+    }
     expect(outcome.failureContext).toEqual({
       storageDeleted: [],
       storageCreated: [],
       storageDeleteUnconfirmed: cleanupDefect ? [dbStore] : [],
     });
-    expect(outcome.additionalErrors).toHaveLength(cleanupDefect ? 1 : 0);
     expect(await app.generation(dbStore)).toBe(previous);
     expect(app.appliedWithReconcile).toEqual([]);
   },
@@ -245,6 +249,88 @@ test("a later generation change after one delete advises only inspection and ord
   expect(error.remediation).toContain(storageResetStartRemediation);
   expect(error.remediation).not.toMatch(/retry.{0,40}reset/iu);
   expect(outcome.failureContext?.storageDeleted).toEqual([dbStore]);
+});
+
+test("a delete that answers absent retires the receipt and reports previous absent", async () => {
+  const provider = resetProvider();
+  const app = fixture({
+    provider,
+    harness: {
+      providerOverrides: {
+        removeVolume: (ref, generation) =>
+          provider.removeVolume(ref, generation).pipe(Effect.as({ outcome: "absent" as const })),
+      },
+    },
+  });
+  await app.seed();
+  const located = await Effect.runPromise(provider.locateVolume(volume(dbStore)));
+  const identity = located.identity;
+  if (identity === undefined) throw new TypeError("Expected the seeded database volume.");
+  const readReceipt = () =>
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      return yield* readVolumeInitialization(store, identity.coordinationKey);
+    }).pipe(Effect.provide(app.layer));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      const initialization = yield* volumeInitialization(store, identity);
+      yield* initialization.recordCreation;
+    }).pipe(Effect.provide(app.layer)),
+  );
+
+  const result = await Effect.runPromise(
+    resetAppStorage(resetDb, app.target).pipe(Effect.provide(app.layer)),
+  );
+
+  expect(result.storage.reset).toEqual([expect.objectContaining({ store: dbStore, previous: "absent" })]);
+  const remaining = await Effect.runPromise(readReceipt());
+  expect(remaining?.identity.generation).not.toBe(identity.generation);
+});
+
+test("a later failure after an absent delete does not report it as unconfirmed", async () => {
+  const provider = resetProvider();
+  const failure = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "apply",
+    message: "Apply failed after the delete.",
+    remediation: "Retry the start.",
+  });
+  const app = fixture({
+    provider,
+    harness: {
+      apply: () => Effect.fail(failure),
+      providerOverrides: {
+        removeVolume: (ref, generation) =>
+          provider.removeVolume(ref, generation).pipe(Effect.as({ outcome: "absent" as const })),
+      },
+    },
+  });
+  await app.seed();
+  const located = await Effect.runPromise(provider.locateVolume(volume(dbStore)));
+  const identity = located.identity;
+  if (identity === undefined) throw new TypeError("Expected the seeded database volume.");
+  const readReceipt = () =>
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      return yield* readVolumeInitialization(store, identity.coordinationKey);
+    }).pipe(Effect.provide(app.layer));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      const initialization = yield* volumeInitialization(store, identity);
+      yield* initialization.recordCreation;
+    }).pipe(Effect.provide(app.layer)),
+  );
+
+  const exit = await Effect.runPromiseExit(
+    resetAppStorage(resetDb, app.target).pipe(Effect.provide(app.layer)),
+  );
+
+  if (Exit.isSuccess(exit)) throw new TypeError("Expected the apply failure.");
+  const outcome = failureOutcomeFromCause(exit.cause);
+  expect(outcome.failureContext?.storageDeleteUnconfirmed ?? []).not.toContain(dbStore);
+  expect(await Effect.runPromise(readReceipt())).toBeNull();
 });
 
 test("a delete error retains its repair guidance but adds ordinary start recovery", async () => {

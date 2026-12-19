@@ -7,13 +7,33 @@ import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
+import {
+  type UiBlock,
+  type UiDocument,
+  type UiKvItem,
+  type UiRow,
+  type UiSection,
+  type UiTone,
+  uiCode,
+  uiDocument,
+  uiKv,
+  uiRows,
+  uiSection,
+  uiText,
+} from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { createDefaultEditorRunner } from "../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../runtime/invocation-context";
-import type { RenderContext } from "../renderer-boundary";
-import { renderConfigKeyDescription } from "./config-key-render";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../renderer-boundary";
+import { presentConfigKeyDescription } from "./config-key-render";
 import { configRedactionTokens } from "./config-redaction";
-import { renderConfigWriteResult } from "./config-write-render";
+import { presentConfigWriteResult } from "./config-write-render";
+import { formatConfigValueYaml, formatResolvedLandofileYaml } from "./config-yaml";
 import { hostEventStatusesForPlan, renderHostEventStatuses } from "./host-event-status";
 
 export { type AppConfigResult, AppConfigResultSchema };
@@ -75,11 +95,112 @@ export const appConfigGet = (options: AppConfigOptions) =>
 const authoredMetadata = (landofile: unknown) => {
   const mapping = isPlainRecord(landofile) ? landofile : {};
   const recipe = isPlainRecord(mapping.recipe) ? mapping.recipe.id : mapping.recipe;
+  const recipeVersion =
+    isPlainRecord(mapping.recipe) &&
+    typeof mapping.recipe.version === "string" &&
+    mapping.recipe.version.trim().length > 0
+      ? mapping.recipe.version.trim()
+      : undefined;
   return {
     name: typeof mapping.name === "string" ? mapping.name : undefined,
     services: Object.keys(isPlainRecord(mapping.services) ? mapping.services : {}),
     recipe: typeof recipe === "string" ? recipe : undefined,
+    recipeVersion,
   };
+};
+
+const hostEventTone = (status: "active" | "skipped" | "deduped"): UiTone =>
+  status === "active" ? "ok" : status === "skipped" ? "skipped" : "info";
+
+const buildAppConfigViewDocument = (
+  result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }>,
+): UiDocument => {
+  if ("layers" in result) {
+    const path = "path" in result ? result.path : undefined;
+    const sections: UiSection[] = result.layers.map((layer) => {
+      const blocks: UiBlock[] = [uiKv([{ label: "File", value: layer.file }])];
+      if (layer.document === undefined) {
+        blocks.push(uiText("(not set in this layer)", { dim: true }));
+      } else {
+        const yaml = formatConfigValueYaml(layer.document);
+        blocks.push(uiCode(yaml, { language: "yaml" }));
+      }
+      return uiSection(`${layer.layer} · ${layer.form}`, blocks);
+    });
+    const count = result.layers.length;
+    return uiDocument({
+      title: "App config",
+      tone: "info",
+      subtitle: path === undefined ? "raw layers" : `raw layers · ${path}`,
+      ...(sections.length === 0
+        ? { blocks: [uiText("No Landofile layers found.", { dim: true })] }
+        : { sections }),
+      footer: `${count} ${count === 1 ? "layer" : "layers"} · raw`,
+    });
+  }
+
+  const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
+  const app = ("app" in result ? result.app : undefined) ?? authored.name ?? "";
+  const { services } = authored;
+  const kv: UiKvItem[] = [
+    app.length > 0 ? { label: "App", value: app } : { label: "App", value: "(none)", muted: true },
+  ];
+  if (authored.recipe !== undefined) {
+    kv.push({
+      label: "Recipe",
+      value:
+        authored.recipeVersion === undefined
+          ? authored.recipe
+          : `${authored.recipe} ${authored.recipeVersion}`,
+    });
+  }
+  kv.push(
+    services.length === 0
+      ? { label: "Services", value: "(none)", muted: true }
+      : { label: "Services", value: services.join(", ") },
+  );
+
+  const sections: UiSection[] = [];
+  if ("landofile" in result) {
+    const yaml =
+      result.source === "resolved"
+        ? formatResolvedLandofileYaml(result.landofile)
+        : formatConfigValueYaml(result.landofile);
+    if (yaml.length > 0) {
+      sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
+    }
+  }
+
+  const sources = "sources" in result ? (result.sources ?? []) : [];
+  if (sources.length > 0) {
+    const sourceRows: UiRow[] = sources.map((source) => ({
+      label: source.id,
+      tone: "info",
+      value: source.sha256.slice(0, 12),
+    }));
+    sections.push(uiSection("Includes", [uiRows(sourceRows)]));
+  }
+
+  const hostEvents = "hostEvents" in result ? (result.hostEvents ?? []) : [];
+  if (hostEvents.length > 0) {
+    const eventRows: UiRow[] = hostEvents.map((entry) => ({
+      label: `${entry.event}[${entry.index}]`,
+      tone: hostEventTone(entry.status),
+      value: entry.status,
+      ...(entry.reason === undefined ? {} : { detail: entry.reason }),
+    }));
+    sections.push(uiSection("Host events", [uiRows(eventRows)]));
+  }
+
+  const serviceCount = `${services.length} ${services.length === 1 ? "service" : "services"}`;
+  return uiDocument({
+    title: "App config",
+    tone: "info",
+    subtitle: app.length > 0 ? `${app} · ${result.source}` : result.source,
+    blocks: [uiKv(kv)],
+    ...(sections.length === 0 ? {} : { sections }),
+    footer: `${serviceCount} · ${result.source}`,
+  });
 };
 
 const tableRender = (result: AppConfigResult): string => {
@@ -105,13 +226,12 @@ const tableRender = (result: AppConfigResult): string => {
   return lines.join("\n");
 };
 
-export const renderAppConfigResult = (
+export const presentAppConfigResult = (
   result: AppConfigResult,
   format: "json" | "yaml" | "table" = "table",
-  ctx?: RenderContext,
-): string => {
+): UiDocumentResult | string => {
   if ("subcommand" in result && result.subcommand !== undefined) {
-    if (result.subcommand === "describe") return renderConfigKeyDescription(result, "Landofile", ctx);
+    if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Landofile");
     if (result.subcommand === "get")
       return result.value === undefined
         ? ""
@@ -119,27 +239,31 @@ export const renderAppConfigResult = (
           ? JSON.stringify(result.value)
           : String(result.value);
     return (
-      renderConfigWriteResult(
-        {
-          file: result.filePath,
-          subcommand: result.subcommand,
-          key: "key" in result ? result.key : undefined,
-          changed: "changed" in result ? result.changed : undefined,
-          affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
-          dryRun: result.dryRun,
-          merged: "merged" in result ? result.merged : undefined,
-          editSavedLabel: "Landofile",
-          value: "value" in result ? result.value : undefined,
-        },
-        ctx,
-      ) ?? tableRender(result)
+      presentConfigWriteResult({
+        file: result.filePath,
+        subcommand: result.subcommand,
+        key: "key" in result ? result.key : undefined,
+        changed: "changed" in result ? result.changed : undefined,
+        affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
+        dryRun: result.dryRun,
+        merged: "merged" in result ? result.merged : undefined,
+        editSavedLabel: "Landofile",
+        value: "value" in result ? result.value : undefined,
+      }) ?? tableRender(result)
     );
   }
   if (format === "yaml" && result.source === "resolved" && "landofile" in result)
     return emitLandofileYaml({ ...Schema.encodeSync(LandofileShape)(result.landofile) });
-  if ("path" in result && !("layers" in result) && !("value" in result)) return "";
-  return tableRender(result);
+  if (format !== "table") return tableRender(result);
+  if ("path" in result && !("layers" in result)) return "value" in result ? tableRender(result) : "";
+  return uiDocumentResult(buildAppConfigViewDocument(result), () => tableRender(result));
 };
+
+export const renderAppConfigResult = (
+  result: AppConfigResult,
+  format: "json" | "yaml" | "table" = "table",
+  ctx?: RenderContext,
+): string => renderDocumentOrText(presentAppConfigResult(result, format), ctx);
 
 export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfigOptions = {}) {
   const subcommand = options.subcommand ?? "view";

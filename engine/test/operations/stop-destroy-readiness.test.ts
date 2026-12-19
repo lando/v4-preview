@@ -63,7 +63,7 @@ test.each(["stop", "destroy"] as const)("%s handles an idle owning runtime", asy
     operation === "stop"
       ? (await Effect.runPromise(haltAppRuntime(target).pipe(Effect.provide(harness.layer)))).result
       : await Effect.runPromise(destroyAppForTarget({}, target).pipe(Effect.provide(harness.layer)));
-  expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
+  expect(result.outcome).toBe(operation === "stop" ? "unchanged" : "destroyed");
   expect(preparations).toBe(operation === "stop" ? 0 : 1);
   expect(mutations).toEqual(operation === "stop" ? [] : ["destroy"]);
 });

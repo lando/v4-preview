@@ -71,7 +71,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
       : inspected;
   const failure = (
     message: string,
-    remediation = "Repair the file sync sessions and provider cleanup hooks, then retry destroy.",
+    remediation = "Repair the file sync sessions and provider cleanup hooks, then run the same command again.",
   ) =>
     new FileSyncStopError({
       engineId: bundle.kind === "accelerated" ? bundle.id : "unavailable",
@@ -175,7 +175,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
       return yield* Effect.fail(
         failure(
           "A prepared sync target has no session after app writers may have used it; destroying it could lose changes.",
-          `Restore the session's synchronization history in the file-sync engine, run \`${recordedStartCommand(retained.record)}\` to finish the attempt, then retry destroy.`,
+          `Restore the session's synchronization history in the file-sync engine, run \`${recordedStartCommand(retained.record)}\` to finish the attempt, then repeat the command that failed.`,
         ),
       );
     }

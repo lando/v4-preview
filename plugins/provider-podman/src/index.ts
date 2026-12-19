@@ -362,6 +362,7 @@ export const podmanCapabilitiesForPlatform = (
     bindMountPerformance: bindMountPerformanceForPlatform(platform),
     serializesVolumeCopyUp: true,
     volumeSnapshot: "none",
+    dataRootResources: true,
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,

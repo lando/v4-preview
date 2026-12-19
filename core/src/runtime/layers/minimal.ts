@@ -3,6 +3,7 @@ import * as AppCacheService from "@lando/engine/cache/service";
 import { bundledPluginModules } from "@lando/engine/composition";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
+import { volumeReceiptsLayer } from "@lando/engine/lifecycle/volume-removal";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
 import {
@@ -104,6 +105,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     StateStoreLayer.layerWithPrivateFileAccessOptions({ writer: CORE_VERSION }).pipe(
       Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
     ),
+    volumeReceiptsLayer,
     redactionLayer,
     EnvironmentValueResolverLayer.layer.pipe(Layer.provide(Layer.mergeAll(secretStoreLayer, redactionLayer))),
     Layer.suspend(() => ManagedFileLayer.layerServicesWithPrivateFileAccess).pipe(

@@ -43,10 +43,14 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
       });
       if (write === undefined) return;
       if (write.channel === "document") {
-        yield* outputRenderer.output.document(
-          write.doc,
-          write.leadingNewline === true ? { leadingNewline: true } : undefined,
-        );
+        const opts =
+          write.leadingNewline === true || write.plain !== undefined
+            ? {
+                ...(write.leadingNewline === true ? { leadingNewline: true } : {}),
+                ...(write.plain === undefined ? {} : { plain: write.plain }),
+              }
+            : undefined;
+        yield* outputRenderer.output.document(write.doc, opts);
       } else if (write.channel === "stdout") {
         yield* outputRenderer.output.stdout(write.text);
       }

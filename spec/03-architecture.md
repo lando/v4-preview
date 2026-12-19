@@ -99,6 +99,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `EventService` | Typed lifecycle pub/sub, waiting, and bounded history (§11) |
 | `CacheService` | Atomic ephemeral cache operations (§12) |
 | `StateStore` | Durable, atomic, versioned, schema-validated, lockable state (§12.7); host/test-overridable, never plugin-replaceable |
+| `VolumeReceipts` | Engine-provided port through which providers retire exact volume creation receipts under the delete lock (§5.3, §6.15); providers consume it; not plugin-replaceable |
 | `ManagedFileService` | Canonical guarded working-tree writes (§10.13); host/test-overridable, never plugin-replaceable |
 | `CodeSync` | Host-`git` application-code fetch, fast-forward, and branch switch for remote sync and init acquisition (§10.12.1); host/test-overridable, never plugin-replaceable |
 | `FileSystem` | Bun-first filesystem boundary |

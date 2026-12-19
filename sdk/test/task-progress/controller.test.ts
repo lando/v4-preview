@@ -42,7 +42,7 @@ describe("@lando/sdk/task-progress controller", () => {
     // When
     const fiber = Effect.runFork(
       runWithTaskTree(tree, () => Effect.never, {
-        success: "routes applied",
+        success: () => "routes applied",
         failure: "routes failed",
         interrupt: "routes interrupted",
       }),
@@ -82,7 +82,7 @@ describe("@lando/sdk/task-progress controller", () => {
             yield* active.startTask("database");
             return yield* Effect.fail(new Error("apply rejected"));
           }),
-        { success: "applied", failure: "apply failed", interrupt: "apply interrupted" },
+        { success: () => "applied", failure: "apply failed", interrupt: "apply interrupted" },
       ),
     );
 
@@ -112,7 +112,7 @@ describe("@lando/sdk/task-progress controller", () => {
 
     const exit = await Effect.runPromiseExit(
       runWithTaskTree(tree, (active) => active.startTask("web").pipe(Effect.andThen(Effect.die(defect))), {
-        success: "applied",
+        success: () => "applied",
         failure: "apply failed",
         interrupt: "apply interrupted",
       }),
@@ -149,7 +149,7 @@ describe("@lando/sdk/task-progress controller", () => {
             );
             yield* active.completeTask("setup", "setup complete");
           }),
-        { success: "file-sync ready", failure: "file-sync failed", interrupt: "file-sync interrupted" },
+        { success: () => "file-sync ready", failure: "file-sync failed", interrupt: "file-sync interrupted" },
       ),
     );
 
@@ -331,6 +331,49 @@ describe("@lando/sdk/task-progress controller", () => {
     expect(byTag(publisher.events, "task.complete")).toHaveLength(1);
     expect(byTag(publisher.events, "task.fail")).toHaveLength(0);
   });
+
+  test("derives the success summary from the work result", async () => {
+    const publisher = collectPublisher();
+    const tree = makeTaskTree(publisher, {
+      parentId: "apply-app-1",
+      label: "Apply",
+      children: [{ id: "web", label: "web" }],
+    });
+
+    await Effect.runPromise(
+      runWithTaskTree(tree, () => Effect.succeed(3), {
+        success: (n) => `${n} done`,
+        failure: "failed",
+        interrupt: "interrupted",
+      }),
+    );
+
+    expect(byTag(publisher.events, "task.tree.complete")).toMatchObject([{ summary: "3 done" }]);
+  });
+
+  test("does not build the success summary when the work fails", async () => {
+    const publisher = collectPublisher();
+    const tree = makeTaskTree(publisher, {
+      parentId: "apply-app-1",
+      label: "Apply",
+      children: [{ id: "web", label: "web" }],
+    });
+
+    const exit = await Effect.runPromiseExit(
+      runWithTaskTree(tree, () => Effect.fail(new Error("apply rejected")), {
+        success: () => {
+          throw new Error("success summary must not run on failure");
+        },
+        failure: "apply failed",
+        interrupt: "apply interrupted",
+      }),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(byTag(publisher.events, "task.tree.complete")).toMatchObject([
+      { summary: "apply failed", outcome: "failure" },
+    ]);
+  });
 });
 
 describe("@lando/sdk/task-progress warnTask", () => {
@@ -350,7 +393,7 @@ describe("@lando/sdk/task-progress warnTask", () => {
             yield* active.startTask("provider");
             yield* active.warnTask("provider", "provider · 2 warnings");
           }),
-        { success: "doctor done", failure: "doctor failed", interrupt: "doctor interrupted" },
+        { success: () => "doctor done", failure: "doctor failed", interrupt: "doctor interrupted" },
       ),
     );
 
@@ -388,7 +431,7 @@ describe("@lando/sdk/task-progress infoTask", () => {
             yield* active.startTask("web");
             yield* active.infoTask("web", "HTTP 500");
           }),
-        { success: "checked", failure: "checks failed", interrupt: "checks interrupted" },
+        { success: () => "checked", failure: "checks failed", interrupt: "checks interrupted" },
       ),
     );
 

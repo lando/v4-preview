@@ -2,14 +2,21 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { renderer as landoRenderer } from "@lando/renderer-lando";
-import { AppId, PortNumber, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortNumber, ServiceName } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
-import { uiCallout, uiDiff, uiDocument, uiKv, uiRows } from "@lando/sdk/ui";
+import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiText } from "@lando/sdk/ui";
 import { Effect, Layer, Schema } from "effect";
 
-import { renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
+import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
+import { metaConfigSpec, renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
+import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
+import { templateTrustSpec } from "../../src/cli/command-specs/template-trust.ts";
+import { listSpec as templatesListSpec } from "../../src/cli/command-specs/templates.ts";
 import { renderAgentSkillsResult } from "../../src/cli/commands/agent-skills.ts";
 import { renderAppCacheRefreshResult } from "../../src/cli/commands/app-cache-refresh.ts";
+import { renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
 import { renderAppConfigExplainResult } from "../../src/cli/commands/app-config-explain-output.ts";
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderAppConfigMigrateResult } from "../../src/cli/commands/app-config-migrate-output.ts";
@@ -20,13 +27,20 @@ import { renderAppsGcReport } from "../../src/cli/commands/apps-gc.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { renderConfigKeyDescription } from "../../src/cli/commands/config-key-render.ts";
 import { renderConfigWriteResult } from "../../src/cli/commands/config-write-render.ts";
+import { formatConfigValueYaml } from "../../src/cli/commands/config-yaml.ts";
 import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
+import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { renderAppsListResult } from "../../src/cli/commands/list.ts";
+import { renderGlobalConfigResult } from "../../src/cli/commands/meta/global-config.ts";
 import { renderGlobalDestroyResult } from "../../src/cli/commands/meta/global-destroy.ts";
+import { renderGlobalListResult } from "../../src/cli/commands/meta/global-list.ts";
+import { renderGlobalPolicyChangeResult } from "../../src/cli/commands/meta/global-policy.ts";
 import { renderGlobalRebuildResult } from "../../src/cli/commands/meta/global-rebuild.ts";
 import { renderGlobalRestartResult } from "../../src/cli/commands/meta/global-restart.ts";
 import { renderGlobalStartResult } from "../../src/cli/commands/meta/global-start.ts";
+import { renderGlobalStatusResult } from "../../src/cli/commands/meta/global-status.ts";
 import { renderGlobalStopResult } from "../../src/cli/commands/meta/global-stop.ts";
+import { renderMcpListResult } from "../../src/cli/commands/meta/mcp-list.ts";
 import { renderOpenAppResult } from "../../src/cli/commands/open.ts";
 import { renderPluginAddResult } from "../../src/cli/commands/plugin-add.ts";
 import { renderPluginBuildResult } from "../../src/cli/commands/plugin-build.ts";
@@ -34,7 +48,10 @@ import { renderPluginLinkResult } from "../../src/cli/commands/plugin-link.ts";
 import { renderPluginPublishResult } from "../../src/cli/commands/plugin-publish-render.ts";
 import { renderPluginRemoveResult } from "../../src/cli/commands/plugin-remove.ts";
 import { renderPluginTestResult } from "../../src/cli/commands/plugin-test.ts";
-import { renderPluginTrustListResult } from "../../src/cli/commands/plugin-trust.ts";
+import {
+  renderPluginTrustAuthoringRootResult,
+  renderPluginTrustListResult,
+} from "../../src/cli/commands/plugin-trust.ts";
 import { renderPluginUnlinkResult } from "../../src/cli/commands/plugin-unlink.ts";
 import { renderPoweroffResult } from "../../src/cli/commands/poweroff.ts";
 import { renderRecipesDescribeResult, renderRecipesListResult } from "../../src/cli/commands/recipes.ts";
@@ -45,6 +62,7 @@ import {
   renderRemoteTestResult,
   renderSyncResult,
 } from "../../src/cli/commands/remote.ts";
+import { renderScratchListResult } from "../../src/cli/commands/scratch.ts";
 import {
   renderShareListResult,
   renderShareResult,
@@ -53,14 +71,19 @@ import {
 import { renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc.ts";
 import { renderSourceGcReport } from "../../src/cli/commands/sources-gc.ts";
 import { renderStopAppResult } from "../../src/cli/commands/stop.ts";
+import { renderStorageListResult } from "../../src/cli/commands/storage.ts";
 import { renderStoragePruneResult } from "../../src/cli/commands/storage-prune.ts";
+import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
+import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import { withRedactedRenderer } from "../../src/cli/redacted-renderer.ts";
 import {
   type RenderContext,
   runWithRendererHandling,
   uiDocumentResult,
 } from "../../src/cli/renderer-boundary.ts";
+import { makeTerminalCommitter } from "../../src/cli/terminal-document.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { renderedText } from "../_support/rendered-text.ts";
 
 const ESC = "\u001b";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: verify absence of chromatic SGR codes under monochrome mode.
@@ -179,6 +202,46 @@ const surfaces: ReadonlyArray<{
           roots: [],
           completedJournalsRemoved: 0,
           unreadableJournals: [],
+          orphanedDataRoots: [],
+          orphanScans: [],
+          orphans: [],
+          unmatchedApprovals: [],
+        },
+        undefined,
+        ctx,
+      ),
+  },
+  {
+    name: "app:info",
+    render: (ctx) =>
+      renderInfoAppResult(
+        {
+          app: "demo",
+          services: [
+            {
+              app: "demo",
+              service: "web",
+              type: "node:22",
+              api: 4,
+              primary: true,
+              provider: "lando",
+              status: "running",
+              connections: [],
+              routes: [],
+            },
+          ],
+        },
+        ctx,
+      ),
+  },
+  {
+    name: "app:storage:list",
+    render: (ctx) =>
+      renderStorageListResult(
+        {
+          app: "demo",
+          stores: [],
+          unused: { observed: true, volumes: [] },
         },
         undefined,
         ctx,
@@ -331,6 +394,96 @@ const surfaces: ReadonlyArray<{
       ),
   },
   {
+    name: "app:config (resolved)",
+    render: (ctx) =>
+      renderAppConfigResult(
+        {
+          app: "demo",
+          source: "resolved",
+          landofile: {
+            name: "demo",
+            recipe: "lamp",
+            services: { [ServiceName.make("appserver")]: { type: "php:8.3" } },
+          },
+          sources: [{ id: "user:corp.yml", sha256: "a".repeat(64) }],
+          hostEvents: [
+            { event: "post-start", index: 0, step: "echo hi", status: "active" },
+            {
+              event: "post-start",
+              index: 1,
+              step: { cmd: "echo skip", service: "db" },
+              status: "skipped",
+              reason: "service db is not in the plan",
+            },
+          ],
+        },
+        "table",
+        ctx,
+      ),
+  },
+  {
+    name: "app:config --source=merged",
+    render: (ctx) =>
+      renderAppConfigResult(
+        {
+          source: "merged",
+          landofile: { name: "demo", services: { [ServiceName.make("web")]: { type: "node:22" } } },
+        },
+        "table",
+        ctx,
+      ),
+  },
+  {
+    name: "app:config --source=raw",
+    render: (ctx) =>
+      renderAppConfigResult(
+        {
+          source: "raw",
+          layers: [
+            {
+              layer: "canonical",
+              file: "/tmp/demo/.lando.yml",
+              form: "yaml",
+              document: { name: "demo", services: { web: { type: "node:22" } } },
+            },
+            {
+              layer: "local",
+              file: "/tmp/demo/.lando.local.yml",
+              form: "yaml",
+              document: { services: { web: { xdebug: true } } },
+            },
+          ],
+        },
+        "table",
+        ctx,
+      ),
+  },
+  {
+    name: "app:config --source=raw --path",
+    render: (ctx) =>
+      renderAppConfigResult(
+        {
+          source: "raw",
+          path: "services.web",
+          layers: [
+            {
+              layer: "canonical",
+              file: "/tmp/demo/.lando.yml",
+              form: "yaml",
+              document: { type: "node:22" },
+            },
+            {
+              layer: "local",
+              file: "/tmp/demo/.lando.local.yml",
+              form: "yaml",
+            },
+          ],
+        },
+        "table",
+        ctx,
+      ),
+  },
+  {
     name: "app:config:describe",
     render: (ctx) =>
       renderConfigKeyDescription(
@@ -415,6 +568,52 @@ const surfaces: ReadonlyArray<{
           translators: [{ id: "lando3", inputKinds: [".lando.yml"], summary: "Translate Lando 3" }],
         },
         "yaml",
+        ctx,
+      ),
+  },
+  {
+    name: "meta:global:config (generated)",
+    render: (ctx) =>
+      renderGlobalConfigResult(
+        {
+          app: "global",
+          source: "global",
+          materialized: true,
+          distLandofile: "/tmp/data/global/.lando.dist.yml",
+          userLandofile: "/tmp/data/global/.lando.yml",
+          paths: {
+            root: AbsolutePath.make("/tmp/data/global"),
+            distLandofile: AbsolutePath.make("/tmp/data/global/.lando.dist.yml"),
+            userLandofile: AbsolutePath.make("/tmp/data/global/.lando.yml"),
+          },
+          landofile: {
+            name: "global",
+            runtime: 4,
+            services: { [ServiceName.make("proxy")]: { type: "traefik" } },
+          },
+        },
+        "table",
+        ctx,
+      ),
+  },
+  {
+    name: "meta:global:config (not installed)",
+    render: (ctx) =>
+      renderGlobalConfigResult(
+        {
+          app: "global",
+          source: "global",
+          materialized: false,
+          distLandofile: "/tmp/data/global/.lando.dist.yml",
+          userLandofile: "/tmp/data/global/.lando.yml",
+          paths: {
+            root: AbsolutePath.make("/tmp/data/global"),
+            distLandofile: AbsolutePath.make("/tmp/data/global/.lando.dist.yml"),
+            userLandofile: AbsolutePath.make("/tmp/data/global/.lando.yml"),
+          },
+          landofile: { name: "global", runtime: 4, services: {} },
+        },
+        "table",
         ctx,
       ),
   },
@@ -592,7 +791,147 @@ const surfaces: ReadonlyArray<{
       ),
   },
   {
-    name: "meta:config",
+    name: "app:trust",
+    compact: true,
+    render: (ctx) =>
+      renderedText(appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", files: [] }), ctx) ?? "",
+  },
+  {
+    name: "apps:scratch:list",
+    render: (ctx) =>
+      renderScratchListResult(
+        [
+          {
+            id: "scratch-demo",
+            app: {
+              kind: "scratch",
+              id: "scratch-demo",
+              root: AbsolutePath.make("/tmp/scratch/demo"),
+            },
+            source: { kind: "recipe", ref: "lamp" },
+            mode: "full",
+            created: "2026-12-18T00:00:00.000Z",
+            status: "attached",
+          },
+        ],
+        "table",
+        ctx,
+      ),
+  },
+  {
+    name: "meta:global:enable",
+    render: (ctx) =>
+      renderGlobalPolicyChangeResult(
+        {
+          dryRun: false,
+          operation: "enable",
+          revision: 2,
+          policySaved: true,
+          contributions: ["proxy"],
+          plugins: ["@lando/proxy-traefik"],
+          states: [],
+          servicesRemoved: [],
+          pending: [],
+          impact: {
+            desired: "enabled",
+            policyChanges: true,
+            contributions: ["proxy"],
+            plugins: ["@lando/proxy-traefik"],
+            dependencyBlockers: [],
+            consumers: [],
+            allowDisruption: false,
+            routes: [],
+            volumes: "retained",
+            uncertainties: [],
+            validationErrors: [],
+          },
+        },
+        ctx,
+      ),
+  },
+  {
+    name: "meta:global:list",
+    render: (ctx) =>
+      renderGlobalListResult(
+        {
+          revision: 1,
+          services: [
+            {
+              id: "proxy",
+              plugin: "@lando/proxy-traefik",
+              enabled: true,
+              state: "enabled",
+              source: "default",
+              capabilitySource: "declared",
+              requiredServices: [],
+              dependencyEvidence: "resolved",
+              reasons: [],
+              commands: [],
+              summary: "Local reverse proxy",
+            },
+          ],
+          retainedPolicies: [],
+          diagnostics: [],
+        },
+        ctx,
+      ),
+  },
+  {
+    name: "meta:global:status",
+    render: (ctx) =>
+      renderGlobalStatusResult(
+        {
+          app: "global",
+          materialized: true,
+          policyState: "available",
+          runtimeState: "available",
+          services: [],
+          pending: [],
+          diagnostics: [],
+        },
+        "table",
+        ctx,
+      ),
+  },
+  {
+    name: "meta:mcp --list",
+    render: (ctx) =>
+      renderMcpListResult(
+        {
+          tools: [
+            {
+              id: "app:info",
+              source: "core",
+              summary: "Show app connection information",
+            },
+          ],
+          diagnostics: [],
+        },
+        ctx,
+      ),
+  },
+  {
+    name: "meta:plugin:trust-authoring-root",
+    compact: true,
+    render: (ctx) =>
+      renderPluginTrustAuthoringRootResult({ kind: "authoring-root", path: "/tmp/plugins" }, ctx),
+  },
+  {
+    name: "meta:config (view)",
+    render: (ctx) =>
+      renderConfigResult(
+        {
+          format: "table",
+          raw: {
+            telemetry: { enabled: false },
+            hostEvents: { "post-start": ["echo hi"] },
+          },
+        },
+        ctx,
+      ),
+  },
+  {
+    name: "meta:config (telemetry)",
     render: (ctx) =>
       renderConfigResult(
         {
@@ -602,6 +941,11 @@ const surfaces: ReadonlyArray<{
         },
         ctx,
       ),
+  },
+  {
+    name: "meta:templates:list",
+    render: (ctx) =>
+      renderedText(templatesListSpec.render?.({ templates: [], shadowed: [] }, undefined, ctx), ctx) ?? "",
   },
   {
     name: "meta:snapshots:gc",
@@ -659,6 +1003,50 @@ const surfaces: ReadonlyArray<{
         },
         ctx,
       ),
+  },
+  {
+    name: "meta:templates:trust list",
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.(
+          {
+            receipts: [
+              {
+                id: "a".repeat(64),
+                locator: "https://github.com/lando/v4-preview.git#starters/static-site",
+                revision: "1".repeat(40),
+                destination: "/tmp/demo-site",
+                runnableDigest: "b".repeat(64),
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "meta:templates:trust revoke empty",
+    compact: true,
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.(
+          { receipts: [], revoked: true, revokedId: "a".repeat(64) },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "meta:templates:trust revoke all",
+    compact: true,
+    render: (ctx) =>
+      renderedText(
+        templateTrustSpec.render?.({ receipts: [], revoked: true, revokedCount: 2 }, undefined, ctx),
+        ctx,
+      ) ?? "",
   },
 ];
 
@@ -821,5 +1209,420 @@ describe("Renderer.output.document before-paint redaction for plugin commands", 
     );
 
     expect(io.stdout()).toBe("job line [redacted]\n");
+  });
+});
+
+const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
+  // Raw/scriptable or interactive process payload commands (DESIGN.md raw exemption).
+  "app:exec": "streaming process payload",
+  "app:logs": "streaming container logs",
+  "app:shell": "interactive/payload shell",
+  "app:ssh": "interactive/payload container shell",
+  "apps:scratch:logs": "streaming scratch logs",
+  "apps:scratch:run": "streaming scratch command payload",
+  "meta:bun": "raw bun process passthrough",
+  "meta:events:follow": "unavailable / streaming event trace",
+  "meta:global:logs": "streaming global logs",
+  "meta:shellenv": "raw shell export snippet",
+  "meta:version": "raw scriptable version scalar",
+  "meta:x": "raw bun x process passthrough",
+  // Covered by dedicated surface test suites or sharing the exact same renderer as a covered sibling.
+  "app:agent:skills:remove": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
+  "app:agent:skills:update": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
+  "app:check": "covered by check/start-result UI suite",
+  "app:config:edit": "shared renderConfigWriteResult (covered by app:config:set)",
+  "app:config:unset": "shared renderConfigWriteResult (covered by app:config:set)",
+  "app:config:validate": "shared renderConfigWriteResult (covered by app:config:set)",
+  "app:push": "shared renderSyncResult (covered by app:pull)",
+  "app:rebuild": "covered by rebuild-result.test.ts",
+  "app:remote:remove": "shared renderRemoteMutationResult (covered by app:remote:add)",
+  "app:remote:setup": "shared renderRemoteTestResult (covered by app:remote:test)",
+  "app:restart": "covered by restart-result.test.ts",
+  "app:start": "covered by start-result.test.ts",
+  "app:storage:reset": "uses renderStorageResetResult extending start-result",
+  "apps:create": "covered by create/template render suites",
+  "apps:init": "covered by init-output / init-review suites",
+  "apps:scratch:destroy": "shared scratch UI module (covered by apps:scratch:list)",
+  "apps:scratch:gc": "shared scratch UI module (covered by apps:scratch:list)",
+  "apps:scratch:info": "shared scratch UI module (covered by apps:scratch:list)",
+  "apps:scratch:start": "shared scratch UI module (covered by apps:scratch:list)",
+  "apps:scratch:stop": "shared scratch UI module (covered by apps:scratch:list)",
+  "meta:doctor": "covered by doctor-render / renderer-summary-surfaces suites",
+  "meta:global:config:describe": "shared renderConfigKeyDescription (covered by app:config:describe)",
+  "meta:global:config:edit": "shared renderConfigWriteResult (covered by app:config:set)",
+  "meta:global:config:set": "shared renderConfigWriteResult (covered by app:config:set)",
+  "meta:global:config:unset": "shared renderConfigWriteResult (covered by app:config:set)",
+  "meta:global:config:validate": "shared renderConfigWriteResult (covered by app:config:set)",
+  "meta:global:disable": "shared renderGlobalPolicyChangeResult (covered by meta:global:enable)",
+  "meta:global:info": "shared renderInfoAppResult (covered by app:info)",
+  "meta:global:reconcile": "shared renderGlobalPolicyChangeResult (covered by meta:global:enable)",
+  "meta:recipes:validate": "DiagnosticReport UI in recipes.ts (covered by recipes tests)",
+  "meta:setup": "covered by renderer-summary-surfaces / setup-render suites",
+  "meta:templates:describe": "shared template renderer (covered by apps:create / templates suites)",
+  "meta:templates:validate": "shared template renderer (covered by apps:create / templates suites)",
+  "meta:uninstall": "covered by renderer-uninstall-boundary / visual-qa suites",
+};
+
+describe("built-in command UI registry completeness guardrail", () => {
+  test("accounts for every registered built-in command in surfaces or UI_DOCUMENT_EXEMPT_COMMANDS", () => {
+    const covered = new Set(surfaces.map((surface) => surface.name.split(" ")[0] ?? ""));
+    const exempt = new Set(Object.keys(UI_DOCUMENT_EXEMPT_COMMANDS));
+    const registered = new Set(builtInCommandEntries.map((entry) => entry.id));
+
+    expect([...covered].filter((id) => exempt.has(id))).toEqual([]);
+    expect([...covered].filter((id) => !registered.has(id))).toEqual([]);
+    expect([...exempt].filter((id) => !registered.has(id))).toEqual([]);
+    expect([...registered].filter((id) => !covered.has(id) && !exempt.has(id))).toEqual([]);
+  });
+});
+
+describe("custom Renderer plugin UiDocument delivery", () => {
+  test("forwards both redacted UiDocument and redacted plain fallback to custom Renderer.output.document", async () => {
+    const secret = "tok-custom-plugin-secret-321";
+    const received: Array<{
+      readonly doc: unknown;
+      readonly options?: { readonly leadingNewline?: boolean; readonly plain?: string } | undefined;
+    }> = [];
+    const customRenderer = Layer.succeed(
+      Renderer,
+      Renderer.of({
+        id: "custom-plugin",
+        capabilities: { color: true, interactive: false, animation: false, notifications: false },
+        message: {
+          info: () => Effect.void,
+          warn: () => Effect.void,
+          error: () => Effect.void,
+        },
+        output: {
+          stdout: () => Effect.void,
+          stderr: () => Effect.void,
+          document: (doc, options) =>
+            Effect.sync(() => {
+              received.push({ doc, options });
+            }),
+        },
+      }),
+    );
+
+    const write = await Effect.runPromise(
+      renderBuiltInHumanResult({
+        value: { token: secret },
+        resultSchema: Schema.Struct({ token: Schema.String }),
+        render: ({ token }) =>
+          uiDocumentResult(
+            uiDocument({
+              title: `Custom ${token}`,
+              tone: "ok",
+              blocks: [uiKv([{ label: "Token", value: token }])],
+            }),
+            () => `plain ${token}`,
+            { leadingNewline: true },
+          ),
+        renderContext: {
+          mode: "plain",
+          format: "text",
+          columns: 80,
+          isTTY: false,
+          colorMode: "auto",
+        },
+        sourceEnv: {},
+        redactionTokens: [secret],
+      }),
+    );
+    expect(write?.channel).toBe("document");
+    const committer = makeTerminalCommitter({
+      brokenPipe: () => false,
+      recordDefect: () => Effect.void,
+      setExitCode: () => undefined,
+    });
+    if (write !== undefined) {
+      await Effect.runPromise(
+        committer.commit({ writes: [write], exitCode: 0 }).pipe(Effect.provide(customRenderer)),
+      );
+    }
+
+    expect(received).toHaveLength(1);
+    expect(JSON.stringify(received[0]?.doc)).not.toContain(secret);
+    expect(JSON.stringify(received[0]?.doc)).toContain("[redacted]");
+    expect(received[0]?.options?.leadingNewline).toBe(true);
+    expect(received[0]?.options?.plain).toBe("plain [redacted]");
+  });
+
+  test("redacts multiline open secret constructs identically on decorated TTY and plain UiDocumentResult paths", async () => {
+    const schema = Schema.Struct({ lines: Schema.Array(Schema.String) });
+    const value = { lines: ['password="first-line-secret', 'second-line-secret-leak"'] };
+    for (const ctx of [
+      {
+        mode: "lando" as const,
+        format: "text" as const,
+        columns: 80,
+        isTTY: true,
+        colorMode: "auto" as const,
+      },
+      {
+        mode: "plain" as const,
+        format: "text" as const,
+        columns: 80,
+        isTTY: false,
+        colorMode: "auto" as const,
+      },
+    ]) {
+      const write = await Effect.runPromise(
+        renderBuiltInHumanResult({
+          value,
+          resultSchema: schema,
+          render: ({ lines }) =>
+            uiDocumentResult(uiDocument({ title: "Secret", blocks: [uiText(lines.join("\n"))] }), () =>
+              lines.join("\n"),
+            ),
+          renderContext: ctx,
+          sourceEnv: {},
+          redactionTokens: [],
+        }),
+      );
+      expect(write?.channel).toBe("document");
+      if (write?.channel === "document") {
+        expect(JSON.stringify(write.doc)).not.toContain("first-line-secret");
+        expect(JSON.stringify(write.doc)).not.toContain("second-line-secret-leak");
+        expect(write.plain).not.toContain("first-line-secret");
+        expect(write.plain).not.toContain("second-line-secret-leak");
+      }
+    }
+  });
+
+  test("routes app:config, global:config, and config specs to custom Renderer.output.document with before-paint redaction", async () => {
+    const secret = "tok-spec-config-secret-777";
+    const received: Array<{
+      readonly doc: unknown;
+      readonly options?: { readonly leadingNewline?: boolean; readonly plain?: string } | undefined;
+    }> = [];
+    const customRendererService = Renderer.of({
+      id: "custom-plugin",
+      capabilities: { color: true, interactive: false, animation: false, notifications: false },
+      message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
+      output: {
+        stdout: () => Effect.void,
+        stderr: () => Effect.void,
+        document: (doc, options) =>
+          Effect.sync(() => {
+            received.push({ doc, options });
+          }),
+      },
+    });
+    const customRendererLayer = Layer.succeed(Renderer, customRendererService);
+
+    const appConfigValue = {
+      app: "demo",
+      source: "resolved" as const,
+      landofile: {
+        name: "demo",
+        services: { [ServiceName.make("web")]: { type: "node:22", environment: { API_TOKEN: secret } } },
+      },
+    };
+    const globalConfigValue = {
+      app: "global",
+      source: "global" as const,
+      materialized: true,
+      distLandofile: "/tmp/global/.lando.dist.yml",
+      userLandofile: "/tmp/global/.lando.yml",
+      paths: {
+        root: AbsolutePath.make("/tmp/global"),
+        distLandofile: AbsolutePath.make("/tmp/global/.lando.dist.yml"),
+        userLandofile: AbsolutePath.make("/tmp/global/.lando.yml"),
+      },
+      landofile: {
+        name: "global",
+        runtime: 4 as const,
+        services: { [ServiceName.make("proxy")]: { type: "traefik", environment: { API_TOKEN: secret } } },
+      },
+    };
+    const metaConfigValue = {
+      format: "table" as const,
+      raw: { tracing: { otlp: { headers: { Authorization: secret } } } },
+    };
+
+    // meta:global:config registers whole-token vs substring tiers inside globalConfigView's RedactionService;
+    // its spec-level redactionTokens hook must not downgrade committed Landofile literals to substring tokens.
+    expect(metaGlobalConfigSpec.redactionTokens?.(globalConfigValue)).toEqual([]);
+
+    const specs = [
+      { spec: appConfigSpec, value: appConfigValue, input: {}, extraTokens: [] as readonly string[] },
+      { spec: metaGlobalConfigSpec, value: globalConfigValue, input: {}, extraTokens: [secret] },
+      { spec: metaConfigSpec, value: metaConfigValue, input: {}, extraTokens: [] as readonly string[] },
+    ] as const;
+
+    for (const entry of specs) {
+      const write = await Effect.runPromise(
+        renderBuiltInHumanResult({
+          value: entry.value,
+          resultSchema: entry.spec.resultSchema as Schema.Codec<unknown, unknown>,
+          render: (v, ctx) => entry.spec.render?.(v as never, entry.input, ctx),
+          renderContext: ttyCtx(80),
+          sourceEnv: {},
+          redactionTokens: [
+            ...(entry.spec.redactionTokens?.(entry.value as never) ?? []),
+            ...entry.extraTokens,
+          ],
+        }),
+      );
+      expect(write?.channel).toBe("document");
+      if (write !== undefined) {
+        const committer = makeTerminalCommitter({
+          brokenPipe: () => false,
+          recordDefect: () => Effect.void,
+          setExitCode: () => undefined,
+        });
+        await Effect.runPromise(
+          committer.commit({ writes: [write], exitCode: 0 }).pipe(Effect.provide(customRendererLayer)),
+        );
+      }
+    }
+
+    // Also verify presentEventCommandResult forwards plain + leadingNewline to Renderer.output.document.
+    const builtInAppConfig = builtInCommandEntries.find((entry) => entry.id === "app:config");
+    expect(builtInAppConfig).toBeDefined();
+    if (builtInAppConfig !== undefined) {
+      await Effect.runPromise(
+        presentEventCommandResult({
+          target: {
+            kind: "built-in",
+            builtIn: builtInAppConfig,
+            spec: {
+              ...appConfigSpec,
+              resultSchema: Schema.Struct({ token: Schema.String }),
+              render: (raw) => {
+                const { token } = raw as { readonly token: string };
+                return uiDocumentResult(
+                  uiDocument({ title: `Event ${token}` }),
+                  () => `event-plain ${token}`,
+                  {
+                    leadingNewline: true,
+                  },
+                );
+              },
+            },
+          },
+          input: {
+            args: {},
+            flags: {},
+            argv: [],
+            parsedArgv: [],
+          },
+          value: { token: secret },
+          exitCode: 0,
+          redactionTokens: [secret],
+        }).pipe(
+          Effect.provide(customRendererLayer),
+          Effect.provideService(CliInvocation, {
+            cwd: "/tmp",
+            env: {},
+            io: createBufferedRendererIO(),
+            setExitCode: () => undefined,
+          }),
+        ) as Effect.Effect<void, unknown, never>,
+      );
+    }
+
+    expect(received).toHaveLength(4);
+    for (const entry of received) {
+      expect(JSON.stringify(entry.doc)).not.toContain(secret);
+      expect(entry.options?.plain).toBeDefined();
+      expect(entry.options?.plain).not.toContain(secret);
+    }
+    expect(received[3]?.options?.leadingNewline).toBe(true);
+    expect(received[3]?.options?.plain).toBe("event-plain [redacted]");
+  });
+});
+
+describe("app:config, global:config, and config edge cases and redaction", () => {
+  test("keeps get, non-raw --path projections, and bare --format=yaml undecorated on a TTY", () => {
+    const decorated = ttyCtx(80);
+    expect(
+      renderAppConfigResult(
+        { source: "resolved", subcommand: "get", key: "services.web.type", value: "node:22" },
+        "table",
+        decorated,
+      ),
+    ).toBe("node:22");
+    expect(
+      renderAppConfigResult(
+        { source: "resolved", path: "services.web", value: { type: "node:22" } },
+        "table",
+        decorated,
+      ),
+    ).toBe('{"type":"node:22"}');
+    expect(renderAppConfigResult({ source: "resolved", path: "services.missing" }, "table", decorated)).toBe(
+      "",
+    );
+    const yaml = renderAppConfigResult(
+      {
+        source: "resolved",
+        app: "demo",
+        landofile: { name: "demo", services: { [ServiceName.make("web")]: { type: "node:22" } } },
+      },
+      "yaml",
+      decorated,
+    );
+    expect(yaml).not.toContain(ESC);
+    expect(yaml).not.toContain("╭─");
+    expect(yaml).toContain("name: demo");
+
+    expect(
+      renderGlobalConfigResult({ subcommand: "get", key: "name", value: "global" }, "table", decorated),
+    ).toBe("global");
+    expect(
+      renderGlobalConfigResult({ source: "global", path: "name", value: "global" }, "table", decorated),
+    ).toBe("global");
+  });
+
+  test("renders non-empty config objects with empty nested records and handles circular or BigInt values safely", () => {
+    const nestedEmpty = stripAnsi(
+      renderConfigResult({ format: "table", raw: { telemetry: {} } }, ttyCtx(80)),
+    );
+    expect(nestedEmpty).toContain("telemetry: {}");
+    expect(nestedEmpty).not.toContain("No config entries.");
+    expect(nestedEmpty).toContain("1 setting · raw");
+
+    const mixedEmpty = stripAnsi(
+      renderConfigResult(
+        { format: "table", raw: { telemetry: { enabled: false }, hostEvents: {} } },
+        ttyCtx(80),
+      ),
+    );
+    expect(mixedEmpty).toContain("hostEvents: {}");
+    expect(mixedEmpty).toContain("2 settings · raw");
+
+    const cyclic: Record<string, unknown> = { name: "demo" };
+    cyclic.self = cyclic;
+    expect(() => formatConfigValueYaml(cyclic)).not.toThrow();
+    expect(formatConfigValueYaml(cyclic)).toContain("[Circular]");
+    expect(() => formatConfigValueYaml({ count: 123n })).not.toThrow();
+  });
+
+  test("redacts secret values inside app:config TTY YAML panels before paint", () => {
+    const secret = "tok-app-config-secret-42";
+    const rendered = renderAppConfigResult(
+      {
+        app: "demo",
+        source: "resolved",
+        landofile: {
+          name: "demo",
+          services: {
+            [ServiceName.make("web")]: {
+              type: "node:22",
+              environment: { API_TOKEN: secret },
+            },
+          },
+        },
+      },
+      "table",
+      {
+        ...ttyCtx(80),
+        redact: (text) => text.replaceAll(secret, "[redacted]"),
+      },
+    );
+    expect(rendered).not.toContain(secret);
+    expect(stripAnsi(rendered)).toContain("API_TOKEN: [redacted]");
+    assertUnifiedRail(rendered, 80);
   });
 });

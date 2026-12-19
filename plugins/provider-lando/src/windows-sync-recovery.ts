@@ -21,7 +21,7 @@ export interface RetainedWindowsSyncTarget {
 const context = {
   providerId: "lando",
   remediation:
-    "Inspect the retained app's containers and sync volumes, restore their ownership records, and retry destroy.",
+    "Inspect the retained app's containers and sync volumes, restore their ownership records, then run the same command again.",
 } as const;
 const failure = (message: string, cause?: unknown) =>
   new ProviderUnavailableError({

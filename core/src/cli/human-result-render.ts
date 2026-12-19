@@ -85,29 +85,34 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     const text = report.compose(redactor.redactString);
     return text.length === 0 ? undefined : resultLine(text);
   };
-  const resolveDocument = (result: UiDocumentResult, decorated: boolean): TerminalWrite | undefined => {
-    if (decorated || result.plain === undefined) {
-      return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
-        leadingNewline: result.leadingNewline,
-      });
-    }
-    const text = typeof result.plain === "function" ? result.plain() : result.plain;
-    return text.length === 0 ? undefined : resultLine(redactLineText(scope, text));
+  const resolveDocument = (result: UiDocumentResult): TerminalWrite => {
+    const plainText =
+      result.plain === undefined
+        ? undefined
+        : typeof result.plain === "function"
+          ? result.plain()
+          : result.plain;
+    return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
+      leadingNewline: result.leadingNewline,
+      ...(plainText === undefined ? {} : { plain: redactLineText(scope, plainText) }),
+    });
   };
   if (isDecoratedContext(paintContext)) {
     const painted = renderWith(redactor);
     if (painted === undefined) return undefined;
-    if (typeof painted !== "string") {
-      return painted._tag === "UiDocument" ? resolveDocument(painted, true) : composeReport(painted);
+    if (typeof painted === "string") {
+      if (painted.length === 0) return undefined;
+      if (painted.includes(ESC)) return resultLine(painted);
+    } else if (painted._tag !== "UiDocument") {
+      return composeReport(painted);
     }
-    if (painted.length === 0) return undefined;
-    if (painted.includes(ESC)) return resultLine(painted);
-    // A command that prints plain text on a styled stdout gets the plain-text redaction too.
+    // A declarative UiDocument or plain string falls through to the prefix-preserving pass so
+    // open multiline secret constructs stay intact for redactUiDocument / redactLineText.
   }
   const rendered = renderWith({ redactString: redactor.redactPrefix });
   if (rendered === undefined) return undefined;
   if (typeof rendered !== "string") {
-    return rendered._tag === "UiDocument" ? resolveDocument(rendered, false) : composeReport(rendered);
+    return rendered._tag === "UiDocument" ? resolveDocument(rendered) : composeReport(rendered);
   }
   if (rendered.length === 0) return undefined;
   // A rendered result can carry process output, so plain text gets the same value layer

@@ -116,7 +116,7 @@ export const withUpgradeRestorePoints =
               }
             }),
           {
-            success: "Database restore points saved",
+            success: () => "Database restore points saved",
             failure: "Database restore point capture failed",
             interrupt: "Database restore point capture interrupted",
           },

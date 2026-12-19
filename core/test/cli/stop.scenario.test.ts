@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderStopAppResult, stopApp } from "@lando/core/cli/operations";
+import { buildStopAppDocument, renderStopAppResult, stopApp } from "@lando/core/cli/operations";
 import { FileSyncStopError, ProviderUnavailableError } from "@lando/core/errors";
 import type { FileSyncSessionInfo } from "@lando/core/schema";
 import {
@@ -311,7 +311,11 @@ describe("lando stop", () => {
     const result = await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
     expect(result.servicesStopped).toEqual([]);
     expect(harness.destroyCalls).toEqual([]);
-    expect(renderStopAppResult(result)).toBe("stopped: test-stop (runtime idle; nothing was running)");
+    expect(renderStopAppResult(result)).toBe("unchanged: test-stop (runtime idle; nothing was running)");
+    expect(buildStopAppDocument(result)).toMatchObject({
+      title: "Unchanged · test-stop",
+      subtitle: "runtime idle · nothing was running",
+    });
   });
   test("plans the app, stops provider-lando containers without removing anything, publishes stop events, and renders stopped services", async () => {
     const harness = makeStopLayer();

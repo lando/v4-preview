@@ -22,7 +22,7 @@ import {
   ScratchAppIdInvalidError,
   ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
-import { AbsolutePath, IsolateMode, StartAppResult } from "@lando/sdk/schema";
+import { AbsolutePath, IsolateMode, OwnedResourcesCleanupResult, StartAppResult } from "@lando/sdk/schema";
 import type {
   ProviderError,
   ScratchAcquireInput,
@@ -171,6 +171,7 @@ export const ScratchGcReportResultSchema = Schema.Struct({
   candidates: Schema.Array(Schema.String),
   reaped: Schema.Array(Schema.String),
   errors: Schema.Array(Schema.String),
+  skipped: OwnedResourcesCleanupResult.fields.skipped,
 });
 
 export type ScratchListFormat = "json" | "table";
@@ -439,16 +440,20 @@ export const scratchGc = (
 ): Effect.Effect<ScratchGcReport, ScratchAppError, ScratchAppService> =>
   Effect.flatMap(ScratchAppService, (service) => service.gc(options));
 
-export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderContext): string =>
-  renderUiResult(
+export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderContext): string => {
+  const skipped = report.skipped ?? [];
+  return renderUiResult(
     {
       title: "Scratch garbage collection",
-      tone: report.errors.length > 0 ? "warn" : "ok",
+      tone: report.errors.length > 0 || skipped.length > 0 ? "warn" : "ok",
       blocks: [
         uiKv([
           { label: "inspected", value: String(report.inspected) },
           { label: "candidates", value: String(report.candidates.length) },
           { label: "reaped", value: String(report.reaped.length) },
+          ...(skipped.length === 0
+            ? []
+            : [{ label: "skipped", value: String(skipped.length), tone: "warn" as const }]),
           {
             label: "errors",
             value: String(report.errors.length),
@@ -460,6 +465,16 @@ export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderConte
         ...(report.candidates.length === 0
           ? []
           : [uiSection("candidates", [uiList(report.candidates, { style: "bullet" })])]),
+        ...(skipped.length === 0
+          ? []
+          : [
+              uiSection("skipped", [
+                uiList(
+                  skipped.map((entry) => `${entry.appId} ${entry.resource}: ${entry.reason}`),
+                  { style: "bullet" },
+                ),
+              ]),
+            ]),
       ],
       footer: `${report.reaped.length} reaped`,
     },
@@ -471,8 +486,15 @@ export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderConte
         ...report.candidates.map((id) => `  ${id}`),
         `reaped: ${report.reaped.length}`,
         `errors: ${report.errors.length}`,
+        ...(skipped.length === 0
+          ? []
+          : [
+              `skipped: ${skipped.length}`,
+              ...skipped.map((entry) => `  ${entry.appId} ${entry.resource}: ${entry.reason}`),
+            ]),
       ].join("\n"),
   );
+};
 
 export const scratchResolve = (
   id: string,

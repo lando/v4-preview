@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
@@ -10,8 +13,13 @@ import {
   PathsService,
   type ProviderRuntimeSnapshot,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { missingAppRootsDoctor } from "../../src/cli/commands/doctor-missing-app-roots";
 
@@ -305,3 +313,121 @@ test.each([false, true])(
     expect(await Effect.runPromise(corrupt.get)).toEqual({ broken: true });
   },
 );
+
+const orphanRun = (
+  options: {
+    readonly listDataRootResources?: NonNullable<RuntimeProviderShape["listDataRootResources"]>;
+    readonly redact?: (text: string) => string;
+  } = {},
+) => {
+  const base = makeTestRuntimeProvider();
+  const selected: RuntimeProviderShape = {
+    ...base,
+    id: providerId,
+    engineIdentity: { fingerprint: "doctor-engine", endpoint: "/run/podman.sock" },
+    ...(options.listDataRootResources === undefined
+      ? {}
+      : { listDataRootResources: options.listDataRootResources }),
+  };
+  const snapshots: ReadonlyArray<ProviderRuntimeSnapshot> = [
+    {
+      providerId,
+      runtimeObservation: { state: "running" },
+      appliedPlans: [],
+      services: [],
+      volumes: [],
+    },
+  ];
+  const orphanRegistry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    observeRuntime: Effect.succeed(snapshots),
+    select: () => Effect.succeed(selected),
+  });
+  return Effect.runPromise(
+    missingAppRootsDoctor(options.redact ?? ((text) => text)).pipe(
+      Effect.provide(
+        Layer.mergeAll(fsLayer, pathsLayer, Layer.succeed(RuntimeProviderRegistry, orphanRegistry)),
+      ),
+    ),
+  );
+};
+
+test("reports one orphaned-data-root finding with its approve command", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lando-doctor-orphan-"));
+  try {
+    const dataRoot = join(base, "root");
+    await mkdir(dataRoot);
+    await rm(dataRoot, { recursive: true });
+    const checks = await orphanRun({
+      listDataRootResources: Effect.succeed([
+        {
+          kind: "container" as const,
+          id: "c1",
+          name: "orphan-web",
+          dataRoot,
+          app: "orphan",
+          service: "web",
+          running: true,
+        },
+        { kind: "network" as const, id: "n1", name: "lando_orphan", dataRoot },
+      ]),
+    });
+    const orphanChecks = checks.filter((check) => check.name === "orphaned-data-root");
+    expect(orphanChecks).toHaveLength(1);
+    expect(orphanChecks[0]).toMatchObject({
+      name: "orphaned-data-root",
+      subject: dataRoot,
+      status: "warn",
+      severity: "warn",
+      recovery: "manual",
+      context: {
+        provider: "test",
+        endpoint: "/run/podman.sock",
+        containers: ["orphan-web"],
+        networks: ["lando_orphan"],
+      },
+    });
+    expect(orphanChecks[0]?.solutions[0]).toMatchObject({
+      kind: "manual",
+      description:
+        "Containers and networks left by a Lando data root that no longer exists. Review them with lando apps:gc; this command removes only this root's leftovers and keeps named volumes.",
+    });
+    expect(orphanChecks[0]?.solutions[0]?.command).toMatch(
+      /^lando apps:gc --prune --approve v1:[0-9a-f]{32}$/u,
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("reports a redacted orphaned-data-root-scan finding when the provider scan fails", async () => {
+  const checks = await orphanRun({
+    listDataRootResources: Effect.fail(
+      new ProviderUnavailableError({
+        providerId,
+        operation: "listDataRootResources",
+        message: "cannot list secret-path",
+        remediation: "Repair secret-path.",
+      }),
+    ),
+    redact: (text) => text.replaceAll("secret-path", "[redacted]"),
+  });
+  const failed = checks.filter((check) => check.name === "orphaned-data-root-scan");
+  expect(failed).toHaveLength(1);
+  expect(failed[0]).toMatchObject({
+    name: "orphaned-data-root-scan",
+    subject: "test",
+    status: "warn",
+    severity: "warn",
+    recovery: "manual",
+    context: { error: "cannot list [redacted]" },
+  });
+  expect(failed[0]?.solutions[0]?.description).toContain("[redacted]");
+});
+
+test("reports no orphan findings when the scan finds no labeled resources", async () => {
+  const checks = await orphanRun();
+  expect(
+    checks.filter((check) => check.name === "orphaned-data-root" || check.name === "orphaned-data-root-scan"),
+  ).toEqual([]);
+});

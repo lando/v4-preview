@@ -8,9 +8,9 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
-import { readVolumeInitialization } from "@lando/state-store/volume-initialization";
+import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Effect, Option } from "effect";
-import { retireCreatedVolume } from "../lifecycle/volume-initialization.ts";
+import { settleAbsentVolume } from "../lifecycle/volume-removal.ts";
 import { prepareOwnedResourceCleanupFrom } from "../operations/owned-resource-teardown.ts";
 
 const scratchCleanupError = (cause: unknown): ScratchAppError =>
@@ -21,7 +21,7 @@ const scratchCleanupError = (cause: unknown): ScratchAppError =>
         message: "Unable to retire scratch ownership or volume initialization records.",
         cause,
         remediation:
-          causeRemediation(cause) ?? "Repair the provider or volume state, then retry scratch destroy.",
+          causeRemediation(cause) ?? "Repair the provider or volume state, then run the same command again.",
       });
 
 // Shared caches outlive the scratch, so only its inventory member goes.
@@ -74,18 +74,34 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
     const store = yield* Effect.serviceOption(StateStore);
     if (Option.isNone(store)) return;
     for (const plannedStore of plan.stores) {
-      const locator = yield* provider
-        .locateVolume({
-          app: planDataId(plan),
-          store: plannedStore.name,
-          scope: plannedStore.scope,
-        })
-        .pipe(Effect.catch(() => Effect.succeed(undefined)));
+      const ref = {
+        app: planDataId(plan),
+        store: plannedStore.name,
+        scope: plannedStore.scope,
+      };
+      const locator = yield* provider.locateVolume(ref).pipe(Effect.catch(() => Effect.succeed(undefined)));
       // A volume the cleanup skipped or refused keeps its receipt; only proven absence retires it.
       if (locator === undefined || locator.presence !== "absent") continue;
-      const recorded = yield* readVolumeInitialization(store.value, locator.coordinationKey);
-      if (recorded === null || recorded.identity.ownerRoot !== ownerRoot) continue;
-      yield* retireCreatedVolume(recorded.identity);
+      yield* withPhysicalVolumeLocks(
+        store.value,
+        [
+          {
+            key: locator.coordinationKey,
+            name: locator.nativeName,
+            mode: "exclusive",
+            resource: `volume ${locator.nativeName}`,
+          },
+        ],
+        Effect.gen(function* () {
+          const fresh = yield* provider.locateVolume(ref).pipe(Effect.catch(() => Effect.succeed(undefined)));
+          if (fresh === undefined || fresh.presence !== "absent") return;
+          yield* settleAbsentVolume({
+            coordinationKey: locator.coordinationKey,
+            nativeName: locator.nativeName,
+            ownerRoot,
+          });
+        }),
+      );
     }
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
