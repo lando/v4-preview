@@ -57,7 +57,9 @@ Compose expands `$NAME` anywhere in its file. Lando doesn't, so a value copied f
 
 Include the quotes so YAML reads the expression as a string. When the field also rejects the text and the error's fix is the same rewrite, as for `image: node:$NODE_VERSION`, `user: "$UID:$GID"`, or a `ports` entry such as `"$PORT:80"`, lint reports only the error. Another error at that field keeps the warning beside it.
 
-Lint checks locally authored Landofile YAML, including local Landofile fragments, but not Compose files, env files, TypeScript, YAML with a template directive, or user-profile and remote includes. It points to the value as written, even if another layer replaces it. It doesn't flag a command, which its shell expands (`command: echo $HOME`), Compose's `$$` escape, a value that already holds a `{{ }}` expression, a `$` inside a longer environment or label value, such as `GREETING: "hi $HOME"`, a password, or an htpasswd hash, or file content under `mounts`. This warning alone leaves `valid` true and exits `0`.
+Lint checks locally authored Landofile YAML, including local Landofile fragments, but not Compose files, env files, TypeScript, YAML with a template directive, or user-profile and remote includes. It points to the value as written, even if another layer replaces it. It skips Compose's `$$` escape, values that already hold a `{{ }}` expression, and file content under `mounts`. This warning alone leaves `valid` true and exits `0`.
+
+Lint warns when a whole value such as `$HOME` appears in a service environment entry, label, or build argument. Use a Lando expression if you meant to read an environment variable. Dotenv readers may expand variables themselves. Commands may contain shell code or literal arguments, so lint does not guess which you meant. URL fields follow their own validation rules. In free-form values, a dollar sign inside longer text may belong to another tool, so lint leaves it alone.
 
 ## Keep local overrides out of Git
 
