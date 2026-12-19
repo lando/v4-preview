@@ -13,10 +13,11 @@ host('rehearsal')
     ->setHostname('sshd')
     ->setRemoteUser('www-data')
     ->setDeployPath('/var/www/site')
-    ->setIdentityFile('/app/.lando/ssh/deploy_key')
+    ->setIdentityFile('~/.ssh/deploy_key')
+    ->set('forward_agent', false)
     ->setSshArguments([
-        '-o', 'StrictHostKeyChecking=no',
-        '-o', 'UserKnownHostsFile=/dev/null',
+        '-o', 'IdentitiesOnly=yes',
+        '-o', 'StrictHostKeyChecking=accept-new',
     ]);
 
 task('deploy', [

@@ -1668,7 +1668,7 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "1c49a0a7e29d99e65cb46990c535d489fc33d4c5e58755a89eea7e70f9bdf11b"
+      "digest": "994752ada91462d9c06fa31abccc7efc78f71010a6bd0802188f56d8b55710c2"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",

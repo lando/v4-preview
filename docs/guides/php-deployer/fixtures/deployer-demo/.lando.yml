@@ -20,7 +20,14 @@ services:
           user: root
 events:
   post-start:
-    - cmd: install -d -m 700 ~/.ssh
+    - cmd: |
+        set -e
+        install -d -m 700 ~/.ssh
+        if [ ! -f ~/.ssh/deploy_key ]; then
+          ssh-keygen -q -t ed25519 -N '' -C deployer-rehearsal -f ~/.ssh/deploy_key
+        fi
+        mkdir -p /app/.lando/ssh
+        cp ~/.ssh/deploy_key.pub /app/.lando/ssh/authorized_keys
       service: appserver
     - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
       service: sshd
