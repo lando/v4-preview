@@ -328,7 +328,8 @@ export const renderRecipesValidateResult = (
   compose: (redact) => {
     const notes: string[] = [];
     const reports: { label: string; result: ConfigLintResult }[] = [];
-    const candidates = [result.lint, ...result.variants];
+    const candidates =
+      result.lint.status === "not-checked" ? result.variants : [result.lint, ...result.variants];
     const checked = candidates.filter(({ status }) => status === "checked").length;
     const partial = candidates.filter(({ status }) => status === "partial").length;
     const blocked = candidates.filter(({ status }) => status === "blocked").length;
@@ -340,13 +341,10 @@ export const renderRecipesValidateResult = (
       notes.push(`Options not varied: ${result.fixedOptions.map(redact).join(", ")}.`);
     if (result.truncated) notes.push("Coverage truncated. Some answer combinations were not checked.");
     const findings = candidates.filter(
-      (candidate) =>
-        candidate.status !== "not-checked" &&
-        (candidate.status !== "checked" || candidate.result.violations.length > 0),
+      (candidate) => candidate.status !== "checked" || candidate.result.violations.length > 0,
     );
     const detailLimit = 5;
     for (const candidate of findings.slice(0, detailLimit)) {
-      if (candidate.status === "not-checked") continue;
       const label =
         candidate === result.lint
           ? "Default answers"

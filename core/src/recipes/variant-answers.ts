@@ -5,9 +5,11 @@ import type { RecipeOptionType, RecipeOptionValue, RecipeSnapshot } from "@lando
 import { Result } from "effect";
 
 // One extra entry distinguishes exactly-at-budget from truncated, without constructing
-// the full product. Index zero always selects the defaults when they exist.
-function* combinations<T>(domains: readonly (readonly T[])[]) {
-  const count = domains.reduce((n, choices) => Math.min(budget + 1, n * choices.length), 1);
+// the full product.
+const boundedCombinationCount = (domains: readonly (readonly unknown[])[]) =>
+  domains.reduce((n, choices) => Math.min(budget + 1, n * choices.length), 1);
+
+function* combinations<T>(domains: readonly (readonly T[])[], count = boundedCombinationCount(domains)) {
   for (let i = 0; i < count; i++) {
     let index = i;
     yield domains.map((choices) => {
@@ -57,9 +59,9 @@ const finiteValues = (type: RecipeOptionType): readonly RecipeOptionValue[] | un
 // answer), then change each option in isolation before spending the rest on
 // combinations. Options read by conditions vary fastest in the product.
 function* prioritized<T>(names: string[], domains: (readonly T[])[], conditions: readonly string[]) {
-  const count = domains.reduce((n, choices) => Math.min(budget + 1, n * choices.length), 1);
+  const count = boundedCombinationCount(domains);
   if (count <= budget) {
-    yield* combinations(domains);
+    yield* combinations(domains, count);
     return;
   }
   const selectors = new Set<string>();
