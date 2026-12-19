@@ -20,9 +20,4 @@ host('rehearsal')
         '-o', 'StrictHostKeyChecking=accept-new',
     ]);
 
-task('deploy', [
-    'deploy:prepare',
-    'deploy:publish',
-]);
-
 after('deploy:failed', 'deploy:unlock');
