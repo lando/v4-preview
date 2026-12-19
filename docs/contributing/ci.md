@@ -565,14 +565,14 @@ The daily `xdebug-bump` workflow builds only changed pins before it opens or upd
 
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Automation` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
 A run has two jobs:
 
 1. `bump` has no write access. It merges `main` into a local copy of the rolling branch and runs the caller's `prepare` hook. If the owned paths then match what the rolling branch already has, and the branch has an open PR, the run ends there: nothing is pushed and the PR's CI does not restart. Otherwise it runs the caller's test selection and `check-and-report` hook and uploads the proposal as data: the PR title, the report, and the owned paths' full content.
-2. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-automation[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
+2. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-maintenance[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
 
 If `publish` fails after it pushed, for example while it creates the PR, rerun the failed job. It finds its own push and creates or edits the PR without pushing again. If someone else pushed to the branch meanwhile, it leaves the branch for the next run.
 
@@ -584,7 +584,7 @@ If you close a rolling PR without merging it, the next run opens a new one while
 
 ### Set up the maintenance GitHub App
 
-`Lando Automation` is a private GitHub App owned by the `lando` organization and installed only on `lando/v4-preview`. It has **Read & write** access to **Contents** and **Pull requests**, and its webhook is off. The workflow reads its Client ID from the repository variable `LANDO_AUTOMATION_APP_CLIENT_ID` and its private key from the repository secret `LANDO_AUTOMATION_APP_PRIVATE_KEY`.
+`Lando Maintenance` is a private GitHub App owned by the `lando` organization and installed only on `lando/v4-preview`. It has **Read & write** access to **Contents** and **Pull requests**, and its webhook is off. The workflow reads its Client ID from the repository variable `LANDO_AUTOMATION_APP_CLIENT_ID` and its private key from the repository secret `LANDO_AUTOMATION_APP_PRIVATE_KEY`.
 
 To rotate the key, open the App under the `lando` organization's **Settings → Developer settings → GitHub Apps**, generate a new private key, and replace the secret with the full contents of the downloaded PEM file. Then delete the old key on the same page.
 
