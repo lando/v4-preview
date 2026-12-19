@@ -3,6 +3,7 @@ import { type Stats, constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { writeAccessIsPrivate } from "@lando/engine/host/private-group";
 import { openHostTarget } from "@lando/engine/services/host-opener";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -30,7 +31,8 @@ type WebReport = {
 const storageError = () =>
   new WebReportError({
     message: "Could not safely store the private web report.",
-    remediation: "Check that your Lando cache is writable, owned by you and free of redirected report paths.",
+    remediation:
+      "Check that your Lando cache and the directories above it are owned by you or root, are not writable by a shared group or by others (chmod g-w,o-w the offending directory), and are free of redirected report paths.",
   });
 
 const windows = process.platform === "win32";
@@ -42,16 +44,22 @@ const retentionMs = 24 * 60 * 60 * 1_000;
 
 /**
  * Whether only root and this user can rename entries in `dir` and every directory above it:
- * each is owned by one of them and is not writable by others unless sticky, like `/tmp`.
- * Windows relies on the owner-only ACL of the report directory instead.
+ * each is owned by one of them and is not writable by anyone else unless sticky, like `/tmp`.
+ * Group-write through the user's own private group (the Ubuntu/Debian `0775 user:user`
+ * default) reaches nobody else and is accepted. Windows relies on the owner-only ACL of the
+ * report directory instead.
  */
 const trustedAncestry = async (dir: string): Promise<boolean> => {
   if (windows) return true;
   const stat = await lstat(dir);
+  const euid = process.geteuid?.();
   if (
     !stat.isDirectory() ||
-    (stat.uid !== 0 && stat.uid !== process.geteuid?.()) ||
-    ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0)
+    euid === undefined ||
+    (stat.uid !== 0 && stat.uid !== euid) ||
+    ((stat.mode & 0o1000) === 0 &&
+      !writeAccessIsPrivate(stat.mode, stat.uid, stat.gid) &&
+      !writeAccessIsPrivate(stat.mode, euid, stat.gid))
   )
     return false;
   return dirname(dir) === dir || trustedAncestry(dirname(dir));
@@ -76,7 +84,8 @@ const prepareDirectory = async (cache: string, access: PrivateFileAccess) => {
   if (
     pathToFileURL(canonical).hostname !== "" ||
     !parent.isDirectory() ||
-    (!windows && (parent.uid !== process.geteuid?.() || (parent.mode & 0o022) !== 0)) ||
+    (!windows &&
+      (parent.uid !== process.geteuid?.() || !writeAccessIsPrivate(parent.mode, parent.uid, parent.gid))) ||
     !(await trustedAncestry(dirname(canonical)))
   )
     throw storageError();

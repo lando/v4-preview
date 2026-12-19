@@ -83,7 +83,7 @@ When Git is on your `PATH`, `lando setup` adds missing rules for `.lando.local.y
 
 Setup uses your global `core.excludesFile` if you set one. Otherwise it uses `$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore` when `XDG_CONFIG_HOME` is unset or empty. It leaves your existing rules in place.
 
-Setup continues if Git is missing or Lando can't safely update the file. For example, Lando skips relative paths, symbolic links, and destinations outside your home or XDG config directory. If you keep your ignore file there, add the four filenames above yourself, one per line without a leading slash.
+Setup continues if Git is missing or Lando can't safely update the file. For example, Lando skips relative paths, symbolic links, destinations outside your home or XDG config directory, and files or parent directories writable by a shared group or by others. A group that contains only you, as Ubuntu sets up by default, does not count as shared. If you keep your ignore file in a place Lando skips, add the four filenames above yourself, one per line without a leading slash.
 
 Run `lando doctor --section lando-roots` to [check the rules](../subsystems/doctor-walkthrough.mdx#check-your-global-git-ignore-rules). If you install Git later, run `lando setup` again.
 

@@ -48,6 +48,8 @@ export interface RepairHost {
   readonly platform: string;
   readonly now: () => number;
   readonly homeOf: (uid: number) => string | undefined;
+  /** Whether an entry's write bits reach nobody besides the user, private group included. */
+  readonly writeAccessIsPrivate: (mode: bigint, uid: number, gid: bigint) => boolean;
   readonly lstatSync: (path: string) => fs.BigIntStats;
   readonly fstatSync: (fd: number) => fs.BigIntStats;
   readonly statfsSync: (path: string) => { readonly type: number };
@@ -132,9 +134,14 @@ const pinRoot = (host: RepairHost, root: string, uid: bigint): Pinned | Refusal 
       const previous = parent;
       parent = opened;
       if (previous !== undefined) host.closeSync(previous.fd);
-      const { mode, uid: owner } = opened.stat;
+      const { mode, uid: owner, gid } = opened.stat;
       if (owner !== 0n && owner !== uid) return refused("root-component-foreign-owner");
-      if ((mode & 0o022n) !== 0n && (mode & 0o1000n) === 0n) return refused("root-component-writable");
+      if (
+        (mode & 0o1000n) === 0n &&
+        !host.writeAccessIsPrivate(mode, Number(owner), gid) &&
+        !host.writeAccessIsPrivate(mode, Number(uid), gid)
+      )
+        return refused("root-component-writable");
     }
     if (parent === undefined) return refused("invalid-root");
     const result = parent;

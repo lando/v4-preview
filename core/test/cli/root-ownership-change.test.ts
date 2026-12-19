@@ -80,7 +80,17 @@ const fileSystem = (tree: Record<string, Node>) =>
     writeFile: () => Effect.die("unused"),
   });
 
-const plan = (tree: Record<string, Node>, platform = "linux") =>
+// The fixture's group is shared unless a test says it is the user's private group. The lstat
+// stub gives every node gid = uid, so a root-owned node is writable through root's group.
+const sharedGroupWrite = (mode: number) => (mode & 0o022) === 0;
+const privateGroupWrite = (mode: number, uid: number, gid: number) =>
+  (mode & 0o002) === 0 && ((mode & 0o020) === 0 || gid === uid);
+
+const plan = (
+  tree: Record<string, Node>,
+  platform = "linux",
+  writeAccessIsPrivate: (mode: number, uid: number, gid: number) => boolean = sharedGroupWrite,
+) =>
   Effect.runPromise(
     planRootOwnershipRepair({
       paths,
@@ -90,6 +100,7 @@ const plan = (tree: Record<string, Node>, platform = "linux") =>
       platform,
       home,
       invocation: ["/usr/local/bin/lando"],
+      writeAccessIsPrivate,
     }).pipe(Effect.provideService(FileSystem, fileSystem(tree))),
   );
 
@@ -207,6 +218,7 @@ describe.skipIf(process.platform === "win32")("planning the root-owned files rep
         platform: "linux",
         home,
         invocation: ["/usr/local/bin/lando"],
+        writeAccessIsPrivate: sharedGroupWrite,
       }).pipe(Effect.provideService(FileSystem, fileSystem(baseTree()))),
     );
 
@@ -248,7 +260,7 @@ describe.skipIf(process.platform === "win32")("planning the root-owned files rep
       "linux",
     ],
     [
-      "when the data root is writable by its group",
+      "when the data root is writable by a shared group",
       { ...baseTree(), [data]: { uid: UID, mode: 0o40775, children: ["setup", "runtime"] } },
       "linux",
     ],
@@ -257,6 +269,22 @@ describe.skipIf(process.platform === "win32")("planning the root-owned files rep
 
     expect(proposal).toBeUndefined();
     expect(manual.map(({ path }) => path)).toEqual([`${data}/setup`, cache]);
+  });
+
+  test("offers the repair under 0775 ancestors writable only through the user's private group", async () => {
+    const tree = {
+      ...baseTree(),
+      "/home": { uid: 0, mode: 0o40775, children: ["dev"] },
+      [home]: { uid: UID, mode: 0o40775, children: [".local", ".config", ".cache"] },
+      [`${home}/.local`]: { uid: UID, mode: 0o40775, children: ["share"] },
+      [data]: { uid: UID, mode: 0o40775, children: ["setup", "runtime"] },
+    };
+
+    const { proposal, repairable, manual } = await plan(tree, "linux", privateGroupWrite);
+
+    expect(proposal).toBeDefined();
+    expect(repairable.map(({ path }) => path)).toEqual([`${data}/setup`, cache]);
+    expect(manual).toEqual([]);
   });
 });
 

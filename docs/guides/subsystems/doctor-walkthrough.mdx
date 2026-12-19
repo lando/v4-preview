@@ -160,7 +160,7 @@ If doctor names a host prerequisite, fix it and rerun `lando setup`. If the mana
 
 Run `lando doctor --section lando-roots` from any directory. With Git on your `PATH`, the `git-global-ignore` check warns if your global ignore file no longer covers a [personal Landofile](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git). For example, a later `!.lando.local.*` rule makes both local overrides visible to Git again. Even with `--fix`, doctor leaves the file alone.
 
-Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and file permissions. If you edited the Lando block, review it and add any missing rules yourself.
+Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and permissions: Lando leaves the file alone when it, the config file naming it, or a parent directory is writable by a shared group or by others, so remove that write access (`chmod g-w,o-w`) and run `lando setup` again. A group that contains only you, as Ubuntu sets up by default, does not count as shared. If you edited the Lando block, review it and add any missing rules yourself.
 
 ## Fix Lando files owned by root
 
