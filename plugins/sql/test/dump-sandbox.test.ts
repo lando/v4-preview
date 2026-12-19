@@ -130,11 +130,11 @@ describe("MariaDB sandbox directive stripping", () => {
       await rm(root, { recursive: true, force: true });
     });
 
-    const prepare = (
-      input: Omit<Parameters<typeof prepareImportDump>[0], "stagingDir" | "privateFileAccess" | "appRoot"> & {
-        readonly family: "mysql" | "mariadb";
-      },
-    ) =>
+    const prepare = (input: {
+      readonly file: string;
+      readonly family: "mysql" | "mariadb";
+      readonly stdin?: Stream.Stream<Uint8Array>;
+    }) =>
       Effect.runPromiseExit(
         Effect.scoped(
           prepareImportDump({
@@ -149,7 +149,7 @@ describe("MariaDB sandbox directive stripping", () => {
             Effect.flatMap((prepared) =>
               Effect.promise(async () => ({
                 ...prepared,
-                bytes: new Uint8Array(await readFile(prepared.path)),
+                bytes: Uint8Array.from(await readFile(prepared.path)),
               })),
             ),
           ),
@@ -255,7 +255,7 @@ describe("MariaDB sandbox directive stripping", () => {
       const exit = await prepare({ file: path, family: "mysql" });
       if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
       expect(exit.value.path).toBe(path);
-      expect(exit.value.bytes).toEqual(input);
+      expect(exit.value.bytes).toEqual(Uint8Array.from(input));
     });
   });
 });
