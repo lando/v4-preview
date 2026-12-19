@@ -241,7 +241,7 @@ Each planned step has an effective ID: its authored ID, otherwise its one-based 
 - `conflicts` lists templates that must be absent, judged by their `detect` and by the templates selected in the same run.
 - `checks` is a list of `{ assert, message }` over `project` and answers. A false assertion stops the run with `TemplateRequirementError` and its message before anything is written.
 
-**Instances.** A template applied with `--add`, or through a `template` step, has an instance name: `--name` or the step's `instance`, else a question whose default is the destination basename. The name is the fragment file name and is available to expressions as `instance`, so one template can be applied to a project more than once. A name already in use is a `TemplateConflictError` before anything is written.
+**Instances.** A template applied with `--add` uses `--name` when supplied. Otherwise its instance question defaults to the destination basename. In a nested `template` step, an explicit `instance` takes precedence. Otherwise its instance question defaults to the parent instance if no child `path` is supplied, or to the basename of the child's destination if a child `path` is supplied. A defaulted parent instance may itself be its destination basename. Non-interactive execution uses the applicable default when no name is supplied. The name is the fragment file name and is available to expressions as `instance`, so one template can be applied to a project more than once. If two applied fragments resolve to the same output path, planning fails with `TemplateConflictError` before anything is written. Templates that only write files can share a name when their outputs do not conflict. Instance selection grants no approval.
 
 **Modes.** `target` is checked against the invocation. A new project requires a destination that is missing or empty. `--add` requires `existing` or `either`. A mismatch fails with `TemplateTargetError` naming the flag that selects the other mode.
 
@@ -345,7 +345,7 @@ The snapshot integration must stage ignored paths in Lando’s own write and mer
 | `TemplateTargetError` | Destination or mode does not match `target` |
 | `TemplatePolicyError` | Host code in the Lando part, a refused output path, or an unsafe secret file |
 | `TemplateConsentRequiredError` | Consent or trust missing; carries the trust reasons |
-| `TemplateConflictError` | A path, merge value, or instance name already exists |
+| `TemplateConflictError` | A file or generated fragment path conflicts, or a merge value already exists |
 | `TemplateStepError` | A step failed; carries step `id`, `kind`, observed exit code, and `rolledBack` |
 | `TemplateRunStateError` | An unfinished run blocks this invocation, or the run lock is held |
 

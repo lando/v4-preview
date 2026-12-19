@@ -1,13 +1,17 @@
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import { CORE_VERSION } from "@lando/engine/version";
+import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { validateText } from "@lando/scaffold/prompt-validation";
 import {
   type CompiledTemplateSource,
   type TemplateScopes,
   evaluate,
+  incompatibleLandoVersion,
   invalidManifest,
   manifestAt,
   qualifyTemplateName,
+  requiredTemplateStepId,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -18,12 +22,13 @@ import {
 import { PromptAnswer, PromptChoice, TemplateQuestion } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Schema, Struct } from "effect";
+import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { builtInMeta } from "../built-in-command-meta";
 import { InvalidCliInvocationError } from "../command-input";
 import { LANDO_FLAGS } from "../lando-flags";
 import { parseAnswerFlags, readAnswersFile, resolveInteractivityGate } from "../prompts/answer-flags";
 import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
-import { type LoadedTemplate, TemplateConflictError, TemplateTargetError } from "./files";
+import { type LoadedTemplate, TemplateConflictError, TemplateTargetError, bundledTemplate } from "./files";
 
 const reserved = new Set([
   ...Object.keys(builtInMeta("apps:create").flags ?? {}),
@@ -84,13 +89,18 @@ export const describeQuestions = Effect.fnUntraced(function* <Q extends Template
 export const describeTemplateQuestions = Effect.fnUntraced(function* (template: LoadedTemplate) {
   const { questions, known } = yield* describeQuestions(template.source.questions);
   const mapped = new Map<string, string>();
-  if (template.kind === "local")
-    for (const [id, child] of template.children) {
+  function describeChildren(application: LoadedTemplate, prefix?: string) {
+    if (application.kind !== "local") return;
+    for (const [id, child] of application.children) {
+      const address = qualifyTemplateName(id, prefix);
       const mappings = child.step.answers ?? {};
-      for (const name of Object.keys(mappings)) mapped.set(qualifyTemplateName(name, id), id);
+      for (const name of Object.keys(mappings)) mapped.set(qualifyTemplateName(name, address), address);
       for (const question of child.template.source.questions)
-        if (!Object.hasOwn(mappings, question.name)) questions.push(describeQuestion(question, id));
+        if (!Object.hasOwn(mappings, question.name)) questions.push(describeQuestion(question, address));
+      describeChildren(child.template, address);
     }
+  }
+  describeChildren(template);
   return { questions, known, mapped };
 });
 
@@ -428,6 +438,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
 export interface ResolvedTemplateApplication {
   readonly template: LoadedTemplate;
   readonly prefix?: string;
+  readonly outputPrefix?: string;
   readonly scopes: TemplateScopes | undefined;
 }
 
@@ -439,45 +450,119 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   const scopes = yield* resolvePrompts(template.source, base, input);
   const answers = { ...scopes.answers };
   const children = new Map<string, ResolvedTemplateApplication>();
-  const instances = new Set<string>();
-  if (template.kind === "local")
-    for (const [id, child] of template.children) {
+  const pending: ResolvedTemplateApplication[] = [{ template, scopes }];
+  for (const parent of pending) {
+    if (parent.template.kind !== "local") continue;
+    for (const [id, child] of parent.template.children) {
+      const address = qualifyTemplateName(id, parent.prefix);
       const source = child.template.source;
-      if (!(yield* enabled(child.step.when, scopes, `Step ${id}`))) {
+      const required =
+        parent.template.source.requires?.templates?.some(
+          (locator, index) =>
+            locator === child.step.template && id === requiredTemplateStepId(locator, index),
+        ) === true;
+      const parentScopes = parent.scopes;
+      const detected =
+        parentScopes !== undefined &&
+        required &&
+        source.detect !== undefined &&
+        (yield* enabled(source.detect, parentScopes, `detect ${source.id}`));
+      if (
+        parentScopes === undefined ||
+        detected ||
+        !(yield* enabled(child.step.when, parentScopes, `Step ${address}`))
+      ) {
         for (const question of source.questions) {
-          const address = qualifyTemplateName(question.name, id);
-          if (Object.hasOwn(input.explicit, address)) yield* ignoredAnswer(address);
+          const questionAddress = qualifyTemplateName(question.name, address);
+          if (Object.hasOwn(input.explicit, questionAddress)) yield* ignoredAnswer(questionAddress);
         }
-        children.set(id, { template: child.template, prefix: id, scopes: undefined });
+        const inactive = { template: child.template, prefix: address, scopes: undefined };
+        children.set(address, inactive);
+        pending.push(inactive);
         continue;
       }
-      if (source.target === "existing")
+      if (source.requires?.lando && !satisfiesRange(CORE_VERSION, source.requires.lando))
+        return yield* incompatibleLandoVersion(source.requires.lando, CORE_VERSION);
+      if (base.mode === "new" ? source.target === "existing" : source.target === "new")
         return yield* new TemplateTargetError({
-          message: `Step ${id}: the template does not support new projects.`,
-          remediation: "Choose a bundled template with target: new or either.",
+          message: `Step ${address}: the template does not support this project mode.`,
+          remediation: "Choose a template whose target matches this invocation.",
         });
-      const instance = child.step.instance ?? base.instance;
-      if (instances.has(instance))
-        return yield* new TemplateConflictError({
-          path: base.destination.path,
-          message: `Step ${id} uses a template instance name already in use.`,
-          remediation: `Set a distinct instance on template step ${id}.`,
-        });
-      instances.add(instance);
+      const path = child.step.path;
+      if (path !== undefined && !path.split("/").every(isSafePathSegment))
+        return yield* invalidManifest(`Step ${address}: path must stay within the project.`);
+      const outputPrefix = [parent.outputPrefix, path].filter(Boolean).join("/") || undefined;
+      const destination =
+        path === undefined
+          ? parentScopes.destination
+          : {
+              name: basename(path),
+              path: resolve(parentScopes.destination.path, path),
+            };
+      const interaction = yield* InteractionService;
+      const suggested = path === undefined ? parentScopes.instance : destination.name;
+      const instance =
+        child.step.instance ??
+        (input.mode !== "non-interactive" && !input.yes && (yield* interaction.isInteractive)
+          ? yield* interaction.prompt({
+              name: `${address}.instance`,
+              type: "text",
+              message: `Name the instance for template step ${address}`,
+              default: suggested,
+              validate: { pattern: "^[a-z][a-z0-9-]{0,62}$", message: "Use lowercase kebab-case." },
+            })
+          : suggested);
+      if (typeof instance !== "string")
+        return yield* invalidManifest(`Step ${address}: expected a template instance name.`);
       const local = yield* resolvePrompts(
         source,
         {
           ...base,
           instance,
+          destination,
           template: { id: source.id, version: source.version },
         },
         input,
-        id,
-        { answers: child.step.answers ?? {}, parentScopes: scopes },
+        address,
+        { answers: child.step.answers ?? {}, parentScopes },
       );
-      children.set(id, { template: child.template, prefix: id, scopes: local });
+      const application = {
+        template: child.template,
+        prefix: address,
+        scopes: local,
+        ...(outputPrefix === undefined ? {} : { outputPrefix }),
+      };
+      children.set(address, application);
+      pending.push(application);
       for (const [name, answer] of Object.entries(local.answers))
-        answers[qualifyTemplateName(name, id)] = answer;
+        answers[qualifyTemplateName(name, address)] = answer;
     }
+  }
+  const selected = [
+    template,
+    ...[...children.values()].flatMap((child) => (child.scopes === undefined ? [] : [child.template])),
+  ];
+  for (const application of selected) {
+    for (const incompatible of application.source.conflicts ?? []) {
+      const conflictSource =
+        application.kind === "local"
+          ? application.conflicts?.get(incompatible)
+          : yield* bundledTemplate(incompatible);
+      if (conflictSource === undefined)
+        return yield* invalidManifest(`No template is named ${incompatible} in conflicts.`);
+      const found = selected.some((candidate) =>
+        conflictSource.kind === "local"
+          ? candidate.kind === "local" && candidate.root === conflictSource.root
+          : candidate.kind === "bundled" && candidate.source.id === conflictSource.source.id,
+      );
+      const detection = conflictSource.source.detect;
+      if (found || (detection !== undefined && (yield* enabled(detection, scopes, `detect ${incompatible}`))))
+        return yield* new TemplateConflictError({
+          path: base.destination.path,
+          message: `Template ${application.source.id} conflicts with ${incompatible}.`,
+          remediation: "Choose templates that can be applied to the same project.",
+        });
+    }
+  }
   return { root: { template, scopes }, children, answers };
 });

@@ -285,6 +285,46 @@ expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "site", "READM
 
 Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando reports `TemplateConflictError`. Choose another destination to keep the existing files.
 
+## Create an API from a recipe
+
+Save this as `api-starter/template.yml` where you keep your templates. The framework answer goes to the bundled `node-api` recipe. The recipe initializes the Landofile with its usual recipe identity and options.
+
+```yaml nolint fixture="api-composition/api-starter/template.yml"
+id: api-starter
+title: API starter
+description: Create a Node API with a framework of your choice.
+version: 1.0.0
+questions:
+  - name: framework
+    type: select
+    message: API framework
+    choices: [fastify, hono]
+    default: fastify
+lando:
+  recipe: node-api
+  options:
+    framework: "{{ answers.framework }}"
+    database: none
+  fragment:
+    agentEnv: false
+```
+
+From the directory containing the starter, preview the recipe, then create the project. Lando writes the selected recipe files and adds the template fragment to the new Landofile.
+
+  <Scenario id="recipe-backed-api" render>
+    <Step name="preview-recipe">
+      <UseFixture name="api-composition" />
+      <Run command="lando create ./api-starter news-api --framework=fastify --yes --dry-run" />
+    </Step>
+    <Step name="apply-recipe">
+      <Run command="lando create ./api-starter news-api --framework=fastify --yes" />
+      <Verify file="api-composition/news-api/.lando.yml" expect={{ regex: "recipeId: node-api" }} />
+      <Verify file="api-composition/news-api/.lando.yml" expect={{ regex: "framework: fastify" }} />
+      <Verify file="api-composition/news-api/.lando.yml" expect={{ regex: "[.]lando/news-api[.]yml" }} />
+      <Verify file="api-composition/news-api/.lando/news-api.yml" expect={{ regex: "agentEnv: false" }} />
+    </Step>
+  </Scenario>
+
 ## Add files to a bundled template
 
 To add files to the bundled `drupal-module` template, create `team-module/template.yml`. The `plugin` template needs the authoring kit bundled with Lando and cannot be used as a parent.
@@ -455,7 +495,7 @@ The `--project` flag sets the site title. Use `--answer module.project=site_news
 
 To reuse those answers, save `{"project":"News","module.project":"site_news"}` in `answers.json` beside `starter`. Then run `lando create ./starter news-site --answers answers.json` and check that `news-site/site_news.info.yml` contains `name: 'site_news'`.
 
-Only local templates without `extends` can apply bundled templates. Give each step a unique ID. To run a second application, set a distinct `instance`, such as `instance: sidebar`; its answer address still uses the step ID. All files share the destination, so use names that produce different output paths.
+A local template can apply a bundled template or another local template inside its directory. Give each step that exposes questions a unique ID. Use different output paths when applying a template more than once. If each application generates a fragment, give each a distinct `instance`, such as `instance: sidebar`. Answer addresses use the step ID. Set `path` on a step to place its files in a separate directory within the project.
 
 ## Derive a bundled template's answers from the parent
 
@@ -491,7 +531,7 @@ requires:
   lando: ">=4.1 <5"
 ```
 
-Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. Git templates and templates that use `extends` don't accept a `requires` block.
+Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. A local child template inherits its parent's requirement unless it declares a new one. The files-only Git workflow doesn't accept `requires`.
 
 ## Read the destination, not the template directory
 

@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
+import { describeLandoExposures } from "../../src/cli/templates/lando-part";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -41,11 +42,13 @@ async function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
     LANDO_USER_DATA_ROOT: dataRoot,
     ...extraEnv,
   };
-  const run = async (exit: number, command: string, template: string, ...args: string[]) => {
-    const result = await runCaptured([...cli, command, template, ...args, "--format=json"], root, env);
+  const invoke = async (cwd: string, exit: number, command: string, template: string, ...args: string[]) => {
+    const result = await runCaptured([...cli, command, template, ...args, "--format=json"], cwd, env);
     expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
     return JSON.parse(result.stdout);
   };
+  const run = (exit: number, command: string, template: string, ...args: string[]) =>
+    invoke(root, exit, command, template, ...args);
   return {
     destination,
     dataRoot,
@@ -69,6 +72,7 @@ ${text}`,
     },
     run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
     runFor: run,
+    runFromApp: (exit: number, ...args: string[]) => invoke(destination, exit, "create", starter, ...args),
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
   };
 }
@@ -418,7 +422,10 @@ steps:
 `);
     await site.file("README.md.tmpl", "# {{ answers.project }}\n");
     const described = await site.run(0, "templates:describe");
-    expect(described.result.extends).toBe("drupal-module");
+    expect(described.result).toMatchObject({ extends: "drupal-module", extendsSource: "bundled" });
+    const bundledText = await runCaptured([...cli, "templates:describe", "./starter"], site.root, site.env);
+    expect(bundledText.exitCode, bundledText.stderr).toBe(0);
+    expect(bundledText.stdout).toContain("Extends bundled template: drupal-module");
     expect(described.result.questions).toEqual([
       expect.objectContaining({ name: "project", flag: "project" }),
     ]);
@@ -503,7 +510,7 @@ steps:
     ["before: site-files\n    after: site-files", "not both"],
     ["before: missing", 'Available parent anchors: "site-files".'],
     ["after: '2'", "explicitly named parent step"],
-    ["before: site-files\n    id: site-files", "must be unique"],
+    ["before: site-files\n    id: site-files", "cannot anchor to itself"],
     ["before: site-files\n    id: '3'", "must be unique"],
   ])(
     "rejects local placement %j without creating the destination",
@@ -518,6 +525,56 @@ steps:
     },
     60_000,
   );
+
+  test("keeps placement attached to a relocated parent step and refuses a cycle", async () => {
+    await using site = await fixture();
+    const parent = join(site.root, "starter", "parent");
+    await mkdir(parent);
+    await writeFile(
+      join(parent, "template.yml"),
+      `id: parent
+title: Parent
+description: Named steps for placement
+version: 1.0.0
+steps:
+  - id: first
+    message: First
+  - id: middle
+    message: Middle
+  - id: last
+    message: Last
+`,
+    );
+    const child = `extends: ./parent
+steps:
+  - id: first
+    message: Relocated first
+    after: last
+  - id: follower
+    message: Follow first
+    after: first
+`;
+    await site.manifest(child);
+    const args = ["create", "site-news", "--yes", "--dry-run"] as const;
+    const preview = await site.run(0, ...args);
+    expect(preview.result.steps.map(({ id }: { id: string }) => id)).toEqual([
+      "middle",
+      "last",
+      "first",
+      "follower",
+      "5",
+    ]);
+    await site.manifest(`${child}  - id: last
+    message: Relocated last
+    after: first
+`);
+    const refused = await site.run(1, ...args);
+    expect(refused.error).toMatchObject({
+      _tag: "TemplateManifestError",
+      message: expect.stringContaining("cycle"),
+    });
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 
   test("refuses a standalone local placement without writing", async () => {
     await using site = await fixture();
@@ -549,31 +606,13 @@ steps:
 
   test.each([
     ["plugin child", "steps:\n  - id: add-plugin\n    template: plugin", "must be created directly"],
-    ["missing parent", "extends: no-such-bundled-template", "No bundled parent template is named"],
-    ["local parent", "extends: ./other", "Expected one bundled template ID"],
+    ["missing parent", "extends: no-such-bundled-template", "No parent template is named"],
+    ["missing local parent", "extends: ./other", "Missing template.yml"],
     ["multiple parents", "extends: [drupal-module, another]", "extends:"],
-    ["omitted file step", "extends: drupal-module\nsteps:\n  - message: Ready", "explicit files step"],
     [
       "placement",
       "extends: drupal-module\nsteps:\n  - files: {}\n    before: scaffold",
-      "The bundled parent has no explicitly named steps.",
-    ],
-    ["override", "extends: drupal-module\nquestions: []\nsteps:\n  - files: {}", "Remove child questions"],
-    ["checks", "extends: drupal-module\nchecks: []\nsteps:\n  - files: {}", "Remove child checks"],
-    [
-      "requires",
-      "extends: drupal-module\nrequires:\n  lando: '^4'\nsteps:\n  - files: {}",
-      "Remove child requires",
-    ],
-    [
-      "merge",
-      "extends: drupal-module\nmerges:\n  - path: package.json\n    format: json\n    set: {}\nsteps:\n  - files: {}",
-      "Remove child merges",
-    ],
-    [
-      "replacement",
-      "extends: drupal-module\nrules:\n  - match: '*.yml*'\n    replace: true\nsteps:\n  - files: {}",
-      "Remove child rules",
+      "The parent has no explicitly named steps.",
     ],
   ])(
     "rejects %s in local inheritance without writing",
@@ -775,7 +814,7 @@ steps:
     60_000,
   );
 
-  test("checks the destination before questions and refuses add even for an empty directory", async () => {
+  test("refuses --add before questions and preserves occupied destinations", async () => {
     await using site = await fixture();
     await site.manifest(`target: either
 questions:
@@ -784,10 +823,10 @@ questions:
     message: Required?
 `);
     await site.file("README", "new");
-    expect((await site.run(1, "templates:validate", "site-news", "--add", "--yes")).error._tag).toBe(
+    expect((await site.run(1, "templates:validate", "../outside", "--add", "--yes")).error._tag).toBe(
       "TemplateTargetError",
     );
-    expect((await site.run(1, "create", "site-news", "--add", "--yes")).error._tag).toBe(
+    expect((await site.run(1, "create", "../outside", "--add", "--yes")).error._tag).toBe(
       "TemplateTargetError",
     );
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
@@ -798,6 +837,10 @@ questions:
     const file = join(site.destination, "package.json");
     const original = '{"externalId":9007199254740993}';
     await writeFile(file, original);
+    for (const flags of [[], ["--dry-run"]]) {
+      const denied = await site.run(1, "create", "site-news", "--add", "--yes", ...flags);
+      expect(denied.error._tag).toBe("TemplateTargetError");
+    }
     for (const command of ["templates:validate", "create"]) {
       expect((await site.run(1, command, "site-news", "--yes")).error._tag).toBe("TemplateConflictError");
     }
@@ -1010,6 +1053,10 @@ checks:
       { assert: "{{ answers.enabled }}", message: "Enable {{ answers.enabled }} to continue." },
       { assert: "{{ ne(answers.enabled, false) }}", message: "This failure is reported only if reached." },
     ]);
+    for (const flags of [[], ["--dry-run"]]) {
+      const denied = await site.run(1, "create", "site-news", "--add", "--yes", ...flags);
+      expect(denied.error._tag).toBe("TemplateTargetError");
+    }
     for (const command of ["templates:validate", "create"]) {
       const body = await site.run(1, command, "site-news", "--yes");
       expect(body.error).toMatchObject({
@@ -1368,3 +1415,662 @@ test
   },
   30_000,
 );
+
+test("wraps a bundled API recipe and publishes the previewed fragment", async () => {
+  await using site = await fixture();
+  await site.manifest(`questions:
+  - name: framework
+    type: select
+    message: Framework for this API
+    choices:
+      - fastify
+      - hono
+    default: fastify
+lando:
+  recipe: node-api
+  options:
+    framework: "{{ answers.framework }}"
+    database: none
+  fragment:
+    agentEnv: false
+    tooling:
+      site-info:
+        service: api
+        cmds:
+          - "node --version"
+`);
+  const defaults = await site.run(0, "create", site.destination, "--dry-run", "--yes");
+  const mapped = ["--yes", "--framework=hono"];
+  const planned = await site.run(0, "create", site.destination, "--dry-run", ...mapped);
+  expect(planned.result.files).not.toEqual(defaults.result.files);
+  await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  const applied = await site.run(0, "create", site.destination, ...mapped);
+  expect(applied.result.files).toEqual(planned.result.files);
+  for (const file of applied.result.files) {
+    expect(sha256Hex(await readFile(join(site.destination, file.path)))).toBe(file.digest);
+  }
+  const root = join(site.destination, ".lando.yml");
+  const before = await readFile(root, "utf8");
+  expect(before).toContain("recipeId: node-api");
+  expect(before).toContain("framework: hono");
+  expect(before).toContain("database: none");
+  expect(before).toContain(".lando/site-news.yml");
+  expect(await readFile(join(site.destination, ".lando/site-news.yml"), "utf8")).toContain("node --version");
+  const merged = await runCaptured(
+    [...cli, "app:config", "get", "tooling", "--source=merged"],
+    site.destination,
+    site.env,
+  );
+  expect(merged.exitCode, merged.stderr).toBe(0);
+  expect(merged.stdout).toContain("site-info");
+}, 60_000);
+
+test("generates a minimal root for a fragment-only create", async () => {
+  await using site = await fixture();
+  await site.manifest(`target: either
+lando:
+  fragment:
+    agentEnv: false
+`);
+  const result = await site.run(0, "create", site.destination, "--name", "policy-one", "--yes");
+  expect(result.result.fragments).toEqual([
+    { path: ".lando/policy-one.yml", root: ".lando.yml", included: true },
+  ]);
+  expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando.yml"), "utf8"))).toEqual({
+    name: "policy-one",
+    runtime: 4,
+    includes: [".lando/policy-one.yml"],
+  });
+  expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando/policy-one.yml"), "utf8"))).toEqual({
+    agentEnv: false,
+  });
+}, 60_000);
+
+test("refuses declarative exposure for both preview and create without writing", async () => {
+  await using site = await fixture();
+  await site.manifest(`lando:
+  fragment:
+    services:
+      api:
+        type: node:lts
+        volumes:
+          - "/fixture-only/outside:/example"
+`);
+  for (const flags of [[], ["--dry-run"]]) {
+    const denied = await site.run(1, "create", site.destination, "--yes", ...flags);
+    expect(denied.error).toMatchObject({
+      _tag: "TemplatePolicyError",
+      hostExposures: [expect.stringContaining("services.<redacted>")],
+    });
+    expect(JSON.stringify(denied.error)).not.toContain("/fixture-only/outside");
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+}, 60_000);
+
+test("redacts authored sandbox keys in exposure descriptions", () => {
+  const path = ["agent", "sandboxes", "sandbox-key-sentinel"];
+  expect(
+    describeLandoExposures([
+      {
+        kind: "agent-sandbox",
+        status: "declared",
+        path,
+        source: { file: ".lando.yml", layer: "canonical", path },
+      },
+    ]),
+  ).toEqual(["agent-sandbox: agent.sandboxes.<redacted>"]);
+});
+
+test("matches selected conflicts by resolved source rather than a shared manifest ID", async () => {
+  await using site = await fixture();
+  const starter = join(site.root, "starter");
+  for (const directory of ["first", "second"]) {
+    const child = join(starter, directory);
+    await mkdir(child);
+    await writeFile(
+      join(child, "template.yml"),
+      "id: shared\ntitle: Fixture\ndescription: Local template with a shared ID\nversion: 1.0.0\n",
+    );
+  }
+  const declaration = `conflicts:
+  - ./first
+steps:
+  - id: selected
+    template: ./second
+`;
+  await site.manifest(declaration);
+  const args = ["create", site.destination, "--yes", "--dry-run"] as const;
+  const preview = await site.run(0, ...args);
+  expect(preview.result.steps).toContainEqual({ id: "selected", kind: "template", status: "planned" });
+
+  await site.manifest(declaration.replace("template: ./second", "template: ./first/../first"));
+  const refused = await site.run(1, ...args);
+  expect(refused.error).toMatchObject({
+    _tag: "TemplateConflictError",
+    message: expect.stringContaining("./first"),
+  });
+  await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("rejects host tooling and mixed fragment scopes before writing", async () => {
+  await using site = await fixture();
+  await site.manifest(`lando:
+  fragment:
+    tooling:
+      forbidden:
+        service: ":host"
+        cmds:
+          - "echo fixture"
+`);
+  const host = await site.run(1, "create", site.destination);
+  expect(host.error._tag).toBe("TemplatePolicyError");
+  await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  await site.manifest(`lando:
+  fragment:
+    services:
+      api:
+        environment:
+          LABEL: "{{ concat(instance, env.LABEL) }}"
+`);
+  const mixed = await site.run(1, "create", site.destination);
+  expect(mixed.error._tag).toBe("TemplateManifestError");
+  await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
+
+test.skipIf(process.platform !== "linux")(
+  "applies a local dependency first and reports nested instance output in the parent run",
+  async () => {
+    await using site = await fixture();
+    const starter = join(site.root, "starter");
+    await rm(join(starter, "files"), { recursive: true });
+    const dependency = join(starter, "base");
+    const feature = join(starter, "feature");
+    const manifest = (id: string, suffix: string) =>
+      `id: ${id}\ntitle: ${id}\ndescription: A template used by the starter\nversion: 1.0.0\n${suffix}`;
+    await mkdir(join(dependency, "files"), { recursive: true });
+    await mkdir(join(feature, "files"), { recursive: true });
+    await writeFile(
+      join(dependency, "template.yml"),
+      manifest(
+        "base",
+        `target: either
+detect: '{{ fs.exists("package.json") }}'
+`,
+      ),
+    );
+    await writeFile(join(dependency, "files/package.json"), '{"private": true}\n');
+    await writeFile(
+      join(feature, "template.yml"),
+      manifest(
+        "feature",
+        `questions:
+  - name: badge
+    type: text
+    message: Feature badge
+`,
+      ),
+    );
+    await writeFile(join(feature, "files/badge.txt.tmpl"), "{{ answers.badge }} for {{ instance }}");
+    await site.manifest(`requires:
+  templates:
+    - ./base
+steps:
+  - id: docs
+    template: ./feature
+    path: docs
+    instance: api-docs
+    answers:
+      badge: API
+`);
+    const result = await site.run(0, "create", site.destination, "--yes");
+    expect(result.result.steps.map(({ id }: { id: string }) => id)).toEqual([
+      "require-1",
+      "require-1.1",
+      "docs",
+      "docs.1",
+    ]);
+    expect(await readFile(join(site.destination, "docs/badge.txt"), "utf8")).toBe("API for api-docs");
+
+    await site.manifest(`requires:
+  templates:
+    - ./base
+conflicts:
+  - ./base
+`);
+    const other = join(site.root, "new-project");
+    const selected = await site.run(1, "create", other, "--yes");
+    expect(selected.error._tag).toBe("TemplateConflictError");
+    await expect(lstat(other)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await site.manifest(`conflicts:
+  - ./base
+steps:
+  - id: optional-base
+    template: ./base
+    when: "{{ false }}"
+`);
+    const inactive = await site.run(0, "create", other, "--yes");
+    expect(inactive.result.steps[0]).toMatchObject({ id: "optional-base", status: "skipped" });
+    await expect(lstat(join(other, "package.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  },
+  90_000,
+);
+
+test("a missing plugin has an install command in non-interactive mode", async () => {
+  await using site = await fixture();
+  await site.manifest(`requires:
+  plugins:
+    - "@fixture/missing"
+`);
+  await site.file("README", "Do not write until the requirement is met.");
+  const result = await site.run(1, "create", site.destination, "--yes");
+  expect(result.error).toMatchObject({
+    _tag: "TemplateRequirementError",
+    remediation: "Run lando plugin:add @fixture/missing and retry.",
+  });
+  await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
+
+test("inherits, scopes, and overrides nested instance names independently of the root folder", async () => {
+  await using site = await fixture();
+  const child = join(site.root, "starter/child");
+  await mkdir(join(child, "files"), { recursive: true });
+  await writeFile(
+    join(child, "template.yml"),
+    `id: child
+title: Child
+description: Nested instance fixture
+version: 1.0.0
+lando:
+  fragment:
+    agentEnv: false
+`,
+  );
+  await writeFile(join(child, "files/instance.txt.tmpl"), "{{ instance }}\n");
+  await site.manifest(`steps:
+  - id: same
+    template: ./child
+  - id: scoped
+    template: ./child
+    path: docs/path-default
+  - id: explicit
+    template: ./child
+    path: extras
+    instance: chosen-child
+`);
+  const applied = await site.run(0, "create", site.destination, "--name", "chosen-parent", "--yes");
+  expect(applied.result.instance).toBe("chosen-parent");
+  const expected = [
+    ["instance.txt", "chosen-parent"],
+    ["docs/path-default/instance.txt", "path-default"],
+    ["extras/instance.txt", "chosen-child"],
+  ] as const;
+  expect(applied.result.fragments).toEqual(
+    expected.map(([, name]) => ({ path: `.lando/${name}.yml`, root: ".lando.yml", included: true })),
+  );
+  for (const [file, name] of expected) {
+    expect(await readFile(join(site.destination, file), "utf8")).toBe(`${name}\n`);
+    expect(await readFile(join(site.destination, ".lando", `${name}.yml`), "utf8")).toBe("agentEnv: false\n");
+  }
+  const root = await readFile(join(site.destination, ".lando.yml"), "utf8");
+  expect(root).toContain("name: chosen-parent");
+  for (const [, name] of expected)
+    expect(root.match(new RegExp(`\\.lando/${name}\\.yml`, "g"))).toHaveLength(1);
+}, 60_000);
+
+test("shares a default instance through files-only steps and refuses colliding fragment paths", async () => {
+  await using site = await fixture();
+  const wrapper = join(site.root, "starter/wrapper");
+  const child = join(wrapper, "child");
+  await mkdir(join(child, "files"), { recursive: true });
+  await writeFile(
+    join(wrapper, "template.yml"),
+    `id: wrapper
+title: Wrapper
+description: Apply a local child in this destination.
+version: 1.0.0
+steps:
+  - id: child
+    template: ./child
+`,
+  );
+  const childManifest = `id: child
+title: Child
+description: Write the inherited instance.
+version: 1.0.0
+`;
+  await writeFile(join(child, "template.yml"), childManifest);
+  await writeFile(join(child, "files/instance.txt.tmpl"), "{{ instance }}");
+  await site.manifest(`lando:
+  fragment:
+    agentEnv: false
+steps:
+  - lando: true
+  - id: wrapper
+    template: ./wrapper
+`);
+  const applied = await site.run(0, "create", site.destination, "--name", "shared", "--yes");
+  expect(await readFile(join(site.destination, "instance.txt"), "utf8")).toBe("shared");
+  expect(applied.result.fragments).toEqual([
+    { path: ".lando/shared.yml", root: ".lando.yml", included: true },
+  ]);
+
+  await writeFile(
+    join(child, "template.yml"),
+    `${childManifest}
+lando:
+  fragment:
+    agentEnv: false
+`,
+  );
+  const other = join(site.root, "fragment-conflict");
+  const collision = await site.run(1, "create", other, "--name", "shared", "--yes");
+  expect(collision.error).toMatchObject({ _tag: "TemplateConflictError", path: ".lando/shared.yml" });
+  await expect(lstat(other)).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
+
+test("resolves requirement identity before rejecting self or cyclic local dependencies", async () => {
+  await using site = await fixture();
+  const manifest = (id: string, dependency: string) => `id: ${id}
+title: Requirement fixture
+description: Check resolved requirement identity.
+version: 1.0.0
+requires:
+  templates:
+    - ${dependency}
+`;
+  const starter = join(site.root, "starter");
+  const rootManifest = join(starter, "template.yml");
+  await writeFile(rootManifest, manifest("drupal-module", "drupal-module"));
+  const created = await site.run(0, "create", site.destination, "--yes");
+  expect(created.result.steps[0]).toMatchObject({ id: "require-drupal-module", status: "completed" });
+  expect(await readFile(join(site.destination, "site_news.info.yml"), "utf8")).toContain("type: module");
+
+  await mkdir(join(starter, "dependency"));
+  await writeFile(join(starter, "dependency/template.yml"), manifest("dependency", "../"));
+  const other = join(site.root, "requirement-conflict");
+  for (const dependency of ["./dependency/..", "./dependency"]) {
+    await writeFile(rootManifest, manifest("drupal-module", dependency));
+    const refused = await site.run(1, "create", other, "--yes");
+    expect(refused.error).toMatchObject({
+      _tag: "TemplateManifestError",
+      message: expect.stringContaining("applications cannot form a cycle"),
+    });
+    await expect(lstat(other)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+}, 60_000);
+
+test("composes local ancestors, replaces declarations by name, and drops inherited entries", async () => {
+  await using site = await fixture();
+  const middle = join(site.root, "starter/middle");
+  const base = join(middle, "base");
+  await mkdir(join(base, "files"), { recursive: true });
+  await writeFile(
+    join(base, "template.yml"),
+    `id: base
+title: Base
+description: Base template
+version: 1.0.0
+questions:
+  - name: title
+    type: text
+    message: Site title
+    default: Original
+  - name: obsolete
+    type: confirm
+    message: Old setting
+    default: false
+values:
+  label: "{{ answers.title }}"
+rules:
+  - match: '*.tmpl'
+    render: false
+merges:
+  - path: config.json
+    format: json
+    set:
+      value: original
+steps:
+  - id: base-files
+    files: {}
+  - id: ready
+    message: Original message
+`,
+  );
+  await writeFile(join(base, "files/base.txt.tmpl"), "{{ values.label }}");
+  await writeFile(
+    join(middle, "template.yml"),
+    `id: middle
+title: Middle
+description: Refine the base
+version: 1.0.0
+extends: ./base
+questions:
+  - name: obsolete
+    drop: true
+`,
+  );
+  await site.manifest(`extends: ./middle
+questions:
+  - name: title
+    type: text
+    message: Team title
+    default: Team
+rules:
+  - match: '*.tmpl'
+    drop: true
+merges:
+  - path: config.json
+    format: json
+    set:
+      value: updated
+steps:
+  - id: own
+    after: base-files
+    files: {}
+  - id: ready
+    message: Updated message
+`);
+  await site.file("team.txt.tmpl", "{{ answers.title }}");
+  const described = await site.run(0, "create", "--describe");
+  expect(described.result).toMatchObject({ extends: "middle", extendsSource: "local" });
+  const localText = await runCaptured([...cli, "create", "./starter", "--describe"], site.root, site.env);
+  expect(localText.exitCode, localText.stderr).toBe(0);
+  expect(localText.stdout).toContain("Extends local template: middle");
+  expect(described.result.questions.map(({ name }: { name: string }) => name)).toEqual(["title"]);
+  const applied = await site.run(0, "create", site.destination, "--yes");
+  expect(applied.result.steps.map(({ id }: { id: string }) => id)).toEqual(["base-files", "own", "ready"]);
+  expect(applied.result.messages).toEqual(["Updated message"]);
+  expect(await readFile(join(site.destination, "base.txt"), "utf8")).toBe("Team");
+  expect(await readFile(join(site.destination, "team.txt"), "utf8")).toBe("Team");
+  expect(await Bun.file(join(site.destination, "config.json")).json()).toEqual({ value: "updated" });
+}, 90_000);
+
+test("prepares a Landofile from an inline recipe", async () => {
+  await using site = await fixture();
+  await site.manifest(`lando:
+  recipe:
+    id: inline-api
+    title: Inline API
+    description: Define a small Node service.
+    version: 1.0.0
+    config:
+      runtime: 4
+      services:
+        api:
+          type: node:lts
+`);
+  const created = await site.run(0, "create", site.destination, "--yes");
+  expect(created.result.files.map(({ path }: { path: string }) => path)).toEqual([".lando.yml"]);
+  const root = join(site.destination, ".lando.yml");
+  const recipe = await readFile(root, "utf8");
+  expect(recipe).toContain("id: inline-api");
+  expect(recipe).toContain("type: node:lts");
+}, 60_000);
+
+test("replaces inherited recipe questions while preparing a Rails template", async () => {
+  await using site = await fixture();
+  const parent = join(site.root, "starter", "base");
+  await mkdir(parent);
+  const parentManifest = `id: base-api
+title: Base API
+description: Base with a different recipe
+version: 1.0.0
+questions:
+  - name: label
+    type: text
+    message: Project label
+    default: Fixture
+lando:
+  recipe: node-api
+`;
+  await writeFile(join(parent, "template.yml"), parentManifest);
+  const declaration = `extends: ./base
+target: either
+questions:
+  - name: storage
+    type: select
+    message: Rails storage
+    choices: [postgres, sqlite]
+    default: postgres
+lando:
+  recipe: rails
+  options:
+    database: "{{ answers.storage }}"
+  fragment:
+    agentEnv: false
+`;
+  await site.manifest(declaration);
+  const description = await site.run(0, "templates:describe");
+  expect(description.result.questions.map(({ name }: { name: string }) => name)).toEqual([
+    "label",
+    "storage",
+  ]);
+  const args = ["create", site.destination, "--name", "rails-demo", "--storage=sqlite", "--yes"] as const;
+  const preview = await site.run(0, ...args, "--dry-run");
+  await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  const created = await site.run(0, ...args);
+  expect(created.result.files).toEqual(preview.result.files);
+  expect(created.result.started).toBe(false);
+  const root = join(site.destination, ".lando.yml");
+  const before = await readFile(root, "utf8");
+  expect(before).toContain("recipeId: rails");
+  expect(before).toContain("database: sqlite");
+  expect(before).toContain("storage/development.sqlite3");
+  const untouched = join(site.root, "untouched");
+  await site.manifest(`extends: ./base
+questions:
+  - name: framework
+    type: text
+    message: Must map inherited recipe options explicitly
+`);
+  const inheritedConflict = await site.run(1, "create", untouched, "--yes", "--dry-run");
+  expect(inheritedConflict.error).toMatchObject({
+    _tag: "TemplateManifestError",
+    message: expect.stringContaining("question framework conflicts"),
+  });
+  await writeFile(
+    join(parent, "template.yml"),
+    `${parentManifest.replace("name: label", "name: database")}  options:\n    database: none\n`,
+  );
+  await site.runFor(0, "templates:describe", "./starter/base");
+  const unmapped = declaration.replace('  options:\n    database: "{{ answers.storage }}"\n', "");
+  await site.manifest(unmapped);
+  const replacementConflict = await site.run(1, "create", untouched, "--yes", "--dry-run");
+  expect(replacementConflict.error).toMatchObject({
+    _tag: "TemplateManifestError",
+    message: expect.stringContaining("question database conflicts"),
+  });
+  await site.manifest(unmapped.replace("questions:\n", "questions:\n  - name: database\n    drop: true\n"));
+  const dropped = await site.run(0, "templates:describe");
+  expect(dropped.result.questions.find(({ name }: { name: string }) => name === "database")).toMatchObject({
+    choices: ["postgres", "sqlite"],
+  });
+  await expect(lstat(untouched)).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
+
+test("keeps a required fragment while preparing the inherited starter recipe", async () => {
+  await using site = await fixture();
+  const base = join(site.root, "starter/base");
+  const addon = join(base, "addon");
+  await mkdir(addon, { recursive: true });
+  await site.manifest("extends: ./base\n");
+  await writeFile(
+    join(base, "template.yml"),
+    `id: base
+title: Base API
+description: Node API using an explicit addon.
+version: 1.0.0
+requires:
+  templates:
+    - ./addon
+lando:
+  recipe: node-api
+  options:
+    database: none
+`,
+  );
+  await writeFile(
+    join(addon, "template.yml"),
+    `id: addon
+title: Addon
+description: Add provider-free configuration.
+version: 1.0.0
+lando:
+  fragment:
+    agentEnv: false
+`,
+  );
+  await site.run(0, "create", site.destination, "--yes");
+  const root = await readFile(join(site.destination, ".lando.yml"), "utf8");
+  expect(root).toContain("recipeId: node-api");
+  expect(root).toContain(".lando/require-1.yml");
+  expect(await readFile(join(site.destination, ".lando/require-1.yml"), "utf8")).toContain("agentEnv: false");
+}, 60_000);
+
+test("ordinary file steps cannot replace a generated Lando fragment", async () => {
+  await using site = await fixture();
+  await site.manifest(`lando:
+  fragment:
+    agentEnv: false
+steps:
+  - lando: true
+  - files: {}
+rules:
+  - match: .lando/site-news.yml
+    replace: true
+`);
+  await mkdir(join(site.root, "starter/files/.lando"));
+  await site.file(
+    ".lando/site-news.yml",
+    'tooling:\n  unsafe:\n    service: ":host"\n    cmd: echo fixture\n',
+  );
+  const result = await site.run(1, "create", site.destination, "--yes");
+  expect(result.error._tag).toBe("TemplateConflictError");
+  await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
+
+test("writes evaluated answer text as a Landofile literal", async () => {
+  await using site = await fixture();
+  await site.manifest(`questions:
+  - name: label
+    type: text
+    message: Label
+lando:
+  fragment:
+    services:
+      app:
+        type: node:lts
+        environment:
+          LABEL: "{{ answers.label }}"
+`);
+  const label = "{{ env.FIXTURE_LABEL }}";
+  await site.run(0, "create", site.destination, "--answer", `label=${label}`);
+  const result = await runCaptured(
+    [...cli, "app:config", "get", "services.app.environment.LABEL", "--source=resolved", "--format=json"],
+    site.destination,
+    { ...site.env, FIXTURE_LABEL: "would-be-expanded" },
+  );
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).result.value).toBe(label);
+}, 60_000);
