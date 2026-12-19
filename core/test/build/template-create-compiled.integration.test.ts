@@ -991,6 +991,48 @@ questions:
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("hello");
   }, 60_000);
 
+  test("validates merge paths before applying a conditional files step", async () => {
+    await using site = await fixture();
+    const manifest = (path: string) => `questions:
+  - name: enabled
+    type: confirm
+    message: Include settings?
+    default: false
+steps:
+  - id: settings
+    when: "{{ answers.enabled }}"
+    files: {}
+merges:
+  - path: ${JSON.stringify(path)}
+    format: json
+    set:
+      enabled: true
+`;
+    await site.manifest(manifest("{{ answers.missing }}/config.json"));
+    const described = await site.run(1, "templates:describe");
+    expect(described.error).toMatchObject({
+      _tag: "TemplateManifestError",
+      message: expect.stringContaining("Merge 1 path"),
+    });
+    for (const command of ["templates:validate", "create"]) {
+      const rejected = await site.run(1, command, "site-news", "--yes");
+      expect(rejected.error._tag).toBe("TemplateManifestError");
+      await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    await site.manifest(manifest("{{ answers.enabled ? 'settings' : '' }}/config.json"));
+    await site.run(0, "templates:describe");
+    const skipped = await site.run(0, "templates:validate", "site-news", "--yes");
+    expect(skipped.result.files).toEqual([]);
+    const planned = await site.run(0, "templates:validate", "site-news", "--yes", "--enabled");
+    expect(planned.result.files).toMatchObject([{ path: "settings/config.json", action: "merge" }]);
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    const applied = await site.run(0, "create", "site-news", "--yes", "--enabled");
+    expect(applied.result.files).toEqual(planned.result.files);
+    expect(JSON.parse(await readFile(join(site.destination, "settings/config.json"), "utf8"))).toEqual({
+      enabled: true,
+    });
+  }, 60_000);
+
   test("describes checks, validates answers without writing, and refuses before publication", async () => {
     await using site = await fixture();
     await site.manifest(`questions:

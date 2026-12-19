@@ -11,6 +11,45 @@ import {
 } from "../src/template.ts";
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
+
+const conditionalMerge = (path: string) => `${base}
+questions:
+  - name: enabled
+    type: confirm
+    message: Include settings?
+    default: false
+values:
+  folder: '{{ answers.enabled ? "settings" : "" }}'
+steps:
+  - id: settings
+    when: '{{ answers.enabled }}'
+    files: {}
+merges:
+  - path: ${JSON.stringify(path)}
+    format: json
+    set:
+      enabled: true
+`;
+
+test.each(["{{ answers. }}", "{{ answers.missing }}", "{{ values.missing }}", "{{ env.HOME }}"])(
+  "rejects an invalid merge path even under a conditional files step (%s)",
+  (segment) => {
+    const error = Result.getOrThrow(
+      Result.flip(compileTemplateSource(conditionalMerge(`${segment}/config.json`), false)),
+    );
+    expect(error._tag).toBe("TemplateManifestError");
+    expect(error.message).toContain("Merge 1 path");
+  },
+);
+
+test.each([
+  "{{ values.folder }}/config.json",
+  "{{ values[answers.enabled ? 'folder' : 'other'] }}/config.json",
+])("compiles a conditional merge path using a derived value (%s)", (path) => {
+  const compiled = Result.getOrThrow(compileTemplateSource(conditionalMerge(path), false));
+  expect(compiled.merges[0]?.path).toBe(path);
+});
+
 test("standalone compilation refuses an unresolved bundled parent", () => {
   const error = Result.getOrThrow(
     Result.flip(compileTemplateSource(`${base}\nextends: drupal-module`, false)),
