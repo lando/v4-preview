@@ -29,6 +29,7 @@ import {
   inspectTemplate,
   prepareTemplateFiles,
 } from "../templates/git-source";
+import { observeTemplateAcquire } from "../templates/lifecycle";
 import {
   bindTemplateTokens,
   describeQuestions,
@@ -253,49 +254,44 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
     });
   const { store } = yield* retainedRecipeSourceStore();
   const session = yield* store.session;
-  const acquired =
-    indexName === undefined
-      ? yield* acquireTemplate(session, input.locator)
-      : yield* Effect.gen(function* () {
-          const index = yield* loadReviewedIndex(input.indexUrl, { optionalDefault: false });
-          const entry = index?.lookup(indexName);
-          if (
-            entry?.status !== "found" ||
-            entry.entry.kind !== "template" ||
-            entry.entry.locator.kind !== "git"
-          )
-            return yield* new TemplateSourceError({
-              kind: "index-missing",
-              message: "No reviewed Git template matches this name.",
-              remediation: "Check the reviewed index or choose an explicit Git template locator.",
-            });
-          const { locator, runnableDigest } = entry.entry;
-          const snapshot = yield* session.materializeGit(
-            { url: locator.url, commit: locator.commit },
-            { repair: true },
-          );
-          const inspected = yield* inspectTemplate(snapshot.root, locator.subdir);
-          if (
-            snapshot.pin.commit !== locator.commit ||
-            templateRunnableDigest(inspected.template) !== runnableDigest
-          )
-            return yield* new TemplateSourceError({
-              kind: "index-mismatch",
-              message: "The acquired template does not match its reviewed pin and digest.",
-              remediation: "Check the index entry and published source.",
-            });
-          return {
-            ...inspected,
-            root: snapshot.root,
-            source: {
-              kind: "index" as const,
-              url: locator.url,
-              commit: locator.commit,
-              ...(locator.subdir === undefined ? {} : { subdir: locator.subdir }),
-            },
-          };
-        });
-  const { root, source, template, inventory } = acquired;
+  const acquire = Effect.gen(function* () {
+    if (indexName === undefined) return yield* acquireTemplate(session, input.locator);
+    const index = yield* loadReviewedIndex(input.indexUrl, { optionalDefault: false });
+    const entry = index?.lookup(indexName);
+    if (entry?.status !== "found" || entry.entry.kind !== "template" || entry.entry.locator.kind !== "git")
+      return yield* new TemplateSourceError({
+        kind: "index-missing",
+        message: "No reviewed Git template matches this name.",
+        remediation: "Check the reviewed index or choose an explicit Git template locator.",
+      });
+    const { locator, runnableDigest } = entry.entry;
+    const snapshot = yield* session.materializeGit(
+      { url: locator.url, commit: locator.commit },
+      { repair: true },
+    );
+    const inspected = yield* inspectTemplate(snapshot.root, locator.subdir);
+    if (
+      snapshot.pin.commit !== locator.commit ||
+      templateRunnableDigest(inspected.template) !== runnableDigest
+    )
+      return yield* new TemplateSourceError({
+        kind: "index-mismatch",
+        message: "The acquired template does not match its reviewed pin and digest.",
+        remediation: "Check the index entry and published source.",
+      });
+    return {
+      ...inspected,
+      root: snapshot.root,
+      source: {
+        kind: "index" as const,
+        url: locator.url,
+        commit: locator.commit,
+        ...(locator.subdir === undefined ? {} : { subdir: locator.subdir }),
+      },
+    };
+  });
+  const sourceKind = indexName === undefined ? "git" : "index";
+  const { root, source, template, inventory } = yield* observeTemplateAcquire(sourceKind, acquire);
   const { id, version, title, description, questions } = template;
   const { questions: described, known } = yield* describeQuestions(questions);
   const { destination: suppliedDestination, named } = yield* bindTemplateTokens(known, {

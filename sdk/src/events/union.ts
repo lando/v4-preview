@@ -112,6 +112,7 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "./task.ts";
+import { TemplateEvent } from "./template.ts";
 import {
   PostTunnelStartEvent,
   PostTunnelStopEvent,
@@ -211,6 +212,7 @@ type LandoEventMembers = readonly [
   typeof PostProviderExecEvent,
   typeof PreOpenUrlEvent,
   typeof PostOpenUrlEvent,
+  typeof TemplateEvent,
   typeof PreHostProxyCallEvent,
   typeof PostHostProxyCallEvent,
   typeof CliCommandInitEvent,
@@ -326,6 +328,7 @@ export const LandoEvent: Schema.Union<LandoEventMembers> = Schema.Union([
   PostProviderExecEvent,
   PreOpenUrlEvent,
   PostOpenUrlEvent,
+  TemplateEvent,
   PreHostProxyCallEvent,
   PostHostProxyCallEvent,
   CliCommandInitEvent,
