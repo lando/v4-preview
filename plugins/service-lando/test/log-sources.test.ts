@@ -53,13 +53,13 @@ describe("catalog service type logSources", () => {
     expect(String(byId(sources, "error")?.path)).toBe("/usr/local/apache2/logs/error_log");
   });
 
-  test("nginx declares access and error redirect sources", async () => {
+  test("nginx declares access and error console aliases", async () => {
     const sources = await resolveSources(nginxServiceType, "nginx");
 
-    expect(byId(sources, "access")).toMatchObject({ strategy: "redirect", stream: "stdout" });
-    expect(String(byId(sources, "access")?.path)).toBe("/var/log/nginx/access.log");
-    expect(byId(sources, "error")).toMatchObject({ strategy: "redirect", stream: "stderr" });
-    expect(String(byId(sources, "error")?.path)).toBe("/var/log/nginx/error.log");
+    expect(sources.map(({ id, ...source }) => ({ ...source, id: String(id) }))).toEqual([
+      { id: "access", label: "nginx access log", strategy: "console", stream: "stdout" },
+      { id: "error", label: "nginx error log", strategy: "console", stream: "stderr" },
+    ]);
   });
 
   test("php declares pathless Apache console aliases for its default serving mode", async () => {
