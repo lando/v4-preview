@@ -114,11 +114,13 @@ export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, c
   switch (leaf.kind) {
     case "cmd": {
       const resolved = yield* Schema.decodeUnknownEffect(ResolvedCmd)(value).pipe(mapFailures(locate));
+      const serviceSite = sites.find((site) => site.path.length === 1 && site.path[0] === "service");
       return {
-        leaf:
-          Object.keys(bindings).length === 0
-            ? resolved
-            : { ...resolved, env: { ...resolved.env, ...bindings } },
+        leaf: {
+          ...resolved,
+          ...(serviceSite === undefined ? {} : { serviceSite }),
+          ...(Object.keys(bindings).length === 0 ? {} : { env: { ...resolved.env, ...bindings } }),
+        },
         context,
       };
     }

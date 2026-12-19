@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { compileInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type CurrentExecutableAppPlan, type ToolingTaskShape } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type CurrentExecutableAppPlan,
+  ServiceName,
+  type ToolingTaskShape,
+} from "@lando/sdk/schema";
 import {
   ProcessRunner,
   RuntimeProviderRegistry,
@@ -14,7 +20,11 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import {
   compileToolingInvocations,
@@ -44,7 +54,7 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   name: "secret-bindings",
   slug: "secret-bindings",
   root: AbsolutePath.make(ROOT),
-  services: {},
+  services: { [ServiceName.make("app")]: makeServicePlanFixture({ name: ServiceName.make("app") }) },
 });
 
 const load = async (document: unknown) => {

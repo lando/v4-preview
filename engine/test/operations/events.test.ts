@@ -43,6 +43,7 @@ import {
 import {
   TestRuntimeProvider,
   makeAppPlanFixture,
+  makeServicePlanFixture,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
@@ -74,6 +75,7 @@ import {
 } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import * as ProviderExec from "../../src/services/tooling-engine.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import * as hostProxyWorker from "../../src/subsystems/host-proxy/worker.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
@@ -129,6 +131,31 @@ test("publishes the supplied event before running its steps", async () => {
   );
   // Then
   expect(order).toEqual(["pre-start", "step"]);
+});
+
+test("an event service template names the authored field and source of an unknown target", async () => {
+  const plan = await compileAuthoredEventPlan(eventPlan(), {
+    "post-start": [{ cmd: ":", service: "svc-{{ event.target }}" }],
+  });
+  const result = await Effect.runPromise(
+    runAppEvent(plan, "post-start", { target: "nosuch" }).pipe(
+      Effect.provide(
+        ProviderExec.layer.pipe(Layer.provide(testEnvironmentResolverLayerFor(makeRedactionService()))),
+      ),
+      Effect.provide(eventRuntime([])),
+      Effect.result,
+    ),
+  );
+
+  expect(result._tag).toBe("Failure");
+  expect(result._tag === "Failure" && result.failure._tag).toBe("LandofileEventStepFailedError");
+  if (result._tag !== "Failure" || result.failure._tag !== "LandofileEventStepFailedError") return;
+  expect({ ...result.failure }).toMatchObject({
+    outputTail: expect.stringContaining("svc-nosuch"),
+    remediation: expect.stringContaining("events.post-start.0.service"),
+  });
+  expect(result.failure.outputTail).toContain("events.post-start.0.service");
+  expect(result.failure.outputTail).toContain("event.target");
 });
 
 test("publishes a post event and warns instead of failing when its step fails", async () => {
@@ -519,16 +546,20 @@ describe("runAppEvent tooling-step kernel", () => {
   test("preserves the resolved user and working directory on direct command event steps", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [
-        {
-          cmd: "whoami",
-          service: "appserver",
-          user: "www-data",
-          dir: PortablePath.make("/workspace/subdir"),
-        },
-      ],
-    });
+    const name = ServiceName.make("appserver");
+    const plan = withProjectEvents(
+      { ...eventPlan(), services: { [name]: makeServicePlanFixture({ name }) } },
+      {
+        "pre-start": [
+          {
+            cmd: "whoami",
+            service: "appserver",
+            user: "www-data",
+            dir: PortablePath.make("/workspace/subdir"),
+          },
+        ],
+      },
+    );
 
     // When
     await Effect.runPromise(runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime(invocations))));
@@ -811,15 +842,19 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const payload = { _tag: "pre-start", nested: { value: "exact" }, sequence: 17 };
+    const name = ServiceName.make("svc-17");
     const plan = await compileAuthoredEventPlan(
-      attachEffectiveTooling(eventPlan(), {
-        named: {
-          cmds: ["first-{{ vars.selected }}", "second-{{ vars.selected }}"],
-          service: "svc-{{ vars.selected }}",
-          dir: PortablePath.make("/tmp/{{ vars.selected }}"),
-          env: { VALUE: "{{ vars.selected }}" },
+      attachEffectiveTooling(
+        { ...eventPlan(), services: { [name]: makeServicePlanFixture({ name }) } },
+        {
+          named: {
+            cmds: ["first-{{ vars.selected }}", "second-{{ vars.selected }}"],
+            service: "svc-{{ vars.selected }}",
+            dir: PortablePath.make("/tmp/{{ vars.selected }}"),
+            env: { VALUE: "{{ vars.selected }}" },
+          },
         },
-      }),
+      ),
       {
         "pre-start": [
           { for: ["a", "b"], cmd: "{{ event.nested.value }}-{{ item }}" },

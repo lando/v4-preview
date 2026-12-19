@@ -47,6 +47,7 @@ import { validateHostShellSteps } from "../services/host-shell-validation.ts";
 import { runHostToolingWith } from "../services/host-tooling-engine.ts";
 import { withShellRedactionTokens } from "../services/shell-runner.ts";
 import { compileToolingLauncher } from "../tooling/launchers.ts";
+import { checkToolingService, toolingServiceSelection } from "../tooling/service-target.ts";
 import type { ToolingShellBindings } from "../tooling/task-shape.ts";
 import { idleContainerState } from "./event-step-availability.ts";
 import { publishNodePackageManagerWarning } from "./node-package-manager-warning.ts";
@@ -123,7 +124,7 @@ export interface CompiledTooling {
    * Service a bare `pre-`/`post-` bracket step inherits, forced only when such a step runs.
    * Undefined keeps the primary-service default.
    */
-  readonly bracketService: Result.Result<string | undefined, ToolingInputError>;
+  readonly bracketService: Result.Result<string | undefined, ToolingInputError | ToolingExecError>;
   readonly invocations: ReadonlyArray<CompiledToolingInvocation>;
   readonly redactionTokens: readonly string[];
 }
@@ -158,6 +159,7 @@ export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
   readonly source: ToolingSource;
   /** Generated execution-scoped secret bindings from the resolved task shape. */
   readonly bindings?: ToolingShellBindings;
+  readonly serviceExpressions?: Parameters<typeof toolingServiceSelection>[0]["serviceExpressions"];
 }
 
 /**
@@ -167,7 +169,7 @@ export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
 export const compileToolingInvocations = Effect.fnUntraced(function* (
   input: CompileToolingInput,
   plan?: AppPlanBase,
-): Effect.fn.Return<CompiledTooling, ToolingCompileError | ToolingInputError> {
+): Effect.fn.Return<CompiledTooling, ToolingCompileError | ToolingInputError | ToolingExecError> {
   const normalized = yield* Effect.fromResult(
     normalizeToolingTask(input.lookupKey, input.task, input.source),
   );
@@ -181,11 +183,32 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
     );
   }
   const { values, argv } = admitted;
+  const check = (
+    service: string | undefined,
+    path: readonly (string | number)[],
+    ref: NormalizedToolingStep["service"],
+  ) =>
+    plan === undefined
+      ? Result.succeed(service)
+      : checkToolingService(plan, {
+          tool: input.name,
+          service,
+          selection: toolingServiceSelection(input, path, ref),
+        });
   const invocations = yield* Effect.forEach(
     normalized.steps,
-    (step, index): Effect.Effect<CompiledToolingInvocation, ToolingInputError | ToolingCompileError> =>
+    (
+      step,
+      index,
+    ): Effect.Effect<CompiledToolingInvocation, ToolingInputError | ToolingCompileError | ToolingExecError> =>
       Effect.gen(function* () {
         const service = yield* Effect.fromResult(resolveServiceRef(step.service, values, normalized));
+        const authoredStep = input.task.cmds?.[index];
+        const path =
+          typeof authoredStep === "object" && authoredStep.service !== undefined
+            ? ["cmds", index, "service"]
+            : ["service"];
+        yield* Effect.fromResult(check(service, path, step.service));
         const loweredArgv =
           plan === undefined ||
           step.argv === undefined ||
@@ -244,7 +267,9 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
   }
   return {
     normalized,
-    bracketService: bracketServiceFor(normalized, values),
+    bracketService: Result.flatMap(bracketServiceFor(normalized, values), (service) =>
+      check(service, ["service"], normalized.service),
+    ),
     invocations,
     redactionTokens: admitted.redactionTokens,
   };

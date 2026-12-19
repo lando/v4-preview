@@ -9,14 +9,20 @@ import {
   AppId,
   type CurrentExecutableAppPlan,
   PortablePath,
+  ServiceName,
   type ToolingInvocationInput,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, ShellRunner, StreamFrameSink, ToolingEngine } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { RuntimeProviderRegistry, ShellRunner, StreamFrameSink } from "@lando/sdk/services";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import * as ProviderExec from "../../src/services/tooling-engine.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
@@ -25,7 +31,10 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   name: "prepare",
   slug: "prepare",
   root: AbsolutePath.make(process.cwd()),
-  services: {},
+  services: {
+    [ServiceName.make("worker")]: makeServicePlanFixture({ name: ServiceName.make("worker") }),
+    [ServiceName.make("database")]: makeServicePlanFixture({ name: ServiceName.make("database") }),
+  },
 });
 
 const literalInput = "two words [literal]";
@@ -54,6 +63,9 @@ const fixtureShell = ShellRunner.of({
         break;
       case `printf '%s' '${literalInput}'`:
         yield* emit("stdout", literalInput);
+        break;
+      case "printf '%s' nosuch":
+        yield* emit("stdout", "nosuch");
         break;
       case "echo fixture-overflow":
         return yield* emit("stdout", "x".repeat(65_537)).pipe(Effect.andThen(Effect.never));
@@ -88,12 +100,11 @@ const run = (
     testEnvironmentResolverLayer,
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(ShellRunner, shell ?? fixtureShell),
-    Layer.succeed(ToolingEngine, ToolingEngine.of({ id: "unused", run: () => Effect.die("host only") })),
+    ProviderExec.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([plan.provider]),
-        select: () => Effect.die("host only"),
       }),
     ),
   );
@@ -111,6 +122,84 @@ const run = (
     }).pipe(Effect.provide(layer), Effect.result),
   );
 };
+
+test.each([
+  {
+    task: { service: "nosuch", cmd: ":" },
+    path: "service",
+    origin: "literal",
+    edit: "tooling.probe.service",
+  },
+  {
+    task: { service: "web", cmds: [{ cmd: ":", service: "nosuch" }] },
+    path: "cmds.0.service",
+    origin: "literal",
+    edit: "tooling.probe.cmds.0.service",
+  },
+  {
+    task: {
+      service: "web",
+      vars: { TARGET: { sh: "printf '%s' nosuch", service: ":host" } },
+      cmds: [{ cmd: ":", service: "{{ vars.TARGET }}" }],
+    },
+    path: "cmds.0.service",
+    origin: "vars.TARGET",
+    edit: "tooling.probe.vars.TARGET.sh",
+  },
+  {
+    task: { service: "{{ vars.TARGET }}", vars: { TARGET: "nosuch" }, cmd: ":" },
+    path: "service",
+    origin: "vars.TARGET",
+    edit: "tooling.probe.vars.TARGET",
+  },
+  {
+    task: { service: "web", vars: { TARGET: { sh: ":", service: "nosuch" } }, cmd: ":" },
+    path: "vars.TARGET.service",
+    origin: "literal",
+    edit: "tooling.probe.vars.TARGET.service",
+  },
+  {
+    task: { service: "web", flags: { target: {} }, cmds: [{ cmd: ":", service: ":target" }] },
+    argv: ["--target=nosuch"],
+    path: "cmds.0.service",
+    origin: "--target",
+    edit: "--target",
+  },
+  {
+    task: { service: "{{ args.target }}", args: { target: { required: true } }, cmd: ":" },
+    argv: ["nosuch"],
+    path: "service",
+    origin: "arg target",
+    edit: "arg target",
+  },
+] satisfies readonly {
+  readonly task: ToolingTaskShape;
+  readonly argv?: readonly string[];
+  readonly path: string;
+  readonly origin: string;
+  readonly edit: string;
+}[])("unknown service names the $path target from $origin", async ({ task, argv, path, origin, edit }) => {
+  const result = await run(
+    task,
+    { _tag: "RawArgv", argv: argv ?? [] },
+    {
+      ...plan,
+      primaryService: ServiceName.make("web"),
+      services: {
+        [ServiceName.make("web")]: makeServicePlanFixture({ name: ServiceName.make("web") }),
+        [ServiceName.make("worker")]: makeServicePlanFixture({ name: ServiceName.make("worker") }),
+      },
+    },
+  );
+
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingExecError" } });
+  if (result._tag !== "Failure") return;
+  expect(result.failure.message).toContain(`tooling.probe.${path}`);
+  expect(result.failure.message).toContain("nosuch");
+  expect(result.failure.message).toContain(origin);
+  expect(result.failure.remediation).toContain(edit);
+  expect(result.failure.remediation).toContain("web, worker");
+});
 
 test("lowers using the flag-selected service after evaluating authored argv indexes", async () => {
   const task = {
@@ -246,7 +335,7 @@ test("registers plan secrets before disclosing declaration keys and authored pat
   expect(JSON.stringify(result)).not.toContain(secret);
 });
 
-test.each([":host", "container"])(
+test.each([":host", "worker"])(
   "explicit host var target resets task placement (%s task)",
   async (service) => {
     const result = await run({
