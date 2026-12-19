@@ -8,6 +8,7 @@ import type { AppPlan } from "@lando/sdk/schema";
 import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
 import { type RuntimeProvider, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
 import { Deferred, Effect } from "effect";
+import { checkToolingService, toolingServiceSelection } from "../tooling/service-target.ts";
 import type { DynamicToolingVarResolver } from "../tooling/step-runner.ts";
 import { type CompileToolingInput, executeToolingInvocations, stepInvocation } from "./tooling-compile.ts";
 import type { AdmittedToolingInput } from "./tooling-input-admission.ts";
@@ -52,6 +53,17 @@ export const makeDynamicToolingVarResolver = (input: {
       return yield* Effect.die("A synthetic dynamic var task must have one command step.");
     const service = yield* Effect.fromResult(
       resolveServiceRef(step.service, input.admitted.values, normalized),
+    );
+    yield* Effect.fromResult(
+      checkToolingService(input.plan, {
+        tool: input.options.name,
+        service,
+        selection: toolingServiceSelection(
+          input.options,
+          explicitTarget === undefined ? ["service"] : ["vars", variable.name, "service"],
+          step.service,
+        ),
+      }),
     );
     const invocation = stepInvocation(
       input.options.name,

@@ -29,6 +29,7 @@ import { attachInvocationAuthority } from "../../src/planner/invocation-authorit
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
@@ -144,7 +145,12 @@ const runEvent = async (
           return { stdout: "" };
         }).pipe(Effect.provide(approvedScriptFixture(String(target.root)))),
   );
-  return { result, commands: invocations.flatMap((invocation) => invocation.commands) };
+  return {
+    result,
+    commands: invocations.flatMap((invocation) =>
+      invocation.commands.map((argv) => argv.map((part) => expandBoundEnvironment(part, invocation.env))),
+    ),
+  };
 };
 
 const commandText = (commands: ReadonlyArray<ReadonlyArray<string>>) =>

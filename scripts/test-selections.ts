@@ -82,7 +82,9 @@ export const TEST_SELECTIONS = [
     paths: [
       "engine/test/services/bun-shell-dialect.test.ts",
       "engine/test/services/bun-shell-dialect-conformance.test.ts",
+      "landofile/test/tooling-shell-binding-differential.test.ts",
     ],
+    unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {

@@ -1004,6 +1004,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "tooling-data-binding",
+    guide: "docs/guides/tooling/flags-and-args.mdx",
+    sources: [
+      "sdk/src/landofile/shell-context.ts",
+      "sdk/src/landofile/shell-insertion.ts",
+      "sdk/src/landofile/lowered-secret.ts",
+      "sdk/src/landofile/shell-dialect.ts",
+      "landofile/src/tooling-shell-binding.ts",
+      "landofile/src/tooling-raw-placement.ts",
+      "engine/src/tooling/task-shape.ts",
+      "engine/src/tooling/step-runner.ts",
+    ],
+  },
+  {
     feature: "unindexed-alias-routing",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: [

@@ -509,6 +509,35 @@ describe("bun-shell-dialect conformance: descriptor duplication and comments", (
     },
   );
 
+  test.each([
+    ["echo a\\ #${X}", "a \n"],
+    ["echo a\r#${X}", "a\r\n"],
+  ] as const)("a comment after whitespace hides the braced form: %j", async (command, stdout) => {
+    expect(bunShellDialectIssues(command)).toEqual([]);
+    const result = await runBunExec(command);
+    expect(result).toMatchObject({ exitCode: 0, stdout, stderr: "" });
+  });
+
+  test("a comment after an escaped newline hides the braced form", async () => {
+    const command = "echo a\\\n#${X}";
+    expect(bunShellDialectIssues(command).map((issue) => issue.text)).toEqual(["\\\n"]);
+    const result = await runBunExec(command);
+    expect(result).toMatchObject({ exitCode: 0, stdout: "a\n", stderr: "" });
+  });
+
+  test.each([
+    ["echo a\u00a0#${X}", "a\u00a0#${X}\n"],
+    ["echo a\u000b#${X}", "a\u000b#${X}\n"],
+    ["echo a\u000c#${X}", "a\u000c#${X}\n"],
+  ] as const)(
+    "a non-whitespace separator leaves # and the braced form literal: %j",
+    async (command, stdout) => {
+      expect(bunShellDialectIssues(command).map((issue) => issue.text)).toEqual(["${X}"]);
+      const result = await runBunExec(command);
+      expect(result).toMatchObject({ exitCode: 0, stdout, stderr: "" });
+    },
+  );
+
   test("a # after ; is a command word in Bun, so the braced form is flagged", async () => {
     expect(bunShellDialectIssues("echo x;#${X}").map((issue) => issue.text)).toEqual(["${X}"]);
     const result = await runBunExec("echo x;#${X}");

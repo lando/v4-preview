@@ -11,6 +11,7 @@ import {
   type Environment,
   GlobalConfig,
   type LandofileEvents,
+  ServiceName,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
@@ -25,7 +26,11 @@ import {
   type StreamFrameSinkFrame,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -90,7 +95,7 @@ const harness = (
     name: "host-output",
     slug: "host-output",
     root: AbsolutePath.make(root),
-    services: {},
+    services: { [ServiceName.make("web")]: makeServicePlanFixture({ name: ServiceName.make("web") }) },
   });
   let plan = events === undefined ? basePlan : withProjectEvents(basePlan, events);
   const config = Schema.decodeUnknownSync(GlobalConfig)({});

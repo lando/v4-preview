@@ -1457,6 +1457,7 @@ describe("applied-state teardown", () => {
   });
 });
 
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { currentTestPlan } from "../current-plan.ts";
 
@@ -1466,7 +1467,8 @@ describe("Landofile events on applied-state teardown", () => {
       id: "recording",
       run: (invocation) =>
         Effect.sync(() => {
-          executed.push(invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool);
+          const command = invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool;
+          executed.push(expandBoundEnvironment(command, invocation.env));
           return {
             tool: invocation.tool,
             service: invocation.service ?? "web",

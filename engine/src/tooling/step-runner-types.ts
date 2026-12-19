@@ -1,3 +1,4 @@
+import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import type {
   ConfigExpressionError,
   LandofileExpressionParseError,
@@ -20,6 +21,7 @@ export interface ResolvedToolingCmdStepLeaf extends ResolvedLeafBase {
   readonly kind: "cmd";
   readonly command: string;
   readonly service?: string;
+  readonly serviceSite?: InvocationProgram[number];
   readonly env?: import("@lando/sdk/schema").Environment;
   readonly user?: string;
   readonly dir?: PortablePath;

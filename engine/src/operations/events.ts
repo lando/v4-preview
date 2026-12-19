@@ -4,11 +4,7 @@ import {
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import {
-  LandofileEventStepFailedError,
-  ToolingCompileError,
-  type ToolingInputError,
-} from "@lando/sdk/errors";
+import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
 import { MessageInfoEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type {
@@ -32,7 +28,7 @@ import {
   ShellRunner,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option, type Result } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { missingProjectApproval } from "../project-approval/authorize.ts";
@@ -55,7 +51,7 @@ import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } fro
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
-import type { PrepareContainerStep } from "./tooling-compile.ts";
+import type { CompiledTooling, PrepareContainerStep } from "./tooling-compile.ts";
 
 interface EventRedactor {
   readonly redactString: (value: string) => string;
@@ -280,7 +276,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   payload?: ExpressionContext["event"],
   options: {
     readonly signal?: AbortSignal;
-    readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+    readonly defaultService?: CompiledTooling["bracketService"];
     /** Prepares an idle container target before a step execs; only task brackets pass one. */
     readonly prepareContainerStep?: PrepareContainerStep<unknown>;
   } = {},

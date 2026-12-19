@@ -1017,6 +1017,10 @@
       "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
     },
     {
+      "fixture": "docs/guides/flags-and-args/fixtures/env-here-document",
+      "digest": "77491bb7f7739c046168089e0f74e2b871c1a4825bce51a0100d1fb21ee50dc7"
+    },
+    {
       "fixture": "docs/guides/flags-and-args/fixtures/flags-demo",
       "digest": "7190f70ada9c26897275d166f93635791c8a857c8ab274d59722654719a87649"
     },

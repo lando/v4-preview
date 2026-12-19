@@ -4,7 +4,6 @@ import {
   HostApprovalRequiredError,
   LandofileEventStepFailedError,
   ToolingCompileError,
-  type ToolingInputError,
 } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
@@ -29,6 +28,7 @@ import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-au
 import { missingProjectApproval } from "../project-approval/authorize.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
+import { checkToolingService } from "../tooling/service-target.ts";
 import type { ToolingStepLeaf } from "../tooling/step-program.ts";
 import type {
   ResolvedToolingCmdStepLeaf,
@@ -49,6 +49,7 @@ import {
 } from "./event-step-output.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
 import {
+  type CompiledTooling,
   type PrepareContainerStep,
   compileToolingInvocations,
   executeToolingInvocations,
@@ -81,7 +82,7 @@ interface EventRuntimeOptions {
   readonly plan: AppPlan;
   readonly event: LandofileEventName;
   /** Service a bare project `cmd` step inherits; undefined keeps the primary service. */
-  readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+  readonly defaultService?: CompiledTooling["bracketService"];
   /** Prepares an idle container target before each container step, as a task body does. */
   readonly prepareContainerStep?: PrepareContainerStep<unknown>;
   /** Builds the service image an ephemeral `cmd` step's one-off container is created from. */
@@ -280,6 +281,21 @@ const runInvocation = Effect.fnUntraced(function* (
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
   const startedAt = yield* Clock.currentTimeMillis;
   const { redactor, redactionTokens, payloadValues } = yield* options.redactorFor({ env: [leaf.env] });
+  yield* Effect.fromResult(
+    checkToolingService(options.plan, {
+      tool: options.event,
+      service: leaf.service,
+      selection: {
+        path: leaf.serviceSite?.source.path ?? [
+          leaf.source === "host" ? "hostEvents" : "events",
+          options.event,
+          leaf.authoredIndex,
+          "service",
+        ],
+        template: leaf.serviceSite?.template,
+      },
+    }),
+  ).pipe(mapFailures((error) => stepFailure({ ...options, redactor }, leaf, error)));
   const env = hostEventChildEnv(leaf.source, leaf.env, leaf.service);
   const task: ToolingTaskShape = {
     cmd: leaf.command,
