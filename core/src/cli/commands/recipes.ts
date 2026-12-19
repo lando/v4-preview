@@ -218,6 +218,7 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
   const { answers, fixedOptions, truncated } = variantAnswers(
     request.compiled.snapshot,
     readiness.missingAnswers,
+    resolution.configLayers.flatMap(({ value }) => (value.when === undefined ? [] : [value.when])),
   );
   let lint: RecipesValidateResult["lint"] = { status: "not-checked" };
   const variants: (typeof VariantLint.Type)[] = [];
@@ -246,6 +247,8 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
         variants.push({ status: "blocked", answers: values, stage: outcome.failure.stage });
       } else if (outcome.success.status === "ready") {
         variants.push(yield* check(outcome.success));
+      } else {
+        variants.push({ status: "blocked", answers: values, stage: "requires-input" });
       }
     }
   }
@@ -325,21 +328,38 @@ export const renderRecipesValidateResult = (
   compose: (redact) => {
     const notes: string[] = [];
     const reports: { label: string; result: ConfigLintResult }[] = [];
+    const candidates = [result.lint, ...result.variants];
+    const checked = candidates.filter(({ status }) => status === "checked").length;
+    const partial = candidates.filter(({ status }) => status === "partial").length;
+    const blocked = candidates.filter(({ status }) => status === "blocked").length;
+    const coverage = `Config lint: ${checked} fully checked, ${partial} with skipped checks, ${blocked} blocked.`;
     if (result.lint.status === "not-checked") {
-      notes.push(`No default candidate. Missing answers: ${result.missingAnswers.map(redact).join(", ")}.`);
-    } else {
-      reports.push({ label: "Config lint (default answers)", result: result.lint.result });
+      notes.push(`Default skipped. Missing answers: ${result.missingAnswers.map(redact).join(", ")}.`);
     }
     if (result.fixedOptions.length)
       notes.push(`Options not varied: ${result.fixedOptions.map(redact).join(", ")}.`);
-    if (result.truncated) notes.push("Variant limit reached. Some answer combinations were not checked.");
-    for (const variant of result.variants) {
-      const label = Object.entries(variant.answers)
-        .map(([key, value]) => `${redact(key)}=${redact(JSON.stringify(value))}`)
-        .join(", ");
-      if (variant.status === "blocked") notes.push(`${label}: preparation blocked at ${variant.stage}.`);
-      else reports.push({ label: `${label} (${variant.status})`, result: variant.result });
+    if (result.truncated) notes.push("Coverage truncated. Some answer combinations were not checked.");
+    const findings = candidates.filter(
+      (candidate) =>
+        candidate.status !== "not-checked" &&
+        (candidate.status !== "checked" || candidate.result.violations.length > 0),
+    );
+    const detailLimit = 5;
+    for (const candidate of findings.slice(0, detailLimit)) {
+      if (candidate.status === "not-checked") continue;
+      const label =
+        candidate === result.lint
+          ? "Default answers"
+          : Object.entries(candidate.answers)
+              .map(([key, value]) => `${redact(key)}=${redact(JSON.stringify(value))}`)
+              .join(", ");
+      if (candidate.status === "blocked") notes.push(`${label}: preparation blocked at ${candidate.stage}.`);
+      else reports.push({ label: `${label} (${candidate.status})`, result: candidate.result });
     }
+    if (findings.length > detailLimit)
+      notes.push(
+        `${findings.length - detailLimit} more candidates have findings or skipped checks. Use --format=json for details.`,
+      );
     if (isDecoratedContext(ctx)) {
       const kv: UiKvItem[] = [
         { label: "Recipe", value: redact(result.id) },
@@ -351,7 +371,7 @@ export const renderRecipesValidateResult = (
         },
         { label: "History eligible", value: String(result.historyEligible) },
       ];
-      const blocks: UiBlock[] = [uiKv(kv)];
+      const blocks: UiBlock[] = [uiKv(kv), uiText(coverage)];
       const sections: UiSection[] = [];
       for (const note of notes) blocks.push(uiText(note, { tone: "warn" }));
       for (const report of reports) {
@@ -378,6 +398,7 @@ export const renderRecipesValidateResult = (
     const summary = `${redact(result.source)} ${result.valid ? "is a valid recipe" : "is not a valid recipe"} (id: ${redact(result.id)}; readiness: ${result.readiness}; history eligible: ${result.historyEligible}).`;
     return [
       summary,
+      coverage,
       ...notes,
       ...reports.flatMap((report) => ["", report.label, renderConfigLintResult(report.result, redact)]),
     ].join("\n");

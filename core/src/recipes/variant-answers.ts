@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
+import { expressionScopeMembers, parseExpressionEither } from "@lando/sdk/expressions";
 import { RECIPE_SOURCE_VARIANT_BUDGET as budget } from "@lando/sdk/recipes";
 import type { RecipeOptionType, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
+import { Result } from "effect";
 
 // One extra entry distinguishes exactly-at-budget from truncated, without constructing
 // the full product. Index zero always selects the defaults when they exist.
@@ -51,9 +53,53 @@ const finiteValues = (type: RecipeOptionType): readonly RecipeOptionValue[] | un
   }
 };
 
+// Only the order changes under pressure. Start with the default (or first complete
+// answer), then change each option in isolation before spending the rest on
+// combinations. Options read by conditions vary fastest in the product.
+function* prioritized<T>(names: string[], domains: (readonly T[])[], conditions: readonly string[]) {
+  const count = domains.reduce((n, choices) => Math.min(budget + 1, n * choices.length), 1);
+  if (count <= budget) {
+    yield* combinations(domains);
+    return;
+  }
+  const selectors = new Set<string>();
+  for (const when of conditions) {
+    const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
+      filePath: "recipe",
+    });
+    if (Result.isSuccess(parsed)) {
+      for (const key of expressionScopeMembers(parsed.success, "options").members) selectors.add(key);
+    }
+  }
+  const order = names
+    .map((name, index) => ({ index, selector: selectors.has(name), size: domains[index]?.length ?? 0 }))
+    .sort((a, b) => Number(b.selector) - Number(a.selector) || a.size - b.size);
+  const first = domains.map((domain) => domain[0]);
+  yield first;
+  for (const { index, size } of order) {
+    if (size > 1) yield first.with(index, domains[index]?.[1]);
+  }
+  // Skip exactly the index vectors already visited. Distinct answer sets are
+  // linted independently, even when they produce identical file contents.
+  for (let i = 1; i <= budget; i++) {
+    const values = [...first];
+    let remaining = i;
+    let changed = 0;
+    for (const { index, size } of order) {
+      const choice = remaining % size;
+      changed += choice;
+      values[index] = domains[index]?.[choice];
+      remaining = Math.floor(remaining / size);
+      if (remaining === 0) break;
+    }
+    if (changed > 1) yield values;
+  }
+}
+
 export const variantAnswers = (
   { optionTypes, defaults }: Pick<RecipeSnapshot, "optionTypes" | "defaults">,
   missing: readonly string[],
+  conditions: readonly string[] = [],
 ) => {
   const fixedOptions: string[] = [];
   const names = Object.keys(optionTypes);
@@ -70,7 +116,7 @@ export const variantAnswers = (
   const answers: Record<string, RecipeOptionValue>[] = [];
   let truncated = false;
   let index = 0;
-  for (const values of combinations(domains)) {
+  for (const values of prioritized(names, domains, conditions)) {
     if (index++ === budget) {
       truncated = true;
       break;

@@ -58,3 +58,39 @@ test("a secret or required free-form answer prevents speculative preparation", (
     ]).answers,
   ).toEqual([]);
 });
+
+test("a large early option cannot starve later options or their joint condition", () => {
+  const plan = variantAnswers(
+    {
+      optionTypes: {
+        version: { kind: "number", integer: true, min: 1, max: 10000 },
+        cache: { kind: "boolean" },
+        docs: { kind: "boolean" },
+        extra: { kind: "boolean" },
+      },
+      defaults: { version: 1, cache: false, docs: false, extra: false },
+    },
+    [],
+    ["options.docs", "{{ options.extra }}"],
+  );
+  expect(plan.truncated).toBe(true);
+  expect(plan.answers).toHaveLength(RECIPE_SOURCE_VARIANT_BUDGET - 1);
+  expect(new Set(plan.answers.map((answer) => JSON.stringify(answer))).size).toBe(plan.answers.length);
+  expect(plan.answers).toContainEqual({ version: 1, cache: true, docs: false, extra: false });
+  expect(plan.answers).toContainEqual({ version: 1, cache: false, docs: true, extra: true });
+  expect(plan.answers).toContainEqual({ version: 2, cache: false, docs: false, extra: false });
+});
+
+test("condition selectors still get a turn when there are more options than slots", () => {
+  const flags = Array.from({ length: RECIPE_SOURCE_VARIANT_BUDGET }, (_, i) => `flag${i}`);
+  const plan = variantAnswers(
+    {
+      optionTypes: Object.fromEntries(flags.map((name) => [name, { kind: "boolean" } as const])),
+      defaults: Object.fromEntries(flags.map((name) => [name, false])),
+    },
+    [],
+    ["options.flag255"],
+  );
+  expect(plan.answers[0]?.flag255).toBe(true);
+  expect(plan.truncated).toBe(true);
+});
