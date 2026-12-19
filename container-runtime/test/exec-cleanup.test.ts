@@ -7,7 +7,21 @@ import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { ctx, plan, service } from "./fixtures/environment-values.ts";
 import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
-test.each(["signaled", "stopped", "joining", "running", "http-error", "unresponsive"] as const)(
+// `gone-*`: the engine dropped the exec session because the container run it belonged to ended;
+// `gone-refused` also refuses the control exec because the container is no longer running.
+const outcomes = [
+  "signaled",
+  "stopped",
+  "joining",
+  "running",
+  "http-error",
+  "unresponsive",
+  "gone-restarted",
+  "gone-exited",
+  "gone-refused",
+] as const;
+
+test.each(outcomes)(
   "a stalled cancellation disconnects and inspects the owned exec (%s)",
   async (outcome) => {
     const started = Deferred.makeUnsafe<void>();
@@ -16,6 +30,7 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
     let inspections = 0;
     let nonce: string | undefined;
     let signaled = false;
+    let containerInspections = 0;
     const controlCommands: string[][] = [];
     const api: EngineHttpApi = {
       request: (request) => {
@@ -26,7 +41,11 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
           if (body.Cmd[1] === "exec-signal") {
             controlCommands.push([...body.Cmd]);
             expect(body.User).toBe("node");
-            return Effect.succeed({ status: 200, body: JSON.stringify({ Id: "control" }) });
+            return Effect.succeed(
+              outcome === "gone-refused"
+                ? { status: 409, body: JSON.stringify({ message: "container is not running" }) }
+                : { status: 200, body: JSON.stringify({ Id: "control" }) },
+            );
           }
           nonce = body.Cmd[3];
           expect(nonce).toMatch(/^[a-f0-9]{32}$/u);
@@ -40,6 +59,8 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
           inspections++;
           expect(attached?.aborted).toBe(true);
           if (outcome === "unresponsive") return Effect.never;
+          if (outcome === "gone-restarted" || outcome === "gone-exited" || outcome === "gone-refused")
+            return Effect.succeed({ status: 404, body: JSON.stringify({ message: "no such exec session" }) });
           return Effect.succeed({
             status: outcome === "http-error" ? 500 : 200,
             body: JSON.stringify({
@@ -53,6 +74,7 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
             }),
           });
         }
+        const preflight = request.method === "GET" && containerInspections++ === 0;
         return Effect.succeed({
           status: 200,
           body: JSON.stringify(
@@ -60,6 +82,15 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
               ? { Id: "owned" }
               : {
                   Id: "container",
+                  State:
+                    preflight || outcome === "gone-restarted"
+                      ? {
+                          Status: "running",
+                          StartedAt: preflight ? "2026-12-18T10:00:00Z" : "2026-12-18T10:00:05Z",
+                        }
+                      : outcome === "gone-exited" || outcome === "gone-refused"
+                        ? { Status: "exited" }
+                        : { Status: "running", StartedAt: "2026-12-18T10:00:00Z" },
                   Mounts: [
                     {
                       Source: fixtureHelperMount.source,
@@ -109,7 +140,9 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
         return { elapsed: (yield* Clock.currentTimeMillis) - begin, exit: exit.value };
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(inspections).toBe(outcome === "joining" ? 4 : outcome === "running" ? 11 : 1);
+    expect(inspections).toBe(
+      outcome === "joining" ? 4 : outcome === "running" ? 11 : outcome === "gone-refused" ? 0 : 1,
+    );
     expect(controlCommands).toEqual([
       [expect.stringContaining("/run/lando/helper/"), "exec-signal", "--nonce", nonce, "INT"],
     ]);
@@ -124,7 +157,12 @@ test.each(["signaled", "stopped", "joining", "running", "http-error", "unrespons
       return [];
     });
     expect(errors).toEqual(
-      outcome === "signaled" || outcome === "stopped" || outcome === "joining"
+      outcome === "signaled" ||
+        outcome === "stopped" ||
+        outcome === "joining" ||
+        outcome === "gone-restarted" ||
+        outcome === "gone-exited" ||
+        outcome === "gone-refused"
         ? []
         : [
             expect.objectContaining({

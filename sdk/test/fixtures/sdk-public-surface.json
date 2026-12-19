@@ -137,7 +137,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,options?:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
+      "plan:(landofile:LoadScopedLandofile,options:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
@@ -1027,6 +1027,7 @@
       "SshError",
       "StateStoreError",
       "SubscriberLevelMismatchError",
+      "TemplateConsentRequiredError",
       "ToolExtractError",
       "ToolInstallPathError",
       "ToolManifestError",
@@ -1197,6 +1198,7 @@
       "TaskStartEvent",
       "TaskTreeCompleteEvent",
       "TaskTreeStartEvent",
+      "TemplateEvent",
       "TunnelReadyEvent",
       "TunnelStatusEvent",
       "commandWarningEvent"
@@ -2595,6 +2597,7 @@
       "collectExecStream",
       "createCollectingStreamFrameSink",
       "drainExecStream",
+      "execContainerEndedWarning",
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",

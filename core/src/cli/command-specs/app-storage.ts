@@ -124,7 +124,7 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   };
   if (booleanFlag(flags, "yes"))
     return yield* withIncompleteStartNotice(
-      Effect.andThen(refreshAppCache({ capabilities: "live" }), resetAppStorage(options)),
+      Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), resetAppStorage(options)),
       notice,
     );
   const preview = yield* previewAppStorageReset(options);
@@ -133,7 +133,7 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   yield* requireConfirmation({ yes: false, message: storageResetConfirmation(preview, redactor) });
   return yield* withIncompleteStartNotice(
     Effect.andThen(
-      refreshAppCache({ capabilities: "live", cwd: preview.target.root }),
+      refreshAppCache({ capabilities: "live", purpose: "create", cwd: preview.target.root }),
       resetAppStorage(options, undefined, undefined, { reviewed: preview }),
     ),
     notice,

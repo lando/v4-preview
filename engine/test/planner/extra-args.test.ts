@@ -41,7 +41,7 @@ const plan = (cache: Readonly<Record<string, unknown>>, replace = false) =>
       appRoot,
     );
     return yield* planApp(
-      { landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
+      { purpose: "create", landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
       Layer.succeed(PluginRegistry, registry),
     );
   }).pipe(

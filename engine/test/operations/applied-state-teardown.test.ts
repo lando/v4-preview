@@ -137,7 +137,7 @@ for (const landofilePresent of [true, false]) {
             return "desired";
           }),
         (app) => `unchanged:${app}`,
-        resolveDesiredAppTarget("available"),
+        resolveDesiredAppTarget("available", "existing"),
       );
       // When
       const result = await Effect.runPromise(
@@ -167,7 +167,7 @@ test("calls onDesired when desired resolution succeeds", async () => {
           { kind: "absent", root: AbsolutePath.make(root), landofilePresent: true },
           (desired) => Effect.succeed(desired.plan),
           () => planAt("/tmp/wrong"),
-          resolveDesiredAppTarget("available"),
+          resolveDesiredAppTarget("available", "existing"),
         ),
       ).pipe(Effect.provide(harness.layer)),
     );

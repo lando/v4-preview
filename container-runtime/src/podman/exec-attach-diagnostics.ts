@@ -15,7 +15,11 @@ export const makeExecAttachDiagnostics = (container: string, execId: string) => 
       outputBytes[frame.kind] += frame.chunk.byteLength;
       return frame;
     },
-    complete: (ctx: ProviderErrorContext, exitCode: number, completion: "eof" | "reset" | "inspect-poll") =>
+    complete: (
+      ctx: ProviderErrorContext,
+      exitCode: number,
+      completion: "eof" | "reset" | "inspect-poll" | "instance-ended",
+    ) =>
       Effect.gen(function* () {
         if (!(yield* LogLevel.isEnabled("Debug"))) return;
         const redactor = redactorFor(ctx);

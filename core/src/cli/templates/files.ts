@@ -1,28 +1,36 @@
 import type { BigIntStats } from "node:fs";
-import { lstat, mkdir, readFile, readdir, rmdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { type BatchCheckpoint, type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
+import { isPathWithin } from "@lando/paths";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   type CompiledTemplateSource,
+  type TemplateManifestError,
+  TemplatePolicyError,
+  applyInheritedRuleUpdates,
   compileLocalTemplateChild,
   compileTemplateDeclarations,
   invalidManifest,
   parseTemplateSource,
+  qualifyTemplateName,
+  requiredTemplateStepId,
   templateStepId,
   validateStepIds,
   validateTemplateApplication,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
+import type { TemplateSource } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result, Schema } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 
 export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
   message: Schema.String,
@@ -35,10 +43,6 @@ export class TemplateConflictError extends Schema.TaggedError<TemplateConflictEr
 ) {}
 export class TemplateTargetError extends Schema.TaggedError<TemplateTargetError>()("TemplateTargetError", {
   destination: Schema.optionalKey(Schema.String),
-  message: Schema.String,
-  remediation: Schema.String,
-}) {}
-export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
   message: Schema.String,
   remediation: Schema.String,
 }) {}
@@ -116,7 +120,7 @@ export const checkDestination = Effect.fnUntraced(function* (directory: string) 
   return status === "empty";
 });
 
-/** The ordinary output policy also applies when a matching interrupted batch is being planned. */
+/** Check the output path policy independently of whether the destination exists. */
 export const checkOutputPath = Effect.fnUntraced(function* (_root: string, path: string) {
   const parts = path.split("/");
   const normalized = path.toLowerCase().split("/");
@@ -141,92 +145,291 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
   }
 });
 
-const bundledTemplate = (id: string) =>
-  Effect.promise(async () => {
+export const bundledTemplate = Effect.fnUntraced(function* (id: string) {
+  const template = yield* Effect.promise(async () => {
     const { findBundledTemplate } = await import("@lando/scaffold/bundled-templates");
-    const bundled = findBundledTemplate(id);
-    return bundled && { kind: "bundled" as const, ...bundled };
+    return findBundledTemplate(id);
   });
+  if (template === undefined) return undefined;
+  const part = template.source.lando;
+  if (part?.recipe === undefined) return { kind: "bundled" as const, ...template };
+  if (typeof part.recipe !== "string" || parseLocalSourceLocator(part.recipe)?.kind !== "bare")
+    return yield* invalidManifest("A bundled template recipe must name a bundled recipe ID.");
+  const recipe = yield* resolveTemplateRecipe(part.recipe, ".");
+  const questions = yield* recipeQuestions(recipe, part, template.source.questions);
+  const rules = template.source.rules.map(({ mode, ...rule }) => ({
+    ...rule,
+    ...(mode === undefined ? {} : { mode: mode.toString(8).padStart(4, "0") }),
+  }));
+  const source = compileTemplateDeclarations({ ...template.source, questions, rules }, false, "bundled");
+  if (Result.isFailure(source)) return yield* source.failure;
+  return {
+    kind: "bundled" as const,
+    ...template,
+    source: source.success,
+    recipe,
+    recipeQuestionNames: questions.slice(template.source.questions.length).map(({ name }) => name),
+  };
+});
 
 type BundledTemplate = NonNullable<Effect.Success<ReturnType<typeof bundledTemplate>>>;
 type NestedStep = Extract<CompiledTemplateSource["steps"][number], { readonly template: string }>;
-type NestedTemplate = { readonly step: NestedStep; readonly template: BundledTemplate };
+type NestedTemplate = { readonly step: NestedStep; readonly template: LoadedTemplate };
 
-export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
-  const locator = parseLocalSourceLocator(ref);
-  if (locator?.kind === "bare") {
-    const bundled = yield* bundledTemplate(locator.name);
-    if (bundled === undefined)
-      return yield* Effect.fail(
-        new TemplateSourceError({
-          kind: "locator",
-          message: `No bundled template is named ${locator.name}.`,
-          remediation:
-            "Run lando templates to see bundled templates, or pass a local directory such as ./starter.",
-        }),
-      );
-    return bundled;
-  }
-  if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
-  const root = isHomeRelativeSource(locator.path)
-    ? resolve(home, locator.path.slice(2))
-    : resolve(cwd, locator.path);
+type LocalTemplate = {
+  readonly kind: "local";
+  readonly root: string;
+  readonly source: CompiledTemplateSource;
+  readonly parent: TemplateSourceOrigin | undefined;
+  readonly recipe?: Effect.Success<ReturnType<typeof resolveTemplateRecipe>>;
+  readonly recipeQuestionNames?: readonly string[];
+  readonly inheritedAssets?: ReadonlyMap<number, InheritedAssets>;
+  readonly requirementsRoot?: string;
+  readonly conflictsRoot?: string;
+};
+
+type InheritedAssets = {
+  readonly source: TemplateSourceOrigin;
+  readonly rules: CompiledTemplateSource["rules"];
+};
+
+type TemplateSourceOrigin = BundledTemplate | LocalTemplate;
+
+export type LoadedTemplate =
+  | BundledTemplate
+  | (LocalTemplate & {
+      readonly children: ReadonlyMap<string, NestedTemplate>;
+      readonly conflicts?: ReadonlyMap<string, TemplateSourceOrigin>;
+    });
+
+const loadLocalDeclaration = Effect.fn("Template.loadDeclaration")(function* (
+  requestedRoot: string,
+  acquisitionRoot?: string,
+) {
+  if (!(yield* stat(requestedRoot))?.isDirectory())
+    return yield* invalidManifest("Missing template.yml or invalid source directory.");
+  const root = yield* io(() => realpath(requestedRoot));
+  if (acquisitionRoot !== undefined && !isPathWithin(acquisitionRoot, root))
+    return yield* invalidManifest("A nested template locator must stay inside its acquisition root.");
   const manifest = join(root, "template.yml");
-  if (!(yield* stat(root))?.isDirectory() || !(yield* stat(manifest))?.isFile())
+  if (!(yield* stat(manifest))?.isFile())
     return yield* Effect.fail(invalidManifest("Missing template.yml or invalid source directory."));
   const content = yield* io(() => readFile(manifest, "utf8"));
   const files = yield* stat(join(root, "files"));
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
   const parsed = parseTemplateSource(content, "local");
   if (Result.isFailure(parsed)) return yield* Effect.fail(parsed.failure);
-  const declaration = parsed.success;
-  const parentId = declaration.extends;
-  if (parentId === "plugin")
-    return yield* Effect.fail(
-      invalidManifest("The bundled plugin template includes a local authoring kit and cannot be extended."),
+  const part = parsed.success.lando;
+  const recipe = part?.recipe === undefined ? undefined : yield* resolveTemplateRecipe(part.recipe, root);
+  const authored = parsed.success.questions ?? [];
+  const prompts = authored.filter((question) => "type" in question);
+  const questions =
+    recipe === undefined || part === undefined ? prompts : yield* recipeQuestions(recipe, part, prompts);
+  const recipeQuestionNames = questions.slice(prompts.length).map(({ name }) => name);
+  const declaration =
+    recipe === undefined
+      ? parsed.success
+      : {
+          ...parsed.success,
+          questions: [...authored.filter((question) => "drop" in question), ...questions],
+        };
+  return { root, declaration, recipe, recipeQuestionNames, hasDefaultFiles: files !== undefined };
+});
+
+type TemplateLoadError = Effect.Error<ReturnType<typeof loadLocalDeclaration>> | TemplateManifestError;
+
+const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
+  ref: string,
+  cwd: string,
+  home: string,
+  acquisitionRoot?: string,
+  inheritance: readonly string[] = [],
+): Effect.fn.Return<TemplateSourceOrigin, TemplateLoadError> {
+  const locator = parseLocalSourceLocator(ref);
+  if (locator?.kind === "bare") {
+    const bundled = yield* bundledTemplate(locator.name);
+    if (bundled === undefined)
+      return yield* new TemplateSourceError({
+        kind: "locator",
+        message: `No bundled template is named ${locator.name}.`,
+        remediation: "Run lando templates to see bundled IDs or pass a local template directory.",
+      });
+    return bundled;
+  }
+  if (locator?.kind !== "local") return yield* sourceError("locator");
+  const requestedRoot = isHomeRelativeSource(locator.path)
+    ? resolve(home, locator.path.slice(2))
+    : resolve(cwd, locator.path);
+  const { root, declaration, recipe, recipeQuestionNames, hasDefaultFiles } = yield* loadLocalDeclaration(
+    requestedRoot,
+    acquisitionRoot,
+  );
+  if (inheritance.includes(root)) return yield* invalidManifest("Template inheritance cannot form a cycle.");
+  const parentRef = declaration.extends;
+  if (parentRef === undefined) {
+    // Without extends, the local reader uses the ordinary authored declaration schema.
+    const compiled = compileTemplateDeclarations(declaration as TemplateSource, hasDefaultFiles);
+    if (Result.isFailure(compiled)) return yield* compiled.failure;
+    return {
+      kind: "local",
+      root,
+      source: compiled.success,
+      parent: undefined,
+      ...(recipe === undefined ? {} : { recipe, recipeQuestionNames }),
+    };
+  }
+  if (inheritance.length >= 3)
+    return yield* invalidManifest("Template inheritance is limited to three parents.");
+  if (parentRef === "plugin")
+    return yield* invalidManifest(
+      "The bundled plugin template includes a local authoring kit and cannot be extended.",
     );
-  const parent = parentId === undefined ? undefined : yield* bundledTemplate(parentId);
-  if (parentId !== undefined && parent === undefined)
-    return yield* Effect.fail(
-      invalidManifest(
-        `No bundled parent template is named ${parentId}. Run lando templates to see the available IDs.`,
-      ),
+  const parent = yield* loadTemplateSource(parentRef, root, home, acquisitionRoot ?? root, [
+    ...inheritance,
+    root,
+  ]).pipe(
+    mapFailures((error) =>
+      error._tag === "TemplateSourceError"
+        ? invalidManifest(`No parent template is named ${parentRef}.`)
+        : error,
+    ),
+  );
+  const inheritedRecipeQuestions = "recipeQuestionNames" in parent ? (parent.recipeQuestionNames ?? []) : [];
+  const replacesLandoPart = declaration.lando !== undefined;
+  const parentSource =
+    replacesLandoPart && inheritedRecipeQuestions.length > 0
+      ? {
+          ...parent.source,
+          questions: parent.source.questions.filter(({ name }) => !inheritedRecipeQuestions.includes(name)),
+        }
+      : parent.source;
+  const childQuestions = declaration.questions ?? [];
+  const collision = replacesLandoPart
+    ? recipeQuestionNames.find(
+        (name) =>
+          parentSource.questions.some((question) => question.name === name) &&
+          !childQuestions.some((question) => question.name === name && "drop" in question),
+      )
+    : inheritedRecipeQuestions.find((name) =>
+        childQuestions.some((question) => question.name === name && "type" in question),
+      );
+  if (collision !== undefined)
+    return yield* invalidManifest(
+      `Template question ${collision} conflicts with a recipe option. Map that recipe option explicitly.`,
     );
-  const compiled = parent
-    ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
-    : Result.map(compileTemplateDeclarations(declaration, files !== undefined), (source) => ({
-        source,
-        inheritedStepIndices: new Set<number>(),
-      }));
-  if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
-  const { source, inheritedStepIndices } = compiled.success;
+  const composed = compileLocalTemplateChild(declaration, parentSource, hasDefaultFiles);
+  if (Result.isFailure(composed)) return yield* composed.failure;
+  const { source, parentStepIndices, ruleUpdates } = composed.success;
+  const inheritedAssets = new Map<number, InheritedAssets>();
+  for (const [index, parentIndex] of parentStepIndices) {
+    const inherited = parent.kind === "local" ? parent.inheritedAssets?.get(parentIndex) : undefined;
+    inheritedAssets.set(index, {
+      source: inherited?.source ?? parent,
+      rules: applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates),
+    });
+  }
+  const compiledRecipe = !replacesLandoPart && "recipe" in parent ? parent.recipe : recipe;
+  const compiledRecipeQuestions = replacesLandoPart
+    ? recipeQuestionNames
+    : inheritedRecipeQuestions.filter(
+        (name) => !declaration.questions?.some((question) => question.name === name),
+      );
+  return {
+    kind: "local",
+    root,
+    source,
+    parent,
+    inheritedAssets,
+    ...(parent.kind === "local" && declaration.requires?.templates === undefined
+      ? { requirementsRoot: parent.requirementsRoot ?? parent.root }
+      : {}),
+    ...(parent.kind === "local" && declaration.conflicts === undefined
+      ? { conflictsRoot: parent.conflictsRoot ?? parent.root }
+      : {}),
+    ...(compiledRecipe === undefined
+      ? {}
+      : { recipe: compiledRecipe, recipeQuestionNames: compiledRecipeQuestions }),
+  };
+});
+
+const bindTemplateApplications = Effect.fnUntraced(function* (
+  loaded: Effect.Success<ReturnType<typeof loadTemplateSource>>,
+  home: string,
+  acquisitionRoot: string,
+  ancestors: readonly string[],
+): Effect.fn.Return<LoadedTemplate, TemplateLoadError> {
+  if (loaded.kind === "bundled") return loaded;
+  if (ancestors.includes(loaded.root))
+    return yield* invalidManifest("Template applications cannot form a cycle.");
+  if (ancestors.length > 15) return yield* invalidManifest("Template applications are nested too deeply.");
   const children = new Map<string, NestedTemplate>();
-  for (const step of source.steps) {
+  for (const [index, step] of loaded.source.steps.entries()) {
     if (!("template" in step)) continue;
+    const id = templateStepId(step, index);
+    const owner = loaded.inheritedAssets?.get(index)?.source;
+    const dependency =
+      index < (loaded.source.requires?.templates?.length ?? 0) &&
+      id === requiredTemplateStepId(step.template, index);
+    const sourceDirectory =
+      owner?.kind === "local"
+        ? owner.root
+        : dependency
+          ? (loaded.requirementsRoot ?? loaded.root)
+          : loaded.root;
     if (step.template === "plugin")
       return yield* invalidManifest(
         `Step ${step.id}: the bundled plugin template includes an authoring kit and must be created directly with lando create plugin.`,
       );
-    const template = yield* bundledTemplate(step.template);
-    if (template === undefined)
-      return yield* invalidManifest(
-        `Step ${step.id}: no bundled template is named ${step.template}. Run lando templates to see the available IDs.`,
-      );
-    const admission = validateTemplateApplication(step, template.source);
+    const child = yield* loadTemplateSource(step.template, sourceDirectory, home, acquisitionRoot).pipe(
+      mapFailures((error) =>
+        error._tag === "TemplateSourceError"
+          ? invalidManifest(`Step ${id}: no bundled template or local directory is named ${step.template}.`)
+          : error,
+      ),
+    );
+    const admission = validateTemplateApplication(step, child.source);
     if (Result.isFailure(admission)) return yield* admission.failure;
-    children.set(step.id, { step, template });
+    const template = yield* bindTemplateApplications(child, home, acquisitionRoot, [
+      ...ancestors,
+      loaded.root,
+    ]);
+    children.set(id, { step, template });
   }
-  if (children.size > 0) {
-    const ids = source.steps.map((step, index) => templateStepId(step, index));
-    for (const [id, { template }] of children)
-      ids.push(...template.source.steps.map((step, index) => templateStepId(step, index, id)));
-    const unique = validateStepIds(ids);
-    if (Result.isFailure(unique)) return yield* unique.failure;
+  const conflicts = new Map<string, TemplateSourceOrigin>();
+  for (const locator of loaded.source.conflicts ?? []) {
+    const other = yield* loadTemplateSource(
+      locator,
+      loaded.conflictsRoot ?? loaded.root,
+      home,
+      acquisitionRoot,
+    ).pipe(
+      mapFailures((error) =>
+        error._tag === "TemplateSourceError"
+          ? invalidManifest(`No template is named ${locator} in conflicts.`)
+          : error,
+      ),
+    );
+    conflicts.set(locator, other);
   }
-  return { kind: "local" as const, root, source, parent, children, inheritedStepIndices };
+  return { ...loaded, children, conflicts };
 });
 
-export type LoadedTemplate = Effect.Success<ReturnType<typeof loadTemplate>>;
+function* applicationStepIds(template: LoadedTemplate, prefix?: string): Generator<string> {
+  for (const [index, step] of template.source.steps.entries()) yield templateStepId(step, index, prefix);
+  if (template.kind === "local") {
+    for (const [id, child] of template.children)
+      yield* applicationStepIds(child.template, qualifyTemplateName(id, prefix));
+  }
+}
+
+export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
+  const loaded = yield* loadTemplateSource(ref, cwd, home);
+  if (loaded.kind === "bundled") return loaded;
+  const composed = yield* bindTemplateApplications(loaded, home, loaded.root, []);
+  const unique = validateStepIds([...applicationStepIds(composed)]);
+  if (Result.isFailure(unique)) return yield* unique.failure;
+  return composed;
+});
 
 export const inventory = Effect.fn("Template.inventory")(function* (
   root: string,
@@ -263,6 +466,7 @@ export interface Output {
   readonly action: "copy" | "render" | "merge";
   readonly replaced?: boolean;
   readonly mode?: number;
+  readonly landoOrigin?: "minimal" | "recipe" | "fragment";
 }
 
 export const withTemplateMutation = <A, E, R>(

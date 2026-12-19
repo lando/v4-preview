@@ -88,6 +88,7 @@ If you are looking for a public surface or policy:
 | Plugin manifest contribution registration | 04 | §4.4 |
 | Mandatory abstraction guarantees | 04 | §4.5 |
 | `RuntimeProvider` service and capability schema | 05 | §5.3 + §5.4 |
+| Exec completion when the container run ends mid-command (`ExecExit`, `ExecContainerEnded`) and the `LANDO_EXEC_CONTAINER_ENDED` warning | 05 + 08 | §5.3 + §8.11.1 |
 | Stable creation-time helper mount, single supervised exec with framed stdin for TTY and non-TTY commands (helper-owned pty for TTY), keyboard attachment and quiet SIGINT presentation, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
 | Early volume creation receipts, seed eligibility after failed apply, and fresh-volume root initialization (`VolumeRootInitialization`, `VolumeRootInitializationPhase`) | 05 + 11 + 12 | §5.3 + §5.5.2 + §10.7 + §12.7.2 |
 | Observed-state teardown, invalid configuration, and orphan cleanup | 05 | §5.3.1 |

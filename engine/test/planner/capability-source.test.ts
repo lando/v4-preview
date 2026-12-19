@@ -89,10 +89,10 @@ const plan = async (scenario: Scenario) => {
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
   const result = await Effect.runPromise(
     AppPlanner.use((planner) =>
-      planner.plan(
-        literalTestLandofile(document(scenario.provider)),
-        scenario.source === undefined ? undefined : { capabilities: scenario.source },
-      ),
+      planner.plan(literalTestLandofile(document(scenario.provider)), {
+        purpose: "create",
+        ...(scenario.source === undefined ? {} : { capabilities: scenario.source }),
+      }),
     ).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(

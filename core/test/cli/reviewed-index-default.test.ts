@@ -4,15 +4,17 @@ import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { StateStoreError } from "@lando/sdk/errors";
+import { StateStoreError, TemplateConsentRequiredError } from "@lando/sdk/errors";
 import {
+  EventService,
   InteractionService,
+  type LandoEvent,
   type SelectSpec,
   type StateBucketSpec,
   StateStore,
   type StateWrite,
 } from "@lando/sdk/services";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -22,6 +24,8 @@ import { createSpec } from "../../src/cli/command-specs/templates";
 import { runCli } from "../../src/cli/index";
 import { CliInvocation } from "../../src/runtime/invocation-context";
 import { makeLandoRuntime } from "../../src/runtime/layer";
+
+import { makeTestEventService } from "../../src/testing/test-runtime-events";
 
 const canonical = "https://raw.githubusercontent.com/lando/v4-preview/main/source-index.json";
 test("default reviewed index admits only pinned files and preserves source precedence", async () => {
@@ -82,7 +86,18 @@ test("default reviewed index admits only pinned files and preserves source prece
       );
     });
 
+    const events: LandoEvent[] = [];
+    const assertLifecycle = (expected: readonly object[]) =>
+      assert.deepEqual(
+        events
+          .filter((event) => "scope" in event && event.scope === "template")
+          .map(({ timestamp: _timestamp, ...event }) => event),
+        expected,
+      );
+    const acquisition = { _tag: "pre-template-acquire", scope: "template", sourceKind: "index" };
+    const acquired = { ...acquisition, _tag: "post-template-acquire", outcome: "success" };
     const run = async (code: number, ...argv: string[]) => {
+      events.length = 0;
       const io = createBufferedRendererIO({ stdin: "" });
       let exit = 0;
       await runCli({
@@ -92,7 +107,10 @@ test("default reviewed index admits only pinned files and preserves source prece
           cwd: root,
           env,
           io,
-          serviceLayers: [Layer.succeed(HttpClient.HttpClient, client)],
+          serviceLayers: [
+            Layer.succeed(HttpClient.HttpClient, client),
+            Layer.succeed(EventService, makeTestEventService(events)),
+          ],
           setExitCode: (value) => {
             exit = value;
           },
@@ -102,6 +120,33 @@ test("default reviewed index admits only pinned files and preserves source prece
       return JSON.parse(io.stdout());
     };
 
+    const directStart = { ...acquisition, sourceKind: "git" };
+    const directEnd = { ...acquired, sourceKind: "git" };
+    await run(0, "create", input, "direct-approved", "--yes");
+    assertLifecycle([directStart, directEnd]);
+    for (const file of ["README.md", "index.html", "styles.css"]) {
+      assert.deepEqual(
+        await readFile(join(root, "direct-approved", file)),
+        await readFile(join(templateRoot, "files", file)),
+      );
+    }
+    const assertConsentRefusal = (error: unknown, locator: string, destination: string) => {
+      assert.deepEqual(error, {
+        _tag: "TemplateConsentRequiredError",
+        message: "The template was not approved. No project files were written.",
+        reason: "consent-required",
+        trustReasons: [],
+        remediation: `Review with \`lando create ${locator} ${destination} --dry-run\`, then run the CLI with --yes (one-time) or --trust (save approval).`,
+      });
+      Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
+    };
+    const directDenied = await run(1, "create", input, "direct-denied");
+    assertConsentRefusal(directDenied.error, input, "direct-denied");
+    assertLifecycle([directStart, directEnd]);
+    await assert.rejects(access(join(root, "direct-denied")), { code: "ENOENT" });
+    await run(1, "create", input.replace("#starters/static-site", "#missing"), "direct-missing", "--yes");
+    assertLifecycle([directStart, { ...directEnd, outcome: "failure" }]);
+    await assert.rejects(access(join(root, "direct-missing")), { code: "ENOENT" });
     await run(0, "create", input, "--describe");
     assert.equal(indexRequests, 0);
     const invalid = await run(1, "create", "index:Bad_Name", "--describe");
@@ -164,18 +209,21 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(bundled.result.id, "hugo");
     assert.equal(indexRequests, 7);
     const denied = await run(1, "create", "index:static-site", "denied");
-    assert.equal(denied.error._tag, "TemplateConsentRequiredError");
+    assertLifecycle([acquisition, acquired]);
+    assertConsentRefusal(denied.error, "index:static-site", "denied");
     await assert.rejects(access(join(root, "denied")), { code: "ENOENT" });
     const wrong = JSON.parse(document);
     wrong.entries[0].runnableDigest = "a".repeat(64);
     responseText = JSON.stringify(wrong);
     const mismatch = await run(1, "create", "index:static-site", "mismatch", "--trust");
+    assertLifecycle([acquisition, { ...acquired, outcome: "failure" }]);
     assert.equal(mismatch.error.kind, "index-mismatch");
     await assert.rejects(access(join(root, "mismatch")), { code: "ENOENT" });
     responseText = document;
     const described = await run(0, "templates:describe", "static-site");
     assert.equal(described.result.source.kind, "index");
     const applied = await run(0, "create", "index:static-site", "online", "--yes");
+    assertLifecycle([acquisition, acquired]);
     assert.equal(applied.result.source.kind, "index");
     responseText = "{";
     const malformedWithCache = await run(1, "create", "index:static-site", "--describe");
@@ -193,6 +241,48 @@ test("default reviewed index admits only pinned files and preserves source prece
       assert.deepEqual(await readFile(join(root, "offline", file)), expected);
     }
     offline = false;
+    await writeFile(join(root, "invalid-answers.json"), '{"name":42}');
+    for (const [kind, locator] of [
+      ["direct", input],
+      ["index", "index:static-site"],
+    ] as const) {
+      const destination = `metadata-${kind}`;
+      const command = ["create", locator, destination];
+      const metadata = await run(0, ...command, "--describe");
+      for (const file of ["missing-answers.json", "invalid-answers.json"]) {
+        assert.deepEqual(await run(0, ...command, "--describe", "--answers", file), metadata);
+        for (const mode of ["--dry-run", "--trust"]) {
+          const refused = await run(1, ...command, mode, "--answers", file);
+          assert.equal(refused.error.message, "Expected a JSON file of string answers.");
+          assertLifecycle([]);
+        }
+      }
+      const inline = await run(2, ...command, "--describe", "--answer", "malformed");
+      assert.equal(inline.error.message, "Invalid or duplicate template answer.");
+      assertLifecycle([]);
+      const extraDestination = `${destination}-extra`;
+      const excess = await run(1, ...command, extraDestination, "--describe");
+      assert.equal(excess.error.message, "Expected only one destination.");
+      await assert.rejects(access(join(root, extraDestination)), { code: "ENOENT" });
+      for (const mode of ["--dry-run", "--trust"]) {
+        const precedence = await run(
+          1,
+          ...command,
+          extraDestination,
+          mode,
+          "--answer",
+          "malformed",
+          "--answers",
+          "missing-answers.json",
+        );
+        assert.equal(precedence.error.message, "Expected a JSON file of string answers.");
+        assertLifecycle([]);
+      }
+      await assert.rejects(access(join(root, destination)), { code: "ENOENT" });
+    }
+    await assert.rejects(access(join(env.LANDO_USER_CONF_ROOT, "template-consents.json")), {
+      code: "ENOENT",
+    });
     const pick = async (destination: string, approve: boolean) => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];

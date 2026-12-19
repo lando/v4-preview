@@ -44,7 +44,7 @@ export const layer = Layer.effect(
     return AppPlanner.of({
       plan: Effect.fn("AppPlanner.plan")(function* (landofile, options) {
         const registry = yield* RuntimeProviderRegistry;
-        const kind = options?.kind ?? "user";
+        const kind = options.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
         const scratchId =
@@ -88,7 +88,7 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
-        const dataName = options?.dataName ?? record?.name ?? landofile.document.name ?? "app";
+        const dataName = options.dataName ?? record?.name ?? landofile.document.name ?? "app";
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(
             () =>
@@ -104,7 +104,7 @@ export const layer = Layer.effect(
         const plannedIdentity = { ...identity, dataName, dataRoot: AbsolutePath.make(dataRoot) };
         const plan = yield* planWithCapabilitySource(
           { registry, declared },
-          options?.capabilities ?? "available",
+          options.capabilities ?? "available",
           (placement) =>
             planApp({
               landofile,
@@ -114,8 +114,8 @@ export const layer = Layer.effect(
               kind,
               identity: plannedIdentity,
               ...(scratchOwner === undefined ? {} : { scratchOwner }),
-              ...(options?.purpose === undefined ? {} : { purpose: options.purpose }),
-              ...(options?.readOnly === true ? { readOnly: true } : {}),
+              purpose: options.purpose,
+              ...(options.readOnly === true ? { readOnly: true } : {}),
             }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy)),
         );
         return { ...plan, root: identity.appRoot, identity: plannedIdentity };

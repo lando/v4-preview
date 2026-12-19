@@ -64,6 +64,7 @@ const plan = (services: Readonly<Record<string, unknown>>, overrides = false) =>
       const landofile = yield* compileTestLandofile({ name: "database-version", services }, appRoot);
       return yield* planApp(
         {
+          purpose: "create",
           landofile,
           appRoot,
           providerCapabilities: { ...TestRuntimeProvider.capabilities, artifactBuild: true },

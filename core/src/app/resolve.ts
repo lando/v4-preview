@@ -83,7 +83,9 @@ const planResolvedLandofile = Effect.fnUntraced(function* (
   const plan = yield* withResolvedCwd(
     root,
     // A handle plans with what its provider can answer now; activation replans against it live.
-    AppPlanner.use((planner) => planner.plan(landofile)).pipe(mapFailures(planFailure)),
+    AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })).pipe(
+      mapFailures(planFailure),
+    ),
   );
   return { plan, landofile };
 }, mapFailures(toAppResolveError));

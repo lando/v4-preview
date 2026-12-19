@@ -14,6 +14,7 @@ import {
   type ToolingEngineResult,
   type ToolingInvocation,
   collectExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
 import { Effect, Layer, type Scope, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
@@ -21,6 +22,7 @@ import { withTerminalEnv } from "../config/terminal-env.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { availableServiceList, unknownServiceError } from "../tooling/service-target.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
 import { HostExecutionDefaults, resolveScopedInvocationCwd } from "./host-execution-context.ts";
 
 export const noCommandsError = (tool: string): ToolingExecError =>
@@ -167,6 +169,8 @@ const runCommands = Effect.fnUntraced(function* (
       sink,
       { signal: invocation.signal, failure: () => execExitUnobserved(provider.id, service.name) },
     );
+    if (result.containerEnded !== undefined)
+      yield* publishCommandWarnings([execContainerEndedWarning(String(service.name), result.containerEnded)]);
     stdout += result.stdout ?? "";
     stderr += result.stderr ?? "";
     exitCode = result.exitCode;

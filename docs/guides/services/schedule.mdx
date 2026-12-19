@@ -208,6 +208,8 @@ The job runs in the sidecar that schedules it, here `appserver-schedule`. A manu
 
 The job's output reaches your terminal as the job prints it: stdout on stdout, stderr on stderr. It doesn't go to the sidecar's log. `lando schedule:run` returns the job's exit code, and Lando records the run like a timed one: its result and the end of its output become the job's `lastRun` in `lando schedule:list`, with trigger `manual`.
 
+If the sidecar container stops or restarts while a manual run is going, the run ends with exit code `137`. Lando adds a `LANDO_EXEC_CONTAINER_ENDED` warning naming the sidecar and its observed state (`context.service` and `context.state`). Check the sidecar's logs with `lando logs -s appserver-schedule` to see why it stopped.
+
 A manual run follows the job's `overlap` setting. When a run of the job is already going and the job doesn't allow overlap, `lando schedule:run` waits for that run to finish, then starts. It prints one line on stderr while it waits, naming when the running run started. Press Ctrl+C to stop waiting: the command exits 130 and the job doesn't start later. Ctrl+C after the job has started stops the job and every process it started.
 
 A manual run needs the app running with the schedule applied. After you add a job, change its `overlap`, or change `user:` so the set of sidecars changes, run `lando restart` first. Otherwise the command fails with `PlanReplanRequiredError`. Its message names the job, and its remediation is to run `lando restart`. You get the same error, with the same fix, when the running service of that name isn't that job's sidecar.

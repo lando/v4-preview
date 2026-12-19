@@ -87,7 +87,7 @@ test("plans concrete addresses from deferred list-form extra_hosts values", () =
         }).pipe(
           Effect.flatMap((landofile) =>
             planApp(
-              { landofile, providerCapabilities: TestRuntimeProvider.capabilities },
+              { purpose: "create", landofile, providerCapabilities: TestRuntimeProvider.capabilities },
               PluginRegistryLayer.layer,
             ),
           ),

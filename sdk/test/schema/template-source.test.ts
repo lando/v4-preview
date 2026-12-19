@@ -76,8 +76,16 @@ describe("standalone template author source", () => {
     expect(validate(source), JSON.stringify(validate.errors)).toBe(accepted);
   });
 
-  test("accepts one bundled parent ID in an authored local template", () => {
-    const source = { ...identity, extends: "drupal-module", steps: [{ files: {} }] };
+  test.each([
+    { extends: "drupal-module" },
+    { extends: "./other" },
+    { requires: {} },
+    { requires: { lando: "^4", plugins: ["@example/fixture"] } },
+    { steps: [{ template: "drupal-module" }] },
+    { steps: [{ id: "module", template: "./other" }] },
+    { steps: [{ id: "module", template: "drupal-module", path: "subdir" }] },
+  ])("preserves supported local author declarations: %j", (fields) => {
+    const source = { ...identity, ...fields };
     expect(Result.getOrThrow(decode(source, strict))).toEqual(source);
     expect(validate(source), JSON.stringify(validate.errors)).toBe(true);
   });
@@ -115,13 +123,14 @@ describe("standalone template author source", () => {
 
   test.each([
     { typo: true },
-    { extends: "./other" },
     { extends: "git:https://example.invalid/sample" },
+    { extends: "https://example.invalid/sample" },
+    { extends: "git@invalid:sample" },
     { extends: ["first", "second"] },
     { environments: {} },
-    { requires: {} },
     { requires: { lando: 4 } },
-    { requires: { lando: "^4", plugins: [] } },
+    { requires: { plugins: [4] } },
+    { requires: { templates: "./other" } },
     { target: "add" },
     { checks: {} },
     { checks: [{ assert: "{{ true }}" }] },
@@ -136,14 +145,13 @@ describe("standalone template author source", () => {
     { version: "01.2.3" },
     { version: "1.2.3-rc.01" },
     { version: "1.2.3-01+build" },
-    { steps: [{ template: "drupal-module" }] },
     { steps: [{ id: "a.b", template: "drupal-module" }] },
-    { steps: [{ id: "module", template: "./other" }] },
+    { steps: [{ template: " " }] },
+    { steps: [{ template: "./other", path: " " }] },
     { steps: [{ id: "module", template: "drupal-module", instance: "" }] },
     { steps: [{ id: "module", template: "drupal-module", answers: { project: null } }] },
     { steps: [{ id: "module", template: "drupal-module", answers: { "other.project": "name" } }] },
     { steps: [{ id: "module", template: "drupal-module", answers: { project: { value: "name" } } }] },
-    { steps: [{ id: "module", template: "drupal-module", path: "subdir" }] },
     { steps: [{ id: "module", template: "drupal-module", files: {} }] },
     { steps: [{ files: {}, message: "Two kinds" }] },
     { steps: [{ files: { directory: "" } }] },

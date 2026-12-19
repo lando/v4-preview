@@ -99,13 +99,21 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",
       "engine/src/templates/consent-receipts.ts",
+      "core/src/cli/templates/lando-part.ts",
+      "core/src/cli/templates/lando-candidate.ts",
+      "core/src/cli/templates/lando-recipe.ts",
+      "core/src/cli/templates/requirements.ts",
       "scaffold/src/template.ts",
     ],
   },
   {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
-    sources: ["core/src/cli/commands/exec.ts"],
+    sources: [
+      "core/src/cli/commands/exec.ts",
+      "container-runtime/src/exec-launch.ts",
+      "container-runtime/src/podman/exec-transport.ts",
+    ],
   },
   {
     feature: "cli-init-source",

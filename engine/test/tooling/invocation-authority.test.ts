@@ -20,6 +20,7 @@ const compile = (document: unknown, env: Readonly<Record<string, string>> = {}) 
       const registry = yield* PluginRegistry;
       return yield* planApp(
         {
+          purpose: "create",
           landofile: LoadScopedLandofile.make({ ...loaded, context: { ...loaded.context, env } }),
           providerCapabilities: TestRuntimeProvider.capabilities,
         },

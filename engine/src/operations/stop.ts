@@ -349,7 +349,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
   StopAppServices
 > {
   return yield* target === undefined
-    ? resolveDesiredAppTarget("available").pipe(
+    ? resolveDesiredAppTarget("available", "existing").pipe(
         Effect.flatMap((resolved) =>
           haltResolvedRuntime<E>(resolved, {
             revalidate: false,
@@ -537,8 +537,8 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
             options,
             desired:
               mode === "cwd"
-                ? resolveDesiredAppTarget("available")
-                : resolveDesiredAppTargetAtRoot(root, "available"),
+                ? resolveDesiredAppTarget("available", "existing")
+                : resolveDesiredAppTargetAtRoot(root, "available", "existing"),
             loadDesiredOnAbsent: mode === "cwd",
           },
           resolution,

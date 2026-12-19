@@ -11,16 +11,16 @@ const identifier = Schema.String.check(
   Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_-]*$/u),
 );
 const text = Schema.String.check(Schema.isPattern(/\S/u));
+const parentTemplateLocator = patternString(
+  /^(?:[a-z0-9][a-z0-9-]*|(?:\.{1,2}[/\\]|~[/\\]|[/\\]|[a-zA-Z]:[/\\]|[^:\\/\r\n]+\\)[^\r\n]*)$/u,
+  { message: "Expected a bundled template ID or a local template path." },
+);
 const fileModeMessage =
   'Expected a quoted octal mode from "0400" to "0777", such as "0755". Owner-read permission lets Lando verify the file after an interruption.';
 const fileMode = Schema.String.annotate({
   message: fileModeMessage,
   description: 'POSIX file permissions as a quoted octal string from "0400" to "0777".',
 }).check(Schema.isPattern(/^0[4-7][0-7]{2}$/u, { message: fileModeMessage }));
-const bundledTemplateId = patternString(KEBAB_CASE_ID_PATTERN, {
-  toJsonSchema: () => ({ pattern: KEBAB_CASE_ID_PATTERN.source }),
-  message: "Expected one bundled template ID.",
-});
 
 const { exists: _, ...validationFields } = PromptValidate.fields;
 
@@ -84,12 +84,29 @@ const TemplateMessageStepSource = Schema.Struct(templateMessageStepFields).annot
   identifier: "TemplateMessageStepSource",
   description: "Authored standalone message step.",
 });
+const TemplateLandoStepSource = Schema.Struct({
+  id: Schema.optionalKey(identifier.annotate({ description: "Step identifier." })),
+  lando: Schema.Literal(true).annotate({ description: "Apply the template's Lando configuration." }),
+  when: templateFileStepFields.when,
+  group: templateFileStepFields.group,
+});
+
 const TemplateApplicationStepSource = Schema.Struct({
-  id: identifier.annotate({ description: "Step identifier and prefix for the nested template's answers." }),
-  template: bundledTemplateId.annotate({ description: "Bundled template to apply within this run." }),
+  id: Schema.optionalKey(
+    identifier.annotate({
+      description:
+        "Step identifier and prefix for the nested template's answers. Required for exposed questions.",
+    }),
+  ),
+  template: text.annotate({ description: "Template locator to apply within this run." }),
   answers: Schema.optionalKey(
     Schema.Record(identifier, PromptAnswer).annotate({
       description: "Map child questions to literals or expressions evaluated in the parent template's scope.",
+    }),
+  ),
+  path: Schema.optionalKey(
+    text.annotate({
+      description: "Relative destination for the child template.",
     }),
   ),
   instance: Schema.optionalKey(
@@ -99,7 +116,7 @@ const TemplateApplicationStepSource = Schema.Struct({
   group: templateFileStepFields.group,
 }).annotate({
   identifier: "TemplateApplicationStepSource",
-  description: "Named application of a bundled template, supported only in standalone local templates.",
+  description: "Application of a bundled or local template within a local template.",
 });
 
 const { authors, tags, deprecated } = RecipeSource.fields;
@@ -126,8 +143,8 @@ export const TemplateSource = Schema.Struct({
   tags,
   deprecated: deprecated.annotate({ description: "Template deprecation guidance." }),
   extends: Schema.optionalKey(
-    bundledTemplateId.annotate({
-      description: "One bundled parent template ID, supported for local templates only.",
+    parentTemplateLocator.annotate({
+      description: "One bundled template ID or local directory as the parent of a local template.",
     }),
   ),
   target: Schema.optionalKey(
@@ -137,18 +154,59 @@ export const TemplateSource = Schema.Struct({
   ),
   requires: Schema.optionalKey(
     Schema.Struct({
-      lando: Schema.String.check(
-        Schema.makeFilter(isNpmSemverRange, {
-          message: 'requires.lando must be a valid npm semver range such as ">=4.1 <5" or "^4".',
+      lando: Schema.optionalKey(
+        Schema.String.check(
+          Schema.makeFilter(isNpmSemverRange, {
+            message: 'requires.lando must be a valid npm semver range such as ">=4.1 <5" or "^4".',
+          }),
+        ).annotate({ description: "Semver range the running Lando core must satisfy to use this template." }),
+      ),
+      templates: Schema.optionalKey(
+        Schema.Array(text).annotate({
+          description: "Template locators that must be present or applied first.",
         }),
-      ).annotate({ description: "Semver range the running Lando core must satisfy to use this template." }),
+      ),
+      plugins: Schema.optionalKey(
+        Schema.Array(text).annotate({
+          description: "Installed plugin package names required by this template.",
+        }),
+      ),
     }).annotate({ description: "Prerequisites for planning or creating a project." }),
+  ),
+  lando: Schema.optionalKey(
+    Schema.Struct({
+      recipe: Schema.optionalKey(
+        Schema.Union([text, RecipeSource]).annotate({
+          description: "Recipe locator or inline recipe source used to prepare a new root Landofile.",
+        }),
+      ),
+      options: Schema.optionalKey(
+        Schema.Record(identifier, PromptAnswer).annotate({
+          description: "Map recipe options to literal answers or template expressions.",
+        }),
+      ),
+      fragment: Schema.optionalKey(
+        Schema.Record(Schema.String, Schema.Json).annotate({
+          description: "Landofile fragment to publish and include in the project.",
+        }),
+      ),
+    }).annotate({ description: "Recipe and fragment contributed to the project configuration." }),
   ),
   questions: Schema.optionalKey(
     Schema.Array(TemplateQuestion).annotate({ description: "Ordered questions." }),
   ),
   values: Schema.optionalKey(
     Schema.Record(identifier, Schema.String).annotate({ description: "Named computed expressions." }),
+  ),
+  detect: Schema.optionalKey(
+    text.annotate({
+      description: "Boolean project expression that detects an existing application of this template.",
+    }),
+  ),
+  conflicts: Schema.optionalKey(
+    Schema.Array(text).annotate({
+      description: "Template locators that must not be present in the project or selected in the run.",
+    }),
   ),
   checks: Schema.optionalKey(
     Schema.Array(TemplateCheck).annotate({
@@ -171,10 +229,14 @@ export const TemplateSource = Schema.Struct({
   ),
   steps: Schema.optionalKey(
     Schema.Array(
-      Schema.Union([TemplateFileStepSource, TemplateMessageStepSource, TemplateApplicationStepSource]),
+      Schema.Union([
+        TemplateFileStepSource,
+        TemplateMessageStepSource,
+        TemplateApplicationStepSource,
+        TemplateLandoStepSource,
+      ]),
     ).annotate({
-      description:
-        "Ordered files, message, and bundled-template steps, before defaults and merge assignment.",
+      description: "Ordered files, message, template, and Lando steps before defaults and merge assignment.",
     }),
   ),
 }).annotate({
