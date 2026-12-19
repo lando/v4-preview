@@ -308,6 +308,21 @@ describe("node:22 ServiceType", () => {
 
     expect(plan.entrypoint).toEqual(["docker-entrypoint.sh"]);
     expect(plan.dependsOn).toEqual([]);
+    expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
+  });
+
+  test("keeps the idle listener intent when an empty entrypoint clears a custom image's", async () => {
+    // Given: a tool image whose ENTRYPOINT is cleared so the default idle command runs directly.
+    const plan = await composeNodePlan(node22ServiceType, {
+      type: "node:22",
+      image: "cypress/included:16.6.0",
+      entrypoint: [],
+    });
+
+    // Then
+    expect(plan.entrypoint).toEqual([]);
+    expect(plan.command).toEqual(idleCommand);
+    expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
   });
 
   test("rejects unsupported node versions with remediation", async () => {

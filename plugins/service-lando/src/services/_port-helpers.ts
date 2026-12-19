@@ -65,7 +65,10 @@ export const applicationAuthority = (
   daemon: contract.daemon,
   port: PortNumber.make(port),
   variables: [...contract.variables],
-  ...(service.command === undefined && service.entrypoint === undefined ? { keepAlive: true } : {}),
+  ...(service.command === undefined &&
+  (service.entrypoint === undefined || (Array.isArray(service.entrypoint) && service.entrypoint.length === 0))
+    ? { keepAlive: true }
+    : {}),
 });
 
 /** An authored command or entrypoint replaced the launcher that set the listener. */
