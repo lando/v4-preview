@@ -1551,10 +1551,10 @@ test("refuses declarative exposure for both preview and create without writing",
   await site.manifest(`lando:
   fragment:
     services:
-      api:
+      service-key-sentinel:
         type: node:lts
         volumes:
-          - "/fixture-only/outside:/example"
+          - "/fixture-only/outside:/container-path-sentinel"
     agent:
       sandboxes:
         sandbox-key-sentinel:
@@ -1562,16 +1562,63 @@ test("refuses declarative exposure for both preview and create without writing",
 `);
   for (const flags of [[], ["--dry-run"]]) {
     const denied = await site.run(1, "create", site.destination, "--yes", ...flags);
-    expect(denied.error).toMatchObject({
+    expect(denied.error).toEqual({
       _tag: "TemplatePolicyError",
-      hostExposures: expect.arrayContaining([
+      message: "The Lando part requires project approval for its host exposure.",
+      remediation: "Review the listed declarations before applying the fragment.",
+      hostExposures: [
         "bind-mount: services.<redacted>.volumes.0",
         "agent-sandbox: agent.sandboxes.<redacted>",
-      ]),
+      ],
     });
-    expect(JSON.stringify(denied.error)).not.toContain("/fixture-only/outside");
-    expect(JSON.stringify(denied.error)).not.toContain("sandbox-key-sentinel");
+    const human = await runCaptured(
+      [...cli, "create", "./starter", site.destination, "--yes", "--format=text", ...flags],
+      site.root,
+      site.env,
+    );
+    const output = Bun.stripANSI(human.stdout + human.stderr);
+    expect(human.exitCode, output).toBe(1);
+    for (const location of denied.error.hostExposures) expect(output).toContain(`  - ${location}`);
+    expect(output).not.toContain("hostExposures:");
+    expect(output).toContain("The template declares host exposure. Nothing was written.");
+    expect(output).toContain("Remove the exposure from the template before applying it.");
+    expect(output).not.toContain("requires project approval");
+    for (const sentinel of [
+      "/fixture-only/outside",
+      "/container-path-sentinel",
+      "service-key-sentinel",
+      "sandbox-key-sentinel",
+      "--yes",
+      "--trust",
+    ])
+      expect(output).not.toContain(sentinel);
     await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  const mounts = Array.from(
+    { length: 8 },
+    (_, index) => `          - "/fixture-only/outside-${index}:/example-${index}"`,
+  );
+  await site.manifest(`lando:
+  fragment:
+    services:
+      service-key-sentinel:
+        type: node:lts
+        volumes:
+${mounts.join("\n")}
+`);
+  const bounded = await runCaptured(
+    [...cli, "create", "./starter", site.destination, "--yes", "--format=text", "--dry-run"],
+    site.root,
+    site.env,
+  );
+  const output = Bun.stripANSI(bounded.stdout + bounded.stderr);
+  expect(bounded.exitCode, output).toBe(1);
+  expect(output.match(/bind-mount: services\.<redacted>\.volumes\.\d+/gu)).toHaveLength(6);
+  expect(output).toContain("Additional exposure locations omitted.");
+  expect(output).not.toContain("/fixture-only/outside-");
+  await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  for (const receipt of ["host-approvals.json", "template-consents.json"]) {
+    await expect(lstat(join(site.root, "conf", receipt))).rejects.toMatchObject({ code: "ENOENT" });
   }
 }, 60_000);
 
@@ -1641,6 +1688,16 @@ test("rejects host tooling and mixed fragment scopes before writing", async () =
           - "echo fixture"
 `);
   const host = await site.run(1, "create", site.destination);
+  const human = await runCaptured(
+    [...cli, "create", "./starter", site.destination, "--format=text"],
+    site.root,
+    site.env,
+  );
+  const output = human.stdout + human.stderr;
+  expect(human.exitCode, output).toBe(1);
+  expect(output).not.toContain("The template declares host exposure.");
+  expect(output).not.toContain("Host exposure:");
+  expect(output).not.toContain("echo fixture");
   expect(host.error._tag).toBe("TemplatePolicyError");
   await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   await site.manifest(`lando:
