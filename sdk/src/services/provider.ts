@@ -46,6 +46,7 @@ import type {
   HostPlatform,
   HostProxyBridgeInput,
   HostProxyBridgeResult,
+  LandoCommandWarning,
   LogSource,
   LogSourceId,
   NetworkConfig,
@@ -339,6 +340,38 @@ export interface ExecResult {
 export interface ExecContainerEnded {
   readonly state: ServiceRunStatus;
 }
+
+const execContainerEndedMessage = (service: string, state: ServiceRunStatus): string => {
+  switch (state) {
+    case "running":
+    case "paused":
+    case "unknown":
+      return `The ${service} container restarted while the command was running, so the command was stopped with it.`;
+    case "absent":
+    case "created":
+    case "restarting":
+    case "removing":
+    case "exited":
+    case "dead":
+      return `The ${service} container stopped (${state}) while the command was running, so the command was stopped with it.`;
+    default:
+      return state satisfies never;
+  }
+};
+
+/**
+ * The coded warning an exec-shaped command reports when the provider observed the container's
+ * run end while the command was still attached. `service` is the service whose container ended.
+ */
+export const execContainerEndedWarning = (
+  service: string,
+  containerEnded: ExecContainerEnded,
+): LandoCommandWarning => ({
+  code: "LANDO_EXEC_CONTAINER_ENDED",
+  message: execContainerEndedMessage(service, containerEnded.state),
+  remediation: `Run \`lando logs -s ${service}\` to see why the container stopped.`,
+  context: { service, state: containerEnded.state },
+});
 
 /**
  * An observed exec exit. Only exit status 137 (killed with SIGKILL) can carry the provider's proof

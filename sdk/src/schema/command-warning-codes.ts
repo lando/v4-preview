@@ -292,6 +292,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_EXEC_CONTAINER_ENDED: {
+    summary:
+      "The container run an exec belonged to ended while the command was running, so the kernel killed the command with it.",
+    remediation: "Check the service logs with `lando logs -s <service>` to see why the container stopped.",
+    context: {
+      service: "Service whose container run ended while the command was running.",
+      state: "Container state the provider observed after that run ended.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_FRAMEWORK_ENV_SHADOWED: {
     summary:
       "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",

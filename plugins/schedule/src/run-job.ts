@@ -1,13 +1,16 @@
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { PlanReplanRequiredError, ServiceExecError } from "@lando/sdk/errors";
+import { commandWarningEvent } from "@lando/sdk/events";
 import { ServiceName } from "@lando/sdk/schema";
 import {
+  EventService,
   RuntimeProviderRegistry,
   StreamFrameSink,
   UserAppResolver,
   collectExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 
 import { type AppliedSchedule, appliedSchedule } from "./applied.ts";
 import { ScheduleJobAmbiguousError, ScheduleJobNotFoundError } from "./errors.ts";
@@ -157,5 +160,19 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
         }),
     },
   );
-  return { service: job.service, name: job.name, ...result };
+  if (result.containerEnded !== undefined) {
+    const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
+    if (events !== undefined) {
+      const warning = execContainerEndedWarning(String(sidecarName), result.containerEnded);
+      const timestamp = yield* DateTime.now;
+      yield* events.publish(commandWarningEvent(warning, timestamp)).pipe(Effect.ignore);
+    }
+  }
+  return {
+    service: job.service,
+    name: job.name,
+    exitCode: result.exitCode,
+    ...(result.stdout === undefined ? {} : { stdout: result.stdout }),
+    ...(result.stderr === undefined ? {} : { stderr: result.stderr }),
+  };
 });

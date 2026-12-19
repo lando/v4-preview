@@ -23,6 +23,8 @@ import {
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Stream } from "effect";
 import { AGENT_CONTEXT_ENV_ALLOWLIST as AGENT_ENV_NAMES } from "../../src/config/agent-env.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as ProviderExecToolingEngineSource from "../../src/services/tooling-engine";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
@@ -601,6 +603,59 @@ describe("ProviderExecToolingEngine.layer", () => {
     expect(order).toEqual(["chunk", "sink:downloading\n", "exit"]);
     expect(result.stdout).toBe("");
     expect(result.exitCode).toBe(0);
+  });
+
+  test.each([
+    { state: "running" as const, outcome: /restarted/u },
+    { state: "exited" as const, outcome: /stopped \(exited\)/u },
+  ])(
+    "publishes one LANDO_EXEC_CONTAINER_ENDED warning when the container $state",
+    async ({ state, outcome }) => {
+      // Given
+      const plan = makePlan([baseServicePlan("worker")]);
+      const provider: RuntimeProviderShape = {
+        ...makeFakeProvider([]),
+        execStream: () => Stream.make({ exitCode: 137, containerEnded: { state } }),
+      };
+      const warnings = makeCommandWarnings();
+      // When
+      const result = await Effect.runPromise(
+        runEngine({ tool: "worker", service: "worker", commands: [["worker"]] }, plan, provider).pipe(
+          Effect.provide(Events.layerRuntime),
+          Effect.provideService(CommandWarnings, warnings),
+        ),
+      );
+      // Then
+      expect(result.exitCode).toBe(137);
+      expect(await Effect.runPromise(warnings.list)).toEqual([
+        {
+          code: "LANDO_EXEC_CONTAINER_ENDED",
+          message: expect.stringMatching(outcome),
+          remediation: "Run `lando logs -s worker` to see why the container stopped.",
+          context: { service: "worker", state },
+        },
+      ]);
+    },
+  );
+
+  test("does not publish a container-ended warning for a normal SIGKILL exit", async () => {
+    // Given
+    const plan = makePlan([baseServicePlan("worker")]);
+    const provider: RuntimeProviderShape = {
+      ...makeFakeProvider([]),
+      execStream: () => Stream.make({ exitCode: 137 }),
+    };
+    const warnings = makeCommandWarnings();
+    // When
+    const result = await Effect.runPromise(
+      runEngine({ tool: "worker", service: "worker", commands: [["worker"]] }, plan, provider).pipe(
+        Effect.provide(Events.layerRuntime),
+        Effect.provideService(CommandWarnings, warnings),
+      ),
+    );
+    // Then
+    expect(result.exitCode).toBe(137);
+    expect(await Effect.runPromise(warnings.list)).toEqual([]);
   });
 
   test("keeps forwarded agent markers visible in split live bytes", async () => {
