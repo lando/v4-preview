@@ -317,7 +317,7 @@ The command is read-only and offline. It selects the latest supplied unique run 
 
 ### Refresh file timings
 
-The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
+The daily `test-timings-refresh` workflow replaces the serial nightly timing run. The timing refresh uses successful unit shards from the current `main` commit. A failure in an unrelated job does not discard those measurements. If a required shard or its timing artifact is missing or stale, the refresh skips that run. It uses the newest eligible `ci.yml` push run whose artifacts cover every unit test file exactly once to open or update one PR for `.bun-test-timings.json`. The PR links the source run and records its commit in the timing file.
 
 An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. When the workflow opens the PR or pushes a new commit to it, the PR's own CI runs. The workflow does not auto-merge.
 
