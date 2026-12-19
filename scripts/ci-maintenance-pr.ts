@@ -168,7 +168,7 @@ const readProposal = async (
   return { title, report: (await Bun.file(state.bodyFile).text()).replace(/\n$/u, "") };
 };
 
-// Runs the caller's hook in its own step, so repository code never sees the publishing token.
+// Runs the caller's hook in its own step, so the publishing token is never in the hook's environment.
 const check = async (): Promise<void> => {
   const state = statePaths();
   runBash(process.env.MAINT_CHECK_AND_REPORT ?? "", {
