@@ -1,7 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlanBase, ContainerHelperTarget } from "@lando/sdk/schema";
-import type { ExecTarget, ProviderError } from "@lando/sdk/services";
+import type { ExecContainerEnded, ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
 import { containerHelperDelivery } from "./container-helper.ts";
 import { hasContainerHelperMount } from "./container-helper-mount-proof.ts";
@@ -140,14 +140,19 @@ export const inspectSupervisedTarget = (
     };
   });
 
-const instanceEnded = (preflight: ContainerInstance, container: typeof Container.Type): boolean => {
+const instanceEnded = (
+  preflight: ContainerInstance,
+  container: typeof Container.Type,
+): ExecContainerEnded | undefined => {
   const status = runObservationFromInspectState(container.State).status;
   switch (status) {
     case "running":
     case "paused":
     case "unknown": {
       const current = containerInstance(container);
-      return current.startedAt !== preflight.startedAt || current.restartCount !== preflight.restartCount;
+      return current.startedAt !== preflight.startedAt || current.restartCount !== preflight.restartCount
+        ? { state: status }
+        : undefined;
     }
     case "absent":
     case "created":
@@ -155,33 +160,36 @@ const instanceEnded = (preflight: ContainerInstance, container: typeof Container
     case "removing":
     case "exited":
     case "dead":
-      return true;
+      return { state: status };
     default:
       return status satisfies never;
   }
 };
 
 /**
- * Whether the container run a supervised exec started in has ended: the container is gone or not
- * running, or it started again since the preflight inspection. The kernel kills every process in a
- * container's pid namespace when that run ends, so an exec observed this way was SIGKILLed with it.
- * One container inspection; an inspection that fails or cannot be decoded proves nothing (`false`).
+ * The container state when the run a supervised exec started in has ended: the container is
+ * gone or not running, or it started again since the preflight inspection. The kernel kills
+ * every process in a container's pid namespace when that run ends, so an exec observed this
+ * way was SIGKILLed with it. One container inspection; an inspection that fails or cannot be
+ * decoded proves nothing (`undefined`).
  */
-export const supervisedInstanceEnded = (target: SupervisedTarget): Effect.Effect<boolean> =>
+export const supervisedInstanceEnded = (
+  target: SupervisedTarget,
+): Effect.Effect<ExecContainerEnded | undefined> =>
   Effect.suspend(() => {
     const request = target.api.request;
-    if (request === undefined) return Effect.succeed(false);
+    if (request === undefined) return Effect.succeed(undefined);
     return request({
       method: "GET",
       path: `/containers/${encodeURIComponent(target.containerId)}/json`,
     }).pipe(
-      Effect.map((response) => {
-        if (response.status === 404) return true;
-        if (!isSuccessStatus(response.status)) return false;
+      Effect.map((response): ExecContainerEnded | undefined => {
+        if (response.status === 404) return { state: "absent" };
+        if (!isSuccessStatus(response.status)) return undefined;
         const container = decodeContainer(response.body);
-        return Option.isSome(container) && instanceEnded(target.instance, container.value);
+        return Option.isSome(container) ? instanceEnded(target.instance, container.value) : undefined;
       }),
-      Effect.catch(() => Effect.succeed(false)),
+      Effect.catch(() => Effect.succeed(undefined)),
     );
   });
 

@@ -379,12 +379,27 @@ test.each([
 // The preflight inspection's run; a restart keeps the container id and starts a new run.
 const running = { Status: "running", Running: true, StartedAt: "2026-12-18T10:00:00Z" };
 const containerAfterExit = {
-  "started again": { status: 200, state: { ...running, StartedAt: "2026-12-18T10:00:05Z" }, restarts: 0 },
-  "restart counted": { status: 200, state: running, restarts: 1 },
-  restarting: { status: 200, state: { Status: "restarting", Restarting: true }, restarts: 0 },
-  exited: { status: 200, state: { Status: "exited", Running: false }, restarts: 0 },
-  absent: { status: 404, state: undefined, restarts: 0 },
-  unchanged: { status: 200, state: running, restarts: 0 },
+  "started again": {
+    status: 200,
+    state: { ...running, StartedAt: "2026-12-18T10:00:05Z" },
+    restarts: 0,
+    observed: "running",
+  },
+  "restart counted": { status: 200, state: running, restarts: 1, observed: "running" },
+  restarting: {
+    status: 200,
+    state: { Status: "restarting", Restarting: true },
+    restarts: 0,
+    observed: "restarting",
+  },
+  exited: {
+    status: 200,
+    state: { Status: "exited", Running: false },
+    restarts: 0,
+    observed: "exited",
+  },
+  absent: { status: 404, state: undefined, restarts: 0, observed: "absent" },
+  unchanged: { status: 200, state: running, restarts: 0, observed: "running" },
 } as const;
 const execInspectAfterEof = {
   "session not found": {
@@ -478,7 +493,7 @@ describe.each([
       );
       expect(chunks).toEqual([
         { kind: "stdout", chunk: new TextEncoder().encode("started\n") },
-        { exitCode: 137 },
+        { exitCode: 137, containerEnded: { state: after.observed } },
       ]);
       // No cancellation ran: the exec's end was observed.
       expect(f.requests.filter((request) => request.startsWith("POST /containers/"))).toHaveLength(1);
@@ -508,3 +523,23 @@ describe.each([
     },
   );
 });
+
+test.each(Object.entries(containerAfterExit))(
+  "an engine-reported SIGKILL carries containerEnded when the container run ended (%s)",
+  async (container, after) => {
+    const f = restartFixture(
+      { status: 200, body: JSON.stringify({ Running: false, ExitCode: 137 }) },
+      after,
+      false,
+    );
+    const chunks = await Effect.runPromise(
+      Stream.runCollect(supervisedExecStream(plan, target, { command: ["payload"] }, f.options)),
+    );
+    expect(chunks).toEqual([
+      { kind: "stdout", chunk: new TextEncoder().encode("started\n") },
+      container === "unchanged"
+        ? { exitCode: 137 }
+        : { exitCode: 137, containerEnded: { state: after.observed } },
+    ]);
+  },
+);

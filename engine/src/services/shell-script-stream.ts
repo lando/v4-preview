@@ -2,6 +2,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ToolingExecError } from "@lando/sdk/errors";
 import {
+  type ProcessResult,
   ProcessRunner,
   type ShellCommandOptions,
   type ShellScriptOptions,
@@ -142,13 +143,21 @@ export const streamBunScript = Effect.fnUntraced(function* (
         : collectExecStream(runner.streamWithExit(request), sink, {
             signal: options?.signal,
             failure: processExitUnobserved,
-          }),
+          }).pipe(
+            Effect.map(
+              ({ exitCode, stdout, stderr }): ProcessResult => ({
+                exitCode,
+                stdout: stdout ?? "",
+                stderr: stderr ?? "",
+              }),
+            ),
+          ),
     { ...output.context, env: { ...output.context.env, BUN_BE_BUN: "1" } },
   );
   const result = yield* output.redaction === undefined
     ? run
     : BunProcessRunner.withProcessRedactionTokens(output.redaction, run);
-  return { ...result, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  return result;
 }, Effect.scoped);
 
 export const streamBunCommand = Effect.fnUntraced(function* (
@@ -184,9 +193,17 @@ export const streamBunCommand = Effect.fnUntraced(function* (
           : collectExecStream(runner.streamWithExit(request), execution.sink, {
               signal: options?.signal,
               failure: processExitUnobserved,
-            }),
+            }).pipe(
+              Effect.map(
+                ({ exitCode, stdout, stderr }): ProcessResult => ({
+                  exitCode,
+                  stdout: stdout ?? "",
+                  stderr: stderr ?? "",
+                }),
+              ),
+            ),
       { ...execution.context, env: { ...execution.context.env, BUN_BE_BUN: "1" } },
     ),
   );
-  return { ...result, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  return result;
 }, Effect.scoped);

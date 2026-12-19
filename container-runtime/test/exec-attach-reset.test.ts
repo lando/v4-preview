@@ -95,6 +95,96 @@ test("preserves stdout and exit zero when the attach socket resets in the respon
   expect(result).toEqual({ stdout: "1\n", stderr: "", exitCode: 0 });
 });
 
+test("an engine-reported SIGKILL carries the observed state only when the container run ended", async () => {
+  const { ctx, plan, target, request } = fixture();
+  if (request === undefined) throw new TypeError("fixture requires an API request");
+  const baseRequest = request;
+  const execInspection =
+    (body: object): NonNullable<EngineHttpApi["request"]> =>
+    (input) =>
+      input.method === "GET" && input.path === "/exec/exec-1/json"
+        ? Effect.succeed({ status: 200, body: JSON.stringify(body) })
+        : baseRequest(input);
+  let asked = 0;
+  let ended: { readonly state: "running" } | undefined;
+  const instanceEnded = Effect.sync(() => {
+    asked += 1;
+    return ended;
+  });
+  const run = (exitCode: number) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Stream.runCollect(
+          execStream(
+            plan,
+            target,
+            { command: ["example"], raw: true },
+            {
+              api: {
+                request: execInspection({ Running: false, ExitCode: exitCode }),
+                stream: () => Stream.empty,
+              },
+              ctx,
+              instanceEnded,
+            },
+          ),
+        ),
+      ),
+    );
+
+  // The container keeps running the same run: SIGKILL came from the command itself.
+  const normal = await run(137);
+  expect(normal).toEqual([{ exitCode: 137 }]);
+  expect(asked).toBe(1);
+
+  // The container started a new run: the provider observed the run end.
+  ended = { state: "running" };
+  const containerEnded = await run(137);
+  expect(containerEnded).toEqual([{ exitCode: 137, containerEnded: { state: "running" } }]);
+  expect(asked).toBe(2);
+
+  // Only SIGKILL asks the container whether its run ended.
+  await run(0);
+  expect(asked).toBe(2);
+});
+
+test("an unanswered completion inspection asks the container and attaches its observed state", async () => {
+  const { ctx, plan, target, request } = fixture();
+  if (request === undefined) throw new TypeError("fixture requires an API request");
+  const baseRequest = request;
+  let asked = 0;
+  const proved = await Effect.runPromise(
+    Effect.scoped(
+      Stream.runCollect(
+        execStream(
+          plan,
+          target,
+          { command: ["example"], raw: true },
+          {
+            api: {
+              request: (input) =>
+                input.method === "GET" && input.path === "/exec/exec-1/json"
+                  ? Effect.succeed({
+                      status: 404,
+                      body: JSON.stringify({ message: "no such exec session" }),
+                    })
+                  : baseRequest(input),
+              stream: () => Stream.empty,
+            },
+            ctx,
+            instanceEnded: Effect.sync(() => {
+              asked += 1;
+              return { state: "exited" as const };
+            }),
+          },
+        ),
+      ),
+    ),
+  );
+  expect(proved).toEqual([{ exitCode: 137, containerEnded: { state: "exited" } }]);
+  expect(asked).toBe(1);
+});
+
 test.each([
   { section: "header", bytes: 5, expectedBytes: 8 },
   { section: "payload", bytes: 10, expectedBytes: 12 },

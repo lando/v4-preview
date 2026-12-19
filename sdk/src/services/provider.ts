@@ -62,6 +62,7 @@ import type {
   ServiceName,
   ServicePlan,
   ServiceRunObservation,
+  ServiceRunStatus,
   VolumeCreationFact,
   VolumeFilter,
   VolumeIdentity,
@@ -330,9 +331,25 @@ export interface ExecResult {
   readonly stderr: string;
 }
 
-export type ExecChunk =
-  | { readonly kind: "stdout" | "stderr"; readonly chunk: Uint8Array }
-  | { readonly exitCode: number };
+/**
+ * The provider's observation that the container run an exec belonged to ended while the exec was
+ * still attached. `state` is the normalized container state the provider observed after that run
+ * ended; a running, paused, or unknown container is a new run of the same container.
+ */
+export interface ExecContainerEnded {
+  readonly state: ServiceRunStatus;
+}
+
+/**
+ * An observed exec exit. Only exit status 137 (killed with SIGKILL) can carry the provider's proof
+ * that the container run ended; a command killed with SIGKILL inside a running container has no
+ * `containerEnded`.
+ */
+export type ExecExit =
+  | { readonly exitCode: number; readonly containerEnded?: never }
+  | { readonly exitCode: 137; readonly containerEnded: ExecContainerEnded };
+
+export type ExecChunk = { readonly kind: "stdout" | "stderr"; readonly chunk: Uint8Array } | ExecExit;
 
 export const EphemeralBindMount = Schema.Struct({
   source: Schema.NonEmptyString,

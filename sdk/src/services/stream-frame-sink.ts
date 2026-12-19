@@ -1,6 +1,6 @@
 import { Context, Effect, Option, Stream } from "effect";
 
-import type { ExecChunk } from "./provider.ts";
+import type { ExecChunk, ExecContainerEnded, ExecExit } from "./provider.ts";
 
 // ==== Live command output: the sink a streaming command emits child output to ====
 
@@ -90,18 +90,19 @@ export const requireObservedExit = <E>(
 /** Drain output without taking ownership of the caller's scope or byte sink. */
 export const drainExecStream = Effect.fnUntraced(function* <E, R, E2>(
   stream: Stream.Stream<ExecChunk, E, R>,
-  write: (chunk: Exclude<ExecChunk, { readonly exitCode: number }>) => Effect.Effect<void>,
+  write: (chunk: Exclude<ExecChunk, ExecExit>) => Effect.Effect<void>,
   completion: ExecStreamCompletion<E2>,
-): Effect.fn.Return<number, E | E2, R> {
-  let exitCode: number | undefined;
+): Effect.fn.Return<ExecExit, E | E2, R> {
+  let exit: ExecExit | undefined;
   yield* Stream.runForEach(stream, (chunk) => {
     if ("exitCode" in chunk) {
-      exitCode = chunk.exitCode;
+      exit = chunk;
       return Effect.void;
     }
     return write(chunk);
   });
-  return yield* requireObservedExit(exitCode, completion);
+  if (exit !== undefined) return exit;
+  return yield* completion.signal?.aborted === true ? Effect.interrupt : Effect.fail(completion.failure());
 });
 
 /**
@@ -114,7 +115,12 @@ export const collectExecStream = Effect.fnUntraced(function* <E, R, E2>(
   sink: Option.Option<StreamFrameSinkShape>,
   completion: ExecStreamCompletion<E2>,
 ): Effect.fn.Return<
-  { readonly exitCode: number; readonly stdout?: string; readonly stderr?: string },
+  {
+    readonly exitCode: number;
+    readonly containerEnded?: ExecContainerEnded;
+    readonly stdout?: string;
+    readonly stderr?: string;
+  },
   E | E2,
   R
 > {
@@ -126,7 +132,7 @@ export const collectExecStream = Effect.fnUntraced(function* <E, R, E2>(
       result: () => ({}),
     }),
   });
-  const exitCode = yield* drainExecStream(
+  const exit = yield* drainExecStream(
     stream,
     (chunk) =>
       chunk.chunk.length === 0
@@ -135,7 +141,8 @@ export const collectExecStream = Effect.fnUntraced(function* <E, R, E2>(
     completion,
   ).pipe(Effect.scoped, Effect.ensuring(output.finish()));
   return {
-    exitCode,
+    exitCode: exit.exitCode,
+    ...(exit.containerEnded === undefined ? {} : { containerEnded: exit.containerEnded }),
     ...output.result(),
   };
 }, Effect.scoped);
