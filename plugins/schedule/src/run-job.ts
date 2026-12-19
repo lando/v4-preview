@@ -1,13 +1,16 @@
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { PlanReplanRequiredError, ServiceExecError } from "@lando/sdk/errors";
+import { commandWarningEvent } from "@lando/sdk/events";
 import { ServiceName } from "@lando/sdk/schema";
 import {
+  EventService,
   RuntimeProviderRegistry,
   StreamFrameSink,
   UserAppResolver,
   collectExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 
 import { type AppliedSchedule, appliedSchedule } from "./applied.ts";
 import { ScheduleJobAmbiguousError, ScheduleJobNotFoundError } from "./errors.ts";
@@ -134,7 +137,7 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
   // With a live sink the job's output streams as it runs and stays out of the result;
   // without one (YAML, a caller that does not stream) it is collected into the result.
   const sink = yield* Effect.serviceOption(StreamFrameSink);
-  const result = yield* collectExecStream(
+  const { containerEnded, ...result } = yield* collectExecStream(
     provider.execStream(
       { app: planned.id, service: sidecarName, plan: planned },
       {
@@ -157,5 +160,13 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
         }),
     },
   );
+  if (containerEnded !== undefined) {
+    const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
+    if (events !== undefined) {
+      const warning = execContainerEndedWarning(sidecarName, containerEnded);
+      const timestamp = yield* DateTime.now;
+      yield* events.publish(commandWarningEvent(warning, timestamp)).pipe(Effect.ignore);
+    }
+  }
   return { service: job.service, name: job.name, ...result };
 });

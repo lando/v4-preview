@@ -2592,6 +2592,7 @@
       "collectExecStream",
       "createCollectingStreamFrameSink",
       "drainExecStream",
+      "execContainerEndedWarning",
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",

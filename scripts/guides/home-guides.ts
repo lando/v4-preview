@@ -105,7 +105,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
-    sources: ["core/src/cli/commands/exec.ts"],
+    sources: [
+      "core/src/cli/commands/exec.ts",
+      "container-runtime/src/exec-launch.ts",
+      "container-runtime/src/podman/exec-transport.ts",
+    ],
   },
   {
     feature: "cli-init-source",

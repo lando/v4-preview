@@ -46,6 +46,7 @@ import type {
   HostPlatform,
   HostProxyBridgeInput,
   HostProxyBridgeResult,
+  LandoCommandWarning,
   LogSource,
   LogSourceId,
   NetworkConfig,
@@ -62,6 +63,7 @@ import type {
   ServiceName,
   ServicePlan,
   ServiceRunObservation,
+  ServiceRunStatus,
   VolumeCreationFact,
   VolumeFilter,
   VolumeIdentity,
@@ -330,9 +332,57 @@ export interface ExecResult {
   readonly stderr: string;
 }
 
-export type ExecChunk =
-  | { readonly kind: "stdout" | "stderr"; readonly chunk: Uint8Array }
-  | { readonly exitCode: number };
+/**
+ * The provider's observation that the container run an exec belonged to ended while the exec was
+ * still attached. `state` is the normalized container state the provider observed after that run
+ * ended; a running, paused, or unknown container is a new run of the same container.
+ */
+export interface ExecContainerEnded {
+  readonly state: ServiceRunStatus;
+}
+
+const execContainerEndedMessage = (service: string, state: ServiceRunStatus): string => {
+  switch (state) {
+    case "running":
+    case "paused":
+    case "unknown":
+      return `The ${service} container restarted while the command was running, so the command was stopped with it.`;
+    case "absent":
+    case "created":
+    case "restarting":
+    case "removing":
+    case "exited":
+    case "dead":
+      return `The ${service} container stopped (${state}) while the command was running, so the command was stopped with it.`;
+    default:
+      return state satisfies never;
+  }
+};
+
+/**
+ * The coded warning an exec-shaped command reports when the provider observed the container's
+ * run end while the command was still attached. `service` is the service whose container ended.
+ */
+export const execContainerEndedWarning = (
+  service: string,
+  containerEnded: ExecContainerEnded,
+): LandoCommandWarning => ({
+  code: "LANDO_EXEC_CONTAINER_ENDED",
+  message: execContainerEndedMessage(service, containerEnded.state),
+  remediation: `Run \`lando logs -s ${service}\` to see why the container stopped or restarted.`,
+  context: { service, state: containerEnded.state },
+});
+
+/**
+ * An observed exec exit. Only exit status 137 (killed with SIGKILL) can carry the provider's proof
+ * that the container run ended; a command killed with SIGKILL inside a running container has no
+ * `containerEnded`.
+ */
+export type ExecExit =
+  | { readonly exitCode: number; readonly containerEnded?: never }
+  | { readonly exitCode: 137; readonly containerEnded: ExecContainerEnded };
+
+export type ExecChunk = { readonly kind: "stdout" | "stderr"; readonly chunk: Uint8Array } | ExecExit;
 
 export const EphemeralBindMount = Schema.Struct({
   source: Schema.NonEmptyString,
