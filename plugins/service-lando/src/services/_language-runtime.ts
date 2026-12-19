@@ -21,7 +21,7 @@ import {
   plannedPort,
   servicePortEndpoints,
 } from "./_port-helpers.ts";
-import { applyAuthoredProcessFields } from "./_process-helpers.ts";
+import { applyAuthoredProcessFields, applyRuntimeProcess } from "./_process-helpers.ts";
 import { resolveWebroot } from "./_webroot.ts";
 
 export interface LanguageFrameworkPreset extends ListenerContract {
@@ -115,8 +115,8 @@ export const makeLanguageRuntime = <V extends string, F extends string = never>(
     for (const [key, value] of preset.env ?? []) env[key] = value;
     for (const variable of preset.variables) env[variable] = String(port);
     addEnvRecord(ctx, env);
-    ctx.setListenerAuthority(applicationAuthority(preset, port, service));
-    ctx.setCommand(service.command ?? [...DEFAULT_KEEP_ALIVE]);
+    const keepAlive = applyRuntimeProcess(ctx, DEFAULT_KEEP_ALIVE);
+    ctx.setListenerAuthority(applicationAuthority(preset, port, keepAlive));
     applyAuthoredProcessFields(ctx, ["user", "entrypoint"]);
     ctx.addExtension(spec.extensionKey, {
       ...(framework === undefined ? {} : { framework }),

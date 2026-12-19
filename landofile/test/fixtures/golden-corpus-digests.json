@@ -1535,6 +1535,10 @@
       "digest": "a46c69af113f682cd3e3bc9d35e0798c4118f96b40310286ad2fb85632210963"
     },
     {
+      "fixture": "docs/guides/node/fixtures/node-tool-image",
+      "digest": "cdcfdbd4c4f38424d30f96712842af846c2480c0a9447799ceb9b8c6b1344d58"
+    },
+    {
       "fixture": "docs/guides/node/fixtures/node-vite",
       "digest": "f5095489b0b4cf66855e228d76258e8372f64583dff7145a598331fac47f8896"
     },

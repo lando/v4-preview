@@ -309,6 +309,11 @@ re-enabling requests you disabled for the whole machine.
     <Step name="unanswered-url-warning">
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/): [^\"]+\",\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
     </Step>
+    <Step name="cleared-entrypoint-stays-idle">
+      <Run command="lando app:config:set services.idle.entrypoint '[]' --type yaml" />
+      <Run command="lando start --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "idle") | .listenerAuthority | [.owner, (.keepAlive | tostring)] | join(" ")'`} expect={{ stdout: { regex: "^\\s*application true\\s*$" } }} />
+    </Step>
   </Scenario>
 
   <Scenario id="recheck-errors" render={false} reason="lando check refuses an app that is not running and an --only id it does not have, and returns one check per id">

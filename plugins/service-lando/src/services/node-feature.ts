@@ -9,7 +9,7 @@ import {
   primaryPortSelector,
   servicePortEndpoints,
 } from "./_port-helpers.ts";
-import { applyAuthoredProcessFields } from "./_process-helpers.ts";
+import { applyAuthoredProcessFields, applyRuntimeProcess } from "./_process-helpers.ts";
 import { NodePackageManagerConfig, isProvisionedPackageManager } from "./node-package-manager.ts";
 import { packageManagerBuildStep } from "./node-package-manager-install.ts";
 import { NODE_ARTIFACTS, SUPPORTED_NODE_VERSIONS } from "./node-versions.ts";
@@ -62,10 +62,10 @@ const applyNodeFeature = (ctx: ServiceFeatureContext): void => {
   const port = nodePlannedPort(service);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? artifactFor(version) });
-  ctx.setCommand(service.command ?? [...DEFAULT_COMMAND]);
+  const keepAlive = applyRuntimeProcess(ctx, DEFAULT_COMMAND);
   ctx.addEnv("PORT", String(port));
   ctx.defaultEnvFromPrimaryRouteHostname(VITE_ALLOWED_HOSTS_ENV);
-  ctx.setListenerAuthority(applicationAuthority(NODE_LISTENER, port, service));
+  ctx.setListenerAuthority(applicationAuthority(NODE_LISTENER, port, keepAlive));
   applyAuthoredProcessFields(ctx, ["user", "entrypoint"]);
   if (globals.length > 0) {
     ctx.addBuildStep({
