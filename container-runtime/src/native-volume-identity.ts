@@ -4,6 +4,7 @@ import { AbsolutePath, type AppId, type PortablePath, VolumeIdentity } from "@la
 import type { ExecResult, ProviderError } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import type { DataPlaneApiClient } from "./data-plane.ts";
+import { dockerEngineIdentity } from "./engine-identity.ts";
 import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
 import { VOLUME_WITNESS_MOUNT, volumeWitnessCommand } from "./volume-witness-helper.ts";
 
@@ -76,10 +77,10 @@ export const volumeCoordinationKey = Effect.fnUntraced(
         return yield* Effect.fail(
           volumeObservationFailure(provider.providerId, "observeVolume", { status: info.status }),
         );
-      const daemon = yield* Schema.decodeUnknownEffect(
-        Schema.fromJsonString(Schema.Struct({ ID: Schema.optionalKey(Schema.NonEmptyString) })),
-      )(info.body);
-      if (daemon.ID) return JSON.stringify([daemon.ID, name]);
+      const daemon = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(info.body);
+      // Podman's compatibility ID changes on every request; the engine fingerprint does not.
+      const engine = dockerEngineIdentity(daemon, "");
+      if (engine !== undefined) return JSON.stringify([engine.fingerprint, name]);
     }
     return undefined;
   },
