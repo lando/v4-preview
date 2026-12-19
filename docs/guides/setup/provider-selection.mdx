@@ -68,7 +68,9 @@ lando setup --provider=docker
 lando doctor --provider=docker --format=json
 ```
 
-The `docker-endpoint` check reports the socket in `context.endpoint` and what chose it in `context.source`: `context` (with the name in `context.contextName`), `DOCKER_HOST`, or `default` when no context is selected. As with the Docker CLI, `DOCKER_HOST` wins over any context.
+Doctor reports how a Docker endpoint is configured. It warns when a nonlocal endpoint uses plaintext HTTP or TCP. Use a local socket or a Docker context with verified TLS. This check is separate from whether the engine is reachable.
+
+The `docker-endpoint` check reports the endpoint in `context.endpoint` and what chose it in `context.source`: `context` (with the name in `context.contextName`), `DOCKER_HOST`, or `default` when no context is selected. As with the Docker CLI, `DOCKER_HOST` wins over any context.
 
 If the engine behind that socket stops, Lando's error names the command that starts it again, such as `colima start` or `orb start`.
 
@@ -107,9 +109,16 @@ The engine must share this machine's files and loopback. A daemon on this machin
       <UseFixture name="docker-context" />
       <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^context colima unix:///home/me/\\.colima/default/docker\\.sock\\s*$" } }} />
     </Step>
+    <Step name="plaintext-endpoint">
+      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expect={{ stdout: { regex: "docker-endpoint: warn[\\s\\S]*Plaintext Docker traffic[\\s\\S]*DOCKER_TLS_VERIFY=1[\\s\\S]*DOCKER_CERT_PATH" } }} />
+      <Verify command={`lando doctor --provider=docker --section provider --format=json --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .severity + " " + .context.transport + " " + .context.source'`} env={{ DOCKER_HOST: "http://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expect={{ stdout: { regex: "^warn warn plain DOCKER_HOST\\s*$" } }} />
+    </Step>
+    <Step name="system-ca-endpoint">
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.transport'`} env={{ DOCKER_HOST: "https://engine.example:2376", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expect={{ stdout: { regex: "^pass system-ca\\s*$" } }} />
+    </Step>
     <Step name="tls-context">
       <UseFixture name="docker-context-tls" />
-      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context-tls", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^pass context remote-tls tcp://203\\.0\\.113\\.10:2376\\s*$" } }} />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.transport + " " + .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context-tls", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^pass tls-material context remote-tls tcp://203\\.0\\.113\\.10:2376\\s*$" } }} />
     </Step>
     <Step name="tls-missing-key">
       <UseFixture name="docker-certs-missing-key" />
