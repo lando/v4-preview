@@ -313,6 +313,8 @@ lando:
 
 From the directory containing the starter, preview the recipe, then create the project. Lando writes the selected recipe files and adds the template fragment to the new Landofile.
 
+If a local template fragment declares host exposure, preview and create stop before writing anything. The terminal shows the relevant configuration locations without their values. Remove the exposure from the template before applying it.
+
   <Scenario id="recipe-backed-api" render>
     <Step name="preview-recipe">
       <UseFixture name="api-composition" />
