@@ -392,7 +392,7 @@ describe("incomplete start notice", () => {
               Effect.provideService(
                 RuntimeProviderRegistry,
                 makeTestRuntimeProviderRegistry({
-                  ...registry,
+                  base: registry,
                   select: (target) => selection.pipe(Effect.andThen(() => registry.select(target))),
                 }),
               ),

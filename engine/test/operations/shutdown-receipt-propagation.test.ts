@@ -53,8 +53,7 @@ test("stop preserves attributed exit facts and request timing through its public
     exited({ appId: plan.id, service: ServiceName.make("web"), containerId: "web-1", exitCode: 0 }),
   ];
   const harness = makeHarness({
-    resolveAppliedPlan: () => Effect.succeed(plan),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied", plan }),
+    appliedState: () => Effect.succeed({ kind: "applied", plan }),
     selectProvider: () =>
       Effect.succeed(
         stopProvider(() =>
@@ -111,8 +110,7 @@ test("stop reports only services whose running container it stopped", async () =
     },
   ];
   const harness = makeHarness({
-    resolveAppliedPlan: () => Effect.succeed(twoServices),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied", plan: twoServices }),
+    appliedState: () => Effect.succeed({ kind: "applied", plan: twoServices }),
     selectProvider: () =>
       Effect.succeed(
         stopProvider(() =>
@@ -134,8 +132,7 @@ test("stop reports only services whose running container it stopped", async () =
 test("stop omits shutdownObservations when the provider contributes none", async () => {
   // Given a legacy provider destroy receipt without observation support.
   const harness = makeHarness({
-    resolveAppliedPlan: () => Effect.succeed(plan),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied", plan }),
+    appliedState: () => Effect.succeed({ kind: "applied", plan }),
     selectProvider: () =>
       Effect.succeed(stopProvider(() => Effect.succeed({ kind: "stopped" as const, containers: [] }))),
   });
@@ -150,8 +147,7 @@ test("stop omits shutdownObservations when the provider contributes none", async
 test("ownership-only stop changes nothing and never fabricates shutdownObservations", async () => {
   // Given only ownership inventory leftovers and no provider observation path.
   const harness = makeHarness({
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () =>
+    appliedState: () =>
       Effect.succeed({
         kind: "owned",
         ownership: [
@@ -194,7 +190,7 @@ test("destroy preserves an empty contributed observation array", async () => {
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             select: () =>
               Effect.succeed({
                 ...TestRuntimeProvider,
@@ -209,8 +205,7 @@ test("destroy preserves an empty contributed observation array", async () => {
                 list: () => Effect.succeed([]),
                 inspectAppliedFileSync: () => Effect.succeed({ status: "ordinary" as const }),
               }),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: destroyPlan }),
-            resolveAppliedPlan: () => Effect.succeed(destroyPlan),
+            appliedState: () => Effect.succeed({ kind: "applied" as const, plan: destroyPlan }),
           }),
         ),
       );
@@ -242,7 +237,7 @@ test("destroy retains stray and planned container timings through its public res
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             select: () =>
               Effect.succeed({
                 ...TestRuntimeProvider,
@@ -283,8 +278,7 @@ test("destroy retains stray and planned container timings through its public res
                   }),
                 inspectAppliedFileSync: () => Effect.succeed({ status: "ordinary" as const }),
               }),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: destroyPlan }),
-            resolveAppliedPlan: () => Effect.succeed(destroyPlan),
+            appliedState: () => Effect.succeed({ kind: "applied" as const, plan: destroyPlan }),
           }),
         ),
       );

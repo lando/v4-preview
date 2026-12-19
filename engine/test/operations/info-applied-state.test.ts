@@ -12,6 +12,7 @@ import {
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
+  type TestRuntimeProviderRegistryOverrides,
   makeAppPlanFixture,
   makeAppliedAppPlanFixture,
   makeServicePlanFixture,
@@ -47,7 +48,7 @@ const runInfo = async (registry: ReturnType<typeof makeTestRuntimeProviderRegist
   Effect.runPromise(infoForPlan(demoPlan()).pipe(Effect.provideService(RuntimeProviderRegistry, registry)));
 
 const baseRegistry = (
-  overrides: Partial<ReturnType<typeof makeTestRuntimeProviderRegistry>> = {},
+  overrides: TestRuntimeProviderRegistryOverrides = {},
   inspect?: RuntimeProviderShape["inspect"],
 ) => {
   const provider: RuntimeProviderShape = {

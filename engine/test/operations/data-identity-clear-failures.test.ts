@@ -46,7 +46,7 @@ test.each(["scoped", "observe", "select", "available", "status", "volumes", "lis
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry,
+              base: registry,
               list: failureAt === "list" ? Effect.fail(failure) : Effect.succeed([plan.provider, docker]),
               select: (target) =>
                 target !== docker
@@ -111,7 +111,7 @@ test("an unreadable engine classification keeps the data identity", async () => 
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             observeRuntime: Effect.succeed([
               {
                 providerId,

@@ -249,9 +249,8 @@ describe("openForPlan", () => {
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            resolveAppliedPlan: () => Effect.succeed(plan),
             appliedPlansFor: () => Effect.succeed([plan]),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
+            appliedState: () => Effect.succeed({ kind: "applied" as const, plan }),
             list: Effect.succeed([providerId]),
             select: () => Effect.succeed(provider),
           }),

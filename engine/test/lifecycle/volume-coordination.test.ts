@@ -339,8 +339,7 @@ describe("physical volume lifecycle coordination", () => {
               list: Effect.succeed([plan.provider]),
               select: () => Effect.succeed(TestRuntimeProvider),
               appliedPlansFor: () => Effect.succeed([]),
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.die("unexpected teardown"),
+              appliedState: () => Effect.die("unexpected teardown"),
               resourceOwnership: () =>
                 Effect.succeed({
                   appRoot: plan.root,

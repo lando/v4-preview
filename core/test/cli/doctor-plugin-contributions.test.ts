@@ -153,7 +153,7 @@ describe("doctor() contributed checks", () => {
         ]),
     });
     const registryThatMustNotConstruct = makeTestRuntimeProviderRegistry({
-      ...buildRegistry(),
+      base: buildRegistry(),
       select: () => Effect.die("registry.select() must not run after a preemptive plugin report"),
     });
 

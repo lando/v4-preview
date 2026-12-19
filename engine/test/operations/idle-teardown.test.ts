@@ -78,8 +78,7 @@ test.each(
         plannedApp: { ...applied, events: {} },
         appliedPlans: [applied],
         selectProvider: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(applied),
-        resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [provider]),
+        appliedState: (root) => resolveTeardownEvidence(root, [provider]),
       });
       const target = {
         phase: "applied" as const,
@@ -250,8 +249,7 @@ test.each(stoppedProviderFixtures)(
       plannedApp: plan,
       appliedPlans: [applied],
       selectProvider: () => Effect.succeed(provider),
-      resolveAppliedPlan: () => Effect.succeed(applied),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
+      appliedState: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
     });
     const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
 
@@ -289,8 +287,7 @@ test("idle stop twice reports unchanged both times and repeats host-side cleanup
     plannedApp: plan,
     appliedPlans: [applied],
     selectProvider: () => Effect.succeed(provider),
-    resolveAppliedPlan: () => Effect.succeed(applied),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
+    appliedState: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
     onRemoveRoutes: () => {
       routesWithdrawn += 1;
     },

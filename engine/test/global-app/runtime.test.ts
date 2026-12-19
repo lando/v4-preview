@@ -28,7 +28,7 @@ test("publication readiness describes the desired engine, not the observed globa
       Layer.succeed(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...harness.runtimeProviderRegistry,
+          base: harness.runtimeProviderRegistry,
           // Observation may see an old plan that strict creation does not adopt.
           appliedPlansFor: (root, options) =>
             Effect.succeed(root === old.root && options?.observe === true ? [old] : []),
@@ -119,7 +119,7 @@ test.each(["idle", "running", "foreign", "stopped", "status-error", "list-error"
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             resolveAppliedPlan: () => Effect.succeed(plan),
             select: () => Effect.succeed(provider),
           }),
@@ -336,7 +336,7 @@ test.each([
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             resolveAppliedPlan: () => Effect.succeed(plan),
             select: () => Effect.succeed(provider),
           }),

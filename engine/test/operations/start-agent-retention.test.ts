@@ -277,7 +277,7 @@ test("a whole-app start keeps the GPG agent relay a needed service still uses", 
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             select: () =>
               Effect.succeed({
                 ...provider,

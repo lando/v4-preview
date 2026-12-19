@@ -281,7 +281,7 @@ test.each(["prepare", "flush"] satisfies FailurePoint[])(
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             select: () =>
               Effect.succeed({
                 ...provider,

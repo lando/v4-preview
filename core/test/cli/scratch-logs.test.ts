@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { resolve } from "node:path";
 import {
   type AppliedStateVersionError,
@@ -114,7 +114,11 @@ const harness = (input: {
         return input.plan;
       }),
     select: () => Effect.succeed(provider),
-    resolveTeardownEvidence: () => Effect.die("unexpected teardown resolution"),
+  });
+  const teardown = spyOn(registry, "resolveTeardownEvidence");
+  onTestFinished(() => {
+    expect(teardown).not.toHaveBeenCalled();
+    teardown.mockRestore();
   });
   const layer = Layer.merge(
     Layer.succeed(

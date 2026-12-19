@@ -107,8 +107,7 @@ const fixture = (
     select: () => Effect.succeed(provider),
     appliedPlansFor: (root) => Effect.sync(() => plans.filter((entry) => entry.root === root)),
     appliedStateInventory: () => Effect.succeed({ plans, unreadable: [] }),
-    resolveAppliedPlan: (root: AbsolutePath) => Effect.sync(() => plans.find((entry) => entry.root === root)),
-    resolveTeardownEvidence: (root: AbsolutePath) =>
+    appliedState: (root: AbsolutePath) =>
       Effect.sync(() => {
         const applied = plans.find((entry) => entry.root === root);
         return applied === undefined

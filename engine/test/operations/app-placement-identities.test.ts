@@ -53,8 +53,7 @@ test.each(["start", "info", "logs", "stop", "destroy"] as const)(
     const harness = makeHarness({
       plannedApp: plan,
       appliedPlans: applied,
-      resolveAppliedPlan: (root) => resolveAppliedPlanEvidence(root, evidenceProviders),
-      resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, evidenceProviders),
+      appliedState: (root) => resolveTeardownEvidence(root, evidenceProviders),
       onApply: () => mutations++,
       onDestroy: () => mutations++,
       onStop: () => mutations++,

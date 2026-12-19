@@ -271,15 +271,22 @@ test("stop with an open attempt and unrecorded containers stops them and keeps t
     recoveryHarness({
       harnessOptions: {
         appliedPlans: [],
-        resolveAppliedPlan: () => Effect.fail(refusal),
-        resolveTeardownEvidence: () =>
-          Effect.succeed({
-            kind: "orphans" as const,
-            groups: [
-              { providerId: acceleratedPlan.provider, appId: app.id, services: [worker], volumes: [] },
-              { providerId: acceleratedPlan.provider, appId: foreign.app, services: [foreign], volumes: [] },
-            ],
-          }),
+        divergent: {
+          resolveAppliedPlan: () => Effect.fail(refusal),
+          resolveTeardownEvidence: () =>
+            Effect.succeed({
+              kind: "orphans" as const,
+              groups: [
+                { providerId: acceleratedPlan.provider, appId: app.id, services: [worker], volumes: [] },
+                {
+                  providerId: acceleratedPlan.provider,
+                  appId: foreign.app,
+                  services: [foreign],
+                  volumes: [],
+                },
+              ],
+            }),
+        },
         providerOverrides: {
           list: () => Effect.succeed([worker]),
           bringDownObserved: (observed, mode) =>
@@ -418,8 +425,10 @@ test("idle stop with an unfinished attempt accepts an ownership record and keeps
       harnessOptions: {
         appliedPlans: [],
         providerOverrides: { getStatus: Effect.succeed({ state: "idle" as const }) },
-        resolveAppliedPlan: () => Effect.fail(refusal),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "owned" as const, ownership: [hints] }),
+        divergent: {
+          resolveAppliedPlan: () => Effect.fail(refusal),
+          resolveTeardownEvidence: () => Effect.succeed({ kind: "owned" as const, ownership: [hints] }),
+        },
       },
     }),
   );

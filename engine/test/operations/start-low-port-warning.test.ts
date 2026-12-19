@@ -65,7 +65,7 @@ for (const providerId of ["lando", "docker", "custom-runtime"]) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...selectedProvider,

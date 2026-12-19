@@ -71,8 +71,7 @@ for (const operation of ["stop", "destroy"] as const) {
       destroyEffect: Effect.sync(() => {
         rollbackAttempts += 1;
       }).pipe(Effect.andThen(Effect.fail(failure))),
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [provider]),
+      appliedState: (root) => resolveTeardownEvidence(root, [provider]),
     });
     const failed = await Effect.runPromise(
       startApp(

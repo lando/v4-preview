@@ -76,8 +76,7 @@ const harnessFor = (current?: EngineIdentity, selected?: RuntimeProviderShape) =
     plannedApp: plan,
     appliedPlans: [recorded],
     selectProvider: () => Effect.succeed(provider),
-    resolveAppliedPlan: () => Effect.succeed(recorded),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: recorded }),
+    appliedState: () => Effect.succeed({ kind: "applied" as const, plan: recorded }),
   });
   return { harness, calls, recorded };
 };

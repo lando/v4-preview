@@ -68,6 +68,7 @@ export * from "./renderer-panel-contract.ts";
 export * from "./renderer-panel-protocol.ts";
 export * from "./router-service-contract.ts";
 export {
+  type AppliedStateFixture,
   type AppliedStateInventorySource,
   type AppliedStateSource,
   type AppliedTeardownSource,
