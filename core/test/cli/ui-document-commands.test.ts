@@ -1579,6 +1579,15 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     expect(nestedEmpty).not.toContain("No config entries.");
     expect(nestedEmpty).toContain("1 setting · raw");
 
+    const mixedEmpty = stripAnsi(
+      renderConfigResult(
+        { format: "table", raw: { telemetry: { enabled: false }, hostEvents: {} } },
+        ttyCtx(80),
+      ),
+    );
+    expect(mixedEmpty).toContain("hostEvents: {}");
+    expect(mixedEmpty).toContain("2 settings · raw");
+
     const cyclic: Record<string, unknown> = { name: "demo" };
     cyclic.self = cyclic;
     expect(() => formatConfigValueYaml(cyclic)).not.toThrow();

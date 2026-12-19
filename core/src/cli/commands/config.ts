@@ -39,6 +39,18 @@ const formatTable = (value: unknown): string => {
   return lines.join("\n");
 };
 
+const countConfigEntries = (value: Record<string, unknown>): number => {
+  let count = 0;
+  for (const entry of Object.values(value)) {
+    if (isPlainRecord(entry)) {
+      count += Object.keys(entry).length === 0 ? 1 : countConfigEntries(entry);
+    } else {
+      count += 1;
+    }
+  }
+  return count;
+};
+
 const presentConfigView = (
   title: string,
   value: unknown,
@@ -49,16 +61,14 @@ const presentConfigView = (
   }
   const pruned = pruneConfigValue(value);
   const record = isPlainRecord(pruned) ? pruned : (value as Record<string, unknown>);
-  const topLevelKeys = Object.keys(record).length;
-  const flat = flattenTableEntries(record);
-  const count = flat.length > 0 ? flat.length : topLevelKeys;
+  const count = isPlainRecord(pruned) ? countConfigEntries(pruned) : Object.keys(record).length;
   return uiDocumentResult(
     uiDocument({
       title,
       tone: "info",
       subtitle: sourceLabel,
       blocks: [
-        topLevelKeys === 0
+        count === 0
           ? uiText("No config entries.", { dim: true })
           : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
       ],
