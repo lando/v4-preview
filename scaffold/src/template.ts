@@ -10,6 +10,7 @@ import {
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import {
+  TemplateQuestion,
   TemplateSource,
   formatValidationIssueLine,
   validationIssuesFromSchemaIssue,
@@ -36,10 +37,16 @@ export class TemplateManifestError extends Schema.TaggedError<TemplateManifestEr
   },
 ) {}
 
+export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
+  message: Schema.String,
+  remediation: Schema.String,
+  hostExposures: Schema.optionalKey(Schema.Array(Schema.String)),
+}) {}
+
 /** Only the host's contained project reader constructs diagnostics of this type. */
 export class TemplateProjectReadError extends LandofileExpressionEvalError {}
 
-class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
+export class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
   "TemplateRequirementError",
   {
     message: Schema.String,
@@ -62,6 +69,9 @@ export const incompatibleLandoVersion = (range: string, running: string) =>
     message: `This template requires Lando ${range}; you are running ${running}.`,
     remediation: "Use a Lando version that satisfies this requirement or choose a different template.",
   });
+
+export const templateRequirement = (message: string, remediation: string) =>
+  new TemplateRequirementError({ message, remediation });
 
 export const manifestAt = (location: string, error: TemplateManifestError) => {
   const [first = "Invalid declaration.", ...others] = error.issues;
@@ -187,28 +197,54 @@ export function lossyNumberOffset(
   return undefined;
 }
 
-const [fileStep, messageStep, applicationStep] = TemplateSource.fields.steps.schema.value.members;
+const [fileStep, messageStep, applicationStep, landoStep] = TemplateSource.fields.steps.schema.value.members;
 const placement = { before: fileStep.fields.id, after: fileStep.fields.id };
+const drop = Schema.Literal(true);
 const LocalTemplateSource = Schema.Struct({
   ...TemplateSource.fields,
+  questions: Schema.optionalKey(
+    Schema.Array(
+      Schema.Union([TemplateQuestion, Schema.Struct({ name: TemplateQuestion.fields.name, drop })]),
+    ),
+  ),
+  values: Schema.optionalKey(
+    Schema.Record(
+      TemplateSource.fields.values.schema.key,
+      Schema.Union([Schema.String, Schema.Struct({ drop })]),
+    ),
+  ),
+  rules: Schema.optionalKey(
+    Schema.Array(
+      Schema.Union([TemplateSource.fields.rules.schema.value, Schema.Struct({ match: Schema.String, drop })]),
+    ),
+  ),
+  merges: Schema.optionalKey(
+    Schema.Array(
+      Schema.Union([TemplateSource.fields.merges.schema.value, Schema.Struct({ path: Schema.String, drop })]),
+    ),
+  ),
   steps: Schema.optionalKey(
     Schema.Array(
       Schema.Union([
         Schema.Struct({ ...fileStep.fields, ...placement }),
         Schema.Struct({ ...messageStep.fields, ...placement }),
-        applicationStep,
+        Schema.Struct({ ...applicationStep.fields, ...placement }),
+        Schema.Struct({ ...landoStep.fields, ...placement }),
       ]),
     ),
   ),
 });
-type LocalTemplateSource = typeof LocalTemplateSource.Type;
+export type LocalTemplateSource = typeof LocalTemplateSource.Type;
 
 export function parseTemplateSource(content: string): Result.Result<TemplateSource, TemplateManifestError>;
 export function parseTemplateSource(
   content: string,
   scope: "local",
 ): Result.Result<LocalTemplateSource, TemplateManifestError>;
-export function parseTemplateSource(content: string, scope?: "local") {
+export function parseTemplateSource(
+  content: string,
+  scope?: "local",
+): Result.Result<TemplateSource | LocalTemplateSource, TemplateManifestError> {
   const malformed = () => invalidManifest("Expected a single YAML mapping with unique keys.");
   const parsed = Result.try({ try: () => readYamlDocument(content, PLAIN_YAML_POLICY), catch: malformed });
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
@@ -255,10 +291,14 @@ export const compileTemplateSource = (
     : compileTemplateDeclarations(parsed.success, hasDefaultFiles, kind);
 };
 
+export const requiredTemplateStepId = (locator: string, index: number) =>
+  /^[a-z][a-z0-9-]*$/u.test(locator) ? `require-${locator}` : `require-${index + 1}`;
+
 export const compileTemplateDeclarations = (
   source: TemplateSource,
   hasDefaultFiles: boolean,
   kind: "local" | "bundled" = "local",
+  mergePositions?: readonly number[],
 ) => {
   if (source.extends !== undefined)
     return Result.fail(invalidManifest("Only a local template can extend a bundled parent."));
@@ -266,9 +306,32 @@ export const compileTemplateDeclarations = (
     return Result.fail(
       invalidManifest("Only standalone local templates support applying bundled templates."),
     );
-  const steps = normalizeFileMessageDeclarations(source.steps ?? [], hasDefaultFiles);
+  if (kind === "bundled" && (source.requires?.templates?.length ?? 0) > 0)
+    return Result.fail(invalidManifest("Bundled templates cannot declare requires.templates."));
+  const steps = [...normalizeFileMessageDeclarations(source.steps ?? [], hasDefaultFiles)];
+  const landoSteps = steps.filter((step) => "lando" in step);
+  if (landoSteps.length > 1 || (landoSteps.length > 0 && source.lando === undefined))
+    return Result.fail(invalidManifest("Declare at most one Lando step and give it a Lando part."));
+  if (source.lando !== undefined) {
+    if (source.lando.recipe === undefined && source.lando.fragment === undefined)
+      return Result.fail(invalidManifest("A Lando part requires a recipe or fragment."));
+    if (source.lando.options !== undefined && source.lando.recipe === undefined)
+      return Result.fail(invalidManifest("Lando option mappings require a recipe."));
+    if (landoSteps.length === 0) {
+      const insertion = steps.findLastIndex((step) => !("message" in step)) + 1;
+      steps.splice(insertion, 0, { lando: true });
+    }
+  }
+  const requiredTemplates = [...(source.requires?.templates ?? []).entries()].reverse();
+  for (const [index, requirement] of requiredTemplates) {
+    const id = requiredTemplateStepId(requirement, index);
+    steps.unshift({ id, instance: id, template: requirement });
+  }
   const merges = source.merges ?? [];
-  const associations = assignMergeSteps({ steps, selectors: merges.map((merge) => merge.step) });
+  const associations =
+    mergePositions === undefined
+      ? assignMergeSteps({ steps, selectors: merges.map((merge) => merge.step) })
+      : Result.succeed(mergePositions.map((position) => position + requiredTemplates.length));
   if (Result.isFailure(associations))
     return Result.fail(
       invalidManifest(`Merge ${associations.failure.mergeIndex + 1} must select exactly one files step.`),
@@ -280,6 +343,10 @@ export const compileTemplateDeclarations = (
   for (const [index, question] of questions.entries()) {
     if (positions.has(question.name)) return Result.fail(invalidManifest("Question names must be unique."));
     positions.set(question.name, index + 1);
+  }
+  if (source.detect !== undefined) {
+    const detection = compileChecks([{ assert: source.detect, message: "Detect the template." }], new Map());
+    if (Result.isFailure(detection)) return Result.fail(manifestAt("detect", detection.failure));
   }
   const assertions = compileChecks(source.checks, positions);
   if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
@@ -425,14 +492,8 @@ export const validateTemplateApplication = (
   step: Extract<CompiledTemplateSource["steps"][number], { readonly template: string }>,
   child: CompiledTemplateSource,
 ) => {
-  if (Object.hasOwn(child, "requires") || Object.hasOwn(child, "checks"))
-    return Result.fail(
-      invalidManifest(
-        `Step ${step.id}: bundled template requirements are not supported in nested applications.`,
-      ),
-    );
-  if (child.steps.some((declaration) => "template" in declaration))
-    return Result.fail(invalidManifest(`Step ${step.id}: nested templates cannot apply another template.`));
+  if (step.id === undefined && child.questions.some(({ name }) => !Object.hasOwn(step.answers ?? {}, name)))
+    return Result.fail(invalidManifest("A template step exposing questions must declare an id."));
   for (const name of Object.keys(step.answers ?? {})) {
     if (!child.questions.some((question) => question.name === name))
       return Result.fail(
@@ -449,7 +510,7 @@ type ComposedStep = NonNullable<TemplateSource["steps"]>[number];
 const placementName = (id: string) => JSON.stringify(id.length > 64 ? `${id.slice(0, 64)}…` : id);
 
 const parentAnchorHint = (anchors: ReadonlySet<string>) => {
-  if (anchors.size === 0) return "The bundled parent has no explicitly named steps.";
+  if (anchors.size === 0) return "The parent has no explicitly named steps.";
   const names: string[] = [];
   for (const anchor of anchors) {
     if (names.length === 8) break;
@@ -459,23 +520,38 @@ const parentAnchorHint = (anchors: ReadonlySet<string>) => {
   return `Available parent anchors: ${names.join(", ")}${remaining === 0 ? "" : ` (and ${remaining} more)`}.`;
 };
 
+interface InheritanceStep {
+  readonly declaration: ComposedStep;
+  readonly origin: "parent" | "child";
+  readonly index: number;
+}
+
 const placeLocalChildSteps = (
-  parent: readonly ComposedStep[],
+  parent: readonly InheritanceStep[],
   child: NonNullable<LocalTemplateSource["steps"]>,
 ) => {
-  const anchors = new Set(parent.flatMap(({ id }) => (id === undefined ? [] : [id])));
-  const before = new Map<string, ComposedStep[]>();
-  const after = new Map<string, ComposedStep[]>();
-  const trailing: ComposedStep[] = [];
-  for (const step of child) {
-    if ("template" in step)
-      return Result.fail(invalidManifest("Extending templates can only use files and message steps."));
-    const { before: insertBefore, after: insertAfter, ...declaration } = step;
+  const anchors = new Set(parent.flatMap(({ declaration: { id } }) => (id === undefined ? [] : [id])));
+  const before = new Map<string, InheritanceStep[]>();
+  const after = new Map<string, InheritanceStep[]>();
+  const replacements = new Map<string, InheritanceStep>();
+  const trailing: InheritanceStep[] = [];
+  const childIds = new Set<string>();
+  for (const [index, { before: insertBefore, after: insertAfter, ...declaration }] of child.entries()) {
+    if (declaration.id !== undefined) {
+      if (childIds.has(declaration.id)) return Result.fail(invalidManifest("Child step IDs must be unique."));
+      childIds.add(declaration.id);
+    }
     if (insertBefore !== undefined && insertAfter !== undefined)
       return Result.fail(invalidManifest("Set before or after on a child step, not both."));
     const target = insertBefore ?? insertAfter;
+    const step = { declaration, origin: "child" as const, index };
+    const replaces = declaration.id !== undefined && anchors.has(declaration.id);
+    if (replaces && declaration.id !== undefined) {
+      if (target === declaration.id) return Result.fail(invalidManifest("A step cannot anchor to itself."));
+      replacements.set(declaration.id, step);
+    }
     if (target === undefined) {
-      trailing.push(declaration);
+      if (!replaces) trailing.push(step);
       continue;
     }
     if (!anchors.has(target))
@@ -486,70 +562,200 @@ const placeLocalChildSteps = (
       );
     const group = insertBefore === undefined ? after : before;
     const bucket = group.get(target) ?? [];
-    bucket.push(declaration);
+    bucket.push(step);
     group.set(target, bucket);
   }
-  const steps: ComposedStep[] = [];
-  const inheritedStepIndices = new Set<number>();
-  for (const step of parent) {
-    if (step.id !== undefined) steps.push(...(before.get(step.id) ?? []));
-    inheritedStepIndices.add(steps.length);
-    steps.push(step);
-    if (step.id !== undefined) steps.push(...(after.get(step.id) ?? []));
+  const relocated = new Set([...before.values(), ...after.values()].flat());
+  const steps: InheritanceStep[] = [];
+  const pending: { step: InheritanceStep; emit: boolean }[] = [];
+  const enqueue = (group: readonly InheritanceStep[]) => {
+    for (const step of [...group].reverse()) pending.push({ step, emit: false });
+  };
+  const roots = parent
+    .map((step) => replacements.get(step.declaration.id ?? "") ?? step)
+    .filter((step) => !relocated.has(step));
+  enqueue(roots);
+  for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
+    const { step, emit } = entry;
+    const id = step.declaration.id;
+    if (emit || id === undefined) {
+      steps.push(step);
+      continue;
+    }
+    enqueue(after.get(id) ?? []);
+    pending.push({ step, emit: true });
+    enqueue(before.get(id) ?? []);
   }
+  // Every relocated step has exactly one anchor. A missing step can only belong to a cycle.
+  if (steps.length !== roots.length + relocated.size)
+    return Result.fail(invalidManifest("Step placement cannot form a cycle."));
   steps.push(...trailing);
-  return Result.succeed({ steps, inheritedStepIndices });
+  return Result.succeed(steps);
 };
 
+const overlay = <T, U extends T | { readonly drop: true }>(
+  parent: Iterable<readonly [string, T]>,
+  child: Iterable<readonly [string, U]>,
+): Map<string, T> => {
+  const entries = new Map(parent);
+  for (const [key, value] of child) {
+    if (typeof value === "object" && value !== null && "drop" in value) entries.delete(key);
+    else entries.set(key, value as T);
+  }
+  return entries;
+};
+
+function mergeNamedEntries<T>(
+  parent: readonly T[],
+  child: readonly (readonly [string, T | { readonly drop: true }])[],
+  keyOf: (entry: T) => string,
+): T[] {
+  const changes = new Map<string, T[]>();
+  for (const [key, declaration] of child) {
+    if (typeof declaration === "object" && declaration !== null && "drop" in declaration)
+      changes.set(key, []);
+    else {
+      const group = changes.get(key) ?? [];
+      group.push(declaration as T);
+      changes.set(key, group);
+    }
+  }
+  const composed: T[] = [];
+  const replaced = new Set<string>();
+  for (const declaration of parent) {
+    const key = keyOf(declaration);
+    const pending = changes.get(key);
+    if (pending === undefined) composed.push(declaration);
+    else if (!replaced.has(key)) {
+      composed.push(...pending);
+      replaced.add(key);
+    }
+  }
+  for (const [key, declarations] of changes) if (!replaced.has(key)) composed.push(...declarations);
+  return composed;
+}
+
+export const applyInheritedRuleUpdates = (
+  parent: CompiledTemplateSource["rules"],
+  updates: readonly (readonly [string, CompiledTemplateSource["rules"][number] | { readonly drop: true }])[],
+) => mergeNamedEntries(parent, updates, (rule) => rule.match);
+
 export const compileLocalTemplateChild = (
-  { extends: parentId, ...child }: LocalTemplateSource,
+  { extends: parentLocator, ...child }: LocalTemplateSource,
   parent: CompiledTemplateSource,
   hasDefaultFiles: boolean,
 ) => {
-  if (parentId !== parent.id || parent.extends !== undefined || parent.target !== "new")
-    return Result.fail(invalidManifest("Expected a bundled parent for a new project."));
-  if (child.target !== undefined && child.target !== "new")
-    return Result.fail(
-      invalidManifest("Remove target or set target: new when extending a bundled template."),
-    );
-  for (const field of ["questions", "values", "rules", "merges", "checks", "requires"] as const) {
-    if (child[field] !== undefined)
-      return Result.fail(
-        invalidManifest(`Remove child ${field}: extending templates can only add files and message steps.`),
-      );
-  }
-  if (Object.hasOwn(parent, "requires") || Object.hasOwn(parent, "checks"))
-    return Result.fail(
-      invalidManifest("This bundled parent has requirements that inheritance does not support."),
-    );
-  if (parent.merges.length)
-    return Result.fail(invalidManifest("An extending template cannot use parent merges."));
-  if (parent.rules.some((rule) => rule.replace))
-    return Result.fail(invalidManifest("An extending template cannot use parent file replacement rules."));
-  const steps = child.steps ?? [];
-  if (parent.steps.some((step) => "template" in step))
-    return Result.fail(invalidManifest("Extending templates can only use files and message steps."));
-  if (
-    hasDefaultFiles &&
-    !steps.some((step) => "files" in step && (step.files.directory ?? "files") === "files")
-  )
-    return Result.fail(
-      invalidManifest("Add an explicit files step for the child template's files directory."),
-    );
-  const placed = placeLocalChildSteps(parent.steps, steps);
+  if (parentLocator === undefined) return Result.fail(invalidManifest("A parent locator is required."));
+  const requiredIds = new Set(parent.requires?.templates?.map(requiredTemplateStepId) ?? []);
+  const parentSteps = parent.steps.flatMap((declaration, index): InheritanceStep[] =>
+    declaration.id !== undefined && requiredIds.has(declaration.id)
+      ? []
+      : [{ declaration, origin: "parent", index }],
+  );
+  const ownSteps: NonNullable<LocalTemplateSource["steps"]>[number][] = [...(child.steps ?? [])];
+  if (hasDefaultFiles && !ownSteps.some((step) => "files" in step)) ownSteps.unshift({ files: {} });
+  const placed = placeLocalChildSteps(parentSteps, ownSteps);
   if (Result.isFailure(placed)) return Result.fail(placed.failure);
+  const ordered = placed.success;
+  const lando = child.lando ?? parent.lando;
+  if (lando !== undefined && !ordered.some(({ declaration }) => "lando" in declaration)) {
+    const index = ordered.findLastIndex(({ declaration }) => !("message" in declaration)) + 1;
+    ordered.splice(index, 0, { declaration: { lando: true }, origin: "child", index: ownSteps.length });
+  }
+  const questions = overlay(
+    parent.questions.map((item) => [item.name, item] as const),
+    (child.questions ?? []).map((item) => [item.name, item] as const),
+  );
+  const values = overlay(Object.entries(parent.values), Object.entries(child.values ?? {}));
+  type AuthoredRule = NonNullable<TemplateSource["rules"]>[number];
+  type CompiledRule = CompiledTemplateSource["rules"][number];
+  const ownRules = mergeNamedEntries<AuthoredRule>(
+    [],
+    (child.rules ?? []).map((item) => [item.match, item] as const),
+    (item) => item.match,
+  );
+  const ruleUpdates: [string, CompiledRule | { readonly drop: true }][] = [];
+  for (const item of child.rules ?? []) {
+    if ("drop" in item) ruleUpdates.push([item.match, item]);
+    else {
+      const { mode, ...rule } = item;
+      ruleUpdates.push([
+        item.match,
+        { ...rule, ...(mode === undefined ? {} : { mode: Number.parseInt(mode, 8) }) },
+      ]);
+    }
+  }
+  const merges = mergeNamedEntries<CompiledTemplateSource["merges"][number]>(
+    parent.merges,
+    (child.merges ?? []).map((item) => [item.path, item] as const),
+    (item) => item.path,
+  );
+  const mergePositions: number[] = [];
+  for (const merge of merges) {
+    const exactParent = parent.merges.indexOf(merge);
+    const inherited =
+      exactParent === -1
+        ? [
+            ...new Set(
+              parent.merges.flatMap(({ path }, index) =>
+                path === merge.path ? [parent.assignments[index]] : [],
+              ),
+            ),
+          ]
+        : [parent.assignments[exactParent]];
+    if (merge.step === undefined && inherited.length > 1)
+      return Result.fail(
+        invalidManifest(`Merge for ${merge.path} must identify the files step it replaces.`),
+      );
+    const parentAssignment = inherited[0];
+    const matches = ordered.flatMap(({ declaration, origin, index }, position) => {
+      if (!("files" in declaration)) return [];
+      if (merge.step !== undefined) return merge.step === declaration.id ? [position] : [];
+      const inheritedId = parentAssignment === undefined ? undefined : parent.steps[parentAssignment]?.id;
+      const selected =
+        parentAssignment === undefined
+          ? origin === "child"
+          : inheritedId === undefined
+            ? origin === "parent" && index === parentAssignment
+            : declaration.id === inheritedId;
+      return selected ? [position] : [];
+    });
+    if (matches.length !== 1 || matches[0] === undefined)
+      return Result.fail(invalidManifest(`Merge for ${merge.path} must select exactly one files step.`));
+    mergePositions.push(matches[0]);
+  }
+  const { rules: _rules, questions: _questions, values: _values, merges: _merges, ...identity } = child;
+  const requires = child.requires === undefined ? parent.requires : { ...parent.requires, ...child.requires };
   const compiled = compileTemplateDeclarations(
     {
-      ...child,
-      questions: parent.questions,
-      values: parent.values,
-      steps: placed.success.steps,
+      ...identity,
+      target: child.target ?? parent.target,
+      ...(requires === undefined ? {} : { requires }),
+      ...(child.checks === undefined && parent.checks !== undefined ? { checks: parent.checks } : {}),
+      ...(child.detect === undefined && parent.detect !== undefined ? { detect: parent.detect } : {}),
+      ...(child.conflicts === undefined && parent.conflicts !== undefined
+        ? { conflicts: parent.conflicts }
+        : {}),
+      ...(lando === undefined ? {} : { lando }),
+      questions: [...questions.values()],
+      values: Object.fromEntries(values),
+      steps: ordered.map(({ declaration }) => declaration),
+      merges,
+      rules: ownRules,
     },
     false,
+    "local",
+    mergePositions,
   );
   if (Result.isFailure(compiled)) return Result.fail(compiled.failure);
+  const start = requires?.templates?.length ?? 0;
   return Result.succeed({
-    source: { ...compiled.success, rules: parent.rules },
-    inheritedStepIndices: placed.success.inheritedStepIndices,
+    source: compiled.success,
+    parentStepIndices: new Map(
+      ordered.flatMap(({ origin, index }, position) =>
+        origin === "parent" ? [[start + position, index] as const] : [],
+      ),
+    ),
+    ruleUpdates,
   });
 };

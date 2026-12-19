@@ -135,10 +135,12 @@ export interface ResolveContext {
   readonly onRelaxedRead?: ResolveLandofileIncludesOptions["onRelaxedRead"];
 }
 
+type ProjectIncludeFile = SourceFileSnapshot & { readonly filePath: string };
+
 export type ProjectIncludeReader = (
   sourceRoot: string,
   source: string,
-) => SourceFileSnapshot & { readonly filePath: string };
+) => ProjectIncludeFile | Effect.Effect<ProjectIncludeFile, unknown>;
 
 export interface FragmentResult {
   readonly remoteOrigin?: RemoteIncludeOrigin;

@@ -16,7 +16,8 @@ import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Predicate } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
-import { type Output, checkOutput, conflict, inventory, policy, readBytes } from "./files";
+import { type Output, checkOutput, checkOutputPath, conflict, inventory, policy, readBytes } from "./files";
+import { TEMPLATE_LANDOFILE, planLandoPart, validateFinalLandoOutputs } from "./lando-part";
 import { mergeContent } from "./merges";
 import { type ResolvedTemplateApplication, enabled } from "./questions";
 
@@ -113,7 +114,7 @@ const compileRules = (rules: CompiledTemplateSource["rules"]) =>
 
 interface PlannedStep {
   readonly id: string;
-  readonly kind: "files" | "message" | "template";
+  readonly kind: "files" | "message" | "template" | "lando";
   readonly active: boolean;
 }
 
@@ -126,8 +127,12 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   const outputs = new Map<string, Output>();
   const steps: PlannedStep[] = [];
   const messages: string[] = [];
+  const fragments: NonNullable<Effect.Success<ReturnType<typeof planLandoPart>>["fragment"]>[] = [];
+  const projectDestination = root.scopes?.destination;
+  if (projectDestination === undefined) return yield* invalidManifest("Expected an active root template.");
+  const writeRoot = projectDestination.path;
   const planStep = Effect.fnUntraced(function* (
-    { scopes, template, prefix }: ResolvedTemplateApplication,
+    { scopes, template, prefix, outputPrefix }: ResolvedTemplateApplication,
     step: CompiledTemplateSource["steps"][number],
     index: number,
     rules: Effect.Success<ReturnType<typeof compileRules>>,
@@ -139,7 +144,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     const active = scopes !== undefined && (yield* enabled(step.when, scopes, location));
     steps.push({
       id,
-      kind: "files" in step ? ("files" as const) : ("message" as const),
+      kind: "files" in step ? "files" : "lando" in step ? "lando" : "message",
       active,
     });
     if (!active || scopes === undefined) return;
@@ -152,14 +157,27 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       messages.push(message);
       return;
     }
+    if ("lando" in step) {
+      const part = template.source.lando;
+      if (part === undefined) return yield* invalidManifest(`${location}: expected a Lando part.`);
+      const lando = yield* planLandoPart({
+        part,
+        recipe: "recipe" in template ? template.recipe : undefined,
+        scopes,
+        projectDestination,
+        appName: root.scopes?.instance ?? scopes.instance,
+        planned: outputs,
+        verifyOutput,
+      });
+      for (const [path, output] of lando.outputs) outputs.set(path, output);
+      messages.push(...lando.messages);
+      if (lando.fragment !== undefined) fragments.push(lando.fragment);
+      return;
+    }
     const directory = step.files.directory;
-    // Inheritance changes the asset and rule owner, not the expression scope.
-    const parent = template.kind === "local" ? template.parent : undefined;
-    const assetOwner =
-      template.kind === "local" && template.inheritedStepIndices.has(index)
-        ? (template.parent ?? template)
-        : template;
-    const stepRules = parent !== undefined && assetOwner === template ? [] : rules;
+    const inherited = template.kind === "local" ? template.inheritedAssets?.get(index) : undefined;
+    const assetOwner = inherited?.source ?? template;
+    const stepRules = inherited === undefined ? rules : yield* compileRules(inherited.rules);
     const merges = template.source.merges.filter(
       (_, mergeIndex) => template.source.assignments[mergeIndex] === index,
     );
@@ -188,15 +206,20 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         return yield* Effect.fail(
           invalidManifest(`${location}: expected a safe whole-file template engine.`),
         );
-      const path = yield* outputPath(suffix ? file.slice(0, -suffix.suffix.length) : file, scopes).pipe(
+      const renderedPath = yield* outputPath(
+        suffix ? file.slice(0, -suffix.suffix.length) : file,
+        scopes,
+      ).pipe(
         mapFailures((error) =>
           error._tag === "TemplateManifestError" ? manifestAt(location, error) : error,
         ),
       );
-      if (path === undefined) continue;
+      if (renderedPath === undefined) continue;
+      const path = outputPrefix === undefined ? renderedPath : `${outputPrefix}/${renderedPath}`;
       const previous = outputs.get(path);
-      if (previous && !replace) return yield* Effect.fail(conflict(path));
-      yield* verifyOutput(scopes.destination.path, path);
+      if (previous && (!replace || previous.landoOrigin !== undefined))
+        return yield* Effect.fail(conflict(path));
+      yield* verifyOutput(writeRoot, path);
       let bytes: Uint8Array;
       if (assetOwner.kind === "local") {
         bytes = yield* readBytes(join(assetOwner.root, directory, file));
@@ -222,14 +245,17 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       });
     }
     for (const merge of merges) {
-      const path = yield* outputPath(merge.path, scopes).pipe(
+      const renderedPath = yield* outputPath(merge.path, scopes).pipe(
         mapFailures((error) =>
           error._tag === "TemplateManifestError" ? manifestAt(location, error) : error,
         ),
       );
-      if (path === undefined) continue;
-      yield* verifyOutput(scopes.destination.path, path);
+      if (renderedPath === undefined) continue;
+      const path = outputPrefix === undefined ? renderedPath : `${outputPrefix}/${renderedPath}`;
       const previous = outputs.get(path);
+      if (previous?.landoOrigin !== undefined) return yield* conflict(path);
+      yield* checkOutputPath(writeRoot, path);
+      if (previous === undefined) yield* verifyOutput(writeRoot, path);
       const text = previous === undefined ? undefined : yield* utf8(previous.content);
       const result = yield* mergeContent(
         { ...merge, path },
@@ -245,27 +271,57 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     }
   });
 
-  const rootRules = yield* compileRules(root.template.source.rules).pipe(
-    mapFailures((error) => manifestAt("Root template", error)),
-  );
-  for (const [index, step] of root.template.source.steps.entries()) {
-    if (!("template" in step)) {
-      yield* planStep(root, step, index, rootRules);
+  function* stepsInOrder(application: ResolvedTemplateApplication): Generator<{
+    readonly application: ResolvedTemplateApplication;
+    readonly step: CompiledTemplateSource["steps"][number];
+    readonly index: number;
+  }> {
+    for (const [index, step] of application.template.source.steps.entries()) {
+      yield { application, step, index };
+      if ("template" in step) {
+        const child = children.get(templateStepId(step, index, application.prefix));
+        if (child !== undefined) yield* stepsInOrder(child);
+      }
+    }
+  }
+  const ruleSets = new Map<ResolvedTemplateApplication, Effect.Success<ReturnType<typeof compileRules>>>();
+  for (const { application, step, index } of stepsInOrder(root)) {
+    if ("template" in step) {
+      const id = templateStepId(step, index, application.prefix);
+      const child = children.get(id);
+      if (child === undefined) return yield* invalidManifest(`Step ${id}: expected a resolved template.`);
+      steps.push({ id, kind: "template", active: child.scopes !== undefined });
       continue;
     }
-    const child = children.get(step.id);
-    if (child === undefined)
-      return yield* invalidManifest(`Step ${step.id}: expected a resolved bundled template.`);
-    const active = child.scopes !== undefined;
-    steps.push({ id: step.id, kind: "template", active });
-    const childRules = active
-      ? yield* compileRules(child.template.source.rules).pipe(
-          mapFailures((error) => manifestAt(`Step ${step.id}`, error)),
-        )
-      : [];
-    for (const [childIndex, childStep] of child.template.source.steps.entries())
-      yield* planStep(child, childStep, childIndex, childRules);
+    let rules = ruleSets.get(application);
+    if (rules === undefined) {
+      rules =
+        application.scopes === undefined
+          ? []
+          : yield* compileRules(application.template.source.rules).pipe(
+              mapFailures((error) => manifestAt(application.prefix ?? "Root template", error)),
+            );
+      ruleSets.set(application, rules);
+    }
+    yield* planStep(application, step, index, rules);
   }
+  const landofile = outputs.get(TEMPLATE_LANDOFILE);
+  if (landofile !== undefined)
+    yield* validateFinalLandoOutputs(
+      writeRoot,
+      outputs,
+      fragments.map(({ path }) => path),
+    );
   yield* checkDistinctOutputs(outputs.keys());
-  return { outputs: [...outputs.values()], steps, messages };
+  // Publish the Landofile after the fragment and recipe support files.
+  if (landofile !== undefined) {
+    outputs.delete(TEMPLATE_LANDOFILE);
+    outputs.set(TEMPLATE_LANDOFILE, landofile);
+  }
+  return {
+    outputs: [...outputs.values()],
+    steps,
+    messages,
+    fragments,
+  };
 });

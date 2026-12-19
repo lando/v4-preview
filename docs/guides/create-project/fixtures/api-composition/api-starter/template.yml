@@ -1,0 +1,17 @@
+id: api-starter
+title: API starter
+description: Create a Node API with a framework of your choice.
+version: 1.0.0
+questions:
+  - name: framework
+    type: select
+    message: API framework
+    choices: [fastify, hono]
+    default: fastify
+lando:
+  recipe: node-api
+  options:
+    framework: "{{ answers.framework }}"
+    database: none
+  fragment:
+    agentEnv: false

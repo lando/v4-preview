@@ -244,11 +244,12 @@ version: 1.0.0
         const pair = (exit: number, name: string) =>
           invoke(exit, "create", "other", ...flags, "--answer", `extra.project=${name}`, "--dry-run");
         yield* setManifest(second);
-        const { error: duplicate } = yield* pair(1, "other_news");
-        expect(duplicate).toMatchObject({
-          _tag: "TemplateConflictError",
-          remediation: expect.stringContaining("instance"),
-        });
+        const { result: shared } = yield* pair(0, "other_news");
+        expect(shared.files.map(({ path }: { path: string }) => path)).toEqual([
+          "README.md",
+          "site_news.info.yml",
+          "other_news.info.yml",
+        ]);
         const { result, warnings } = yield* invoke(
           0,
           "create",
@@ -280,7 +281,7 @@ version: 1.0.0
           "--answer",
           "extra.project=site_news",
         );
-        expect(clash._tag).toBe("TemplateConflictError");
+        expect(clash).toMatchObject({ _tag: "TemplateConflictError", path: "site_news.info.yml" });
         const { result: distinct } = yield* pair(0, "other_news");
         expect(distinct.answers).toEqual({
           ...answers,

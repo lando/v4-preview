@@ -104,10 +104,7 @@ export const acquireIncludeRequest = Effect.fnUntraced(
     const projectFiles = ctx.projectFiles;
     const fragment = yield* projectFiles === undefined
       ? acquire
-      : Effect.try({
-          try: () => fetchProjectLocal(entry.source, ctx, projectFiles),
-          catch: acquisitionFailure,
-        });
+      : fetchProjectLocal(entry.source, ctx, projectFiles).pipe(mapFailures(acquisitionFailure));
     if (fragment === undefined) return;
     yield* stageFragmentLock(fragment, ctx);
     if (hasIncludeCycle(ctx.ancestors ?? [], fragment.sourceId))
