@@ -94,15 +94,17 @@ describe("provider-lando bringDown", () => {
       bringDown(globalPlan, { api: failedStopApi }).pipe(Effect.flip),
     );
     expect(globalError._tag).toBe("ProviderUnavailableError");
-    expect(globalError.remediation).toContain("lando global:stop");
+    expect(globalError.remediation).toContain("run the same command again");
     expect(globalError.remediation).toContain("lando global:destroy");
     expect(globalError.remediation).toContain("--purge");
     expect(globalError.remediation).not.toContain("lando destroy");
     expect(globalError.remediation).not.toContain("--volumes");
+    expect(globalError.remediation).not.toContain("lando global:stop");
 
     const appError = await Effect.runPromise(bringDown(plan, { api: failedStopApi }).pipe(Effect.flip));
-    expect(appError.remediation).toContain("lando destroy");
+    expect(appError.remediation).toContain("run the same command again");
     expect(appError.remediation).toContain("--volumes");
+    expect(appError.remediation).not.toContain("lando destroy");
   });
 
   test("purgeCaches removes cache volumes without removing app data volumes", async () => {

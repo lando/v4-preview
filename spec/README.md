@@ -149,6 +149,7 @@ If you are looking for a public surface or policy:
 | Parked services: `start --park`, `StartAppOptions.park`, tooling `whenStopped`, refusals (`ServiceParkError`), the parked process contract and holder, `parkedServices` capability, parked observation, and convergence | 06 + 05 + 08 + 09 + 11 | §6.2.6 + §5.3 + §5.3.2 + §5.4 + §8.2 + §8.5.1 + §8.6 + §16.3 + §10.6.3 |
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
 | Storage inventory and prune (`storage:list`, `storage:prune`, `App.storage.list`/`prune`, doctor `unused-volumes`): opaque approval tokens for exact prune consent via CLI, library, or MCP; `unmatchedApprovals` result | 06 + 05 + 08 + 09 + 11 + 12 | §6.15 + §5.3.1 + §8.2 + §16.2 + §10.9 + §10.14 + §12 |
+| Volume removal outcomes and receipt settlement (`RuntimeProvider.removeVolume`, `VolumeReceipts`) | 05 + 06 | §5.3 + §6.15 |
 | Orphaned data roots (`apps:gc` `orphanedDataRoots` / `--approve`, `listDataRootResources` / `removeDataRootResource`, doctor `orphaned-data-root`) | 05 + 08 + 11 | §5.3.1 + §5.4 + §8.2 + §10.2.3 + §10.9 |
 | `DataRootResource` provider schema for labeled containers and networks | 05 | §5.4 |
 | `DataRootResourceRemoval` provider removal outcome schema | 05 | §5.4 |

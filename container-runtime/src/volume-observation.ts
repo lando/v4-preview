@@ -17,7 +17,6 @@ import {
 
 export {
   type MountedVolumeTarget,
-  type NativeVolumeIdentityResolution,
   type VolumeAdoptionTarget,
   resolveNativeVolumeIdentity,
 } from "./native-volume-identity.ts";

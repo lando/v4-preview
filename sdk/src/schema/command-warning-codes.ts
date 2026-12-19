@@ -576,6 +576,15 @@ export const COMMAND_WARNING_CODES = {
     context: { scratch: "Scratch app identifier." },
     owner: "@lando/engine",
   },
+  LANDO_SCRATCH_VOLUME_RETAINED: {
+    summary: "A scratch app was kept because one of its volumes was replaced during removal.",
+    remediation: "Inspect the replaced volume, then run the command again.",
+    context: {
+      scratch: "Scratch app identifier.",
+      volume: "Native name of the replaced volume.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SCRIPT_INVALID: {
     summary: "A script could not be loaded while Lando refreshed the app command cache.",
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",

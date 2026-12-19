@@ -98,11 +98,11 @@ const fixture = async (phase: "preparing" | "apply-intent" = "apply-intent") => 
               },
               removeVolume: (ref) =>
                 Effect.gen(function* () {
-                  // The real data plane inspects before deleting, so a vanished volume fails removal.
-                  if (volumes.length === 0) return yield* Effect.fail(unavailable);
+                  if (volumes.length === 0) return { outcome: "absent" as const };
                   removed.push(ref.store);
                   volumes = [];
                   if (interruptRemoval) yield* Effect.interrupt;
+                  return { outcome: "removed" as const };
                 }),
             }),
         }),

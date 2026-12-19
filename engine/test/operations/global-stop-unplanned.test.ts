@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type BringDownOptions,
   type ContainerDisposition,
@@ -9,7 +9,7 @@ import {
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { stopGlobalResources } from "../../src/operations/global-teardown-resources.ts";
-import { harness, id, plan, root } from "./global-stop-selection-fixture.ts";
+import { type Resolved, harness, id, plan, root } from "./global-stop-selection-fixture.ts";
 
 const legacy = {
   app: id,
@@ -67,4 +67,63 @@ test("whole global stop also stops a running owned container the applied plan no
     containerId: "legacy-container",
     action: "stopped",
   });
+});
+
+test("whole global stop leaves idle orphan containers untouched", async () => {
+  const base = harness();
+  const orphanProviderId = ProviderId.make("lando");
+  const orphanAppId = AppId.make("orphan");
+  const stopped: string[] = [];
+  const provider = {
+    ...base.resolved.provider,
+    bringDownObserved: (observation: ServiceRuntimeInfo, containers: ContainerDisposition) =>
+      Effect.sync(() => {
+        stopped.push(`${observation.service}:${containers}`);
+        return { service: observation.service, containerId: "running-container", action: "stopped" as const };
+      }),
+  };
+  const resolved = {
+    ...base.resolved,
+    provider,
+    evidence: {
+      kind: "orphans",
+      groups: [
+        {
+          providerId: orphanProviderId,
+          appId: orphanAppId,
+          services: [
+            {
+              app: orphanAppId,
+              appRoot: root,
+              providerId: orphanProviderId,
+              service: ServiceName.make("running"),
+              status: "running",
+              containerId: "running-container",
+              publications: { status: "unknown" },
+            },
+            {
+              app: orphanAppId,
+              appRoot: root,
+              providerId: orphanProviderId,
+              service: ServiceName.make("exited"),
+              status: "exited",
+              containerId: "exited-container",
+              publications: { status: "unknown" },
+            },
+          ],
+          volumes: [],
+        },
+      ],
+    },
+  } satisfies Resolved;
+  const receipt = await Effect.runPromise(
+    stopGlobalResources(resolved).pipe(
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) }),
+      ),
+    ),
+  );
+  expect(stopped).toEqual(["running:stop"]);
+  expect(receipt.services).toEqual(["running"]);
 });

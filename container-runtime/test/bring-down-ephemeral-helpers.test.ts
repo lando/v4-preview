@@ -157,13 +157,14 @@ describe("volume holder preservation during teardown", () => {
       redactor,
       api: engine.api,
     });
-    const result = await Effect.runPromise(
-      plane.removeVolume({ app: basePlan.id, store: "data" }, generation).pipe(Effect.result),
+    const outcome = await Effect.runPromise(
+      plane.removeVolume({ app: basePlan.id, store: "data" }, generation),
     );
-    expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "removeVolume" } });
-    if (!Result.isFailure(result)) return;
-    expect(result.failure.message).toContain("exact-[REDACTED]-id");
-    expect(JSON.stringify(result.failure)).not.toContain("SENSITIVE");
+    expect(outcome).toEqual({
+      outcome: "in-use",
+      holders: [{ id: "exact-[REDACTED]-id", name: "lando-docker-data-[REDACTED]" }],
+    });
+    expect(JSON.stringify(outcome)).not.toContain("SENSITIVE");
     expect(engine.containers.get("lando-docker-data-SENSITIVE")).toMatchObject({
       id: "exact-SENSITIVE-id",
       status: "created",

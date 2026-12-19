@@ -282,6 +282,8 @@ Registry updates MUST use the canonical atomic, lockable `StateStore` contract (
 3. Canonical scratch ids with build output under `<userDataRoot>/builds/scratch/<id>/` and no registry entry are candidates.
 4. Provider ownership inventories, listed through `RuntimeProviderRegistry.listResourceOwnership` (§5.3.1), whose canonical owner root is a scratch's managed root `<userDataRoot>/scratch/<id>/root` and whose id has no registry entry are candidates. An inventory under any other root, such as one a scratch recorded under its source app before scratches had their own owner root, is skipped. An unreadable inventory fails GC instead of disappearing from the scan.
 
+Volume reaping deletes each volume under its exclusive physical-volume lock with the generation re-proven, one provider at a time. A volume already gone is retired; a replaced one is left and its scratch stays a candidate.
+
 Without `--prune`, GC reports `inspected`, the candidate ids as `candidates`, and empty `reaped` and `errors`, and exits successfully. With `--prune`, it reports the same `candidates`, takes each candidate's lifecycle lock (§21.5), re-evaluates the id, skips one that stopped being a candidate, and destroys the rest through the scratch reaper, which removes managed host state including the id's app-step results and transcripts.
 
 The registry walk MUST NOT replace the provider-label scan, and the provider-label scan MUST NOT replace the registry walk. The combined protocol recovers both lost registry entries and host-only artifacts. The JSON report is the canonical machine shape and GC is safe for unattended use.

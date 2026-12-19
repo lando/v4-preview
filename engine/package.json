@@ -93,6 +93,7 @@
     "./lifecycle/subscriber-index": "./src/lifecycle/subscriber-index.ts",
     "./lifecycle/subscriber-loader": "./src/lifecycle/subscriber-loader.ts",
     "./lifecycle/subscribers": "./src/lifecycle/subscribers.ts",
+    "./lifecycle/volume-removal": "./src/lifecycle/volume-removal.ts",
     "./logging/service": "./src/logging/service.ts",
     "./operations/accelerated-start-inventory": "./src/operations/accelerated-start-inventory.ts",
     "./operations/accelerated-start-journal": "./src/operations/accelerated-start-journal.ts",

@@ -81,6 +81,7 @@
     "./redact": "./src/redact.ts",
     "./engine-errors": "./src/engine-errors.ts",
     "./engine-json": "./src/engine-json.ts",
+    "./ephemeral-data-helpers": "./src/ephemeral-data-helpers.ts",
     "./dialect": "./src/dialect.ts",
     "./runtime-provider": "./src/runtime-provider.ts",
     "./image-pull": "./src/image-pull.ts",

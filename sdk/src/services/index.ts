@@ -42,3 +42,4 @@ export * from "./stream-frame-sink.ts";
 export * from "./tunnel.ts";
 export * from "./user-app-resolver.ts";
 export type { VolumeInitialization } from "./volume-initialization.ts";
+export * from "./volume-receipts.ts";

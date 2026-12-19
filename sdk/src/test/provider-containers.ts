@@ -1,4 +1,4 @@
-import { Clock, DateTime, Effect } from "effect";
+import { Clock, DateTime, Effect, Option } from "effect";
 import {
   HealthcheckTargetUnsupportedError,
   ProviderUnavailableError,
@@ -13,16 +13,18 @@ import {
   type ObservedBringDown,
   type ServiceName,
   type VolumeCreationFact,
+  type VolumeIdentity,
   effectiveReadiness,
   landoNativeAppSlug,
   landoServiceContainerName,
   planDataId,
 } from "../schema/index.ts";
-import type {
-  ApplyOptions,
-  RuntimeProviderShape,
-  ServiceRuntimeFields,
-  ServiceSelector,
+import {
+  type ApplyOptions,
+  type RuntimeProviderShape,
+  type ServiceRuntimeFields,
+  type ServiceSelector,
+  VolumeReceipts,
 } from "../services/index.ts";
 import { TEST_PROVIDER_ID } from "./_shared.ts";
 import { orderedServices } from "./provider-service-graph.ts";
@@ -204,7 +206,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     },
   );
   const bringDown: RuntimeProviderShape["bringDown"] = (target, options) =>
-    Effect.sync((): BringDownOutcome => {
+    Effect.gen(function* () {
       const receipts: ContainerBringDownReceipt[] = [];
       for (const [id, container] of containers) {
         if (container.app !== target.app) continue;
@@ -220,15 +222,25 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
           receipts.push({ ...receipt, action: "stopped" });
         } else receipts.push({ ...receipt, action: "already-stopped" });
       }
-      const data =
+      const removedVolumes: ReadonlyArray<VolumeIdentity> =
         options.containers === "remove" && options.volumes === true
           ? volumes.purge(target.plan === undefined ? target.app : planDataId(target.plan))
-          : 0;
+          : [];
+      const data = removedVolumes.length;
+      const port = yield* Effect.serviceOption(VolumeReceipts);
+      if (Option.isSome(port))
+        yield* Effect.forEach(removedVolumes, (identity) => port.value.settleGone(identity), {
+          discard: true,
+        });
       if (receipts.length === 0 && target.plan === undefined && data === 0)
-        return { kind: "no-op", reason: "no-applied-plan" };
+        return { kind: "no-op", reason: "no-applied-plan" } satisfies BringDownOutcome;
       return options.containers === "remove"
-        ? { kind: "removed", containers: receipts, volumesRemoved: { data, cache: 0 } }
-        : { kind: "stopped", containers: receipts };
+        ? ({
+            kind: "removed",
+            containers: receipts,
+            volumesRemoved: { data, cache: 0 },
+          } satisfies BringDownOutcome)
+        : ({ kind: "stopped", containers: receipts } satisfies BringDownOutcome);
     });
   // The observation only addresses a container: ownership is proven by what the double stored.
   const bringDownObserved: RuntimeProviderShape["bringDownObserved"] = (observed, disposition) =>

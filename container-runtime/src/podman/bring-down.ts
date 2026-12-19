@@ -44,15 +44,15 @@ type EventPublisher = Pick<Context.Service.Shape<typeof EventService>, "publish"
 type BringDownError = ProviderUnavailableError | ProviderInternalError;
 
 const DESTROY_REMEDIATION =
-  "Run `lando doctor` to inspect the runtime, then `lando destroy` to retry cleanup. Use `--volumes` to remove app-scoped volumes.";
+  "Inspect the runtime with `lando doctor`, then run the same command again. Use `--volumes` to remove app-scoped volumes.";
 
 const GLOBAL_DESTROY_REMEDIATION =
-  "Run `lando global:status` to inspect global services, then retry `lando global:stop`. If cleanup is still needed, run `lando global:destroy`; `--purge` also removes global service data volumes.";
+  "Run `lando global:status` to inspect global services, then run the same command again. If cleanup is still needed, run `lando global:destroy`; `--purge` also removes global service data volumes.";
 
-const STOP_REMEDIATION = "Run `lando doctor` to inspect the runtime, then retry `lando stop`.";
+const STOP_REMEDIATION = "Run `lando doctor` to inspect the runtime, then run the same command again.";
 
 const GLOBAL_STOP_REMEDIATION =
-  "Run `lando global:status` to inspect global services, then retry `lando global:stop`.";
+  "Run `lando global:status` to inspect global services, then run the same command again.";
 
 interface RemoveResult extends ContainersResult {
   readonly volumesRemoved: VolumeRemovalCounts;

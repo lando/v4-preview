@@ -469,7 +469,7 @@
       "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
       "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
-      "removeVolume:(ref:VolumeRef,expectedGeneration:VolumeIdentity[\"generation\"]) => Effect.Effect<void,ProviderError>",
+      "removeVolume:(ref:VolumeRef,expectedGeneration:VolumeIdentity[\"generation\"]) => Effect.Effect<VolumeRemovalOutcome,ProviderError>",
       "removeVolumeSnapshot:(snapshot:VolumeSnapshotRef,options?:{ readonly startRuntime?:boolean }) => Effect.Effect<void,ProviderError,Scope.Scope>",
       "restart:(target:ServiceSelector) => Effect.Effect<void,ProviderError>",
       "restoreVolume:<E = never>(spec:VolumeRestoreSpec,options?:{ beforeCommit?:Effect.Effect<void,E>}) => Effect.Effect<void,ProviderError|E,Scope.Scope>",
@@ -565,6 +565,10 @@
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
       "load:(root:AbsolutePath) => Effect.Effect<LoadScopedLandofile,UserLandofileError>"
+    ],
+    "VolumeReceipts": [
+      "settleAbsent:(volume:{ coordinationKey:string;nativeName:string;ownerRoot:AbsolutePath;}) => Effect.Effect<void>",
+      "settleGone:(identity:VolumeIdentity) => Effect.Effect<void>"
     ]
   },
   "subpathExports": {
@@ -2264,6 +2268,7 @@
       "VolumeMountPlan",
       "VolumeRef",
       "VolumeRemovalCounts",
+      "VolumeRemovalOutcome",
       "VolumeRestoreSpec",
       "VolumeRootInitialization",
       "VolumeRootInitializationPhase",
@@ -2582,6 +2587,7 @@
       "UpdateService",
       "UrlScanner",
       "UserAppResolver",
+      "VolumeReceipts",
       "collectExecStream",
       "createCollectingStreamFrameSink",
       "drainExecStream",

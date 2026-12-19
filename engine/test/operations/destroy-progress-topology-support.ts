@@ -15,6 +15,7 @@ import {
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
+  type BringDownOutcome,
   DataMover,
   EventService,
   type FileSyncEngine,
@@ -86,6 +87,7 @@ export const makeHarness = (
     readonly appliedFileSyncSessions?: ReadonlyArray<FileSyncSessionSpec>;
     readonly appliedFileSyncEngineId?: string;
     readonly list?: RuntimeProviderShape["list"];
+    readonly bringDownOutcome?: BringDownOutcome;
   } = {},
 ) => {
   const events: LandoEvent[] = [];
@@ -95,7 +97,13 @@ export const makeHarness = (
     id: "lando",
     bringDown: () =>
       (options.destroyEffect ?? Effect.void).pipe(
-        Effect.as({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+        Effect.as(
+          options.bringDownOutcome ?? {
+            kind: "removed" as const,
+            containers: [],
+            volumesRemoved: { data: 0, cache: 0 },
+          },
+        ),
       ),
     list:
       options.list ??
