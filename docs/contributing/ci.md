@@ -1121,6 +1121,12 @@ LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun run test:selection nightly-provide
 
 Failures upload `provider-lando-e2e-diagnostics-linux-x64` with the Podman service log, the guide internal transcripts, and recent journal output. The job has a 90-minute timeout, including room for six additional Composer install scenarios at about three minutes each.
 
+The `browser-guides-e2e-linux-arm64` job runs the `[e2e]` scenarios of the `node-cypress`, `node-playwright`, and `desktop` guides on a native `ubuntu-24.04-arm` runner with the managed `lando` provider and the arm64 runtime bundle. ARM64 browser images differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so these guides need a run on that architecture. Failures upload `browser-guides-e2e-diagnostics-linux-arm64`. Run the same scenarios locally with:
+
+```bash
+LANDO_GUIDE_E2E=1 LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/node-cypress test/scenarios/generated/guides/node-playwright test/scenarios/generated/guides/desktop --max-concurrency=1 --test-name-pattern="\[e2e\]"
+```
+
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 
 The reporter searches open issues for the exact title `nightly automation failure`, comments on the oldest match, and creates an issue assigned to `AaronFeledy` only when none is open. A scheduled run where every job passes closes the open issue, unless a newer scheduled run has already failed. The issue or comment names the failed jobs, links the workflow run, and quotes the failing step's last log lines for up to five failed jobs. Only the reporter receives `issues: write` (with `actions: read` to read those logs); the workflow keeps `contents: read`.
