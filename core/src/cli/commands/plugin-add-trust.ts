@@ -34,8 +34,10 @@ export const ensureTrust = async (
   const store = options.trustStore ?? globalTrustStore;
   const trustName = identity.packageName;
   const { gitCommit } = identity;
-  if (gitCommit === undefined && store.has(trustName)) return "session";
+  if (options.requiredPackage === undefined && gitCommit === undefined && store.has(trustName))
+    return "session";
   if (
+    options.requiredPackage === undefined &&
     gitCommit === undefined &&
     persistentStore !== undefined &&
     (await Effect.runPromise(persistentStore.isPluginTrusted(trustName)))
@@ -43,7 +45,7 @@ export const ensureTrust = async (
     store.add(trustName);
     return "persistent";
   }
-  if (options.trust === true) {
+  if (options.requiredPackage === undefined && options.trust === true) {
     if (gitCommit !== undefined) return "flag";
     store.add(trustName);
     if (persistentStore !== undefined) await Effect.runPromise(persistentStore.trustPlugin(trustName));

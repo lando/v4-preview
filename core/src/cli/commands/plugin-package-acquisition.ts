@@ -31,6 +31,15 @@ export const packageDeclaresPostinstall = async (packageDir: string): Promise<bo
   if (typeof scripts !== "object" || scripts === null || !("postinstall" in scripts)) return false;
   return typeof scripts.postinstall === "string" && scripts.postinstall.trim() !== "";
 };
+export const packageDeclaresInstallLifecycle = async (packageDir: string): Promise<boolean> => {
+  const { scripts } = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
+  return (
+    scripts != null &&
+    ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly"].some((name) =>
+      Object.hasOwn(scripts, name),
+    )
+  );
+};
 const sourceOperation = (
   kind: SourceAcquisitionError["kind"],
   phase: "resolve" | "materialize",
@@ -128,6 +137,11 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
   const pin = yield* session
     .resolveNpm({ name: parsed.name, ...(parsed.version === undefined ? {} : { selector: parsed.version }) })
     .pipe(mapFailures(mapSource("resolve")));
+  if (
+    options.requiredPackage !== undefined &&
+    (parsed.name !== options.requiredPackage || pin.name !== parsed.name)
+  )
+    return yield* failure("verify", "The registry pin does not match the required plugin package.");
   const packageDir = yield* Effect.try({
     try: () => {
       for (const [label, value] of [
@@ -174,6 +188,12 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
     trustName: parsed.name,
     requestedSelector: options.requestedSelector ?? parsed.version ?? "latest",
   };
+  if (exists && options.requiredPackage !== undefined)
+    return yield* failure(
+      "verify",
+      "The required plugin already has an install directory.",
+      "Review it with the standalone plugin commands.",
+    );
   if (options.expectedActivation === undefined && exists) {
     const { manifest } = yield* Effect.tryPromise({
       try: () => validatePluginManifest(packageDir),
@@ -182,5 +202,11 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
     return { ...npm, manifest, packageDir, stagingRoot: undefined, targetDir: undefined };
   }
   const snapshot = yield* session.materializeNpm(pin).pipe(mapFailures(mapSource("materialize")));
-  return { ...npm, ...(yield* stage(join(snapshot.root, "package"), dirname(packageDir), packageDir)) };
+  const staged = yield* stage(join(snapshot.root, "package"), dirname(packageDir), packageDir);
+  if (
+    options.requiredPackage !== undefined &&
+    (staged.manifest.name !== pin.name || staged.manifest.version !== pin.version)
+  )
+    return yield* failure("verify", "The staged plugin manifest does not match the registry pin.");
+  return { ...npm, ...staged };
 });

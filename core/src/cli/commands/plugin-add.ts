@@ -22,6 +22,7 @@ import { ensureTrust, globalTrustStore } from "./plugin-add-trust";
 import {
   acquirePluginPackage,
   ensurePluginsRoot,
+  packageDeclaresInstallLifecycle,
   packageDeclaresPostinstall,
 } from "./plugin-package-acquisition";
 import { failPluginNetworkPolicy, redactPluginPackageError } from "./plugin-package-error";
@@ -68,6 +69,17 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       );
     }
     const git = parseGitLocator(options.spec);
+    if (
+      options.requiredPackage !== undefined &&
+      (git !== undefined ||
+        options.spec !== options.requiredPackage ||
+        !/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(options.spec))
+    )
+      return yield* new NotImplementedError({
+        commandId: "meta:plugin:add",
+        message: "A template requirement must name one registry package.",
+        remediation: "Use the standalone plugin command for other sources.",
+      });
     if (
       git === undefined &&
       (!REGISTRY_NAME_RE.test(options.spec) || options.expectedGitCommit !== undefined)
@@ -119,6 +131,15 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       );
     }
 
+    if (
+      options.requiredPackage !== undefined &&
+      (yield* Effect.promise(() => packageDeclaresInstallLifecycle(packageDir)))
+    )
+      return yield* new NotImplementedError({
+        commandId: "meta:plugin:add",
+        message: "A required template plugin declares an install lifecycle script.",
+        remediation: `Review and install the plugin separately with lando plugin:add ${options.spec}.`,
+      });
     const hasPostinstall = yield* Effect.promise(() => packageDeclaresPostinstall(packageDir));
     const persistentStoreOption = yield* Effect.serviceOption(PersistentPluginTrustStore);
     const persistentStore = persistentStoreOption._tag === "Some" ? persistentStoreOption.value : undefined;

@@ -168,6 +168,62 @@ afterEach(async () => {
   if (userDataRoot !== undefined) await rm(userDataRoot, { recursive: true, force: true });
 });
 
+test("required template package refuses saved trust in noninteractive mode", async () => {
+  const spec = "@fixture/template-required";
+  const source = await sourceFixture(spec, "1.2.3");
+  const trustStore = new Set([spec]);
+  const exit = await Effect.runPromiseExit(
+    pluginAdd({ ...source, spec, requiredPackage: spec, trustStore, trust: true, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot)),
+    ),
+  );
+  expect(failureError(exit)).toMatchObject({ _tag: "PluginTrustRequiredError" });
+  expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
+  expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+  expect([...trustStore]).toEqual([spec]);
+});
+
+test("required template package rejects a staged manifest that disagrees with its registry pin", async () => {
+  const spec = "@fixture/template-required";
+  const source = await sourceFixture(spec, "1.2.3", {
+    "package.json": pluginPackageJson(spec, "1.2.4"),
+    "index.js": "export {};\n",
+  });
+  const exit = await Effect.runPromiseExit(
+    pluginAdd({ ...source, spec, requiredPackage: spec, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot)),
+    ),
+  );
+  expect(failureError(exit)).toMatchObject({
+    _tag: "PluginPackageOperationError",
+    operation: "verify",
+  });
+  expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
+  expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+});
+
+test("required template package refuses lifecycle declarations before publication", async () => {
+  const spec = "@fixture/template-required";
+  const source = await sourceFixture(spec, "1.2.3", {
+    "package.json": JSON.stringify({
+      ...JSON.parse(pluginPackageJson(spec, "1.2.3")),
+      scripts: { preinstall: "echo fixture" },
+    }),
+    "index.js": "export {};\n",
+  });
+  const exit = await Effect.runPromiseExit(
+    pluginAdd({ ...source, spec, requiredPackage: spec, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot)),
+    ),
+  );
+  expect(failureError(exit)).toMatchObject({
+    _tag: "NotImplementedError",
+    message: "A required template plugin declares an install lifecycle script.",
+  });
+  expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
+  expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+});
+
 const failureError = (exit: Exit.Exit<unknown, unknown>): unknown => {
   if (exit._tag !== "Failure") throw new Error("expected failure");
   const found = Cause.findErrorOption(exit.cause);
