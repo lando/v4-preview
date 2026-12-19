@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { type Server, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -622,6 +622,27 @@ describe("provider-docker capabilities", () => {
       await rm(socketDir, { recursive: true, force: true });
     }
   });
+  test("plain https:// rejects a self-signed engine and names the TLS files step", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "lando-provider-docker-https-plain-"));
+    const { key, cert } = await createSelfSignedCertificate(tempDir);
+    const server = createTlsServer({ key, cert }, (socket) => socket.end());
+    try {
+      const port = await listenTcp(server);
+      const client = makeDockerApiClient({
+        host: `https://127.0.0.1:${port}`,
+        transport: PLAIN_DOCKER_TRANSPORT,
+      });
+      if (client.request === undefined) throw new Error("Expected HTTPS Docker API client to expose request");
+      const error = await Effect.runPromise(
+        client.request({ method: "GET", path: "/info" }).pipe(Effect.flip),
+      );
+      expect(error.message).toContain("did not verify against the system CA roots");
+      expect(error.remediation).toContain("DOCKER_CERT_PATH");
+    } finally {
+      await close(server);
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
   test("streams attached stdin over HTTPS Docker API sockets", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "lando-provider-docker-https-stream-"));
     const { key, cert } = await createSelfSignedCertificate(tempDir);
@@ -634,15 +655,21 @@ describe("provider-docker capabilities", () => {
         socket.end(body);
       });
     });
-    const previousDockerTlsVerify = process.env.DOCKER_TLS_VERIFY;
-
     try {
-      process.env.DOCKER_TLS_VERIFY = "0";
+      // The self-signed engine certificate is its own CA; DOCKER_TLS_VERIFY reads it (plus the
+      // client pair) from DOCKER_CERT_PATH, so the stream connects over verified TLS.
+      await copyFile(join(tempDir, "cert.pem"), join(tempDir, "ca.pem"));
       const port = await listenTcp(server);
-      const client = makeDockerApiClient({
-        host: `https://127.0.0.1:${port}`,
-        transport: PLAIN_DOCKER_TRANSPORT,
+      const endpoint = resolveDockerHost({
+        platform: "linux",
+        env: {
+          DOCKER_HOST: `https://127.0.0.1:${port}`,
+          DOCKER_TLS_VERIFY: "1",
+          DOCKER_CERT_PATH: tempDir,
+        },
       });
+      if (Result.isFailure(endpoint)) throw new Error(endpoint.failure.message);
+      const client = makeDockerApiClient(endpoint.success);
       if (client.stream === undefined) throw new Error("Expected HTTPS Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client
@@ -663,11 +690,6 @@ describe("provider-docker capabilities", () => {
       expect(requests[0]).toStartWith("POST /v1.43/exec/session/start HTTP/1.1");
       expect(chunks).toEqual([body]);
     } finally {
-      if (previousDockerTlsVerify === undefined) {
-        process.env.DOCKER_TLS_VERIFY = undefined;
-      } else {
-        process.env.DOCKER_TLS_VERIFY = previousDockerTlsVerify;
-      }
       await close(server);
       await rm(tempDir, { recursive: true, force: true });
     }

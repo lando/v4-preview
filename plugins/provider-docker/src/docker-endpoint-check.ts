@@ -1,3 +1,4 @@
+import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import type { PluginDoctorCheckContribution, PluginDoctorReport } from "@lando/sdk/plugins";
 import { Effect, Result } from "effect";
 
@@ -15,12 +16,13 @@ const sourceLabel = (source: DockerEndpointSource): string =>
 
 const endpointReport = (input: Parameters<PluginDoctorCheckContribution["run"]>[0]): PluginDoctorReport =>
   Result.match(resolveDockerHost({ platform: input.platform, env: input.env }), {
+    // The endpoint can carry credentials or a secret proxy prefix; report its redacted spelling.
     onSuccess: ({ host, source }) => ({
       name: "docker-endpoint",
       status: "pass",
       severity: "info",
-      runtimeStatus: `${host} (${sourceLabel(source)})`,
-      context: { endpoint: host, ...sourceContext(source) },
+      runtimeStatus: `${engineEndpointDisplay(host)} (${sourceLabel(source)})`,
+      context: { endpoint: engineEndpointDisplay(host), ...sourceContext(source) },
       solutions: [],
     }),
     onFailure: (error) => ({
