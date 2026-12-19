@@ -763,7 +763,7 @@ Some facts exist only when `lando start` creates the container: the image's own 
 | `invalid` | The service has a value no container create request can hold. `field`, `reason`, and `remediation` say what to fix; `lando start` refuses the app before it changes anything. |
 | `unavailable` | Lando can't describe the request. `reason` is `removed-from-landofile`, `landofile-unavailable` (the Landofile doesn't plan), or `provider-unsupported`. |
 
-Plain `lando info` doesn't build this view. With `--create-config`, info still makes only its usual container inspections: no image reads, secret lookups, or writes. In the human view, each service gains compact rows (`entrypoint`, `command`, `healthcheck`, `stop`, and so on) after its other details. MCP clients pass the same option to the `app:info` tool as `flags: { "create-config": true }`.
+Plain `lando info` doesn't build this view. With `--create-config`, info still makes only its usual container inspections: no image reads, secret lookups, or writes. In the human view, each service gains compact rows (`entrypoint`, `command`, `healthcheck`, `stop`, and so on) after its other details; `entrypoint` reads `none` when the request clears the image's entrypoint. MCP clients pass the same option to the `app:info` tool as `flags: { "create-config": true }`.
 
   <Scenario id="create-config" render>
     <Step name="describe">
@@ -781,6 +781,14 @@ Plain `lando info` doesn't build this view. With `--create-config`, info still m
         <Verify command="lando info --create-config --format=json" expect={{ stdout: { not: { regex: "hello" } } }} />
         <Verify command="lando info --create-config" expect={{ stdout: { regex: "stop\\tSIGINT, 5s grace [(]enforced by lando-service-run[)]" } }} />
         <Verify command={`lando info --jq '[.result.services[] | has("createConfig")] | any'`} expect={{ stdout: { regex: "^\\s*false\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="The entrypoint row names a cleared entrypoint instead of printing nothing">
+      <Step name="cleared-entrypoint-row">
+        <Run command="lando app:config:set services.web.entrypoint '[]' --type yaml" />
+        <Verify command="lando info --create-config" expect={{ stdout: { regex: "web\\tentrypoint\\tlando-service-run\\n" } }} />
+        <Run command="lando app:config:unset services.web.command" />
+        <Verify command="lando info --create-config" expect={{ stdout: { regex: "web\\tentrypoint\\tnone\\n" } }} />
       </Step>
     </Hidden>
   </Scenario>
