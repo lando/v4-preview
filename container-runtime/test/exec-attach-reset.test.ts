@@ -51,10 +51,12 @@ const attachFrame = (kind: 1 | 2, text: string) => {
   return frame;
 };
 
-test("preserves stdout and exit zero when the attach socket resets in the response tick", async () => {
-  // Given
-  const { ctx, plan, target, request } = fixture();
-  const frame = attachFrame(1, "1\n");
+// An attach whose socket resets right after delivering `frame`, as when the engine drops the stream.
+const resettingAttach = (
+  ctx: ReturnType<typeof fixture>["ctx"],
+  request: NonNullable<EngineHttpApi["request"]>,
+  frame: Uint8Array,
+): EngineHttpApi => {
   const client = makeSocketHttpClient({
     apiPrefix: "/v6.0.0",
     connect: async () => {
@@ -75,24 +77,65 @@ test("preserves stdout and exit zero when the attach socket resets in the respon
       };
     },
   });
-  const api: EngineHttpApi = {
+  return {
     request,
     stream: (input) =>
       Stream.fromAsyncIterable(client.stream(input), (cause) =>
         engineApiFailure(ctx, "podman-api", input, cause),
       ),
   };
-  const stdinStream = {
-    async *[Symbol.asyncIterator]() {
-      yield new Uint8Array([1]);
-    },
-  };
+};
+
+const oneStdinByte = () => ({
+  async *[Symbol.asyncIterator]() {
+    yield new Uint8Array([1]);
+  },
+});
+
+test("preserves stdout and exit zero when the attach socket resets in the response tick", async () => {
+  // Given
+  const { ctx, plan, target, request } = fixture();
+  const api = resettingAttach(ctx, request, attachFrame(1, "1\n"));
   // When
   const result = await Effect.runPromise(
-    exec(plan, target, { command: ["head", "-n", "1"], stdinStream }, { api, ctx }),
+    exec(plan, target, { command: ["head", "-n", "1"], stdinStream: oneStdinByte() }, { api, ctx }),
   );
   // Then
   expect(result).toEqual({ stdout: "1\n", stderr: "", exitCode: 0 });
+});
+
+test.each([
+  { ended: { state: "running" } as const, outcome: "containerEnded" },
+  { ended: undefined, outcome: "unavailable" },
+] as const)("an attach reset the engine cannot report on asks the container: $outcome", async ({ ended }) => {
+  // Given
+  const { ctx, plan, target, request } = fixture();
+  const api = resettingAttach(
+    ctx,
+    (input) =>
+      input.method === "GET" && input.path === "/exec/exec-1/json"
+        ? Effect.succeed({ status: 404, body: JSON.stringify({ message: "no such exec session" }) })
+        : request(input),
+    attachFrame(1, "partial\n"),
+  );
+  // When
+  const result = await Effect.runPromise(
+    execStream(
+      plan,
+      target,
+      { command: ["cat"], stdinStream: oneStdinByte() },
+      { api, ctx, instanceEnded: Effect.succeed(ended) },
+    ).pipe(Stream.runCollect, Effect.result, Effect.scoped),
+  );
+  // Then
+  if (ended === undefined) {
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure).toBeInstanceOf(ProviderUnavailableError);
+    return;
+  }
+  expect(result._tag).toBe("Success");
+  if (result._tag === "Success")
+    expect(result.success.at(-1)).toEqual({ exitCode: 137, containerEnded: { state: "running" } });
 });
 
 test("an engine-reported SIGKILL carries the observed state only when the container run ended", async () => {

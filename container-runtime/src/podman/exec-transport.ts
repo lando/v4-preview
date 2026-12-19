@@ -497,13 +497,9 @@ export const execStream = (
                   (cause.kind === "read" || cause.kind === "write") &&
                   (cause.systemCode === "ECONNRESET" || cause.systemCode === "EPIPE")
                 ) {
-                  const inspection = yield* inspectExecState(session, execId).pipe(
+                  recoveredExit = yield* inspectExec(session, execId).pipe(
                     Effect.catch(() => Effect.succeed(undefined)),
                   );
-                  recoveredExit =
-                    inspection?._tag === "exited"
-                      ? yield* reportedExit(session, inspection.exitCode)
-                      : undefined;
                   if (recoveredExit !== undefined) {
                     pendingDiagnostic = undefined;
                     return Stream.empty;
